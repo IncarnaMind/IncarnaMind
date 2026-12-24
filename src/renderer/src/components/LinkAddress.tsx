@@ -15,7 +15,6 @@ export function LinkAddress() {
 
   useEffect(() => {
     const move = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest('[role="tooltip"]')) return;
       const under = linkAt(event.target);
       if (under !== trigger.current) {
         if (trigger.current) leave();
@@ -55,7 +54,7 @@ export function LinkAddress() {
   const address = shownAddress(link.href);
   if (address === null) return null;
   return (
-    <TipPopover anchor={link} tip={tip}>
+    <TipPopover anchor={link} tip={tip} through>
       <span data-testid="link-address" dir="ltr" className="line-clamp-3 break-all">
         {address}
       </span>

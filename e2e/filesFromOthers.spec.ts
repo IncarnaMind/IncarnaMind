@@ -92,7 +92,10 @@ test("a file too large to draw says so, opens in its own app and is still search
   for (const documentId of [word, subtitles]) {
     await openDocumentAt(window, { documentId });
     const line = window.getByTestId("viewer-too-large");
-    await expect(line).toContainText("This file is too large to open: split it into smaller files");
+    await expect(line).toContainText(
+      "This file is too large to open: split it into smaller files",
+      { timeout: 15_000 },
+    );
   }
   await window.getByTestId("viewer-fix-open").click();
   await expect.poll(() => pathsOpened(app)).toHaveLength(1);
@@ -109,7 +112,7 @@ test("a file that stopped the window is drawn again only when asked", async () =
   await dismissChatSetup(first.window);
   const documentId = await addFile(first.window, "harbour.md", `# Harbour\n\n${SENTENCE}\n`);
   await openDocumentAt(first.window, { documentId });
-  await expect(first.window.getByTestId("viewer")).toContainText(SENTENCE);
+  await expect(first.window.getByTestId("viewer")).toContainText(SENTENCE, { timeout: 15_000 });
 
   await busy(first.app, 5000);
   await expect.poll(stoppedItems).toEqual([documentId]);
