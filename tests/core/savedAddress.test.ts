@@ -41,3 +41,11 @@ test.each([
 ])("a page that names %s has no address", (_what, html) => {
   expect(savedAddress(html)).toBeNull();
 });
+
+test("a page of tags left open is given up on at once", () => {
+  for (const open of ["<link rel='", "<meta ", "<script>", "<!-- ", "<!-- saved from url="]) {
+    const before = performance.now();
+    expect(savedAddress(`<html><head>${open.repeat(200_000)}`)).toBeNull();
+    expect(performance.now() - before).toBeLessThan(2000);
+  }
+});

@@ -14,7 +14,7 @@ const ATTRIBUTE = /([^\s=/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
 
 /** Of each `name` tag in `head`, its attributes. */
 const tagsOf = (head: string, name: "link" | "meta") =>
-  [...head.matchAll(new RegExp(`<${name}\\b(?:"[^"]*"|'[^']*'|[^>"'])*>`, "gi"))].map(
+  [...head.matchAll(new RegExp(`<${name}\\b[^<>]{0,4000}>`, "gi"))].map(
     ([tag]) =>
       new Map(
         [...tag.matchAll(ATTRIBUTE)].map(([, key = "", double, single, bare]) => [
@@ -28,7 +28,7 @@ export function savedAddress(source: string): string | null {
   const start = source.slice(0, 20_000);
   const head = (/^[\s\S]*?(?=<body\b)/i.exec(source)?.[0] ?? start)
     .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "");
+    .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, "");
   const named = [
     ...WRITTEN_ON_SAVING.map((pattern) => pattern.exec(start)?.[1]),
     tagsOf(head, "link")
