@@ -4,6 +4,8 @@
  */
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
+import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
+import type { AnalysisJob } from "../../src/shared/analysis";
 import { buildAgentShim } from "../helpers/agents";
 import { grouped, monthFile, sumOf, wordOf, yearFiles, yearNames } from "../helpers/annualReports";
 import { givenFor } from "../helpers/givenPassages";
@@ -172,5 +174,72 @@ describe("a result that rests on some of a period's months", () => {
       "unsupported",
       "supported",
     ]);
+  }, 120_000);
+
+  // protects=one run over the months there are backs the half that has all of its, on those six sheets alone, and not the year; fails_when=a shared run holds the half to the month missing, or its card shows sheets it didn't use
+  it("tells the half from the year in one run over eleven months", async () => {
+    const northOf = (names: readonly string[], job: AnalysisJob) =>
+      job.inputs.reduce(
+        (sum, each) =>
+          each.kind === "table" && names.includes(each.name)
+            ? sum + Number(each.rows.find(([region]) => region === "North")?.[1] ?? 0)
+            : sum,
+        0,
+      );
+    const analysisRuntime = createFakeAnalysisRuntime({
+      answer: (job) => ({
+        output: {
+          results: (JSON.parse(job.code) as { name: string; of: string[] }[]).map(
+            ({ name, of }) => ({
+              kind: "figure" as const,
+              name,
+              label: name,
+              unit: null,
+              value: northOf(of, job),
+              inputs: of,
+            }),
+          ),
+        },
+      }),
+    });
+    const all = months.map((month) => `m${month}`);
+    let run: string | undefined;
+    const { claims } = await checkOnOwnAi(
+      list,
+      async (agent, given) => {
+        if (!run) {
+          const inputs = months.map((month) => ({
+            name: `m${month}`,
+            documentId: new RegExp(
+              `"${monthFile("en", month).replace(".xlsx", "")}" \\(documentId ([\\w-]+)\\)`,
+            ).exec(given.how ?? "")?.[1],
+          }));
+          const code = JSON.stringify([
+            { name: "year", of: all },
+            { name: "half", of: all.slice(0, 6) },
+          ]);
+          const made = await called(agent, "run_analysis", { title: "North", inputs, code });
+          run = (made.given as { id?: string }).id;
+        }
+        return (given.sentences ?? []).map(({ n, text }) =>
+          text === TOTAL
+            ? { n, verdict: "contradicted", explanation: "The sum is lower.", run, figure: "year" }
+            : text === HALF
+              ? { n, verdict: "supported", run, figure: "half" }
+              : { n, verdict: "nothing to check" },
+        );
+      },
+      files,
+      3,
+      analysisRuntime,
+    );
+    const checkOf = (text: string) => claims.find((claim) => claim.sentence.text === text)?.check;
+    expect(checkOf(TOTAL)?.state ?? null).not.toBe("contradicted");
+    const half = checkOf(HALF);
+    expect(half?.state).toBe("supported");
+    const { parts } = half as unknown as { parts: { evidence: { documentName: string }[] }[] };
+    expect(parts[0]?.evidence.map((each) => each.documentName)).toEqual(
+      months.slice(0, 6).map((month) => monthFile("en", month).replace(".xlsx", "")),
+    );
   }, 120_000);
 });

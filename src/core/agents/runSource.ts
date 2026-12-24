@@ -98,6 +98,13 @@ export function runGives(run: AnswerAnalysis, lists = false): RunGives {
   };
 }
 
+/** The names of a run's results a sentence rests on, one a line; what isn't a name is left out. */
+export const parseRunFigures = (value: unknown): string | undefined =>
+  [value]
+    .flat()
+    .filter((each) => typeof each === "string" && each.trim() !== "")
+    .join("\n") || undefined;
+
 /** What a report says of a sentence, which the figure that decides it is read from. */
 export interface SaidOfSentence {
   verdict: JudgedVerdict;
@@ -215,8 +222,17 @@ export function figuresFrom(
       shownCarries(chars, value),
     ) || [...digitsIn(chars)].some((digits) => gives.printed.has(digits) || quoted.has(digits));
   const missing = figures.filter((each) => !given(each));
-  const names = new Set([said.figure].flat().map((each) => String(each).trim()));
-  const named = gives.figures.filter((each) => names.has(each.name) || names.has(each.label));
+  const names = (parseRunFigures(said.figure) ?? "").split("\n").map((each) => each.trim());
+  const calledOneOf = (given: readonly string[]) =>
+    gives.figures.filter((each) =>
+      [each.name, each.label].some((name) => name && given.includes(name)),
+    );
+  // One text may list several names, and a label may hold a comma itself.
+  const whole = calledOneOf(names);
+  const named =
+    whole.length > 0
+      ? whole
+      : calledOneOf(names.flatMap((each) => each.split(/[,，、]/).map((name) => name.trim())));
   const carried = (chars: string, by: readonly RunFigure[]) =>
     by.filter((each) => shownCarries(chars, each.value));
   const rested = [

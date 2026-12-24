@@ -9,7 +9,7 @@ import { parseSentenceHandle } from "./inlineCitations";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import { reasonWithoutHandles } from "./reasonHandles";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
-import { isRunId } from "./runSource";
+import { isRunId, parseRunFigures } from "./runSource";
 
 export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
 
@@ -76,16 +76,13 @@ const buildReportCheckInputSchema = (
         replaced: z.array(citeEntry).optional().describe("On supported: older replaced sources."),
         change: z
           .object({
-            replace: z.string().describe("Exact sentence words to replace."),
+            replace: z.string().describe("Exact words to replace."),
             with: z.string().describe(changeWithDesc),
           })
           .optional()
           .describe("Fix for overstated/partly supported/contradicted when quotes state it."),
         run: z.string().optional().describe(runDesc),
-        figure: z
-          .union([z.string(), z.array(z.string())])
-          .optional()
-          .describe("With run: the name of its result this rests on."),
+        figure: z.preprocess(parseRunFigures, z.string().optional()),
         working: z
           .object({
             inputs: z
@@ -93,13 +90,11 @@ const buildReportCheckInputSchema = (
                 z.object({
                   name: z.string(),
                   value: z.number(),
-                  cite: citeEntry.describe(
-                    "Source holding this number, or the id of the run that gave it.",
-                  ),
+                  cite: citeEntry.describe("Its source, or run id."),
                 }),
               )
               .min(1),
-            expression: z.string().describe("Formula over input names."),
+            expression: z.string().describe("Over input names."),
             figure: z.string().describe("Result with unit."),
           })
           .optional()
@@ -107,7 +102,7 @@ const buildReportCheckInputSchema = (
         explanation: z
           .string()
           .optional()
-          .describe("One sentence in the note's language (omit on supported unless replaced)."),
+          .describe("One sentence, note's language (omit on supported unless replaced)."),
         opening: z
           .preprocess(parseOpeningFlag, z.boolean().optional())
           .describe("True if its frame's opening lines set its unit, scale, period or scope."),
