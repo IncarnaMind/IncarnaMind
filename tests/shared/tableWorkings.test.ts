@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { lastTotalOf, tableWorkings } from "../../src/shared/tableWorkings";
+import { lastTotalOf } from "../../src/shared/lastTotal";
+import { tableWorkings } from "../../src/shared/tableWorkings";
 import type { TotalRow } from "../../src/shared/totalSum";
 
 const tableOf = (rows: readonly (readonly string[])[]): TotalRow[] =>
@@ -140,6 +141,30 @@ describe("what is taken on a total, and the total under it", () => {
     ];
     const rows = [["Item", "Amount"], ...lines, ["Subtotal", "9.99"], ["VAT at 20%", "2.01"]];
     expect(said(rows)).toContain("2.01 = 20% × 9.99");
+  });
+});
+
+describe("a sheet that starts as a letter", () => {
+  const bill = [...LINES, ["Subtotal", "", "", "4,446.00"], ["VAT at 20%", "", "", "889.20"]];
+  const comesTo = [...RIGHT, "4,446.00 = sum", "889.20 = 20% × 4,446.00"];
+  test.each<Case>([
+    ["its lines, then the headings", [["Quotation"], ["Date: 22 December 2026"], [], EN], comesTo],
+    ["抬头在表头上面", [["报价单"], ["日期：2026年12月22日"], ZH], comesTo],
+    ["a number above the amounts", [["Invoice no.", "", "", "4711"], EN], comesTo],
+    ["no letter", [EN], comesTo],
+    [
+      "a row under the headings with no amount yet, which its total may count",
+      [["Quotation"], ["For the school"], EN, ["Desk", "2", "", ""]],
+      [...RIGHT, "889.20 = 20% × 4,446.00"],
+    ],
+  ])("%s", (_, above, expected) => {
+    expect(said([...above, ...bill])).toEqual(expected);
+  });
+
+  test("the sums a stored result rests on are read as before", () => {
+    expect(tableWorkings(tableOf([["Quotation"], ["For the school"], EN, ...bill])).sums).toEqual(
+      [],
+    );
   });
 });
 

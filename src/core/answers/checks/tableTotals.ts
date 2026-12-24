@@ -233,11 +233,12 @@ export function lineSumsReader(
     const known = read(line, wholeRow);
     if (!known) return null;
     const { table, figures, sums, alone, beside } = known;
+    const given = table.isWithheld ? [] : figures;
     let left = ROWS_NAMED;
     let id = 0;
     const gaps: { figure: LineFigure; gap: SumGap }[] = [];
     const workings: { figure: LineFigure; given: GivenWorking }[] = [];
-    for (const figure of figures.filter((each) => !each.agrees && each.sum)) {
+    for (const figure of given.filter((each) => !each.agrees && each.sum)) {
       const rows = rowsNamed(figure.sum?.rows ?? []);
       const size = rows.join().length;
       if (size > left) continue;
@@ -248,7 +249,7 @@ export function lineSumsReader(
         gap: { id: ++id, ...(heading && { column: heading }), total: says, rows, addsTo: gives },
       });
     }
-    for (const figure of figures.filter((each) => each.agrees || !each.sum))
+    for (const figure of given.filter((each) => each.agrees || !each.sum))
       workings.push({
         figure,
         given: {

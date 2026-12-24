@@ -8,7 +8,7 @@ import {
   takeTurns,
 } from "./diversePassages";
 import { periodPassages } from "./monthFiles";
-import { type NamedRow, namedRow, otherFormsIn } from "./namedRowPassages";
+import { type NamedRow, namedRow, ofMonth, otherFormsIn } from "./namedRowPassages";
 import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
 import { memoizedWindowOf } from "./passageWindows";
 import { periodRowFinder, type SearchIn } from "./periodRowPassages";
@@ -58,6 +58,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   const searched = searchIn(deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
   const byName = searchIn(deps.scope, FIGURE_SEARCH_PARAMETERS);
   const named = new Map<number, NamedRow<P>>();
+  const isOfMonth = ofMonth(deps.periods);
   const figures = sentences.map(({ text }, at) =>
     [deps.otherFigures?.(text), deps.rowNames?.[at] && otherFormsIn(text)]
       .filter(Boolean)
@@ -75,7 +76,8 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     const all = figures[at] ? takeTurns(await searched(figures[at]), words) : words;
     const name = deps.rowNames?.[at];
     const row =
-      name && namedRow(name, all, await byName(`${name} ${sentence.text} ${figures[at]}`));
+      name &&
+      namedRow(name, all, await byName(`${name} ${sentence.text} ${figures[at]}`), isOfMonth);
     if (row) named.set(at, row);
     found.push(row ? row.ranked : all);
   }

@@ -19,7 +19,7 @@ export const isRunningNumber = (text: string): boolean => RUNNING_NUMBER.test(te
  */
 function rowNameOf(element: Y.XmlElement, wholeRow: boolean): string | undefined {
   const { table, at } = billTableOf(element) ?? {};
-  const slots = table?.rows[at?.row ?? -1]?.slots ?? [];
+  const slots = table?.isWithheld ? [] : (table?.rows[at?.row ?? -1]?.slots ?? []);
   const names = slots.flatMap((slot, column) => {
     const text = slot?.across || slot?.header ? "" : (slot?.text.trim() ?? "");
     return text && !figureOf(text) && !isRunningNumber(text)

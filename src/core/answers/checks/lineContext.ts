@@ -1,8 +1,10 @@
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { takesOnlyAt } from "../../../shared/cellLists";
 import type { Verification } from "../../../shared/verification";
+import { billTableOf } from "./billTables";
 import { numbersOfBlock } from "./citedNumbers";
 import {
+  layOutAsGiven,
   type SentenceContext,
   sectionsRead,
   sentenceContext,
@@ -39,11 +41,17 @@ export function contextReader(
   const grids = new Map<Y.XmlElement, TableLayout>();
   const read = sectionsRead();
   const sumsOf = lineSumsReader(verification);
+  const inNote = (element: Y.XmlElement): LineContext => {
+    const { table, cell } = billTableOf(element) ?? {};
+    const itsTable = cell?.parent?.parent;
+    if (table?.isWithheld && itsTable instanceof Y.XmlElement) layOutAsGiven(itsTable, grids);
+    return sentenceContext(element, grids, true, title, read);
+  };
   const framed = (element: Y.XmlElement): LineContext =>
     perCellWorkbook
       ? workbookCellHeadings(element, workbookCells, tableCache)
       : verification === null
-        ? sentenceContext(element, grids, true, title, read)
+        ? inNote(element)
         : !verification.sheets
           ? fileLineContext(element, grids, title, read, tableCache)
           : {};

@@ -78,9 +78,13 @@ function typedBook(rows: Rows) {
   return book.xlsx();
 }
 
-const noteTable = (rows: Rows, headed: boolean) => ({
+/** What of a Note's table the User left out of what a model is sent: all of it, or a cell's words. */
+export type LeftOut = "table" | { cell: string };
+const included = (isOut: boolean) => (isOut ? { includeInContext: false } : {});
+
+const noteTable = (rows: Rows, headed: boolean, leftOut?: LeftOut) => ({
   type: "table",
-  attrs: { id: randomUUID() },
+  attrs: { id: randomUUID(), ...included(leftOut === "table") },
   content: rows.map((cells, at) => ({
     type: "tableRow",
     content: cells.map((text) => ({
@@ -89,7 +93,10 @@ const noteTable = (rows: Rows, headed: boolean) => ({
       content: [
         {
           type: "paragraph",
-          attrs: { id: randomUUID() },
+          attrs: {
+            id: randomUUID(),
+            ...included(typeof leftOut === "object" && leftOut.cell === text),
+          },
           content: text ? [{ type: "text", text }] : [],
         },
       ],
@@ -124,15 +131,17 @@ async function judge(
   verdict: Verdicts = "supported",
   quotes = true,
   again?: Again,
-): Promise<{ lines: Drawn[]; rules: string; reports: string[] }> {
+): Promise<{ lines: Drawn[]; rules: string; reports: string[]; pages: string[] }> {
   const lines: Drawn[] = [];
   const reports: string[] = [];
+  const pages: string[] = [];
   let rules = "";
   let cite: string | undefined;
   let call = await called(agent, "check_mind_yourself", { mindId });
   for (let calls = 0; calls < 12; calls++) {
     expect(call.refused, call.text).toBe(false);
     const page = call.given as unknown as Page;
+    pages.push(call.text);
     rules += page.how ?? "";
     if (!page.task) break;
     if (!page.sentences?.length) {
@@ -172,7 +181,7 @@ async function judge(
     });
     reports.push(call.text);
   }
-  return { lines, rules, reports };
+  return { lines, rules, reports, pages };
 }
 
 export const all = (line: Drawn) => (line.sums ?? []).map(({ id }) => id);
@@ -189,6 +198,8 @@ export interface Checked {
   rules: string;
   /** What the AI was answered to each of its reports. */
   reports: string[];
+  /** All it was given to check, as it was written to it. */
+  pages: string[];
   check(flags: Flags): Promise<void>;
 }
 
@@ -202,6 +213,7 @@ export async function checkTotals(
     verdict = "supported",
     quotes = true,
     again,
+    leftOut,
     printer,
     after = [],
   }: {
@@ -210,12 +222,13 @@ export async function checkTotals(
     /** Whether the AI quotes a Passage for its verdicts. */
     quotes?: boolean;
     again?: Again;
+    leftOut?: LeftOut;
     printer?: Printer;
     after?: readonly string[];
   } = {},
 ): Promise<Checked> {
   let told = flags;
-  let seen: Awaited<ReturnType<typeof judge>> = { lines: [], rules: "", reports: [] };
+  let seen: Awaited<ReturnType<typeof judge>> = { lines: [], rules: "", reports: [], pages: [] };
   const own = runner(async (agent, request) => {
     // A longer Note is shared out over several runs at once.
     const its = await judge(agent, mindIdOf(request), told, verdict, quotes, again);
@@ -223,6 +236,7 @@ export async function checkTotals(
       lines: [...seen.lines, ...its.lines],
       rules: seen.rules + its.rules,
       reports: [...seen.reports, ...its.reports],
+      pages: [...seen.pages, ...its.pages],
     };
     return { kind: "finished", reply: "" };
   });
@@ -254,7 +268,11 @@ export async function checkTotals(
   if (route === "note") {
     const { id } = await core.createMind({ title: "Sales", folderId: folder.id });
     const mind = await connectToMind(core, id);
-    writeMind(mind, [note(intro), noteTable(rows, headed), ...after.map((each) => note(each))]);
+    writeMind(mind, [
+      note(intro),
+      noteTable(rows, headed, leftOut),
+      ...after.map((each) => note(each)),
+    ]);
     await mind.settled();
     const check = async (next: Flags) => {
       told = next;
@@ -354,4 +372,17 @@ export function retype(client: Checked["client"], from: string, to: string): voi
       return child instanceof Y.XmlElement && visit(child);
     });
   expect(client.doc.transact(() => visit(client.blocks))).toBe(true);
+}
+
+/** Leaves the cell of a Note that reads `text` out of what a model is sent, or lets it in again. */
+export function switchCell(client: Checked["client"], text: string, isOut: boolean): void {
+  const found = [...client.blocks.createTreeWalker((node) => node instanceof Y.XmlElement)].find(
+    (each) =>
+      each instanceof Y.XmlElement &&
+      each.nodeName === "paragraph" &&
+      each.toString().includes(`>${text}<`),
+  );
+  if (!(found instanceof Y.XmlElement)) throw new Error(`No cell reads ${text}.`);
+  if (isOut) found.setAttribute("includeInContext", false as unknown as string);
+  else found.removeAttribute("includeInContext");
 }

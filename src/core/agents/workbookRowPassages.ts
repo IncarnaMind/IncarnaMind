@@ -15,7 +15,7 @@ import {
   selectSearchedCheckPassages,
 } from "./diversePassages";
 import { periodPassages } from "./monthFiles";
-import { withNaming } from "./namedRowPassages";
+import { ofMonth, withNaming } from "./namedRowPassages";
 import type { TextPeriods } from "./ownPeriodPassages";
 import { fromHeading, type PassageStatements } from "./passageStatements";
 import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
@@ -146,7 +146,9 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   }
   for (const [at, { row }] of sentences.entries()) {
     const near = found[at];
-    if (row && near) found[at] = withNaming(row, near, byName.get(row) ?? []);
+    if (row && near) {
+      found[at] = withNaming(row, near, byName.get(row) ?? [], ofMonth(deps.periods));
+    }
   }
   const figures = sentences.map((sentence) =>
     sentence.cell && !sentence.row?.trim() ? workbookFigureOf(sentence.text) : null,

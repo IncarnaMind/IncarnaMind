@@ -9,12 +9,14 @@ import { checkedFilesCore } from "../helpers/checkedFiles";
 import {
   checkTotals,
   type Drawn,
+  type LeftOut,
   lineOf,
   none,
   type Rows,
   retype,
   sales,
   shownOn,
+  switchCell,
   type Told,
 } from "../helpers/checkedTables";
 import { writeSourceFile } from "../helpers/documents";
@@ -127,6 +129,47 @@ describe.each(["file", "own-app", "note", "workbook"] as const)("a bill checked 
 });
 
 // protects=a figure whose working the AI confirmed reads "Adds up" when the AI calls it supported and quotes nothing for it (#5150); fails_when=it reads "Not checked", or a line that says more than its figures reads "Adds up"
+// protects=a workbook's subtotal is worked out from its lines where the quotation's own lines stand above their headings (#5150); fails_when=the empty cells beside "Date: 22 December 2026" count as parts that can't be read, and a right subtotal reads "Not in the Documents"
+test.each(["en", "zh-CN"] as const)(
+  "a workbook that starts as a letter has its subtotal worked out (%s)",
+  async (language) => {
+    const en = language === "en";
+    const [head = [], ...rest] = bill(language).map((row) =>
+      row.map((each) => each.replaceAll(",", "").replace(/\.00$/u, "")),
+    );
+    const rows = [
+      [en ? "Quotation" : "报价单"],
+      [en ? "Prepared for Northgate School" : "客户：北门小学"],
+      en
+        ? ["Date: 22 December 2026", "", "No.", "4711"]
+        : ["日期：2026年12月22日", "", "编号", "4711"],
+      [],
+      [en ? "No." : "序号", ...head],
+      ...rest.map((row, at) => [at < 3 ? String(at + 1) : "", ...row]),
+    ];
+    const at = await checkTotals("workbook", language, rows, meant, NOT_FOUND);
+    const subtotal = at.lines.find(({ text }) => text === "4446");
+    expect(subtotal?.sums).toBeUndefined();
+    expect(subtotal?.workings).toEqual([
+      {
+        id: 1,
+        figure: "4446",
+        working: en
+          ? "the sum of the 3 rows above it, Shelf to Chair"
+          : "the sum of the 3 rows above it, 墙架 to 椅子",
+        comesTo: "4,446",
+        agrees: true,
+      },
+    ]);
+    expect(await shownOn(at, language, "4446", en ? "Subtotal" : "小计")).toMatchObject({
+      shown: { state: "works-out" },
+      onWrongRow: false,
+    });
+    await at.core.close();
+  },
+  60_000,
+);
+
 describe.each(["file", "note", "workbook"] as const)("supported without a quote by %s", (route) => {
   test.each(["en", "zh-CN"] as const)(
     "a figure that needs nothing else adds up, a row left without a quote doesn't (%s)",
@@ -354,6 +397,64 @@ describe("a bill corrected in the Note", () => {
     await at.core.close();
   }, 60_000);
 });
+
+// protects=ADR-0022: nothing of a table the User left out of an AI's reading, or that holds a cell they left out, reaches it through a figure worked out from it (#5150); fails_when=the total is given beside the amount in words, or the cell's words are given with another row's total
+test.each(["en", "zh-CN"] as const)(
+  "a left-out table or cell gives an AI nothing (%s)",
+  async (language) => {
+    const { after } = WORDS[language];
+    const rows = bill(language, { line: "1,728.00" });
+    const label = language === "en" ? "Locker" : "储物柜";
+    const given = async (leftOut?: LeftOut) => {
+      const at = await checkTotals("note", language, rows, none, {
+        ...NOT_FOUND,
+        after: [after],
+        leftOut,
+      });
+      await at.core.close();
+      return at;
+    };
+    const words = (lines: Drawn[]) => lines.find(({ text }) => text === after);
+    const all = await given();
+    expect(words(all.lines)?.workings).toMatchObject([{ comesTo: "5,335.20" }]);
+    expect(all.pages.join()).toContain(label);
+
+    const besideTable = await given("table");
+    expect(besideTable.lines.map(({ text }) => text)).toContain(after);
+    expect(JSON.stringify(besideTable.lines)).not.toMatch(/workings|sums/);
+    expect(besideTable.pages.join()).not.toContain("5,335.20");
+
+    const besideCell = await given({ cell: label });
+    expect(besideCell.lines.map(({ text }) => text)).toContain("4,446.00");
+    expect(JSON.stringify(besideCell.lines)).not.toMatch(/workings|sums/);
+    expect(besideCell.pages.join()).not.toContain(label);
+  },
+  90_000,
+);
+
+test("a cell left out later leaves the results standing, and is given again once let in", async () => {
+  const at = await checkTotals("note", "en", bill("en"), meant, NOT_FOUND);
+  const asked = async () => {
+    const lines: Drawn[] = [];
+    await at.check((line) => {
+      lines.push(line);
+      return meant(line);
+    });
+    return lines;
+  };
+  switchCell(at.client, "Locker", true);
+  expect((await shownOn(at, "en", "5,335.20")).shown).toEqual({ state: "works-out" });
+  retype(at.client, "58.00", "64.00");
+  const without = await asked();
+  expect(without.map(({ text }) => text)).toContain("5,335.20");
+  expect(JSON.stringify(without)).not.toMatch(/Locker|workings|sums/);
+
+  switchCell(at.client, "Locker", false);
+  retype(at.client, "64.00", "58.00");
+  retype(at.client, "924.00", "925.00");
+  expect((await asked()).find(({ text }) => text === "925.00")?.workings).toHaveLength(1);
+  await at.core.close();
+}, 90_000);
 
 test("a Note made from a checked file keeps its results", async () => {
   const at = await checkTotals("file", "en", bill("en"), meant, {

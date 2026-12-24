@@ -7,9 +7,7 @@ import {
   chartPoints,
   drawnSeries,
   givesValue,
-  gridOfTable,
   readChart,
-  type SourceGrid,
 } from "../../../shared/charts";
 import { figureRunsFor, keptBinding } from "../../../shared/figureRuns";
 import {
@@ -46,7 +44,6 @@ import {
   CITATION_NODE,
   INCLUDE_IN_CONTEXT_ATTRIBUTE,
   type TextStretch,
-  WORD_CHANGE_ID,
 } from "../../api";
 import { layout, textBlocksOf } from "../../proposals/write";
 import { recordCiteSpans } from "../../recordCites/parser";
@@ -62,6 +59,7 @@ import { holderOf, isFootnote, notedWords } from "./footnotes";
 import { plainWords, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { splitSectionLines } from "./sectionLines";
 import { isTableCaption, type SelectedSentence, wordsOf, wordsReader } from "./sentences";
+import { givenStructureOf, type TableStructure, tableStructureOf } from "./tableStructure";
 
 /** A scale word said of the text: "in thousands", "as millions of litres", "thousands of USD", "(bn)"; never "thousands of customers". */
 const SCALE_WORDS = new RegExp(
@@ -164,17 +162,6 @@ export interface FigureOccurrence extends CheckFigure {
   };
 }
 
-interface TableRowLayout {
-  rowLabel: string;
-  rowText: string;
-  /** The heading of each of the row's columns above it, by the column's place in the row. */
-  columnLabels: readonly string[];
-  /** The row's cells' columns, in order: the columns a rowspan doesn't continue. */
-  anchors: readonly number[];
-  /** A row above that only names a group ("Revenue:", its other cells empty), which heads this one. */
-  section: string;
-}
-
 export interface TableLayout extends TableStructure {
   caption: string;
   captionFromHeading: boolean;
@@ -183,87 +170,16 @@ export interface TableLayout extends TableStructure {
   headerReads: Map<number, { row: HeaderRow; under: Map<string, HeaderRead> }>;
 }
 
-/** A first column that numbers its rows: its cells are not the rows' names. */
-const ROW_NUMBERS = /^\s*(?:序号|序號|项次|項次|编号|編號|#|no\.?|nr\.?)\s*$/iu;
-/** A first column headed by a period holds that period's values, not the rows' names. */
-const PERIOD_HEADING =
-  /^\s*(?:(?:fy|cy|year|年度)\s*)?(?:\d{4}\s*年?|[QH][1-4](?:\s+\d{2,4})?)\s*$/iu;
-
-/**
- * The words naming a row in a figure's label. A first column that numbers its rows (序号, #) names
- * none of them: the name is the row's next cell that isn't a figure, or none. A first column
- * headed by a period (2024年) holds values, so a figure there names no row, while a genuine label
- * keeps its words. Elsewhere the first cell is the name, a year among the rows included.
- */
-function rowLabelOf(
-  slots: TableLayout["grid"][number],
-  headings: readonly { text: string }[],
-): string {
-  const first = slots[0]?.text ?? "";
-  const heading = headings[0]?.text ?? "";
-  /** Whether a cell's words are one figure, a number with its currency and scale, not a name. */
-  const isFigure = (text: string) => {
-    const words = text.trim();
-    const read = readFigures(words, documentFigureContext([{ text: words }]));
-    return read.length === 1 && read[0]?.chars === words;
-  };
-  if (ROW_NUMBERS.test(heading))
-    return (
-      slots
-        .slice(1)
-        .find((slot) => slot !== null && slot.text.trim() !== "" && !isFigure(slot.text))?.text ??
-      ""
-    );
-  return PERIOD_HEADING.test(heading) && isFigure(first) ? "" : first;
+/** Has `layouts` read a table with nothing of what the User left out in it. */
+export function layOutAsGiven(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout>): void {
+  tableLayout(table, layouts, givenStructureOf);
 }
 
-interface TableStructure {
-  grid: SourceGrid;
-  rows: TableRowLayout[];
-  rowIndex: Map<Y.XmlElement, number>;
-  /** Where each cell stands in its row: its row is read once, not once for each of its cells (#4972). */
-  cellIndex: Map<Y.XmlElement, number>;
-}
-
-/** A top-level table's own grid and row metadata, built once until the table changes (#2512, #2523). */
-export const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
-  const grid = gridOfTable(nodeOf(table), WORD_CHANGE_ID);
-  const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const columns = grid.reduce((most, slots) => Math.max(most, slots.length), 0);
-  // Each cell's read counts this once, not once for each cell (#2523).
-  countFigureSteps(rows.length * (columns + 1));
-  const headings = Array.from({ length: columns }, () => ({ seen: new Set<string>(), text: "" }));
-  const placed: TableRowLayout[] = [];
-  const rowIndex = new Map<Y.XmlElement, number>();
-  const cellIndex = new Map<Y.XmlElement, number>();
-  let section = "";
-  for (const [index, row] of rows.entries()) {
-    const slots = grid[index] ?? [];
-    rowIndex.set(row, index);
-    let at = 0;
-    for (const cell of row.toArray()) if (cell instanceof Y.XmlElement) cellIndex.set(cell, at++);
-    placed.push({
-      rowLabel: rowLabelOf(slots, headings),
-      rowText: slots.map((slot) => slot?.text ?? "").join(" | "),
-      columnLabels: headings.map((heading) => heading.text),
-      anchors: slots.flatMap((slot, column) => (slot && !slot.continued ? [column] : [])),
-      section,
-    });
-    // A row that only names a group ("Revenue:", its other cells empty) heads the rows below it, so
-    // a "Total" under it is that group's.
-    if (slots[0]?.text && !slots[0].header && slots.slice(1).every((slot) => !slot?.text))
-      section = slots[0].text;
-    for (const [column, slot] of slots.entries()) {
-      const heading = headings[column];
-      if (!heading || !slot?.header || !slot.text || heading.seen.has(slot.text)) continue;
-      heading.seen.add(slot.text);
-      heading.text = heading.text ? `${heading.text}\n${slot.text}` : slot.text;
-    }
-  }
-  return { grid, rows: placed, rowIndex, cellIndex };
-});
-
-function tableLayout(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout>): TableLayout {
+function tableLayout(
+  table: Y.XmlElement,
+  layouts: Map<Y.XmlElement, TableLayout>,
+  read = tableStructureOf,
+): TableLayout {
   const known = layouts.get(table);
   if (known) return known;
   const before = table.prevSibling;
@@ -271,7 +187,7 @@ function tableLayout(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout
     before instanceof Y.XmlElement && before.nodeName !== "table" ? plainWords(before) : "";
   countFigureSteps(caption.length);
   const layout: TableLayout = {
-    ...tableStructureOf(table),
+    ...read(table),
     caption,
     captionFromHeading: before instanceof Y.XmlElement && before.nodeName === "heading",
     headerReads: new Map(),

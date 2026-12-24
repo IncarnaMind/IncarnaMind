@@ -417,7 +417,9 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       },
     });
 
-    expect(queries).toHaveLength(5);
+    // Each cell is searched for, then each row by its name.
+    expect(queries).toHaveLength(7);
+    expect(queries.slice(5)).toEqual(["Terminal T001", "Terminal T002"]);
     expect(queries[2]).toContain("Crew");
 
     const packed = fitWorkbookCheckPassages(
@@ -1789,8 +1791,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       },
     );
 
-    // Identical query for cell 1 and cell 2 runs deps.search exactly once (query dedupe).
-    expect(searchCalls).toBe(1);
+    // Cells 1 and 2 share one search by their words and one by their row's name (query dedupe).
+    expect(searchCalls).toBe(2);
     const first = resolved[0];
     expect(first).toBeDefined();
     // docPrivate left inScope between search and refreshScope -> must never be rescued.

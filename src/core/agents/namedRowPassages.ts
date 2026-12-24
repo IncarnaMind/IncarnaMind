@@ -5,6 +5,7 @@
  */
 import { keywordTerms } from "../documents/keywords";
 import { takeTurns } from "./diversePassages";
+import type { TextPeriods } from "./ownPeriodPassages";
 import { FIGURE } from "./passageStatements";
 import { textHoldsRow } from "./workbookCellCover";
 import { workbookFigureOf } from "./workbookFigureForms";
@@ -29,13 +30,24 @@ export interface NamedRow<P> {
   readonly terms: readonly string[];
 }
 
+/** Whether a Document is for a part of a year. */
+export type IsOfMonth = (documentId: string) => boolean;
+
+/** Each month's file names the same rows, so a row's period picks among them, not its name. */
+export const ofMonth =
+  (periods: TextPeriods | undefined): IsOfMonth =>
+  (documentId) =>
+    periods?.periodOf(documentId)?.part !== undefined;
+
 /** What was `found` for a row called `name`, with the Passages of `byName` that name it first. */
 export function namedRow<P extends WorkbookPassageCandidate>(
   name: string,
   found: readonly P[],
   byName: readonly P[],
+  isOfMonth: IsOfMonth,
 ): NamedRow<P> {
-  const holds = (passage: P) => textHoldsRow(passage.text ?? "", name);
+  const holds = ({ documentId, text = "" }: P) =>
+    textHoldsRow(text, name) && !isOfMonth(documentId);
   const best = new Map<string, string>();
   const naming = takeTurns(byName, found).filter((passage) => {
     if (!holds(passage)) return false;
@@ -58,12 +70,13 @@ export function withNaming<P extends WorkbookPassageCandidate>(
   name: string,
   found: readonly P[],
   byName: readonly P[],
+  isOfMonth: IsOfMonth,
 ): readonly P[] {
   const known = new Set(found.map(({ documentId }) => documentId));
   const last = Math.max(found.length, ...found.map(({ rank }) => rank ?? 0));
   return [
     ...found,
-    ...namedRow(name, [], byName)
+    ...namedRow(name, [], byName, isOfMonth)
       .naming.filter(({ documentId }) => !known.has(documentId))
       .map((passage, at) => ({ ...passage, rank: last + at + 1 })),
   ];

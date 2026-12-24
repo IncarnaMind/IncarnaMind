@@ -275,19 +275,25 @@ test("a workbook checked cell by cell by the User's own AI: B2, same-row B3 & D3
         };
       });
 
-      const reported = await agent.callTool({
-        name: "report_check",
-        arguments: { mindId, task: given.task, results },
-      });
+      const report = (some: typeof results) =>
+        agent.callTool({
+          name: "report_check",
+          arguments: { mindId, task: given.task, results: some },
+        });
+      // A quote that also gives the cell's own number, for another quarter, is asked about once.
+      const first = await report(results);
+      const asked = [b2.n, e5.n];
+      expect(first.structuredContent).toMatchObject({ marked: 12, unreported: asked });
+      const reported = await report(results.filter(({ n }) => asked.includes(n)));
       expect(reported.isError ?? false).toBe(false);
       // Zero changesNotKept (no not-once) and zero unreported/unconfirmed cells. The report ends the
       // check, so it says so and counts the Note as its page does: the nine right cells hold no
       // Citation, so they read as can be cited (#3948).
       expect(reported.structuredContent).toMatchObject({
-        marked: 14,
+        marked: 2,
         unconfirmed: [],
         unreported: [],
-        next: translate("en", "agents.check.counted"),
+        next: expect.stringContaining(translate("en", "agents.check.counted")),
         counts: { needLook: 5, canBeCited: 9 },
       });
     } finally {

@@ -1,16 +1,13 @@
 /** A Note's tables as their figures are worked out from one another (#2994, #5150). */
 import * as Y from "yjs";
 import { figureOf } from "../../../shared/columnFigures";
+import { type LastTotal, lastTotalOf } from "../../../shared/lastTotal";
 import { perBlockText } from "../../../shared/memo";
-import {
-  type LastTotal,
-  lastTotalOf,
-  type Place,
-  type TableWorking,
-  tableWorkings,
-} from "../../../shared/tableWorkings";
+import { type Place, type TableWorking, tableWorkings } from "../../../shared/tableWorkings";
 import type { TotalRow, TotalSlot, TotalSum } from "../../../shared/totalSum";
 import { readRole } from "../../figureScheduleLookups";
+import { isLeftOut } from "./checkedWords";
+import { leftOut } from "./figureOccurrences";
 import { wordsOf } from "./sentences";
 import { cellAround } from "./workbookCellTree";
 
@@ -28,6 +25,11 @@ export interface BillTable {
   few: readonly number[];
   /** The last total of the table, which an amount in words is of. */
   total: LastTotal | null;
+  /**
+   * It is, or holds, words the User left out of what a model is sent (ADR-0022): no model is given
+   * a figure or a name of it, and what a result kept of it stands.
+   */
+  isWithheld: boolean;
 }
 
 const childrenOf = (element: Y.XmlElement): Y.XmlElement[] =>
@@ -85,6 +87,9 @@ function readTable(table: Y.XmlElement): BillTable {
     workings: Map.groupBy(workings, ({ row }) => row),
     few: figured.length > 2 ? [] : figured,
     total: lastTotalOf(read),
+    isWithheld:
+      isLeftOut(table) ||
+      !table.createTreeWalker((node) => node instanceof Y.XmlElement && leftOut(node)).next().done,
   };
 }
 

@@ -182,6 +182,7 @@ describe("the sources of the period a report is for", () => {
           documentsOf(given.get(text)).map((name) => `${name}.xlsx`),
           text,
         ).toEqual(expect.arrayContaining([monthFile(language, 13), monthFile(language, 12)]));
+        expect(given.get(text), text).toHaveLength(3);
         expect(documentsOf(given.get(text))).not.toContain(
           monthFile(language, 0).replace(".xlsx", ""),
         );

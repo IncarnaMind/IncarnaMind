@@ -7,6 +7,7 @@
 import { type FigureStyle, figureOf, perText, readAlike } from "./columnFigures";
 import { writtenLike } from "./figureSchedule";
 import { type Figure, readFigures } from "./figures";
+import { below, headingRow } from "./letterRows";
 import { added, runningSums } from "./runningSums";
 import {
   type Cell,
@@ -309,11 +310,11 @@ export interface Workings {
   workings: TableWorking[];
 }
 
-/** Every figure of a table that others in it work out, one working each. */
-export function tableWorkings(rows: readonly TotalRow[]): Workings {
+const isAt = (at: Place) => (each: Place) => each.row === at.row && each.column === at.column;
+
+function workingsIn(rows: readonly TotalRow[]): Workings {
   const sums = totalSums(rows);
   const running = runningSums(rows, sums);
-  const isAt = (at: Place) => (each: Place) => each.row === at.row && each.column === at.column;
   const totals = [
     ...running.map((sum) => ofSum(sum, added(sum))),
     ...sums.filter((sum) => !running.some(isAt(sum))).map((sum) => ofSum(sum)),
@@ -331,21 +332,13 @@ export function tableWorkings(rows: readonly TotalRow[]): Workings {
   return { sums, workings: [...totals, ...rest.filter((each) => !totals.some(isAt(each)))] };
 }
 
-export interface LastTotal extends Place {
-  label: string;
-  figure: Figure;
-}
-
-/** A table's last total: of its last row with one, the figure furthest right. */
-export function lastTotalOf(rows: readonly TotalRow[]): LastTotal | null {
-  const width = Math.max(0, ...rows.map(({ slots }) => slots.length));
-  let last: LastTotal | null = null;
-  for (let column = 1; column < width; column++) {
-    const total = columnOf(rows, column, false).cells.findLast(
-      ({ role, figure }) => role !== "detail" && figure !== null,
-    );
-    if (total?.figure && total.row >= (last?.row ?? 0))
-      last = { row: total.row, column, label: total.label, figure: total.figure };
-  }
-  return last;
+/** Every figure of a table that others in it work out, one working each. */
+export function tableWorkings(rows: readonly TotalRow[]): Workings {
+  const { sums, workings } = workingsIn(rows);
+  const head = headingRow(rows);
+  if (head === 0) return { sums, workings };
+  const kept = workings.filter(({ sum }) => sum && sums.includes(sum));
+  const own = workingsIn(rows.slice(head)).workings.map((each) => below(head, each));
+  const all = [...kept, ...own.filter((each) => !kept.some(isAt(each)))];
+  return { sums, workings: [...all, ...workings.filter((each) => !all.some(isAt(each)))] };
 }

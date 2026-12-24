@@ -72,8 +72,8 @@ const buildReportCheckInputSchema = (
         n: z.number().int(),
         verdict: z.enum(OWN_VERDICT_WORDS),
         cites: z.array(citeEntry).optional().describe(citeDesc),
-        otherwise: z.array(citeEntry).optional().describe("Sources that say otherwise."),
-        replaced: z.array(citeEntry).optional().describe("On supported: older replaced sources."),
+        otherwise: z.array(citeEntry).optional(),
+        replaced: z.array(citeEntry).optional().describe("On supported: older sources."),
         change: z
           .object({
             replace: z.string().describe("Exact words to replace."),
@@ -107,7 +107,7 @@ const buildReportCheckInputSchema = (
           ),
         opening: z
           .preprocess(parseOpeningFlag, z.boolean().optional())
-          .describe("True if its frame's opening lines set its unit, scale, period or scope."),
+          .describe("If its frame's opening lines set its unit, scale, period or scope."),
         // The rules on a page with `sums` or `workings` say what these are; here they are in every conversation's request.
         doesntAddUp: z.preprocess(parseSumIds, z.array(z.number()).optional()),
         worksOut: z.preprocess(parseSumIds, z.array(z.number()).optional()),
