@@ -230,6 +230,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect.poll(async () => (await urlsOpened(running)).length).toBe(1);
       expect((await urlsOpened(running))[0]).toMatch(/^https:\/\/([\w-]+\.)*soniox\.com\//);
       await acceptPlainTextKeys(window, meetings);
+      const service = meetings.getByTestId("setup-transcription-service");
+      await service.selectOption("deepgram");
+      await expect(service).toHaveValue("deepgram");
+      await expect(meetings.getByTestId("setup-cloud")).toContainText("Deepgram");
       await meetings.getByTestId("setup-transcription-key").fill("sk-fake-12345");
       await capture(window, `meetings-key-${language}`);
       await pointAndClick(window, meetings.getByTestId("setup-skip"));

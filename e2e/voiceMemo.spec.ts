@@ -163,6 +163,10 @@ for (const [language, width] of [
       expect(await mindCount(window)).toBe(1);
       expect((await memosOf(window))[0]).toMatchObject({ status: "recording", systemAudio: false });
 
+      await pointAndClick(window, bar.getByTestId("meeting-pause"));
+      await expect(bar).toHaveAttribute("data-status", "paused");
+      await pointAndClick(window, bar.getByTestId("meeting-resume"));
+      await expect(bar).toHaveAttribute("data-status", "recording");
       await heard(window, 2);
       await pointAndClick(window, bar.getByTestId("meeting-stop"));
       const ready = window.getByTestId("meeting-agent-notes");

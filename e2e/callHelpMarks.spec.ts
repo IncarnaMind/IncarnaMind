@@ -10,6 +10,7 @@ import {
   launchApp,
   panelOf,
   panelOpen,
+  pointAndClick,
   pressHelp,
   pressHelpPrompt,
   recordMeeting,
@@ -423,6 +424,11 @@ for (const call of CALLS) {
     const whole = again.getByTestId("help-option").first().getByTestId("help-quote");
     await expect(whole).toHaveAttribute("data-state", "found");
     expect(await whole.getAttribute("data-held")).toBeNull();
+    // A click on the ✓ says what it means.
+    const mark = whole.getByTestId("help-quote-found");
+    const means = await mark.getAttribute("aria-label");
+    await pointAndClick(shown, mark);
+    await expect(shown.getByRole("tooltip")).toHaveText(means ?? "");
     expect((await topOf(whole)).height).toBeGreaterThan(after.room.height);
     await shot(shown, `call-help-quotes-held-anew-${call.interface}`);
     await app.close();
