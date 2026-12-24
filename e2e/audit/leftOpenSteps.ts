@@ -4,7 +4,6 @@ import { type ElectronApplication, expect, type Page } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
 import { deck, OPERATIONS, STATION_COSTS, SURVEY, workbook } from "../../tests/helpers/bikeShare";
 import { buildPdf } from "../../tests/helpers/pdf";
-import { openFromAllByKey } from "../all";
 import {
   addDocuments,
   createDataFolder,
@@ -177,14 +176,38 @@ export async function closeFront({ window }: Day) {
   await settle(window);
 }
 
+const names = new Map<string, string>();
+/** Found by its name, as in a Library too long to look through. */
+async function openByName(window: Page, kind: "mind" | "document", id: string) {
+  const name =
+    names.get(id) ??
+    (await window.evaluate(async (wanted) => {
+      const core = (globalThis as unknown as Core).incarnamind;
+      return (
+        (await core.listMinds()).find((each) => each.id === wanted)?.title ??
+        (await core.listDocuments()).find((each) => each.id === wanted)?.name ??
+        ""
+      );
+    }, id));
+  names.set(id, name);
+  await window.keyboard.press("ControlOrMeta+k");
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.insertText(name);
+  const item = window
+    .locator(`[data-testid="palette-item"][data-kind="${kind}"][data-key*="${id}"]`)
+    .first();
+  await item.click({ timeout: 20_000 });
+  await expect(window.getByTestId("palette")).toBeHidden();
+}
+
 export async function openNote(day: Day, id: string) {
-  await openFromAllByKey(day.window, `mind:${id}`);
+  await openByName(day.window, "mind", id);
   await expect(frontMind(day.window)).toHaveAttribute("data-mind-id", id);
   await expect(frontMind(day.window).getByTestId("mind-editor")).toBeVisible();
 }
 
 export async function openDocument(day: Day, id: string, shown: string) {
-  await openFromAllByKey(day.window, `document:${id}`);
+  await openByName(day.window, "document", id);
   await expect(day.window.locator(shown).first()).toBeVisible({ timeout: 20_000 });
   await settle(day.window);
 }
@@ -330,7 +353,7 @@ export const STEPS: Record<string, (day: Day) => Promise<void>> = {
     await runCommand(day.window, "window.new", "New Window");
     const second = await created;
     await expect(second.getByTestId("sidebar")).toBeVisible({ timeout: 20_000 });
-    await openFromAllByKey(second, `mind:${day.notes[1]}`);
+    await openByName(second, "mind", day.notes[1] ?? "");
     await expect(frontMind(second)).toBeVisible();
     const id = new URL(second.url()).searchParams.get("window");
     const closed = second.waitForEvent("close");

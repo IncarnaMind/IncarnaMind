@@ -361,9 +361,11 @@ for (const how of ["quit", "ended in Task Manager"] as const)
       const from = Date.now();
       if (how === "quit") await day.app.close();
       else {
-        const closed = day.app.waitForEvent("close");
-        endProcess(await pidOf(day.app));
-        await closed;
+        const pid = await pidOf(day.app);
+        endProcess(pid);
+        await expect
+          .poll(() => allProcesses().some((each) => each.pid === pid), { timeout: 20_000 })
+          .toBe(false);
       }
       say(`  gone after ${Date.now() - from} ms`);
       for (const at of [2_000, 8_000, 20_000]) {
@@ -375,9 +377,6 @@ for (const how of ["quit", "ended in Task Manager"] as const)
         if (at === 20_000) still += left.length;
         if (left.length === 0) break;
       }
-      await letGo(key);
-      await writeOwnAiScenario(folders.ai, { mode: "plain-reply" });
-      await wait(3_000);
       const again = await launchApp(folders.data, {
         home: folders.home,
         ownAi: join(folders.bin, "claude.cmd"),
@@ -393,6 +392,14 @@ for (const how of ["quit", "ended in Task Manager"] as const)
             `${each.status} ${Math.round(each.recordedMs / 1000)} s ${each.transcript?.state}`,
         ),
       );
+      await wait(15_000);
+      const later = stillRunning(tree);
+      say(
+        `  LEFT 15 s after it opened again: ${later.length} ${later.map((each) => each.name).join(", ")}`,
+      );
+      for (const each of later) endProcess(each.pid);
+      await letGo(key);
+      await writeOwnAiScenario(folders.ai, { mode: "plain-reply" });
       say(`  opened again: last question ${turn.outcome}, recordings ${JSON.stringify(meetings)}`);
     }
     await day.app.close();
