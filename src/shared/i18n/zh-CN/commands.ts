@@ -101,7 +101,6 @@ export const messages = {
   "commands.value.zh": "中文",
   "commands.window.alreadyChecking": "正在核对“{name}”",
   "commands.window.closed": "“{command}”完成之前，窗口已关闭。",
-  "commands.window.notOffered": "“{command}”现在不适用",
   "commands.window.unanswered": "窗口没有回应：“{command}”没有完成。",
   "commands.window.unfinished": "未完成：“{command}”进行时 IncarnaMind 已关闭",
   "commands.yours.approvals": "我不经询问能做什么，由你来改，我不能改。在“设置 › 隐私”里。",
