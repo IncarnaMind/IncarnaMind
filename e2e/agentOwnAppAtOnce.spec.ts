@@ -636,6 +636,7 @@ test("an outside app's changes to a checklist keep the User's ticks, at once and
     await window.keyboard.type("Book the big room above the harbour office");
     const items = frontMind(window).getByTestId("mind-editor").locator("li[data-checked]");
     const boxes = items.getByRole("checkbox");
+    const words = items.locator(":scope > div > p");
     await expect(boxes).toHaveCount(2);
     await boxes.first().check();
     const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
@@ -673,7 +674,7 @@ test("an outside app's changes to a checklist keep the User's ticks, at once and
           { paragraph: "¶2+", text: "- [ ] Call the harbour" },
         ]),
       ).toBe("applied");
-      await expect(items).toHaveText([
+      await expect(words).toHaveText([
         "Send the rota to all of the ferry crews today",
         "Book the big room above the harbour office",
         "Call the harbour",
@@ -696,7 +697,7 @@ test("an outside app's changes to a checklist keep the User's ticks, at once and
         window,
         window.getByTestId("changes-foot-bar").getByTestId("proposals-accept-all"),
       );
-      await expect(items).toHaveText([
+      await expect(words).toHaveText([
         "Every captain gets next month's timetable by email",
         "Reserve a hall for thirty people near the pier",
         "Call the harbour",
