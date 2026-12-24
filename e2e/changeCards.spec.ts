@@ -32,6 +32,7 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   slideSelect,
@@ -283,7 +284,8 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
   try {
     await setWindowSize(first.app, first.window, 1440, 900);
     await dismissChatSetup(first.window);
-    const made = await setupClaudeNote(first.window, "Applied change note", [P1, P2]);
+    const rest = Array.from({ length: 20 }, (_, at) => `Berth ${at + 1} is free on weekdays.`);
+    const made = await setupClaudeNote(first.window, "Applied change note", [P1, P2, ...rest]);
     mindId = made.mindId;
     const { editor } = made;
 
@@ -336,6 +338,15 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
     await expect(editor.locator(".applied-change-block")).toHaveCount(1);
     const appliedCard = second.window.getByTestId("applied-change-card");
     await expect(appliedCard).toBeVisible();
+
+    // In a narrow window the card is docked above the input: a press on it shows its change.
+    await setWindowSize(second.app, second.window, 900, 660);
+    const changed = editor.locator(".applied-change-block");
+    await editor.locator(":scope > p").last().scrollIntoViewIfNeeded();
+    await expect(changed).not.toBeInViewport();
+    await pointAndClick(second.window, appliedCard.getByTestId("applied-card-summary"));
+    await expect(changed).toBeInViewport();
+    await setWindowSize(second.app, second.window, 1440, 900);
 
     // Words typed into the changed paragraph take the card's Undo: one quiet line says where the
     // note from before it is (#4200).
@@ -773,6 +784,12 @@ test("narrow review bar stepper owns Accept/Reject after typing & hover, restore
     await expect(position).toHaveText("1/3");
     await pointAndClick(window, editor.getByTestId("change-was").first());
     const firstDel = paragraphs.nth(0).locator("del.proposal-delete").first();
+    await expect(firstDel).toBeVisible();
+    // The same from ⌘K, for the change the cursor is in.
+    await pointAndClick(window, paragraphs.nth(0).locator("ins.proposal-insert").first());
+    await runCommandNamed(window, "change.original", "change.hideOriginal");
+    await expect(firstDel).toBeHidden();
+    await runCommandNamed(window, "change.original", "change.showOriginal");
     await expect(firstDel).toBeVisible();
     await slideSelect(window, firstDel, "Spring");
     await window.keyboard.type("Autumn");

@@ -415,9 +415,7 @@ test("a check whose program is gone opens Settings, and one with no Documents ad
     };
     for (const language of ["zh-CN", "en"] as const) {
       await setLanguage(window, language);
-      const missing = translate(language, "agents.ownCheck.problem.missing", {
-        agent: "Claude Code",
-      });
+      const missing = translate(language, "noteAsk.problem.missing", { agent: "Claude Code" });
       await openDocumentFromAll(window, "Draft");
       const { button, card, problem } = parts(window);
       await pointAndClick(window, button);

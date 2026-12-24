@@ -433,7 +433,7 @@ test("a sentence only an exported Note's file says is checked again once the Use
     await openFromAllByKey(window, `mind:${mindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
     await checkNote(window);
-    const mark = window.getByTestId("claim-mark");
+    const mark = window.getByTestId("claim-mark").first();
     await expect(mark).toHaveAttribute("data-check", "unsupported", { timeout: 60_000 });
     await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
     await window.keyboard.press("Escape");
