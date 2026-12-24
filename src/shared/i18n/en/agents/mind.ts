@@ -8,11 +8,11 @@ export const messages = {
   "agents.mind.left":
     "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
   "agents.mind.leftOut":
-    "(the User's own paragraph stands here, complete, but switched off for AI, so you aren't given its text; leave it, and don't call it empty or a placeholder)",
+    "(the User’s own paragraph stands here, complete, but switched off for AI, so you aren’t given its text; leave it, and don’t call it empty or a placeholder)",
   "agents.mind.leftOutChosen":
-    "(the User's own paragraph stands here, complete, but switched off for AI: you're given only the words they chose in it, and a change here replaces only them)",
+    "(the User’s own paragraph stands here, complete, but switched off for AI: you’re given only the words they chose in it, and a change here replaces only them)",
   "agents.mind.leftOutMany":
-    "(the User's own paragraphs stand here, complete, but switched off for AI, so you aren't given their text; leave them, and don't call them empty or placeholders)",
+    "(the User’s own paragraphs stand here, complete, but switched off for AI, so you aren’t given their text; leave them, and don’t call them empty or placeholders)",
   "agents.mind.leftNamed":
     "Not the whole note: {count} of its {total} characters remain from {from}. Read on with named: true and from “{from}”.",
   "agents.mind.leftNamedMid":
