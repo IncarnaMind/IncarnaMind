@@ -10,6 +10,7 @@ import { formatDate } from "../../shared/dates";
 import type { MessageKey } from "../../shared/i18n";
 import { pastedAddresses } from "../../shared/webAddresses";
 import { core } from "./core";
+import { linkFilesOf } from "./linkFiles";
 import { useAppStore } from "./store";
 
 export interface WebPageProblem {
@@ -25,8 +26,16 @@ export interface WebPageProblem {
   document: { id: string; name: string } | null;
 }
 
+/** The addresses "Add web pages" opens with, and the Folder their pages go in. */
+export interface LinkedAddresses {
+  addresses: readonly string[];
+  folderId: string | null;
+}
+
 interface WebPagesState {
   dialogOpen: boolean;
+  /** Null: opened empty, for the User to paste in. */
+  dialogLinked: LinkedAddresses | null;
   /**
    * The addresses "Add a web page…" is saving: it shows how each goes, and
    * why one couldn't be added, where the sidebar's status would otherwise.
@@ -35,7 +44,9 @@ interface WebPagesState {
   /** Keys, as `WebPageProblem.key`. */
   fetching: readonly string[];
   problems: readonly WebPageProblem[];
-  openDialog(): void;
+  /** Why each address the dialog couldn't add wasn't, for its next opening: by address, until it is added. */
+  tried: Readonly<Record<string, WebPageProblem>>;
+  openDialog(linked?: LinkedAddresses): void;
   submitDialog(addresses: readonly string[], keepLook: boolean): Promise<void>;
   closeDialog(): void;
   add(addresses: readonly string[], folderId?: string | null, keepLook?: boolean): Promise<void>;
@@ -51,11 +62,22 @@ export const outsideDialog = (state: Pick<WebPagesState, "dialogAddresses">, key
 /** A paste of many links doesn't fetch them all at once. */
 const AT_ONCE = 4;
 
+/** What a browser the User has open can still show, where the fetch got nothing to read. */
+const BY_HAND: ReadonlySet<WebPageFailureReason> = new Set([
+  "needs-sign-in",
+  "not-text",
+  "cookie-notice",
+]);
+
+export const canSaveByHand = (problem: Pick<WebPageProblem, "reason">) =>
+  BY_HAND.has(problem.reason);
+
 const REFUSED: ReadonlySet<WebPageFailureReason> = new Set([
   "invalid-address",
   "not-a-page",
   "video",
   "not-text",
+  "cookie-notice",
 ]);
 
 export const canTryAgain = (problem: Pick<WebPageProblem, "reason">) =>
@@ -78,6 +100,19 @@ export function linksIn(data: DataTransfer): string[] {
   return pastedAddresses(list || data.getData("text/plain"));
 }
 
+/** Files dropped: added as Documents, but a link's file as the page it is the link to (#5152). */
+export async function addDroppedFiles(
+  dropped: readonly File[],
+  folders: readonly File[],
+  folderId: string | null = null,
+): Promise<void> {
+  const { addresses, rest } = await linkFilesOf(dropped);
+  if (addresses.length > 0) void useWebPages.getState().add(addresses, folderId);
+  if (rest.length > 0 || folders.length > 0) {
+    await useAppStore.getState().addDropped(rest, folders, folderId);
+  }
+}
+
 /** "10 Oct 2026", "2026年10月10日"; a date that isn't ISO 8601 stays as the page gives it. */
 export function pageDate(value: string, language: Language): string {
   if (!/^\d{4}-\d{2}/.test(value)) return value;
@@ -88,10 +123,14 @@ export function pageDate(value: string, language: Language): string {
 
 export const useWebPages = create<WebPagesState>()((set, get) => {
   const start = (key: string) => {
-    set((state) => ({
-      fetching: [...state.fetching, key],
-      problems: state.problems.filter((each) => each.key !== key),
-    }));
+    set((state) => {
+      const { [key]: _, ...tried } = state.tried;
+      return {
+        fetching: [...state.fetching, key],
+        problems: state.problems.filter((each) => each.key !== key),
+        tried,
+      };
+    });
   };
   const finish = (key: string, problem: WebPageProblem | null) => {
     set((state) => ({
@@ -158,24 +197,30 @@ export const useWebPages = create<WebPagesState>()((set, get) => {
 
   return {
     dialogOpen: false,
+    dialogLinked: null,
     dialogAddresses: [],
     fetching: [],
     problems: [],
+    tried: {},
 
-    openDialog() {
-      set({ dialogOpen: true, dialogAddresses: [] });
+    openDialog(linked) {
+      set({ dialogOpen: true, dialogLinked: linked ?? null, dialogAddresses: [] });
     },
     async submitDialog(addresses, keepLook) {
       set({ dialogAddresses: [...new Set(addresses)] });
-      await get().add(addresses, null, keepLook);
+      await get().add(addresses, get().dialogLinked?.folderId ?? null, keepLook);
     },
     closeDialog() {
-      set((state) => ({
-        dialogOpen: false,
-        dialogAddresses: [],
-        // What it said has been read; a page still being fetched says how it went in the sidebar.
-        problems: state.problems.filter((each) => !state.dialogAddresses.includes(each.key)),
-      }));
+      set((state) => {
+        const said = state.problems.filter((each) => state.dialogAddresses.includes(each.key));
+        return {
+          dialogOpen: false,
+          dialogAddresses: [],
+          // What it said has been read; a page still being fetched says how it went in the sidebar.
+          problems: state.problems.filter((each) => !said.includes(each)),
+          tried: { ...state.tried, ...Object.fromEntries(said.map((each) => [each.key, each])) },
+        };
+      });
     },
 
     async add(addresses, folderId = null, keepLook) {

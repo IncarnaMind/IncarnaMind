@@ -39,6 +39,7 @@ import { useCardPlace } from "./checkPlace";
 import { coverageOf, sameCoverage, shownClaims } from "./claimChecks";
 import { OUTDATED_WORDS, ROW_WORDS, RowMark } from "./HealthCardBody";
 import { type CheckRow, checkRows, type NoteHealth as Health } from "./healthCounts";
+import { NoteLinkedPagesLine } from "./LinkedPagesLine";
 import { goToSentence, scrollToPlace } from "./lookWalk";
 import { MailThreadLine } from "./MailThreadLine";
 import { CheckedMore } from "./MindCheckLine";
@@ -281,6 +282,7 @@ export function HealthCard({
       )}
       <MailThreadLine editor={editor} doc={doc} mindId={mindId} running={running !== undefined} />
       <AddedDocumentsLine doc={doc} mindId={mindId} />
+      <NoteLinkedPagesLine editor={editor} mindId={mindId} />
       <div ref={rowsRef} className="check-rows" data-testid="mind-health">
         {rows
           .filter(({ row: part }) => rowShownAt(stage, part, readLess(checkedAll)))

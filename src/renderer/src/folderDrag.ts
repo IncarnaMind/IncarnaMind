@@ -5,7 +5,7 @@ import { type MoveItems, moveLabel } from "./moves";
 import type { ObjectRef } from "./objects";
 import { useSelection } from "./selection";
 import { useAppStore } from "./store";
-import { linksIn, useWebPages } from "./webPages";
+import { addDroppedFiles, linksIn, useWebPages } from "./webPages";
 
 /**
  * The drop targets that file Minds and Documents: a Folder and Not in a Folder
@@ -204,7 +204,7 @@ export function folderTarget(
       }
       if (dropped.kind === "files") {
         if (folderId === null) return null;
-        void useAppStore.getState().addDropped(dropped.files, dropped.folders, folderId);
+        void addDroppedFiles(dropped.files, dropped.folders, folderId);
         return null;
       }
       if (dropped.kind !== "objects") return null;

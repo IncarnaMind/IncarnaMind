@@ -15,6 +15,7 @@ import { ExtractionError } from "./errors";
 import { readHtml } from "./html";
 import { extractPptx } from "./pptx";
 import { rtfMarkdown } from "./rtf";
+import { savedPageReader } from "./savedPageMark";
 import { lineUnits, markdownUnits } from "./text";
 import { readVtt, transcriptUnits } from "./vtt";
 import { webUnits } from "./web";
@@ -43,7 +44,8 @@ export async function readUnits(
     case "markdown":
     case "rtf":
     case "html": {
-      const read = kind === "rtf" || kind === "html" ? convertedText(kind, bytes) : readText(bytes);
+      const read =
+        kind === "rtf" || kind === "html" ? await convertedText(kind, bytes) : readText(bytes);
       if (read === null) {
         throw new ExtractionError("binary", "The file holds binary data, not text.");
       }
@@ -110,12 +112,17 @@ export async function readUnits(
 }
 
 /** An RTF or HTML file's text as Markdown. */
-function convertedText(
+async function convertedText(
   kind: "rtf" | "html",
   bytes: Uint8Array,
-): { text: string; unsure: boolean; damaged: boolean; encoding: string | null } {
+): Promise<{ text: string; unsure: boolean; damaged: boolean; encoding: string | null }> {
   if (kind === "rtf")
     return { text: rtfMarkdown(bytes), unsure: false, damaged: false, encoding: null };
-  const { markdown, unsure, damaged, encoding } = readHtml(bytes);
+  const { markdown, unsure, damaged, encoding } = readHtml(
+    bytes,
+    undefined,
+    undefined,
+    await savedPageReader(bytes),
+  );
   return { text: markdown, unsure, damaged, encoding };
 }

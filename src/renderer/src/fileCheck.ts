@@ -21,6 +21,7 @@ import type { ListedReference } from "../../shared/referenceList";
 import { INLINE_NODE } from "../../shared/sentences";
 import { readOtherwiseSince, readVerification, type Verification } from "../../shared/verification";
 import { claimWash, markOf, markShown, type ShownClaim } from "./editor/claimChecks";
+import { linkedPagesOf } from "./editor/linkedPages";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { listBlocksOf } from "./editor/referenceBlocks";
 import { referencesLeftOutOf } from "./editor/referencesLeftOut";
@@ -85,6 +86,8 @@ export interface FileCheckView {
   referencesWithheld: number;
   /** How many of them its check leaves out of the sentences it checks (#4244). */
   referencesLeftOut: number;
+  /** The web pages the file links to, as `linkedPagesOf` (#5152). */
+  linkedPages: readonly string[];
   /** How many results that needed a look read differently since the file was read again (#5047). */
   readOtherwise: number;
   /** A workbook's cells as their table names them, by the cell's line. */
@@ -261,20 +264,21 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       omitted: opinionSentenceRanges(parsed.root, parsed.doc),
     });
     const structure = structureOf(checkDoc.targetId, parsed.root, Boolean(verification?.workbook));
-    const { cellNames, headings } = structure;
     const run = mindCheckOf(parsed.doc);
     const { references, withheld } = sendingOf(structure, readReferenceAnswers(parsed.doc));
     return {
       checkDoc,
       evaluation,
       verification,
-      marks: fileCheckMarks(evaluation.claims, verification, parsed.root, headings),
+      marks: fileCheckMarks(evaluation.claims, verification, parsed.root, structure.headings),
       references,
       referencesWithheld: withheld,
       // Not cached with the structure: what is left out changes with the marks (#4244).
       referencesLeftOut: referencesLeftOutOf(parsed.root, run?.skipped ?? []),
+      // Nor this: an address can change under the same words.
+      linkedPages: linkedPagesOf(parsed.root, references),
       readOtherwise: readOtherwiseSince(verification, run),
-      cellNames,
+      cellNames: structure.cellNames,
     };
   } finally {
     parsed.doc.destroy();

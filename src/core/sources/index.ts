@@ -11,8 +11,7 @@
  * from recorded (./store); with no open copy, the reference record alone is
  * kept. The Answer's Tool (./tool) runs the same search.
  */
-import { mkdir, realpath, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { realpath, rm } from "node:fs/promises";
 import { cleanApiKey } from "../../shared/apiKey";
 import { arxivIdOf, normalizeDoi } from "../../shared/references";
 import type {
@@ -36,7 +35,6 @@ import {
   isRecord,
   LocalModeError,
 } from "../errors";
-import { safeFileName, writeNewFile } from "../fileNames";
 import { readApiKey } from "../providers/apiKey";
 import { fillReference, linkReference, writeUnlinkedReference } from "../referenceRecords/store";
 import type { Secrets } from "../secrets";
@@ -48,6 +46,7 @@ import { gatedHttp, SourceError, type SourceHttp } from "./http";
 import { licenceOf } from "./licences";
 import { type MergedWork, mergeWorks } from "./merge";
 import { sourceKeySecret } from "./providers";
+import { writeSourceFile } from "./sourceFiles";
 import { forgetFoundFile, inLibrary, purgedFoundFiles, recordFoundSource } from "./store";
 import type {
   FullText,
@@ -420,13 +419,7 @@ export function createSources(options: SourcesOptions) {
   /** Writes a fetched copy into the Sources folder, under the work's title; returns its path. */
   async function keepCopy(text: FullText, work: MergedWork): Promise<string> {
     const { data, extension } = fileOf(text);
-    await mkdir(options.folder, { recursive: true });
-    const name = await writeNewFile(
-      options.folder,
-      `${safeFileName(work.fields.title, "Untitled")}${extension}`,
-      data,
-    );
-    return join(options.folder, name);
+    return writeSourceFile(options.folder, work.fields.title, extension, data);
   }
 
   async function addWork(work: MergedWork, folderId: string | null): Promise<AddFoundSourceResult> {
