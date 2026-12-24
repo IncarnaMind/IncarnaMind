@@ -22,6 +22,7 @@ async function checkOf(name: string, bytes: Uint8Array, verdict = "own view") {
   const { check } = await checked(await writeSourceFile(files, name, bytes));
   return {
     asked: asked.sentences,
+    pages: asked.how.length,
     check,
     /** What the window and the check's record count. */
     counted: async () => {
@@ -89,16 +90,18 @@ test.each([
   expect(await counted()).toMatchObject({ toCheck: 0, notChecked: 0 });
 });
 
-test("a long sheet's first page asks about its figures in the room its dashes took", async () => {
-  const figures = Array.from({ length: 30 }, (_, at) => String(1200 + at));
-  const { asked } = await checkOf(
-    "Dues.xlsx",
-    sheetOf([["Item", "Change", "Amount"], ...figures.map((each) => ["Berth", "-", each])]),
-    "unread",
+test("a sheet with a column of dashes is asked about in as few pages as without them", async () => {
+  const figures = Array.from({ length: 60 }, (_, at) => String(1200 + at));
+  const [dashes, empty] = await Promise.all(
+    ["-", ""].map((change) =>
+      checkOf(
+        "Dues.xlsx",
+        sheetOf([["Item", "Change", "Amount"], ...figures.map((each) => ["Berth", change, each])]),
+      ),
+    ),
   );
-  const firstPage = [...new Set(asked)].sort();
-  expect(firstPage.length).toBeGreaterThan(2);
-  expect(firstPage).toEqual([...figures.slice(0, firstPage.length - 1), "Dues"]);
+  expect([...(dashes?.asked ?? [])].sort()).toEqual([...figures, "Dues"]);
+  expect(dashes?.pages).toBe(empty?.pages);
 });
 
 // protects=a file checked before dashes were left out opens with the same results, a dash's among them (#1741); fails_when=the window or the record drops a result a dash already has

@@ -6,6 +6,9 @@ const DASH = /^[-–—―−]$/u;
 /** Whether a table cell's words are a dash alone. */
 export const isDash = (text: string): boolean => DASH.test(text.trim());
 
+/** A figure written in digits: "nil" and "无" read as nought elsewhere, but are words beside a "—". */
+const isFigure = (text: string): boolean => /\p{N}/u.test(text) && figureOf(text) !== null;
+
 const columnsRead = new WeakMap<SourceGrid, Map<number, boolean>>();
 
 /**
@@ -22,7 +25,7 @@ function holdsOnlyFigures(grid: SourceGrid, column: number): boolean {
   const only = grid.slice(headings + 1).every((row) => {
     const slot = row[column];
     if (!slot || slot.header || slot.continued || slot.text.trim() === "") return true;
-    return isDash(slot.text) || figureOf(slot.text) !== null;
+    return isDash(slot.text) || isFigure(slot.text);
   });
   read.set(column, only);
   return only;

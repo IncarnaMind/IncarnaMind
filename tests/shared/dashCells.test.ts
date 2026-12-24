@@ -36,6 +36,8 @@ test.each([
   ["1,200", "—", "n/a"],
   ["—", "2026-03-01"],
   ["有", "—", "12"],
+  ["无", "—"],
+  ["Nil", "—", "12"],
 ])("can say something among %j", (...texts) => {
   expect(saysNothing(texts)).toBe(false);
 });
