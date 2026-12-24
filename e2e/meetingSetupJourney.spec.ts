@@ -7,9 +7,13 @@ import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import {
   addDocuments,
   capture,
+  catchCopies,
+  confirmFirstRecording,
+  copied,
   coreOf,
   createDataFolder,
   dismissChatSetup,
+  frontMindName,
   interceptSkillPicker,
   launchApp,
   openMeetingSheet,
@@ -234,6 +238,67 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(menu).toHaveCount(0);
       const at = before.indexOf(t("transcript.speaker.them"));
       await expect(speakers.nth(at)).toHaveText("Dana Lee");
+    } finally {
+      await app.close();
+    }
+  });
+
+  // protects=a recording that couldn't start leaves its block in the Note: why, what is recorded, the notice to send, Start recording, and × that keeps the Note; fails_when=the reason isn't said, a press does nothing, or × loses the Note.
+  test(`a recording that couldn't start is started again, or left for a note (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    const capturing = (works: boolean) =>
+      app.evaluate((_electron, works) => {
+        const { incarnamindFakeAudio: fake } = globalThis as unknown as {
+          incarnamindFakeAudio: { start?: unknown };
+        };
+        // Its own start is the object's: a start that fails stands before it until it is taken away.
+        const held = fake as { start?: unknown; works?: unknown };
+        held.works ??= held.start;
+        held.start = works
+          ? held.works
+          : () => {
+              throw new Error("The sound device didn't open.");
+            };
+      }, works);
+    try {
+      await setWindowSize(app, window, 1024, 700);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await catchCopies(window);
+      await capturing(false);
+      await runCommand(window, "meeting.record", t("meetings.record"));
+      await confirmFirstRecording(window);
+      const block = window.getByTestId("meeting-start");
+      await expect(block.getByTestId("meeting-start-problem")).not.toHaveText("");
+      await capture(window, `meeting-not-started-${language}`);
+      await pointAndClick(window, block.getByTestId("meeting-start-copy-notice"));
+      await expect(block.getByRole("status")).toHaveText(t("meetings.start.copied"));
+      expect(await copied(window)).toBe(
+        `${t("meetings.start.noticeText")} ${t("meetings.start.noticeText.screen")}`,
+      );
+      await block.getByTestId("meeting-start-audio").selectOption("me");
+      await capturing(true);
+      await pointAndClick(window, block.getByTestId("meeting-start-record"));
+      await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
+      await expect(block).toHaveCount(0);
+      const meetings = async () =>
+        (await coreOf(window)).evaluate(async (core) =>
+          (await core.listMeetings()).map(({ status, systemAudio }) => ({ status, systemAudio })),
+        );
+      expect(await meetings()).toEqual([{ status: "recording", systemAudio: false }]);
+      await stopMeeting(window);
+
+      await capturing(false);
+      await runCommand(window, "meeting.record", t("meetings.record"));
+      await expect(block).toBeVisible();
+      const name = await frontMindName(window).innerText();
+      await pointAndClick(window, block.getByTestId("meeting-start-dismiss"));
+      await expect(block).toHaveCount(0);
+      await expect(frontMindName(window)).toHaveText(name);
+      expect(await meetings()).toHaveLength(1);
+      await window.keyboard.type("Berth nine");
+      await expect(window.getByText("Berth nine", { exact: true })).toBeVisible();
+      await capture(window, `meeting-left-for-a-note-${language}`);
     } finally {
       await app.close();
     }
