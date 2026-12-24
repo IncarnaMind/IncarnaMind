@@ -26,6 +26,7 @@ export interface Given {
   sentences?: {
     n: number;
     text: string;
+    frame?: number;
     cell?: string;
     row?: string;
     clauses?: string[];
@@ -40,6 +41,7 @@ export interface Given {
     location?: string | null;
     text: string;
   }[];
+  frames?: { id: number; above?: string }[];
   left?: number;
   next?: string | null;
   marked?: number;

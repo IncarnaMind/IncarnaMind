@@ -36,6 +36,8 @@ export const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] =
   ["takes-none", "agents.check.changeTakesNone"],
   ["same", "agents.check.changeSame"],
   ["not-once", "agents.check.changeNotOnce"],
+  ["not-one-cell", "agents.result.changeNotOneCell"],
+  ["box", "agents.result.changeBox"],
   ["citation", "agents.check.changeCitation"],
   ["line-break", "agents.check.changeLineBreak"],
   ["object", "agents.check.changeObject"],
@@ -102,6 +104,7 @@ export function takenOutLine(taken: TakenOut, waits: boolean, t: Say): string | 
 /** Reasons a change wasn't kept that ask the agent to re-report that sentence (#3973). */
 export const ACTIONABLE_CHANGE_NOT_KEPT: ReadonlySet<ChangeNotKept> = new Set([
   "not-once",
+  "not-one-cell",
   "citation",
   "line-break",
   "object",

@@ -16,6 +16,7 @@ import { carryRows, rowsReadWith } from "./changedRows";
 import { askedIn } from "./checkingMark";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
+import { questionGiven } from "./formLines";
 import {
   everySentence,
   markedSentences,
@@ -61,6 +62,10 @@ const counted = (values: Iterable<string | undefined>): ReadonlyMap<string, numb
   }
   return counts;
 };
+
+/** One "Yes" is not another's: a result that was given its question goes only to an answer to it. */
+const withQuestion = (judged: string, question: string | undefined) =>
+  question === undefined ? judged : `${judged}\u0000${question}`;
 
 const itemKeyOf = ({ blockId, occurrence, text }: SelectedSentence) =>
   workbookItemKey(blockId, occurrence, text);
@@ -129,7 +134,8 @@ export function carryChecks(
       const judged = check.judgedWith?.file;
       if (seen.has(check.id) || !judged || !carries(check)) continue;
       seen.add(check.id);
-      byJudged.set(judged, [...(byJudged.get(judged) ?? []), check]);
+      const key = withQuestion(judged, check.judgedWith?.question);
+      byJudged.set(key, [...(byJudged.get(key) ?? []), check]);
     }
     return byJudged;
   });
@@ -201,10 +207,12 @@ export function carryChecks(
       });
       count++;
     };
-    const keyOf = (sentence: SelectedSentence) =>
-      byWords
-        ? alikeKeyOf(sentence, alike, tableCache)
-        : judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
+    const keyOf = (sentence: SelectedSentence) => {
+      if (byWords) return alikeKeyOf(sentence, alike, tableCache);
+      const judged = judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
+      const asked = withQuestion(judged, questionGiven(sentence).question);
+      return landed.has(asked) ? asked : judged;
+    };
     const lines = everySentence(blocks, { headings: true, figures: !resolvedTo }).map(
       (sentence) => ({
         sentence,

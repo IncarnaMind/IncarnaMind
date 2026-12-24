@@ -75,7 +75,7 @@ import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
 import { textIn } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
-import { holdsUnfilled, isUnfilled, rowsOf } from "./docxControls";
+import { holdsUnfilled, isUnfilled, legacyBoxIn, rowsOf, symbolBoxOf } from "./docxControls";
 import {
   type ImportListInfo,
   ImportListTracker,
@@ -1685,7 +1685,7 @@ class Reader {
   private control(element: XmlElement, content: XmlElement): NodeJSON {
     const prompt = this.promptRuns.has(element) || holdsUnfilled(element);
     return this.atom("control", this.place(element), {
-      label: textIn(content),
+      label: symbolBoxOf(element) ?? textIn(content),
       ...(prompt && { info: { prompt } }),
     });
   }
@@ -1970,7 +1970,8 @@ class Reader {
     const type = element.attrs["w:fldCharType"];
     if (type === "begin") {
       if (this.fieldDepth === 0) {
-        this.field = { start: run, instruction: "", result: "", separated: false };
+        const result = legacyBoxIn(element) ?? "";
+        this.field = { start: run, instruction: "", result, separated: false };
       }
       this.fieldDepth++;
     } else if (type === "separate") {

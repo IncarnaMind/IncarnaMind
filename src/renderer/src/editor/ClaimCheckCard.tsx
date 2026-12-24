@@ -22,7 +22,6 @@ import type {
   ClaimPartSpan,
   QuotedWords,
 } from "../../../core/api";
-import { changeView } from "../../../shared/checkChange";
 import {
   citedSpeakers,
   type QuotedWordsOnPage,
@@ -233,7 +232,7 @@ import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
 import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
-import { checkedRowWords, rowAt } from "./rowResults";
+import { changeOnCard, checkedRowWords, rowAt } from "./rowResults";
 import { signOffWords } from "./SignOff";
 import { saidOf } from "./saidWords";
 import {
@@ -1863,7 +1862,7 @@ export function ClaimCard({
   const filePlace = fileCard?.placeOf(check.id) ?? null;
   const fileChange = fileCard && fileCardChange(fileCard, claim);
   const given = change ?? fileChange;
-  const changeShown = given && !checking ? changeView(saidOf(claim), given) : null;
+  const changeShown = given && !checking ? changeOnCard(editor.state.doc, claim, given) : null;
   const accept = change && changeShown ? onAccept : null;
 
   // One "Checked by me" for every Citation of the sentence the card shows (#2869).

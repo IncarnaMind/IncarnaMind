@@ -93,7 +93,7 @@ export function acceptChange(
   const quote = foundPassageOf(claim)?.quote ?? "";
   const generated = standsIn(quote, placed.change.with) ? undefined : marks[GENERATED_MARK];
   // The check's mark isn't inclusive: words written at its end, or in place of all its words, would
-  // lose it.
+  // lose it. A row's is on its first cell alone.
   let checked: Mark | undefined;
   tr.doc.nodesBetween(claim.from, claim.to, (node) => {
     checked ??= node.marks.find((mark) => mark.type === checkType);
@@ -108,7 +108,8 @@ export function acceptChange(
     tr.insertText(edit.text, edit.from, edit.to);
     const end = edit.from + edit.text.length;
     asWritten(tr, edit.from, end);
-    if (checked) addMarkAllowed(tr, edit.from, end, checked);
+    const inSentence = edit.from >= claim.sentence.from && edit.to <= claim.sentence.to;
+    if (checked && inSentence) addMarkAllowed(tr, edit.from, end, checked);
     if (generated) addMarkAllowed(tr, edit.from, end, generated.create());
   }
   core

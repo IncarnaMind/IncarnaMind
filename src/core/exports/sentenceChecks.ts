@@ -228,17 +228,18 @@ export function failedSentences(
       !evaluateSentenceMarkWall(fragment.doc, check, context.gate).withholdReason
         ? readClaimChange(check.change)
         : null;
+    const isRow = rowClaims && inTableCell(marked.element) && !inTextBox(marked.element);
     const kept = failed.get(id);
     if (kept) {
       failed.set(id, {
         ...kept,
-        ...(change && { change: { sentence: marked.sentence, change } }),
+        // A row's change may be of any of its cells, which the comment on it stands beside.
+        ...(change && { change: { sentence: isRow ? "" : marked.sentence, change } }),
         ...(names.size > 0 && { names: [...names] }),
       });
     }
     const found = failed.get(id);
-    if (found && rowClaims && inTableCell(marked.element) && !inTextBox(marked.element))
-      failed.set(id, { ...found, row: true });
+    if (found && isRow) failed.set(id, { ...found, row: true });
     else if (found && ofFootnote) failed.set(id, { ...found, inNote: marked.sentence.trim() });
   }
   return failed;

@@ -11,10 +11,11 @@ import { connectToFileCheck, type FileCheckClient } from "./fileChecks";
 import type { MindClient } from "./mindClient";
 import { type Agent, called, type Given, mindIdOf, type RunRequest, runner } from "./ownRunShared";
 
-/** A verdict, and for one with corrected words, those. */
+/** A verdict on a sentence, given the lines it stands under; for one with corrected words, those. */
 export type Verdict = (
   text: string,
   n: number,
+  above: string,
 ) => string | { verdict: string; change: ClaimChange };
 interface Asked {
   sentences: string[];
@@ -53,8 +54,9 @@ const checkingBy =
       const reported = await called(agent, "report_check", {
         mindId,
         task: given.task,
-        results: (given.sentences ?? []).flatMap(({ n, text, passages }) => {
-          const judged = verdict(text, n);
+        results: (given.sentences ?? []).flatMap(({ n, text, frame, passages }) => {
+          const { above = "" } = given.frames?.find(({ id }) => id === frame) ?? {};
+          const judged = verdict(text, n, above);
           const { verdict: said, change } =
             typeof judged === "string" ? { verdict: judged, change: null } : judged;
           if (said === "unread") return [];
@@ -69,7 +71,7 @@ const checkingBy =
       });
       if (reported.refused) throw new Error(reported.text);
       given = reported.given;
-      if (given.sentences?.every(({ text, n }) => verdict(text, n) === "unread")) break;
+      if (given.sentences?.every(({ text, n }) => verdict(text, n, "") === "unread")) break;
     }
     return { kind: "finished", reply: "" } as const;
   };
