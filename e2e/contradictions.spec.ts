@@ -147,6 +147,12 @@ test("Check for contradictions: the estimate first, then a cited claim another D
   await expect(ask).not.toContainText("About");
   const checks = await checkCard(window);
   await screenshot(window, "contradictions-ask-en");
+  // Not now closes the question and checks nothing; asked again, Check checks.
+  await pointAndClick(window, ask.getByTestId("contradictions-cancel"));
+  await expect(ask).toHaveCount(0);
+  await expect(window.getByTestId("claim-mark")).toHaveCount(0);
+  await window.keyboard.press("Escape");
+  await runFromPalette(window, "contradictions", "Check for contradictions");
   await pointAndClick(window, ask.getByTestId("contradictions-check"));
 
   // What it found is the mark and the card's own row (#1941).

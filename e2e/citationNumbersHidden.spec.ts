@@ -338,6 +338,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card).toContainText("The tables come in two parts");
     await expect(card.getByTestId("citation-run-next")).toBeDisabled();
     await expect(card.getByTestId("citation-run-previous")).toBeFocused();
+    await pointAndClick(window, card.getByTestId("citation-run-previous"));
+    await expect(card.getByTestId("citation-run-count")).toHaveText(
+      t("citation.run.count", { at: 1, total: 2 }),
+    );
+    await expect(card).toContainText("Harbours publish");
+    await expect(card.getByTestId("citation-run-previous")).toBeDisabled();
     // Esc from the card a step showed goes back to the Note, not to the page.
     await window.keyboard.press("Escape");
     await expect(card).toBeHidden();

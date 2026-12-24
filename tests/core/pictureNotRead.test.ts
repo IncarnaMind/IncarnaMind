@@ -16,7 +16,7 @@ import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { heading, note, readMind, writeMind } from "../helpers/minds";
-import { para, pptxOf, rel, sp, txBody, xfrm } from "../helpers/pptx";
+import { pictureDeck } from "../helpers/pptx";
 
 const WORDS = {
   en: {
@@ -36,21 +36,12 @@ const WORDS = {
 } as const;
 type Language = keyof typeof WORDS;
 
-const picture = (part: string, width: number, height: number) =>
-  `<p:pic><p:nvPicPr><p:cNvPr id="5" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${part}"/></p:blipFill><p:spPr>${xfrm(500_000, 1_500_000, width, height)}</p:spPr></p:pic>`;
 type Size = readonly [number, number];
 const CHART: Size = [6_000_000, 3_000_000];
 const LOGO: Size = [700_000, 300_000];
 
-/** A deck of two titled slides, the second holding a picture of this size. */
-const deckOf = (words: (typeof WORDS)[Language], [width, height]: Size) =>
-  pptxOf({
-    slides: [words.first, words.second].map((title, at) => ({
-      shapes: `${sp({ id: 2, name: "Title", ph: `<p:ph type="title"/>`, body: txBody(para(title)) })}${at === 1 ? picture("rImage", width, height) : ""}`,
-      ...(at === 1 && { rels: rel("rImage", "image", "../media/image1.png") }),
-    })),
-    parts: [{ name: "ppt/media/image1.png", data: Buffer.from("not really a picture") }],
-  });
+const deckOf = (words: (typeof WORDS)[Language], size: Size) =>
+  pictureDeck([words.first, words.second], size);
 
 beforeAll(async () => {
   await buildAgentShim();

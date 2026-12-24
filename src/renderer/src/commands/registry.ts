@@ -121,6 +121,8 @@ export interface Command {
   group: CommandGroup;
   /** The kinds it acts on, as the selection or the focus. Without them, it acts on the window. */
   appliesTo?: readonly ObjectKind[];
+  /** With nothing named, as from its keys and the application menu, it acts on what is in front. */
+  orInFront?: true;
   /**
    * It acts on the text selected in a Note, as `appliesTo` says which selected objects it acts
    * on: with text selected, ⌘K lists it among the selection's own actions.
@@ -162,9 +164,9 @@ export function offered(command: Command, ctx: CommandContext): boolean {
   const kinds = command.appliesTo;
   if (kinds) {
     const targets = targetsOf(ctx);
-    if (targets.length === 0 || !targets.every((target) => kinds.includes(target.kind))) {
-      return false;
-    }
+    if (targets.length === 0) {
+      if (!command.orInFront) return false;
+    } else if (!targets.every((target) => kinds.includes(target.kind))) return false;
   }
   return command.when?.(ctx) ?? true;
 }

@@ -207,10 +207,11 @@ export function setupOutputFiles(ctx: Stage13) {
     newId: () => crypto.randomUUID(),
     log: adapters.log ?? silentLogger,
   });
-  /** A file IncarnaMind saved, still where it saved it; refused in plain words once moved or deleted. */
+  /** A file or the folder of an export IncarnaMind saved, still where it saved it; refused in plain words once moved or deleted. */
   const stillSaved = async (path: string): Promise<void> => {
     try {
-      if ((await stat(path)).isFile()) return;
+      const there = await stat(path);
+      if (there.isFile() || there.isDirectory()) return;
     } catch (error) {
       if (
         !(

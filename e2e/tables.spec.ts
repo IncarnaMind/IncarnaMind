@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import { openFirstNote } from "./all";
 import {
@@ -12,6 +13,7 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   slideSelect,
@@ -210,6 +212,42 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => columnsOf(table)).toBe(3);
 
+    // Another adds a row below; the menu's Header row and Delete table, each with one Undo too.
+    await clickCell(cell);
+    await window.keyboard.press("ControlOrMeta+Alt+ArrowDown");
+    await expect(table.locator("tr")).toHaveCount(4);
+    expect((await tableText(table))[2]).toEqual(["", "", ""]);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(table.locator("tr")).toHaveCount(3);
+    await clickCell(cell);
+    await pointAndClick(window, button);
+    await expect(menu.getByTestId("table.headerRow")).toHaveAttribute("aria-checked", "true");
+    await pointAndClick(window, menu.getByTestId("table.headerRow"));
+    await expect(table.locator("th")).toHaveCount(0);
+    expect(await tableText(table)).toEqual([...rows, ["", "", ""]]);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(table.locator("tr").first().locator("th")).toHaveCount(3);
+    await clickCell(cell);
+    await pointAndClick(window, button);
+    await pointAndClick(window, menu.getByTestId("table.delete"));
+    await expect(table).toHaveCount(0);
+    await window.keyboard.press("ControlOrMeta+z");
+    expect(await tableText(table)).toEqual([...rows, ["", "", ""]]);
+
+    // From ⌘K, the last row and the last column turn into totals and back.
+    await clickCell(cell);
+    for (const [id, name] of [
+      ["table.totalRow", "figures.totalRow"],
+      ["table.totalColumn", "figures.totalColumn"],
+    ] as const) {
+      const before = await table.evaluate((element) => element.outerHTML);
+      await runCommandNamed(window, id, name);
+      await expect.poll(() => table.evaluate((element) => element.outerHTML)).not.toBe(before);
+      await screenshot(window, `${id}-${language}`);
+      await window.keyboard.press("ControlOrMeta+z");
+      expect(await tableText(table)).toEqual([...rows, ["", "", ""]]);
+    }
+
     // A right-click in a cell opens the Block's menu there, and deletes that row.
     const empty = table.locator("tr").nth(2).locator("td").first();
     const blockMenu = window.getByTestId("block-actions");
@@ -383,6 +421,15 @@ for (const language of ["en", "zh-CN"] as const) {
     await pointAndClick(window, bar.getByRole("button", { name: words.bold }));
     await expect(table.locator("tr").nth(1).locator("strong")).toHaveCount(3);
     await screenshot(window, `table-cell-bar-${language}`);
+    // Its one alignment button says and does the next of centre, right and left.
+    const rowText = table.locator("tr").nth(1).locator("p").first();
+    for (const to of ["center", "right", "left"] as const) {
+      const name = translate(language, `format.align.${to}`);
+      await pointAndClick(window, bar.getByRole("button", { name, exact: true }));
+      await expect
+        .poll(() => rowText.evaluate((each) => getComputedStyle(each).textAlign))
+        .toBe(to);
+    }
     const deleteRow = bar.getByTestId("table-bar-table.deleteRow");
     await expect(deleteRow).toHaveAccessibleName(words.deleteRow);
     await pointAndClick(window, deleteRow);

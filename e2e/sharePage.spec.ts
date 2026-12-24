@@ -614,7 +614,10 @@ test("the share sheet keeps its title, ×, switch, its line and Cancel and Save 
       if (!saveBox || !titleBox) throw new Error("A control of the sheet isn't shown.");
       expect(await sheet.getByTestId("share-save").boundingBox()).toEqual(saveBox);
       expect(await sheet.locator("#share-title").boundingBox()).toEqual(titleBox);
-      await window.keyboard.press("Escape");
+      // Its ×, Cancel and Esc each put it away with nothing saved.
+      if (width === 1100 && height === 760) await window.keyboard.press("Escape");
+      else if (language === "en") await pointAndClick(window, sheet.getByTestId("share-close"));
+      else await pointAndClick(window, sheet.getByRole("button", { name: "取消" }));
       await expect(sheet).toBeHidden();
       await expect(window.getByRole("dialog")).toHaveCount(0);
     }

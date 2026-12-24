@@ -19,7 +19,12 @@ describe("the names looked up while the smoke specs run", () => {
   });
 
   test("the runner's own names and the names no server can have are left out", () => {
-    const names = ["results-receiver.actions.githubusercontent.com", "tides.example", "localhost"];
+    const names = [
+      "results-receiver.actions.githubusercontent.com",
+      "tides.example.us-west-2.compute.internal",
+      "tides.example",
+      "localhost",
+    ];
     expect(namesNotTold(asked(...names), PAGE)).toEqual([]);
   });
 

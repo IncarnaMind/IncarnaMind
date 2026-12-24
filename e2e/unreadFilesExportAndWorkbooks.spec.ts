@@ -268,6 +268,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(row).toContainText(language === "en" ? "hidden sheet" : "隐藏工作表", {
         timeout: 60_000,
       });
+
+      // The row itself offers them too.
+      await pointAndClick(window, row.getByTestId("unread-file-hidden-sheets"));
+      await expect(row).not.toContainText(language === "en" ? "hidden sheet" : "隐藏工作表", {
+        timeout: 60_000,
+      });
     } finally {
       await app.close();
     }

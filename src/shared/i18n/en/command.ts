@@ -19,7 +19,6 @@ export const messages = {
   "command.language": "Interface language: 中文",
   "command.language.keywords": "language interface switch change English Chinese translate",
   "command.link.edit": "Add or Edit Link",
-  "command.link.remove": "Remove Link",
   "command.mind.findNext": "Find Next",
   "command.mind.findPrevious": "Find Previous",
   "command.openBeside": "Open in a split on the right",

@@ -1,4 +1,4 @@
-import { realpath, utimes, writeFile } from "node:fs/promises";
+import { readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -10,9 +10,13 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  interceptOpenPath,
+  interceptShowItemInFolder,
   launchApp,
   newMind,
   openDocumentAt,
+  pathsOpened,
+  pathsShown,
   pointAndClick,
   removeDataFolder,
   runCommand,
@@ -21,6 +25,7 @@ import {
   slideSelect,
   splitFromTabMenu,
   useLocalChatModel,
+  useOutputLocation,
   wordsBox,
 } from "./app";
 import { connectOwnAiStandIn } from "./ownAiStandIn";
@@ -156,7 +161,7 @@ async function highlight(
 }
 
 test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed in its tab, counted in the Library and deleted with Undo", async () => {
-  const { window, viewer } = await openMarkdown();
+  const { app, window, viewer } = await openMarkdown();
 
   await highlight(window, viewer, "4% is held");
   await expect(viewer.locator("[data-annotation-id]").first()).toHaveClass(/yellow/);
@@ -194,6 +199,20 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   await expect(row).toContainText("§ Contingency");
   await expect(row.locator(".annotation-colour--pink")).toBeVisible();
   await expect(panel).toContainText("1 highlight");
+
+  // Exported from there, the file is saved where new files go; Open and Show name that one file.
+  await useOutputLocation(window, sources);
+  await interceptOpenPath(app);
+  await interceptShowItemInFolder(app);
+  await pointAndClick(window, panel.getByTestId("annotations-export"));
+  const saved = window.getByTestId("annotation-export-line");
+  await expect(saved).toBeVisible();
+  await pointAndClick(window, saved.getByTestId("annotation-export-show"));
+  await expect.poll(() => pathsShown(app)).toHaveLength(1);
+  await pointAndClick(window, saved.getByTestId("annotation-export-open"));
+  await expect.poll(() => pathsOpened(app)).toEqual(await pathsShown(app));
+  const [file = ""] = await pathsOpened(app);
+  expect(await readFile(file, "utf8")).toContain("Ask whether the 4% covers the roof.");
 
   // Its menu, in the shared order, in the words the interface uses: a note, not a Mind.
   await row.click({ button: "right" });

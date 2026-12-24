@@ -453,6 +453,32 @@ test("in Chinese, at the narrowest window, the first export says it went to æ–‡ç
   await app.close();
 });
 
+// protects=when the first save can't make its folder, Choose another folder saves the note in the one picked and the next save goes there too; fails_when=the folder is picked and nothing is saved, or it is asked again
+test("when its folder can't be made, Choose another folder saves the first export in the one picked", async () => {
+  await mkdir(join(dataDir, "Documents"), { recursive: true });
+  await writeFile(join(dataDir, "Documents", "IncarnaMind"), "Not a folder.");
+  const picked = join(dataDir, "Reports");
+  await mkdir(picked);
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  await newMind(window);
+  await nameMind(window, "Tides");
+  await window.getByTestId("mind-editor").click();
+  await window.keyboard.type("Spring tides come twice a month.");
+  await exportFromMenu(window);
+  const ask = window.getByTestId("file-write-dialog");
+  await interceptOpenDialog(app, picked);
+  await pointAndClick(window, ask.getByTestId("file-write-choose"));
+  await expect(ask).toBeHidden();
+  const done = window.getByTestId("export-result").getByTestId("export-done");
+  await expect(done).toContainText(savedLine("Tides.docx", picked));
+  expect((await readFile(join(picked, "Tides.docx"))).length).toBeGreaterThan(0);
+  await exportFromMenu(window);
+  await expect(done).toContainText(savedLine("Tides 2.docx", picked));
+  await expect(ask).toBeHidden();
+  await app.close();
+});
+
 test("maths exports to .docx as Word equations, which a Word viewer shows as equations", async () => {
   const { app, window } = await launchApp(dataDir);
   await assertNoBuiltInChatModel(window);
