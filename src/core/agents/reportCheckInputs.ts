@@ -71,15 +71,15 @@ const buildReportCheckInputSchema = (
         n: z.number().int(),
         verdict: z.enum(OWN_VERDICT_WORDS),
         cites: z.array(citeEntry).optional().describe(citeDesc),
-        otherwise: z.array(citeEntry).optional().describe("Sources whose quote says otherwise."),
+        otherwise: z.array(citeEntry).optional().describe("Sources that say otherwise."),
         replaced: z.array(citeEntry).optional().describe("On supported: older replaced sources."),
         change: z
           .object({
-            replace: z.string().describe("Exact sentence words to replace."),
+            replace: z.string().describe("Exact words to replace."),
             with: z.string().describe(changeWithDesc),
           })
           .optional()
-          .describe("Fix for overstated/partly supported/contradicted when quotes state it."),
+          .describe("Fix for overstated/partly supported/contradicted if quotes state it."),
         run: z.string().optional().describe(runDesc),
         working: z
           .object({
@@ -88,7 +88,7 @@ const buildReportCheckInputSchema = (
                 z.object({
                   name: z.string(),
                   value: z.number(),
-                  cite: citeEntry.describe("Source holding this number."),
+                  cite: citeEntry.describe("This number's source."),
                 }),
               )
               .min(1),
@@ -101,7 +101,7 @@ const buildReportCheckInputSchema = (
           .string()
           .optional()
           .describe(
-            "One sentence in the note's language (omit on supported unless replaced or its quote is in another language).",
+            "One sentence, note's language; on supported only if replaced or its quote is in another language.",
           ),
         opening: z
           .preprocess(parseOpeningFlag, z.boolean().optional())

@@ -94,6 +94,7 @@ import {
   endedUnkeptResult,
   leftOutCites,
   noSourceOf,
+  OTHER_AMOUNT,
   withoutLeftOutRun,
 } from "./leftOutCites";
 import { contextReader } from "./lineContext";
@@ -205,6 +206,8 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
    */
   worked?: Worked | null;
   explanation: string | null;
+  /** "Supported" a third time on a quote whose amount is another (#5125): it ends Not checked. */
+  otherAmount?: true;
   /**
    * Sent back to be reported again: "now", so nothing of it lands, or "before" in this check, so it
    * lands and isn't asked for again (#5036).
@@ -2378,6 +2381,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               chart: values !== null,
               worked,
             });
+            if (each.otherAmount) {
+              planned.push({ ...OTHER_AMOUNT, each, sentence, id, mark, workbookItem });
+              continue;
+            }
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
             const badEvidence = itself
               ? {

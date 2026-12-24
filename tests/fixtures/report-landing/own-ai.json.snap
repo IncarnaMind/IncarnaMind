@@ -40,7 +40,7 @@
         }
       ],
       "left": 3,
-      "how": "#2a40c66949824b2f (17493)",
+      "how": "#c85bc28a2cb52824 (17493)",
       "textEnds": {
         "begins": "Station notes\nStation 1 logged 11 high tides in March.\nStation 2 logged 12 high tides in March.\nStation 3 logged 99 high tides in March.\nStation 4 logged 14 high tides in March.\nStation 5 logged 15 high tides in March.\nStation 6 logged 16 high tides in March."
       }
@@ -59,7 +59,7 @@
       ],
       "next": "#d102835338607340 (1100)",
       "task": "<task2>",
-      "how": "#b372f5a4137360b3 (17572)",
+      "how": "#a84658630c5d10a5 (17572)",
       "sentences": [
         {
           "n": 4,
@@ -868,7 +868,7 @@
         }
       ],
       "left": 0,
-      "how": "#2a40c66949824b2f (17493)",
+      "how": "#c85bc28a2cb52824 (17493)",
       "textEnds": {
         "begins": "Station notes\nStation 1 logged 11 high tides in March.\nStation 2 logged 12 high tides in March.\nStation 3 logged 99 high tides in March.\nStation 4 logged 14 high tides in March.\nStation 5 logged 15 high tides in March.\nStation 6 logged 16 high tides in March."
       }

@@ -173,6 +173,11 @@ export const messages = {
     "The lines given are only part of {documents}: read all of it with read_passages (cited: true) before you say what it leaves out, then report this sentence again.",
   "agents.check.runGives":
     "the run doesn’t give {figures}. Let a run give the figure that decides the sentence, and cites hold the quote of each number its code writes; or, if it does give it, in another unit, report it again as it is.",
+  "agents.check.scaleSlip":
+    "{said} in the sentence is {saidValue}; {stated} in its quote, or in your explanation, is {statedValue}. Read both again, with any scale a table’s heading states, and report this sentence again.",
+  "agents.check.scaleSlip.ended": "Sentence {n} is not checked: its quote gives another amount.",
+  "agents.check.scaleSlip.stays":
+    "{said} in the sentence is still {saidValue}, and {stated} in its quote {statedValue}, so the quote can’t support it. Report what the quote says of it, cite words that do give {said}, or give the working it is worked out by.",
   "agents.check.runShared":
     "a run that read more than one sheet backs one sentence. Give each its own run, over only the sheets it needs, the one its figure comes from first, all sent together. The run gives the figure that decides the sentence, and cites hold the quote of each number its code writes.",
   "agents.check.runShared.too": "a run of its own, too.",
