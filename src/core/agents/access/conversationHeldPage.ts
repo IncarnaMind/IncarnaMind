@@ -1,5 +1,5 @@
 import type { CheckShare } from "../../answers/checks/judgedOutside";
-import type { SingleSentenceCheckScope } from "../askedChecks";
+import type { OnlyCheckApi, OnlyScope } from "../../answers/checks/onlyScope";
 import { RULES_GIVEN } from "../ownCheck";
 import type { AgentCheckTask, AgentReported } from "./checkTypes";
 
@@ -8,7 +8,14 @@ export interface HeldConversationPage {
   readonly task: string;
   readonly result: AgentCheckTask;
   readonly sheetsKey?: string;
-  readonly onlyNarrow?: SingleSentenceCheckScope;
+}
+
+/** A check of only some sentences that has some still to judge. */
+interface GoingOnly {
+  readonly share: CheckShare;
+  readonly scope: OnlyScope;
+  /** Whether the AI had written in the Note by then: what it writes after is checked whole. */
+  readonly wrote: boolean;
 }
 
 /**
@@ -17,8 +24,8 @@ export interface HeldConversationPage {
  */
 export function createConversationHeldPages() {
   const heldPages = new Map<string, HeldConversationPage>();
-  const onlyScopes = new Map<string, SingleSentenceCheckScope>();
-  const onlyByRulesTask = new Map<string, readonly string[]>();
+  const onlyScopes = new Map<string, OnlyScope>();
+  const onlyGoing = new Map<string, GoingOnly>();
 
   return {
     get: (mindId: string) => heldPages.get(mindId),
@@ -28,17 +35,28 @@ export function createConversationHeldPages() {
     delete: (mindId: string) => {
       heldPages.delete(mindId);
     },
-    setOnlyScope: (task: string, narrow: SingleSentenceCheckScope) => {
-      onlyScopes.set(task, narrow);
+    setOnlyScope: (task: string, only: OnlyScope) => {
+      onlyScopes.set(task, only);
     },
     onlyScopeOf: (task: string) => onlyScopes.get(task),
-    rememberRulesOnly: (task: string, queries: readonly string[]) => {
-      onlyByRulesTask.set(task, queries);
+    /** Begins a check of only some sentences, or with none, ends the one that was going. */
+    keepOnly: (mindId: string, going?: GoingOnly) => {
+      if (going) onlyGoing.set(mindId, going);
+      else onlyGoing.delete(mindId);
     },
-    peekRulesOnly: (task: string | undefined): readonly string[] | undefined =>
-      task === undefined ? undefined : onlyByRulesTask.get(task),
-    deleteRulesOnly: (task: string | undefined) => {
-      if (task !== undefined) onlyByRulesTask.delete(task);
+    /**
+     * The sentences a call that names none goes on with, as they read now: a page refused for an
+     * edit, or a sentence too long to come with a report, is asked for by such a call (#4036).
+     */
+    goingOnly: (
+      mindId: string,
+      share: CheckShare,
+      wrote: boolean,
+      follow: OnlyCheckApi["follow"] | undefined,
+    ): OnlyScope | undefined => {
+      const going = onlyGoing.get(mindId);
+      if (!going || going.share !== share || going.wrote !== wrote) return undefined;
+      return follow ? follow(mindId, going.scope) : going.scope;
     },
     /** Whether `held` is still the active, unreported page on `share` for `mindId`. */
     isActive: (

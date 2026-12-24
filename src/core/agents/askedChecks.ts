@@ -20,6 +20,7 @@ import {
 import { isSealedCheckClient } from "./clients";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
 import type { ConversationFilesGrantHears } from "./conversationFilesSession";
+import type { JudgingRules } from "./ownCheck";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCall } from "./runCallTypes";
 
@@ -121,6 +122,8 @@ export interface CheckRun {
   runPrefix?: string;
   /** Model id reported by the program for this run, or null when unreported (#4303). */
   reportedModel?(): string | null;
+  /** The rules the run's own instructions hold, once its program has them there (#4036). */
+  sessionRules?(): JudgingRules | undefined;
 }
 
 /**

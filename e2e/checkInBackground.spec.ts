@@ -71,6 +71,12 @@ const nextRun = (
     | "config-read-fail",
 ) => writeFile(join(bin, "mode"), mode);
 
+/** The rules a check judges by reached the program whole, whatever a command line may hold (#4036). */
+const expectRulesInstructed = async () =>
+  expect(await readFile(join(bin, "mode.instructions"), "utf8")).toMatch(
+    /# IncarnaMind's rules for judging sentences\n[\s\S]{15000,}until it gives none\.$/,
+  );
+
 /** Saves a screenshot when INCARNAMIND_SCREENSHOTS names a folder for them. */
 async function shot(window: Page, name: string) {
   const folder = process.env.INCARNAMIND_SCREENSHOTS;
@@ -208,6 +214,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await expect(window.locator('[data-testid="claim-mark"]')).toHaveCount(2);
     await expect(asked).toHaveCount(0);
     expect(await urlsOpened(app)).toEqual([]);
+    await expectRulesInstructed();
     expect(await copied(window)).toBe("");
 
     // Resting on a second margin mark while one claim card is open shows one card, not two (#3815).
@@ -388,6 +395,7 @@ test("with no model, a press checks the Note on the User's own Codex in the back
     await expect(window.locator('[data-testid="claim-mark"]')).toHaveCount(2);
     await expect(asked).toHaveCount(0);
     expect(await urlsOpened(app)).toEqual([]);
+    await expectRulesInstructed();
     expect(await copied(window)).toBe("");
 
     // A plan's limit, which Codex tells by its sentence alone, and a run its watch stopped, say why.

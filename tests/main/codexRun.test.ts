@@ -84,6 +84,7 @@ let starts: {
   catalog: string | null;
   configToml: string | null;
   configTomlMode: number | null;
+  folderToml: string | null;
 }[];
 
 beforeEach(async () => {
@@ -114,6 +115,9 @@ beforeEach(async () => {
         catalog:
           catalogFile && existsSync(catalogFile) ? await readFile(catalogFile, "utf8") : null,
         configToml: hasCfg ? await readFile(cfgPath, "utf8") : null,
+        folderToml: await readFile(join(options.cwd ?? "", ".codex", "config.toml"), "utf8").catch(
+          () => null,
+        ),
         configTomlMode: hasCfg ? (await stat(cfgPath)).mode & 0o777 : null,
       });
       const child = spawnNode(process.execPath, [FAKE_CODEX, ...args], {
@@ -150,6 +154,7 @@ const run = (
   started?: () => void,
   limits: { runMs?: number; codexStallMs?: number; maxRunBytes?: number } = {},
   trace?: RequestTraceChannel,
+  rules?: Parameters<ReturnType<typeof createOwnAi>["run"]>[0]["rules"],
 ) =>
   createOwnAi({ command: null, codexCommand: "codex", ...limits }).run({
     client: "codex",
@@ -160,6 +165,7 @@ const run = (
     signal,
     ...(trace && { trace }),
     ...(started && { started }),
+    ...(rules && { rules }),
   });
 
 const value = (args: string[], key: string) =>
@@ -312,6 +318,38 @@ describe("a check run on the User's own Codex (#3639)", () => {
       reason: "plan-limit",
       limit: { kind: "plan", resetsAt: resets.toISOString() },
     });
+  });
+
+  // protects=a whole check's rules go to Codex in its run's folder, with the instructions, once the preflight shows it takes them, so no command line holds them (Windows' ends at about 8,000 characters through a .cmd file); a Codex that leaves them gets its instructions as ever and the check's pages bring the rules; fails_when=the rules are on the command line, are said to be held where Codex left them, or a Codex that leaves them runs no check
+  it.each([
+    ["check", 1],
+    ["rules-unread", 2],
+  ])("gives a check's rules from the run's folder (%s)", async (shown, preflights) => {
+    await mode(shown);
+    const text = `# Rules\n\n${"Judge each sentence (100% of them) by “these” rules & no others.\n".repeat(300)}`;
+    const held = vi.fn();
+    await expect(run(undefined, undefined, {}, undefined, { text, held })).resolves.toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+    expect(starts.filter((start) => start.args[1] === "prompt-input")).toHaveLength(preflights);
+    const exec = execOf();
+    if (!exec) throw new Error("codex exec wasn't started.");
+    for (const { args } of starts) {
+      expect(args.join(" ").length).toBeLessThan(7_000);
+      expect(args.filter((arg) => /[\r\n]/.test(arg))).toEqual([]);
+    }
+    if (preflights === 1) {
+      expect(held).toHaveBeenCalledOnce();
+      expect(value(exec.args, "developer_instructions")).toBeUndefined();
+      expect(value(exec.args, "projects")).toContain('trust_level="trusted"');
+      const [, given = ""] = /^developer_instructions = (.*)$/m.exec(exec.folderToml ?? "") ?? [];
+      expect(JSON.parse(given)).toBe(`${INSTRUCTIONS}\n\n${text}`);
+    } else {
+      expect(held).not.toHaveBeenCalled();
+      expect(value(exec.args, "projects")).toBeUndefined();
+      expect(JSON.parse(value(exec.args, "developer_instructions") ?? '""')).toBe(INSTRUCTIONS);
+    }
   });
 
   // protects=a catalog the binary prints that IncarnaMind can't read, and a preflight that exits on a switch this Codex no longer knows (a feature renamed in a later release), each leave the check to the link before exec starts; fails_when=a run starts with a catalog or switches Codex didn't take

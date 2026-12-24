@@ -1,10 +1,13 @@
 import type { Logger } from "../adapters";
 import type { AgentLaunch } from "../api";
+import type { OwnAiRunRequest } from "./ownAiRunRequest";
 
 export interface CheckRunGrant {
   launch: AgentLaunch;
   waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
   setModel?(model: string | null): void;
+  /** What a whole check's run may put in its instructions, so its pages needn't bring it (#4036). */
+  rules?: NonNullable<OwnAiRunRequest["rules"]>;
   end(): Promise<void>;
 }
 
