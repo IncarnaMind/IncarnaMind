@@ -3,18 +3,23 @@
  * (`plotVisOnly`), unsupported-chart placeholder with keyboard-reachable "Select source cells",
  * English & Simplified Chinese, light & dark themes, and narrow (900 px) layout.
  */
-import { copyFile, realpath, writeFile } from "node:fs/promises";
+import { copyFile, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
+import { part, unzip } from "../tests/helpers/docx";
 import { xlsxPackage } from "../tests/helpers/office";
+import { buildZip } from "../tests/helpers/zip";
 import { documentInAll, openAll, openDocumentFromAll } from "./all";
 import {
+  addDocuments,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   linkFolderFromSidebar,
   motionSettled,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -421,3 +426,36 @@ test("draws Field Station Budget and multi-chart workbooks with accessible label
     await app.close();
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a chart alone on its sheet that can't be drawn still leads to its figures; fails_when=the button on a chart sheet does nothing
+  test(`a chart sheet that can’t be drawn leads to its cells on the other sheet (${language})`, async () => {
+    const path = join(sources, "Radar.xlsx");
+    const files = unzip(await readFile(join(FIXTURES, "chartsheet01.xlsx")));
+    const chart = "xl/charts/chart1.xml";
+    files.set(chart, Buffer.from(part(files, chart).replaceAll("c:barChart", "c:radarChart")));
+    await writeFile(path, buildZip([...files].map(([name, data]) => ({ name, data }))));
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await dismissChatSetup(window);
+      await setWindowSize(app, window, 1280, 860);
+      await setLanguage(window, language);
+      await addDocuments(window, [path]);
+      await openDocumentFromAll(window, "Radar");
+      const viewer = window.getByTestId("viewer");
+      const tabs = viewer.getByTestId("viewer-sheet-tab");
+      await pointAndClick(window, tabs.filter({ hasText: "Chart1" }));
+      const alone = viewer.getByTestId("viewer-chart-sheet");
+      await expect(alone).toContainText(translate(language, "viewer.sheet.chart"));
+      await pointAndClick(
+        window,
+        alone.getByRole("button", { name: translate(language, "viewer.sheet.chart.showSource") }),
+      );
+      await expect(alone).toHaveCount(0);
+      await expect(viewer.locator('td[data-ref="A1"]')).toHaveAttribute("data-selected", "");
+      await expect(viewer.locator('td[data-ref="C5"]')).toHaveAttribute("data-selected", "");
+    } finally {
+      await app.close();
+    }
+  });
+}

@@ -14,10 +14,15 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  StdioClientTransport,
+  type StdioServerParameters,
+} from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { type MessageKey, translate } from "../src/shared/i18n";
+import { part, unzip } from "../tests/helpers/docx";
 import { para, pptxOf, rel, sp, txBody, xfrm } from "../tests/helpers/pptx";
 import {
   acceptPlainTextKeys,
@@ -32,6 +37,7 @@ import {
   launchApp,
   openDocumentAt,
   openSettings,
+  pointAndClick,
   removeDataFolder,
   runFromPalette,
   setLanguage,
@@ -76,6 +82,16 @@ const DECK = pptxOf({
             para([run("Short note.")]),
             `<a:bodyPr wrap="square"><a:noAutofit/></a:bodyPr>`,
           ),
+        }) +
+        sp({
+          id: 5,
+          name: "Growing Note",
+          txBox: true,
+          spPr: xfrm(457200, 3200000, 2800000, 420000),
+          body: txBody(
+            para([run("Tide note.")]),
+            `<a:bodyPr wrap="square"><a:spAutoFit/></a:bodyPr>`,
+          ),
         }),
       rels: rel("rNotes", "notesSlide", "../notesSlides/notesSlide1.xml"),
     },
@@ -111,6 +127,39 @@ async function shot(window: Page, name: string) {
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
+/** Adds the deck to a folder of its own, "Coast"; its Document's id. */
+async function addDeck(window: Page, path: string): Promise<string> {
+  const documentId = await window.evaluate(async (deck) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const folder = await bridge.createLibraryGroup({ name: "Coast", description: "" });
+    const added = await bridge.addDocuments([deck], { groupId: folder.id });
+    return added.documents[0]?.id ?? "";
+  }, path);
+  await expectReadyDocuments(window, 1);
+  return documentId;
+}
+
+/** Connects an AI that may suggest changes in Coast, as a person does in Settings; how it is started. */
+async function connectDeckAi(window: Page, name: string): Promise<StdioServerParameters> {
+  const page = await openSettings(window, "ai");
+  await (await agentsToConnect(page))
+    .locator('[data-client="other"]')
+    .getByTestId("agent-connect")
+    .click();
+  const dialog = window.getByTestId("connect-agent-dialog");
+  await dialog.getByTestId("connect-agent-name").fill(name);
+  await dialog.getByTestId("agent-share-folders").check();
+  await dialog.getByTestId("agent-folder").check();
+  await dialog.getByTestId("agent-propose").check();
+  await dialog.getByTestId("connect-agent-allow").click();
+  await expect(page.locator(`[data-testid="agent-pairing"][data-name="${name}"]`)).toBeVisible();
+  const settings = JSON.parse(await copied(window)) as {
+    mcpServers: { incarnamind: StdioServerParameters };
+  };
+  await closeSettings(window);
+  return { ...settings.mcpServers.incarnamind, stderr: "pipe" };
+}
+
 let dataDir: string;
 let sources: string;
 let home: string;
@@ -140,35 +189,8 @@ for (const lang of ["en", "zh-CN"] as const) {
       await writeFile(deckPath, DECK);
       const originalHash = sha256(new Uint8Array(DECK));
 
-      const { documentId } = await window.evaluate(async (path) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const folder = await bridge.createLibraryGroup({ name: "Coast", description: "" });
-        const added = await bridge.addDocuments([path], { groupId: folder.id });
-        return { folderId: folder.id, documentId: added.documents[0]?.id ?? "" };
-      }, deckPath);
-      await expectReadyDocuments(window, 1);
-
-      // Connect an outside agent with write access to Coast.
-      const page = await openSettings(window, "ai");
-      await (await agentsToConnect(page))
-        .locator('[data-client="other"]')
-        .getByTestId("agent-connect")
-        .click();
-      const dialog = window.getByTestId("connect-agent-dialog");
-      await dialog.getByTestId("connect-agent-name").fill("Deck AI");
-      await dialog.getByTestId("agent-share-folders").check();
-      await dialog.getByTestId("agent-folder").check();
-      await dialog.getByTestId("agent-propose").check();
-      await dialog.getByTestId("connect-agent-allow").click();
-      const row = page.locator('[data-testid="agent-pairing"][data-name="Deck AI"]');
-      await expect(row).toBeVisible();
-      const settings = JSON.parse(await copied(window)) as {
-        mcpServers: {
-          incarnamind: { command: string; args: string[]; env: Record<string, string> };
-        };
-      };
-      const server = settings.mcpServers.incarnamind;
-      await closeSettings(window);
+      const documentId = await addDeck(window, deckPath);
+      const server = await connectDeckAi(window, "Deck AI");
 
       if (lang === "zh-CN") await setLanguage(window, "zh-CN");
 
@@ -211,14 +233,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("viewer-deck-ask-status")).toBeVisible();
 
       const agent = new Client({ name: "test-deck-agent", version: "1.0.0" });
-      await agent.connect(
-        new StdioClientTransport({
-          command: server.command,
-          args: server.args,
-          env: server.env,
-          stderr: "pipe",
-        }),
-      );
+      await agent.connect(new StdioClientTransport(server));
       try {
         // Verify read_request received the deck edit request.
         const reqRes = await agent.callTool({ name: "read_request", arguments: {} });
@@ -367,6 +382,130 @@ for (const lang of ["en", "zh-CN"] as const) {
 
         await window.getByTestId("viewer-deck-proposal-shrink").click();
         await expect(window.getByTestId("viewer-deck-receipt")).toBeVisible();
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await app.close();
+    }
+  });
+  // protects=each answer to a suggestion that doesn't fit does its own thing to the file, and asking for shorter text says what to do next; fails_when=a button of the suggestion does nothing, or does what another one does
+  test(`a suggestion that doesn’t fit can be shortened, rejected, kept or its box grown (${lang})`, async () => {
+    const t = (key: MessageKey, params?: Record<string, string | number>) =>
+      translate(lang, key, params);
+    const { app, window } = await launchApp(dataDir, { home });
+    try {
+      await dismissChatSetup(window);
+      await setWindowSize(app, window, 1440, 900);
+      await catchCopies(window);
+      await acceptPlainTextKeys(window);
+      const deckPath = join(sources, "Harbour plan.pptx");
+      await writeFile(deckPath, DECK);
+      const documentId = await addDeck(window, deckPath);
+      const server = await connectDeckAi(window, "Deck AI");
+      await connectDeckAi(window, "Second AI");
+      if (lang === "zh-CN") await setLanguage(window, "zh-CN");
+      const onDisk = async () => part(unzip(await readFile(deckPath)), "ppt/slides/slide1.xml");
+      const before = await onDisk();
+
+      await openDocumentAt(window, { documentId });
+      const box = window.getByTestId("viewer-deck-ask");
+      const input = box.getByTestId("viewer-deck-ask-input");
+      const status = box.getByTestId("viewer-deck-ask-status");
+      const which = box.getByRole("combobox", { name: t("viewer.deck.ask.agentLabel") });
+
+      // The AI chosen is the one asked, about the box selected on the slide.
+      await expect(which).toHaveCount(1);
+      await pointAndClick(window, window.locator('[data-shape-id="4"]').first());
+      const chip = box.getByTestId("viewer-deck-ask-selection");
+      await expect(chip).toHaveText("Tight Note");
+      await pointAndClick(window, chip.getByRole("button"));
+      await expect(chip).toHaveCount(0);
+      await expect(input).toHaveAttribute(
+        "placeholder",
+        t("viewer.deck.ask.placeholder", { slide: 1 }),
+      );
+      await which.selectOption({ label: "Second AI" });
+      await input.fill("Make it plainer");
+      await pointAndClick(window, box.getByTestId("viewer-deck-ask-send"));
+      await expect(status).toContainText(t("viewer.deck.ask.copied", { agent: "Second AI" }));
+      await pointAndClick(window, box.getByTestId("viewer-deck-ask-stop"));
+      await expect(status).toHaveCount(0);
+      await input.fill("Make it plainer");
+      await pointAndClick(window, box.getByTestId("viewer-deck-ask-send"));
+      await expect(status).toBeVisible();
+      await pointAndClick(window, box.getByTestId("viewer-deck-ask-stop-round"));
+      await expect(status).toHaveCount(0);
+      await expect(box.getByTestId("viewer-deck-ask-send")).toBeVisible();
+      await which.selectOption({ label: "Deck AI" });
+
+      const agent = new Client({ name: "test-deck-agent", version: "1.0.0" });
+      await agent.connect(new StdioClientTransport(server));
+      try {
+        const long = "South quay holds nineteen boats across seasonal berths with steady freight.";
+        const suggest = async (shape: string) => {
+          const read = await agent.callTool({ name: "read_deck", arguments: { documentId } });
+          const { version } = read.structuredContent as { version: string };
+          await agent.callTool({
+            name: "propose_deck_changes",
+            arguments: {
+              documentId,
+              version,
+              summary: "A longer note",
+              changes: [{ kind: "text", slide: 1, shape, paragraphs: [long] }],
+            },
+          });
+          await expect(card).toBeVisible();
+        };
+        const card = window.getByTestId("viewer-deck-proposal-card");
+        const receipt = window.getByTestId("viewer-deck-receipt");
+        const undone = async () => {
+          await pointAndClick(window, receipt.getByTestId("viewer-deck-receipt-undo"));
+          await expect(receipt).toBeHidden();
+          expect(await onDisk()).toBe(before);
+        };
+
+        // Shorter text is asked of the AI, and the line beside the suggestion says to paste it.
+        await suggest("4");
+        await pointAndClick(window, card.getByTestId("viewer-deck-proposal-shorten"));
+        await expect(status).toContainText(t("viewer.deck.ask.copied", { agent: "Deck AI" }));
+        await expect(card).toBeVisible();
+        await shot(window, `deck-ai-shorten-1440-${lang}`);
+        const asked = await agent.callTool({ name: "read_request", arguments: {} });
+        const { request } = asked.structuredContent as { request: string };
+        expect(request).toContain(t("viewer.deck.ask.shortenPrompt"));
+        expect(request).toContain(long);
+
+        await pointAndClick(window, card.getByTestId("viewer-deck-proposal-reject"));
+        await expect(card).toHaveCount(0);
+        await expect(window.getByTestId("viewer-slides")).toContainText("Short note.");
+        expect(await onDisk()).toBe(before);
+        await pointAndClick(window, box.getByTestId("viewer-deck-ask-stop"));
+        await expect(status).toHaveCount(0);
+
+        // Kept as it is: the words change, the box and the letters' size don't.
+        await suggest("4");
+        await pointAndClick(window, card.getByTestId("viewer-deck-proposal-keep"));
+        await expect(receipt).toBeVisible();
+        const kept = await onDisk();
+        expect(kept).toContain(long);
+        expect(kept).not.toContain("fontScale");
+        expect(kept).toContain('<a:ext cx="2800000" cy="420000"/>');
+        await undone();
+
+        // Grown: the same words, in a taller box.
+        await suggest("5");
+        await pointAndClick(window, card.getByTestId("viewer-deck-proposal-grow"));
+        await expect(receipt).toBeVisible();
+        const grown = await onDisk();
+        expect(grown).toContain(long);
+        const heights = [...grown.matchAll(/<a:ext cx="2800000" cy="(\d+)"\/>/g)].map((each) =>
+          Number(each[1]),
+        );
+        expect(heights).toHaveLength(2);
+        expect(heights[0]).toBe(420000);
+        expect(heights[1]).toBeGreaterThan(420000);
+        await undone();
       } finally {
         await agent.close();
       }
