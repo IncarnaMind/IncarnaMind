@@ -65,7 +65,9 @@ export function createCheckedNote(
     };
     const listed = CLAIM_GROUPS.flatMap(([rows, group]) =>
       record.sentences
-        .filter((item) => rows.some((row) => row === toldCheckRow(item, chosenCovered)))
+        .filter(
+          (item) => !item.leftOut && rows.some((row) => row === toldCheckRow(item, chosenCovered)),
+        )
         .map((item) => ({ ...item, group })),
     );
     const claims = listed.slice(0, MAX_CHECKED_CLAIMS).map((item): AgentCheckedClaim => {

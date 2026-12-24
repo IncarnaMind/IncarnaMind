@@ -88,6 +88,7 @@ import type { ModelDescription, ModelLookup } from "../chatModelNames";
 import type { CheckRecordDocument } from "../documents/sideTables";
 import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
+import { isLeftOut } from "../leftOut";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { skippedIn } from "../referenceChecks/list";
 import { asRecorded, foundAgainst } from "./keptSentences";
@@ -184,6 +185,8 @@ export type SentenceItem = RecordItemFields & {
   row: CheckRow | null;
   /** The Block it stands in; null when that has no id. */
   blockId?: string | null;
+  /** The User left its Block out of what an AI is given: an AI is told its count, never its words. */
+  leftOut?: true;
   /** What its check says to write instead; none where any Document it rests on is kept from the reader. */
   change?: ClaimChange;
   /** The Passage the check judged it on, as the mark keeps it; null when none backs it. */
@@ -797,6 +800,7 @@ export function readRecord(sources: RecordSources): {
       ...(readSet.unknown && { readSetUnknown: true as const }),
       row,
       blockId: blockIdOf(element),
+      ...(isLeftOut(element) && { leftOut: true as const }),
       ...(change && { change }),
       toCite: canShowToCite
         ? {

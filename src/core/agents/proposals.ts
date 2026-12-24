@@ -871,7 +871,9 @@ export function namedNote(
         : named(paragraph),
       status(paragraph),
       paragraph.users === null ? null : options.users?.[paragraph.users],
-      paragraph.yours === "removed" ? null : paragraph.text,
+      paragraph.yours === "removed" || (paragraph.leftOut && !paragraph.text)
+        ? null
+        : paragraph.text,
     ]
       .filter((part) => part !== null && part !== undefined)
       .join(" ");

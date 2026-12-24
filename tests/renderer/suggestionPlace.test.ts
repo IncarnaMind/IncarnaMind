@@ -63,6 +63,19 @@ describe("where a suggestion goes", () => {
     expect(suggestionPlace(stateWith([code], endOfFirst))).toBeNull();
   });
 
+  // protects=ADR-0022: the app's own model isn't sent a paragraph the User left out of what an AI is given; fails_when=a pause in one, or in a list left out, asks for a suggestion
+  test("never in a Block the User left out of what an AI is given", () => {
+    const off = { includeInContext: false };
+    const left = { ...paragraph(text(LONG)), attrs: off };
+    expect(suggestionPlace(stateWith([left], endOfFirst))).toBeNull();
+    const list = {
+      type: "bulletList",
+      attrs: off,
+      content: [{ type: "listItem", content: [paragraph(text(LONG))] }],
+    };
+    expect(suggestionPlace(stateWith([list], () => 3 + LONG.length))).toBeNull();
+  });
+
   test("in a list's paragraph, as body text", () => {
     const list = {
       type: "bulletList",
