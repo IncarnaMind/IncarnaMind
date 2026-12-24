@@ -1,0 +1,1738 @@
+[
+ {
+  "area": "Library",
+  "key": "components/AnnotationsPanel.tsx|Row|button|\"annotation-row-save\"|annotations.note.save",
+  "n": 0,
+  "line": "130",
+  "drawn": false
+ },
+ {
+  "area": "Library",
+  "key": "components/AnnotationsPanel.tsx|Row|button|\"annotation-row-add-note\"|annotations.addNote",
+  "n": 0,
+  "line": "142",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/AnnotationsPanel.tsx|AnnotationsPanel|button|\"annotations-export\"|annotations.menu.export",
+  "n": 0,
+  "line": "263",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/CaptureDetails.tsx|CaptureDetailsLine|button|\"meeting-details-toggle\"|size-3.5,meetings.health.label",
+  "n": 0,
+  "line": "51",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/CitationStylePicker.tsx|CitationStylePickerHost|a||",
+  "n": 0,
+  "line": "131",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/CiteAsPanel.tsx|TypeField|select|\"reference-type\"|",
+  "n": 0,
+  "line": "352",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/FileWriteDialog.tsx|FileWriteDialog|button|\"file-write-choose\"|fileWrite.location.choose",
+  "n": 0,
+  "line": "122",
+  "drawn": false
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/GettingStarted.tsx|StartGuide|button|\"start-link-folder\"|startGuide.documents.linkFolder.tip,startGuide.documents.linkFolder",
+  "n": 0,
+  "line": "82",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/GettingStarted.tsx|StartGuide|button|\"start-add-files\"|startGuide.documents.addFiles",
+  "n": 0,
+  "line": "91",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/MarkAiText.tsx|MarkAiTextRow|input|{`export-mark-ai-text-${each}`}|",
+  "n": 0,
+  "line": "80",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingBar.tsx|MeetingControls|button|{recording ? \"meeting-pause\" : \"meeting-resume\"}|meetings.bar.pause,meetings.bar.resume",
+  "n": 0,
+  "line": "100",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingInMind.tsx|MeetingStart|select|\"meeting-start-audio\"|meetings.audio.both,meetings.audio.me",
+  "n": 0,
+  "line": "146",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingInMind.tsx|MeetingStart|button|\"meeting-start-dismiss\"|meetings.start.dismiss",
+  "n": 0,
+  "line": "158",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingInMind.tsx|MeetingStart|button|\"meeting-start-record\"|meetings.start.record",
+  "n": 0,
+  "line": "175",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingInMind.tsx|MeetingStart|button|\"meeting-start-copy-notice\"|meetings.start.copyNotice",
+  "n": 0,
+  "line": "189",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingTemplateRow.tsx|MeetingTemplateRow|button|\"meeting-template-fill-uncovered\"|skills.settings.meetingFillUncovered",
+  "n": 0,
+  "line": "108",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingTemplateTransfer.tsx|TemplatePreview|button||skills.preview.cancel",
+  "n": 0,
+  "line": "142",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingTemplateTransfer.tsx|TemplateImportError|summary||skills.error.details",
+  "n": 0,
+  "line": "182",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingTemplatesSettings.tsx|MeetingTemplatesSettings|button|\"skill-import-folder\"|skills.import.folder",
+  "n": 0,
+  "line": "208",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingTemplatesSettings.tsx|MeetingTemplatesSettings|button|\"skill-restore-built-ins\"|skills.settings.restoreBuiltIns",
+  "n": 0,
+  "line": "251",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingsSettings.tsx|MeetingsSettings|input||",
+  "n": 0,
+  "line": "125",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "components/MindStyle.tsx|FontChoices|button|\"mind-style-font-other-chosen\"|mindStyle.font.missing",
+  "n": 0,
+  "line": "206",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/NotesExportDialog.tsx|NotesExport|button|\"notes-export-stop\"|export.notes.stop",
+  "n": 0,
+  "line": "142",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/NotesExportDialog.tsx|NotesExport|button||export.cancel",
+  "n": 0,
+  "line": "184",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/NotesExportDialog.tsx|Exported|button|\"notes-export-show\"|export.failed.show",
+  "n": 0,
+  "line": "276",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/PrivacySettings.tsx|UsageDataItem|a||privacy.usageData.details",
+  "n": 0,
+  "line": "335",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/ReferenceImportPanel.tsx|ReferenceImportPanel|button|\"import-dismiss\"|move.dismiss",
+  "n": 0,
+  "line": "88",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/ReferenceImportPanel.tsx|ReferenceImportPanel|button|\"import-add-files\"|references.import.addingFiles,references.import.addFiles",
+  "n": 0,
+  "line": "235",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/SaveToRow.tsx|SaveToRow|button|\"export-save-to-change\"|outputLocation.change",
+  "n": 0,
+  "line": "67",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/ShareDialog.tsx|SharePageForm|button|\"share-close\"|export.options.close",
+  "n": 0,
+  "line": "112",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/ShareDialog.tsx|SharePageForm|button||export.cancel",
+  "n": 0,
+  "line": "147",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/SharedScreenLine.tsx|SharedScreenLine|button|{action.testId}|",
+  "n": 0,
+  "line": "162",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/SharedScreenPicker.tsx|SharedScreenPicker|label|\"screen-picker-window\"|",
+  "n": 0,
+  "line": "75",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/SharedScreenPicker.tsx|SharedScreenPicker|input||",
+  "n": 0,
+  "line": "82",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/SharedScreenPicker.tsx|SharedScreenPicker|button||meetings.screen.picker.cancel",
+  "n": 0,
+  "line": "101",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/SharedScreenPicker.tsx|SharedScreenPicker|button|\"screen-picker-read\"|meetings.screen.picker.read",
+  "n": 0,
+  "line": "104",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/SidebarConversations.tsx|ConversationRow|button|\"sidebar-conversation-delete\"|noteColumn.deleteCommand",
+  "n": 0,
+  "line": "148",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/SidebarStatus.tsx|StatusSends|button|\"status-label\"|",
+  "n": 0,
+  "line": "277",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/SuggestionSettings.tsx|SuggestionSettings|button|\"suggestion-allow\"|suggestions.settings.allow",
+  "n": 0,
+  "line": "67",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/UnsavedNotice.tsx|UnsavedNotices|summary||error.details",
+  "n": 0,
+  "line": "72",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/UnsavedNotice.tsx|UnsavedNotices|button|\"unsaved-lost-dismiss\"|error.dismiss",
+  "n": 0,
+  "line": "103",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/WordImportDialog.tsx|WordImportDialog|input|\"word-import-new-version\"|",
+  "n": 0,
+  "line": "173",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/AgentPairingRow.tsx|AgentPairingRow|button|\"agent-skill-replace-cancel\"|agents.pairing.skillOld.cancel",
+  "n": 0,
+  "line": "290",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/AgentPairingRow.tsx|AgentPairingRow|button|\"agent-shim-reinstall\"|agents.pairing.installAgain",
+  "n": 0,
+  "line": "327",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/AgentPairingRow.tsx|AgentPairingRow|a||agents.settings.help",
+  "n": 0,
+  "line": "366",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/AgentPairingRow.tsx|AgentPairingRow|button|\"agent-copy-settings\"|agents.pairing.copied,agents.pairing.copySettings",
+  "n": 0,
+  "line": "469",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/AgentPairingRow.tsx|AgentPairingRow|button|\"agent-copy-skill\"|agents.pairing.copied,agents.pairing.copySkill",
+  "n": 0,
+  "line": "480",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/AllAgentsActions.tsx|RepairAll|button|\"agents-repair-all\"|agents.settings.repairAll",
+  "n": 0,
+  "line": "77",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/AllAgentsActions.tsx|DisconnectAll|button|\"agents-disconnect-all-keep\"|agents.settings.disconnectAll.keep",
+  "n": 0,
+  "line": "184",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ClaudeCodeInstallRow.tsx|ClaudeCodeInstallRow|button|\"claude-code-install-cancel\"|agents.install.progress.cancel",
+  "n": 1,
+  "line": "169",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ClaudeCodeInstallRow.tsx|ClaudeCodeInstallRow|button|\"claude-code-install-reopen-signin\"|agents.install.signIn.reopen",
+  "n": 0,
+  "line": "161",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ClaudeCodeInstallRow.tsx|ClaudeCodeInstallRow|button|\"claude-code-install-local-mode-off\"|agents.install.failed.localModeAction",
+  "n": 0,
+  "line": "206",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ClaudeCodeInstallRow.tsx|ClaudeCodeInstallRow|a|\"claude-code-install-guide\"|agents.install.failed.guide",
+  "n": 0,
+  "line": "234",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ClaudeCodeInstallRow.tsx|ClaudeCodeInstallRow|button|\"claude-code-no-plan-desktop\"|",
+  "n": 0,
+  "line": "266",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ConnectManyDialog.tsx|ConnectManyDialog|button|\"connect-many-cancel\"|agents.connect.cancel",
+  "n": 0,
+  "line": "93",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ConnectManyFields.tsx|ConnectManyFields|input||",
+  "n": 0,
+  "line": "250",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ConnectManyFields.tsx|ConnectManyFields|summary||agents.connect.details",
+  "n": 0,
+  "line": "274",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ConnectManyResult.tsx|ConnectManyResult|button|\"connect-many-undo\"|agents.done.undo",
+  "n": 0,
+  "line": "138",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ConnectManyResult.tsx|ConnectManyResult|button|\"connect-many-open-again\"|agents.connectAll.openAgain",
+  "n": 0,
+  "line": "172",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ConnectManyResult.tsx|ConnectManyResult|a||agents.settings.help",
+  "n": 0,
+  "line": "207",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ConnectManyResult.tsx|ConnectManyResult|button|\"connect-many-copy\"|agents.pairing.copied,agents.pairing.copy",
+  "n": 0,
+  "line": "225",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/CustomAcpProgramRow.tsx|CustomAcpProgramRow|button|\"custom-acp-edit\"|agents.customAcp.change",
+  "n": 0,
+  "line": "178",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/CustomAcpProgramRow.tsx|CustomAcpProgramRow|button|\"custom-acp-cancel\"|agents.connect.cancel",
+  "n": 0,
+  "line": "233",
+  "drawn": false
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/OwnAiProgramsSection.tsx|OwnAiProgramsSection|a|\"agent-program-install\"|agents.programs.installLink,size-3.5",
+  "n": 0,
+  "line": "371",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/PairingProgramLines.tsx|PairingMissingLine|a|\"agent-pairing-install\"|agents.programs.installLink,size-3.5",
+  "n": 0,
+  "line": "54",
+  "drawn": false
+ },
+ {
+  "area": "Library",
+  "key": "components/all/AllDeleted.tsx|AllDeleted|input|\"deleted-select-all\"|deleted.selectAll",
+  "n": 0,
+  "line": "126",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/all/AllDeleted.tsx|AllDeleted|button|\"deleted-clear\"|deleted.clear",
+  "n": 0,
+  "line": "167",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/all/AllLinkedLine.tsx|AllLinkedLine|button|\"all-folder-clear\"|all.filterSort.clear",
+  "n": 0,
+  "line": "32",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/all/AllSelectionBar.tsx|AllSelectionBar|button|\"all-selection-export\"|export.notes.menu.one,export.notes.menu.other",
+  "n": 0,
+  "line": "47",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/all/AllSelectionBar.tsx|AllSelectionBar|button|\"all-selection-delete\"|selection.delete",
+  "n": 0,
+  "line": "58",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/all/DeletedRow.tsx|DeletedRow|div|\"deleted-item\"|deleted.select,deleted.days.one",
+  "n": 0,
+  "line": "62",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/all/FolderForm.tsx|FolderForm|input|\"folder-counts-own-files\"|",
+  "n": 0,
+  "line": "96",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/all/FolderForm.tsx|FolderForm|button||library.save",
+  "n": 0,
+  "line": "118",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/all/FolderForm.tsx|FolderForm|button||library.cancel",
+  "n": 0,
+  "line": "121",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/AnotherApp.tsx|AnotherApp|a|\"setup-not-installed-link\"|",
+  "n": 0,
+  "line": "77",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/ClaudeCodeInstallLine.tsx||button|\"setup-install-cancel\"|agents.install.progress.cancel",
+  "n": 0,
+  "line": "36",
+  "drawn": false
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/ClaudeCodeInstallLine.tsx||button|\"setup-install-signed-in\"|agents.install.signIn.done",
+  "n": 0,
+  "line": "83",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/ClaudeCodeInstallLine.tsx||button|\"setup-install-other-account\"|agents.install.noPlan.tryOther",
+  "n": 0,
+  "line": "98",
+  "drawn": false
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/ClaudeCodeInstallLine.tsx||button|\"setup-install-retry\"|agents.install.failed.retry",
+  "n": 0,
+  "line": "113",
+  "drawn": false
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/SetupPanel.tsx|SetupPanel|button|\"setup-crumb\"|",
+  "n": 0,
+  "line": "193",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/StepKey.tsx|StepKeyField|a||meetings.key.get",
+  "n": 0,
+  "line": "97",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/TranscriptionStep.tsx|TranscriptionStep|button|\"setup-skip\"|setupPage.meetings.later",
+  "n": 0,
+  "line": "49",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/WorkStep.tsx|WorkStep|button|\"setup-work-dont-send\"|setupPage.work.dontSend",
+  "n": 0,
+  "line": "94",
+  "drawn": false
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/YourAiAfter.tsx|DoneRow|button|\"setup-done-copy\"|agents.pairing.copied,agents.pairing.copy",
+  "n": 0,
+  "line": "335",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/YourAiAfter.tsx|DoneRow|a|\"setup-done-install-link\"|",
+  "n": 0,
+  "line": "356",
+  "drawn": false
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/yourAiParts.tsx|FoundRow|button|\"setup-app-open\"|setupPage.ai.row.open",
+  "n": 0,
+  "line": "218",
+  "drawn": false
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/home/HomeAsk.tsx|HomeAsk|button|\"home-link-folder\"|startGuide.documents.linkFolder",
+  "n": 0,
+  "line": "274",
+  "drawn": true
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/home/HomeHeader.tsx|HomeHeader|button|{`home-need-${need.id}`}|",
+  "n": 0,
+  "line": "47",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/CalendarSettings.tsx|AccountRow|button|\"calendar-disconnect\"|calendars.disconnect",
+  "n": 0,
+  "line": "100",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/CalendarSettings.tsx|ChooseCalendars|button|\"calendar-choose\"|calendars.choose",
+  "n": 0,
+  "line": "217",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/CalendarSettings.tsx|CalendarChoice|button|\"calendar-choice\"|",
+  "n": 0,
+  "line": "253",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/CloudLine.tsx|CloudLine|a||",
+  "n": 0,
+  "line": "46",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/ConnectCalendarMenu.tsx|ConnectCalendarMenu|button|\"calendar-connect-menu\"|",
+  "n": 0,
+  "line": "33",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/ConnectCalendarMenu.tsx|ConnectCalendarMenu|button|\"calendar-connect-choice\"|",
+  "n": 0,
+  "line": "54",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/FirstRecordingSheet.tsx|FirstRecordingSheet|button||meetings.foot.tipClose",
+  "n": 0,
+  "line": "59",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/FirstTranscriptionChoice.tsx|FirstTranscriptionChoiceFields|select|\"setup-transcription-service\"|",
+  "n": 0,
+  "line": "162",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpQuotes.tsx|Found|span|\"help-quote-found\"|",
+  "n": 0,
+  "line": "76",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpSettings.tsx|ShortcutRow|button||meetings.settings.keysChooseAnother",
+  "n": 0,
+  "line": "175",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpSuggestion.tsx|ScreenSource|summary||",
+  "n": 0,
+  "line": "524",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpSuggestion.tsx|Sources|button||meetings.help.agent.openTranscript",
+  "n": 0,
+  "line": "571",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/LevelBars.tsx|LevelBars|button|\"level-stop\"|meetings.bar.stopLabel",
+  "n": 0,
+  "line": "82",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingBrief.tsx|MeetingBrief|button|\"meeting-brief-connect-ai\"|agents.install.connectYourAi",
+  "n": 0,
+  "line": "97",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingBrief.tsx|MeetingBrief|button|\"meeting-brief-allow-ai\"|meetings.brief.settingsPrivacy",
+  "n": 0,
+  "line": "106",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingBrief.tsx|MeetingBrief|button|\"meeting-brief-choose-ai\"|meetings.brief.settingsMeetings",
+  "n": 0,
+  "line": "115",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingBrief.tsx|MeetingBrief|button||meetings.brief.dismiss",
+  "n": 0,
+  "line": "188",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingBrief.tsx|MeetingBrief|button||meetings.brief.keepQuestions",
+  "n": 0,
+  "line": "237",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingBrief.tsx|MeetingBrief|button||meetings.brief.dismissQuestions",
+  "n": 0,
+  "line": "245",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingNotesAgentSetting.tsx|MeetingNotesAgentSetting|button|\"meeting-notes-agent-connect-ai\"|agents.install.connectYourAi",
+  "n": 0,
+  "line": "98",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingSheetFoot.tsx|SheetFoot|button|\"meeting-sheet-mark\"|meetings.mark.title,meeting.mark",
+  "n": 0,
+  "line": "85",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingSheetFoot.tsx|SheetFoot|button|\"meeting-sheet-screen\"|meetings.screen.offer,meetings.foot.screen",
+  "n": 0,
+  "line": "97",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingSummaryItemEditor.tsx|MeetingSummaryItemEditor|button|\"meeting-summary-item-cancel\"|meetings.notice.cancel",
+  "n": 0,
+  "line": "153",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingSummarySetting.tsx|MeetingSummarySetting|button|\"meeting-summary-connect-ai\"|agents.install.connectYourAi",
+  "n": 0,
+  "line": "138",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingSummarySetting.tsx|MeetingSummarySetting|button|\"meeting-summary-connect-ai\"|agents.install.connectYourAi",
+  "n": 2,
+  "line": "185",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingSummarySetting.tsx|MeetingSummarySetting|button|\"meeting-summary-turn-off\"|meetings.summary.off",
+  "n": 0,
+  "line": "177",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingSummaryText.tsx|MeetingSummaryText|summary||meetings.summary.content.savedVersion",
+  "n": 0,
+  "line": "139",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/SpeakerMenu.tsx|SpeakerMenu|button|\"speaker-invitee\"|",
+  "n": 0,
+  "line": "213",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/TranscriptionKeyForm.tsx|TranscriptionKeyForm|a||meetings.key.get",
+  "n": 0,
+  "line": "159",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteAsk.tsx|ConversationHandle|button||noteAsk.showConversation,noteAsk.unreadFoot",
+  "n": 0,
+  "line": "716",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteAskPill.tsx|NoteAskPill|button|\"note-ask-unread\"|noteAsk.unreadFoot",
+  "n": 0,
+  "line": "280",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteAskPill.tsx|OtherNoteActivityLine|button|\"note-ask-other-note-name\"|noteAsk.open",
+  "n": 0,
+  "line": "329",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteAskPill.tsx|OtherNoteActivityLine|button|\"note-ask-other-note-dismiss\"|error.dismiss",
+  "n": 0,
+  "line": "369",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteAskPill.tsx|EndAction|button|\"note-ask-open\"|noteAsk.open",
+  "n": 0,
+  "line": "491",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteAskPill.tsx|EndAction|button|\"note-ask-open\"|noteAsk.open",
+  "n": 1,
+  "line": "515",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteColumn.tsx|Turn|button|\"own-ask-again\"|ownAsk.askAgain",
+  "n": 0,
+  "line": "820",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteColumn.tsx|Turn|button|\"own-ask-again\"|ownAsk.askAgain",
+  "n": 1,
+  "line": "836",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteHistoryPopover.tsx|NoteHistoryPopover|button|\"note-history-close\"|noteColumn.historyClose",
+  "n": 0,
+  "line": "105",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/OfferedAskButtons.tsx|PlainAskButtons|button|{`own-ask-${kind}`}|",
+  "n": 0,
+  "line": "380",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/OtherNoteRunningLine.tsx|OtherNoteRunningLine|button|\"note-ask-other-note-running-name\"|noteAsk.open",
+  "n": 0,
+  "line": "36",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/SavedFileCard.tsx|SavedFileCard|button|\"note-column-saved-copy\"|unsaved.saveCopy",
+  "n": 0,
+  "line": "233",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/TurnArtifactCards.tsx|TurnArtifactCards|button|\"note-column-made-open\"|noteColumn.made.open",
+  "n": 0,
+  "line": "538",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/versions/VersionListPopover.tsx|VersionListPopover|button|\"version-rename-btn\"|versions.name.edit,versions.name.add",
+  "n": 0,
+  "line": "186",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/versions/VersionMoreMenu.tsx|VersionMoreMenu|button|\"page-version-put-back\"|versions.bar.putBack",
+  "n": 0,
+  "line": "72",
+  "drawn": false
+ },
+ {
+  "area": "Library",
+  "key": "components/versions/VersionTopBar.tsx|VersionTopBar|button|\"version-bar-rename\"|versions.name.edit,versions.name.add",
+  "n": 0,
+  "line": "80",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/AppliedChangeCardView.tsx|AppliedChangeCardView|div|\"applied-change-card\"|proposal.applied.label,proposal.applied.badge",
+  "n": 0,
+  "line": "68",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/CardFollowUpRow.tsx|ChangeCardFollowUp|button|\"change-card-followup-send\"|proposal.followup.send",
+  "n": 0,
+  "line": "114",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/ChangeCardView.tsx|ChangeCardView|button|\"change-regenerate\"|proposal.regenerate",
+  "n": 0,
+  "line": "290",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/CheckBadge.tsx|CheckActions|button|\"badge-fix-sentences\"|claim.fix.badge",
+  "n": 0,
+  "line": "401",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/CheckWorkingView.tsx|CheckWorkingView|summary||claim.working.show",
+  "n": 0,
+  "line": "16",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/CitationGroupCard.tsx|GroupQuote|button||",
+  "n": 0,
+  "line": "155",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/CitationRunPager.tsx|CitationRunPager|button|\"citation-run-previous\"|citation.run.previous",
+  "n": 0,
+  "line": "29",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/CitationView.tsx|CitationCard|button|{action.testId}|",
+  "n": 0,
+  "line": "1464",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/CiteSearch.tsx|CiteSearch|button|\"cite-result\"|",
+  "n": 0,
+  "line": "351",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimCardActions.tsx|AboutThisCheck|div|\"claim-about-lines\"|",
+  "n": 0,
+  "line": "110",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimOwnAiStatus.tsx|ClaimOwnAiStatus|button|\"claim-open-settings\"|agents.ownCheck.openSettings",
+  "n": 0,
+  "line": "156",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimOwnAiStatus.tsx|ClaimOwnAiStatus|button|\"claim-open-settings\"|agents.ownCheck.openSettings",
+  "n": 1,
+  "line": "203",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimOwnAiStatus.tsx|ClaimOwnAiStatus|button|\"claim-ask-agent\"|agents.ask.action",
+  "n": 0,
+  "line": "170",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimOwnAiStatus.tsx|ClaimOwnAiStatus|button|\"claim-own-ai-retry\"|claim.checkAgain",
+  "n": 0,
+  "line": "184",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimOwnAiStatus.tsx|FixButtons|button|{action.testId}|",
+  "n": 0,
+  "line": "232",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimWorking.tsx|WorkingInput|button|\"claim-input\"|",
+  "n": 0,
+  "line": "101",
+  "drawn": false
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/CommentLayer.tsx|CommentCard|button||comments.cancel",
+  "n": 0,
+  "line": "434",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/CommentLayer.tsx|CommentCard|button||comments.cancel",
+  "n": 1,
+  "line": "501",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/CommentLayer.tsx|CommentCard|button||comments.edit",
+  "n": 0,
+  "line": "444",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/CommentLayer.tsx|CommentCard|button|{`comment-address-${comment.id}`}|comments.assistant.working,comments.address",
+  "n": 0,
+  "line": "567",
+  "drawn": false
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/EndHint.tsx|EndHint|button|\"end-hint-ask\"|",
+  "n": 0,
+  "line": "192",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/FootnoteArea.tsx|CitationRow|button||editor.footnotes.goToCitation",
+  "n": 0,
+  "line": "215",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/FormatMenu.tsx|FormatMenu|button|\"format-color-automatic\"|format.color.automatic",
+  "n": 0,
+  "line": "292",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/FormatMenu.tsx|SpacingMenu|button|\"format-line-spacing-custom\"|format.lineSpacing.custom",
+  "n": 0,
+  "line": "605",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/MindCheckLine.tsx|AskBlock|button|{notNow.testId}|",
+  "n": 0,
+  "line": "49",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/PageMenu.tsx|PageMenu|button|\"page-show-original\"|",
+  "n": 0,
+  "line": "198",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/PictureSizePopover.tsx|PictureSizePopover|input|\"picture-size-height\"|",
+  "n": 0,
+  "line": "135",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/PictureSizePopover.tsx|PictureSizePopover|input|\"picture-size-lock\"|",
+  "n": 0,
+  "line": "147",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/PictureSizePopover.tsx|PictureSizePopover|button||editor.table.sizeCancel",
+  "n": 0,
+  "line": "163",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/ProposalBars.tsx|InlineAppliedPart|button|{undoTestId}|edit.applied.undo",
+  "n": 0,
+  "line": "211",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ReferenceCheckList.tsx|RecordLine|a|\"reference-doi\"|",
+  "n": 0,
+  "line": "71",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ReferencesLine.tsx|ReferencesLine|button|\"references-toggle\"|references.hide,references.show",
+  "n": 0,
+  "line": "163",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ReferencesLine.tsx|ReferencesLine|button|\"references-again\"|claim.checkAgain",
+  "n": 0,
+  "line": "172",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/ReviewPane.tsx|PaneMenu|button|{testId}|",
+  "n": 0,
+  "line": "442",
+  "drawn": false
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/ReviewPane.tsx|PaneMenu|button|\"review-more\"|review.more",
+  "n": 0,
+  "line": "461",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/ReviewPane.tsx|Card|button|\"review-reject\"|proposal.reject",
+  "n": 0,
+  "line": "652",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/SelectionMenu.tsx|SelectionMenu|button|\"format-math\"|editor.format.math",
+  "n": 0,
+  "line": "656",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/SelectionMenu.tsx|SelectionMenu|button|\"format-clear\"|editor.format.clear",
+  "n": 0,
+  "line": "716",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/StyledRuns.tsx|StyledRunView|a||",
+  "n": 0,
+  "line": "20",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/TableHandles.tsx|TableHandles|button||",
+  "n": 1,
+  "line": "411",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/TableSizePopover.tsx|TableSizePopover|button|\"table-size-col-prev\"|editor.table.prevColumn",
+  "n": 0,
+  "line": "262",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/TableSizePopover.tsx|TableSizePopover|button|\"table-size-col-next\"|editor.table.nextColumn",
+  "n": 0,
+  "line": "275",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/TableSizePopover.tsx|TableSizePopover|input|\"table-size-table-width\"|",
+  "n": 0,
+  "line": "319",
+  "drawn": true
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/TableSizePopover.tsx|TableSizePopover|button||editor.table.sizeCancel",
+  "n": 0,
+  "line": "368",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/MeetingPanel.tsx|Panel|button|\"panel-close\"|meetings.panel.close",
+  "n": 0,
+  "line": "384",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/NoteField.tsx|NoteField|input|{`field-mode-${each}`}|",
+  "n": 0,
+  "line": "193",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/NoteField.tsx|NoteField|button|\"quick-note-undo\"|move.undo",
+  "n": 0,
+  "line": "232",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/NoteField.tsx|NoteField|button|\"quick-note-send\"|",
+  "n": 0,
+  "line": "241",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/Thread.tsx|Thread|button|\"help-show-earlier\"|meetings.help.earlier",
+  "n": 0,
+  "line": "263",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/Thread.tsx|Thread|button||agents.install.connectYourAi,providers.readiness.setUp",
+  "n": 0,
+  "line": "292",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/Thread.tsx|EarlierLine|button|\"help-earlier\"|",
+  "n": 0,
+  "line": "339",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/Thread.tsx|Suggestion|button||meetings.screen.look",
+  "n": 0,
+  "line": "443",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/Thread.tsx|Suggestion|button||move.undo",
+  "n": 0,
+  "line": "471",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/Thread.tsx|Suggestion|button|\"help-add\"|meetings.help.addToNotes",
+  "n": 0,
+  "line": "481",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "viewer/AnnotationExportLine.tsx|ExportLine|button|\"annotation-export-open\"|export.open",
+  "n": 0,
+  "line": "60",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "viewer/AnnotationExportLine.tsx|ExportLine|button|\"annotation-export-show\"|",
+  "n": 0,
+  "line": "72",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/AnnotationNote.tsx|AnnotationNotePopover|button|\"annotation-note-cancel\"|annotations.note.cancel",
+  "n": 0,
+  "line": "170",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/AnnotationNote.tsx|AnnotationNotePopover|button|\"annotation-note-text\"|",
+  "n": 0,
+  "line": "191",
+  "drawn": false
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/AnnotationNote.tsx|AnnotationNotePopover|button|\"annotation-delete\"|annotations.menu.delete",
+  "n": 0,
+  "line": "229",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "viewer/CitationPickLine.tsx|PickLine|button|\"citation-pick-other\"|claim.chooseCitation.other",
+  "n": 0,
+  "line": "69",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/MarkdownBlocks.tsx||a||",
+  "n": 0,
+  "line": "145",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/MarkdownBlocks.tsx|MarkdownImage|button||",
+  "n": 0,
+  "line": "406",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/PdfFindBar.tsx|PdfFindBar|button|{`${testIdPrefix}-previous`}|editor.find.previous",
+  "n": 0,
+  "line": "109",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/PdfFindBar.tsx|PdfFindBar|button|{`${testIdPrefix}-next`}|editor.find.next",
+  "n": 0,
+  "line": "119",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/PdfView.tsx|PageNavigation|button|\"pdf-previous-page\"|viewer.page.previous",
+  "n": 0,
+  "line": "1400",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/SelectionMenu.tsx|SelectionMenuBody|button|\"viewer-selection-note\"|annotations.addNote,comment.add",
+  "n": 0,
+  "line": "539",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "viewer/TranscriptPlayerBar.tsx|TranscriptPlayerBar|button|\"transcript-player-close\"|transcript.player.close",
+  "n": 0,
+  "line": "71",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "viewer/TranscriptSpeakerReview.tsx|TranscriptSpeakerReview|button||meetings.review.close",
+  "n": 0,
+  "line": "183",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "viewer/TranscriptView.tsx|TranscriptContent|button|\"transcript-find-button\"|viewer.find.label",
+  "n": 0,
+  "line": "826",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/narrowToolsMenu.tsx|PdfZoomControls|button|\"pdf-zoom-out\"|viewer.zoom.out",
+  "n": 0,
+  "line": "129",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/narrowToolsMenu.tsx|PdfNarrowTools|button|\"pdf-menu-zoom-in\"|viewer.zoom.in",
+  "n": 0,
+  "line": "218",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/narrowToolsMenu.tsx|PdfNarrowTools|button|\"pdf-menu-zoom-out\"|viewer.zoom.out",
+  "n": 0,
+  "line": "228",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/narrowToolsMenu.tsx|PdfNarrowTools|button|\"pdf-menu-fit-width\"|viewer.zoom.fitWidth",
+  "n": 0,
+  "line": "238",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/WebView.tsx|WebPageContent|OutlinePanel||",
+  "n": 0,
+  "line": "443",
+  "drawn": false
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/TextView.tsx|TextContent|OutlinePanel||",
+  "n": 0,
+  "line": "400",
+  "drawn": false
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/SlidesView.tsx|Slides|OutlinePanel||",
+  "n": 0,
+  "line": "784",
+  "drawn": false
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/DocxView.tsx|DocxPages|OutlinePanel||",
+  "n": 0,
+  "line": "477",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/AskBar.tsx|AskBar|Prompt||",
+  "n": 2,
+  "line": "303",
+  "drawn": false
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/UnsupportedCited.tsx|UnsupportedCited|OpenCitation||",
+  "n": 0,
+  "line": "89",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimCheckCard.tsx|ClaimCard|OpenCitation||claim.alreadyCited.open",
+  "n": 0,
+  "line": "2469",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ScannersText.tsx|ScannersText|QuoteLink|\"scanners-text-open\"|",
+  "n": 0,
+  "line": "58",
+  "drawn": false
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimLeftUnread.tsx|ClaimPictureNotRead|QuoteLink|\"claim-picture-open\"|sources.open",
+  "n": 0,
+  "line": "62",
+  "drawn": false
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/FormatMenu.tsx|FormatMenu|Row|\"format-indent-decrease\"|format.indent.decrease,format.outdent",
+  "n": 0,
+  "line": "255",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimCheckCard.tsx|ClaimCard|ChooseCitationAction||",
+  "n": 0,
+  "line": "2052",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "editor/ClaimCheckCard.tsx|ClaimCard|ChooseCitationAction||",
+  "n": 1,
+  "line": "2308",
+  "drawn": true
+ },
+ {
+  "area": "The check and its cards",
+  "key": "viewer/FileCheckButton.tsx|FileCheckButton|CheckButton||mindCheck.command,checkButton.nothingToCheck",
+  "n": 0,
+  "line": "34",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpSettings.tsx|HelpSettings|SettingsSwitchRow||meetings.settings.hidden,meetings.panel.hidden",
+  "n": 0,
+  "line": "354",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpSettings.tsx|HelpSettings|SettingsSwitchRow||meetings.callHelp.show,meetings.settings.panelBody",
+  "n": 0,
+  "line": "344",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/ai/CheckWritesRow.tsx|CheckWritesRow|SettingsSwitchRow|\"check-writes-settings\"|ai.jobs.checkWrites,ai.jobs.checkWrites.line",
+  "n": 0,
+  "line": "16",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/MeetingsSettings.tsx|MeetingsSettings|SettingsSwitchRow||meetings.settings.screen,meetings.settings.screenBody",
+  "n": 0,
+  "line": "108",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/SettingsDialog.tsx|AboutSettings|SettingsRowAction|\"about-citation-licences\"|settings.about.citationLicences",
+  "n": 0,
+  "line": "308",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/SettingsDialog.tsx|DataFolderSettings|SettingsRowAction|\"open-data-folder\"|export.dataFolder.open",
+  "n": 0,
+  "line": "269",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/TranscriptionKeyForm.tsx|TranscriptionKeyForm|SecretStorageNotice||",
+  "n": 0,
+  "line": "168",
+  "drawn": false
+ },
+ {
+  "area": "Home and first run",
+  "key": "components/firstRun/StepKey.tsx|StepKeyField|SecretStorageNotice||",
+  "n": 0,
+  "line": "152",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/OfferedAskButtons.tsx|PlainAskButtons|ShowRestButton||",
+  "n": 0,
+  "line": "372",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteAskPill.tsx|Facts|Naming||noteAsk.done.wrote",
+  "n": 0,
+  "line": "134",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NoteAskPill.tsx|Facts|Naming||noteAsk.done.waiting.one,noteAsk.done.waiting.other",
+  "n": 0,
+  "line": "121",
+  "drawn": false
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NativeChatToolRun.tsx|NativeChatToolRun|NativeChatToolLine||",
+  "n": 0,
+  "line": "133",
+  "drawn": true
+ },
+ {
+  "area": "A Note's conversation",
+  "key": "components/noteAsk/NativeChatReasoningRow.tsx|NativeChatReasoningRow|NativeChatToolLine||",
+  "n": 0,
+  "line": "24",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpSuggestion.tsx|HelpSuggestion|NoHelp|\"help-stopped\"|answer.status.stopped",
+  "n": 0,
+  "line": "725",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpSuggestion.tsx|HelpSuggestion|NoHelp|\"help-nothing\"|meetings.help.nothing",
+  "n": 0,
+  "line": "722",
+  "drawn": false
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/HelpSuggestion.tsx|HelpSuggestion|NoHelp|\"help-failed\"|",
+  "n": 0,
+  "line": "719",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/ConnectManyFields.tsx|ConnectManyFields|ProposeChoice|\"connect-many-propose\"|agents.connectAll.propose,agents.connectAll.proposeFolders",
+  "n": 0,
+  "line": "232",
+  "drawn": true
+ },
+ {
+  "area": "Settings, privacy, connected AIs",
+  "key": "components/agents/AgentPairingRow.tsx|AgentPairingRow|ProposeChoice||",
+  "n": 0,
+  "line": "428",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "meetingPanel/NoteField.tsx|NoteField|TypingTextarea|\"quick-note-field\"|meetings.question.placeholder,meetings.quickNote.placeholder",
+  "n": 0,
+  "line": "206",
+  "drawn": false
+ },
+ {
+  "area": "Library",
+  "key": "components/AnnotationsPanel.tsx|Row|TypingTextarea|\"annotation-row-field\"|annotations.note.placeholder",
+  "n": 0,
+  "line": "104",
+  "drawn": true
+ },
+ {
+  "area": "Export",
+  "key": "components/WordReviewRows.tsx|WordReviewRows|SwitchRow|\"export-comment-failed-checks\"|export.commentFailedChecks",
+  "n": 0,
+  "line": "80",
+  "drawn": false
+ },
+ {
+  "area": "Export",
+  "key": "components/ExportDialog.tsx|ExportOptionsForm|Switch|\"export-include-questions\"|",
+  "n": 0,
+  "line": "443",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/WebView.tsx|WebPageContent|OutlineButton||",
+  "n": 0,
+  "line": "434",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/TextView.tsx|TextView|OutlineButton||",
+  "n": 0,
+  "line": "166",
+  "drawn": true
+ },
+ {
+  "area": "Viewer of a Document",
+  "key": "viewer/SlidesView.tsx|Slides|OutlineButton||",
+  "n": 0,
+  "line": "764",
+  "drawn": true
+ },
+ {
+  "area": "Meetings",
+  "key": "components/meetings/MeetingAgentNotes.tsx|MeetingAgentUnavailable|MoveToPicker||mind.untitled",
+  "n": 0,
+  "line": "133",
+  "drawn": false
+ },
+ {
+  "area": "The Note's editor",
+  "key": "editor/FormatMenu.tsx|FormatMenu|InstalledFontPicker|\"format-font\"|format.font.current",
+  "n": 0,
+  "line": "404",
+  "drawn": false
+ },
+ {
+  "area": "Library",
+  "key": "components/InfoPanel.tsx|LinkedFolderInfo|Actions||",
+  "n": 0,
+  "line": "449",
+  "drawn": true
+ },
+ {
+  "area": "Library",
+  "key": "components/InfoPanel.tsx|DocumentInfo|Actions||",
+  "n": 0,
+  "line": "382",
+  "drawn": true
+ }
+]
