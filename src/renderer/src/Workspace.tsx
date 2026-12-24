@@ -18,6 +18,7 @@ import { FeedbackDialog } from "./components/FeedbackDialog";
 import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
 import { InfoPanel } from "./components/InfoPanel";
+import { LinkAddress } from "./components/LinkAddress";
 import { MindStyleHost } from "./components/MindStyle";
 import { OldConversationSheet } from "./components/OldConversationSheet";
 import { PanelBoundary } from "./components/PanelBoundary";
@@ -326,6 +327,7 @@ export function Workspace() {
           <FileWriteDialog />
         </PanelBoundary>
         <ErrorNotices />
+        <LinkAddress />
         <p role="status" data-testid="sidebar-announcement" className="sr-only">
           {announcement}
         </p>

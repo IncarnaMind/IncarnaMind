@@ -322,3 +322,11 @@ describe("The sentence being written (#281)", () => {
     expect(lastSentence("")).toBe("");
   });
 });
+
+test("signs that nothing closes are read in one pass", () => {
+  for (const sign of ["(", "“", "（", "![]("]) {
+    const [sentence, ...more] = sentences(`${sign.repeat(50_000)}The harbour has two berths.`);
+    expect(more).toEqual([]);
+    expect(sentence).toMatch(/The harbour has two berths\.$/);
+  }
+});

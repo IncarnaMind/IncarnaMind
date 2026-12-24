@@ -17,8 +17,9 @@ import { serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
 import { serveNoteTurnStream } from "./noteTurnStream";
+import { openLink } from "./openLink";
 import { whenPageLoaded } from "./pageLoaded";
-import { refreshLoginShellEnvironments, systemBrowser } from "./platform";
+import { refreshLoginShellEnvironments } from "./platform";
 import type { createQuitWait } from "./quitWait";
 import { serveProblemReport } from "./saveProblemReport";
 import type { Instance } from "./singleInstance";
@@ -241,7 +242,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     canReopenAfterUpdate,
     holdQuitForWatchWorker: (event) => holdQuitForWatchWorker(event, logger),
     refreshLoginShellEnvironments,
-    openExternal: (url) => systemBrowser.open(url),
+    openExternal: (url) => openLink(url),
     keepsRunning: background.keepsRunning,
     onReadyToUse: () =>
       runReadyUpdates({

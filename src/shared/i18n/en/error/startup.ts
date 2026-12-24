@@ -9,7 +9,7 @@ export const messages = {
   "error.startup.library.backup":
     "With a backup of the folder, put it back, then open IncarnaMind again.",
   "error.startup.library.copy":
-    "A copy of {when} is on this computer. What was written after that isn’t in it.",
+    "A copy of {when} is on this computer. Notes, settings and what each AI may read go back to that day.",
   "error.startup.library.damaged":
     "The file that holds your notes, incarnamind.db, is damaged. It is in your data folder:",
   "error.startup.library.empty":

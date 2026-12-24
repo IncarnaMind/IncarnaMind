@@ -1,5 +1,6 @@
 import { type DeletedAgainRef, RECENTLY_DELETED_DAYS } from "../api";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
+import { forgetGonePlaces } from "../forgetPurged";
 import { parseFolderChoice, parseIds } from "../minds";
 import { DELETE_AGAIN_MARGIN_MS, parseDeletedAgain } from "./helpers";
 import type { Stage36 } from "./setupFinalWiring";
@@ -141,7 +142,10 @@ export function apiLibrary(
       }
       await Promise.all(removals);
       await closingWork.track(keptDecks.dropGone(documentLive, undefined, lifetime.signal));
-      if (!lifetime.signal.aborted) transcripts?.dropPurged();
+      if (!lifetime.signal.aborted) {
+        transcripts?.dropPurged();
+        forgetGonePlaces(db, now());
+      }
       // Said for these Notes only: one left from an earlier delete is retried, quietly, as at start.
       if (notRemoved.some((mindId) => purged.includes(mindId))) {
         throw new TranslatableError({ key: "error.meeting.purgeFailed" });

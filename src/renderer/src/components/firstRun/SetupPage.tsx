@@ -8,6 +8,7 @@ import { useAppStore } from "../../store";
 import { useTranscriptionServicesRead } from "../../transcriptionServices";
 import { ConsentDialog } from "../ConsentDialog";
 import { ErrorNotices } from "../ErrorNotices";
+import { LinkAddress } from "../LinkAddress";
 import { PanelBoundary } from "../PanelBoundary";
 import { ChatGptWelcomeDialog } from "../providers/ChatGptSignIn";
 import { RequestedDialogs } from "../RequestedDialogs";
@@ -146,6 +147,7 @@ export function SetupPage({
         <ConsentDialog />
       </PanelBoundary>
       <ErrorNotices />
+      <LinkAddress />
     </div>
   );
 }

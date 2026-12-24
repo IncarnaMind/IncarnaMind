@@ -63,7 +63,7 @@ async function start(bytes?: number) {
       libraryCopies: { ...adapter, ...overrides },
       ...adapters,
     });
-  return { clock, copies, open };
+  return { clock, copies, store: adapter.store, open };
 }
 
 const quietFor = (minutes: number) =>
@@ -240,6 +240,18 @@ describe("the copies of the Library", () => {
     const { copies, open } = await start();
     copies.outcome = "damaged";
     const core = open();
+    expect(await nextEvent(core, "library.damaged")).toEqual({ copyMadeAt: null });
+  });
+
+  it("tells of the damage when the copies can't be read", async () => {
+    const { copies, store, open } = await start();
+    copies.outcome = "damaged";
+    const core = open({
+      store: {
+        ...store,
+        newestGood: () => Promise.reject(new Error("EACCES: permission denied")),
+      },
+    });
     expect(await nextEvent(core, "library.damaged")).toEqual({ copyMadeAt: null });
   });
 

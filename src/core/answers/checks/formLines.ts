@@ -13,7 +13,7 @@ import {
   withoutBoxes,
 } from "../../../shared/formAnswers";
 import { SAYS } from "../../../shared/inlineText";
-import { perNote } from "../../../shared/memo";
+import { perElement, perNote } from "../../../shared/memo";
 import { blockLineKey } from "../../../shared/mindCheck";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { wordBoxSign } from "../../../shared/wordFiles";
@@ -35,7 +35,7 @@ export const opensNumbered = (element: Y.XmlElement): boolean => {
 };
 
 /** A Block's text, of the same length as `textOf`, with each box to tick as the sign it shows. */
-function lineOf(element: Y.XmlElement): string {
+const lineOf = perElement((element): string => {
   let text = textOf(element);
   for (const { node, start } of layout(element)) {
     if (!(node instanceof Y.XmlElement) || node.nodeName !== WORD_ATOM_NODE) continue;
@@ -43,7 +43,7 @@ function lineOf(element: Y.XmlElement): string {
     if (sign) text = text.slice(0, start) + sign + text.slice(start + 1);
   }
   return text;
-}
+});
 
 const linesIn = perNote((blocks) => {
   const lines: FormLine[] = [];
