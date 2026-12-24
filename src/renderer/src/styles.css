@@ -1651,7 +1651,7 @@
   }
   /* Above the page of a narrow group, it starts beside the button. */
   @container group (width < 480px) {
-    .mind-tab-row:not([data-review="true"]) .pdf-outline.note-outline {
+    .mind-tab-row:not([data-review="beside"]) .pdf-outline.note-outline {
       padding: 14px 8px 8px 40px;
     }
   }

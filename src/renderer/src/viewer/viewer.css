@@ -232,8 +232,8 @@
   }
   /* Beside the page it would leave a narrow group's text a few words wide: it goes above it (#5175). */
   @container group (width < 480px) {
-    .mind-tab-row:not([data-review="true"]):has(.note-outline),
-    div:has(> .pdf-outline) {
+    .mind-tab-row:not([data-review="beside"]),
+    .outline-row {
       flex-direction: column;
     }
     .pdf-outline {
