@@ -156,8 +156,8 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         // Type just before sending (no delay) so Yjs captureTimeout would merge if unguarded.
         await pointAndClick(window, frontMind(window).locator(".ProseMirror p").last());
         await window.keyboard.press("End");
-        await window.keyboard.press("Enter");
-        await window.keyboard.type(copy.before);
+        // One insertion, so one undo step: on a slow machine typed keys are more than 500 ms apart.
+        await window.keyboard.insertText(copy.before);
         await expect(frontMind(window)).toContainText(copy.before);
 
         await nextRun("summary");
@@ -250,8 +250,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         // Type just after the AI write landed: never joins the AI step.
         await pointAndClick(window, frontMind(window).locator(".ProseMirror p").last());
         await window.keyboard.press("End");
-        await window.keyboard.press("Enter");
-        await window.keyboard.type(copy.after);
+        await window.keyboard.insertText(copy.after);
         await expect(frontMind(window)).toContainText(copy.after);
 
         // Three Cmd+Z presses undo newest first: after-typing -> AI write -> before-typing.

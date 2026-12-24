@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useState } from "react";
-import type { LanguagePreference } from "../../../core/language";
+import type { Language, LanguagePreference } from "../../../core/language";
 import type { MessageKey } from "../../../shared/i18n";
 import { settingsPageIcons } from "../commands/commandIcons";
 import { core, files } from "../core";
-import { useT } from "../i18n";
+import { useLanguage, useT } from "../i18n";
 import { allNotes, useNotesExport } from "../notesExport";
 import { type SettingsPage, settingsPageLabels, settingsPages } from "../settingsPages";
 import { recordUsage, useAppStore } from "../store";
@@ -234,12 +234,18 @@ function LanguageRow() {
   );
 }
 
+const newComputerUrl = (language: Language) =>
+  `https://github.com/IncarnaMind/IncarnaMind/blob/main/docs/${
+    language === "zh-CN" ? "new-computer.zh-CN.md" : "new-computer.md"
+  }`;
+
 /**
  * Settings → General → Data folder: where everything is kept, opened in the
  * file manager for a backup, its logs folder, e.g. for a bug report, and every Note exported.
  */
 function DataFolderSettings() {
   const t = useT();
+  const language = useLanguage();
   const hasNotes = useAppStore((state) => allNotes(state).length > 0);
   const open = (folder: Promise<void>) =>
     folder.catch((failure: unknown) => {
@@ -264,6 +270,11 @@ function DataFolderSettings() {
           testId="open-data-folder"
           label={t("export.dataFolder.open")}
           onClick={() => void open(files.openDataFolder())}
+        />
+        <SettingsRowAction
+          testId="new-computer-help"
+          label={t("export.dataFolder.newComputer")}
+          href={newComputerUrl(language)}
         />
         {hasNotes && (
           <SettingsRowAction

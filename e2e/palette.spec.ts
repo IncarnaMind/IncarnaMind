@@ -688,3 +688,40 @@ test("Rename and Move to… run from ⌘K on the Mind or Document in front, and 
   await expect(picker).toBeVisible();
   await window.keyboard.press("Escape");
 });
+
+// protects=words remembered about a file find it when no file holds them all, only then, and Enter opens it (#5129); fails_when=⌘K says there are no matches, lists closest matches beside real ones, or opens something else.
+test("a sentence about a file finds the closest matches, where nothing holds every word", async () => {
+  const { app, window } = await launchApp(dataDir);
+  await setWindowSize(app, window, 1280, 660);
+  await dismissChatSetup(window);
+  const report = join(dataDir, "November report.md");
+  const other = join(dataDir, "Travel.md");
+  await writeFile(
+    report,
+    "Prepared for Lin. Revenue was flat, and the fee came to 41,250 euros.\n",
+  );
+  await writeFile(other, "The report on trains is late.\n");
+  await addDocuments(window, [report, other]);
+  await writeMind(window, ["Team lunch", "Lin brings the cake."]);
+
+  await openPalette(window);
+  await window.keyboard.type("the report I sent Lin in November about pricing");
+  const closest = group(window, "closest");
+  await expect(closest).toContainText("Closest matches");
+  await expect(closest.getByTestId("palette-item")).toHaveCount(1);
+  await expect(closest).toContainText("November report");
+  await expect(closest).toContainText("Prepared for Lin");
+
+  await window.getByTestId("palette-search").fill("revenue Lin");
+  await expect(group(window, "documentText")).toContainText("November report");
+  await expect(closest).toHaveCount(0);
+
+  await window.getByTestId("palette-search").fill("41250");
+  await expect(group(window, "documentText").locator("b")).toHaveText("41,250");
+
+  await window.getByTestId("palette-search").fill("November pricing for Lin");
+  await expect(closest.getByTestId("palette-item")).toHaveCount(1);
+  await window.keyboard.press("Enter");
+  await expect(palette(window)).toBeHidden();
+  await expect(window.getByTestId("viewer-title")).toHaveText("November report");
+});

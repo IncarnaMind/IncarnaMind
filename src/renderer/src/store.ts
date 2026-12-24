@@ -54,7 +54,7 @@ import { onlyFolderOf, showAllOf, useAllView } from "./allView";
 import { openNewNoteForScope } from "./askScopeReach";
 import { loadConnectedAgents, preloadAgentsToAsk, refreshRunsHere } from "./askYourAi";
 import { loadCanvases } from "./canvases";
-import { documentsAdded, folderLinked, linkedFolderPaused } from "./changes";
+import { documentsAdded, folderLinked, folderUnlinked, linkedFolderPaused } from "./changes";
 import { loadCitedIn, withCitedInSelection } from "./citedIn";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
@@ -765,6 +765,16 @@ export const useAppStore = create<AppState>()((set, get) => {
         if (other.path === inner.path) other.linkedFolderId = back.id;
       }
     }
+  };
+  /** A paused folder linked again finds its files first: paused, it would bring none of them back. */
+  const pauseOnceRead = (linkedFolderId: string) => {
+    const stop = useAppStore.subscribe(({ linkedFolders }) => {
+      const linked = linkedFolders.find((each) => each.id === linkedFolderId);
+      if (linked?.status === "scanning") return;
+      stop();
+      if (linked?.status !== "watching") return;
+      void attempt(async () => showLinked(await core.setLinkedFolderPaused(linkedFolderId, true)));
+    });
   };
   const withdrawLinkSteps = (linkedFolderId: string) => {
     const gone = [...linkSteps].filter(([, link]) => link.linkedFolderId === linkedFolderId);
@@ -1990,8 +2000,35 @@ export const useAppStore = create<AppState>()((set, get) => {
     // The list, its Folders and Documents follow the core's events.
     removeLinkedFolder: (linkedFolderId) =>
       attempt(async () => {
+        const linked = get().linkedFolders.find((each) => each.id === linkedFolderId);
+        const folder = get().library?.groups.find(
+          (each) => linked && each.boundFolderId === linked.folderId,
+        );
         await core.removeLinkedFolder(linkedFolderId);
         withdrawLinkSteps(linkedFolderId);
+        if (!linked) return;
+        let now: string | null = null;
+        push(
+          folderUnlinked(
+            linkedFolderName(linked.path),
+            async () => {
+              const again = await core.addLinkedFolder(
+                linked.path,
+                folder ? { rebind: folder.id } : undefined,
+              );
+              // A folder around it, linked since, has its files: that one isn't this step's to change.
+              if (again.path !== linked.path) return;
+              now = again.id;
+              showLinked(await core.setLinkedFolderLayout(now, linked.layout));
+              useRequests.getState().ask({ showLinked: now });
+              if (linked.status === "paused") pauseOnceRead(now);
+            },
+            async () => {
+              if (now !== null) await core.removeLinkedFolder(now);
+              now = null;
+            },
+          ),
+        );
       }),
 
     // The list follows the core's "skills.changed" event, which arrives before these calls return.

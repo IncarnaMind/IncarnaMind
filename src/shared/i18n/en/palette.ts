@@ -3,6 +3,7 @@ export const messages = {
   "palette.empty.actions": "No actions match",
   "palette.group.actions": "Actions",
   "palette.group.canvases": "Canvases",
+  "palette.group.closest": "Closest matches",
   "palette.group.conversationText": "In your conversations",
   "palette.group.conversations": "Conversations",
   "palette.group.documentText": "In your Documents",

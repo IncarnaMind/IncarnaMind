@@ -75,12 +75,12 @@ const checkingBy =
   };
 
 /** A core whose Claude Code answers each line by `verdict`, on the data an earlier one left. */
-export async function checkingCore(verdict: Verdict, dataDir?: string) {
+export async function checkingCore(verdict: Verdict, dataDir?: string, now?: () => Date) {
   const asked: Asked = { sentences: [], passages: [], textEnds: [], clauses: {}, how: [] };
   const own = runner(checkingBy(verdict, asked));
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: own.adapter },
+    { ownAi: own.adapter, ...(now && { now }) },
     { modelSetUp: false, ...(dataDir !== undefined && { dataDir }) },
   );
   const { core } = started;

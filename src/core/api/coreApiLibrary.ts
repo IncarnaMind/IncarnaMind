@@ -32,6 +32,7 @@ import type {
 import type {
   AddedToNote,
   AddToNoteInput,
+  ClosestMatch,
   Conversation,
   ConversationAnswerInput,
   ConversationContent,
@@ -430,6 +431,12 @@ export interface LibraryCoreApi {
    */
   searchDocumentText(query: string, options?: { limit?: number }): Promise<DocumentTextMatch[]>;
   /**
+   * ⌘K's "Closest matches", for when nothing holds every word of `query`: at most 10 Documents and
+   * Notes that hold at least two of them, in their name or text, the most first. Small words
+   * ("the", "sent", "给") don't count.
+   */
+  searchClosest(query: string): Promise<ClosestMatch[]>;
+  /**
    * Gives a conversation the title the User typed (trimmed; empty goes back to its own
    * name) and returns it. A name the conversation gives itself never replaces it.
    */
@@ -637,6 +644,7 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   listMindSnippets: true,
   readMindContents: true,
   searchDocumentText: true,
+  searchClosest: true,
   renameConversation: true,
   deleteConversation: true,
   resolveReference: true,
