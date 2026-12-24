@@ -34,6 +34,8 @@ export const messages = {
   "mind.source.savedMany": "Saved {count} notes as sources",
   "mind.source.updated": "Updated the snapshot of “{name}”",
   "mind.source.updatedMany": "Updated {count} snapshots",
+  "mind.source.without.one": "{done}, without {count} part you left out",
+  "mind.source.without.other": "{done}, without {count} parts you left out",
   "mind.sourceFoot": "Used as a source · snapshot of {date}, {time}",
   "mind.untitled": "Untitled",
   "mind.update.body": "A newer IncarnaMind made this note. Update to open it.",

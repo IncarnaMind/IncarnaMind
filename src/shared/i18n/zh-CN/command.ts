@@ -26,6 +26,7 @@ export const messages = {
   "command.mind.findNext": "下一个匹配项",
   "command.mind.findPrevious": "上一个匹配项",
   "command.openBeside": "在右侧一栏中打开",
+  "command.openBesideLeft": "在左侧一栏中打开",
   "command.palette.open": "搜索…",
 
   "command.proposal.accept": "接受修订",

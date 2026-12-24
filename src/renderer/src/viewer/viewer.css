@@ -1532,7 +1532,7 @@
     @apply text-small leading-5 whitespace-pre-wrap text-ink-secondary;
   }
   .annotation-row-edit {
-    @apply flex flex-col gap-1;
+    @apply flex flex-col items-end gap-1;
   }
   .annotation-row-edit-button {
     @apply ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-meta;

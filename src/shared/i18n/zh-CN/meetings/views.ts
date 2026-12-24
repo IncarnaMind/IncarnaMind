@@ -1,7 +1,7 @@
 import type { messages as english } from "../../en/meetings/views";
 
 export const messages = {
-  "meetings.views.besideCommand": "在右侧一栏中打开转写稿",
+  "meetings.views.besideCommand": "在左侧一栏中打开转写稿",
   "meetings.views.label": "会议视图",
   "meetings.views.mine": "我的笔记",
   "meetings.views.notes": "笔记",
