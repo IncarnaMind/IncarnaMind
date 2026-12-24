@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
+import { translate } from "../src/shared/i18n";
 import type { TestHooks } from "../src/shared/testHooks";
 import { openFromAllByKey } from "./all";
 import {
@@ -4666,6 +4667,7 @@ test("a question asked with the conversation folded shows whole once the convers
 });
 
 test("a question waiting shows the waiting dot on the Note's tab and row; Stop with it open ends the run and all it started; closed with one open, the conversation says after a restart what was asked and that it didn't run, with Ask again; a mode that asks nothing says so once, and the first step it took unasked has its line", async () => {
+  test.setTimeout(180_000);
   let { app, window } = await launched();
   let mindId = "";
   try {
@@ -4867,6 +4869,38 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
         return (await bridge.noteTurnsForMind(id)).at(-1)?.request;
       }, mindId),
     ).toBe("Save the table");
+
+    // Closed while it works, before anything was asked or changed.
+    await writeFile(join(bin, "mode.step"), "0");
+    await nextRun("long");
+    await pointAndClick(window, group(window).getByTestId("note-ask-input"));
+    await window.keyboard.type("Read every interview");
+    await window.keyboard.press("Enter");
+    await expect(group(window).getByTestId("note-ask-stop")).toBeVisible();
+  } finally {
+    await app.close();
+  }
+  ({ app, window } = await launched());
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await open(window, mindId);
+    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    const panel = group(window).getByTestId("note-ask-panel");
+    const last = panel.getByTestId("note-column-turn").last();
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(last.getByTestId("note-column-interrupted")).toHaveText(
+        `${translate(language, "noteAsk.problem.app-closed")}${translate(language, "ownAsk.askAgain")}`,
+      );
+      await shot(window, `turn-cut-off-reopened-${language}`);
+    }
+    const before = (await outcomesOf(window, mindId)).length;
+    await nextRun("explain");
+    await pointAndClick(window, last.getByTestId("own-ask-again"));
+    await ended(window, mindId, before);
+    await expect(last).toContainText("Read every interview");
+    await expect(last.getByTestId("note-ask-reply")).toBeVisible();
   } finally {
     await app.close();
   }

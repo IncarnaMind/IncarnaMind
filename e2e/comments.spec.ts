@@ -5,6 +5,7 @@ import { translate } from "../src/shared/i18n";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
 import { openFirstNote } from "./all";
 import {
+  acceptPlainTextKeys,
   closeSettings,
   connectClaudeCode,
   createDataFolder,
@@ -459,6 +460,7 @@ test("a comment is addressed by the connected AI in the Note itself", async () =
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
+    await acceptPlainTextKeys(window);
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     const { folderId } = await connectClaudeCode(window, sources);
