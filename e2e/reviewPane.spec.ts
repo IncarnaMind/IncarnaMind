@@ -18,6 +18,7 @@ import {
   pointAndClick,
   removeDataFolder,
   renameInTab,
+  runCommand,
   savedLine,
   setLanguage,
   setWindowSize,
@@ -319,6 +320,14 @@ test("Accept and Reject on the selected card act at once with Undo, from the mou
   await expect(supply).toHaveAttribute("data-state", "waiting");
   await expect(editor.locator("ins.proposal-theirs", { hasText: "and Gdańsk" })).toHaveCount(1);
 
+  // Reject by the mouse, back the same way.
+  await pointAndClick(window, supply.getByTestId("review-reject"));
+  await expect(supply).toHaveAttribute("data-state", "rejected");
+  await expect(editor.locator("p", { hasText: "1.2 Northwind" })).not.toContainText("Gdańsk");
+  await expect(pane.locator("[data-review-id]:focus")).toHaveCount(1);
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect(supply).toHaveAttribute("data-state", "waiting");
+
   // The change Undo brought back is selected again. ↓, and ⌘⌫ rejects the next; ⌘Z takes it back.
   await expect(supply).toHaveAttribute("data-selected", "true");
   await window.keyboard.press("ArrowDown");
@@ -350,9 +359,58 @@ test("Accept and Reject on the selected card act at once with Undo, from the mou
   };
   await palette("Next change");
   await expect(cards.nth(3)).toHaveAttribute("data-selected", "true");
+  const waiting = pane.locator('[data-testid="review-change"][data-state="waiting"]');
+  const undone = async () => {
+    await expect(pane.locator("[data-review-id]:focus")).toHaveCount(1);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(waiting).toHaveCount(6);
+  };
+  await palette("Previous change");
+  await expect(cards.nth(2)).toHaveAttribute("data-selected", "true");
+  await palette("Next change");
+  await expect(cards.nth(3)).toHaveAttribute("data-selected", "true");
+  for (const [name, state] of [
+    ["Accept change", "accepted"],
+    ["Reject change", "rejected"],
+    ["Reject all changes from Luis Ortega", "rejected"],
+  ] as const) {
+    await palette(name);
+    await expect(cards.nth(3)).toHaveAttribute("data-state", state);
+    await expect(waiting).toHaveCount(5);
+    await undone();
+    await expect(cards.nth(3)).toHaveAttribute("data-selected", "true");
+  }
+  // Everything at once, or one person's, from the pane's ⋯ and from ⌘K, each one Undo.
+  const more = window.getByTestId("review-more-menu");
+  const fromMore = async (id: string, person = "") => {
+    await pointAndClick(window, pane.getByTestId("review-more"));
+    if (id === "review-accept-all") await screenshot(window, "review-more");
+    await pointAndClick(window, more.getByTestId(id).filter({ hasText: person }));
+  };
+  await fromMore("review-accept-all");
+  await expect(waiting).toHaveCount(0);
+  await expect(notice).toHaveAttribute("data-state", "accepted");
+  await undone();
+  await fromMore("review-reject-all");
+  await expect(supply).toHaveAttribute("data-state", "rejected");
+  await undone();
+  await fromMore("review-accept-author", "Dana Kim");
+  await expect(waiting).toHaveCount(1);
+  await undone();
+  await fromMore("review-reject-author", "Luis Ortega");
+  await expect(cards.nth(3)).toHaveAttribute("data-state", "rejected");
+  await undone();
+  for (const [id, name, state] of [
+    ["proposal.acceptAll", "Accept all changes", "accepted"],
+    ["proposal.rejectAll", "Reject all changes", "rejected"],
+  ] as const) {
+    await runCommand(window, id, name);
+    await expect(waiting).toHaveCount(0);
+    await expect(supply).toHaveAttribute("data-state", state);
+    await undone();
+  }
   await palette("Accept all changes from Luis Ortega");
   await expect(cards.nth(3)).toHaveAttribute("data-state", "accepted");
-  const waiting = pane.locator('[data-testid="review-change"][data-state="waiting"]');
   await expect(waiting).toHaveCount(5);
   // ⌘Z and ⇧⌘Z in the pane take it back and do it again.
   await expect(pane.locator("[data-review-id]:focus")).toHaveCount(1);

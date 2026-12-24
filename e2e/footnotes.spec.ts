@@ -19,6 +19,7 @@ import {
   motionRunning,
   motionSettled,
   newMind,
+  pointAndClick,
   removeDataFolder,
   runCommand,
   setMotionSpeed,
@@ -473,6 +474,18 @@ test("two Citations of one page show that page's one footnote number, as Word nu
   );
   await expect(editor.getByTestId("citation-chip")).toHaveText(["1", "1"]);
   await screenshot(window, "citations-same-page-en");
+
+  // The number under the text goes to its first Citation, the caret after it, ready to type.
+  const row = window.getByTestId("footnote-area").getByTestId("footnote-row-citation");
+  await pointAndClick(window, row.locator(".footnote-area-number"));
+  await expect(editor).toBeFocused();
+  expect(
+    await editor.evaluate((dom) => {
+      const { state } = (dom as unknown as { editor: Editor }).editor;
+      const { $from } = state.selection;
+      return [$from.nodeBefore?.type.name, $from.parent.textContent];
+    }),
+  ).toEqual(["citation", expect.stringContaining("Spring tides happen")]);
 
   // The Word file holds that one footnote, the second mark a cross-reference to it.
   const files = unzip(await bridge(window).exportDocx());

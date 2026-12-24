@@ -76,7 +76,7 @@ const WORDS = {
     replaced: "Net debt fell to £40 million.",
     scan: "The interim dividend was 4.2p a share.",
     unsure: "£96",
-    deck: ["Customer service in the fourth quarter", "Average wait for an answer, by month, Q4"],
+    deck: ["Customer service in the fourth quarter", "Average wait by month, Q4"],
     waited: "Customers waited 42 seconds on average for an answer in Q4.",
     survey: "The energy survey counted 472 units across the four cold stores.",
   },
@@ -877,7 +877,7 @@ for (const language of ["en", "zh-CN"] as const) {
     };
     const card = window.getByTestId("claim-card");
     const editor = window.getByTestId("mind-editor");
-    const mark = editor.getByTestId("claim-mark");
+    const mark = window.getByTestId("claim-mark");
 
     // Nothing backs the sentence, and the slide that may is named: Open shows it.
     await newMind(window);

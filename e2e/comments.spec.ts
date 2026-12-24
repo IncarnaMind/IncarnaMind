@@ -16,6 +16,7 @@ import {
   openSettings,
   pointAndClick,
   removeDataFolder,
+  runCommand,
   setLanguage,
   setWindowSize,
   slideSelect,
@@ -102,6 +103,21 @@ test("a comment is added, answered, resolved, reopened and deleted, each with Un
   await window.keyboard.press("ControlOrMeta+z");
   await expect(card(window)).toContainText("Is this still true?");
 
+  // Cancel leaves the words as they were, for an edit and for a reply begun.
+  await pointAndClick(window, window.locator('[data-testid^="comment-menu-"]').first());
+  await pointAndClick(window, window.getByRole("menuitem", { name: "Edit" }));
+  await expect(window.locator(".comment-field").first()).toBeFocused();
+  await window.keyboard.type("Not this.");
+  await pointAndClick(window, card(window).getByRole("button", { name: "Cancel" }));
+  await expect(window.locator(".comment-field")).toHaveCount(0);
+  await expect(card(window)).toContainText("Is this still true?");
+  await expect(card(window)).not.toContainText("Not this.");
+  await pointAndClick(window, window.locator('[data-testid^="comment-reply-"]').first());
+  await window.keyboard.type("Nor this.");
+  await pointAndClick(window, card(window).getByRole("button", { name: "Cancel" }));
+  await expect(window.locator(".comment-field")).toHaveCount(0);
+  await expect(card(window)).not.toContainText("Nor this.");
+
   await screenshot(window, "comments-en-wide");
 
   // Typing before its words leaves it on them.
@@ -132,6 +148,15 @@ test("a comment is added, answered, resolved, reopened and deleted, each with Un
   await expect(card(window)).not.toContainText("Yes, checked.");
   await window.keyboard.press("ControlOrMeta+Shift+z");
   await expect(card(window)).toContainText("Yes, checked.");
+  // A reply of yours can be edited in place; ⌘Z puts its words back.
+  await pointAndClick(window, card(window).getByRole("button", { name: "Edit" }));
+  await expect(window.locator(".comment-field").first()).toBeFocused();
+  await window.keyboard.press("ControlOrMeta+a");
+  await window.keyboard.type("Yes, checked twice.");
+  await pointAndClick(window, window.getByTestId("comment-edit-save"));
+  await expect(card(window)).toContainText("Yes, checked twice.");
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect(card(window)).toContainText("Yes, checked.");
   await pointAndClick(window, window.locator('[data-testid^="comment-resolve-"]').first());
   await expect(card(window)).toHaveCount(0);
   // Undo brings it back open; resolving again closes it.
@@ -152,7 +177,8 @@ test("a comment is added, answered, resolved, reopened and deleted, each with Un
   await expect(card(window)).toHaveCount(1);
   await pointAndClick(window, window.locator('[data-testid^="comment-resolve-"]').first());
   await expect(card(window)).toHaveCount(0);
-  await pointAndClick(window, window.getByTestId("comments-count"));
+  // ⌘K opens the list as the count does.
+  await runCommand(window, "comment.list", "Comments");
   await pointAndClick(window, window.locator('[data-testid^="comments-row-"]').first());
   await pointAndClick(window, window.locator('[data-testid^="comment-resolve-"]').first());
   await expect(card(window)).toHaveCount(1);

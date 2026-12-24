@@ -288,6 +288,7 @@ for (const { language, width } of SETTINGS) {
     await slideSelect(window, lines[1], WORDS);
     await click(window, selectionMenu.getByTestId("format-aa"));
     const before = await allDrawn(lines);
+    const start = (await drawn(lines[1])).left;
     await expect(menu).toBeVisible();
     await motionSettled(window);
     await click(window, menu.getByTestId("format-align-right"));
@@ -304,6 +305,34 @@ for (const { language, width } of SETTINGS) {
     await expect
       .poll(async () => (await allDrawn(lines)).map((each) => each.html))
       .toEqual(before.map((each) => each.html));
+
+    // The ways back, and the values the User types or picks from everything installed.
+    await click(window, menu.getByTestId("format-indent-increase"));
+    await expect.poll(async () => (await drawn(lines[1])).left).toBeGreaterThan(start);
+    await click(window, menu.getByTestId("format-indent-decrease"));
+    await expect.poll(async () => (await drawn(lines[1])).left).toBe(start);
+    await click(window, menu.getByTestId("format-color-red"));
+    await expect(lines[1].locator('[data-text-color="B42318"]')).not.toHaveCount(0);
+    await click(window, menu.getByTestId("format-color-automatic"));
+    await expect(lines[1].locator("[data-text-color]")).toHaveCount(0);
+    await inSpacing(window, menu, "format-line-spacing-custom");
+    const typed = window.getByTestId("format-line-spacing-field");
+    await typed.locator("input").fill("1.25");
+    await click(window, typed.locator('button[type="submit"]'));
+    await expect(typed).toHaveCount(0);
+    await expect
+      .poll(async () => Math.abs((await drawn(lines[1])).leading - 16 * 1.15 * 1.25) <= 1)
+      .toBe(true);
+    await click(window, menu.getByTestId("format-font"));
+    await click(window, window.getByTestId("format-fonts-other"));
+    const installed = window.getByTestId("format-font-picker").getByTestId("format-font-option");
+    // The first list of a fresh app can take macOS over 5 s (#1741).
+    await expect(installed.first()).toBeVisible({ timeout: 35_000 });
+    const family = (await installed.first().getAttribute("data-font")) ?? "";
+    expect(family).not.toBe("");
+    await click(window, installed.first());
+    await expect(lines[1].locator(`[data-text-font="${family}"]`)).not.toHaveCount(0);
+    await screenshot(window, `aa-typed-${language}-${width}`);
   });
 
   test(`Aa from ⌘K: each control on the caret's paragraph, each taken back by one Undo (${language}, ${width} px)`, async () => {
@@ -383,6 +412,54 @@ test("Word's keys align and indent the caret's paragraph, each with one Undo, an
   await window.keyboard.press("ControlOrMeta+E");
   await expect(lines[0].locator("code")).toHaveText("full moon");
   await expect(editor).toBeFocused();
+
+  // ⌘K runs what has no keys, on the caret's paragraph, and says when a space is there to remove.
+  await window.keyboard.press("Escape");
+  const spacing = (multiple: number) => (after: Drawn) => near(after.leading, 16 * 1.15 * multiple);
+  const byName: [string, string, (after: Drawn, before: Drawn) => void][] = [
+    ["format.alignCenter", "Center", (after) => expect(after.align).toBe("center")],
+    ["format.firstLine", "First-line indent", (after) => near(after.indent, 32)],
+    ["format.lineSpacing1", "Line spacing: Single", spacing(1)],
+    ["format.lineSpacing1_15", "Line spacing: 1.15", spacing(1.15)],
+    ["format.lineSpacing1_5", "Line spacing: 1.5", spacing(1.5)],
+    ["format.lineSpacing2", "Line spacing: Double", spacing(2)],
+    [
+      "format.spaceBefore",
+      "Add space before",
+      (after, was) => near(after.top - was.top, 12 * POINT),
+    ],
+    ["format.spaceAfter", "Remove space after", (after, was) => near(after.top, was.top)],
+    ["format.superscript", "Superscript", (after) => expect(after.html).toContain("<sup")],
+    ["format.subscript", "Subscript", (after) => expect(after.html).toContain("<sub")],
+  ];
+  for (const [id, name, check] of byName) {
+    await caretIn(window, lines[1]);
+    const before = await allDrawn(lines);
+    await runCommand(window, id, name);
+    await expect
+      .poll(async () => (await drawn(lines[1])).html, { message: id })
+      .not.toBe(before[1]?.html);
+    check(await drawn(lines[1]), before[1] as Drawn);
+    expect((await drawn(lines[0])).html).toBe(before[0]?.html);
+    await expect(editor).toBeFocused();
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect
+      .poll(async () => (await allDrawn(lines)).map((each) => each.html), {
+        message: `${id}, undone`,
+      })
+      .toEqual(before.map((each) => each.html));
+  }
+  await caretIn(window, lines[1]);
+  await runCommand(window, "format.lineSpacingCustom", "Custom line spacing");
+  const typed = window.getByTestId("format-line-spacing-field");
+  await typed.locator("input").fill("1.25");
+  await typed.locator("input").press("Enter");
+  await expect(typed).toHaveCount(0);
+  spacing(1.25)(await drawn(lines[1]));
+  while ((await window.getByTestId("format-menu").count()) > 0) {
+    await window.keyboard.press("Escape");
+    await motionSettled(window);
+  }
 
   // ⌘K lists each command with its keys (on selected text, ⌘K is a link's).
   await window.keyboard.press("Escape");
