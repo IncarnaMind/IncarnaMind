@@ -32,6 +32,19 @@ on:
           - library
           - meetings
           - meetings-duration
+          - walk
+      seed:
+        description: "walk: the first seed"
+        type: string
+        default: "1"
+      seeds:
+        description: "walk: how many seeds, from that one on"
+        type: string
+        default: "1"
+      steps:
+        description: "walk: the steps of each seed"
+        type: string
+        default: "300"
 
 permissions:
   contents: read
@@ -191,6 +204,49 @@ jobs:
           suite: meetings-duration
           script: stress:meetings:duration
           needs-speech: "true"
+
+  # A seeded random User (#5175), only by hand. A seed always walks on the same system and in the
+  # same language: even seeds on Linux, odd ones on Windows (e2e/stress/walk.stress.ts).
+  walk-seeds:
+    name: "Stress: walk's seeds"
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.suite == 'walk' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.jobs.outputs.jobs }}
+    steps:
+      - id: jobs
+        env:
+          SEED: ${{ inputs.seed }}
+          SEEDS: ${{ inputs.seeds }}
+        run: |
+          jobs="$(jq -nc --argjson from "$SEED" --argjson count "$SEEDS" '
+            [range($from; $from + $count)] | group_by(. % 8) | map({
+              name: (map(tostring) | join("-")),
+              seeds: (map(tostring) | join(",")),
+              os: (if .[0] % 2 == 0 then "ubuntu-latest" else "windows-latest" end)
+            })')"
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+
+  stress-walk:
+    name: "Stress: walk ${{ matrix.job.name }}"
+    needs: walk-seeds
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        job: ${{ fromJSON(needs.walk-seeds.outputs.jobs) }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 240
+    env:
+      WALK_SEEDS: ${{ matrix.job.seeds }}
+      WALK_STEPS: ${{ inputs.steps }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: walk-${{ matrix.job.name }}
+          script: stress:walk
 
   summary:
     name: Summarize stress suites
