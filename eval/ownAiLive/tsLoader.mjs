@@ -66,7 +66,7 @@ const TRANSCRIPT_LIMIT = /transcriptPreload: [\d_]+/g;
 
 function sourceOf(file) {
   const source = readFileSync(file, "utf8");
-  if (!TRANSCRIPT_AS_FILE || !file.endsWith("/src/core/agents/hostResultLimits.ts")) return source;
+  if (!TRANSCRIPT_AS_FILE || !file.replaceAll("\\", "/").endsWith("/src/core/agents/hostResultLimits.ts")) return source;
   if (!TRANSCRIPT_LIMIT.test(source)) throw new Error(`${file} has no transcriptPreload to lower.`);
   return source.replace(TRANSCRIPT_LIMIT, "transcriptPreload: 1");
 }

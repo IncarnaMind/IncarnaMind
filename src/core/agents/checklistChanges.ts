@@ -23,7 +23,7 @@ const listItemOf = (paragraph: Y.XmlElement): Y.XmlElement | null => {
     : null;
 };
 
-const wordsOf = (text: string) => text.slice(readBlockMarker(text)?.length ?? 0).trim();
+const wordsAfterMarker = (text: string) => text.slice(readBlockMarker(text)?.length ?? 0);
 
 /**
  * The item a rewrite puts a box on, or whose tick it changes; null for one that is only words,
@@ -34,12 +34,15 @@ export function boxedItem(
   shown: { name: string; text: string },
   { at, text }: { at: number; text: string },
 ): BoxedItem | null {
-  const kind = readBlockMarker(text.trimStart())?.kind;
+  const written = text.trimStart();
+  const kind = readBlockMarker(written)?.kind;
   if ((kind !== "task" && kind !== "task:done") || !listItemOf(paragraph)) return null;
   const task = taskOf(paragraph);
   if (task && isTicked(task) === (kind === "task:done")) return null;
-  const sameWords = wordsOf(text.trimStart()) === wordsOf(shown.text);
-  return { paragraph, at, name: shown.name, text, sameWords };
+  const sameWords = wordsAfterMarker(written).trim() === wordsAfterMarker(shown.text).trim();
+  // The Blocks are read by Markdown's own markers, where "•" makes no list.
+  const item = `${kind === "task" ? "- [ ] " : "- [x] "}${wordsAfterMarker(written)}`;
+  return { paragraph, at, name: shown.name, text: item, sameWords };
 }
 
 const depthOf = (element: Y.XmlElement) => {
@@ -90,16 +93,21 @@ function copied(node: NodeJSON): NodeJSON {
 
 /**
  * The checklist items that take an item's place: `made`, the text sent for it as Blocks, or for the
- * same words the item's own, holding what else the item (`was`) holds.
+ * same words the item's own, holding what else the item (`was`) holds. What is written after an item
+ * and is none goes in it.
  */
 function itemsFrom(
   was: NodeJSON | undefined,
   same: boolean,
   made: readonly NodeJSON[],
 ): NodeJSON[] {
-  const [first, ...more] = made.flatMap((node) =>
-    node.type === "taskList" ? (node.content ?? []) : [],
-  );
+  const [first, ...more] = made.reduce<NodeJSON[]>((items, node) => {
+    if (node.type === "taskList") return [...items, ...(node.content ?? [])];
+    const last = items.at(-1);
+    return last
+      ? [...items.slice(0, -1), { ...last, content: [...(last.content ?? []), node] }]
+      : items;
+  }, []);
   if (!first) return [];
   const [words, ...held] = (was?.content ?? []).map(copied);
   const own = same && words ? [words] : (first.content ?? []);

@@ -54,6 +54,7 @@ export interface MeetingTasksOptions {
   dryRun: boolean;
   wireOut: string;
   model?: string;
+  customAcpCommand?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
   /** Press Check when the notes are in: without it they have no Citations. */
@@ -109,7 +110,12 @@ async function runCall(
   await host.setLanguage(call.lang);
   const folderId = await host.createFolder("Meetings");
   await host.setAgentsEnabled(true);
-  await host.setOwnAiProgram(programId as unknown as AgentClientId, true);
+  if (programId === "custom-acp") {
+    if (!options.customAcpCommand) throw new Error("custom-acp requires --command (or --dry-run).");
+    await host.setCustomAcpCommand(options.customAcpCommand);
+  } else {
+    await host.setOwnAiProgram(programId as unknown as AgentClientId, true);
+  }
   const seeded = await host.seedStoppedMeeting({ folderId, lines: [], spoken: call.lines });
   const saved = await host.readDocumentText(seeded.transcriptDocumentId);
   const savedText = saved.pages.map((page) => page.text).join("\n");
