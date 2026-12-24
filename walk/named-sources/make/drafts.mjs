@@ -44,7 +44,7 @@ export const reviewEn = [
     { id: "same-year-ab-right", t: "Two years after the displays were fitted, the fall was down to 4% {{brandt19b}}.", right: "supported", why: "2019b" },
     { id: "said-of-others", t: "[[okafor21]] themselves measured a fall of 14% in Bremen.", right: "contradicted", why: "Okafor and Lind only report Brandt's 14%; theirs was Leeds, 9%" },
     { id: "one-group-for-all", t: "[[okafor21]] found that electricity use fell by 13% among tenants.", right: "overstated", why: "13% only among tenants who paid their own bill; 2% among the others" },
-    { id: "accent", t: "Mueller and Bauer (2020) found a fall of 10.3% in homes with heat pumps in Graz.", right: "supported", why: "Müller, written Mueller" },
+    { id: "accent", t: "Mueller and Bauer (2020) found a fall of 10.3% in homes in Graz.", right: "supported", why: "Müller, written Mueller" },
     { id: "accent-wrong", t: "Müller and Bauer (2020) found a fall of 8.4%.", right: "contradicted", why: "10.3%; 8.4% is Lindqvist and Aalto" },
     ...plain(EN.rossi24, [0, 1, 4]),
     ...plain(EN.oconnor21, [0, 3]),
@@ -123,7 +123,7 @@ export const reviewZh = [
     ...plainZh(ZH.chen21, [0, 1, 5]),
     ...plainZh(ZH.sun22, [0, 1]),
     { id: "zh-not-there", t: "王建国等（2015）发现，短信提醒使用电量下降2.4%。", right: "not found", why: "文件夹里没有这篇；2.4%是孙强等2022的邻里比较账单" },
-    { id: "zh-no-entry", t: "上门讲解可以使用电量下降5.1%[19]。", right: "not found", why: "文献列表只有18条，没有[19]" },
+    { id: "zh-no-entry", t: "上门讲解可以使用电量下降5.1%[19]。", right: "not found", why: "文献列表里没有这一条" },
   ]],
   ["2.4 谁在节电", [
     { id: "zh-cause", t: "[[liu18]]证明，使用节电应用程序导致用电量降低4.7%。", right: "overstated", why: "“相关”，不能说明因果" },

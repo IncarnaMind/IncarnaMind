@@ -134,11 +134,16 @@ function make(name: string, title: string, sections: any[], style: Style | "plai
     const keys = chinese ? ["zhang20a", "li19", "chen21", "sun22", "wu23", "zhang20b", "ma16"] : ["okafor21", "brandt19a", "brandt19b", "sato22", "duarte20", "abara15", "lindqvist18", "moreau17", "chenw19", "cheny19", "mueller20", "oconnor21", "vandermeer22", "singh23", "rossi24"];
     body.push(paragraph(chinese ? "2.5 各项试验" : "6 The trials one by one", { style: "Heading1" }));
     for (const lines of each(keys, chinese)) body.push(para(lines.map((l) => line(l).xml).join(chinese ? "" : run(" "))));
-    const row = (key: string, red?: string) => [line(`[[${key}]]`).xml, run(P[key].p.city), run(P[key].p.n.toLocaleString("en-US")), run(red ?? P[key].p.red)].map((x) => paragraph(x));
+    const studies = new Map<string, string>();
+    const row = (key: string, red?: string) => {
+      const study = line(`[[${key}]]`);
+      studies.set(key, study.text);
+      return [study.xml, run(P[key].p.city), run(P[key].p.n.toLocaleString("en-US")), run(red ?? P[key].p.red)].map((x) => paragraph(x));
+    };
     const wrong = chinese ? "chen21" : "moreau17";
     body.push(paragraph(chinese ? "表1 试验一览" : "Table 1 The trials at a glance"));
     body.push(table([(chinese ? ["文献", "城市", "户数", "用电量下降"] : ["Study", "City", "Households", "Fall in electricity use"]).map((h) => paragraph(run(h, { b: true }))), ...keys.slice(0, 8).map((key) => row(key, key === wrong ? (chinese ? "3.5%" : "6.5%") : undefined))]));
-    answers.push({ id: "table-cell", text: `${wrong}: ${chinese ? "3.5%" : "6.5%"}`, right: "contradicted", why: P[wrong].p.red });
+    answers.push({ id: "table-cell", text: `${studies.get(wrong)} — ${P[wrong].p.city}; ${P[wrong].p.n.toLocaleString("en-US")}; ${chinese ? "3.5%" : "6.5%"}`, right: "contradicted", why: P[wrong].p.red });
   }
   if (style === "zotero") for (const key of ["fairbanks14", "tanaka12", "imc23", "mueller20", "chenw19", "vandermeer22", "hartley14"]) num(key);
   if (style === "zotero") for (const key of Object.keys(EN).filter((k) => new RegExp(k).test(JSON.stringify(sections)))) num(key);

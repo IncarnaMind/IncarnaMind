@@ -63,7 +63,7 @@
   "id": "zh-no-entry",
   "text": "上门讲解可以使用电量下降5.1%[14]。",
   "right": "not found",
-  "why": "文献列表只有18条，没有[19]"
+  "why": "文献列表里没有这一条"
  },
  {
   "id": "zh-cause",
@@ -115,7 +115,7 @@
  },
  {
   "id": "table-cell",
-  "text": "chen21: 3.5%",
+  "text": "陈晨和周涛[6] — 苏州; 980; 3.5%",
   "right": "contradicted",
   "why": "5.3%"
  }

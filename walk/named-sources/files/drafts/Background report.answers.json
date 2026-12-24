@@ -61,7 +61,7 @@
  },
  {
   "id": "accent",
-  "text": "Mueller and Bauer[5] found a fall of 10.3% in homes with heat pumps in Graz.",
+  "text": "Mueller and Bauer[5] found a fall of 10.3% in homes in Graz.",
   "right": "supported",
   "why": "Müller, written Mueller"
  },
@@ -199,7 +199,7 @@
  },
  {
   "id": "table-cell",
-  "text": "moreau17: 6.5%",
+  "text": "Moreau and Petit[20] — Lille; 295; 6.5%",
   "right": "contradicted",
   "why": "5.6%"
  }
