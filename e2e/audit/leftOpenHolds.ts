@@ -74,7 +74,11 @@ export async function allocators(
   for (const event of events) {
     if (event.ph !== "v" || event.pid !== pid) continue;
     for (const [name, { attrs }] of Object.entries(event.args?.dumps?.allocators ?? {})) {
-      if (name.split("/").length > 4 || /0x|\/global|bucket|segment/.test(name)) continue;
+      if (
+        name.split("/").length > 4 ||
+        /0x|\/global|bucket|segment|resource_|\/__|provider_/.test(name)
+      )
+        continue;
       const size = mb(attrs?.size?.value);
       if (size >= 0.3) held[name] = size;
     }

@@ -666,7 +666,7 @@ for (const [arm, names] of Object.entries({
       const hold = async () =>
         held.push({
           ...(await memoryMap(day.app)),
-          ...(await allocators(day.app, day.window, "light")),
+          ...(await allocators(day.app, day.window, "detailed")),
         });
       try {
         await hold();
