@@ -4,6 +4,7 @@ import type { Language } from "../core/language";
 import { heldByAnotherProcess } from "../core/storage";
 import { unsavedReason } from "../core/unsavedChanges";
 import { translate } from "../shared/i18n";
+import { libraryLoss } from "./libraryAside";
 
 export const RELEASES_PAGE = "https://github.com/IncarnaMind/IncarnaMind/releases";
 
@@ -15,6 +16,12 @@ export const RELAUNCH_BUTTON = 0;
 
 /** Index of "Save a problem report…" there: with the app closed, nothing else in it can be reached. */
 export const REPORT_BUTTON = 2;
+
+/** Index of "Show the folder" in the dialog for a Library that can't be opened. */
+export const FOLDER_BUTTON = 0;
+
+/** Index of "Start empty" there. */
+export const START_EMPTY_BUTTON = 3;
 
 export interface StartupDialog {
   title: string;
@@ -104,6 +111,27 @@ export function startupDialog(error: unknown, language: Language, folder?: strin
         translate(language, "error.startup.newer.quit"),
       ],
       defaultId: DOWNLOAD_BUTTON,
+      cancelId: 1,
+    };
+  }
+  const loss = libraryLoss(error);
+  if (loss && folder !== undefined) {
+    return {
+      title: translate(language, "error.startup.title"),
+      message: translate(language, "error.startup.title"),
+      detail: [
+        translate(language, `error.startup.library.${loss}`),
+        folder,
+        translate(language, "error.startup.library.backup"),
+        translate(language, "error.startup.library.startEmptyMoves"),
+      ].join("\n\n"),
+      buttons: [
+        translate(language, "error.startup.library.show"),
+        translate(language, "error.startup.newer.quit"),
+        translate(language, "feedback.report"),
+        translate(language, "error.startup.library.startEmpty"),
+      ],
+      defaultId: FOLDER_BUTTON,
       cancelId: 1,
     };
   }

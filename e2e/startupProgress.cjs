@@ -33,11 +33,15 @@ app.whenReady().then(() => {
 });
 
 const choice = process.env.INCARNAMIND_TEST_STARTUP_CHOICE;
-if (choice === "relaunch") {
+if (choice === "relaunch" || choice === "start-empty") {
   app.relaunch = (options) => record("relaunch", { options: options ?? null });
 }
 let reports = choice === "report" ? 1 : 0;
 dialog.showSaveDialog = async () => ({ canceled: false, filePath: join(folder, "report.txt") });
+shell.openPath = async (path) => {
+  record("shown", { path });
+  return "";
+};
 shell.showItemInFolder = (path) => record("shown", { path });
 app.getPreferredSystemLanguages = () => [process.env.INCARNAMIND_TEST_STARTUP_LANGUAGE || "en"];
 dialog.showErrorBox = (title, content) =>
@@ -55,8 +59,9 @@ dialog.showMessageBox = async (...args) => {
     visibleWindows: BrowserWindow.getAllWindows().filter((window) => window.isVisible()).length,
   });
   if (reports-- > 0) return { response: 2, checkboxChecked: false };
+  const chosen = { relaunch: 0, "show-folder": 0, "start-empty": 3 }[choice];
   return {
-    response: choice === "relaunch" ? 0 : (options?.cancelId ?? 1),
+    response: chosen ?? options?.cancelId ?? 1,
     checkboxChecked: false,
   };
 };

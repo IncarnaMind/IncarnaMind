@@ -1,7 +1,14 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  shell,
+} from "electron";
 import {
   type CallWatcher,
   type ChatModelFactory,
@@ -11,12 +18,14 @@ import {
 } from "../core";
 import type { CallWatchProblem, SandboxProblem } from "../core/api";
 import { DataFromNewerVersionError } from "../core/errors";
+import type { Language } from "../core/language";
 import { translate } from "../shared/i18n";
 import { systemReason } from "../shared/systemReasons";
 import type { AppEnd } from "./appEnd";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
 import { createCallWatcher } from "./calls/watcher";
+import { libraryLoss, moveLibraryAside } from "./libraryAside";
 import type { FileLogger } from "./log";
 import { createFileLoginItem, createSystemLoginItem } from "./loginItem";
 import { createSystemNotifications } from "./notifications";
@@ -26,9 +35,11 @@ import { saveProblemReport } from "./saveProblemReport";
 import { relaunchOptions } from "./startDuringQuit";
 import {
   DOWNLOAD_BUTTON,
+  FOLDER_BUTTON,
   RELAUNCH_BUTTON,
   RELEASES_PAGE,
   REPORT_BUTTON,
+  START_EMPTY_BUTTON,
   startupDialog,
 } from "./startupError";
 
@@ -100,8 +111,14 @@ async function showStartupError(logger: FileLogger, error: unknown): Promise<voi
   const dataDir = app.getPath("userData");
   const options = startupDialog(error, language, dataDir);
   const ask = () => dialog.showMessageBox({ type: "error", ...options });
+  const lost = libraryLoss(error) !== null;
   let { response } = await ask();
-  while (response === REPORT_BUTTON) {
+  while (response === REPORT_BUTTON || (lost && response === START_EMPTY_BUTTON)) {
+    if (response === START_EMPTY_BUTTON) {
+      if (startEmpty(logger, dataDir, language)) return;
+      ({ response } = await ask());
+      continue;
+    }
     await saveProblemReport(null, dataDir, language).catch((reportError: unknown) => {
       logger.exception("problemReport.failed", reportError);
       const words = reportError instanceof Error ? reportError.message : String(reportError);
@@ -121,10 +138,38 @@ async function showStartupError(logger: FileLogger, error: unknown): Promise<voi
     }
     return;
   }
-  if (response === RELAUNCH_BUTTON) {
-    app.releaseSingleInstanceLock();
-    app.relaunch(relaunchOptions());
+  if (lost) {
+    if (response === FOLDER_BUTTON) {
+      const failure = await shell.openPath(dataDir);
+      if (failure) logger.error("app.dataFolderNotShown", { error: failure });
+    }
+    return;
   }
+  if (response === RELAUNCH_BUTTON) relaunch();
+}
+
+function relaunch(): void {
+  app.releaseSingleInstanceLock();
+  app.relaunch(relaunchOptions());
+}
+
+/** Whether the Library's files were moved aside, and IncarnaMind opens again without them. */
+function startEmpty(logger: FileLogger, dataDir: string, language: Language): boolean {
+  try {
+    moveLibraryAside(dataDir);
+  } catch (error) {
+    logger.exception("app.startEmptyFailed", error);
+    const words = error instanceof Error ? error.message : String(error);
+    const reason = systemReason(words);
+    dialog.showErrorBox(
+      translate(language, "error.startup.library.notMoved"),
+      reason ? translate(language, reason) : words,
+    );
+    return false;
+  }
+  logger.info("app.startEmpty");
+  relaunch();
+  return true;
 }
 
 export async function startMainCore(params: CoreStartParams): Promise<Core | null> {

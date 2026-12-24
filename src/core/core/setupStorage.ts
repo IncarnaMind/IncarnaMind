@@ -10,6 +10,7 @@ import type { Translate } from "../../shared/locations";
 import { mindName } from "../../shared/naming";
 import { paperFor } from "../../shared/printDocument";
 import { logActivity, silentLogger } from "../activityLog";
+import type { CoreAdapters } from "../adapters";
 import { createAgentFiles } from "../agentFiles";
 import { createAiOutputs } from "../aiOutputs";
 import { checkedVersionOf, createFileChecks } from "../answers/checks/fileChecks";
@@ -25,14 +26,13 @@ import { leavesOut } from "../leftOut";
 import { isKnownKind } from "../mindAccess";
 import { createMinds } from "../minds";
 import { firstLineOf } from "../mindText";
-import { migrate, openDatabase } from "../storage";
+import { type Database, migrate, openDatabase } from "../storage";
 import { createTimings } from "../timing/timings";
 import { createUnsavedChanges } from "../unsavedChanges";
 import type { Stage0 } from "./late";
 import { DATABASE_FILE } from "./types";
 
-export function setupStorage(ctx: Stage0) {
-  const { adapters, bind, late } = ctx;
+export function openStorage(adapters: CoreAdapters): Database {
   const { dataDir } = adapters.paths;
   mkdirSync(dataDir, { recursive: true });
   const db = openDatabase(join(dataDir, DATABASE_FILE));
@@ -44,6 +44,12 @@ export function setupStorage(ctx: Stage0) {
     db.close();
     throw error;
   }
+  return db;
+}
+
+export function setupStorage(ctx: Stage0 & { db: Database }) {
+  const { adapters, bind, db, late } = ctx;
+  const { dataDir } = adapters.paths;
   const now = () => (adapters.now?.() ?? new Date()).toISOString();
   const timings = createTimings({
     db,
