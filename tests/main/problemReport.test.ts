@@ -154,6 +154,12 @@ describe("a problem report", () => {
       programs: [{ program: "claude-code", state: "ready", version: "2.1.5" }],
     };
     expect(report(seen, { facts })).toContain("AI program: Claude Code 2.1.5, ready");
+    // A program that answers with something else than a version.
+    const odd = {
+      ...FACTS,
+      programs: [{ program: "claude-code", state: "ready", version: "/Users/alice/bin/claude" }],
+    };
+    expect(report(null, { facts: odd })).toContain("AI program: Claude Code, ready");
   });
 
   test("holds the last day of the log, at most 1 MB of it, the newest kept", () => {

@@ -23,6 +23,7 @@ const LINE = /^(\d{4}-\d\d-\d\dT[\d:.]+Z) (INFO |WARN |ERROR) ([A-Za-z][\w.-]*)(
 const FIELD = / ([A-Za-z][\w.-]{0,39})=(?:("(?:[^"\\]|\\.)*")|(\S*))/gy;
 const PLAIN_VALUE =
   /^(?:-?\d+(?:\.\d+)?|v?\d+(?:\.\d+){1,2}(?:-[a-z]+\.\d+)?|true|false|null|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/;
+const PLAIN_VERSION = /^v?\d+(?:\.\d+)+(?:-[a-z]+\.\d+)?$/;
 /** An error as the log writes it: its type, its code, its message and its cause's code. */
 const ERROR = /^([A-Z]\w*)(?: \[([A-Z][A-Z0-9_]*)\])?: (.*?)(?: \(cause: ([A-Z][A-Z0-9_]*)\))?$/;
 /** How a failed request ends in the log (./claudeFailures): its HTTP status and its error's code. */
@@ -235,9 +236,9 @@ export function problemReport({ facts, log, own, scrubber, language, now }: Repo
     ...(facts.desktopInOneDrive ? [t("problemReport.oneDrive")] : []),
     ...(programs.size === 0 ? [t("problemReport.noProgram")] : []),
     ...[...programs.values()].map(({ program, state, version }) => {
-      const name = clientDefinition(program)?.name ?? program;
+      const name = clientDefinition(program)?.name ?? own(program);
       return t("problemReport.program", {
-        program: version && version !== "null" ? `${name} ${version}` : name,
+        program: version && PLAIN_VERSION.test(version) ? `${name} ${version}` : name,
         state: t(STATES[state] ?? "problemReport.program.other"),
       });
     }),
