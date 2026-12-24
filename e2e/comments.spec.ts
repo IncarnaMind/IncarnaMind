@@ -1,18 +1,23 @@
-import { writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { translate } from "../src/shared/i18n";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
 import { openFirstNote } from "./all";
 import {
   closeSettings,
+  connectClaudeCode,
   createDataFolder,
   dismissChatSetup,
   focusSettled,
+  frontMind,
   importWordFromMenu,
   interceptOpenDialog,
   launchApp,
   motionSettled,
   newMind,
+  noteAskBox,
+  openKestrelNote,
   openSettings,
   pointAndClick,
   removeDataFolder,
@@ -20,8 +25,10 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
+  writeNote,
 } from "./app";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 
 /**
  * Comments on selected text (#328): made from the selection menu, ⌥⌘M or ⌘K;
@@ -435,4 +442,58 @@ test("the interface is Chinese: 批注, 回复, 解决 and 原文已删除", asy
   await pointAndClick(window, window.getByTestId("comments-count"));
   await expect(window.getByTestId("comments-list")).toContainText("原文已删除");
   await app.close();
+});
+
+// protects=a comment's Address with AI asks the User's connected AI in the Note's own conversation, the comment's words as its quote, and the change is written in place, in English and Chinese; fails_when=another app is opened, the row does nothing, or other words are changed
+test("a comment is addressed by the connected AI in the Note itself", async () => {
+  test.setTimeout(120_000);
+  const [home, sources, bin] = await Promise.all(
+    [0, 1, 2].map(async () => realpath(await createDataFolder())),
+  );
+  if (!home || !sources || !bin) throw new Error("No folders for the test.");
+  await installProgram(programAt(bin, "claude"), join(__dirname, "fixtures", "fakeClaudeCode.mjs"));
+  await writeFile(join(bin, "mode"), "change");
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: programAt(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    const { folderId } = await connectClaudeCode(window, sources);
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      const mindId = await writeNote(
+        window,
+        `Quay notes ${language}`,
+        [{ text: "The north quay opens at six." }, { text: "The south quay opens at nine." }],
+        { folderId },
+      );
+      await openKestrelNote(window, mindId);
+      const lines = frontMind(window).locator(".ProseMirror > p");
+      await slideSelect(window, lines.first(), "north");
+      await pointAndClick(window, window.getByTestId("selection-comment"));
+      await expect(window.locator(".comment-field").first()).toBeFocused();
+      await window.keyboard.type("Which quay is this?");
+      await pointAndClick(window, window.getByTestId("comment-save"));
+      await pointAndClick(window, card(window).locator('[data-testid^="comment-menu-"]'));
+      const address = window.locator('[data-testid^="comment-address-"]');
+      await expect(address).toHaveText(translate(language, "comments.address"));
+      await screenshot(window, `comment-address-menu-${language}`);
+      await pointAndClick(window, address);
+      await expect(lines.first()).toHaveText("The NORTH quay opens at six.", { timeout: 30_000 });
+      await expect(lines.nth(1)).toHaveText("The south quay opens at nine.");
+      await expect(noteAskBox(window).getByTestId("note-ask-pill")).toHaveAttribute(
+        "data-state",
+        "landed",
+        { timeout: 30_000 },
+      );
+      await expect(card(window)).toContainText("Which quay is this?");
+      await screenshot(window, `comment-addressed-${language}`);
+    }
+  } finally {
+    await app.close();
+    for (const folder of [home, sources, bin]) await removeDataFolder(folder);
+  }
 });
