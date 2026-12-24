@@ -449,6 +449,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await addDocuments(window, [join(sources, "Tender.txt")]);
       await openDocumentAt(window, { documentId: await documentIdOf(window, "Tender") });
       await expect(look).toHaveCount(1);
+      await window.getByTestId("viewer").getByText("The tender closes on Friday.").click();
       await runCommand(window, "tab.keep", t("command.tab.keep"));
       await expect(look).toHaveCount(0);
       await expect(window.getByTestId("document-tab").filter({ hasText: "Tender" })).toHaveCount(1);
