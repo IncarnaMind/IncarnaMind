@@ -147,7 +147,17 @@ describe("a picture beside the page's own text", () => {
     [["CRANE HIRE", "$315"], "Crane hire is $315 a day."],
     [["Fees rise (by 3%)", "in spring."], "Fees rise (by 3%) in spring. They fall in autumn."],
     [["港口办公室每年春", "天公布费用。"], "港口办公室每年春天公布费用。"],
+    [["fee fee"], "A coffee fee fee is due."],
   ])("is left out where the text says it already: %j", (rows, beside) => {
     expect(kept(rows, beside)).toBe("");
+  });
+
+  test("is told from it however much there is to read", () => {
+    const row = "quarterly storage fees ".repeat(5).trim();
+    const rows = Array.from({ length: 190 }, (_, at): Drawn => [row, 60, 10 + at * 3]);
+    const all = rows.map(([text]) => text);
+    const text = (beside: string) => readOn(rows, { height: 2, beside }).text;
+    expect(text("The page describes a chart.")).toBe(all.join("\n"));
+    expect(text(all.join(" "))).toBe("");
   });
 });

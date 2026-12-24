@@ -130,13 +130,17 @@ function wordsIn(text: string): (words: string) => boolean {
   const isInside = (at: number) =>
     (IN_WORD.test(own.charAt(at - 1)) && IN_WORD.test(own.charAt(at))) ||
     figures.some(({ start, end }) => at > start && at < end);
+  const places = [...own.matchAll(/\S/g)].map(({ index }) => index);
+  const unspaced = own.replace(/\s+/g, "");
   return (words) => {
-    const characters = [...plain(words).replace(/\s+/gu, "")];
-    if (characters.length === 0) return true;
-    const spaced = characters.map((each) => each.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&"));
-    return [...own.matchAll(new RegExp(spaced.join("\\s*"), "gu"))].some(
-      ({ 0: { length }, index }) => !isInside(index) && !isInside(index + length),
-    );
+    const sought = plain(words).replace(/\s+/g, "");
+    if (sought === "") return true;
+    for (let at = unspaced.indexOf(sought); at !== -1; at = unspaced.indexOf(sought, at + 1)) {
+      const start = places[at] ?? 0;
+      const last = places[at + sought.length - 1] ?? start;
+      if (!isInside(start) && !isInside(last + 1)) return true;
+    }
+    return false;
   };
 }
 

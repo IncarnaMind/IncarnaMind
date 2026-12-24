@@ -102,11 +102,14 @@ describe("looking for a file's pictures", { timeout: 60_000 }, () => {
 
     finders.next = null;
     const last = startCore(dataDir, pictureReader(FEES).adapters);
-    await addAndProcess(last, [
+    const [tides] = await addAndProcess(last, [
       await writeSourceFile(await createSourceFolder(), "Tides.pdf", picturedFile("pdf", OWN)),
     ]);
-    await vi.waitFor(() => expect(finders.opened).toBe(4), 15_000);
-    expect(await last.searchPassages("quarterly storage", { mode: "keyword" })).toEqual([]);
+    if (!tides) throw new Error("not added");
+    await vi.waitFor(() => expect(picturesRead(dataDir, tides)).toContain("PP-OCR"), 15_000);
+    expect(finders.opened).toBe(4);
+    const passages = await last.searchPassages("quarterly storage", { mode: "keyword" });
+    expect(passages.map(({ documentId }) => documentId)).toEqual([tides.id]);
   });
 
   test("a file it can open the next time has its words then", async () => {
