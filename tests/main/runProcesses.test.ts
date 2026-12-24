@@ -23,6 +23,7 @@ import {
   writeProcessRecord,
 } from "../../src/main/agentProcessRecords";
 import { keptBytes } from "../../src/main/keptBytes";
+import { leftOnWindows, windowsProcessesOf } from "../../src/main/leftRunsWindows";
 
 const row = (pid: number, ppid: number, pgid: number, started: string): ProcessRow => ({
   pid,
@@ -53,6 +54,24 @@ describe("which processes are still a run's", () => {
       groups: [31, 30],
     });
     expect(stillOurs([], rows, { pid: 30, running: false })).toEqual({ pids: [], groups: [] });
+  });
+});
+
+describe("which processes a forced end left running on Windows", () => {
+  const noted = [{ pid: 40, pgid: 0, started: "2026-12-24T18:00:01.000Z" }];
+  // protects=the times WMI gives with an offset from UTC are compared with the noted ones, the program under a command that has ended is found, and a process that only has a noted number, or a parent's, is left alone; fails_when=the program goes on after the next start, or a process of the User's is ended
+  it.each([
+    [
+      "the run's own process",
+      ["40 7 20261224180000.900000+000", "41 40 20261224180001.200000+000"],
+      [40],
+    ],
+    ["the one its ended command started", ["41 40 20261224190001.200000+060"], [41]],
+    ["none with a number used again", ["40 7 20261224183000.000000+000"], []],
+    ["none started later under a number used again", ["41 40 20261224183000.000000+000"], []],
+    ["none of an unreadable line", ["40 7", "40 7 later", ""], []],
+  ])("ends %s", (_what, lines, left) => {
+    expect(leftOnWindows(noted, windowsProcessesOf(lines.join("\r\n")))).toEqual(left);
   });
 });
 
