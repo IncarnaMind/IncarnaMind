@@ -12,6 +12,7 @@ import { useOtherCheckers } from "../otherCheckers";
 import { anotherCanCheck, mendedElsewhere } from "../ownCheckWords";
 import { useAppStore } from "../store";
 import type { fileCheckProblem } from "./fileCheckProblem";
+import { useDocumentsCame } from "./useDocumentsCame";
 import { forgetFileChanged, useEditAsNote } from "./useEditAsNote";
 
 /** Why a file's or a Canvas's check gave nothing or stopped, and what helps, as its card says it. */
@@ -50,6 +51,7 @@ export function useItemCardProblem({
   onClose(): void;
 }): CardProblem | CardNeedsAi | null {
   const t = useT();
+  useDocumentsCame(item, outcome, problem);
   const refused = outcome?.kind === "own-ai-refused" ? outcome : null;
   const why = refused?.problem ?? asked?.asked.problem?.problem;
   const client = refused?.client ?? asked?.asked.agent.client ?? null;

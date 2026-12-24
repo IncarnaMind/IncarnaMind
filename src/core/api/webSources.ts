@@ -212,7 +212,8 @@ export type WebPageLookFailure =
  * - "needs-sign-in": the page is behind a sign-in (401, 403, a login form).
  * - "too-large": the page is larger than IncarnaMind fetches.
  * - "site-error": the site answered with another error.
- * - "not-a-page": the address is a file (a PDF, an image), not a web page.
+ * - "not-a-page": the address is a file (an image, a Word file), not a web page; a PDF is refused so
+ *   only where the caller keeps pages alone.
  * - "video": the page is a video, with little text to read.
  * - "not-text": the page has too little text to read, such as an app.
  * - "cookie-notice": what little text the page has is its cookie notice (#5152).

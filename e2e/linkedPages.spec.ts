@@ -30,6 +30,7 @@ const SITE = `http://${SITE_HOST}`;
 
 const WORDS = {
   en: {
+    check: "Check",
     file: "Ferry briefing",
     folder: "Ferries",
     missing: (count: number) => `Links to ${count} web pages not in your Documents`,
@@ -39,6 +40,7 @@ const WORDS = {
     itsLink: "Its link isn’t in your Documents: www.kestrelbay.example/members",
   },
   "zh-CN": {
+    check: "核对",
     file: "渡轮简报",
     folder: "渡轮",
     missing: (count: number) => `文中链接的 ${count} 个网页不在你的文档中`,
@@ -171,6 +173,10 @@ for (const lang of ["en", "zh-CN"] as const) {
       });
       expect(inFolder).toEqual([words.folder, words.folder, words.folder]);
 
+      // The pages are Documents to check against now, so the card offers that instead of asking for some.
+      await expect(card.getByTestId("file-check-problem")).toHaveCount(0);
+      await expect(card.getByTestId("file-check-again")).toHaveText(words.check);
+      await still(window, "added");
       await pointAndClick(window, card.getByTestId("file-check-again"));
       await pointAndClick(window, window.getByTestId("file-health-look"));
       const claim = window.getByTestId("claim-card");
