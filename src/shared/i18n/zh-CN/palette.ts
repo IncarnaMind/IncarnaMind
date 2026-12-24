@@ -5,6 +5,7 @@ export const messages = {
   "palette.empty.actions": "没有匹配的操作",
   "palette.group.actions": "操作",
   "palette.group.canvases": "页面",
+  "palette.group.closest": "最接近的结果",
   "palette.group.conversationText": "对话内容",
   "palette.group.conversations": "对话",
   "palette.group.documentText": "文档内容",

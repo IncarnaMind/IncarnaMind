@@ -146,6 +146,7 @@ import {
 } from "../tabCopies";
 import { acquireTabEditor, attachEditorHost, holdMountedTabEditor } from "../tabEditors";
 import { resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
+import { onceStill } from "../tabPlaces";
 import { useWalls } from "../turnWall";
 import { useUndo } from "../undo";
 import { keptInsideName, type WallLibrary, wallsOf } from "../walls";
@@ -429,11 +430,7 @@ function useTabPlaceKept(
     const leaving = () => {
       left = cursorAtLeaving(editor);
     };
-    editor.view.dom.addEventListener("focusout", leaving);
-    return () => {
-      stopFocus();
-      release();
-      if (!editor.isDestroyed) editor.view.dom.removeEventListener("focusout", leaving);
+    const remember = () => {
       const bound = editor.isDestroyed ? null : ySyncPluginKey.getState(editor.state)?.binding;
       if (!bound) return;
       const relative = (position: number) =>
@@ -447,6 +444,23 @@ function useTabPlaceKept(
         scrollTop,
         top: view && scrollTop > 0 ? blockAtTop(editor, view) : null,
       });
+    };
+    // A quit ends the page without ending its editor.
+    const { soon, stop } = onceStill(remember);
+    const view = scroller();
+    editor.view.dom.addEventListener("focusout", leaving);
+    editor.on("selectionUpdate", soon);
+    view?.addEventListener("scroll", soon, { passive: true });
+    window.addEventListener("pagehide", remember);
+    return () => {
+      stop();
+      stopFocus();
+      release();
+      editor.off("selectionUpdate", soon);
+      view?.removeEventListener("scroll", soon);
+      window.removeEventListener("pagehide", remember);
+      if (!editor.isDestroyed) editor.view.dom.removeEventListener("focusout", leaving);
+      remember();
     };
   }, [editor, mindId, tabId, ready]);
 }

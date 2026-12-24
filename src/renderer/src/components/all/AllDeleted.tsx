@@ -121,7 +121,7 @@ export function AllDeleted() {
               onKeyDown={(event) => {
                 if (event.key === "Escape") useSelection.getState().clear("deleted");
               }}
-              className="sticky top-0 z-10 mb-1 flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-frame px-2 py-1 text-ui"
+              className="sticky -top-4 z-10 mb-1 flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-frame px-2 py-1 text-ui"
             >
               <input
                 type="checkbox"

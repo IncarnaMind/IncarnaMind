@@ -76,12 +76,12 @@ import { createFolderAccess } from "./folderAccess";
 import { createFolderReach, holdsAny } from "./folderReach";
 import { vaultRootAbove, walk } from "./folderWalk";
 import {
-  closeInSize,
   emptyRequest,
   entryAt,
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
   fileTimeMoved,
+  goneWithName,
   IDENTITY_COLUMNS,
   identityValues,
   isRacilyClean,
@@ -91,10 +91,12 @@ import {
   placeDiffers,
   placeValues,
   queryDocumentsUnder,
+  savedAgain,
   suggestLayout,
 } from "./libraryHelpers";
 import { FILE_COLUMNS, type FileRow, type LibraryOptions } from "./libraryTypes";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
+import { createLinkedAgain } from "./linkedAgain";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 
@@ -447,16 +449,10 @@ export function createLibrary(options: LibraryOptions) {
     isClosed: () => closed,
   });
 
-  /**
-   * The User removed the Document at this path from this Linked folder: its
-   * file stays out, wherever the folder is.
-   */
-  const removedByUser = (path: string, owner: LinkedFolderRow) =>
-    db.get(
-      `SELECT 1 FROM documents
-       WHERE linked_folder_id = ? AND relative_path = ? AND deleted_at IS NOT NULL`,
-      [owner.id, relativePath(owner.path, path)],
-    ) !== undefined;
+  const linkedAgain = createLinkedAgain({ db, now });
+
+  /** The User removed the Document at this path from this Linked folder: its file stays out, wherever the folder is. */
+  const removedByUser = (path: string, owner: LinkedFolderRow) => linkedAgain.keepsOut(owner, path);
 
   /** The owner may have been removed, paused or relocated since the pass began: then its files are left alone. */
   const ownerStillActive = (owner: LinkedFolderRow | null) => {
@@ -472,6 +468,8 @@ export function createLibrary(options: LibraryOptions) {
     folders: Set<string>;
     vaults: VaultChange[];
     added?: (documentId: string) => void;
+    /** Documents back with their Linked folder, not announced yet. */
+    back: string[];
   }
 
   const noChanges = (added?: Changes["added"]): Changes => ({
@@ -479,6 +477,7 @@ export function createLibrary(options: LibraryOptions) {
     moved: new Set(),
     folders: new Set(),
     vaults: [],
+    back: [],
     ...(added && { added }),
   });
 
@@ -707,7 +706,10 @@ export function createLibrary(options: LibraryOptions) {
       !isLegacyCopy(options.dataDir, row.path) &&
       (!single || !row.linked_folder_id);
     let candidates = (await sameFileGone(file.path, identity, removed)).filter(fits);
-    const named = candidates.length === 0 ? goneWithName(file, removed).filter(fits) : [];
+    const named =
+      candidates.length === 0
+        ? goneWithName(db, file.path, removed, missingBefore).filter(fits)
+        : [];
     if (named.length > 0) candidates = savedAgain(file, identity, named, twins);
     const [match] = candidates;
     if (!match || candidates.length > 1) return undefined;
@@ -748,58 +750,6 @@ export function createLibrary(options: LibraryOptions) {
       }
     }
     return [...found.values()];
-  }
-
-  /**
-   * The ones of `named` (`goneWithName`) a file could be, its content and
-   * number new. On its disk: the ones that had its creation time, which Word
-   * keeps when it saves by replacing the file; else, as Pages saves, those
-   * with an older modified time, whatever their size, since an editor's save
-   * can make a file several times larger. From another disk: those with an
-   * older modified time and a size close to its. Only the creation time
-   * holds when another new file has the name.
-   */
-  function savedAgain(
-    file: Found,
-    identity: FileIdentity,
-    named: readonly FileRow[],
-    twins: ReadonlySet<string>,
-  ): FileRow[] {
-    const sameDisk = named.filter((row) => row.file_device === identity.device);
-    const created = sameDisk.filter(
-      (row) => identity.createdNs !== null && row.file_created_ns === identity.createdNs,
-    );
-    if (created.length > 0 || twins.has(basename(file.path))) return created;
-    const older = (row: FileRow) => row.file_mtime_ms !== null && file.mtimeMs > row.file_mtime_ms;
-    return named.filter(
-      (row) =>
-        older(row) && (row.file_device === identity.device || closeInSize(row.size, file.size)),
-    );
-  }
-
-  /**
-   * The Documents whose file went in this pass or was found missing in the
-   * last, with the file's name, whose disk was known.
-   */
-  function goneWithName(file: Found, removed: readonly FileRow[]): FileRow[] {
-    const recent = new Map<string, FileRow>();
-    for (const row of removed) {
-      if (row.file_status === "available" || missingBefore.has(row.id)) recent.set(row.id, row);
-    }
-    if (missingBefore.size > 0) {
-      for (const row of db.all<FileRow>(
-        `SELECT ${FILE_COLUMNS} FROM documents
-         WHERE id IN (SELECT value FROM json_each(?)) AND file_status = 'missing'
-           AND deleted_at IS NULL`,
-        [JSON.stringify([...missingBefore])],
-      )) {
-        if (!recent.has(row.id)) recent.set(row.id, row);
-      }
-    }
-    const name = basename(file.path);
-    return [...recent.values()].filter(
-      (row) => row.file_device !== null && basename(row.path) === name,
-    );
   }
 
   /**
@@ -852,6 +802,27 @@ export function createLibrary(options: LibraryOptions) {
     return true;
   }
 
+  /** Whether a file is a Document that left when its Linked folder was unlinked: it is back, as it was. */
+  async function cameBack(
+    file: Found,
+    hashed: { contentHash: string; size: number },
+    identity: FileIdentity | null,
+    changes: Changes,
+  ): Promise<string | undefined> {
+    const row = file.owner && (await linkedAgain.documentOf(file.owner, file, hashed.contentHash));
+    if (!row || closed || !ownerStillActive(file.owner) || documentAt(file.path)) return undefined;
+    db.transaction(() => hooks.restore([row.id]));
+    const newVersion = row.content_hash !== hashed.contentHash;
+    await relocate(row, file, { size: hashed.size, identity, newVersion }, changes);
+    (changes.added ?? hooks.added)(row.id);
+    changes.back.push(row.id);
+    return row.id;
+  }
+
+  function announceBack(changes: Changes): void {
+    if (changes.back.length > 0) hooks.restored(changes.back.splice(0));
+  }
+
   /**
    * A file not indexed at its path: the Document it is, moved, or a new one.
    * Returns its Document's id, or undefined if it wasn't added.
@@ -876,6 +847,12 @@ export function createLibrary(options: LibraryOptions) {
     // A paused (or removed) Linked folder's files are left alone, unless the User adds one.
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
     const identity = await identify(file.path);
+    const back = await cameBack(file, hashed, identity, changes);
+    if (back) {
+      hashedAtMs.set(back, hashStartMs);
+      announceBack(changes);
+      return back;
+    }
     // Known by its path alone: whatever the file holds now is that Document's newest version.
     const copy = file.owner ? handedCopyAt(file.path) : undefined;
     const moved =
@@ -1204,6 +1181,11 @@ export function createLibrary(options: LibraryOptions) {
         clearUnreadable: nowRead,
         tryRelocate: async (file, hashed, identity) => {
           if (!ownerStillActive(file.owner)) return "skip";
+          const back = await cameBack(file, hashed, identity, changes);
+          if (back) {
+            hashedAtMs.set(back, batchHashStartMs.get(file.path) ?? Date.now());
+            return "relocated";
+          }
           const copy = file.owner ? handedCopyAt(file.path) : undefined;
           const moved =
             copy ??
@@ -1243,6 +1225,7 @@ export function createLibrary(options: LibraryOptions) {
         },
         onCommitted: ({ id, linkedFolderId }) => stored(id, linkedFolderId, changes),
         onBatchDone: (batch) => {
+          announceBack(changes);
           const owners = new Set<string>();
           for (const file of batch) {
             if (!file.owner) continue;
@@ -1485,13 +1468,16 @@ export function createLibrary(options: LibraryOptions) {
       const outer = ownerOf(path, linked);
       if (outer) return toLinkedFolder(outer);
       const at = now();
-      const id = randomUUID();
+      const unlinked = linkedAgain.folderAt(path);
+      const id = unlinked ?? randomUUID();
       const taken: string[] = [];
       db.transaction(() => {
-        db.run(
-          `INSERT INTO linked_folders (id, path, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-          [id, path, at, at],
-        );
+        if (unlinked) linkedAgain.link(unlinked, at);
+        else
+          db.run(
+            `INSERT INTO linked_folders (id, path, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+            [id, path, at, at],
+          );
         for (const inner of linked.filter(
           (row) => isInside(path, row.path) && (appsOwn || !inAppsFolder(row.path)),
         )) {

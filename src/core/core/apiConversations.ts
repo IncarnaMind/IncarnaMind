@@ -1,6 +1,7 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { mindName } from "../../shared/naming";
 import type { Mind, MindContentSnapshot } from "../api";
+import { closestMatches } from "../closestMatches";
 import { InvalidInputError, NotFoundError } from "../errors";
 import { lineUnderName } from "../mindIndex";
 import { parseReference } from "../references";
@@ -27,6 +28,7 @@ export function apiConversations(
   | "upgradeKeywordIndex"
   | "fillTextFingerprints"
   | "searchDocumentText"
+  | "searchClosest"
   | "renameConversation"
   | "deleteConversation"
   | "resolveReference"
@@ -47,6 +49,7 @@ export function apiConversations(
     askedChanges,
     conversations,
     conversationsChanged,
+    db,
     documents,
     examples,
     hosted,
@@ -130,6 +133,21 @@ export function apiConversations(
       return documents.searchText(query, {
         ...options,
         ...(own ? { excludeDocumentIds: example } : {}),
+      });
+    },
+    searchClosest: async (query) => {
+      if (typeof query !== "string") throw new InvalidInputError("The search query must be text.");
+      mindIndex.readChanged();
+      const listed = new Set(
+        listedMinds()
+          .filter(isListedMind)
+          .map((mind) => mind.id),
+      );
+      const example = examples.made().documentIds;
+      return closestMatches(db, query, {
+        listed,
+        excludeDocumentIds: documents.hasDocumentOutside(example) ? example : [],
+        saidAt: documents.saidAt,
       });
     },
     renameConversation: async (conversationId, title) => {

@@ -38,6 +38,7 @@ export const messages = {
   "undo.name.fileAsFolder.off": "不再归为一个文件夹",
   "undo.name.fileAsFolder.on": "归为一个文件夹",
   "undo.name.linkFolder": "关联文件夹“{name}”",
+  "undo.name.unlinkFolder": "移除关联文件夹“{name}”",
   "undo.name.move": "移动‘{name}’",
   "undo.name.move.conversations": "移动 {count} 个对话",
   "undo.name.move.documents": "移动 {count} 个文档",

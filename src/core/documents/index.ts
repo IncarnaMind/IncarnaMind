@@ -2336,6 +2336,8 @@ export function createDocuments(options: DocumentsOptions) {
       },
       // Unlinked: the Units Citations point to stay, so those Citations can still be checked.
       remove: (ids, at) => removeFromIndex(ids, at, options.citedUnits?.(ids) ?? []),
+      restore,
+      restored,
       paused: (linkedFolderId, paused) => {
         const rows = db.all<DocumentRow>(
           `SELECT ${COLUMNS} FROM documents
@@ -2784,6 +2786,105 @@ export function createDocuments(options: DocumentsOptions) {
     library.blocked(row.path)?.why === "held"
       ? new NotFoundError({ key: "error.document.fileHeld", values: { name: row.name } })
       : null;
+
+  /**
+   * Brings back Documents the User deleted (the caller checks they may), with the
+   * Passages, text, Tags and web page versions deleted with them, without reading their files. Run in the
+   * caller's transaction, then `restored`.
+   */
+  function restore(ids: readonly string[]): void {
+    const at = now();
+    const rows = db.all<DocumentRow & { deleted_at: string }>(
+      `SELECT ${COLUMNS}, deleted_at FROM documents
+       WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NOT NULL`,
+      [JSON.stringify(ids)],
+    );
+    if (rows.length === 0) return;
+    const list = JSON.stringify(rows.map((row) => row.id));
+    // What went with each Document, by its own delete time: read from its row, so its parts go
+    // back before it does. One statement a table, however many there are (#1349).
+    const deletedWith = (table: string) =>
+      `(SELECT d.deleted_at FROM documents d WHERE d.id = ${table}.document_id)`;
+    db.run(
+      `UPDATE passages SET deleted_at = NULL, updated_at = ?
+       WHERE document_id IN (SELECT value FROM json_each(?))
+         AND deleted_at = ${deletedWith("passages")}
+         AND content_hash IS (SELECT d.content_hash FROM documents d WHERE d.id = passages.document_id)`,
+      [at, list],
+    );
+    for (const table of ["document_pages", "web_pages", "web_page_pictures"]) {
+      db.run(
+        `UPDATE ${table} SET deleted_at = NULL, updated_at = ?
+         WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at = ${deletedWith(table)}`,
+        [at, list],
+      );
+    }
+    db.run(
+      `UPDATE document_tags SET deleted_at = NULL, updated_at = ?
+       WHERE document_id IN (SELECT value FROM json_each(?))
+         AND deleted_at = ${deletedWith("document_tags")}
+         AND NOT EXISTS (SELECT 1 FROM document_tags live
+                         WHERE live.document_id = document_tags.document_id
+                           AND live.tag_id = document_tags.tag_id AND live.deleted_at IS NULL)`,
+      [at, list],
+    );
+    db.run(
+      `UPDATE documents SET deleted_at = NULL, updated_at = ?
+       WHERE id IN (SELECT value FROM json_each(?))`,
+      [at, list],
+    );
+    for (const row of rows) {
+      reindexPassages(row.id);
+      if (row.status === "extracting") setStatus(row.id, "queued");
+      else if (["ready", "embedding", "waiting-for-model"].includes(row.status)) {
+        const status = indexedStatus(row);
+        if (status !== null && status !== row.status) setStatus(row.id, status);
+      }
+    }
+  }
+
+  /** Picks up Documents `restore` brought back where they were, and announces them. */
+  function restored(ids: readonly string[]): void {
+    const linkedFolders = new Set<string | null>();
+    for (const id of ids) {
+      const row = find(id);
+      if (!row) continue;
+      linkedFolders.add(row.linked_folder_id);
+      vectors.restoreDocument(id);
+      // Its processing was cut short by the delete: it carries on, from its file.
+      if (row.status === "queued") process(id);
+      else if (row.status === "ready") {
+        try {
+          options.onReady?.(id);
+        } catch (error) {
+          reportError(error);
+        }
+      }
+      // Embedded again from here, before `embedWithCurrentModel` marks it below (#1433).
+      if (row.status === "embedding") reembedding.add(id);
+      if (!(row.status === "embedding" && embedding.enqueue(id))) announce(id, true);
+      if (row.status === "waiting-for-model") model.ensure();
+      // Stored while its scanned pages were read: it reads on from the first unread one, as at
+      // a start (#3289). The delete cancelled its job, and a start while deleted didn't load it.
+      if (stillReading.reload(id) && !isPaused(id)) processor.enqueue(jobFor(row));
+    }
+    // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
+    for (const id of embedWithCurrentModel(true, ids))
+      if (!embedding.isEmbedding(id)) announce(id, true);
+    if (model.isSwitching?.()) coordinator.onRebuildProgress();
+    for (const linkedFolderId of linkedFolders) library.documentsChanged(linkedFolderId);
+    const copies = db
+      .all<{ path: string; relative_path: string }>(
+        `SELECT path, relative_path FROM documents
+         WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
+           AND source_kind = 'data-folder' AND relative_path IS NOT NULL`,
+        [JSON.stringify(ids)],
+      )
+      .filter((row) => isLegacyCopy(dataDir, pathIn(dataDir, row.relative_path)))
+      .map((row) => row.path);
+    // Builds before #1432 removed the copy at delete: one gone shows missing now, not when opened.
+    if (copies.length > 0) library.check(copies).catch(reportError);
+  }
 
   return {
     /**
@@ -4039,104 +4140,8 @@ export function createDocuments(options: DocumentsOptions) {
       return ids;
     },
 
-    /**
-     * Brings back Documents the User deleted (the caller checks they may), with the
-     * Passages, text, Tags and web page versions deleted with them, without reading their files. Run in the
-     * caller's transaction, then `restored`.
-     */
-    restore(ids: readonly string[]): void {
-      const at = now();
-      const rows = db.all<DocumentRow & { deleted_at: string }>(
-        `SELECT ${COLUMNS}, deleted_at FROM documents
-         WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NOT NULL`,
-        [JSON.stringify(ids)],
-      );
-      if (rows.length === 0) return;
-      const list = JSON.stringify(rows.map((row) => row.id));
-      // What went with each Document, by its own delete time: read from its row, so its parts go
-      // back before it does. One statement a table, however many there are (#1349).
-      const deletedWith = (table: string) =>
-        `(SELECT d.deleted_at FROM documents d WHERE d.id = ${table}.document_id)`;
-      db.run(
-        `UPDATE passages SET deleted_at = NULL, updated_at = ?
-         WHERE document_id IN (SELECT value FROM json_each(?))
-           AND deleted_at = ${deletedWith("passages")}
-           AND content_hash IS (SELECT d.content_hash FROM documents d WHERE d.id = passages.document_id)`,
-        [at, list],
-      );
-      for (const table of ["document_pages", "web_pages", "web_page_pictures"]) {
-        db.run(
-          `UPDATE ${table} SET deleted_at = NULL, updated_at = ?
-           WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at = ${deletedWith(table)}`,
-          [at, list],
-        );
-      }
-      db.run(
-        `UPDATE document_tags SET deleted_at = NULL, updated_at = ?
-         WHERE document_id IN (SELECT value FROM json_each(?))
-           AND deleted_at = ${deletedWith("document_tags")}
-           AND NOT EXISTS (SELECT 1 FROM document_tags live
-                           WHERE live.document_id = document_tags.document_id
-                             AND live.tag_id = document_tags.tag_id AND live.deleted_at IS NULL)`,
-        [at, list],
-      );
-      db.run(
-        `UPDATE documents SET deleted_at = NULL, updated_at = ?
-         WHERE id IN (SELECT value FROM json_each(?))`,
-        [at, list],
-      );
-      for (const row of rows) {
-        reindexPassages(row.id);
-        if (row.status === "extracting") setStatus(row.id, "queued");
-        else if (["ready", "embedding", "waiting-for-model"].includes(row.status)) {
-          const status = indexedStatus(row);
-          if (status !== null && status !== row.status) setStatus(row.id, status);
-        }
-      }
-    },
-
-    /** Picks up Documents `restore` brought back where they were, and announces them. */
-    restored(ids: readonly string[]): void {
-      const linkedFolders = new Set<string | null>();
-      for (const id of ids) {
-        const row = find(id);
-        if (!row) continue;
-        linkedFolders.add(row.linked_folder_id);
-        vectors.restoreDocument(id);
-        // Its processing was cut short by the delete: it carries on, from its file.
-        if (row.status === "queued") process(id);
-        else if (row.status === "ready") {
-          try {
-            options.onReady?.(id);
-          } catch (error) {
-            reportError(error);
-          }
-        }
-        // Embedded again from here, before `embedWithCurrentModel` marks it below (#1433).
-        if (row.status === "embedding") reembedding.add(id);
-        if (!(row.status === "embedding" && embedding.enqueue(id))) announce(id, true);
-        if (row.status === "waiting-for-model") model.ensure();
-        // Stored while its scanned pages were read: it reads on from the first unread one, as at
-        // a start (#3289). The delete cancelled its job, and a start while deleted didn't load it.
-        if (stillReading.reload(id) && !isPaused(id)) processor.enqueue(jobFor(row));
-      }
-      // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
-      for (const id of embedWithCurrentModel(true, ids))
-        if (!embedding.isEmbedding(id)) announce(id, true);
-      if (model.isSwitching?.()) coordinator.onRebuildProgress();
-      for (const linkedFolderId of linkedFolders) library.documentsChanged(linkedFolderId);
-      const copies = db
-        .all<{ path: string; relative_path: string }>(
-          `SELECT path, relative_path FROM documents
-           WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
-             AND source_kind = 'data-folder' AND relative_path IS NOT NULL`,
-          [JSON.stringify(ids)],
-        )
-        .filter((row) => isLegacyCopy(dataDir, pathIn(dataDir, row.relative_path)))
-        .map((row) => row.path);
-      // Builds before #1432 removed the copy at delete: one gone shows missing now, not when opened.
-      if (copies.length > 0) library.check(copies).catch(reportError);
-    },
+    restore,
+    restored,
 
     /**
      * Removes the old layout's copies of Documents deleted permanently, each once no Document
@@ -4374,6 +4379,8 @@ export function createDocuments(options: DocumentsOptions) {
         excludedIds(options?.excludeDocumentIds),
       ).map(saidAt);
     },
+
+    saidAt,
 
     /** Linked folders (see ./library). */
     linkedFolders: library,

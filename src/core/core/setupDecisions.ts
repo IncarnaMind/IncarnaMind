@@ -56,9 +56,9 @@ export function setupDecisions(ctx: Stage14) {
   };
   const unlinkFolder = (linkedFolderId: string, keep: readonly string[] = []) => {
     const own = documents.linkedFolders.list().find((each) => each.id === linkedFolderId)?.folderId;
-    const unbound = own ? late.library.unbindLinkedFolder(linkedFolderId, own) : [];
     documents.linkedFolders.remove(linkedFolderId, keep);
     outputs.forgetLinkedFolder(linkedFolderId);
+    const unbound = own ? late.library.unbindLinkedFolder(linkedFolderId, own) : [];
     // Its Folder keeps the User's Notes (ADR-0030); remove empty child Folders before their parents.
     removeEmptyFolders(unbound, late.library.isEmpty, late.library.removeQuietly);
   };

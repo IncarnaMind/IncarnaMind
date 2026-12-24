@@ -9,12 +9,14 @@
 import { defaultDeleteFilter, defaultProtectedNodes, ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD, type WindowLayout } from "../../core/api";
+import { isRecord } from "../../shared/record";
 import { core } from "./core";
 import { takeAgentOwnChanges } from "./editor/agentOwnUndo";
 import { historyEditor, keepHistory } from "./editor/keptHistories";
 import { keepOthersWords } from "./editor/othersWords";
 import { type OpenedCopy, openMindCopy } from "./mindCopies";
 import { useAppStore } from "./store";
+import { keepTabPlace, keptTabPlace } from "./tabPlaces";
 import { useUndo } from "./undo";
 
 export interface TabCopy {
@@ -152,14 +154,33 @@ function open(tabId: string, mindId: string): Kept {
   return entry;
 }
 
-/** Keeps where the User was in the tab's Note, for when it shows there again. */
+/** Keeps where the User was in the tab's Note, for when it shows there again, after a restart too. */
 export function rememberPlace(tabId: string, mindId: string, place: NotePlace): void {
   const entry = kept.get(keyOf(tabId, mindId));
-  if (entry) entry.place = place;
+  if (!entry) return;
+  entry.place = place;
+  keepTabPlace(tabId, `mind:${mindId}`, place);
 }
 
-export const placeIn = (tabId: string, mindId: string): NotePlace | null =>
-  kept.get(keyOf(tabId, mindId))?.place ?? null;
+export function placeIn(tabId: string, mindId: string): NotePlace | null {
+  const entry = kept.get(keyOf(tabId, mindId));
+  return entry ? (entry.place ?? storedNotePlace(keptTabPlace(tabId, `mind:${mindId}`))) : null;
+}
+
+/** A place as JSON keeps it: a position is the ids Yjs knows it by. */
+function storedNotePlace(kept: unknown): NotePlace | null {
+  if (!isRecord(kept) || !isRecord(kept.anchor) || !isRecord(kept.head)) return null;
+  const { top } = kept;
+  return {
+    anchor: Y.createRelativePositionFromJSON(kept.anchor),
+    head: Y.createRelativePositionFromJSON(kept.head),
+    scrollTop: Number(kept.scrollTop) || 0,
+    top:
+      isRecord(top) && typeof top.blockId === "string"
+        ? { blockId: top.blockId, into: Number(top.into) || 0 }
+        : null,
+  };
+}
 
 /** The history y-tiptap would make for one editor, made once for the tab (`yUndoPlugin`). */
 const historyOf = (doc: Y.Doc) =>

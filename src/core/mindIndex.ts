@@ -266,6 +266,8 @@ export function createMindIndex(options: {
   const MAX_SYNC_READ_SCOPED = 20;
 
   return {
+    readChanged,
+
     /** Starts the background walk, off the start-up path. */
     start(): void {
       walking = setTimeout(walk, 0);

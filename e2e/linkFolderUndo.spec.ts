@@ -347,7 +347,7 @@ test("the line of a link that merges 600 Documents shows within 100 ms of the cl
   await app.close();
 });
 
-test("after Locate, unlinking from the folder's menu takes the link's Undo away", async () => {
+test("after Locate, unlinking from the folder's menu takes the link's Undo away, and has its own", async () => {
   const { app, window } = await launchApp(dataDir);
   await start(app, window);
   await makeFolder(window);
@@ -359,11 +359,16 @@ test("after Locate, unlinking from the folder's menu takes the link's Undo away"
   await expect(linkedFolderRow(window, "Deals")).toHaveCount(0);
 
   await leaveText(window);
+  await expect
+    .poll(() => undoItem(app))
+    .toEqual({ label: "Undo Unlink “Deals 2026”", enabled: true });
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect(linkedFolderRow(window, "Deals")).toHaveCount(1);
   await expect.poll(() => undoItem(app)).toEqual({ label: "Undo New Folder", enabled: true });
   await app.close();
 });
 
-test("unlinking a folder that merged another takes both links' Undo away", async () => {
+test("unlinking a folder that merged another takes both links' Undo away, and has its own", async () => {
   const folder = await folderOfNotes();
   const { app, window } = await launchApp(dataDir);
   await start(app, window);
@@ -377,24 +382,64 @@ test("unlinking a folder that merged another takes both links' Undo away", async
   await expect(linkedFolderRow(window, "Deals")).toHaveCount(0);
 
   await leaveText(window);
+  await expect.poll(() => undoItem(app)).toEqual({ label: "Undo Unlink “Deals”", enabled: true });
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await library(window)).linked).toEqual([folder]);
   await expect.poll(() => undoItem(app)).toEqual({ label: "Undo", enabled: false });
   await app.close();
 });
 
-test("unlinking from the folder's menu takes the link's Undo away", async () => {
+// protects=unlinking says what is kept and for how long, offers Undo, and Undo brings each file back with its highlights; fails_when=the line has no Undo, a file comes back as a new Document, or its highlight is lost
+test("unlinking from the folder's menu offers Undo, which brings back each file with its highlights", async () => {
   const folder = await folderOfNotes();
   const { app, window } = await launchApp(dataDir);
   await start(app, window);
   await makeFolder(window);
   await linkFolderFromSidebar(app, window, folder);
+  await expect.poll(async () => (await library(window)).documents).toHaveLength(3);
+  const highlights = async () =>
+    (await coreOf(window)).evaluate(async (core) => {
+      const all = await core.listDocuments();
+      const teaser = all.find((each) => each.name === "Teaser");
+      return teaser ? (await core.listAnnotations(teaser.id)).map((each) => each.quote) : null;
+    });
+  await expect
+    .poll(async () =>
+      (await coreOf(window)).evaluate(async (core) =>
+        (await core.listDocuments()).every((each) => each.status === "ready"),
+      ),
+    )
+    .toBe(true);
+  await (await coreOf(window)).evaluate(async (core) => {
+    const teaser = (await core.listDocuments()).find((each) => each.name === "Teaser");
+    await core.createAnnotation({
+      documentId: teaser?.id ?? "",
+      parts: [{ unit: null, text: "A harbour business for sale." }],
+      colour: "yellow",
+    });
+  });
+  expect(await highlights()).toEqual(["A harbour business for sale."]);
+  const before = await library(window);
 
   const menu = await openLinkedFolderMenu(linkedFolderRow(window, "Deals"));
   await menu.getByTestId("linkedFolder.unlink").click();
+  await expect(window.getByTestId("unlink-folder-dialog")).toContainText(
+    "Highlights and check results are kept for 30 days, in case you link it again.",
+  );
   await window.getByTestId("confirm-unlink-folder").click();
   await expect(linkedFolderRow(window, "Deals")).toHaveCount(0);
+  const line = window.getByTestId("undo-line");
+  await expect(line).toContainText("Unlinked “Deals”");
+  await line.getByTestId("undo-action").click();
 
+  await expect(linkedFolderRow(window, "Deals")).toHaveCount(1);
+  await expect.poll(() => library(window)).toEqual(before);
+  await expect.poll(highlights).toEqual(["A harbour business for sale."]);
+  // The link's own Undo went with the unlinking: what is next is the change before it.
   await leaveText(window);
   await expect.poll(() => undoItem(app)).toEqual({ label: "Undo New Folder", enabled: true });
+  await window.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(linkedFolderRow(window, "Deals")).toHaveCount(0);
   await app.close();
 });
 

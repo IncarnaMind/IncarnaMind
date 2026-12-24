@@ -7,6 +7,7 @@ import type { DocumentKind, FolderDeletion, MovedDocument } from "../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { SettingsStore } from "../settings";
 import type { Database } from "../storage";
+import { BOUND_FOLDER_ID, createBoundFolders } from "./boundFolders";
 import { filedDocuments } from "./filedIn";
 import type {
   AssignmentChange,
@@ -32,8 +33,7 @@ interface DocumentRow {
   content_hash: string | null;
   status: string;
 }
-const GROUP_COLUMNS =
-  "id, name, description, parent_id AS parentId, counts_own_files, keep_inside, bound_folder_id AS boundFolderId, created_at AS createdAt, updated_at AS updatedAt";
+const GROUP_COLUMNS = `id, name, description, parent_id AS parentId, counts_own_files, keep_inside, ${BOUND_FOLDER_ID} AS boundFolderId, created_at AS createdAt, updated_at AS updatedAt`;
 
 /** A live Folder and every live Folder inside it, at any depth; none for a deleted one. */
 const SUBTREE = `
@@ -388,6 +388,15 @@ export function createLibrary(options: {
     return group(id);
   }
 
+  const boundFolders = createBoundFolders({
+    db,
+    now,
+    changed: () => {
+      revision++;
+      changed();
+    },
+  });
+
   /** Binds a Folder to no folder on disk any more: it stays a Folder, with what is in it. */
   function unbind(groupId: string): void {
     db.run("UPDATE library_groups SET bound_folder_id = NULL, updated_at = ? WHERE id = ?", [
@@ -461,18 +470,6 @@ export function createLibrary(options: {
       const row = assignment(documentId);
       return row !== undefined && (row.source === "user" || liveFolderOf(row) !== null);
     },
-    /** The live Folder bound to the first of these folders on disk that has one (ADR-0030), or null. */
-    boundTo(folderIds: readonly string[]): string | null {
-      for (const folderId of folderIds) {
-        const row = db.get<{ id: string }>(
-          `SELECT id FROM library_groups WHERE bound_folder_id = ? AND deleted_at IS NULL
-           ORDER BY created_at LIMIT 1`,
-          [folderId],
-        );
-        if (row) return row.id;
-      }
-      return null;
-    },
     /** Binds a Folder to a folder on disk, a Linked folder's own Folder or one inside it (ADR-0030). */
     bind(groupId: string, folderId: string): LibraryGroup {
       db.run("UPDATE library_groups SET bound_folder_id = ?, updated_at = ? WHERE id = ?", [
@@ -484,47 +481,8 @@ export function createLibrary(options: {
       changed();
       return group(groupId);
     },
-    /**
-     * Unbinds the Folders bound to a Linked folder's folders, its own (`ownFolderId`) included
-     * though a scan may not have made its row, as it is unlinked (ADR-0030). Returns the live ones.
-     */
-    unbindLinkedFolder(linkedFolderId: string, ownFolderId: string): string[] {
-      const bound = `(bound_folder_id = ? OR bound_folder_id IN
-        (SELECT id FROM folders WHERE linked_folder_id = ?))`;
-      const params = [ownFolderId, linkedFolderId];
-      const live = db
-        .all<{ id: string }>(
-          `SELECT id FROM library_groups WHERE ${bound} AND deleted_at IS NULL`,
-          params,
-        )
-        .map((row) => row.id);
-      if (!db.get(`SELECT 1 FROM library_groups WHERE ${bound}`, params)) return live;
-      // One in Recently deleted too: restored, it is bound to no folder that is gone.
-      db.run(`UPDATE library_groups SET bound_folder_id = NULL, updated_at = ? WHERE ${bound}`, [
-        now(),
-        ...params,
-      ]);
-      revision++;
-      changed();
-      return live;
-    },
     unbind,
-    /**
-     * The live Folders bound to a Linked folder's own folder (`ownFolderId`) or to a folder inside
-     * it, each with that folder's path inside it ('' for its own).
-     */
-    boundToLinkedFolder(
-      linkedFolderId: string,
-      ownFolderId: string,
-    ): { id: string; relativePath: string }[] {
-      return db.all<{ id: string; relativePath: string }>(
-        `SELECT g.id, CASE WHEN g.bound_folder_id = ? THEN '' ELSE f.relative_path END
-           AS relativePath
-         FROM library_groups g LEFT JOIN folders f ON f.id = g.bound_folder_id
-         WHERE g.deleted_at IS NULL AND (g.bound_folder_id = ? OR f.linked_folder_id = ?)`,
-        [ownFolderId, ownFolderId, linkedFolderId],
-      );
-    },
+    ...boundFolders,
     /** Whether a live Folder holds nothing: no Folder, Note, Canvas, conversation or Document. */
     isEmpty(groupId: string): boolean {
       const id = group(groupId).id;

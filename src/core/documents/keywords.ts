@@ -71,6 +71,7 @@ const MAX_BOUNDED_QUERY_CHARS = 2_000;
 function scanTerms(
   query: string,
   maxTerms: number,
+  alsoLeftOut?: ReadonlySet<string>,
 ): { normalised: string; terms: string[]; cutoff: number | null } {
   const normalised = normaliseText(query);
   const terms: string[] = [];
@@ -96,7 +97,7 @@ function scanTerms(
     }
     const word = segment.segment.toLowerCase().replace(POSSESSIVE, "$1");
     const segEnd = segment.index + segment.segment.length;
-    if (STOPWORDS.has(word)) {
+    if (STOPWORDS.has(word) || alsoLeftOut?.has(word)) {
       endRun();
       if (seen.size >= maxTerms) break;
     } else if (SINGLE_HAN.test(word)) {
@@ -118,10 +119,10 @@ function scanTerms(
  * index stores "costco's" as the tokens "costco" and "s", so "costco" finds it,
  * and a Passage that says "Costco" too. A run of single Han characters (a name
  * the segmenter split, 五|粮|液) is one term, those characters joined by spaces:
- * a phrase that matches the same run in the index.
+ * a phrase that matches the same run in the index. `alsoLeftOut`: words left out besides the stopwords.
  */
-export function keywordTerms(query: string): string[] {
-  return scanTerms(query, MAX_TERMS).terms;
+export function keywordTerms(query: string, alsoLeftOut?: ReadonlySet<string>): string[] {
+  return scanTerms(query, MAX_TERMS, alsoLeftOut).terms;
 }
 
 const ASKS = /[?？]["'”’」』）)\]]*$/;
