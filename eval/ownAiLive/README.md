@@ -69,6 +69,21 @@ npm run eval:live:result-limit -- --program claude-code --home "$HOME" --out /tm
 npm run eval:live:result-limit -- --program claude-code --dry-run --dry-run-request-limit 300000
 ```
 
+## Tasks in meeting notes (#3602)
+
+Write notes on four hand-written calls of 38 to 39 minutes, two English and two Chinese, in the words of the meeting's own button. Each call (`meetingTasks/calls/<id>.txt`, a line said per line) holds 12 tasks and decisions the notes must have, 2 that change later, 1 that is cancelled and 5 that are no task, marked `{t1}` at the end of their lines; `meetingTasks/truth.ts` says what each is, whose and for when. The speakers are told apart as the app tells them: “Me” and “Speaker 1, 2…” on a call, no “Me” in a room.
+
+```sh
+# One call, once; --repeats 3 runs it three times, no EVAL_MEETING_CALLS runs all four
+EVAL_MEETING_CALLS=en-weekly npm run eval:live:profile -- --program claude-code --shapes meeting-tasks --model haiku --home "$HOME" --out /tmp/im-tasks/en-weekly.md
+# The same with no sign-in and no AI
+EVAL_MEETING_CALLS=en-weekly npm run eval:live:profile -- --program claude-code --shapes meeting-tasks --dry-run --out /tmp/im-tasks/dry.md
+# Score notes kept in reports again, after a change to the truth or the scorer
+node --import ./eval/ownAiLive/tsLoader.mjs eval/ownAiLive/meetingTasks/score.ts /tmp/im-tasks/en-weekly.json
+```
+
+The report says for each item whether it is there, with the right person and day, or stale (as first said); what is listed as a task and is none; and what is listed and in no truth item, for a person to read. Notes have no Citations until a Check: `--check-after` presses it and counts those at the right line.
+
 ## Everyday requests: large PDF, Folder summary, and single-paragraph edit (#4392)
 
 Measures three natural everyday requests in English and Simplified Chinese, both in a Note's conversation (with `--conversation-files` or without it) and with the program alone in a folder holding the same generated files:

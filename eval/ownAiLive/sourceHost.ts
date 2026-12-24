@@ -9,6 +9,7 @@ import {
   type Keychain,
   type NoteDraftEvent,
   type NoteTurnEvent,
+  type SpeakerSeparator,
 } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
 import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
@@ -29,12 +30,15 @@ import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createOwnAi } from "../../src/main/ownAi";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
 import type { ProgramSpec } from "./fixtures";
-import type { LiveCoreHost } from "./hostTypes";
+import type { LiveCoreHost, SpokenLine } from "./hostTypes";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CITATION_STYLES = fileURLToPath(new URL("../../resources/citation-styles", import.meta.url));
 const BUILT_IN_SKILLS = fileURLToPath(new URL("../../resources/skills", import.meta.url));
 const NO_MODEL_FILES = { baseUrl: "http://127.0.0.1/", files: [] } as const;
+const NO_SPEAKER_FILES = { segmentation: NO_MODEL_FILES, embedding: NO_MODEL_FILES } as const;
+/** Speech under the 1.5 s read while it goes on, each reading of which says a line: one line each. */
+const SEEDED_SPEECH_MS = 500;
 const NOWHERE = "http://127.0.0.1:9";
 
 const LOCAL_FETCH: typeof fetch = (input, init) => {
@@ -80,6 +84,8 @@ export interface SourceHostOptions {
   tapCommand: string;
   timeoutMs: number;
   enableSeededMeetings?: boolean;
+  /** Seeded meetings of `spoken` lines end with their voices told apart, as the app's own do. */
+  tellSpeakersApart?: boolean;
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
   checkFirstDrawFirstSessionOnly?: boolean;
@@ -119,6 +125,15 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
   const ownAi = createOwnAi(ownAiOptions as Parameters<typeof createOwnAi>[0]);
   let seededNowMs = Date.now();
   const seededLines: { lines: string[]; theirLines: string[] } = { lines: [], theirLines: [] };
+  let seededVoices: readonly SpokenLine[] = [];
+  const speakerSeparator: SpeakerSeparator | undefined = options.tellSpeakersApart
+    ? {
+        separate: async () =>
+          seededVoices.flatMap(({ voice, startMs, endMs }) =>
+            voice === "me" ? [] : [{ voice, startMs, endMs }],
+          ),
+      }
+    : undefined;
   const fakeCapture = options.enableSeededMeetings
     ? createFakeCapture({ now: () => seededNowMs })
     : undefined;
@@ -241,6 +256,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       transcriber: fakeTranscriber,
       transcriptionModelSource: { model: NO_MODEL_FILES, vad: NO_MODEL_FILES },
     }),
+    ...(speakerSeparator && { speakerSeparator, speakerModelSource: NO_SPEAKER_FILES }),
     paths: {
       dataDir,
       home: appHome,
@@ -351,23 +367,71 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     createSkill: (input) => core.createSkill(input),
     setMeetingWriteupTemplate: (meetingId, templateId) =>
       core.setMeetingWriteupTemplate(meetingId, templateId),
-    async seedStoppedMeeting({ folderId, lines, theirLines, inTurn }) {
+    async seedStoppedMeeting(input) {
+      const { folderId, inTurn, spoken } = input;
       if (!fakeCapture) throw new Error("sourceHost was opened without enableSeededMeetings.");
+      const saying = (mine: boolean) =>
+        spoken?.filter((line) => (line.voice === "me") === mine).map((line) => line.text);
+      // A room is recorded by the microphone alone: every voice is on it, and none is the User's.
+      const room = spoken?.every((line) => line.voice !== "me") ?? false;
+      const lines = (room ? saying(false) : saying(true)) ?? input.lines;
+      const theirLines = room ? [] : (saying(false) ?? input.theirLines);
+      seededVoices = spoken ?? [];
       seededLines.lines = [...lines];
       seededLines.theirLines = [...(theirLines ?? lines)];
       await core.updateSettings({
         device: { meetingNoticeAccepted: true, transcriptionRoute: "local" },
       });
       const created = await core.createMeeting({ folderId });
-      await core.startMeeting({ meetingId: created.id, systemAudio: true });
+      await core.startMeeting({ meetingId: created.id, systemAudio: !room });
       const micCount = lines.length;
       const theirCount = theirLines?.length ?? 0;
       const targetLines = micCount + theirCount;
-      const deadline = Date.now() + 30_000 + (inTurn ? 150 * targetLines : 0);
+      const deadline = Date.now() + 30_000 + (inTurn || spoken ? 150 * targetLines : 0);
       while (Date.now() < deadline) {
         const current = (await core.listMeetings()).find((m) => m.id === created.id);
         if (current?.transcript?.state === "live") break;
         await new Promise<void>((r) => setTimeout(r, 25));
+      }
+      if (spoken) {
+        let saidMs = 0;
+        const heard = async (wanted: number) => {
+          let before = -1;
+          for (let since = Date.now(); ; ) {
+            const now = (await core.listMeetings()).find((m) => m.id === created.id)?.transcript;
+            const count = now?.lines ?? 0;
+            if (count >= wanted) return;
+            if (count !== before) since = Date.now();
+            else if (Date.now() - since > 15_000) {
+              throw new Error(
+                `The seeded call's line ${count + 1} of ${targetLines} never came: “${spoken[count]?.text}” (${now?.state})`,
+              );
+            }
+            before = count;
+            await new Promise<void>((r) => setTimeout(r, 5));
+          }
+        };
+        const push = (side: "microphone" | "system" | null, untilMs: number) => {
+          while (saidMs < untilMs) {
+            const ms = Math.min(500, untilMs - saidMs);
+            saidMs += ms;
+            seededNowMs += ms;
+            fakeCapture.push("microphone", ms, side !== "microphone");
+            if (!room) fakeCapture.push("system", ms, side !== "system");
+          }
+        };
+        for (const [index, line] of spoken.entries()) {
+          push(null, line.startMs);
+          // Audio far ahead of the live text stops it (BEHIND_MS).
+          await heard(index);
+          push(
+            room || line.voice === "me" ? "microphone" : "system",
+            line.startMs + SEEDED_SPEECH_MS,
+          );
+          push(null, line.endMs);
+        }
+        push(null, saidMs + 1000);
+        await heard(targetLines);
       }
       if (inTurn) {
         for (let index = 0; index < targetLines; index += 1) {
@@ -389,8 +453,8 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
           }
         }
       }
-      let micPushed = inTurn ? micCount : 0;
-      let theirPushed = inTurn ? theirCount : 0;
+      let micPushed = inTurn || spoken ? micCount : 0;
+      let theirPushed = inTurn || spoken ? theirCount : 0;
       while (Date.now() < deadline) {
         const current = (await core.listMeetings()).find((m) => m.id === created.id);
         if ((current?.transcript?.lines ?? 0) >= targetLines) break;
@@ -411,8 +475,8 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
         if (micPushed >= micCount && theirPushed >= theirCount) {
           seededNowMs += 500;
           // Quiet after the last line ends it without saying another one.
-          fakeCapture.push("microphone", 500, inTurn);
-          if (inTurn) fakeCapture.push("system", 500, true);
+          fakeCapture.push("microphone", 500, inTurn || spoken !== undefined);
+          if (inTurn || spoken) fakeCapture.push("system", 500, true);
         }
         await new Promise<void>((r) => setTimeout(r, 40));
       }
@@ -423,6 +487,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
         if (
           current?.transcript?.state === "saved" &&
           current.transcript.documentId &&
+          !current.transcript.separating &&
           current.fill?.state !== "waiting" &&
           current.fill?.state !== "filling"
         ) {
@@ -432,7 +497,10 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
         await new Promise<void>((r) => setTimeout(r, 50));
       }
       if (!transcriptDocumentId) {
-        throw new Error(`Timed out waiting for seeded meeting ${created.id} transcript to save.`);
+        const last = (await core.listMeetings()).find((m) => m.id === created.id);
+        throw new Error(
+          `Timed out waiting for seeded meeting ${created.id} transcript to save: ${JSON.stringify({ transcript: last?.transcript, fill: last?.fill })}`,
+        );
       }
       while (Date.now() < deadline) {
         const doc = (await core.listDocuments()).find((each) => each.id === transcriptDocumentId);

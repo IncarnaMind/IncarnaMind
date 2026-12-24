@@ -1875,6 +1875,7 @@ export async function runProfileCli(
         tapCommand: tapShim,
         timeoutMs,
         ...(hostOpts.enableSeededMeetings ? { enableSeededMeetings: true } : {}),
+        ...(hostOpts.tellSpeakersApart ? { tellSpeakersApart: true } : {}),
         ...(hostOpts.workbookCellPageCap !== undefined
           ? { workbookCellPageCap: hostOpts.workbookCellPageCap }
           : {}),

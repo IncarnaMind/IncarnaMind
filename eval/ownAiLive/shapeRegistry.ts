@@ -74,6 +74,7 @@ export interface OpenHostOptions {
   sourceOnly?: boolean;
   sourceOnlyReason?: string;
   enableSeededMeetings?: boolean;
+  tellSpeakersApart?: boolean;
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
   checkFirstDrawFirstSessionOnly?: boolean;
