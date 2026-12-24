@@ -12,6 +12,7 @@ import {
   expectSheetFootOneRow,
   firstTranscriptLine,
   launchApp,
+  motionSettled,
   openMeetingSheet,
   openSettings,
   openTranscriptBeside,
@@ -421,3 +422,43 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+// protects=a finished call's Note in three groups, its outline open, keeps the whole input inside its
+// group in English and Chinese, and writing in it moves nothing; fails_when=the input runs past the
+// group's edge, under the next group or out of the window, or typing there scrolls the card aside.
+test("in three narrow groups the call's input stays whole inside its group", async () => {
+  test.setTimeout(150_000);
+  const { app, window } = await launchWithOwnAi(dataDir);
+  await setWindowSize(app, window, 1280, 800);
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  await recordMeeting(window);
+  await firstTranscriptLine(window);
+  await stopMeeting(window);
+  await transcriptSaved(window);
+  const groups = window.getByTestId("tab-group");
+  for (const count of [2, 3]) {
+    await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+    await expect(groups).toHaveCount(count);
+  }
+  const last = groups.nth(2);
+  await last.getByTestId("outline-button").click();
+  await expect(last.getByTestId("outline")).toBeVisible();
+  for (const language of ["en", "zh-CN"] as const) {
+    await setLanguage(window, language);
+    await motionSettled(window);
+    const group = await boxOf(last);
+    for (const part of ["note-ask-input", "note-ask-send", "meeting-foot"]) {
+      const box = await boxOf(last.getByTestId(part));
+      expect(box.x, part).toBeGreaterThanOrEqual(group.x);
+      expect(box.x + box.width, part).toBeLessThanOrEqual(group.x + group.width);
+    }
+    const before = await boxOf(groups.nth(0));
+    await last.getByTestId("note-ask-input").click();
+    await window.keyboard.type("What was agreed about the launch date?");
+    expect(await boxOf(groups.nth(0))).toEqual(before);
+    await shot(window, `meeting-foot-three-groups-${language}`);
+    await last.getByTestId("note-ask-input").fill("");
+  }
+  await app.close();
+});

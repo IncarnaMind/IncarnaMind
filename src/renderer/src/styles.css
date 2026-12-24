@@ -624,7 +624,8 @@
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
+    /* Not `hidden`: a caret past its edge would scroll the whole card aside, with no way back. */
+    overflow: clip;
     border-radius: 10px;
     background: var(--color-sheet);
 
@@ -2268,7 +2269,8 @@
     position: absolute;
     bottom: 8px;
     left: 8px;
-    z-index: 20;
+    /* Over the conversation opened upward (30), as an export's message is. */
+    z-index: 32;
     max-width: min(360px, calc(100% - 16px));
     pointer-events: none;
   }
@@ -2854,11 +2856,13 @@
   .meeting-foot-row {
     position: relative;
     display: flex;
-    align-items: flex-end;
+    /* In a narrow group the input goes above the control, so it keeps the text's whole width. */
+    flex-wrap: wrap-reverse;
+    align-items: end;
     gap: 8px;
   }
   .meeting-foot-ask {
-    flex: 1 1 auto;
+    flex: 1 1 240px;
     min-width: 0;
   }
   /* Hide the empty Note hint while the Transcript sheet covers it so no letter tip peeks above the sheet. */
