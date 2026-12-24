@@ -24,6 +24,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  urlsOpened,
   writeNote,
 } from "./app";
 import { installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
@@ -422,6 +423,17 @@ test("a check whose program is gone opens Settings, and one with no Documents ad
       await expect(problem).toContainText(missing, { timeout: 30_000 });
       await shot(window, `own-ai-missing-file-${language}`);
       await pointAndClick(window, card.getByTestId("file-check-open-settings"));
+      // Settings says there which AI is missing, and where to get it.
+      const gone = settings.getByTestId("agent-pairing-missing");
+      await expect(gone).toContainText(
+        translate(language, "noteAsk.paused.unavailable.one", { agent: "Claude Code" }),
+      );
+      const get = gone.getByTestId("agent-pairing-install");
+      const href = await get.getAttribute("href");
+      expect(href).toMatch(/^https:\/\//);
+      await pointAndClick(window, get);
+      await expect.poll(async () => (await urlsOpened(app)).at(-1)).toBe(href);
+      await shot(window, `own-ai-missing-settings-${language}`);
       await inSettings();
 
       await openFromAllByKey(window, `mind:${mindId}`);

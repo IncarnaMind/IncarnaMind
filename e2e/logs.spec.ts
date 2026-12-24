@@ -58,5 +58,15 @@ test("Settings opens the logs folder, whose log says what happened without the U
   for (const content of ["Merger", "Northwind", "codeword", "zanzibar", "Broken"]) {
     expect(log).not.toContain(content);
   }
+
+  // The folder beside it, and the notice of the citation styles, which is written out to be read.
+  const settings = window.getByTestId("settings");
+  await settings.getByTestId("open-data-folder").click();
+  await expect.poll(() => pathsOpened(app)).toHaveLength(2);
+  expect(await realpath((await pathsOpened(app))[1] ?? "")).toBe(await realpath(dataDir));
+  await settings.getByTestId("about-citation-licences").click();
+  await expect.poll(() => pathsOpened(app)).toHaveLength(3);
+  const notice = await readFile((await pathsOpened(app))[2] ?? "", "utf8");
+  expect(notice).toContain("Creative Commons");
   await app.close();
 });

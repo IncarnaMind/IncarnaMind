@@ -19,6 +19,7 @@ import {
   type SentEvent,
   showSettingsPage,
   startFakePostHog,
+  urlsOpened,
 } from "./app";
 import {
   askNoteOwnAi,
@@ -27,6 +28,9 @@ import {
   installOwnAiDriverShim,
   writeOwnAiScenario,
 } from "./ownAiStandIn";
+
+const USAGE_DATA_DETAILS =
+  "https://github.com/IncarnaMind/IncarnaMind/blob/main/docs/privacy.md#usage-data";
 
 type FakePostHog = Awaited<ReturnType<typeof startFakePostHog>>;
 
@@ -164,6 +168,11 @@ test("a release build asks after the first own-AI reply to the User's own reques
   const switchAgain = reopened.getByTestId("usage-data-switch");
   await switchAgain.check();
   await expect(switchAgain).toBeChecked();
+  await pointAndClick(
+    second.window,
+    reopened.locator('[data-traffic-id="usage-data"]').getByRole("link"),
+  );
+  await expect.poll(async () => (await urlsOpened(second.app)).at(-1)).toBe(USAGE_DATA_DETAILS);
   await showSettingsPage(second.window, "ai");
   await expect
     .poll(() => posthog.events().map((each) => each.event), { timeout: 10_000 })
