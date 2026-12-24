@@ -617,6 +617,99 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
+// protects=an outside app reads the User's checklist with its ticks, and what it rewords or adds lands in that checklist with the User's tick kept, a tick it changes shown to decide on where the change waits (#3602); fails_when=the boxes land as words, the User's tick goes, or a ticked item stands twice once accepted
+test("an outside app's changes to a checklist keep the User's ticks, at once and when they wait", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, { home });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const docPath = join(sources, "Tides.md");
+    await writeFile(docPath, "# Tides\n\nSpring tides come twice a month.\n");
+    const { folderId, launch } = await connectAgent(window, "Coast", docPath);
+    await newMind(window);
+    await nameMind(window, "Harbour meeting");
+    await enterContent(window);
+    await window.keyboard.type("[ ] Send the rota to all of the ferry crews");
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("Book the big room above the harbour office");
+    const items = frontMind(window).getByTestId("mind-editor").locator("li[data-checked]");
+    const boxes = items.getByRole("checkbox");
+    await expect(boxes).toHaveCount(2);
+    await boxes.first().check();
+    const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+    await window.evaluate(
+      async ({ id, folder }) => {
+        await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.moveToFolder({
+          mindIds: [id],
+          folderId: folder,
+        });
+      },
+      { id: mindId, folder: folderId },
+    );
+
+    const agent = await openMcp(launch);
+    try {
+      const read = async () =>
+        structured<{ version: string; markdown: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+      await expect
+        .poll(async () => (await read()).markdown)
+        .toContain("¶1 - [x] Send the rota to all of the ferry crews");
+      const first = await read();
+      expect(first.markdown).toContain("¶2 - [ ] Book the big room above the harbour office");
+      const change = async (version: string, changes: { paragraph: string; text: string }[]) =>
+        structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: { mindId, version, changes },
+          }),
+        ).status;
+      expect(
+        await change(first.version, [
+          { paragraph: "¶1", text: "- Send the rota to all of the ferry crews today" },
+          { paragraph: "¶2+", text: "- [ ] Call the harbour" },
+        ]),
+      ).toBe("applied");
+      await expect(items).toHaveText([
+        "Send the rota to all of the ferry crews today",
+        "Book the big room above the harbour office",
+        "Call the harbour",
+      ]);
+      const ticks = () =>
+        boxes.evaluateAll((all) => all.map((box) => (box as HTMLInputElement).checked));
+      expect(await ticks()).toEqual([true, false, false]);
+
+      expect(
+        await change((await read()).version, [
+          { paragraph: "¶1", text: "- [x] Every captain gets next month's timetable by email" },
+          { paragraph: "¶2", text: "- [x] Reserve a hall for thirty people near the pier" },
+        ]),
+      ).toBe("waiting");
+      await test.info().attach("checklist-change-waits", {
+        body: await window.screenshot(),
+        contentType: "image/png",
+      });
+      await pointAndClick(
+        window,
+        window.getByTestId("changes-foot-bar").getByTestId("proposals-accept-all"),
+      );
+      await expect(items).toHaveText([
+        "Every captain gets next month's timetable by email",
+        "Reserve a hall for thirty people near the pier",
+        "Call the harbour",
+      ]);
+      expect(await ticks()).toEqual([true, true, false]);
+    } finally {
+      await agent.close();
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 // protects=Chinese IME composition (`view.composing === true`) in both the same paragraph and another paragraph refuses an outside-app write with changedByUser, 0 DOM/IME loss, and succeeds cleanly once composition commits (#3839); fails_when=IME is interrupted or wiped, or write slips through while composing in another paragraph
 for (const [label, composeParagraph] of [
   ["same paragraph", 0],
