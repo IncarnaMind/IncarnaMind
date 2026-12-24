@@ -91,9 +91,15 @@ describe("a folder unlinked, then linked again", { timeout: 60_000 }, () => {
     await unlink();
     expect(await core.listDocuments()).toEqual([]);
     clock.advance(29 * DAY);
+    const told = new Map<string, string | null>();
+    core.on("library.assignments", (filed) => {
+      for (const each of filed) told.set(each.documentId, each.groupId);
+    });
     await linkAndProcess(core, files);
 
     expect(await has(core, report)).toEqual(before);
+    // An open window lists them in their Folder without reading everything again.
+    expect([...told.values()]).toEqual([folder.id, folder.id]);
     expect(await core.listDocuments()).toHaveLength(2);
     const library = await core.getLibrary();
     expect(library.groups).toMatchObject([

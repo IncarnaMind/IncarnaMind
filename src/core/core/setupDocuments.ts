@@ -123,7 +123,8 @@ export function setupDocuments(ctx: Stage3) {
       },
       onFound: (documentId) => {
         batches.found(documentId);
-        late.fileInBoundFolder(documentId);
+        // One back with a folder linked again has the filing it had: windows hear of it here (#5129).
+        if (!late.fileInBoundFolder(documentId)) late.library.moved([documentId]);
       },
       onNotCitedChoice: (documentId, at) => handedFiles.settleNotCited(documentId, at),
       handedCopyAt: (path) =>
