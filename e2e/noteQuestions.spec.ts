@@ -4891,7 +4891,7 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     for (const language of ["zh-CN", "en"] as const) {
       await setLanguage(window, language);
       await expect(last.getByTestId("note-column-interrupted")).toHaveText(
-        `${translate(language, "noteAsk.problem.app-closed")}${translate(language, "ownAsk.askAgain")}`,
+        `${translate(language, "noteAsk.problem.app-closed")} ${translate(language, "ownAsk.askAgain")}`,
       );
       await shot(window, `turn-cut-off-reopened-${language}`);
     }
