@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { LiveShape } from "../shapeRegistry";
 
-/** `EVAL_MEETING_CALLS=en-weekly,zh-weekly` runs those calls; all four by default. */
+/** `EVAL_MEETING_CALLS=en-weekly,zh-weekly` runs those calls; else `--langs en` or `zh` picks its two. */
 export const shape: LiveShape = {
   name: "meeting-tasks",
   order: 73,
@@ -10,10 +10,12 @@ export const shape: LiveShape = {
     return { driver: "own-ai-check-driver", scenarioDirName: "meeting-tasks-scenario" };
   },
   async runDedicated(ctx) {
-    const { CALL_IDS } = await import("../meetingTasks/call");
+    const { CALL_IDS, CALLS } = await import("../meetingTasks/call");
     const { renderMeetingTasksMarkdown, runMeetingTasks } = await import("../meetingTasks/run");
     const asked = process.env.EVAL_MEETING_CALLS?.split(",").map((each) => each.trim());
-    const calls = asked ? CALL_IDS.filter((id) => asked.includes(id)) : CALL_IDS;
+    const calls = CALL_IDS.filter((id) =>
+      asked ? asked.includes(id) : ctx.langs.some((lang) => CALLS[id].lang.startsWith(lang)),
+    );
     if (asked && calls.length !== asked.length) {
       throw new Error(`EVAL_MEETING_CALLS takes ${CALL_IDS.join(", ")}: got "${asked.join(",")}"`);
     }

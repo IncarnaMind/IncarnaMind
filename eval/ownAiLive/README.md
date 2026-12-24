@@ -74,7 +74,7 @@ npm run eval:live:result-limit -- --program claude-code --dry-run --dry-run-requ
 Write notes on four hand-written calls of 38 to 39 minutes, two English and two Chinese, in the words of the meeting's own button. Each call (`meetingTasks/calls/<id>.txt`, a line said per line) holds 12 tasks and decisions the notes must have, 2 that change later, 1 that is cancelled and 5 that are no task, marked `{t1}` at the end of their lines; `meetingTasks/truth.ts` says what each is, whose and for when. The speakers are told apart as the app tells them: “Me” and “Speaker 1, 2…” on a call, no “Me” in a room.
 
 ```sh
-# One call, once; --repeats 3 runs it three times, no EVAL_MEETING_CALLS runs all four
+# One call, once; --repeats 3 runs it three times, with no EVAL_MEETING_CALLS, --langs en runs the two English ones
 EVAL_MEETING_CALLS=en-weekly npm run eval:live:profile -- --program claude-code --shapes meeting-tasks --model haiku --home "$HOME" --out /tmp/im-tasks/en-weekly.md
 # The same with no sign-in and no AI
 EVAL_MEETING_CALLS=en-weekly npm run eval:live:profile -- --program claude-code --shapes meeting-tasks --dry-run --out /tmp/im-tasks/dry.md
