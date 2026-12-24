@@ -43,9 +43,11 @@ describe("the months of a longer period", () => {
         `${written}/${yearNames[language].now}`,
         (page) => pages.push(page),
       );
-      const months = given.get(line)?.filter(({ document }) => document === fileName(language, 12));
+      // The twelve are as near as each other, so the first by name comes with the sentence.
+      const first = fileName(language, en ? 4 : 1);
+      const month = given.get(line)?.find(({ document }) => document === first);
       expect(given.get(line)).toHaveLength(3);
-      expect(months?.[0]?.text).toContain(en ? "North" : "华北");
+      expect(month?.text).toContain(en ? "North" : "华北");
       expect(listedOn(pages.find(({ sentences }) => sentences.includes(line)))).toEqual(
         Array.from(
           { length: 12 },

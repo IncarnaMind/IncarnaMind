@@ -1,4 +1,5 @@
 import type { Database } from "../storage";
+import { bestInOrder } from "./documentOrder";
 import { indexedTextSql } from "./indexedText";
 import { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 import type { RankedPage } from "./search";
@@ -249,6 +250,9 @@ export function rankedPageSql(
     seq: number | null;
     documentId: string | null;
     matched: number | null;
+    score: number;
+    position: number;
+    place: number;
   }>(
     `WITH
      names AS MATERIALIZED (
@@ -258,21 +262,35 @@ export function rankedPageSql(
      ${textsCte},
      ${bestAndResults},
      page AS (
-       SELECT seq, document_id, matched FROM results
-       ORDER BY score, position, seq LIMIT ?6 OFFSET ?5
+       SELECT * FROM (
+         SELECT seq, document_id, matched, score, position,
+           rank() OVER (ORDER BY score, position) AS place,
+           count(*) OVER (PARTITION BY score, position) AS alike
+         FROM results
+       ) WHERE place <= ?5 + ?6 AND place + alike > ?5 + 1
      )
      SELECT t.passages, t.documents, (SELECT count(*) FROM results) AS results,
-       page.seq, page.document_id AS documentId, page.matched
+       page.seq, page.document_id AS documentId, page.matched, page.score, page.position, page.place
      FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
      LEFT JOIN page ON 1`,
     params,
   );
+  // The page comes with everything ranked alike at its two ends, for the names to order.
+  const reached = rows.flatMap(({ seq, documentId, matched, score, position, place }) =>
+    seq === null || documentId === null
+      ? []
+      : [{ seq, documentId, matched: matched ?? 0, score, position, place }],
+  );
+  const before = options.offset + 1 - Math.min(...reached.map((each) => each.place));
   return {
-    hits: rows.flatMap((row) =>
-      row.seq === null || row.documentId === null
-        ? []
-        : [{ seq: row.seq, documentId: row.documentId, matched: row.matched ?? 0 }],
-    ),
+    hits: bestInOrder(
+      db,
+      reached,
+      before + options.count,
+      (a, b) => a.score - b.score || a.position - b.position,
+    )
+      .slice(before)
+      .map(({ seq, documentId, matched }) => ({ seq, documentId, matched })),
     results: rows[0]?.results ?? 0,
     passages: rows[0]?.passages ?? 0,
     documents: rows[0]?.documents ?? 0,
