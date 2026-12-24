@@ -58,8 +58,13 @@ export async function migrateOffThread(
     // of the event loop keeps that to a few writes of the instance file rather than one each.
     let reporting = false;
     const worker = start({ name: "incarnamind-migrations", workerData: { file } });
-    worker.on("message", () => {
-      applied += 1;
+    worker.on("message", (message) => {
+      if (message.kind === "applied") applied += 1;
+      if (message.kind === "copied") {
+        const { made, elapsedMs } = message;
+        if (made.outcome === "made") log.info("libraryCopy.madeBeforeUpdate", { elapsedMs });
+        else log.warn("libraryCopy.notMadeBeforeUpdate", { ...made });
+      }
       if (reporting) return;
       reporting = true;
       setImmediate(() => {

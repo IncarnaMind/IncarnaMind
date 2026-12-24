@@ -270,6 +270,8 @@ export interface FilesBridge {
   drawing(item: DrawnItem): void;
   /** Restarts IncarnaMind after the User grants screen/system audio permission (#3756). */
   restartForPermission(): void;
+  /** Restarts IncarnaMind, which then offers to restore the Library from its newest good copy. */
+  restartToRestore(): void;
   /** Calls `listener` with the guide's state, now and when it changes; null when there is none. Returns how to stop. */
   onPermissionGuide(listener: (state: PermissionGuideState | null) => void): () => void;
   /** Calls `listener` with the update's card, now and when it changes; null when none shows. Returns how to stop. */
@@ -392,6 +394,7 @@ export const FILES_CHANNELS = {
   restartForPermission: "app:restartForPermission",
   stoppedItems: "app:stoppedItems",
   drawing: "app:drawing",
+  restartToRestore: "app:restartToRestore",
   /** From the page: what the guide's state is now; the main process answers on `permissionGuide`. */
   permissionGuideWanted: "app:permissionGuideWanted",
   /** From the main process: the guide's state (`PermissionGuideState`), or null. */

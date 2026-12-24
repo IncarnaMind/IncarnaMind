@@ -2,8 +2,9 @@
 import * as Y from "yjs";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { FOOTNOTE_NODE } from "../../api";
+import { isLeftOut } from "../../leftOut";
 import { layout } from "../../proposals/write";
-import { type TableLayout, tableCellContext } from "./figureOccurrences";
+import { type TableLayouts, tableCellContext } from "./figureOccurrences";
 import { readTextOf, sentenceSpansIn } from "./readText";
 import { wordsOf } from "./sentences";
 
@@ -28,12 +29,9 @@ function notedSentence(footnote: Y.XmlElement): { from: number; to: number } | n
 }
 
 /** The sentence a footnote is said of, a cell's with what names it; null for any other element. */
-export function notedWords(
-  element: Y.XmlElement,
-  layouts?: Map<Y.XmlElement, TableLayout>,
-): string | null {
+export function notedWords(element: Y.XmlElement, layouts?: TableLayouts): string | null {
   const place = notedSentence(element);
-  if (!place) return null;
+  if (!place || (layouts?.isGiven && isLeftOut(element))) return null;
   const holder = holderOf(element);
   const words = wordsOf(holder, place.from, place.to);
   return tableCellContext(holder, words, layouts) ?? words;

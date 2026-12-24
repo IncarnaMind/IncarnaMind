@@ -32,6 +32,7 @@ export const spanOf = (cell: Y.XmlElement, attr: "colspan" | "rowspan"): number 
 export function tableGridHeadings(
   rows: readonly Y.XmlElement[],
   workbook?: WorkbookCells,
+  cellsOf = rowCellsOf,
 ): TableGridHeadings {
   const occupied: boolean[][] = [];
   const cellColumns = new Map<Y.XmlElement, readonly number[]>();
@@ -54,7 +55,7 @@ export function tableGridHeadings(
       if (workbook !== undefined && headerPlacements.length === 0) before.add(row);
       else inHeader = false;
     }
-    const texts = inHeader && allHeaders ? rowCellsOf(row, workbook).map((each) => each.text) : [];
+    const texts = inHeader && allHeaders ? cellsOf(row, workbook).map((each) => each.text) : [];
     const rowOccupied = occupied[r] ?? [];
     occupied[r] = rowOccupied;
     let col = 0;

@@ -9,6 +9,10 @@ export const messages = {
     "Counted in every Folder: Settings › General doesn’t leave them out.",
   "library.countsOwnFiles.hint":
     "Files IncarnaMind wrote in other Folders stay out of checks’ evidence.",
+  "library.damage.copy": "The file that holds your notes is damaged. There is a copy of {when}.",
+  "library.damage.noCopy":
+    "The file that holds your notes is damaged. Export the notes that still open, then tell us.",
+  "library.damage.restart": "Restart to restore",
   "library.description": "Description",
   "library.descriptionHint": "What belongs in this Folder?",
   "library.drop.formats": "PDF, Word, PowerPoint, Excel, Markdown, text",

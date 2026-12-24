@@ -3,8 +3,9 @@ import { DataFromNewerVersionError } from "../core/errors";
 import type { Language } from "../core/language";
 import { heldByAnotherProcess } from "../core/storage";
 import { unsavedReason } from "../core/unsavedChanges";
-import { translate } from "../shared/i18n";
-import { libraryLoss } from "./libraryAside";
+import { formatShortDateTime } from "../shared/dates";
+import { type MessageKey, translate } from "../shared/i18n";
+import type { LibraryLoss } from "./libraryAside";
 
 export const RELEASES_PAGE = "https://github.com/IncarnaMind/IncarnaMind/releases";
 
@@ -16,12 +17,6 @@ export const RELAUNCH_BUTTON = 0;
 
 /** Index of "Save a problem report…" there: with the app closed, nothing else in it can be reached. */
 export const REPORT_BUTTON = 2;
-
-/** Index of "Show the folder" in the dialog for a Library that can't be opened. */
-export const FOLDER_BUTTON = 0;
-
-/** Index of "Start empty" there. */
-export const START_EMPTY_BUTTON = 3;
 
 export interface StartupDialog {
   title: string;
@@ -99,6 +94,64 @@ function writable(folder: string): boolean {
   }
 }
 
+/** What the User can choose about a Library that can't be opened as it is. */
+export type LibraryChoice =
+  | "restore"
+  | "showFolder"
+  | "quit"
+  | "report"
+  | "startEmpty"
+  | "openAnyway";
+
+const CHOICES: Record<LibraryChoice, MessageKey> = {
+  restore: "error.startup.library.restore",
+  showFolder: "error.startup.library.show",
+  quit: "error.startup.newer.quit",
+  report: "feedback.report",
+  startEmpty: "error.startup.library.startEmpty",
+  openAnyway: "error.startup.library.openAnyway",
+};
+
+/**
+ * What the User sees when the file that holds their Notes is lost or damaged, or (`asked`) after
+ * they restarted to restore it: with a copy made at `copyMadeAt`, restoring comes first. `choices`
+ * says what each button does.
+ */
+export function libraryDialog(
+  loss: LibraryLoss | "asked",
+  language: Language,
+  folder: string,
+  copyMadeAt?: string,
+): StartupDialog & { choices: LibraryChoice[] } {
+  const asked = loss === "asked";
+  const when = copyMadeAt === undefined ? "" : formatShortDateTime(copyMadeAt, language);
+  const title = translate(
+    language,
+    asked ? "error.startup.library.restoreTitle" : "error.startup.title",
+  );
+  const last = asked ? "openAnyway" : "startEmpty";
+  const choices: LibraryChoice[] = when
+    ? ["restore", "quit", "report", "showFolder", last]
+    : ["showFolder", "quit", "report", last];
+  return {
+    title,
+    message: title,
+    detail: [
+      translate(language, `error.startup.library.${asked ? "damaged" : loss}`),
+      folder,
+      when
+        ? translate(language, "error.startup.library.copy", { when })
+        : translate(language, "error.startup.library.backup"),
+      ...(when ? [translate(language, "error.startup.library.restoreMoves")] : []),
+      ...(asked ? [] : [translate(language, "error.startup.library.startEmptyMoves")]),
+    ].join("\n\n"),
+    buttons: choices.map((choice) => translate(language, CHOICES[choice], { when })),
+    choices,
+    defaultId: 0,
+    cancelId: 1,
+  };
+}
+
 /** What the User sees when start-up fails, with the data `folder` when it was being opened. */
 export function startupDialog(error: unknown, language: Language, folder?: string): StartupDialog {
   if (error instanceof DataFromNewerVersionError) {
@@ -111,27 +164,6 @@ export function startupDialog(error: unknown, language: Language, folder?: strin
         translate(language, "error.startup.newer.quit"),
       ],
       defaultId: DOWNLOAD_BUTTON,
-      cancelId: 1,
-    };
-  }
-  const loss = libraryLoss(error);
-  if (loss && folder !== undefined) {
-    return {
-      title: translate(language, "error.startup.title"),
-      message: translate(language, "error.startup.title"),
-      detail: [
-        translate(language, `error.startup.library.${loss}`),
-        folder,
-        translate(language, "error.startup.library.backup"),
-        translate(language, "error.startup.library.startEmptyMoves"),
-      ].join("\n\n"),
-      buttons: [
-        translate(language, "error.startup.library.show"),
-        translate(language, "error.startup.newer.quit"),
-        translate(language, "feedback.report"),
-        translate(language, "error.startup.library.startEmpty"),
-      ],
-      defaultId: FOLDER_BUTTON,
       cancelId: 1,
     };
   }

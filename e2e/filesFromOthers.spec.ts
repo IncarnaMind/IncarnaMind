@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { MOST_CUES, MOST_PARAGRAPHS } from "../src/renderer/src/viewer/drawLimits";
@@ -45,7 +45,7 @@ async function addFile(window: Page, name: string, content: string | Buffer): Pr
   const path = join(sources, name);
   await writeFile(path, content);
   await addDocuments(window, [path]);
-  return documentIdOf(window, name);
+  return documentIdOf(window, parse(name).name);
 }
 
 /** Keeps the page busy, as drawing a file that never ends would. */

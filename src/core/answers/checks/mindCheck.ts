@@ -81,7 +81,7 @@ import type { CheckedCitation } from "./claimCheck";
 import type { DecisionReader } from "./decisionFirst";
 import { sortedByDecision } from "./decisionSort";
 import type { DocumentsSince } from "./documentsSince";
-import { cellHeadings, inValueCell, type TableLayout } from "./figureOccurrences";
+import { cellHeadings, givenLayouts, inValueCell, type TableLayouts } from "./figureOccurrences";
 import { type ClaimsFound, claimsAmong } from "./findClaims";
 import type { Searched } from "./judgedOutside";
 import { withoutMailThread } from "./mailThread";
@@ -358,7 +358,7 @@ export function createMindCheck(options: MindCheckOptions) {
         known.set(sentence.text, [{ kind: "fact", span: { start: 0, end: sentence.text.length } }]);
     }
     const unsorted = fresh.filter((sentence) => !known.has(sentence.text));
-    const grids = new Map<Y.XmlElement, TableLayout>();
+    const grids = givenLayouts();
     const partsOf = (sentence: SelectedSentence, said: readonly ClaimPartPlan[]) => {
       const { claim } = checkText(sentence, grids);
       // A sort that names nothing in a value cell would leave its figure out unchecked, so the
@@ -474,7 +474,10 @@ export function createMindCheck(options: MindCheckOptions) {
       const row =
         owner?.element.parent instanceof Y.XmlElement ? owner.element.parent.parent : null;
       const routed =
-        owner && row instanceof Y.XmlElement && row.nodeName === "tableRow"
+        owner &&
+        !isLeftOut(sentence.element) &&
+        row instanceof Y.XmlElement &&
+        row.nodeName === "tableRow"
           ? {
               ...owner,
               figures: sentences
@@ -800,10 +803,12 @@ export function createMindCheck(options: MindCheckOptions) {
       marksByElement: Map<Y.XmlElement, MarkedSentence[]>;
       verification: Verification | null;
       tableCache: TableCache;
+      /** The Note's own tables, as a model is given them. */
+      givenTables: TableCache;
       liveSheets: Record<string, string> | undefined;
       framingSheets: Record<string, string> | undefined;
       resolvedBasis: ResolvedWorkbookBasis | undefined;
-      layouts: Map<Y.XmlElement, TableLayout>;
+      layouts: TableLayouts;
       framing(element: Y.XmlElement): string;
     }
 
@@ -840,10 +845,11 @@ export function createMindCheck(options: MindCheckOptions) {
         marksByElement,
         verification,
         tableCache,
+        givenTables: createTableCache(true),
         liveSheets,
         framingSheets,
         resolvedBasis,
-        layouts: new Map<Y.XmlElement, TableLayout>(),
+        layouts: givenLayouts(),
         framing: framingReader(options.mindTitle?.(mindId) ?? ""),
       };
       return cachedPlacement;
@@ -888,6 +894,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const {
         verification,
         tableCache,
+        givenTables,
         liveSheets,
         framingSheets,
         resolvedBasis,
@@ -898,7 +905,7 @@ export function createMindCheck(options: MindCheckOptions) {
         (figure) =>
           figure.locator.kind === "text" && figure.locator.from.blockId !== sentence.blockId,
       )
-        ? tableClaim(sentence, undefined, tableCache)
+        ? tableClaim(sentence, undefined, givenTables)
         : null;
       const row = rowClaim !== null && rowClaim !== "not-a-claim" ? rowClaim : null;
       // A line of a deck or workbook is judged with its slide or sheet, as the file's check judges it (#3455, #3506).
