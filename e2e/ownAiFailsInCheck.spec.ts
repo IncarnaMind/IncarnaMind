@@ -428,7 +428,7 @@ test("a check whose program is gone opens Settings, and one with no Documents ad
       await pointAndClick(window, noteCheck(window));
       await expect(window.getByTestId("checks-asked")).toHaveText(missing, { timeout: 30_000 });
       await shot(window, `own-ai-missing-note-${language}`);
-      await pointAndClick(window, window.getByTestId("checks-asked-line-open-settings"));
+      await pointAndClick(window, window.getByTestId("checks-asked-open-settings"));
       await inSettings();
     }
 
