@@ -126,6 +126,7 @@ export function chosenFor(
 }
 
 interface NamedLeftOut {
+  blockId: string;
   name: string;
   text: string;
   leftOut?: true;
@@ -135,17 +136,24 @@ interface NamedLeftOut {
 
 /**
  * The last of the left-out paragraphs that follow one another from `index`, told on one line; the
- * title and the tabs, by the top-level place each starts at, end it.
+ * title, a tab, by the top-level place each starts at, and what a table tells itself end it.
  */
 export function leftOutRunEnd(
   paragraphs: readonly NamedLeftOut[],
   index: number,
   places: readonly number[],
   tabs: readonly { at: number }[],
+  inTable: (blockId: string) => boolean,
 ): number {
   const plain = (at: number) => {
     const each = paragraphs[at];
-    return each?.leftOut === true && !each.chosen && !each.yours && each.name !== "¶0";
+    return (
+      each?.leftOut === true &&
+      !each.chosen &&
+      !each.yours &&
+      each.name !== "¶0" &&
+      !inTable(each.blockId)
+    );
   };
   if (!plain(index)) return index;
   const from = places[index] ?? 0;
