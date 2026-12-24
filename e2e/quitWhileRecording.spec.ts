@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { createDataFolder, launchApp, panelOf, removeDataFolder } from "./app";
+import {
+  createDataFolder,
+  heldGlobalKeys,
+  launchApp,
+  panelOf,
+  removeDataFolder,
+  setMeetingKeys,
+} from "./app";
 
 type Bridged = { incarnamind: CoreBridge };
 
@@ -12,11 +19,13 @@ test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
 
-/** How long the main window takes to close: a slow computer's, long enough for the Meeting to change. */
+const MIC_KEYS = "Ctrl+Alt+Shift+M";
+/** How long the main window takes to close, as on a slow computer. */
 const SLOW_CLOSE_MS = 1500;
 
 test("IncarnaMind quits while a Meeting records, however slowly its window closes, and keeps the Meeting (#1741)", async () => {
   const { app, window } = await launchApp(dataDir);
+  await setMeetingKeys(window, { mic: MIC_KEYS });
   await window.evaluate(async (closeMs) => {
     addEventListener("pagehide", () => {
       const end = performance.now() + closeMs;
@@ -28,6 +37,16 @@ test("IncarnaMind quits while a Meeting records, however slowly its window close
     await core.startMeeting({ meetingId: id });
   }, SLOW_CLOSE_MS);
   await panelOf(app);
+  await expect.poll(() => heldGlobalKeys(app, MIC_KEYS)).toBe(true);
+  // The Meeting changes after the panel has closed and before the main window has.
+  await app.evaluate(({ BrowserWindow }) => {
+    const { incarnamindPressHelpKeys } = globalThis as unknown as {
+      incarnamindPressHelpKeys(kind: string): void;
+    };
+    BrowserWindow.getAllWindows()
+      .find((each) => each.webContents.getURL().includes("meetingPanel.html"))
+      ?.once("closed", () => setImmediate(() => incarnamindPressHelpKeys("mic")));
+  });
   await app.close();
 
   const next = await launchApp(dataDir);
