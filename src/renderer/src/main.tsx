@@ -17,6 +17,7 @@ import { initialLanguage } from "./i18nLanguage";
 import { installMotion } from "./motion";
 import { installNoteDrafts } from "./noteDrafts";
 import { installRateLimitWaits } from "./rateLimitWaits";
+import { readStoppedItems } from "./stoppedItems";
 
 void ensureLanguage(initialLanguage());
 installErrorLog();
@@ -24,6 +25,7 @@ installRateLimitWaits();
 installAgentOpened();
 installNoteDrafts();
 installOpenNoteAgentAccept();
+readStoppedItems();
 // Before the first paint: the system's Reduce motion holds until the settings say the User's choice.
 installMotion();
 installAppearance();

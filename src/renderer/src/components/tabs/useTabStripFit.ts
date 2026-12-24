@@ -17,7 +17,8 @@ const WHEEL_QUIET_MS = 140;
  * Keeps a group's tab strip resting on whole tabs, with part of a hidden tab's name faded at a
  * side that hides tabs (`fitStrip`); a strip being scrolled may show a part of any. A tab that
  * becomes active is brought whole into view, and again when a tab or the strip changes size,
- * until the User scrolls away on purpose.
+ * until the User scrolls away on purpose. While a tab is pressed the strip stays where it is: moved
+ * then, the button would come up over another tab, and the press would open or close nothing.
  *
  * A strip too full for its tabs makes room in steps, each only while the one before isn't
  * enough, and takes them back in reverse when the room returns (`data-fit` in styles.css):
@@ -58,9 +59,13 @@ export function useTabStripFit(
     /** Where the strip last came to rest. */
     let restedAt = 0;
     let lastFit: FitCache | null = null;
+    let pressed = false;
+    let held: (() => void) | null = null;
+    let releaseFrame: number | undefined;
 
     const place = (reveal: boolean, afterScroll = false, keep = -1, invalidate = false) => {
       if (invalidate) lastFit = null;
+      if (reveal) held = null;
       const currentShownId = shownIdRef.current;
       const tabs = Array.from(element.querySelectorAll<HTMLElement>(":scope > [data-tab-slot]"));
       const shown = tabs.findIndex((tab) => tab.dataset.tabSlot === currentShownId);
@@ -87,8 +92,13 @@ export function useTabStripFit(
           cancelAnimationFrame(frame);
           frame = undefined;
         }
-        place(following, false, -1, true);
+        lastFit = null;
+        refit();
       });
+    };
+    const refit = () => {
+      if (pressed) held ??= refit;
+      else place(following);
     };
 
     const placeLater = (invalidate = false) => {
@@ -97,29 +107,38 @@ export function useTabStripFit(
       // Not in the observer's own callback: the fit changes sizes the observer watches.
       frame = requestAnimationFrame(() => {
         frame = undefined;
-        place(following);
+        refit();
       });
     };
 
     const onWheel = (event: WheelEvent) => {
       if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) element.scrollLeft += event.deltaY;
       clearTimeout(wheelTimer);
-      wheelTimer = setTimeout(() => {
-        wheelTimer = undefined;
-        const atEnd =
-          element.scrollWidth > element.clientWidth + 1 &&
-          element.scrollLeft + element.clientWidth >= element.scrollWidth - 1;
-        const keep =
-          element.scrollLeft <= 1
-            ? 0
-            : atEnd
-              ? element.querySelectorAll(":scope > [data-tab-slot]").length - 1
-              : -1;
-        place(false, true, keep);
-      }, WHEEL_QUIET_MS);
+      wheelTimer = setTimeout(settleWheel, WHEEL_QUIET_MS);
+    };
+    const settleWheel = () => {
+      wheelTimer = undefined;
+      if (pressed) {
+        held = settleWheel;
+        return;
+      }
+      const atEnd =
+        element.scrollWidth > element.clientWidth + 1 &&
+        element.scrollLeft + element.clientWidth >= element.scrollWidth - 1;
+      const keep =
+        element.scrollLeft <= 1
+          ? 0
+          : atEnd
+            ? element.querySelectorAll(":scope > [data-tab-slot]").length - 1
+            : -1;
+      place(false, true, keep);
     };
     const onScrollEnd = () => {
       if (wheelTimer !== undefined) return;
+      if (pressed) {
+        held = onScrollEnd;
+        return;
+      }
       const moved = element.scrollLeft - restedAt;
       if (Math.abs(moved) < 1) return;
       const view = element.getBoundingClientRect();
@@ -130,6 +149,20 @@ export function useTabStripFit(
         return at.left >= view.left - 1 && at.right <= view.right + 1 ? [index] : [];
       });
       place(false, true, (moved > 0 ? whole.at(-1) : whole[0]) ?? -1);
+    };
+
+    const onPress = (event: PointerEvent) => {
+      if (event.button !== 2) pressed = true;
+    };
+    const onRelease = () => {
+      if (!pressed) return;
+      pressed = false;
+      // The click comes after the release, and is to find the strip as it was pressed.
+      releaseFrame = requestAnimationFrame(() => {
+        const settle = held;
+        held = null;
+        settle?.();
+      });
     };
 
     const onKeyboard = (event: Event) => {
@@ -149,7 +182,7 @@ export function useTabStripFit(
     let observedControls: Element | null = null;
     const filled = new MutationObserver(() => {
       watchControls();
-      if (wheelTimer === undefined) place(following);
+      if (wheelTimer === undefined) refit();
     });
     const watchControls = () => {
       const next = band.querySelector('[data-testid="note-controls"]');
@@ -172,17 +205,24 @@ export function useTabStripFit(
     for (const tab of element.querySelectorAll(":scope > [data-tab-slot]")) resized.observe(tab);
     element.addEventListener("wheel", onWheel, { passive: true });
     element.addEventListener("scrollend", onScrollEnd);
+    element.addEventListener("pointerdown", onPress);
+    window.addEventListener("pointerup", onRelease);
+    window.addEventListener("pointercancel", onRelease);
     element.addEventListener("focusin", onKeyboard);
     element.addEventListener("keydown", onKeyboard);
     return () => {
       placeRef.current = null;
       if (frame !== undefined) cancelAnimationFrame(frame);
+      if (releaseFrame !== undefined) cancelAnimationFrame(releaseFrame);
       stopWaiting?.();
       clearTimeout(wheelTimer);
       resized.disconnect();
       filled.disconnect();
       element.removeEventListener("wheel", onWheel);
       element.removeEventListener("scrollend", onScrollEnd);
+      element.removeEventListener("pointerdown", onPress);
+      window.removeEventListener("pointerup", onRelease);
+      window.removeEventListener("pointercancel", onRelease);
       element.removeEventListener("focusin", onKeyboard);
       element.removeEventListener("keydown", onKeyboard);
     };

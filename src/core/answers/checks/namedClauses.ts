@@ -11,7 +11,7 @@ import {
   MOST,
 } from "../../../shared/clauseNumbers";
 import { LIST_NUMBER_END } from "../../../shared/listNumbers";
-import { perNote } from "../../../shared/memo";
+import { perElement, perNote } from "../../../shared/memo";
 import { nextNumbers } from "../../../shared/numbering";
 import { verificationOf } from "../../../shared/verification";
 import { wordFileOf } from "../../../shared/wordFiles";
@@ -148,8 +148,12 @@ function told({ text, drawn, at, next }: NumberedLine, whole: (text: string) => 
 }
 
 /** Nothing for a clause the text doesn't number, or numbers twice, nor for the sentence's own. */
-export function clausesNamed(blocks: Y.XmlFragment, sentence: string, most = MOST): string[] {
-  const named = clausesNamedIn(sentence);
+export function clausesNamed(
+  blocks: Y.XmlFragment,
+  sentence: string,
+  most = MOST,
+  named = clausesNamedIn(sentence),
+): string[] {
   if (named.length === 0) return [];
   const texts = textsIn(blocks);
   const claim = squashed(sentence);
@@ -171,6 +175,8 @@ export function clausesOf(blocks: Y.XmlFragment, sentence: string): { clauses?: 
   return clauses.length > 0 ? { clauses } : {};
 }
 
+const namedInBlock = perElement((element) => clausesNamedIn(textOf(element)));
+
 /** Those a Block names in any of its sentences, or in the row it stands for, however many: each sentence is given its own five. */
 export function clausesOfBlock(
   element: Y.XmlElement,
@@ -179,7 +185,10 @@ export function clausesOfBlock(
   let at: unknown = element.parent;
   while (at instanceof Y.XmlElement) at = at.parent;
   if (!(at instanceof Y.XmlFragment)) return {};
-  const clauses = clausesNamed(at, row ?? textOf(element), Number.POSITIVE_INFINITY);
+  const clauses =
+    row === null
+      ? clausesNamed(at, textOf(element), Number.POSITIVE_INFINITY, namedInBlock(element))
+      : clausesNamed(at, row, Number.POSITIVE_INFINITY);
   return clauses.length > 0 ? { clauses } : {};
 }
 

@@ -28,7 +28,7 @@ import {
   sliceInlineText,
 } from "../../../shared/inlineText";
 import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
-import { perBlockText, perElement } from "../../../shared/memo";
+import { perBlockText, perElement, perNote } from "../../../shared/memo";
 import { askedWords } from "../../../shared/raisedWords";
 import { sentencesAt } from "../../../shared/sentenceCuts";
 import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
@@ -184,11 +184,26 @@ export function wordsOf(element: Y.XmlElement, from = 0, to = textOf(element).le
   return wordsReader(element)(from, to);
 }
 
+type WordsReader = (from: number, to: number) => string;
+
 /**
  * The words of any stretch of a Block, its text projected once for them all, so a paragraph of many
  * sentences costs no more than its length (#2512).
  */
-export function wordsReader(element: Y.XmlElement): (from: number, to: number) => string {
+export function wordsReader(element: Y.XmlElement): WordsReader {
+  let root: unknown = element.parent;
+  while (root instanceof Y.XmlElement) root = root.parent;
+  if (!(root instanceof Y.XmlFragment)) return wordsReaderOf(element);
+  const known = wordsReaders(root);
+  const reader = known.get(element) ?? wordsReaderOf(element);
+  known.set(element, reader);
+  return reader;
+}
+
+// By Note, not by element: what a change holding the Block deletes is left out of its words too.
+const wordsReaders = perNote((_blocks) => new WeakMap<Y.XmlElement, WordsReader>());
+
+function wordsReaderOf(element: Y.XmlElement): WordsReader {
   if (element.nodeName === CHART_NODE) {
     const text = textOf(element);
     return () => text;

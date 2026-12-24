@@ -5,7 +5,9 @@
  *
  * This module doesn't import Electron, so tests can run it with a fake cipher.
  */
+import { readFileSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Keychain, SecretProtection } from "../core";
 import { SecretsFileDamagedError } from "../core/errors";
 
@@ -26,6 +28,16 @@ const isStringRecord = (value: unknown): value is Record<string, string> =>
   value !== null &&
   !Array.isArray(value) &&
   Object.values(value).every((entry) => typeof entry === "string");
+
+/** The names of the secrets in the data folder's file; none for a file that can't be read. */
+export function secretNamesIn(dataDir: string): ReadonlySet<string> {
+  try {
+    const entries: unknown = JSON.parse(readFileSync(join(dataDir, SECRETS_FILE), "utf8"));
+    return new Set(isStringRecord(entries) ? Object.keys(entries) : []);
+  } catch {
+    return new Set();
+  }
+}
 
 export function createFileKeychain(file: string, cipher: SecretCipher): Keychain {
   let plainTextAllowed = false;

@@ -39,6 +39,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync, type Stats } from "node:fs";
 import { realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
+import { nameOnOneLine } from "../../shared/documentNames";
 import type {
   DocumentKind,
   LinkedFolder,
@@ -770,7 +771,8 @@ export function createLibrary(options: LibraryOptions) {
     if (!current || current.path !== row.path || (there && there.id !== row.id)) return false;
     const place = placeOf(file.path, file.owner, file.vaultRoot);
     // A name that was the file's name follows the file; one the User chose stays.
-    const name = row.name === nameFromPath(row.path) ? nameFromPath(file.path) : row.name;
+    const chosen = nameOnOneLine(row.name) !== nameFromPath(row.path);
+    const name = chosen ? row.name : nameFromPath(file.path);
     // One write, as in `checkKnown` (#4952).
     const queue = writePlace(current, place, () => {
       db.run(

@@ -2,7 +2,7 @@ import type { Document, DocumentFailureReason, DocumentStatus } from "../../core
 import type { Language } from "../../core/language";
 import { formatLimit } from "../../shared/bytes";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { diskWasFull } from "./documentFix";
+import { diskWasFull, nestedTooDeep } from "./documentFix";
 import { unreadPages } from "./scanStatus";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
@@ -52,7 +52,9 @@ export function documentStatusText(
             ? t("documents.failure.tooLargeLimit", { limit: formatLimit(item.failure.limit, t) })
             : item.failure && diskWasFull(item.failure)
               ? t("documents.failure.diskFull")
-              : t(failureMessages[item.failure?.reason ?? "processing-error"]),
+              : item.failure && nestedTooDeep(item.failure)
+                ? t("documents.failure.unreadable")
+                : t(failureMessages[item.failure?.reason ?? "processing-error"]),
     });
   }
   const percent = Math.floor((item.progress ?? 0) * 100);

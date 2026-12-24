@@ -111,6 +111,26 @@ export function OpeningDocument({
   );
 }
 
+/** Said in place of a file whose pages aren't drawn: there is too much of it for the window. */
+export function TooLargeToDraw() {
+  const t = useT();
+  const { document } = useContext(ViewerFrameContext);
+  const external = useOpenExternally(document);
+  const open: ProblemAction | undefined =
+    document && canOpenExternally(document)
+      ? { label: t("library.fix.open"), testId: "viewer-fix-open", onClick: external.open }
+      : undefined;
+  return (
+    <ViewerMessage tone="error" testId="viewer-too-large" action={open}>
+      {external.problem ? (
+        <span title={external.problem.fullMessage}>{external.problem.message}</span>
+      ) : (
+        t("library.fix.tooLarge")
+      )}
+    </ViewerMessage>
+  );
+}
+
 /**
  * Why a Document can't be shown: it was deleted, it went with its unlinked
  * Linked folder (the text its Citations quote was kept), or it is still there

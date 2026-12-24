@@ -128,7 +128,9 @@ describe("a data folder whose database is gone", () => {
       "Show the folder",
       "Start empty",
     ]);
-    expect(english.detail).toContain("What was written after that isn’t in it.");
+    expect(english.detail).toContain(
+      "Notes, settings and what each AI may read go back to that day.",
+    );
     expect(english.detail).toContain("a folder named “Old data”");
     const asked = libraryDialog("asked", "zh-CN", "/data", madeAt);
     expect(asked.title).toBe("从副本恢复笔记");

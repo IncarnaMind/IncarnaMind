@@ -9,6 +9,7 @@ import { type BigIntStats, createReadStream, type Stats } from "node:fs";
 import { opendir, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
+import { nameOnOneLine } from "../../shared/documentNames";
 import type { DocumentKind } from "../api";
 
 /**
@@ -93,7 +94,7 @@ export function unknownKindReason(
 
 /** The file name without its extension, or the whole name if that leaves nothing. */
 export const nameFromPath = (path: string) =>
-  basename(path, extname(path)).trim() || basename(path);
+  nameOnOneLine(basename(path, extname(path))).trim() || nameOnOneLine(basename(path));
 
 /** Whether `path` is `folder` itself or somewhere inside it. Both absolute. */
 export function isInside(folder: string, path: string): boolean {

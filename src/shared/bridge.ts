@@ -2,6 +2,7 @@
 import type { AudioSource, CoreApiMethod, UnsavedAtEnd } from "../core/api";
 import type { CanvasAsk, CanvasFrameNews } from "./canvases";
 import type { MenuCommandId } from "./commands";
+import type { DrawnItem } from "./drawnItem";
 import type { GeneralHelpKind } from "./meetingHelp";
 import type { ConversationAt, PanelCommand, PanelState } from "./meetingPanel";
 import type {
@@ -263,6 +264,10 @@ export interface FilesBridge {
   showPermissionGuide(source: AudioSource): Promise<GuidePlacement>;
   /** Closes the guide, and the steps in the window. */
   closePermissionGuide(): void;
+  /** What stopped a window the last time a tab drew it: drawn again only when the User says so. */
+  stoppedItems(): Promise<DrawnItem[]>;
+  /** A tab begins to draw this. */
+  drawing(item: DrawnItem): void;
   /** Restarts IncarnaMind after the User grants screen/system audio permission (#3756). */
   restartForPermission(): void;
   /** Restarts IncarnaMind, which then offers to restore the Library from its newest good copy. */
@@ -387,6 +392,8 @@ export const FILES_CHANNELS = {
   showPermissionGuide: "app:showPermissionGuide",
   closePermissionGuide: "app:closePermissionGuide",
   restartForPermission: "app:restartForPermission",
+  stoppedItems: "app:stoppedItems",
+  drawing: "app:drawing",
   restartToRestore: "app:restartToRestore",
   /** From the page: what the guide's state is now; the main process answers on `permissionGuide`. */
   permissionGuideWanted: "app:permissionGuideWanted",
