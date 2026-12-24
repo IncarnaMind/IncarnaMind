@@ -3,6 +3,7 @@
  * number stands for (#5143), also when Zotero, EndNote or Word itself wrote the list.
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import { checkedSentences } from "../../src/core/answers/checks/sentences";
 import {
   listBlocksOf as coreListBlocksOf,
   referenceList,
@@ -23,7 +24,7 @@ import { connectToMind } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, writeMind } from "../helpers/minds";
 import { clause, numberedWord } from "../helpers/numberedWord";
 import { called } from "../helpers/ownRunShared";
-import { paragraph, run, wordFile } from "../helpers/word";
+import { paragraph, run, table, wordFile } from "../helpers/word";
 
 const DRAFTS = [
   {
@@ -214,6 +215,47 @@ describe("a check on the User's own AI", () => {
     60_000,
   );
 
+  it("sends no entry the User left out of what a model is sent", async () => {
+    const { facts, claim, title, list } = DRAFTS[0];
+    const { core, coast, press, asked } = await checkedFilesCore(facts, supported);
+    const mind = await core.createMind({ title: "Ferry", folderId: coast.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      note(`${claim} [1][2].`),
+      heading(1, title),
+      ...numbered(list).map((entry, at) => note(entry, { off: at === 1 })),
+    ]);
+    await client.settled();
+    await press({ kind: "note", mindId: mind.id });
+    expect(asked.numbers).toEqual({ 1: list[0] });
+    await core.close();
+  }, 60_000);
+
+  it("keeps what the numbers of a whole row stood for, whichever cell cites them", async () => {
+    const { facts, title, list } = DRAFTS[0];
+    const { core, files, checked, asked } = await checkedFilesCore(facts, supported);
+    const { check } = await checked(
+      await writeSourceFile(
+        files,
+        "Table.docx",
+        wordFile({
+          body: [
+            table([
+              ["Port", "Change in use", "Reported by"],
+              ["Harwich", "fell by 14%", "Brandt [2]"],
+            ]),
+            paragraph(title, { style: "Heading1" }),
+            ...numbered(list).map((entry) => paragraph(entry)),
+          ].join(""),
+        }),
+      ),
+    );
+    expect(asked.numbers).toEqual({ 2: list[1] });
+    const row = checkedSentences(check.blocks).find(({ sentence }) => sentence === "Harwich");
+    expect(row?.check.judgedWith?.numbers).toEqual(expect.any(String));
+    await core.close();
+  }, 60_000);
+
   it("gives a connected AI those of the Note it checks in chat", async () => {
     const { core, coast } = await checkedFilesCore(DRAFTS[1].facts, supported);
     const { claim, title, list } = DRAFTS[1];
@@ -243,6 +285,8 @@ describe("the numbers a sentence cites", () => {
     ["Use fell in most trials [3, 5–7].", [3, 5, 6, 7]],
     ["Use fell [3]–[5], [9].", [3, 4, 5, 9]],
     ["Use fell [12, p. 47].", [12]],
+    ["Use fell [1][2], [3] [4].", [1, 2, 3, 4]],
+    ["Use fell in the winter.¹⁹⁹⁹", []],
     ["用电量下降8.6%［2］。", [2]],
     ["多项研究【4-6】和[1，3]。", [1, 3, 4, 5, 6]],
     ["Use fell by 9%.³", [3]],

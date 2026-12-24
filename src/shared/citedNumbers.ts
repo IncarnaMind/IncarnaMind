@@ -13,7 +13,7 @@ const BRACKET = `[\\[［【]\\s?${ONE}(?:\\s?[,，、;；]\\s?${ONE})*${PAGE}\\s
 const BRACKETED = new RegExp(`${BRACKET}(?:\\s?(?:${DASH}|[,，、;；])?\\s?${BRACKET})*`, "gu");
 const RAISED_ONE = "[⁰¹²³⁴-⁹]{1,3}";
 const RAISED = new RegExp(
-  `(?<=\\p{L}{3}|\\p{Script=Han}|[.,;:!?%)”"’'。，；：！？）》]|\\bal\\.)${RAISED_ONE}(?:\\s?(?:${DASH}|⁻|[,，、])\\s?${RAISED_ONE})*`,
+  `(?<=\\p{L}{3}|\\p{Script=Han}|[.,;:!?%)”"’'。，；：！？）》]|\\bal\\.)${RAISED_ONE}(?:\\s?(?:${DASH}|⁻|[,，、])\\s?${RAISED_ONE})*(?![⁰¹²³⁴-⁹])`,
   "gu",
 );
 /** A power of a unit written out, "metres²" or "千米²". */
@@ -27,6 +27,7 @@ function opened(group: string): number[] {
   for (const [, from, to] of group
     .normalize("NFKC")
     .replace(/[^\d\]]?\s?(?:pp?\.|第)[^\]】]*/gu, "")
+    .replace(/[\]】]\s?[[【]/gu, ",")
     .replace(/[[\]【】\s]/gu, "")
     .matchAll(/(\d+)(?:[^\d,、;]+(\d+))?/gu)) {
     const first = Number(from);

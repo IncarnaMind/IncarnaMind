@@ -3,7 +3,7 @@
  * (#1448). The User asked for a window, so they get one: either the quitting copy opens again once
  * it has quit, or the new copy, if it can't get going, steps aside and starts again.
  */
-import type { App, Event, MessageBoxOptions, RelaunchOptions } from "electron";
+import type { App, MessageBoxOptions, RelaunchOptions } from "electron";
 import type { Logger } from "../core";
 import type { Language } from "../core/language";
 import { UPDATE_RECOVERY_PREFIX } from "./instanceUpdate";
@@ -69,20 +69,14 @@ export async function exitAfterFailedUpdate(
  * returns false: the start brings that window forward, and the User's answer decides.
  */
 export function reopenAfterQuit(
-  app: Pick<App, "on" | "relaunch">,
+  app: Pick<App, "relaunch">,
+  quitting: () => boolean,
   canReopen: () => boolean,
   logger: Pick<Logger, "info">,
 ): () => boolean {
-  let quit: Event | null = null;
   let reopening = false;
-  app.on("before-quit", (event) => {
-    quit = event;
-  });
   return () => {
-    // Held back is the only way a quit stops: nothing prevents `will-quit` or a window's close, and
-    // an update that fails never asks to quit.
-    if (quit?.defaultPrevented) quit = null;
-    if (!quit) return false;
+    if (!quitting()) return false;
     if (!reopening) {
       reopening = true;
       const reopens = canReopen();

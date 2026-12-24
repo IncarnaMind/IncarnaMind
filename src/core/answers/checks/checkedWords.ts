@@ -13,6 +13,20 @@ function isLeftOut(element: Y.XmlElement): boolean {
   return false;
 }
 
+const isElement = (node: unknown) => node instanceof Y.XmlElement;
+
+/** The ids of the Blocks the User left out of what a model is sent, those inside one too. */
+export function leftOutIds(blocks: Y.XmlFragment): Set<unknown> {
+  const out = [...blocks.createTreeWalker((node) => node instanceof Y.XmlElement && leftOut(node))];
+  return new Set(
+    out
+      .flatMap((block) =>
+        block instanceof Y.XmlElement ? [block, ...block.createTreeWalker(isElement)] : [],
+      )
+      .map((each) => (each instanceof Y.XmlElement ? each.getAttribute(BLOCK_ID_ATTRIBUTE) : null)),
+  );
+}
+
 /**
  * The words of a Block that a check reads: a tracked deletion, a comment, a change still waiting, a
  * Block left out of what a model is sent and the mail thread below a draft aren't among them.

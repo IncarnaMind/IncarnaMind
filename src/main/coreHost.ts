@@ -54,6 +54,7 @@ export interface CoreHostParams {
   systemLoginItems: boolean;
   initialKeepsRunning: () => boolean;
   closingForUpdate: () => boolean;
+  quitting: () => boolean;
   setClosingForUpdate(): void;
   isFromOurRenderer(event: IpcMainInvokeEvent | IpcMainEvent): boolean;
   appWindows(): BrowserWindow[];
@@ -180,6 +181,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     rendererUrl: params.rendererUrl,
     appWindows: params.appWindows,
     trusted: params.isFromOurRenderer,
+    quitting: params.quitting,
     mac: process.platform === "darwin",
     log: logger,
     testHooks: params.testHooks,

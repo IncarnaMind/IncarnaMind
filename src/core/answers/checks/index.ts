@@ -782,7 +782,7 @@ export function createChecks(given: ChecksOptions) {
         carried
           ? judgedAs(check, carried)
           : withClausesRead(
-              outside ? withNumbersRead(check, blocks) : check,
+              outside ? withNumbersRead(check, blocks, sourceText) : check,
               judged,
               blocks,
               sourceText,
