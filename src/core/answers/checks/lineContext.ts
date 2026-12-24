@@ -1,4 +1,5 @@
 import type * as Y from "yjs";
+import { takesOnlyAt } from "../../../shared/cellLists";
 import type { Verification } from "../../../shared/verification";
 import {
   type SentenceContext,
@@ -7,7 +8,7 @@ import {
   type TableLayout,
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
-import { questionOf } from "./formLines";
+import { questionBeside } from "./formLines";
 import { clausesOfBlock } from "./namedClauses";
 import { textOf } from "./readText";
 import type { SelectedSentence } from "./sentences";
@@ -21,6 +22,8 @@ export interface LineContext extends SentenceContext {
   sums?: LineSums;
   /** What stands at the clauses its Block names, for a report on them to be told from an older one (#5090). */
   clauses?: string[];
+  /** The only values its cell can be given, where it has a list (#5137). */
+  takesOnly?: readonly string[];
 }
 
 export function contextReader(
@@ -48,10 +51,16 @@ export function contextReader(
       verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
     const context = framed(element);
     const { above = "" } = context.frame ?? {};
-    const question = perCellWorkbook ? "" : questionOf(line);
+    const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row));
     const asked = !above.endsWith(question) && {
       frame: { ...context.frame, above: [above, question].filter(Boolean).join("\n") },
     };
-    return { ...context, ...asked, ...(sums && { sums }), ...clausesOfBlock(element, row) };
+    return {
+      ...context,
+      ...asked,
+      ...(sums && { sums }),
+      ...clausesOfBlock(element, row),
+      ...takesOnlyAt(verification?.workbook?.lists, context.cell),
+    };
   };
 }

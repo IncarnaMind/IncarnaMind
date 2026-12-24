@@ -30,6 +30,7 @@ export interface Given {
     cell?: string;
     row?: string;
     column?: string;
+    takesOnly?: string[];
     clauses?: string[];
     passages?: string[];
     cited?: string[];

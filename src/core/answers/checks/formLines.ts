@@ -15,6 +15,7 @@ import {
 import { SAYS } from "../../../shared/inlineText";
 import { perNote } from "../../../shared/memo";
 import { blockLineKey } from "../../../shared/mindCheck";
+import { INLINE_NODE } from "../../../shared/sentences";
 import { wordBoxSign } from "../../../shared/wordFiles";
 import { BLOCK_ID_ATTRIBUTE, type JudgedWith, WORD_ATOM_NODE } from "../../api";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
@@ -95,12 +96,34 @@ function linesAround(element: Y.XmlElement): { inRow: boolean; lines: [Y.XmlElem
  * The line a sentence is in, or its table row's cells, where a box to tick is in them: Word's own is
  * no character of the text, and one before a sentence is no part of it.
  */
-function boxesOf(element: Y.XmlElement): string {
+function boxesOf(element: Y.XmlElement): string[] {
   const { inRow, lines } = linesAround(element);
   return lines
     .filter(([each, line]) => line !== textOf(each) || (!inRow && hasBox(line)))
-    .map(([, line]) => plain(line).slice(0, LONGEST_LINE))
-    .join("\n");
+    .map(([, line]) => plain(line).slice(0, LONGEST_LINE));
+}
+
+/** `words`, those of a sentence or of its table row, with each of Word's own boxes as the sign it shows. */
+export function withSigns(element: Y.XmlElement, words: string): string {
+  if (!words.includes(INLINE_NODE)) return words;
+  let given = words;
+  let from = 0;
+  for (const [each, line] of linesAround(element).lines) {
+    const raw = textOf(each);
+    const own = raw.trim();
+    const at = own === "" ? -1 : given.indexOf(own, from);
+    if (at >= 0) {
+      given = given.slice(0, at) + line.trim() + given.slice(at + own.length);
+      from = at + own.length;
+    } else if (raw !== line && raw.indexOf(words) === raw.lastIndexOf(words)) {
+      const at = raw.indexOf(words);
+      if (at < 0) continue;
+      // A sentence starts at its first word, and the box of its first choice stands before that.
+      const [first = ""] = boxesIn(line) > 1 ? (/[☐☑☒□]\s*$/u.exec(line.slice(0, at)) ?? []) : [];
+      return line.slice(at - first.length, at + words.length);
+    }
+  }
+  return given;
 }
 
 /** Whether a sentence's words, or a cell's, are choices with a box each: "☒ Yes ☐ No". */
@@ -111,7 +134,14 @@ export const isChoice = (element: Y.XmlElement, words: string): boolean =>
 
 /** What a sentence is given of the form it is in: its question, and its line with its boxes. */
 export const questionOf = (answer: Answer): string =>
-  [askedOf(answer), boxesOf(answer.element)].filter(Boolean).join("\n");
+  [askedOf(answer), ...boxesOf(answer.element)].filter(Boolean).join("\n");
+
+/** `questionOf` without the boxes the AI is given in the answer's own words, a file's row being given whole. */
+export function questionBeside(answer: Answer, wholeRow: boolean): string {
+  const given = withSigns(answer.element, answer.text);
+  const boxes = wholeRow ? [] : boxesOf(answer.element).filter((line) => !given.includes(line));
+  return [askedOf(answer), ...boxes].filter(Boolean).join("\n");
+}
 
 const digestOf = (question: string) =>
   fingerprintOf({ claim: "question:v1", context: question.normalize("NFC") });
