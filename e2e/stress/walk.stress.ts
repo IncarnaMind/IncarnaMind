@@ -57,6 +57,8 @@ const languageOf = (seed: number): Language => (seed % 4 < 2 ? "en" : "zh-CN");
 const ANSWERS_WITHIN_MS = 2_000;
 /** Nothing the scripted AI, the check or an export does takes this long: what still turns is stuck. */
 const WORK_ENDS_WITHIN_MS = 45_000;
+/** For how many steps a control that came up is a new one. */
+const NEW_FOR = 6;
 /** What the search for a fault's shortest walk may take, for each seed. */
 const SHORTEN_FOR_MS = 6 * 60_000;
 
@@ -403,7 +405,9 @@ function installLook(strings: [string, string, string][]): void {
       if (off) continue;
       const role = element.getAttribute("role") ?? element.tagName.toLowerCase();
       controls.push({
-        key: `${named(element)} ${role}`.replace(/[0-9a-f-]{12,}|\d+/g, "#"),
+        key: `${named(element)} ${role}`
+          .replace(/^skill-description-.+-details/, "skill-description-details")
+          .replace(/[0-9a-f-]{12,}|\d+/g, "#"),
         name: words(element),
         x: at?.x ?? 0,
         y: at?.y ?? 0,
@@ -592,7 +596,7 @@ function installLook(strings: [string, string, string][]): void {
 
 /** Names and requests the app wrote for the User: they stay in the language of the day. */
 const KEPT_AS_WRITTEN =
-  /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|mindSource\.fileLine|meetings\.foot\.writeNotesR|aiStatement\.)/;
+  /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|mindSource\.fileLine|checkRecord\.|meetings\.foot\.writeNotesR|aiStatement\.)/;
 const NAMES: readonly string[] = ["Zoom", "Google Calendar"];
 const STRINGS = (Object.keys(en) as (keyof typeof en)[])
   .filter((key) => !KEPT_AS_WRITTEN.test(key) && !NAMES.includes(en[key]))
@@ -924,8 +928,10 @@ class Walk {
   /** What each check result stood at when it was first seen. */
   private judged = new Map<string, string>();
   private last: Look | null = null;
-  /** The kinds of control that were there before the last step. */
-  private known = new Set<string>();
+  /** The Notes each window shows. */
+  private readonly shown = new Map<Page, Set<string>>();
+  /** The step each kind of control now on the screen came up at. */
+  private since = new Map<string, number>();
   private logRead = 0;
   private slowest = 0;
 
@@ -1084,7 +1090,15 @@ class Walk {
     for (const mark of now.marks)
       if (!this.judged.has(mark.id)) this.judged.set(mark.id, mark.sentence);
     this.compareWords(now, step);
-    if (this.last) this.known = new Set(this.last.controls.map((each) => each.key));
+    this.shown.set(page, new Set(Object.keys(now.notes)));
+    await this.compareClosed(page, now, step);
+    const at = this.steps.at(-1)?.n ?? 0;
+    this.since = new Map(
+      now.controls.map((each) => [
+        each.key,
+        this.since.get(each.key) ?? (this.last ? at : -NEW_FOR),
+      ]),
+    );
     this.last = now;
     this.lastPage = page;
     const log = this.log();
@@ -1094,7 +1108,8 @@ class Walk {
         /^\S+ (?:ERROR|WARN) /.test(line) &&
         !REFUSED.test(line) &&
         // A check the User stops ends as one that failed, in the log alone.
-        !(line.includes("agents.ownCheckEnded") && this.pressed.has("note-check-stop button"))
+        !(line.includes("agents.ownCheckEnded") && this.pressed.has("note-check-stop button")) &&
+        !(line.includes("agent's connection failed") && this.pressed.has("note-ask-stop button"))
       )
         this.found({
           kind: "an error in the app's log",
@@ -1134,6 +1149,30 @@ class Walk {
           text: difference(kept, said),
         });
       this.words.set(id, said);
+    }
+  }
+
+  /** What a Note that just left the screen showed is kept; one off it changes only by what is asked for there. */
+  private async compareClosed(page: Page, now: Look, step: Step | null): Promise<void> {
+    const before = this.lastPage === page && step ? this.last : null;
+    const asked = /undo|put-back|proposal|change-|write-notes/.test(step?.key ?? "");
+    let saved = await savedNotes(page);
+    for (const [id, kept] of this.words) {
+      if (saved[id] === undefined || this.windows().some((each) => this.shown.get(each)?.has(id)))
+        continue;
+      if (before?.notes[id] !== undefined && !asked && !now.aiWorks && !before.aiWorks) {
+        for (let at = 0; at < 4 && saved[id] !== kept; at += 1) {
+          await page.waitForTimeout(500);
+          saved = await savedNotes(page);
+        }
+        if (saved[id] !== undefined && saved[id] !== kept)
+          this.found({
+            kind: "a Note left the screen without its last words",
+            where: "note",
+            text: difference(kept, saved[id]),
+          });
+      }
+      this.words.set(id, saved[id] ?? kept);
     }
   }
 
@@ -1185,9 +1224,11 @@ class Walk {
   private oneOf(able: readonly Control[], { next, pick }: Rng): Partial<Step> & { kind: Kind } {
     const kinds = [...new Set(able.map((each) => each.key))].toSorted();
     if (kinds.length === 0) return { kind: "escape" };
-    // What the last step brought up comes first, as it does for someone who just opened it.
+    // What just came up comes first, as it does for someone who opened it.
+    const at = this.steps.at(-1)?.n ?? 0;
     const weight = (key: string) =>
-      (this.known.has(key) ? 1 : 6) / (1 + (this.pressed.get(key) ?? 0)) ** 2;
+      (at - (this.since.get(key) ?? at) < NEW_FOR ? 6 : 1) /
+      (1 + (this.pressed.get(key) ?? 0)) ** 2;
     let left = next() * kinds.reduce((sum, key) => sum + weight(key), 0);
     const key =
       kinds.find((each) => {
@@ -1375,8 +1416,8 @@ class Walk {
         const now = await this.look(page);
         if (now.layers.join() !== before.layers.join() || now.onTop !== before.onTop) return;
       }
-      // Whether a Linked folder may take new files is remembered, so it must be answered.
-      if (!top || top.startsWith("file-write-dialog")) return;
+      // What is remembered must be answered: a Linked folder that takes new files, a service asking.
+      if (!top || /^(?:file-write|consent)-dialog/.test(top)) return;
       this.found({ kind: "Escape does not close it", where: top, text: "" });
       return;
     }

@@ -12,6 +12,7 @@ let container: HTMLElement | null = null;
 let mockPairings: AgentPairing[] = [];
 let mockRequests: ConsentRequest[] = [];
 const responded: { id: string; accepted: boolean }[] = [];
+const consentListeners: { requested?: (request: ConsentRequest) => void } = {};
 
 beforeAll(async () => {
   const document = new DOMParser().parseFromString(
@@ -21,7 +22,10 @@ beforeAll(async () => {
   const window = document.defaultView;
   const bridge = new Proxy(
     {
-      on: () => () => undefined,
+      on: (name: string, listener: (request: ConsentRequest) => void) => {
+        if (name === "consent.requested") consentListeners.requested = listener;
+        return () => undefined;
+      },
       listConsentRequests: async () => mockRequests,
       getAgents: async () => ({
         enabled: true,
@@ -143,6 +147,29 @@ describe("short hosted-agents ConsentDialog (#4850)", () => {
     expect(details?.textContent).toContain("~/.gemini");
     expect(el.querySelector('[data-testid="consent-decline"]')?.textContent).toBe("Don’t allow");
     expect(el.querySelector('[data-testid="consent-allow"]')?.textContent).toBe("Allow");
+  });
+
+  it("puts the focus back on Don’t allow when another service asks in the same dialog (#5175)", async () => {
+    const asks = (requestId: string, name: string): ConsentRequest => ({
+      requestId,
+      flow: { id: "find-sources", service: { id: name, name }, sends: ["queries"] },
+      newKinds: ["queries"],
+    });
+    const el = await renderConsent(asks("req-arxiv", "arXiv"));
+    const focused: (string | undefined)[] = [];
+    const focus = vi.spyOn(window.HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      focused.push(this.dataset.testid);
+    });
+    await act(async () => consentListeners.requested?.(asks("req-pubmed", "PubMed")));
+    expect(focused).toEqual([]);
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="consent-allow"]')?.click();
+    });
+    expect(el.textContent).toContain("PubMed");
+    expect(focused).toEqual(["consent-decline"]);
+    focus.mockRestore();
   });
 
   it("renders the short hosted-agents dialog in Simplified Chinese as well", async () => {

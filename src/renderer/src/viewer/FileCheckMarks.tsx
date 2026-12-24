@@ -80,6 +80,13 @@ function onItsPage(
 
 const PAGE = "[data-page-number]";
 
+/** How far a block's first line starts left of its box: a list line's bullet or number stands there. */
+function hangingIndent(block: Element, box: DOMRect): number {
+  if (!(block instanceof HTMLElement) || block.offsetWidth === 0) return 0;
+  const indent = Number.parseFloat(getComputedStyle(block).textIndent) || 0;
+  return Math.min(0, indent) * (box.width / block.offsetWidth);
+}
+
 /** Where each mark stands in `layer`: left of its sentence's line, staggered when marks would overlap. */
 function placeMarks(
   layer: HTMLElement,
@@ -115,7 +122,7 @@ function placeMarks(
     entries.push({
       item: entry,
       top,
-      blockLeft: (column ?? box.left) - origin.left,
+      blockLeft: (column ?? box.left + hangingIndent(block, box)) - origin.left,
     });
   }
   return layoutFileMarks(entries, MARK_ROOM, leftEdge).map(({ item, top, left }) => ({

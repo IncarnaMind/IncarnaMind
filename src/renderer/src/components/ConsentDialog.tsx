@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ALL_SHARED_ID, type ConsentRequest } from "../../../core/api";
 import { CHATGPT_SERVICE } from "../../../core/providers/chatgpt/service";
 import { useAgentPairings } from "../agentNote";
@@ -55,6 +55,11 @@ export function ConsentDialog() {
   const request = queue[0];
   const decline = useRef<HTMLButtonElement>(null);
   const dialog = useModal(request !== undefined, { initialFocus: decline });
+  // One request may follow another in the same dialog: a second Enter must not allow what wasn't read.
+  const asked = request?.requestId;
+  useLayoutEffect(() => {
+    if (asked) decline.current?.focus();
+  }, [asked]);
 
   const respond = async (accept: boolean) => {
     if (!request) return;
