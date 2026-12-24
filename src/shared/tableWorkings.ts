@@ -4,6 +4,7 @@
  * the figures alone, never from what a column is called; whether a figure is meant to be that is
  * for a reader to say (ADR-0028).
  */
+import { factorsOf, type Grid, half, isFactor, isPercent, LEAST_ROWS } from "./columnFactors";
 import { type FigureStyle, figureOf, perText, readAlike } from "./columnFigures";
 import { writtenLike } from "./figureSchedule";
 import { type Figure, readFigures } from "./figures";
@@ -12,6 +13,7 @@ import { added, runningSums } from "./runningSums";
 import {
   type Cell,
   columnOf,
+  perRow,
   type TotalRow,
   type TotalSum,
   totalRole,
@@ -41,11 +43,6 @@ const STYLES: readonly FigureStyle[] = [
   { comma: "groups", bracket: "minus" },
   { comma: "decimal", bracket: "minus" },
 ];
-const LEAST_ROWS = 3;
-const SLACK = 1 + 1e-6;
-
-type Grid = (Figure | null)[][];
-
 const exact = (figure: Figure | null): Figure | null =>
   figure && !figure.approximate && figure.rangeTo === null && figure.scaleWord === null
     ? figure
@@ -76,9 +73,6 @@ const gridOf = (rows: readonly TotalRow[], style: FigureStyle): Grid =>
     });
   });
 
-const isPercent = (figure: Figure) => figure.unit.kind === "percent";
-const isFactor = ({ value }: Figure) => value !== 0 && Math.abs(value) !== 1;
-const half = (figure: Figure) => ((figure.precision ?? 0) / 2) * SLACK;
 const times = (one: Figure, other: Figure) => `${one.chars} × ${other.chars}`;
 
 /** The line's own total in a column, as the product of two others in it. */
@@ -100,19 +94,12 @@ const byRounding = ({ one, other, gap, total }: Line) =>
     (other.decimals > 0 ? half(other) * Math.abs(one.value) : 0);
 
 function linesOf(grid: Grid, a: number, b: number, c: number): Line[] {
-  const lines: Line[] = [];
-  let right = 0;
-  for (const [row, figures] of grid.entries()) {
+  return grid.flatMap((figures, row): Line[] => {
     const [one, other, total] = [figures[a], figures[b], figures[c]];
     if (!one || !other || !total || !isFactor(one) || !isFactor(other) || isPercent(total))
-      continue;
-    const line = { row, one, other, total, gap: one.value * other.value - total.value };
-    lines.push(line);
-    if (comesOut(line)) right++;
-    // Columns that have nothing to do with each other are told by their first rows.
-    if (lines.length === 12 && right < LEAST_ROWS) return [];
-  }
-  return right > 0 ? lines : [];
+      return [];
+    return [{ row, one, other, total, gap: one.value * other.value - total.value }];
+  });
 }
 
 function products(rows: readonly TotalRow[], grid: Grid): TableWorking[] {
@@ -120,18 +107,12 @@ function products(rows: readonly TotalRow[], grid: Grid): TableWorking[] {
   const columns = Array.from({ length: width }, (_, column) => column).filter((column) =>
     grid.some((figures) => figures[column]),
   );
+  const factors = factorsOf(grid, columns);
   return columns.flatMap((c) => {
-    let best: { a: number; b: number; lines: Line[]; right: number } | null = null;
-    for (const b of columns)
-      for (const a of columns) {
-        if (a >= b || a === c || b === c) continue;
-        const lines = linesOf(grid, a, b, c);
-        const right = lines.filter(comesOut).length;
-        // Of two that do as well, the nearer: a row's number may be its quantity by chance.
-        if (right > 0 && right >= (best?.right ?? 0)) best = { a, b, lines, right };
-      }
+    const best = factors.get(c);
     if (!best) return [];
-    const { a, b, lines, right } = best;
+    const { a, b, right } = best;
+    const lines = linesOf(grid, a, b, c);
     const telling = lines.filter((line) => comesOut(line) && isTelling(line.total)).length;
     const known =
       lines.length >= LEAST_ROWS &&
@@ -186,17 +167,21 @@ interface Rate {
 
 const percentagesIn = perText((text) => readFigures(text).filter(isPercent));
 
-/** The one percentage a row gives beside its figure in `column`. */
-function rateOf(row: TotalRow | undefined, column: number): Rate | null {
-  const rates = (row?.slots ?? []).flatMap((slot, at): Rate[] =>
-    !slot || slot.across || slot.down || at === column
+const ratesIn = perRow((slots): Rate[] =>
+  slots.flatMap((slot, column): Rate[] =>
+    !slot || slot.across || slot.down
       ? []
       : percentagesIn(slot.text).map((figure) => ({
           figure,
-          column: at,
+          column,
           named: figureOf(slot.text) === null,
         })),
-  );
+  ),
+);
+
+/** The one percentage a row gives beside its figure in `column`. */
+function rateOf(row: TotalRow | undefined, column: number): Rate | null {
+  const rates = row ? ratesIn(row.slots).filter((rate) => rate.column !== column) : [];
   const [only, ...others] = rates;
   return only && others.length === 0 && exact(only.figure) && isFactor(only.figure) ? only : null;
 }
