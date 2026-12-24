@@ -51,7 +51,8 @@ const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedE
     ? blocksRead
     : blocksRead.map((block) => {
         if (SOURCES_HEADING.test(block.text.trim())) return { ...block, text: "References" };
-        const number = block.numbered && /\d{1,3}/.exec(drawn.get(block.id) ?? "")?.[0];
+        const own = /^\s*\[\d/.test(block.text);
+        const number = block.numbered && !own && /\d{1,3}/.exec(drawn.get(block.id) ?? "")?.[0];
         return number ? { ...block, text: `[${number}] ${block.text}` } : block;
       });
   const entries = parsedReferences(listed).entries.filter(

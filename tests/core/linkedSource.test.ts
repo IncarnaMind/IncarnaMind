@@ -333,10 +333,14 @@ test("a row is asked again once a link in one of its cells changes or comes in",
   expect(linksNow({ frame: "a" }, rowOf("/night"), () => words)).toEqual({});
 });
 
-// protects=a number that stands for an item of a list Word numbers leads to the page that item links to, its title alone being enough; fails_when=only a number typed before the item is read
-test.each(["en", "zh-CN"] as const)(
-  "a number leads to the page of an item in a list Word numbers (%s)",
-  async (language) => {
+// protects=a number that stands for an item of a list Word numbers leads to the page that item links to, its title alone being enough, also where the number is typed too; fails_when=only a number typed before the item is read, or an item with both is lost
+test.each([
+  ["en", ""],
+  ["zh-CN", ""],
+  ["en", ", typed too"],
+] as const)(
+  "a number leads to the page of an item in a list Word numbers (%s%s)",
+  async (language, typed) => {
     const said = SAID[language];
     const { asked, save, add, pressItem } = await setUp(language);
     const staff = await save("/staff");
@@ -351,7 +355,10 @@ test.each(["en", "zh-CN"] as const)(
           paragraph(said.numbered),
           paragraph(said.list, { style: "Heading1" }),
           ...items.map(([title], index) =>
-            paragraph(`<w:hyperlink r:id="link${index}">${run(title)}</w:hyperlink>`, { numId: 2 }),
+            paragraph(
+              `${typed && run(`[${index + 1}] `)}<w:hyperlink r:id="link${index}">${run(title)}</w:hyperlink>`,
+              { numId: 2 },
+            ),
           ),
         ].join(""),
         numbering: NUMBERING,

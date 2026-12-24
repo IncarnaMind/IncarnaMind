@@ -10,6 +10,7 @@ const WRITTEN_ON_SAVING = [
   /<!--\s*saved from url=(?:\(\d+\))?(\S+)/i,
   /<!--\s*Page saved with SingleFile\s+url:\s*(\S+)/i,
 ];
+const NOT_TAGS = /<!--[\s\S]*?(?:-->|$)|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi;
 const ATTRIBUTE = /([^\s=/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
 
 /** Of each `name` tag in `head`, its attributes. */
@@ -19,16 +20,15 @@ const tagsOf = (head: string, name: "link" | "meta") =>
       new Map(
         [...tag.matchAll(ATTRIBUTE)].map(([, key = "", double, single, bare]) => [
           key.toLowerCase(),
-          decodeHtmlEntities(double ?? single ?? bare ?? "").trim(),
+          decodeHtmlEntities(double ?? single ?? bare ?? "", { attribute: true }).trim(),
         ]),
       ),
   );
 
 export function savedAddress(source: string): string | null {
   const start = source.slice(0, 20_000);
-  const head = (/^[\s\S]*?(?=<body\b)/i.exec(source)?.[0] ?? start)
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-    .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, "");
+  const tags = source.replace(NOT_TAGS, "");
+  const head = /^[\s\S]*?(?=<body\b)/i.exec(tags)?.[0] ?? tags.slice(0, 20_000);
   const named = [
     ...WRITTEN_ON_SAVING.map((pattern) => pattern.exec(start)?.[1]),
     tagsOf(head, "link")

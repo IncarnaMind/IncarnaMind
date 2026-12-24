@@ -23,6 +23,16 @@ test.each([
     PAGE,
   ],
   ["its canonical link", saved(`<link href='${PAGE.replace("&", "&amp;")}' rel=canonical>`), PAGE],
+  [
+    "its canonical link, its & written bare",
+    saved('<link rel="canonical" href="https://www.kestrelbay.example/?q=1&copy=2">'),
+    "https://www.kestrelbay.example/?q=1&copy=2",
+  ],
+  [
+    "its canonical link after a comment and a script that name the body",
+    saved(`<!-- the <body> --><script>const tag = "<body>";</script>${canonical}`),
+    "https://www.kestrelbay.example/tickets",
+  ],
   ["its og:url", saved(`<meta content="${PAGE.replace("&", "&amp;")}" property="og:url"/>`), PAGE],
   [
     "the canonical link before og:url",
