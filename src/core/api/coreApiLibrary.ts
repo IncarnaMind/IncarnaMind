@@ -47,7 +47,7 @@ import type {
   UndoAddToNoteResult,
 } from "./conversations";
 import type { FetchWebPageAgainOptions, RestoreRef, SaveWebPageInput } from "./documents";
-import type { UnsavedChanges } from "./events";
+import type { LibraryDamage, UnsavedChanges } from "./events";
 import type { AddDocumentsOptions } from "./linkedFolders";
 import type { LayoutChange, WindowLayout } from "./meetings";
 import type {
@@ -70,6 +70,7 @@ import type { AgentChangeStep } from "./noteTurns";
 import type { Money } from "./providers";
 import type {
   Document,
+  MindSourceSaved,
   MindSourceUpdate,
   OfficeConversionResult,
   WebPageResult,
@@ -180,6 +181,10 @@ export interface LibraryCoreApi {
    * start.
    */
   deletePermanently(refs: DeletedRef[]): Promise<void>;
+  /** The damage found in the Library's database while the app runs; null for none so far. */
+  libraryDamage(): Promise<LibraryDamage | null>;
+  /** A call failed on the Library's damaged database: what a restart can put back. */
+  libraryDamageFound(): Promise<LibraryDamage>;
   /** Makes a Mind, in a Folder if given (it must exist), and returns it. */
   createMind(input?: CreateMindInput): Promise<Mind>;
   /**
@@ -190,10 +195,11 @@ export interface LibraryCoreApi {
   /**
    * Saves a snapshot of a Mind as a Document marked "Your note" (#335), in the
    * Mind's Folder and named after it: its headings and paragraphs are the
-   * Document's Locations, so a Citation points at the exact passage. A Mind
+   * Document's Locations, so a Citation points at the exact passage. What the User left out of
+   * what an AI is given isn't in it (ADR-0022). A Mind
    * with a snapshot already updates it, as `updateMindSourceSnapshot` does.
    */
-  saveMindAsSource(mindId: string): Promise<Document>;
+  saveMindAsSource(mindId: string): Promise<MindSourceSaved>;
   /**
    * Takes a new snapshot of a Mind over its Document's file, so the Document
    * has a new version and old Citations keep the version they quoted (#79).
@@ -631,6 +637,8 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   unsavedChanges: true,
   saveChangesAgain: true,
   takeLostChanges: true,
+  libraryDamage: true,
+  libraryDamageFound: true,
   closeMind: true,
   settleUnfinished: true,
   saveCheckpoint: true,

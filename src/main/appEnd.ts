@@ -19,6 +19,8 @@ export type QuitAsker =
   | "update"
   /** Restarted from the meeting permission guide after granting system sound (#3756). */
   | "permissionRestart"
+  /** Restarted to restore the Library from a copy. */
+  | "restoreRestart"
   /** The last window closed, on Windows and Linux. */
   | "lastWindow"
   | "startFailed"

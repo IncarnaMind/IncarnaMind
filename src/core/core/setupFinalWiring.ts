@@ -7,6 +7,7 @@ import { createAgentAsk } from "../agents/ask";
 import type { CoreApi } from "../api";
 import { contentKindOf } from "../documents/formats/sniff";
 import { InvalidInputError, NotFoundError } from "../errors";
+import { createLibraryCopies } from "../libraryCopies";
 import { writeupPlan } from "../meetings/writeupTemplates";
 import { createNoteConversationSearch } from "../noteConversationSearch";
 import { keepLastPickInNotes } from "../providers/lastPick";
@@ -29,9 +30,11 @@ export function setupFinalWiring(ctx: Stage35) {
     content,
     db,
     documents,
+    events,
     gatedAutoTitle,
     handedFiles,
     handedMarks,
+    late,
     leftEmptyNotes,
     library,
     lifetime,
@@ -256,6 +259,15 @@ export function setupFinalWiring(ctx: Stage35) {
   mindIndex.start();
   citedIn.start();
   leftEmptyNotes.purge();
+  const libraryCopies = createLibraryCopies({
+    adapter: adapters.libraryCopies,
+    db,
+    settings,
+    now,
+    checkRunning: () => late.checkRunning(),
+    damaged: (damage) => events.emit("library.damaged", damage),
+    reportError: (error) => console.error("libraryCopies: the daily copy failed", error),
+  });
   return {
     CONVERTIBLE,
     addDocuments,
@@ -263,6 +275,7 @@ export function setupFinalWiring(ctx: Stage35) {
     convertedCopy,
     discardWordCopy,
     filePathOf,
+    libraryCopies,
     noteConversationSearch,
     noteModelPicks,
     olderOfficeTarget,

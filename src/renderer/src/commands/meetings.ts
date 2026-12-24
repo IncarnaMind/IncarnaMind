@@ -337,7 +337,7 @@ export const meetingCommands: readonly Command[] = [
   {
     id: "meeting.transcriptBeside",
     label: "meetings.views.besideCommand",
-    keywords: ["meetings.views.transcript", "command.openBeside"],
+    keywords: ["meetings.views.transcript", "command.openBesideLeft"],
     group: "main",
     // Its tab closes again.
     reversible: true,

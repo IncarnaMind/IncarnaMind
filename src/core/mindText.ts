@@ -732,7 +732,7 @@ export function countQuestions(blocks: Y.XmlFragment): number {
     .filter((child) => child instanceof Y.XmlElement && child.nodeName === QUESTION_BLOCK).length;
 }
 
-/** What a Block left out reads as: a line for all in a row where the first is, none for an empty one. */
+/** What a Block left out reads as: a line for all in a row where the first is, none for an empty one or without words. */
 function leftOutLine(
   children: readonly unknown[],
   index: number,
@@ -750,6 +750,7 @@ function leftOutLine(
   let after = index + 1;
   while (holds(after) === false) after += 1;
   const text = textOf(holds(after) === true);
+  if (text === "") return [];
   return [{ kind: "paragraph", content: [{ kind: "text", text, marks: NO_MARKS }] }];
 }
 
@@ -1509,12 +1510,12 @@ function stringAttribute(element: Y.XmlElement, name: string): string {
  * A Block's words, as search reads them: each paragraph, heading, list item or
  * cell on a line of its own, so words of two lines never run together, and a
  * footnote's text on the line after the one its marker is in. What a Proposal
- * adds is left out, as everywhere.
+ * adds is left out, as everywhere; `isGiven`, what the User left out of what an AI is given too.
  */
-export function blockText(element: Y.XmlElement): string {
+export function blockText(element: Y.XmlElement, isGiven = false): string {
   const lines: string[] = [];
   const visit = (node: Y.XmlElement) => {
-    if (proposedOnly(node)) return;
+    if (proposedOnly(node) || (isGiven && leftOut(node))) return;
     const children = node.toArray();
     if (!hasTextChild(children)) {
       for (const child of children) if (child instanceof Y.XmlElement) visit(child);

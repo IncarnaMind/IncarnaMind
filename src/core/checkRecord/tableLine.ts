@@ -1,7 +1,7 @@
 import type * as Y from "yjs";
 import type { Verification } from "../../shared/verification";
 import { workbookCellClaim } from "../../shared/workbookTable";
-import { cellHeadings, type TableLayout } from "../answers/checks/figureOccurrences";
+import { cellHeadings, wholeLayouts } from "../answers/checks/figureOccurrences";
 import { workbookCellsOf } from "../answers/checks/standing";
 import { createTableCache, tableClaim } from "../answers/checks/verifyTables";
 
@@ -13,7 +13,7 @@ import { createTableCache, tableClaim } from "../answers/checks/verifyTables";
 export function tableLinesOf(verification: Verification | null) {
   const workbook = workbookCellsOf(verification);
   const tables = createTableCache();
-  const layouts = new Map<Y.XmlElement, TableLayout>();
+  const layouts = wholeLayouts();
   return (
     element: Y.XmlElement | undefined,
     text: string,

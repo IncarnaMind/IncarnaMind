@@ -23,6 +23,7 @@ export const messages = {
   "command.mind.findNext": "Find Next",
   "command.mind.findPrevious": "Find Previous",
   "command.openBeside": "Open in a split on the right",
+  "command.openBesideLeft": "Open in a split on the left",
   "command.palette.open": "Search…",
 
   "command.proposal.accept": "Accept change",

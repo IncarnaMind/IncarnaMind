@@ -10,6 +10,7 @@ import {
 } from "../../../shared/workbookCell";
 import type { WorkbookRowCell } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE } from "../../api";
+import { isLeftOut } from "../../leftOut";
 import { isFootnote } from "./footnotes";
 import { holdsHole, wordsOf } from "./sentences";
 import type { WorkbookCells } from "./verifyTables";
@@ -42,12 +43,16 @@ export function cellBlockIdOf(
  * A row's `cell` as a workbook's check reads it: a formula's value is left out when the workbook
  * doesn't say which cells are typed.
  */
-export function rowCellOf(cell: unknown, workbook?: WorkbookCells): WorkbookRowCell {
+export function rowCellOf(
+  cell: unknown,
+  workbook?: WorkbookCells,
+  tree = cellTree,
+): WorkbookRowCell {
   if (!(cell instanceof Y.XmlElement)) return { text: "", isFormula: false, isTyped: false };
   const blockId = workbookCellBlockId(cell, cellTree, workbook?.cells);
   const isFormula = workbook?.formulas.has(blockId) === true;
   const isTyped = workbook?.typed?.has(blockId) === true;
-  const lines = workbook?.typed === null && isFormula ? null : workbookCellLines(cell, cellTree);
+  const lines = workbook?.typed === null && isFormula ? null : workbookCellLines(cell, tree);
   return { text: lines?.text ?? "", head: lines?.head, isFormula, isTyped };
 }
 
@@ -60,3 +65,13 @@ export const cellTree: CellTree<Y.XmlElement> = {
   words: (node) => wordsOf(node),
   holed: (node) => holdsHole(node),
 };
+
+/** The same with no words of what the User left out of what a model is given (ADR-0022). */
+const givenCellTree: CellTree<Y.XmlElement> = {
+  ...cellTree,
+  words: (node) => (isLeftOut(node) ? "" : wordsOf(node)),
+  holed: (node) => !isLeftOut(node) && holdsHole(node),
+};
+
+export const givenCellsOf = (row: Y.XmlElement, workbook?: WorkbookCells): WorkbookRowCell[] =>
+  row.toArray().map((each) => rowCellOf(each, workbook, givenCellTree));

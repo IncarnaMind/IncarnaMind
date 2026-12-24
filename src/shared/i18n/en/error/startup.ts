@@ -8,6 +8,8 @@ export const messages = {
     "An update is being installed. Wait for it to finish, then open IncarnaMind again.",
   "error.startup.library.backup":
     "With a backup of the folder, put it back, then open IncarnaMind again.",
+  "error.startup.library.copy":
+    "A copy of {when} is on this computer. What was written after that isn’t in it.",
   "error.startup.library.damaged":
     "The file that holds your notes, incarnamind.db, is damaged. It is in your data folder:",
   "error.startup.library.empty":
@@ -15,6 +17,12 @@ export const messages = {
   "error.startup.library.missing":
     "The file that holds your notes, incarnamind.db, is missing from your data folder:",
   "error.startup.library.notMoved": "Couldn’t start empty",
+  "error.startup.library.notRestored": "Couldn’t restore the copy",
+  "error.startup.library.openAnyway": "Open anyway",
+  "error.startup.library.restore": "Restore the copy of {when}",
+  "error.startup.library.restoreMoves":
+    "Restoring first moves what is there now into a folder named “Old data”.",
+  "error.startup.library.restoreTitle": "Restore your notes from a copy",
   "error.startup.library.show": "Show the folder",
   "error.startup.library.startEmpty": "Start empty",
   "error.startup.library.startEmptyMoves":

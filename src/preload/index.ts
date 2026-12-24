@@ -181,6 +181,7 @@ const files: FilesBridge = {
   showPermissionGuide: (source) => invoke(FILES_CHANNELS.showPermissionGuide, source),
   closePermissionGuide: () => send(FILES_CHANNELS.closePermissionGuide),
   restartForPermission: () => send(FILES_CHANNELS.restartForPermission),
+  restartToRestore: () => send(FILES_CHANNELS.restartToRestore),
   onPermissionGuide: (listener) => {
     const stop = listen<PermissionGuideState | null>(FILES_CHANNELS.permissionGuide, listener);
     send(FILES_CHANNELS.permissionGuideWanted);

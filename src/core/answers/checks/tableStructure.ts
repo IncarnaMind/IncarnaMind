@@ -5,6 +5,7 @@ import { gridOfTable, type SourceGrid } from "../../../shared/charts";
 import { countFigureSteps, readFigures } from "../../../shared/figures";
 import { perBlockText } from "../../../shared/memo";
 import { INCLUDE_IN_CONTEXT_ATTRIBUTE, WORD_CHANGE_ID } from "../../api";
+import { holdsLeftOut, isLeftOut } from "../../leftOut";
 import { nodeOf } from "../blocks";
 import { documentFigureContext } from "../calculations";
 
@@ -62,15 +63,26 @@ export interface TableStructure {
 export const tableStructureOf = perBlockText((table) => structureOf(table));
 
 /** The same with no words of what the User left out in it, for what a model is given (ADR-0022). */
-export const givenStructureOf = perBlockText((table) => structureOf(table, withoutLeftOut));
-
-const withoutLeftOut = (node: NodeJSON): NodeJSON => ({
-  ...node,
-  content:
-    node.type !== "table" && node.attrs?.[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false
-      ? []
-      : node.content?.map(withoutLeftOut),
+export const givenStructureOf = perBlockText((table) => {
+  const isOut = isLeftOut(table);
+  return isOut || holdsLeftOut(table)
+    ? structureOf(table, (node) => withoutLeftOut(node, isOut))
+    : tableStructureOf(table);
 });
+
+const GRID = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
+
+/** What is left out holds no words; the rows and cells it is in stay, so each other keeps its place. */
+function withoutLeftOut(node: NodeJSON, isWithin: boolean): NodeJSON {
+  const isOut = isWithin || node.attrs?.[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false;
+  return {
+    ...node,
+    content:
+      isOut && !GRID.has(node.type)
+        ? []
+        : node.content?.map((child) => withoutLeftOut(child, isOut)),
+  };
+}
 
 function structureOf(table: Y.XmlElement, given?: (node: NodeJSON) => NodeJSON): TableStructure {
   const node = nodeOf(table);

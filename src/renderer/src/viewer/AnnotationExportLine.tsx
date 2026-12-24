@@ -48,6 +48,7 @@ function ExportLine({ shown }: { shown: AnnotationExport }) {
     <p
       ref={line}
       role="status"
+      data-page-foot=""
       data-testid="annotation-export-line"
       className="annotation-export-line"
     >

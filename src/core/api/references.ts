@@ -343,6 +343,12 @@ export interface Document {
   updatedAt: string;
 }
 
+/** A Mind's snapshot as a source, just saved (#335). */
+export interface MindSourceSaved extends Document {
+  /** How many Blocks the User left out of what an AI is given, which the snapshot doesn't hold (ADR-0022). */
+  leftOut: number;
+}
+
 /** What taking a new snapshot of a Mind changed, and what Undo puts back (#335). */
 export interface MindSourceUpdate {
   document: Document;
@@ -354,6 +360,8 @@ export interface MindSourceUpdate {
   snapshotText: string;
   /** When this snapshot was taken, ISO 8601, UTC. */
   snapshotAt: string;
+  /** As `MindSourceSaved.leftOut`. */
+  leftOut: number;
 }
 
 /** What converting a file to the format IncarnaMind reads did (#762). */
