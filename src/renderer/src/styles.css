@@ -6507,7 +6507,8 @@
       flex: 1;
       min-width: 0;
     }
-    li[data-checked="true"] > div {
+    /* Struck while it waits, an added done item would read as taken out (#3602). */
+    li[data-checked="true"]:not(.proposal-node--insert) > div {
       color: var(--color-ink-secondary);
       text-decoration: line-through;
     }

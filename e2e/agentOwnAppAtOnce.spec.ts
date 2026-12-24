@@ -693,10 +693,10 @@ test("an outside app's changes to a checklist keep the User's ticks, at once and
         body: await window.screenshot(),
         contentType: "image/png",
       });
-      await pointAndClick(
-        window,
-        window.getByTestId("changes-foot-bar").getByTestId("proposals-accept-all"),
-      );
+      await expect(
+        frontMind(window).locator("li.proposal-node--insert[data-checked] > div"),
+      ).toHaveCSS("text-decoration-line", "none");
+      await pointAndClick(window, window.getByTestId("change-accept"));
       await expect(words).toHaveText([
         "Every captain gets next month's timetable by email",
         "Reserve a hall for thirty people near the pier",
