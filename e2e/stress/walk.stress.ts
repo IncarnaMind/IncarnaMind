@@ -611,7 +611,7 @@ const spaced = (text: string) => text.replace(/\u00a0/g, " ");
 /** What the app refuses and says where it was asked: no fault of its own. */
 const REFUSED = new RegExp(
   [
-    "InvalidInputError|ConflictError",
+    "InvalidInputError|ConflictError|ConsentNeededError",
     ...[en, zhCN].flatMap((said) => [
       said["noteAsk.noAi"],
       ...[said["noteAsk.paused.localMode"], said["noteAsk.paused.off"]].map(
@@ -1060,7 +1060,11 @@ class Walk {
     const before = this.lastPage === page && step?.kind !== "language" ? this.last : null;
     let now = await this.look(page);
     const reading = (look: Look): Wrong[] => [
-      ...look.wrong,
+      // A menu or ⌘K left open as another window changes the language keeps its words until it closes.
+      ...look.wrong.filter(
+        ({ kind }) =>
+          kind !== "in the other language" || step?.kind !== "language" || !look.layers.length,
+      ),
       ...look.marks.flatMap((mark) => {
         const first = this.judged.get(mark.id);
         return !UNSETTLED.test(mark.state) && first !== undefined && first !== mark.sentence
@@ -1157,7 +1161,10 @@ class Walk {
   /** What a Note that just left the screen showed is kept; one off it changes only by what is asked for there. */
   private async compareClosed(page: Page, now: Look, step: Step | null): Promise<void> {
     const before = this.lastPage === page && step ? this.last : null;
-    const asked = /undo|put-back|proposal|change-|write-notes/.test(step?.key ?? "");
+    // What the User's AI or an Undo changes comes a while after the press.
+    const asked = this.steps
+      .slice(-6)
+      .some(({ key }) => /undo|put-back|proposal|change-|write-notes|agent-notes/.test(key ?? ""));
     let saved = await savedNotes(page);
     for (const [id, kept] of this.words) {
       if (saved[id] === undefined || this.windows().some((each) => this.shown.get(each)?.has(id)))
