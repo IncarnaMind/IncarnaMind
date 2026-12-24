@@ -8,6 +8,7 @@ import { translate } from "../src/shared/i18n";
 import {
   acceptPlainTextKeys,
   addDocuments,
+  caretAfter,
   checkCard,
   clickEditItem,
   coreOf,
@@ -281,8 +282,7 @@ for (const [language, width] of [
     await expect(marks.nth(0)).toHaveAttribute("data-check", "contradicted");
 
     // From ⌘K, with the caret in the sentence: the next place and back, and the same correction.
-    await pointAndClick(window, marks.nth(0));
-    await window.keyboard.press("Escape");
+    await caretAfter(window, firstLine, "36.8%");
     await runCommandNamed(window, "check.nextPlace", "claim.nextPlace");
     await expect(card.getByTestId("claim-correct")).toHaveText(
       translate(language, "claim.useDocumentWording"),
@@ -293,6 +293,7 @@ for (const [language, width] of [
     );
     await window.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
+    await caretAfter(window, firstLine, "36.8%");
     await runCommandNamed(window, "check.correctContradiction", "claim.correction.command");
     await expect(firstLine).toContainText("38.6%");
     await expect(firstLine).not.toContainText("36.8%");

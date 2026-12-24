@@ -842,7 +842,13 @@ for (const language of ["en", "zh-CN"] as const) {
     const [report = "", deck = "", survey = ""] = files;
     await writeFile(report, REPORT);
     await writeFile(deck, pictureDeck(words.deck));
-    await writeFile(survey, buildPdf([{ scan, invisibleText: true, lines: [words.survey] }]));
+    // Under 100 characters a page counts as a scan still to be read, not as a scanner's own text.
+    const surveyLines = [
+      "Energy survey 2025, carried out for the depot by the site engineers.",
+      words.survey,
+      "Every meter was read twice, in January and again in July of the year.",
+    ];
+    await writeFile(survey, buildPdf([{ scan, invisibleText: true, lines: surveyLines }]));
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);

@@ -17,6 +17,7 @@ import { wordFile, paragraph as wordParagraph } from "../tests/helpers/word";
 import {
   acceptPlainTextKeys,
   addDocuments,
+  caretAfter,
   checkCard,
   createDataFolder,
   dismissChatSetup,
@@ -32,6 +33,7 @@ import {
   pointAndClick,
   removeDataFolder,
   runCommand,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   showFoldedParts,
@@ -807,9 +809,10 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await window.keyboard.press("ControlOrMeta+z");
         await expect(window.getByTestId("mind-editor")).toContainText(words.forecast);
-        // The sentence's own right-click menu does the same.
-        await pointAndClick(window, window.getByTestId("claim-mark"), { button: "right" });
-        await pointAndClick(window, window.getByTestId("check.useDocumentWording"));
+        // ⌘K does the same for the sentence the caret is in.
+        const line = window.getByTestId("mind-editor").locator("p").first();
+        await caretAfter(window, line, words.forecast.slice(0, 3));
+        await runCommandNamed(window, "check.useDocumentWording", "claim.useDocumentWording");
         await expect(window.getByTestId("mind-editor")).toContainText(words.quote);
         await window.keyboard.press("ControlOrMeta+z");
         await expect(window.getByTestId("mind-editor")).toContainText(words.forecast);

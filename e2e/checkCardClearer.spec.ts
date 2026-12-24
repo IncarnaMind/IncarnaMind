@@ -12,6 +12,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import {
   acceptPlainTextKeys,
+  caretAfter,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -572,6 +573,7 @@ test("Accept writes around a sentence's Citation, and isn't offered where the ch
     await expect(boats.getByTestId("claim-change")).toBeVisible();
     await window.keyboard.press("Escape");
     await expect(boats).toBeHidden();
+    await caretAfter(window, lines.nth(0), "pontoon takes");
     await runCommandNamed(window, "check.acceptChange", "claim.acceptChange.command");
     await expect(boats).toBeHidden();
     await expect(lines.nth(0)).toContainText("The pontoon takes one boat at a time until 2027");

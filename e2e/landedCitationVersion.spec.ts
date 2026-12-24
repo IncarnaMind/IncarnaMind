@@ -130,6 +130,16 @@ test.afterEach(async () => {
   }
 });
 
+/** The version of its Document each Citation of the Note cites, in order. */
+const quotedVersions = (editor: Locator) =>
+  editor.evaluate((dom) => {
+    const versions: unknown[] = [];
+    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+      if (node.type.name === "citation") versions.push(node.attrs.contentHash);
+    });
+    return versions;
+  });
+
 /** The version of the Document at `path` that is indexed, through the core's bridge. */
 const contentHashOf = (window: Page, path: string) =>
   window.evaluate(async (wanted) => {
@@ -620,18 +630,18 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await noteTurnCount(window)).toBe(turnsBefore);
       await expect(window.getByTestId("undo-message")).toContainText(words.updated);
 
-      // Another quote of that place, side by side with it, still cites the old version: the one
-      // card they share offers Update on that quote alone, and it switches the same way.
+      // Two quotes of that place side by side, both citing the old version: the one card they
+      // share offers Update on each quote, and it switches that quote alone.
       await editor.evaluate((dom, attrs) => {
         const ed = (dom as unknown as { editor: Editor }).editor;
-        let after = -1;
-        ed.state.doc.descendants((node, pos) => {
-          if (node.type.name === "citation") after = pos + node.nodeSize;
+        const { tr, schema } = ed.state;
+        tr.doc.descendants((node, pos) => {
+          if (node.type.name !== "citation") return;
+          const beside = { ...attrs, id: "c-same-place", quote: "period is sixty (60) days" };
+          tr.setNodeMarkup(pos, undefined, attrs);
+          tr.insert(pos + node.nodeSize, schema.nodes.citation?.create(beside) ?? []);
         });
-        ed.commands.insertContentAt(after, {
-          type: "citation",
-          attrs: { ...attrs, id: "c-same-place", quote: "the notice period is sixty (60) days" },
-        });
+        ed.view.dispatch(tr);
       }, stale);
       const shared = editor.getByTestId("citation-chip").filter({ visible: true });
       await expect(shared).toHaveCount(1);
@@ -640,10 +650,16 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAt(window, shared);
       const group = window.getByTestId("citation-group-card");
       const waiting = group.locator('[data-testid="citation-group-quote"][data-recheck="true"]');
-      await expect(waiting).toHaveCount(1);
+      await expect(waiting).toHaveCount(2);
       await screenshot(window, `moved-group-${language}`);
-      await pointAndClick(window, waiting.getByRole("button", { name: words.update }));
-      await expect(shared).not.toHaveAttribute("data-recheck", "true");
+      const changed = await quotedVersions(editor);
+      await pointAndClick(window, waiting.first().getByRole("button", { name: words.update }));
+      await expect
+        .poll(async () => {
+          const now = await quotedVersions(editor);
+          return now.map((each, at) => each === changed[at]);
+        })
+        .toEqual([false, true]);
       expect(await noteTurnCount(window)).toBe(turnsBefore);
     } finally {
       await app.close();

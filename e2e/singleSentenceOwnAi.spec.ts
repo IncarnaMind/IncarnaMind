@@ -792,7 +792,7 @@ test("signed-out AI shows Sign in inside the card, and Search all Documents agai
     );
     await expect(card.getByTestId("claim-sign-in")).toHaveCount(0);
     await pointAndClick(window, card.getByTestId("claim-own-ai-retry"));
-    await expect(signedOutMark).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
+    await expect(card).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
     await expect(card.getByTestId("claim-own-ai-problem")).toHaveCount(0);
     await window.keyboard.press("Escape");
 
@@ -1054,7 +1054,7 @@ test("too-old or broken own AI shows its line and Ask hand-off inside the senten
     await writeOwnAiControl(scenarioDir, null);
     await pointAndClick(window, mark);
     await pointAndClick(window, card.getByTestId("claim-check-now"));
-    await expect(mark).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
+    await expect(card).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
     await expect(card.getByTestId("claim-own-ai-problem")).toHaveCount(0);
   } finally {
     await app.close();

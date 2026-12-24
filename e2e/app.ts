@@ -3612,6 +3612,13 @@ export async function slideSelect(
   }).toPass({ timeout: 20_000 });
 }
 
+/** Puts the caret after these words of a line, as a slide over them and → does: pressing a check's mark opens its card instead. */
+export async function caretAfter(window: Page, line: Locator, words: string): Promise<void> {
+  await slideSelect(window, line, words);
+  await window.keyboard.press("ArrowRight");
+  await expect.poll(() => window.evaluate(() => getSelection()?.isCollapsed)).toBe(true);
+}
+
 /**
  * Waits until the cursor is in the text of the Mind the User is in: a new
  * Mind's text comes a moment after the Mind, and only then can it be typed in.

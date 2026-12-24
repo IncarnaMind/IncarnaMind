@@ -8,6 +8,7 @@ import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
+  caretAfter,
   catchCopies,
   checkCard,
   checkNote,
@@ -262,9 +263,8 @@ test("an agent-only User finds a bare page and a pill that asks their own AI; th
     expect(typedIn((await urlsOpened(app))[3])).toBe(noteNamed);
 
     // So does ⌘K, for the sentence the caret is in and for all of them.
-    await pointAndClick(window, mark);
-    await window.keyboard.press("Escape");
-    await expect(card).toBeHidden();
+    const fuelLine = frontMind(window).getByTestId("mind-editor").locator("p").first();
+    await caretAfter(window, fuelLine, "cost doubled");
     await runCommandNamed(window, "check.askAgent", "agents.ask.fixCommand");
     await expect.poll(() => urlsOpened(app)).toHaveLength(5);
     expect(typedIn((await urlsOpened(app))[4])).toBe(fixLine);
