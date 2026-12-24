@@ -484,6 +484,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(rows.first()).toHaveAttribute("data-state", "supported", { timeout: 60_000 });
       await expect(button("figures.checkRemaining")).toHaveCount(0);
 
+      // A row chosen: ⌘K keeps it as the User's view, then checks it again.
+      await rows.first().click({ position: { x: 4, y: 4 } });
+      await runCommand(window, "figures.keepChosen", t("claim.keepAsView"));
+      await expect(rows.first()).toHaveAttribute("data-state", "kept");
+      await runCommand(window, "figures.checkChosen", t("claim.checkAgain"));
+      await expect(rows.first()).toHaveAttribute("data-state", "supported", { timeout: 60_000 });
+
       const sort = button("figures.sortStatus");
       await pointAndClick(window, sort);
       await expect(sort).toHaveAttribute("aria-pressed", "true");
