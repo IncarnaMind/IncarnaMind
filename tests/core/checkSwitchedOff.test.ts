@@ -1,13 +1,17 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, note, readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
+import { fakePrinter } from "../helpers/printer";
 
 const WORDS = [
   {
@@ -16,6 +20,8 @@ const WORDS = [
     off: "A single ticket cost €4.20 in 2025.",
     item: "The harbour had 14 berths in 2025.",
     says: "No Document says so.",
+    row: ["Sentences", "Supported 1", "Not checked 1"],
+    whole: ["Sentences", "Supported 1"],
   },
   {
     language: "zh-CN",
@@ -23,8 +29,10 @@ const WORDS = [
     off: "2025年单程票价为4.20欧元。",
     item: "2025年港口共有14个泊位。",
     says: "没有文档提到这一点。",
+    row: ["句子", "有依据 1", "未核对 1"],
+    whole: ["句子", "有依据 1"],
   },
-];
+] as const;
 
 /** The Note with its last two Blocks switched out, or on again. */
 const switched = (included: false | null) => (blocks: JSONContent[]) =>
@@ -39,7 +47,8 @@ async function ferry({ on, off, item }: (typeof WORDS)[number]) {
   const plans: Record<string, Plan> = Object.fromEntries(
     [on, off, item].map((quote) => [quote, { verdict: "supported", quote }]),
   );
-  const { core } = await startAgentsCore(checkingModel(plans, calls));
+  const { printed, printer } = fakePrinter();
+  const { core } = await startAgentsCore(checkingModel(plans, calls), { printer });
   const [source] = await addAndProcess(core, [
     await writeSourceFile(await createSourceFolder(), "Ferry.md", [on, off, item].join("\n\n")),
   ]);
@@ -64,7 +73,7 @@ async function ferry({ on, off, item }: (typeof WORDS)[number]) {
     };
   };
   const checked = () => [...new Set(calls.filter(isCheckRun).map(sentenceOf))];
-  return { core, folderId: folder.id, calls, checked, page };
+  return { core, folderId: folder.id, calls, checked, page, printed };
 }
 
 describe.each(WORDS)("a Block switched out of what an AI reads ($language)", (words) => {
@@ -115,16 +124,41 @@ describe.each(WORDS)("a Block switched out of what an AI reads ($language)", (wo
     expect(await page(client)).toMatchObject({ supported: 2, toCheck: [item] });
   }, 60_000);
 
-  // protects=what leaves the computer says a Block the User switched out wasn't checked; fails_when=the list of corrections reads as if every sentence had been
-  it("still counts as not checked in the record's list of corrections", async () => {
-    const { core, folderId, page } = await ferry(words);
+  // protects=what leaves the computer says a Block the User switched out wasn't checked; fails_when=the list of corrections or the record's row of sentences reads as if every sentence had been, or the row says so of a Note that was checked whole
+  it("still counts as not checked in the record and its list of corrections", async () => {
+    const { core, folderId, page, printed } = await ferry(words);
+    await core.updateSettings({ user: { language: words.language } });
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    /** The row of sentences in the PDF, and in the CSV beside it. */
+    const rows = async () => {
+      const saved = await core.saveCheckRecord(mindId);
+      if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+      const pdf = printed.at(-1)?.body ?? "";
+      const csv = readFileSync(join(out, saved.file.name.replace(/\.pdf$/, ".csv")), "utf8");
+      const [label] = words.row;
+      return [
+        pdf.match(`>${label}</th><td><div>([^<]*)`)?.[1],
+        csv.split(/\r?\n/).find((line) => line.startsWith(`${label},`)),
+      ];
+    };
+    const rowsOf = ([label, ...counts]: readonly string[]) => [
+      counts.join(" · "),
+      `${label},${counts.join("; ")}`,
+    ];
     const { id: mindId } = await core.createMind({ title: "Ferry", folderId });
     const client = await connectToMind(core, mindId);
     const left = note(off);
     writeMind(client, [note(on), { ...left, attrs: { ...left.attrs, includeInContext: false } }]);
     await core.checkMind({ requestId: "all", mindId, mode: "all" });
     expect((await page(client)).toCheck).toEqual([]);
-    expect((await core.fileCorrections(mindId)).text).toContain("1 not checked yet");
+    if (words.language === "en")
+      expect((await core.fileCorrections(mindId)).text).toContain("1 not checked yet");
+    expect(await rows()).toEqual(rowsOf(words.row));
+    writeMind(client, [note(on)]);
+    await client.settled();
+    await core.checkMind({ requestId: "whole", mindId, mode: "all" });
+    expect(await rows()).toEqual(rowsOf(words.whole));
   }, 60_000);
 
   // protects=ADR-0022: a connected AI's check of the Note isn't given a Block the User switched out, and is once it is switched on; fails_when=check_mind_yourself gives its sentences

@@ -136,6 +136,8 @@ export const messages = {
     "IncarnaMind has no record of which paragraph names you read on this note: read there first with read_mind (named: true, from: {from}, to: {to}).",
   "agents.propose.noParagraphs":
     "{name} isn’t in the note: it has no paragraphs to name. Write into it with ¶0+.",
+  "agents.propose.leftOut":
+    "The User left {name} out of what an AI is given, so it can’t be changed here. Leave it where it is. If they want it changed, they can turn on “{command}” in the paragraph’s menu, or select the words and ask.",
   "agents.propose.outOfRange": "{name} isn’t in the note: its paragraphs are ¶1 to ¶{count}.",
   "agents.propose.outOfRange.titleOnly":
     "{name} isn’t in the note: ¶0 is its title (the last name), and it has no paragraphs yet. Write after it with ¶0+.",

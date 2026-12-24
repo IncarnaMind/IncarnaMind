@@ -180,6 +180,8 @@ export interface ConversationRun extends ConversationHears {
     folder: string | null;
     /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
     fixAsk?: true;
+    /** The sentences "Ask your AI to fix" named, chosen by the User as selected words are. */
+    toFix?: readonly string[] | undefined;
     /** Explicit purpose carried from the control that sent the active request (#4267, #4285). */
     purpose?: import("./noteAskPurpose").NoteRequestPurpose;
     /** True when the active request carries the meeting-notes purpose (#4270). */

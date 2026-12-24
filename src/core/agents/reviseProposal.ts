@@ -10,6 +10,7 @@ import { decideProposals, pendingProposals, type ResolvedProposal } from "../../
 import { MIND_SETTINGS_FIELD, type NoteReviseProposal } from "../api";
 import { InvalidInputError } from "../errors";
 import type { EarlierNotes } from "../meetings/earlierNotes";
+import type { ChosenWords } from "./leftOutNote";
 
 const MAX_REVISE_IDS = 64;
 
@@ -176,6 +177,7 @@ export const namedOptionsFor = (
     key: "agents.mind.usersWrote" | "agents.mind.usersChanged" | "agents.mind.othersWrote",
   ) => string,
   meetings?: MeetingNotes,
+  chosen?: { chosen?: ChosenWords },
 ) => {
   const meetingNote =
     mindId !== undefined && meetings?.noteTranscripts().some((each) => each.mindId === mindId);
@@ -185,6 +187,7 @@ export const namedOptionsFor = (
   const earlier = meetingNote && writing ? meetings?.earlierMeetingNotes?.(mindId) : null;
   return {
     title: true,
+    ...chosen,
     ownPending: ownPendingFor(base, grant, mindId, captured),
     ...((own || meetingNote) && {
       users: {

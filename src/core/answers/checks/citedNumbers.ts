@@ -14,8 +14,9 @@ import {
   type JudgedWith,
   NOTE_TAB_NODE,
 } from "../../api";
+import { leftOutIds } from "../../leftOut";
 import { listBlocksOf } from "../../referenceChecks/list";
-import { checkedWords, leftOutIds } from "./checkedWords";
+import { checkedWords } from "./checkedWords";
 import { drawnNumbers } from "./namedClauses";
 import { wordsOf } from "./sentences";
 import { fingerprintOf } from "./standingDigest";

@@ -3,6 +3,7 @@ import { ANSWER_BLOCK, type CitationAttributes, QUESTION_BLOCK } from "../../../
 import { citationSubject, footnoteSubjectKey } from "../../../shared/citations";
 import { MIN_PARAGRAPH_CHARACTERS } from "../../../shared/suggestionLimits";
 import { citationFormOf, citationLiveOf, numberFootnotes } from "./citationNumbers";
+import { isSwitchedOff } from "./questionSchema";
 
 /** A paragraph shorter than this gets no suggestion (the core's limit too). */
 export { MIN_PARAGRAPH_CHARACTERS };
@@ -21,7 +22,7 @@ const NOT_BODY = new Set<string>([QUESTION_BLOCK, ANSWER_BLOCK, "codeBlock"]);
  * The paragraph the caret ends, when a suggestion could go there: the caret
  * is a cursor (no selection) at the end of a paragraph of body text, not a
  * heading, a code block, a Question or an Answer, and the paragraph is at
- * least `MIN_PARAGRAPH_CHARACTERS` long.
+ * least `MIN_PARAGRAPH_CHARACTERS` long. None in one the User left out of what an AI is given.
  */
 export function suggestionPlace(state: EditorState): SuggestionPlace | null {
   const { selection } = state;
@@ -31,8 +32,9 @@ export function suggestionPlace(state: EditorState): SuggestionPlace | null {
   if (paragraph.type.name !== "paragraph" || $at.parentOffset !== paragraph.content.size) {
     return null;
   }
-  for (let depth = $at.depth - 1; depth > 0; depth--) {
-    if (NOT_BODY.has($at.node(depth).type.name)) return null;
+  for (let depth = $at.depth; depth > 0; depth--) {
+    const node = $at.node(depth);
+    if (NOT_BODY.has(node.type.name) || isSwitchedOff(node)) return null;
   }
   const text = paragraph.textContent;
   if ([...text.trim()].length < MIN_PARAGRAPH_CHARACTERS) return null;

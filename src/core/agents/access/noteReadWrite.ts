@@ -80,6 +80,7 @@ export function createNoteReadWrite(
       settled,
       doc,
       kept,
+      chosen: naming.chosen,
       title: mind.title || mind.autoTitle || t("mind.untitled"),
     };
   };
@@ -101,6 +102,7 @@ export function createNoteReadWrite(
           rendered.title,
           rendered.own,
           rendered.kept.kept,
+          rendered.chosen,
           rendered.inScope,
           rendered.live,
         ),
@@ -125,6 +127,7 @@ export function createNoteReadWrite(
             mind.title || mind.autoTitle || t("mind.untitled"),
             wrote(pairing, mind.id),
             peekKeptLine(mind.id).kept,
+            namingOf(false, mind.id).chosen,
             new Set(scopeOf(pairing, undefined)),
             deps.liveDocuments(),
           );

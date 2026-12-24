@@ -29,6 +29,7 @@ export function setupFinalWiring(ctx: Stage35) {
     content,
     db,
     documents,
+    gatedAutoTitle,
     handedFiles,
     handedMarks,
     leftEmptyNotes,
@@ -111,7 +112,10 @@ export function setupFinalWiring(ctx: Stage35) {
       };
     },
     allowFixQuote,
-    mind: (mindId) => minds.list().find((each) => each.id === mindId) ?? checkTargets.mind(mindId),
+    mind: (mindId) => {
+      const mind = minds.list().find((each) => each.id === mindId);
+      return mind ? { ...mind, autoTitle: gatedAutoTitle(mind) } : checkTargets.mind(mindId);
+    },
     keepRequest: (request) => agents.keepRequest(request),
     askedToCheck: (pairingId, mindId) => agents.askedToCheck(pairingId, mindId),
     openLink: adapters.agents?.openLink ?? null,

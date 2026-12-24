@@ -52,6 +52,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     library,
     listedMinds,
     makeMind,
+    mayLeaveOut,
     meetingFill,
     minds,
     newestHandedNote,
@@ -173,13 +174,13 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     keptCitationTexts: () => documents.keptCitationTexts(),
     citationsMade: (citations) => citedPages.citationsMade(citations),
     minds: () => {
-      const listed = listedMinds().filter((mind) => isKnownKind(mind.kind));
-      if (!wall.hasAnyWall()) return listed;
-      return listed.map((mind) =>
-        mind.title === "" && mind.autoTitle !== ""
-          ? { ...mind, autoTitle: gatedAutoTitle(mind) }
-          : mind,
-      );
+      const walled = wall.hasAnyWall();
+      return listedMinds().flatMap((mind) => {
+        if (!isKnownKind(mind.kind)) return [];
+        const gated =
+          mind.title === "" && mind.autoTitle !== "" && (walled || mayLeaveOut(mind.id));
+        return [gated ? { ...mind, autoTitle: gatedAutoTitle(mind) } : mind];
+      });
     },
     fileCheckTarget: checkTargets.mind,
     savedAgain: (check, stop) => late.checkedFileNow.outside(check, stop),

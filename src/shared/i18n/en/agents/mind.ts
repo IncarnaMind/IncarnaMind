@@ -7,6 +7,10 @@ export const messages = {
   "agents.mind.fromOutOfRange": "{from} isn’t in this note: its paragraphs are {first} to {last}.",
   "agents.mind.left":
     "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.mind.leftOut": "(the User left this paragraph out of what an AI is given)",
+  "agents.mind.leftOutChosen":
+    "(the User left this paragraph out of what an AI is given, but chose these words in it: a change here replaces only them)",
+  "agents.mind.leftOutMany": "(the User left these out of what an AI is given)",
   "agents.mind.leftNamed":
     "Not the whole note: {count} of its {total} characters remain from {from}. Read on with named: true and from “{from}”.",
   "agents.mind.leftNamedMid":
