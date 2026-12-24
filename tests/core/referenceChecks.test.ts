@@ -779,6 +779,25 @@ describe("Reading a reference as written", () => {
     );
   });
 
+  // protects=a title that goes on after its question mark is read whole, and the journal after one that ends there is no part of it (#5143); fails_when=a search or a match goes by the question alone, or by the journal's name too
+  test.each([
+    [
+      "Lindgren, K. (2021). Who switches the display off? Attrition in feedback trials. Everyday Energy, 14(4), 101–104.",
+      "Who switches the display off? Attrition in feedback trials",
+    ],
+    [
+      "林小雨 (2021). 谁关掉了显示屏？反馈试验中的流失. 日常能源, 14(4), 101–104.",
+      "谁关掉了显示屏？反馈试验中的流失",
+    ],
+    ["Doe, J. (2019). Is attention all you need? Nature, 5, 1–3.", "Is attention all you need?"],
+    [
+      "Doe, J. (2019). Is attention all you need? Nature Communications. https://doi.org/10.1000/x",
+      "Is attention all you need?",
+    ],
+  ])("a title with a question in it: %s", (entry, title) => {
+    expect(titleOf(entry)).toBe(title);
+  });
+
   // protects=a list ends at the first paragraph that isn't a reference, so an appendix after it isn't looked up; fails_when=the appendix's text is taken for a reference; no_claim=none beyond protects.
   test("its list ends where the references do", () => {
     const blocks = [

@@ -111,6 +111,15 @@ const YEAR_IN_DATE = new RegExp(
   ].join("|"),
   "giu",
 );
+/**
+ * The year beside a volume in a running header: "14 (2021) 101–104", "Vol. 14, No. 2, 2021",
+ * "14(4), 2021", "2021, 45(3)". A number a dash follows is a page: "114(4), 2021–2035".
+ */
+const YEAR_BY_VOLUME = [
+  /\d\s*[,，]?\s*[(（]((?:19|20)\d{2})[)）]/u,
+  /(?:\bvol(?:ume)?\.?\s*\d+(?:\s*,?\s*(?:no\.|issue)\s*\d+)?|\d\s*[(（]\d+[)）])\s*[,，]?\s*((?:19|20)\d{2})(?!\d|\s*[—–\-~～:：])/iu,
+  /(?<!\d|[—–\-~～]\s*)((?:19|20)\d{2})\s*[,，]\s*(?:vol\.?\s*)?\d+\s*[(（]\d+[)）]/iu,
+];
 /** The end of a range of years before a date's year: "2020—" in "2020—2024 年". */
 const RANGE_BEFORE = /(?:19|20)\d{2}\s*年?\s*[—–\-~～至到]\s*$/u;
 const CHINESE_DIGITS: Readonly<Record<string, string>> = {
@@ -292,6 +301,14 @@ function institutionOf(lines: readonly PageLine[]): string | null {
  * nor the end of a range ("2020—2024 年"), nor when the paper was received or accepted. Years in
  * Chinese numerals ("二〇二六年五月") count.
  */
+function yearByVolume(text: string): string | null {
+  for (const pattern of YEAR_BY_VOLUME) {
+    const year = pattern.exec(text)?.[1];
+    if (year) return year;
+  }
+  return null;
+}
+
 function yearOf(lines: readonly PageLine[]): string | null {
   const yearIn = (line: PageLine): string | null => {
     if (OTHER_DATE.test(line.text)) return null;
@@ -305,7 +322,7 @@ function yearOf(lines: readonly PageLine[]): string | null {
         .replace(/[\d\s月日.,，]/gu, "");
       if (line.top < TOP || rest.length <= 12 || DATE_LABEL.test(line.text)) return year;
     }
-    return null;
+    return line.top < TOP ? yearByVolume(line.text) : null;
   };
   const labelled = lines.filter((line) => DATE_LABEL.test(line.text));
   for (const line of [...labelled, ...lines]) {
