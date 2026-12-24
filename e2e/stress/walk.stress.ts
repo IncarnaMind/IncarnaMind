@@ -1088,8 +1088,9 @@ class Walk {
     }
     if (now.controls.some((each) => each.key.startsWith("note-check-stop"))) this.judged.clear();
     for (const mark of now.marks)
-      if (UNSETTLED.test(mark.state)) this.judged.delete(mark.id);
-      else if (!this.judged.has(mark.id)) this.judged.set(mark.id, mark.sentence);
+      if (mark.state === "checking") this.judged.delete(mark.id);
+      else if (!UNSETTLED.test(mark.state) && !this.judged.has(mark.id))
+        this.judged.set(mark.id, mark.sentence);
     this.compareWords(now, step);
     this.shown.set(page, new Set(Object.keys(now.notes)));
     await this.compareClosed(page, now, step);
@@ -1192,7 +1193,7 @@ class Walk {
     if (look.layers.length > 0) {
       // A dialog is walked through while it has something new; then it is left more often.
       const fresh = able.some((each) => each.onTop && !this.pressed.has(each.key));
-      const leaves = fresh ? 0.05 : 0.3;
+      const leaves = fresh ? 0.02 : 0.3;
       if (die < leaves) return at(die < leaves * 0.6 ? "escape" : "close");
       if (die < 0.9)
         return {
@@ -1228,7 +1229,7 @@ class Walk {
     // What just came up comes first, as it does for someone who opened it.
     const at = this.steps.at(-1)?.n ?? 0;
     const weight = (key: string) =>
-      (at - (this.since.get(key) ?? at) < NEW_FOR ? 6 : 1) /
+      (at - (this.since.get(key) ?? at) < NEW_FOR ? 10 : 1) /
       (1 + (this.pressed.get(key) ?? 0)) ** 2;
     let left = next() * kinds.reduce((sum, key) => sum + weight(key), 0);
     const key =
