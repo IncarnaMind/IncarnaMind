@@ -8,6 +8,7 @@ import type { CoreApi } from "../api";
 import { contentKindOf } from "../documents/formats/sniff";
 import { InvalidInputError, NotFoundError } from "../errors";
 import { writeupPlan } from "../meetings/writeupTemplates";
+import { createNoteConversationSearch } from "../noteConversationSearch";
 import { keepLastPickInNotes } from "../providers/lastPick";
 import { createNoteModelPicks } from "../providers/noteModelPicks";
 import { addedCounts } from "../usageTracking";
@@ -39,6 +40,7 @@ export function setupFinalWiring(ctx: Stage35) {
     mindIndex,
     minds,
     now,
+    ownAiConversations,
     scopeItemName,
     settings,
     usageData,
@@ -241,6 +243,12 @@ export function setupFinalWiring(ctx: Stage35) {
     },
     log: adapters.log ?? silentLogger,
   });
+  const noteConversationSearch = createNoteConversationSearch({
+    db,
+    conversations: () => ownAiConversations.list(),
+    reportError: (error) => console.error(error),
+  });
+  noteConversationSearch.start();
   mindIndex.start();
   citedIn.start();
   leftEmptyNotes.purge();
@@ -251,6 +259,7 @@ export function setupFinalWiring(ctx: Stage35) {
     convertedCopy,
     discardWordCopy,
     filePathOf,
+    noteConversationSearch,
     noteModelPicks,
     olderOfficeTarget,
     skippedForShowing,

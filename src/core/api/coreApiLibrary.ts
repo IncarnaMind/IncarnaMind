@@ -65,6 +65,7 @@ import type {
   RenamedCheckpoint,
   UnboundFolder,
 } from "./minds";
+import type { NoteConversationMatch } from "./noteCheckEvents";
 import type { AgentChangeStep } from "./noteTurns";
 import type { Money } from "./providers";
 import type {
@@ -406,6 +407,12 @@ export interface LibraryCoreApi {
    */
   searchConversations(query: string): Promise<ConversationMatch[]>;
   /**
+   * ⌘K's "In your conversations": the conversations the sidebar lists that hold every word of
+   * `query`, as `searchMinds` reads it, newest first, at most 100. The User's own search: no AI's
+   * tool may use it.
+   */
+  searchNoteConversations(query: string): Promise<NoteConversationMatch[]>;
+  /**
    * ⌘K's "In your notes": the Minds, not deleted, whose Blocks hold every word of `query`
    * (English and Chinese, as Document search reads them; the last letters of each word may be
    * still to type), best match first, at most 100. Blocks are searched as they are now: words
@@ -640,6 +647,7 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   listConversations: true,
   getConversation: true,
   searchConversations: true,
+  searchNoteConversations: true,
   searchMinds: true,
   listMindSnippets: true,
   readMindContents: true,
