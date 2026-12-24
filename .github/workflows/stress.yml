@@ -247,6 +247,12 @@ jobs:
         with:
           suite: walk-${{ matrix.job.name }}
           script: stress:walk
+      - name: Upload what was walked
+        uses: actions/upload-artifact@v7
+        with:
+          name: stress-walk-${{ matrix.job.name }}
+          path: test-results/walk/
+          retention-days: 7
 
   summary:
     name: Summarize stress suites

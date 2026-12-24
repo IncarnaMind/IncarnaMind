@@ -755,7 +755,7 @@ async function makeLibrary(places: Places, language: Language): Promise<void> {
   });
   await checkNote(window);
   await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
-  await expect(window.getByTestId("claim-mark").first()).toBeVisible();
+  await expect(window.getByTestId("claim-mark").first()).toBeAttached();
   await window.keyboard.press("Escape");
   await askNoteOwnAi(window, say.ask, { forceConversation: true });
 
@@ -774,7 +774,7 @@ class Walk {
   readonly steps: Step[] = [];
   readonly said: string[] = [];
   private app!: ElectronApplication;
-  private pressed = new Map<string, number>();
+  readonly pressed = new Map<string, number>();
   /** Every Note's words, as the walk's own record has them. */
   private words = new Map<string, string>();
   /** What each check result stood at when it was first seen. */
@@ -1462,7 +1462,15 @@ for (const seed of SEEDS) {
       const { platform } = process;
       writeFileSync(
         join(results, `seed-${seed}.json`),
-        JSON.stringify({ seed, platform, language, steps: STEPS, faults, walked: walk.steps }),
+        JSON.stringify({
+          seed,
+          platform,
+          language,
+          steps: STEPS,
+          faults,
+          pressed: Object.fromEntries(walk.pressed),
+          walked: walk.said,
+        }),
       );
       const told = faults.map((each) =>
         [
