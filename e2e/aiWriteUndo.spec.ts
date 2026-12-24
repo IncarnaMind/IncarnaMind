@@ -561,6 +561,10 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await undoKey(window);
         await expect(frontMind(window)).toContainText(second);
         await expect(frontMind(window)).not.toContainText(written);
+
+        // What it was based on opens the conversation, where the files it left out are named.
+        await pointAndClick(window, box.getByTestId("note-ask-unread"));
+        await expect(box.getByTestId("note-ask-panel")).toContainText(copy.ask);
       } finally {
         await app.close();
       }
