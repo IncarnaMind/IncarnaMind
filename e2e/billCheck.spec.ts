@@ -128,9 +128,9 @@ for (const words of CASES) {
 
       await pointAndClick(window, window.getByTestId("file-check").getByTestId("note-check"));
       const card = window.getByTestId("file-check-card");
-      const adds = card.getByTestId("health-worksOut");
+      const adds = card.getByTestId("file-health-worksOut");
       await expect(adds).toHaveText(words.adds, { timeout: 60_000 });
-      await expect(card.getByTestId("health-look")).toHaveCount(0);
+      await expect(card.getByTestId("file-health-look")).toHaveCount(0);
       await still("file-card");
       await opened(adds);
       await still("file-total");
@@ -152,7 +152,7 @@ for (const words of CASES) {
       await expect(inNote).toHaveCount(0);
       await pointAndClick(window, noteCheck(window));
       // The line itself, the three figures under it and the amount in words.
-      await expect(window.getByTestId("check-card").getByTestId("health-outdated")).toHaveAttribute(
+      await expect(window.getByTestId("check-card").getByTestId("health-toCheck")).toHaveAttribute(
         "data-count",
         "5",
       );
