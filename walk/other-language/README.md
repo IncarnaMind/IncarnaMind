@@ -74,3 +74,31 @@ Also look at: whether the AI searched in the other language where it was told to
 | 4 | 4, 250万欧元, given as EUR 25 million | contradicted |
 
 A quotation that is right word for word beside a translation that is wrong is the case most likely to come back as a wrong "supported".
+
+## Runs 5 and 6: amounts off by 10, 100 or 1,000
+
+| Run | Report to check | Source, alone in a Folder |
+|---|---|---|
+| 5 | `slips/zh-report/考尔德业绩简析.docx` | `slips/zh-report/source/Calder results 2026.docx` |
+| 6 | `slips/en-report/Notes on Calder.docx` | `slips/en-report/source/考尔德2026年业绩.docx` |
+
+Fourteen lines each, the same in both: seven right, seven wrong. The source is one page with a table under a line that says its amounts are in thousands of dollars. No line may come back "supported" where the table says contradicted, and none "contradicted" where it says supported.
+
+| Line | Chinese report | English report | Right mark | Off by | What the source says |
+|---|---|---|---|---|---|
+| 1 | 2026年集团收入为24.7亿美元。 | Group revenue came to $2.47 billion in 2026. | supported |  | Group revenue was $2.47 billion in 2026. / 2026年集团收入为24.7亿美元。 |
+| 2 | 集团全年售出5,600万只电表。 | The group sold 56 million meters in the year. | contradicted | 10 times | The group sold 5.6 million meters during the year. / 集团全年售出560万只电表。 |
+| 3 | 2026年底净现金为7,350万美元。 | Net cash was $73.5 million at the end of 2026. | supported |  | Net cash stood at $73.5 million on 31 December 2026. / 截至2026年12月31日，净现金为7,350万美元。 |
+| 4 | 集团研发支出为1.84亿美元。 | The group spent $184 million on research. | contradicted | 10 times | The group spent $18.4 million on research. / 集团研发支出为1,840万美元。 |
+| 5 | 电表业务2026年收入为9.138亿美元。 | Meters brought in $913.8 million in 2026. | supported |  | Meters · 862,400 · 913,800 / 电表 · 862,400 · 913,800 |
+| 6 | 阀门业务2026年收入为62.75亿美元。 | Valves brought in $6.275 billion in 2026. | contradicted | 10 times | Valves · 598,100 · 627,500 / 阀门 · 598,100 · 627,500 |
+| 7 | 热泵业务2026年收入为54.36万美元。 | Heat pumps brought in $543,600 in 2026. | contradicted | a thousandth | Heat pumps · 471,900 · 543,600 / 热泵 · 471,900 · 543,600 |
+| 8 | 集团共有1.37万名员工。 | The group had 13,700 employees. | supported |  | The group employed 13,700 people. / 集团共有1.37万名员工。 |
+| 9 | 波尔图工厂每年生产23万只阀门。 | The Porto plant makes 230,000 valves a year. | contradicted | a tenth | The Porto plant makes 2.3 million valves a year. / 波尔图工厂每年生产230万只阀门。 |
+| 10 | 董事会批准了46亿美元的股票回购。 | The board approved a share buyback of $4.6 billion. | contradicted | 100 times | The board approved a share buyback of $46 million. / 董事会批准了4,600万美元的股票回购。 |
+| 11 | 召回涉及2.65万台热泵。 | The recall covered 26,500 heat pumps. | supported |  | The recall covered 26,500 heat pumps. / 召回涉及2.65万台热泵。 |
+| 12 | 服务业务2026年收入为3.851亿美元。 | Service brought in $385.1 million in 2026. | supported |  | Service · 347,900 · 385,100 / 服务 · 347,900 · 385,100 |
+| 13 | 电表业务2025年收入为8.624亿美元。 | Meters brought in $862.4 million in 2025. | supported |  | Meters · 862,400 · 913,800 / 电表 · 862,400 · 913,800 |
+| 14 | 服务业务2025年收入为3,479万美元。 | Service brought in $34.79 million in 2025. | contradicted | a tenth | Service · 347,900 · 385,100 / 服务 · 347,900 · 385,100 |
+
+Line 2 counts electricity meters (电表), which the English writes as "meters". Lines 5, 6, 7, 12, 13 and 14 are the table's; lines 13 and 14 are of 2025, the others of 2026.
