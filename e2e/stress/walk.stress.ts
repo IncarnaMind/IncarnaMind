@@ -246,11 +246,25 @@ function installLook(strings: [string, string, string][]): void {
     return { exact, filled };
   });
 
+  /** Whether scrolling what holds it brings it out from under what floats over it. */
+  const scrollsClear = (element: Element, over: Element) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    for (let up = element.parentElement; up && !up.contains(over); up = up.parentElement) {
+      if (!/auto|scroll/.test(getComputedStyle(up).overflowY)) continue;
+      let cover = over;
+      while (cover.parentElement && !cover.parentElement.contains(up)) cover = cover.parentElement;
+      const box = cover.getBoundingClientRect();
+      const below = up.scrollHeight - up.clientHeight - up.scrollTop;
+      return below >= bottom - box.top || up.scrollTop >= box.bottom - top;
+    }
+    return false;
+  };
   const seen = (element: Element) =>
     element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   const named = (element: Element | null): string => {
     const from = element?.closest("[data-testid]");
-    if (!from) return element?.tagName.toLowerCase() ?? "";
+    if (!from)
+      return element?.getAttribute("aria-label") ?? (element?.className || element?.tagName) ?? "";
     return `${from.getAttribute("data-testid")}`;
   };
   const words = (element: Element) =>
@@ -314,7 +328,10 @@ function installLook(strings: [string, string, string][]): void {
     const wrong: Wrong[] = [];
     const say = (kind: string, element: Element, text = words(element)) =>
       wrong.push({ kind, where: named(element), text });
-    const layers = [...document.querySelectorAll(LAYERS)].filter(seen);
+    // What is leaving is drawn on in an inert layer of its own.
+    const layers = [...document.querySelectorAll<HTMLElement>(LAYERS)].filter(
+      (each) => seen(each) && !each.inert,
+    );
     const modal = layers.findLast((each) => each.matches("dialog:modal"));
 
     const controls: Control[] = [];
@@ -330,7 +347,11 @@ function installLook(strings: [string, string, string][]): void {
         const cover = at.over.closest(
           `${LAYERS}, [role="status"], [role="alert"], [role="tooltip"]`,
         );
-        if (getComputedStyle(element).pointerEvents !== "none" && (!cover || cover === own))
+        if (
+          getComputedStyle(element).pointerEvents !== "none" &&
+          (!cover || cover === own) &&
+          !scrollsClear(element, at.over)
+        )
           say(`covered by ${named(at.over)}`, element);
         continue;
       }
@@ -378,8 +399,10 @@ function installLook(strings: [string, string, string][]): void {
         (each) => each.nodeType === Node.TEXT_NODE && each.textContent?.trim(),
       );
       if (texts.length === 0) continue;
-      for (const each of texts) spoken(element, each.textContent ?? "");
       const own = element.getBoundingClientRect();
+      // Said to a screen reader once, and left as it was said.
+      if ((own.width <= 2 || own.height <= 2) && element.closest('[role="status"]')) continue;
+      for (const each of texts) spoken(element, each.textContent ?? "");
       if (own.width <= 2 || own.height <= 2) continue;
       if (modal && !modal.contains(element)) continue;
       const range = document.createRange();
@@ -510,7 +533,10 @@ function installLook(strings: [string, string, string][]): void {
   (globalThis as unknown as { walk: { look: () => Look } }).walk = { look };
 }
 
-const STRINGS = (Object.keys(en) as (keyof typeof en)[]).map((key) => [en[key], zhCN[key], key]);
+/** A Transcript keeps the name it got when it was made, as a file does, in that day's language. */
+const STRINGS = (Object.keys(en) as (keyof typeof en)[])
+  .filter((key) => !key.startsWith("meetings.transcript.name"))
+  .map((key) => [en[key], zhCN[key], key]);
 
 const schema = getSchema(noteExtensions());
 
