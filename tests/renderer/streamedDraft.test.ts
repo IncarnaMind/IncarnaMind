@@ -1725,6 +1725,28 @@ describe("Short Citation handles in a streamed Note draft (#4153)", () => {
     );
   });
 
+  // protects=a checklist an AI writes shows its boxes while it streams, as the editor draws it once landed (#3602); fails_when=the items show as bullets or as “[ ]” until the write lands
+  it("draws a checklist with its boxes while it streams (#3602)", () => {
+    const dom = new IncrementalDraftDom({
+      doc: document,
+      mode: "apply",
+      wordLookKey: null,
+      draftId: "c1:tasks",
+      partIndex: 0,
+    });
+    for (const part of ["- [", "x] Send the rota\n- [ ", "] Book the ", "room"]) dom.append(part);
+    const items = [...dom.root.querySelectorAll("li")];
+    expect(items.map((each) => each.getAttribute("data-checked"))).toEqual(["true", "false"]);
+    expect(items.map((each) => each.querySelector("label > input")?.getAttribute("type"))).toEqual([
+      "checkbox",
+      "checkbox",
+    ]);
+    expect(items.map((each) => each.querySelector("div")?.textContent)).toEqual([
+      "Send the rota",
+      "Book the room",
+    ]);
+  });
+
   // protects=StreamedDraft toggles data-streamed-draft on .mind-editor and .mind-editor-frame while a draft widget is active so styles.css needs no :has() on the editor frame (#1741); fails_when=data-streamed-draft is missing while streaming or sticks after drop/destroy
   it("toggles data-streamed-draft on .mind-editor and .mind-editor-frame while a draft widget is mounted (#1741)", () => {
     const frame = document.createElement("div");

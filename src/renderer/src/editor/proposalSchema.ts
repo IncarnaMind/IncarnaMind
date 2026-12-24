@@ -12,6 +12,7 @@ import {
   PROPOSAL_INSERT_MARK,
   WORD_CHANGE_ID,
 } from "../../../core/api";
+import { LIST_ITEMS, LISTS } from "../../../shared/emptiedLists";
 import { ySyncOf } from "../../../shared/markKeys";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { proposalRollbackUndoPlugin } from "./proposalRollbackUndo";
@@ -27,6 +28,7 @@ export const PROPOSAL_NODE_TYPES = [
   ...NOTE_BLOCK_TYPES,
   NOTE_TAB_NODE,
   "listItem",
+  "taskItem",
   "tableRow",
   "tableHeader",
   "tableCell",
@@ -96,12 +98,7 @@ export const ProposalDelete = Mark.create({
 });
 
 /** Blocks that hold others: a Block the User adds inside one keeps it as it is. */
-const HOLDERS: ReadonlySet<string> = new Set([
-  "listItem",
-  "bulletList",
-  "orderedList",
-  "blockquote",
-]);
+const HOLDERS: ReadonlySet<string> = new Set([...LISTS, ...LIST_ITEMS, "blockquote"]);
 
 /**
  * A Block with no text: an empty paragraph or heading, or a list item or quote of only those. A
