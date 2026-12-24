@@ -154,6 +154,8 @@ interface Step {
   /** The control pressed, by what it is and what it says. */
   key?: string;
   name?: string;
+  /** Which of those that are and say the same: rows of a list often do. */
+  nth?: number;
   /** What is typed, the keys pressed, or how much is erased. */
   words?: string;
   enter?: boolean;
@@ -195,6 +197,8 @@ interface Look {
   wrong: Wrong[];
   /** The dialogs and menus open, from the bottom up. */
   layers: string[];
+  /** What the one on top says: one may follow another, or a press take a line out of it. */
+  onTop: string;
   /** What says it is working: a turning or pulsing mark, "Checking…". */
   working: string[];
   marks: Mark[];
@@ -228,7 +232,7 @@ function installLook(strings: [string, string, string][]): void {
     '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"], [data-testid="version-note-readonly"]';
   /** What floats over the page for a while and goes by itself or by its own button. */
   const FLOATS =
-    '[role="status"], [role="alert"], [role="tooltip"], .sidebar-panel[data-hidden], [data-testid="find-bar"], [data-testid="export-result"]';
+    '[role="status"], [role="alert"], [role="tooltip"], .sidebar-panel[data-hidden], [data-testid="find-bar"], [data-testid="export-result"], [data-testid="meeting-sheet"], .change-card-narrow, .note-ask[data-upward-open]';
   /** What moves for as long as a meeting records. */
   const RECORDS =
     '[data-testid^="meeting-foot"], [data-testid^="meeting-sheet"], [data-testid^="mind-tab"]';
@@ -268,6 +272,8 @@ function installLook(strings: [string, string, string][]): void {
   const scrollsUnder = (element: Element, over: Element) => {
     for (let up = element.parentElement; up && !up.contains(over); up = up.parentElement)
       if (/auto|scroll/.test(getComputedStyle(up).overflowY)) return true;
+    for (let up: Element | null = over; up && !up.contains(element); up = up.parentElement)
+      if (getComputedStyle(up).position === "sticky") return true;
     return false;
   };
   const seen = (element: Element) =>
@@ -420,7 +426,7 @@ function installLook(strings: [string, string, string][]): void {
       else if (/^[a-z]\w+(?:\.[\w-]+)+$/.test(said) && keys.has(said))
         say("not words for a person", element, said);
       else if (
-        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|calendar-choice)$/.test(
+        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|calendar-choice|sidebar-conversation-open)$/.test(
           named(element),
         )
       )
@@ -572,6 +578,7 @@ function installLook(strings: [string, string, string][]): void {
       controls,
       wrong,
       layers: layers.map((each) => `${named(each)} ${each.getAttribute("role") ?? "dialog"}`),
+      onTop: layers.at(-1)?.innerText ?? "",
       working: [...working],
       marks,
       notes,
@@ -583,11 +590,12 @@ function installLook(strings: [string, string, string][]): void {
   (globalThis as unknown as { walk: WalkInWindow }).walk = { look, bring };
 }
 
-/** Names and requests the app wrote for the User: they stay in the language of the day. Zoom is a name. */
+/** Names and requests the app wrote for the User: they stay in the language of the day. */
 const KEPT_AS_WRITTEN =
-  /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|meetings\.foot\.writeNotesR|aiStatement\.)/;
+  /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|mindSource\.fileLine|meetings\.foot\.writeNotesR|aiStatement\.)/;
+const NAMES: readonly string[] = ["Zoom", "Google Calendar"];
 const STRINGS = (Object.keys(en) as (keyof typeof en)[])
-  .filter((key) => !KEPT_AS_WRITTEN.test(key) && en[key] !== "Zoom")
+  .filter((key) => !KEPT_AS_WRITTEN.test(key) && !NAMES.includes(en[key]))
   .map((key) => [en[key], zhCN[key], key]);
 
 const schema = getSchema(noteExtensions());
@@ -916,6 +924,8 @@ class Walk {
   /** What each check result stood at when it was first seen. */
   private judged = new Map<string, string>();
   private last: Look | null = null;
+  /** The kinds of control that were there before the last step. */
+  private known = new Set<string>();
   private logRead = 0;
   private slowest = 0;
 
@@ -1074,6 +1084,7 @@ class Walk {
     for (const mark of now.marks)
       if (!this.judged.has(mark.id)) this.judged.set(mark.id, mark.sentence);
     this.compareWords(now, step);
+    if (this.last) this.known = new Set(this.last.controls.map((each) => each.key));
     this.last = now;
     this.lastPage = page;
     const log = this.log();
@@ -1174,7 +1185,9 @@ class Walk {
   private oneOf(able: readonly Control[], { next, pick }: Rng): Partial<Step> & { kind: Kind } {
     const kinds = [...new Set(able.map((each) => each.key))].toSorted();
     if (kinds.length === 0) return { kind: "escape" };
-    const weight = (key: string) => 1 / (1 + (this.pressed.get(key) ?? 0)) ** 2;
+    // What the last step brought up comes first, as it does for someone who just opened it.
+    const weight = (key: string) =>
+      (this.known.has(key) ? 1 : 6) / (1 + (this.pressed.get(key) ?? 0)) ** 2;
     let left = next() * kinds.reduce((sum, key) => sum + weight(key), 0);
     const key =
       kinds.find((each) => {
@@ -1182,7 +1195,10 @@ class Walk {
         return left <= 0;
       }) ?? "";
     const target = pick(able.filter((each) => each.key === key));
-    return { kind: next() < 0.05 ? "menu" : "press", key, name: target.name };
+    const nth = able
+      .filter((each) => each.key === key && each.name === target.name)
+      .indexOf(target);
+    return { kind: next() < 0.05 ? "menu" : "press", key, name: target.name, nth };
   }
 
   private describe(step: Step): string {
@@ -1217,9 +1233,10 @@ class Walk {
 
   /** The control a step presses, scrolled to when it lies out of view. */
   private async onScreen(page: Page, step: Step): Promise<Control | undefined> {
-    const find = (controls: readonly Control[]) =>
-      controls.find((each) => each.key === step.key && each.name === step.name) ??
-      controls.find((each) => each.key === step.key);
+    const find = (controls: readonly Control[]) => {
+      const alike = controls.filter((each) => each.key === step.key && each.name === step.name);
+      return alike[step.nth ?? 0] ?? alike[0] ?? controls.find((each) => each.key === step.key);
+    };
     const target = find((await this.look(page)).controls);
     if (target?.away === undefined) return target;
     await page.evaluate(
@@ -1227,7 +1244,8 @@ class Walk {
       target.away,
     );
     await page.waitForTimeout(200);
-    return find((await this.look(page)).controls.filter((each) => each.away === undefined));
+    const brought = find((await this.look(page)).controls);
+    return brought?.away === undefined ? brought : undefined;
   }
 
   /** Puts the caret at the end of a line of a Note on the screen; its Note, or null with none there. */
@@ -1270,11 +1288,22 @@ class Walk {
     }, id);
   }
 
+  private caret(page: Page, id: string): Promise<string> {
+    return page.evaluate((mindId) => {
+      const dom = document.querySelector(`[data-mind-id="${mindId}"] [data-testid="mind-editor"]`);
+      const now = (dom as unknown as { editor?: Editor } | null)?.editor?.state.selection;
+      return now
+        ? `at ${now.$from.parentOffset} of ${now.$from.parent.content.size} in a ${now.$from.parent.type.name}${now.empty ? "" : `, ${now.to - now.from} selected`}`
+        : "nowhere";
+    }, id);
+  }
+
   private async write(page: Page, step: Step): Promise<void> {
     const id = await this.intoNote(page, step.place ?? 0);
     if (!id) return;
     const before = await this.noteWords(page, id);
     if (before === null) return;
+    const caret = await this.caret(page, id);
     const typed = step.kind === "type" ? ` ${step.words}` : "";
     const erased = step.size?.[0] ?? 0;
     if (typed) await page.keyboard.type(typed);
@@ -1289,7 +1318,7 @@ class Walk {
     this.found({
       kind: typed ? "typed words are not in the Note as typed" : "erasing took other words",
       where: "note",
-      text: `${typed || erased}: ${difference(before, after)}`,
+      text: `${typed || erased} ${caret}: ${difference(before, after)}`,
     });
   }
 
@@ -1344,7 +1373,7 @@ class Walk {
         if (!top) return;
         await page.waitForTimeout(350);
         const now = await this.look(page);
-        if (now.layers.join() !== before.layers.join()) return;
+        if (now.layers.join() !== before.layers.join() || now.onTop !== before.onTop) return;
       }
       // Whether a Linked folder may take new files is remembered, so it must be answered.
       if (!top || top.startsWith("file-write-dialog")) return;
@@ -1363,7 +1392,7 @@ class Walk {
     await this.pressAt(page, out.x, out.y);
     await page.waitForTimeout(700);
     const now = await this.look(page);
-    if (now.layers.join() === before.layers.join())
+    if (now.layers.join() === before.layers.join() && now.onTop === before.onTop)
       this.found({ kind: "its own button does not close it", where: top, text: out.name });
   }
 
