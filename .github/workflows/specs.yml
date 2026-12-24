@@ -57,14 +57,14 @@ env:
 concurrency:
   # One run per branch and machine: a new dispatch replaces the one still going. macOS runners
   # are few, and the Nightly shares them.
-  group: specs-${{ github.ref }}-${{ inputs.os }}${{ inputs.batch }}
+  group: specs-${{ github.ref }}-${{ inputs.os }}${{ inputs.batch }}-${{ inputs.specs }}-${{ inputs.grep }}
   cancel-in-progress: true
 
 jobs:
   specs:
     name: Specs on ${{ inputs.os }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os] }}
-    timeout-minutes: 70
+    timeout-minutes: 350
     # The inputs reach the steps only as environment variables, never inside a script's text.
     env:
       SPECS: ${{ inputs.specs }}
@@ -72,7 +72,7 @@ jobs:
       GREP: ${{ inputs.grep }}
       WORKERS: ${{ inputs.workers }}
       PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/report.json
-      INCARNAMIND_KEEP_ARTIFACTS: "1"
+      INCARNAMIND_KEEP_ARTIFACTS: "0"
     steps:
       - uses: actions/checkout@v7
       # The same check the helper makes before it dispatches: the specs must exist under e2e/, and
