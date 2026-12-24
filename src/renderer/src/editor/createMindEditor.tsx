@@ -18,11 +18,9 @@ import {
 } from "../../../core/api";
 import { writingTime } from "../../../shared/blockTimes";
 import { figureRunsFor } from "../../../shared/figureRuns";
-import { askedInThisWindow } from "../askedChanges";
 import { shortcutLabel } from "../commands/keymap";
 import { citationNumbersShown } from "../commands/page";
 import { meetingTemplateSlashItems } from "../components/meetings/MeetingTemplatePicker";
-import { useConversations } from "../conversations";
 import { core } from "../core";
 import { drawnCommentIds } from "../earlierComments";
 import { translateNow } from "../i18n";
@@ -379,9 +377,7 @@ export function createMindEditor({
       QuestionFold.configure({ mindId }),
       ProposalReview.configure({
         translate: translateNow,
-        asked: (current, request) =>
-          askedInThisWindow(current, request, useConversations.getState().messages) ||
-          writingAsAsked(doc, mindId, request),
+        asked: (_current, request) => writingAsAsked(doc, mindId, request),
       }),
       ReviewPick,
       ProposalRewrites.configure({ translate: translateNow }),

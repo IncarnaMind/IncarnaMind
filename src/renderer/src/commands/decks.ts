@@ -9,7 +9,6 @@ export const deckCommands: readonly Command[] = [
     group: "main",
     when: () => viewerHandleInUse("deckAsk", useAppStore.getState().layout) !== null,
     reversible: true,
-    assistant: false,
     run: () => {
       viewerHandleInUse("deckAsk", useAppStore.getState().layout)?.focus();
     },
@@ -20,7 +19,6 @@ export const deckCommands: readonly Command[] = [
     group: "main",
     when: () => Boolean(viewerHandleInUse("deckProposal", useAppStore.getState().layout)?.confirm),
     reversible: true,
-    assistant: false,
     run: () => {
       viewerHandleInUse("deckProposal", useAppStore.getState().layout)?.confirm?.();
     },
@@ -31,7 +29,6 @@ export const deckCommands: readonly Command[] = [
     group: "main",
     when: () => viewerHandleInUse("deckProposal", useAppStore.getState().layout) !== null,
     reversible: true,
-    assistant: false,
     run: () => {
       viewerHandleInUse("deckProposal", useAppStore.getState().layout)?.reject();
     },

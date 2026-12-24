@@ -1,19 +1,13 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import {
-  type AnswerToolCall,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
 import { INLINE_CODE_MARK } from "../../src/shared/aiText";
-import {
-  appliedAsAsked,
-  askedFor,
-  ownTextRemoved,
-  waitsForUser,
-} from "../../src/shared/askedChanges";
+import { askedFor, ownTextRemoved, turnWaits, waitsForUser } from "../../src/shared/askedChanges";
 import { recordProposalRequest } from "../../src/shared/proposals";
 
 const MIND = "mind-1";
@@ -40,41 +34,23 @@ function mindHolding(
   return doc;
 }
 
-const editCall = (mindId: string, request: string): AnswerToolCall => ({
-  id: "call-1",
-  tool: "edit_mind",
-  source: "minds",
-  input: {},
-  status: "done",
-  resultCount: null,
-  mindChange: { mindId, created: false, request, proposals: 1 },
-});
-
 describe("Whether the window applies an asked-for change at once (#880)", () => {
-  // protects=a change that takes out most of the User's own text isn't applied, even though the User asked for it, so the core and the evals never read it as made; fails_when=it reads as applied; no_claim=how the window applies a change.
-  test("a held change isn't applied", () => {
-    const doc = mindHolding("The pension paragraph goes.", { removes: true });
-    expect(askedFor(doc, REQUEST)).toBe(true);
-    expect(appliedAsAsked(doc, { mindId: MIND, request: REQUEST }, [editCall(MIND, REQUEST)])).toBe(
-      false,
-    );
+  // protects=a change that takes out most of the User's own text waits for them, though they asked for it; one that keeps most of it applies; fails_when=the window or the agent is told otherwise; no_claim=how the window applies a change.
+  test("a change that takes out most of the User's text waits; one that keeps it doesn't", () => {
+    const removing = mindHolding("The pension paragraph goes.", { removes: true });
+    expect(askedFor(removing, REQUEST)).toBe(true);
+    expect(turnWaits(removing, new Set([REQUEST]), MIND)).toBe(true);
+    const keeping = mindHolding("The pension paragraph goes.");
+    expect(turnWaits(keeping, new Set([REQUEST]), MIND)).toBe(false);
   });
 
-  // protects=an asked-for change that keeps most of the text is applied; fails_when=it reads as waiting, so a claim it backs is flagged; no_claim=none beyond protects.
-  test("an asked-for change that keeps most of the text is applied", () => {
-    const doc = mindHolding("The pension paragraph goes.");
-    expect(appliedAsAsked(doc, { mindId: MIND, request: REQUEST }, [editCall(MIND, REQUEST)])).toBe(
-      true,
-    );
-  });
-
-  // protects=a change recorded in the Mind but in no call's request isn't applied; fails_when=it reads as applied; no_claim=none beyond protects.
-  test("a change no call asked for isn't applied", () => {
-    const doc = mindHolding("The pension paragraph goes.", { request: "other-request" });
-    expect(askedFor(doc, "other-request")).toBe(true);
-    expect(
-      appliedAsAsked(doc, { mindId: MIND, request: "other-request" }, [editCall(MIND, REQUEST)]),
-    ).toBe(false);
+  // protects=another request's change in the same Note doesn't hold this one's back; fails_when=it counts as this turn's; no_claim=none beyond protects.
+  test("a change of another request holds nothing back", () => {
+    const doc = mindHolding("The pension paragraph goes.", {
+      request: "other-request",
+      removes: true,
+    });
+    expect(turnWaits(doc, new Set([REQUEST]), MIND)).toBe(false);
   });
 });
 

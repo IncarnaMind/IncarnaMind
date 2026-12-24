@@ -285,7 +285,6 @@ export interface FollowedSteps {
   undo(): undefined | boolean | Promise<boolean | undefined>;
   redo?(): undefined | boolean | Promise<boolean | undefined>;
   canRedo?(): boolean;
-  settled?(): Promise<void>;
   release?(): void | Promise<void>;
   observe(listener: () => void): () => void;
 }

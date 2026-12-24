@@ -9,7 +9,7 @@ import {
   setOpenClaim,
   useChecks,
 } from "../checks";
-import { chooseCitationIn, requestCitationPicker } from "../citationPick";
+import { requestCitationPicker } from "../citationPick";
 import { applyCorrection, correctionAt } from "../correctionFixes";
 import { cuttableSentenceAt, offersCut } from "../cutPart";
 import { type ShownClaim, shownClaims } from "../editor/claimChecks";
@@ -107,8 +107,8 @@ function withCuttable(find = notFoundAt) {
 }
 
 /**
- * What a command on the sentence at the caret acts on: its Note, or the one Document the assistant
- * found or ⌘K has in focus, when the Note may read it: on the Note's side of a Folder wall, and
+ * What a command on the sentence at the caret acts on: its Note, or the one Document ⌘K has in
+ * focus, when the Note may read it: on the Note's side of a Folder wall, and
  * with text, as the card's picker offers them. Null for none.
  */
 function sentenceTarget(ctx: CommandContext): { kind: "mind" | "document"; id: string } | null {
@@ -198,8 +198,7 @@ export const checkCommands: readonly Command[] = [
   checkAgainstDocuments,
   ...lookPlaceCommands,
   {
-    // On a Document the assistant names ("the source is the lease"), it opens beside the Note for
-    // the User to select the words; else as the card's action. The Citation is one step of Undo.
+    // As the card's action. The Citation is one step of Undo.
     id: "check.chooseCitation",
     label: "claim.chooseCitation",
     purpose: "claim.chooseCitation.purpose",
@@ -210,22 +209,9 @@ export const checkCommands: readonly Command[] = [
     when: (ctx) => sentenceTarget(ctx) !== null,
     run(ctx) {
       const at = withCuttable();
-      const target = sentenceTarget(ctx);
-      if (!at || !target) return;
-      if (target.kind === "mind" || !ctx.assistant) {
-        showClaimCard(at);
-        requestCitationPicker(at.claim.check.id);
-        return;
-      }
-      chooseCitationIn(
-        {
-          mindId: at.mindId,
-          checkId: at.claim.check.id,
-          documentId: target.id,
-          sentence: at.claim.sentence.text,
-        },
-        ctx.page === undefined ? undefined : { pageFrom: ctx.page, pageTo: ctx.page },
-      );
+      if (!at || sentenceTarget(ctx) === null) return;
+      showClaimCard(at);
+      requestCitationPicker(at.claim.check.id);
     },
   },
   addedDocumentsCheck,

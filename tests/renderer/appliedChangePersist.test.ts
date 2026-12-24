@@ -189,7 +189,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-1"]),
-      { created: false, changed: 1, wrote: 0, tables: 0 },
+      { changed: 1, wrote: 0, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -229,7 +229,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-A"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -321,7 +321,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-edit"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -383,7 +383,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-redo"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -438,7 +438,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-k"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -570,7 +570,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-big"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -607,7 +607,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-del"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -650,7 +650,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor2,
         "mind-1",
         new Set(["req-del2"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -836,7 +836,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
           editor,
           "mind-1",
           new Set(["req-o"]),
-          { created: false, changed: 1, wrote: 0, tables: 0 },
+          { changed: 1, wrote: 0, tables: 0 },
           { holds: false },
         ),
       ).toBe("applied");
@@ -966,7 +966,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-live"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -999,7 +999,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         one.editor,
         "mind-1",
         new Set(["req-two"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -1084,7 +1084,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-c"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -1117,7 +1117,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         editor,
         "mind-1",
         new Set(["req-s"]),
-        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { changed: 1, wrote: 0, tables: 0 },
         { holds: false },
       ),
     ).toBe("applied");
@@ -1185,7 +1185,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-add"]),
-      { created: false, changed: 0, wrote: 1, tables: 0 },
+      { changed: 0, wrote: 1, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -1247,7 +1247,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-rep"]),
-      { created: false, changed: 1, wrote: 0, tables: 0 },
+      { changed: 1, wrote: 0, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -1307,7 +1307,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-rep-2"]),
-      { created: false, changed: 1, wrote: 0, tables: 0 },
+      { changed: 1, wrote: 0, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -1361,7 +1361,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-hr"]),
-      { created: false, changed: 1, wrote: 0, tables: 0 },
+      { changed: 1, wrote: 0, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -1419,7 +1419,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-empty-h"]),
-      { created: false, changed: 0, wrote: 1, tables: 0 },
+      { changed: 0, wrote: 1, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -1473,7 +1473,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-p-hr"]),
-      { created: false, changed: 1, wrote: 0, tables: 0 },
+      { changed: 1, wrote: 0, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -1545,7 +1545,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-gap"]),
-      { created: false, changed: 2, wrote: 0, tables: 0 },
+      { changed: 2, wrote: 0, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -1610,7 +1610,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-col"]),
-      { created: false, changed: 0, wrote: 3, tables: 0 },
+      { changed: 0, wrote: 3, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");
@@ -1679,7 +1679,7 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       editor,
       "mind-1",
       new Set(["req-multi-add"]),
-      { created: false, changed: 0, wrote: 2, tables: 0 },
+      { changed: 0, wrote: 2, tables: 0 },
       { holds: false },
     );
     expect(outcome).toBe("applied");

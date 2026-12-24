@@ -35,7 +35,6 @@ export const settingsPageCommands: readonly Command[] = [
   },
   {
     id: "settings.localMode",
-    assistant: { never: "privacy" },
     label: "embeddingProviders.localOnly.label",
     keywords: ["settings.title", "command.settings.localMode.keywords"],
     group: "open",
@@ -85,7 +84,6 @@ export const settingsPageCommands: readonly Command[] = [
   {
     // Where a transcription service's key is added, and where the meeting audio goes is chosen.
     id: "settings.transcription",
-    assistant: { never: "keys" },
     label: "command.settings.transcription",
     keywords: ["settings.title", "settings.pages.ai", "command.settings.transcription.keywords"],
     group: "open",
@@ -127,7 +125,6 @@ export const settingsPageCommands: readonly Command[] = [
   },
   {
     id: "settings.installClaudeCode",
-    assistant: { never: "keys" },
     label: "agents.install.action",
     keywords: ["settings.title", "settings.pages.ai"],
     group: "open",

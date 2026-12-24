@@ -621,7 +621,6 @@ export async function acceptOpenNoteWrite(
     if (waited === "cancelled") return "changed";
   }
   const facts: ChangeCounts = {
-    created: false,
     changed: input.changed,
     wrote: input.added,
     tables: input.tables,

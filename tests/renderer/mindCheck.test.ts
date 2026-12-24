@@ -639,19 +639,14 @@ describe("A Check another window runs or plans", () => {
     expect(bridge.cancelCheck).toHaveBeenCalled();
   });
 
-  // protects=a core run that throws before taking the Note frees it, and the assistant's card is never Done; fails_when=the hold leaks or the card says Done; no_claim=what the core said.
-  test("a Check whose core run throws frees its Note and is never Done", async () => {
+  // protects=a core run that throws before taking the Note frees it; fails_when=the hold leaks; no_claim=what the core said.
+  test("a Check whose core run throws frees its Note", async () => {
     belowThePrice();
     bridge.checkMind.mockRejectedValue(new Error("The check couldn’t start."));
-    const { checkFromAssistant, startCheckAsking } = await import(
-      "../../src/renderer/src/mindCheck"
-    );
+    const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
 
     await expect(startCheckAsking("mind")).resolves.toMatchObject({ kind: "threw" });
     expect(bridge.cancelCheck).toHaveBeenCalled();
-    await expect(checkFromAssistant("mind", false, true)).rejects.toThrow(
-      "The check couldn’t start.",
-    );
   });
 
   test("a question keeps the Note until the User answers: Check runs that request", async () => {
@@ -673,109 +668,66 @@ describe("A Check another window runs or plans", () => {
     );
   });
 
-  // protects=the assistant's Check that asks says it waits for the User's OK on the Note, then its line follows the answer: Not now declines it, a click into the page keeps the same question, Check runs it to its result, and Esc, the badge's × or the Note closing close it, in English and Chinese (#2252); fails_when=the question changes before an answer, or an answer leaves it up; no_claim=what the run checks.
+  // protects=a click into the page keeps the Check's question for its answer, Not now, Esc, the badge's × and the Note closing take it away and free the Note, and Check runs it once, its price in English and Chinese (#2252); fails_when=the question changes before an answer, or an answer leaves it up; no_claim=what the run checks.
   test.each([
     {
       language: "en" as const,
-      waiting: "The check starts when you confirm it on the note.",
-      declined: "The check didn’t run: you chose Not now on the note.",
-      closed: "The check didn’t run: the question on the note was closed.",
       estimate: ["About $1.40", "1K tokens", "$1.25 of $20.00 used this month"],
     },
     {
       language: "zh-CN" as const,
-      waiting: "在笔记里确认后，核对才会开始。",
-      declined: "核对未开始：你在笔记里选择了“暂不”。",
-      closed: "核对未开始：笔记里的提问已关闭。",
       estimate: ["约 $1.40", "1000 token", "本月已用 $1.25，上限 $20.00"],
     },
-  ])("the assistant's Check waits, then takes the answer ($language)", async (words) => {
+  ])("a Check's question waits, then takes the answer ($language)", async (words) => {
     store.language = words.language;
     askByCap();
     bridge.planMindCheck.mockResolvedValue({ ...plan, findsClaims: true });
-    const { cardClosed, checkFromAssistant, confirmCheck, dismissMindCheck, useMindCheck } =
+    const { cardClosed, confirmCheck, dismissMindCheck, startMindCheck, useMindCheck } =
       await import("../../src/renderer/src/mindCheck");
-    const { translate } = await import("../../src/shared/i18n");
-    expect(translate(words.language, "mindCheck.waitingForOk")).toBe(words.waiting);
-    expect(translate(words.language, "mindCheck.declined")).toBe(words.declined);
-    expect(translate(words.language, "mindCheck.closed")).toBe(words.closed);
+    const asked = () => useMindCheck.getState().asking.mind;
 
-    const declined = checkFromAssistant("mind", true, true);
-    await vi.waitFor(() => expect(useMindCheck.getState().asking.mind).toBeDefined());
-    expect(await estimateWords(useMindCheck.getState().asking.mind?.estimate)).toEqual(
-      words.estimate,
-    );
-    expect(bridge.checkMind).not.toHaveBeenCalled();
-    dismissMindCheck("mind");
-    await expect(declined).rejects.toMatchObject({ wording: { key: "mindCheck.declined" } });
-
-    bridge.checkMind.mockResolvedValue({
-      kind: "checked",
-      sentences: 1,
-      checked: 1,
-      smallModel: false,
-      stop: null,
-    });
-    const checked = checkFromAssistant("mind", true, true);
-    await vi.waitFor(() => expect(useMindCheck.getState().asking.mind).toBeDefined());
-    cardClosed("mind", "outside");
-    expect(await estimateWords(useMindCheck.getState().asking.mind?.estimate)).toEqual(
-      words.estimate,
-    );
-    await confirmCheck("mind");
-    await expect(checked).resolves.toBeUndefined();
-    expect(bridge.checkMind).toHaveBeenCalledOnce();
-
-    for (const how of ["escape", "toggle", "note"] as const) {
-      const closed = checkFromAssistant("mind", true, true);
-      await vi.waitFor(() => expect(useMindCheck.getState().asking.mind).toBeDefined());
-      cardClosed("mind", how);
-      await expect(closed).rejects.toMatchObject({ wording: { key: "mindCheck.closed" } });
+    for (const goes of [
+      () => dismissMindCheck("mind"),
+      () => cardClosed("mind", "escape"),
+      () => cardClosed("mind", "toggle"),
+      () => cardClosed("mind", "note"),
+    ]) {
+      expect(await startMindCheck("mind", "all")).toEqual({ kind: "asked" });
+      expect(await estimateWords(asked()?.estimate)).toEqual(words.estimate);
+      const requestId = asked()?.requestId;
+      goes();
+      expect(asked()).toBeUndefined();
+      expect(bridge.cancelCheck).toHaveBeenLastCalledWith(requestId);
     }
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+
+    await startMindCheck("mind", "all");
+    cardClosed("mind", "outside");
+    expect(await estimateWords(asked()?.estimate)).toEqual(words.estimate);
+    await confirmCheck("mind");
+    expect(asked()).toBeUndefined();
+    expect(bridge.checkMind).toHaveBeenCalledOnce();
   });
 
-  // protects=a question that gives way to another Check (a second request, Check every sentence again, a retry) settles as closed, never as Not now (#2252); fails_when=the card says the User chose Not now when they started another Check; no_claim=the new Check's own ask.
+  // protects=a question that gives way to another Check (a second request, Check every sentence again, a retry) frees the Note it kept (#2252); fails_when=the earlier question's hold stays, or two questions wait; no_claim=the new Check's own ask.
   test.each(["request", "every-sentence", "retry"] as const)(
-    "a question giving way to another Check settles as closed (%s)",
+    "a question giving way to another Check frees the Note it kept (%s)",
     async (how) => {
       askByCap();
       bridge.planMindCheck.mockResolvedValue({ ...plan, findsClaims: true });
-      const { checkFromAssistant, startMindCheck, checkMind, dismissMindCheck, useMindCheck } =
-        await import("../../src/renderer/src/mindCheck");
-      const first = checkFromAssistant("mind", true, true);
-      await vi.waitFor(() => expect(useMindCheck.getState().asking.mind).toBeDefined());
-      if (how === "request") {
-        const second = checkFromAssistant("mind", true, true);
-        await expect(first).rejects.toMatchObject({ wording: { key: "mindCheck.closed" } });
-        await vi.waitFor(() => expect(useMindCheck.getState().asking.mind).toBeDefined());
-        dismissMindCheck("mind");
-        await expect(second).rejects.toMatchObject({ wording: { key: "mindCheck.declined" } });
-        return;
-      }
-      if (how === "every-sentence") await startMindCheck("mind", "all");
+      const { startCheckAsking, startMindCheck, checkMind, useMindCheck } = await import(
+        "../../src/renderer/src/mindCheck"
+      );
+      await startCheckAsking("mind");
+      const requestId = useMindCheck.getState().asking.mind?.requestId;
+      expect(requestId).toEqual(expect.any(String));
+      if (how === "request") await startCheckAsking("mind");
+      else if (how === "every-sentence") await startMindCheck("mind", "all");
       else await checkMind("mind", "changed");
-      await expect(first).rejects.toMatchObject({ wording: { key: "mindCheck.closed" } });
-      dismissMindCheck("mind");
+      expect(bridge.cancelCheck).toHaveBeenCalledWith(requestId);
+      expect(useMindCheck.getState().asking.mind?.requestId).not.toBe(requestId);
     },
   );
-
-  // protects=#2313: below $1 and without a spending cap the assistant's one Check runs at once; fails_when=it asks for a price it would not show; no_claim=the asking case above.
-  test("below the price and the cap, the assistant's one Check runs at once", async () => {
-    belowThePrice();
-    bridge.planMindCheck.mockResolvedValue({ ...plan, findsClaims: true });
-    bridge.checkMind.mockResolvedValue({
-      kind: "checked",
-      sentences: 1,
-      checked: 1,
-      smallModel: false,
-      stop: null,
-    });
-    const { checkFromAssistant, useMindCheck } = await import("../../src/renderer/src/mindCheck");
-
-    await expect(checkFromAssistant("mind")).resolves.toBeUndefined();
-    expect(useMindCheck.getState().asking.mind).toBeUndefined();
-    expect(bridge.checkMind).toHaveBeenCalledOnce();
-  });
 
   // protects=a Check from the Note's Check button, ⌘K, Home or a line asks when its price is above $1 without a cap (#3794); fails_when=it spends at once with the price unseen; no_claim=the below-the-line case.
   test("a Check asks above $1 without a cap", async () => {
@@ -839,12 +791,7 @@ describe("A Check another window runs or plans", () => {
       (checks: typeof import("../../src/renderer/src/mindCheck")) => Promise<unknown>,
     ][] = [
       ["the Note's Check button, Home and ⌘K's Check", (checks) => checks.startCheckAsking("mind")],
-      [
-        "⌘K's Check as the assistant asks it",
-        (checks) => checks.checkFromAssistant("mind", false, false),
-      ],
-      ["⌘K's Check every sentence", (checks) => checks.checkFromAssistant("mind", true, false)],
-      ["Check every sentence again", (checks) => checks.startMindCheck("mind", "all")],
+      ["Check every sentence again, also ⌘K's", (checks) => checks.startMindCheck("mind", "all")],
       [
         "Check all Documents",
         (checks) => checks.startMindCheck("mind", "changed", { allDocuments: true }),
@@ -922,83 +869,52 @@ describe("A Check another window runs or plans", () => {
     askByCap();
     bridge.planMindCheck.mockResolvedValue({ ...plan, findsClaims: true });
     bridge.checkMind.mockRejectedValue(new Error("The run couldn’t start."));
-    const { checkFromAssistant, confirmCheck, useMindCheck } = await import(
+    const { confirmCheck, startMindCheck, useMindCheck } = await import(
       "../../src/renderer/src/mindCheck"
     );
 
-    const checked = checkFromAssistant("mind", true, true);
-    checked.catch(() => undefined);
-    await vi.waitFor(() => expect(useMindCheck.getState().asking.mind).toBeDefined());
+    await startMindCheck("mind", "all");
     const requestId = useMindCheck.getState().asking.mind?.requestId;
     expect(requestId).toEqual(expect.any(String));
     await confirmCheck("mind");
 
     expect(bridge.cancelCheck).toHaveBeenCalledWith(requestId);
-    await expect(checked).rejects.toThrow("The run couldn’t start.");
   });
 
   // protects=a question confirmed while another Check runs starts none and frees the Note the question kept; fails_when=the hold leaks or a run starts; no_claim=the other run.
   test("a question confirmed while this window runs a Check frees the Note it kept", async () => {
     askByCap();
     bridge.planMindCheck.mockResolvedValue({ ...plan, findsClaims: true });
-    const { checkFromAssistant, confirmCheck, useMindCheck } = await import(
+    const { confirmCheck, startMindCheck, useMindCheck } = await import(
       "../../src/renderer/src/mindCheck"
     );
 
-    const checked = checkFromAssistant("mind", true, true);
-    checked.catch(() => undefined);
-    await vi.waitFor(() => expect(useMindCheck.getState().asking.mind).toBeDefined());
+    await startMindCheck("mind", "all");
     const requestId = useMindCheck.getState().asking.mind?.requestId;
     running.current.mind = { requestId: "other", action: "whole-mind" };
     await confirmCheck("mind");
 
     expect(bridge.checkMind).not.toHaveBeenCalled();
     expect(bridge.cancelCheck).toHaveBeenCalledWith(requestId);
-    await expect(checked).rejects.toMatchObject({
-      wording: { key: "mindCheck.alreadyChecking" },
-    });
   });
 
-  // protects=a stopped Check's card is never Done; fails_when=the card says Done after the User stopped it; no_claim=what the stopped run checked.
-  test("a stopped Check ends the assistant's card as Stopped", async () => {
-    belowThePrice();
-    const { checkFromAssistant } = await import("../../src/renderer/src/mindCheck");
-
-    await expect(checkFromAssistant("mind", false, true)).rejects.toMatchObject({
-      wording: { key: "run.stopped.cancelled" },
-    });
-  });
-
-  // protects=a plan with nothing to check is never Done; fails_when=the card says Done while nothing was checked; no_claim=what the plan found.
-  test("a plan with nothing to check ends the assistant's card as nothing to check", async () => {
-    bridge.planMindCheck.mockResolvedValue({ kind: "nothing" });
-    const { checkFromAssistant } = await import("../../src/renderer/src/mindCheck");
-
-    await expect(checkFromAssistant("mind", false, true)).rejects.toMatchObject({
-      wording: { key: "mindCheck.nothingToCheck" },
-    });
-    expect(bridge.checkMind).not.toHaveBeenCalled();
-  });
-
-  // protects=a Check the User starts from ⌘K or a menu says how it went once, in the Note's card (#2831); fails_when=it also rejects, which the command runner shows again as a notice; no_claim=the card's words, which the spec reads in both languages.
+  // protects=a Check the User starts from ⌘K or a menu says how it went once, in the Note's card (#2831); fails_when=it throws, which the command runner shows again as a notice; no_claim=the card's words, which the spec reads in both languages.
   test("a Check from ⌘K with nothing to check says so in the Note's card alone", async () => {
     bridge.planMindCheck.mockResolvedValue({ kind: "nothing" });
-    const { checkFromAssistant } = await import("../../src/renderer/src/mindCheck");
+    const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
     const { setCheckProblem } = await import("../../src/renderer/src/checks");
 
-    await expect(checkFromAssistant("mind")).resolves.toBeUndefined();
+    await startCheckAsking("mind");
     expect(setCheckProblem).toHaveBeenCalledWith("mind", { kind: "no-claims" });
     expect(bridge.checkMind).not.toHaveBeenCalled();
   });
 
-  // protects=Check every sentence again asked while this window checks the Note says it is already checking; fails_when=it starts a second Check or the card says Done; no_claim=the run already on.
-  test("Check every sentence again says it is already checking while this window checks", async () => {
+  // protects=Check every sentence again asked while this window checks the Note opens that Check's card; fails_when=it starts a second Check; no_claim=the run already on.
+  test("Check every sentence again starts nothing while this window checks", async () => {
     running.current.mind = { requestId: "other", action: "whole-mind" };
-    const { checkFromAssistant } = await import("../../src/renderer/src/mindCheck");
+    const { startMindCheck } = await import("../../src/renderer/src/mindCheck");
 
-    await expect(checkFromAssistant("mind", true, true)).rejects.toMatchObject({
-      wording: { key: "mindCheck.alreadyChecking" },
-    });
+    expect(await startMindCheck("mind", "all")).toEqual({ kind: "running" });
     expect(bridge.holdMindCheck).not.toHaveBeenCalled();
     expect(bridge.checkMind).not.toHaveBeenCalled();
   });
@@ -1025,21 +941,21 @@ describe("A Check another window runs or plans", () => {
       release = () => done({ kind: "checked", sentences: 1, checked: 1, smallModel: false });
     });
     bridge.checkSentences.mockReturnValueOnce(watching);
-    const { checkFromAssistant, useMindCheck } = await import("../../src/renderer/src/mindCheck");
+    const { startCheckAsking, useMindCheck } = await import("../../src/renderer/src/mindCheck");
 
-    const done = checkFromAssistant("mind");
+    const done = startCheckAsking("mind");
     await vi.waitFor(() => expect(bridge.checkSentences).toHaveBeenCalled());
     const requestId = bridge.checkMind.mock.calls[0]?.[0]?.requestId;
     expect(useMindCheck.getState().asking.mind).toBeUndefined();
     expect(bridge.cancelCheck).not.toHaveBeenCalledWith(requestId);
 
     release();
-    await expect(done).resolves.toBeUndefined();
+    await done;
     expect(bridge.cancelCheck).toHaveBeenCalledWith(requestId);
   });
 
-  // protects=a throw after the claims still settles the answer, never a stuck "Running"; fails_when=the assistant waits forever or the Note stays held; no_claim=what the watch checks.
-  test("a throw in the watch settles the assistant's reply and frees the Note", async () => {
+  // protects=a throw after the claims still ends the Check, never a stuck "Running"; fails_when=the Note stays held or its card says nothing; no_claim=what the watch checks.
+  test("a throw in the watch says so on the Note and frees it", async () => {
     belowThePrice();
     bridge.planMindCheck.mockResolvedValue({ ...plan, findsClaims: true });
     bridge.planContradictionCheck.mockResolvedValue({ kind: "ready", claims: 4, model: null });
@@ -1056,15 +972,10 @@ describe("A Check another window runs or plans", () => {
       .mockImplementationOnce(() => {
         throw new Error("The watch couldn’t start.");
       });
-    const { checkFromAssistant, useMindCheck } = await import("../../src/renderer/src/mindCheck");
+    const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
 
-    const done = checkFromAssistant("mind", false, true);
-    // Attached now: the run may throw before the assertions below yield to it.
-    const failed = expect(done).rejects.toThrow("The watch couldn’t start.");
-    await vi.waitFor(() => expect(bridge.checkMind).toHaveBeenCalled());
+    expect(await startCheckAsking("mind")).toMatchObject({ kind: "threw" });
     const requestId = bridge.checkMind.mock.calls[0]?.[0]?.requestId;
-    expect(useMindCheck.getState().asking.mind).toBeUndefined();
-    await failed;
     const { setCheckProblem } = await import("../../src/renderer/src/checks");
     expect(setCheckProblem).toHaveBeenCalledWith(
       "mind",
@@ -1076,24 +987,11 @@ describe("A Check another window runs or plans", () => {
   // protects=a plan that throws while the Note is held frees it; fails_when=the hold outlives a failed plan; no_claim=what the plan needed.
   test("a plan that throws frees the Note it held", async () => {
     bridge.planMindCheck.mockRejectedValue(new Error("The plan couldn’t be made."));
-    const { checkFromAssistant, useMindCheck } = await import("../../src/renderer/src/mindCheck");
+    const { startCheckAsking, useMindCheck } = await import("../../src/renderer/src/mindCheck");
 
-    await expect(checkFromAssistant("mind", false, true)).rejects.toThrow(
-      "The plan couldn’t be made.",
-    );
+    expect(await startCheckAsking("mind")).toMatchObject({ kind: "threw" });
     expect(useMindCheck.getState().asking.mind).toBeUndefined();
     expect(bridge.cancelCheck).toHaveBeenCalled();
-  });
-
-  test("a Check whose model fails ends the assistant's card as the failure", async () => {
-    belowThePrice();
-    bridge.checkMind.mockResolvedValue({
-      kind: "failed",
-      error: { kind: "provider", message: "Overloaded" },
-    });
-    const { checkFromAssistant } = await import("../../src/renderer/src/mindCheck");
-
-    await expect(checkFromAssistant("mind", false, true)).rejects.toThrow("Overloaded");
   });
 
   test("Not now frees the Note its question kept", async () => {
@@ -1108,25 +1006,6 @@ describe("A Check another window runs or plans", () => {
 
     expect(useMindCheck.getState().asking.mind).toBeUndefined();
     expect(bridge.cancelCheck).toHaveBeenCalledWith(requestId);
-  });
-
-  test("the assistant's Check says it is already checking, and a Check that runs does not", async () => {
-    belowThePrice();
-    const { checkFromAssistant } = await import("../../src/renderer/src/mindCheck");
-    bridge.holdMindCheck.mockResolvedValue(false);
-    await expect(checkFromAssistant("mind", false, true)).rejects.toMatchObject({
-      wording: { key: "mindCheck.alreadyChecking" },
-    });
-
-    bridge.holdMindCheck.mockResolvedValue(true);
-    bridge.checkMind.mockResolvedValue({
-      kind: "checked",
-      sentences: 1,
-      checked: 1,
-      smallModel: false,
-      stop: null,
-    });
-    await expect(checkFromAssistant("mind", false, true)).resolves.toBeUndefined();
   });
 });
 
