@@ -286,6 +286,10 @@ for (const language of ["en", "zh-CN"] as const) {
       () => pointAndClick(window, form.getByTestId("provider-key-line").getByRole("link")),
       /^https:\/\/developers\.openai\.com\/api\/docs\/pricing/,
     );
+    await opens(
+      () => pointAndClick(window, form.getByTestId("provider-data-use").getByRole("link")),
+      /^https:\/\/developers\.openai\.com\/api\/docs\/guides\/your-data/,
+    );
     await pointAndClick(window, form.getByTestId("provider-key-help-toggle"));
     await expect(form.getByTestId("provider-key-link")).toBeHidden();
     await pointAndClick(window, settings.getByTestId("models-back"));

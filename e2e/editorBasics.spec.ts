@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import { openFirstNote } from "./all";
 import {
   addDocuments,
@@ -698,3 +699,33 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
     await removeDataFolder(sources);
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=the language chosen on a code block is the one its words are coloured in, and it stays; fails_when=the choice colours nothing, or is gone after a restart.
+  test(`a code block is coloured in the language chosen on it, also after a restart (${language})`, async () => {
+    const { app, window, editor } = await startMind(language);
+    await window.keyboard.type("``` ");
+    await window.keyboard.type("def berth(tide): pass");
+    const choice = editor.getByLabel(translate(language, "editor.code.language"));
+    await expect(choice.locator("option:checked")).toHaveText(
+      translate(language, "editor.code.auto"),
+    );
+    await choice.selectOption({ label: "Python" });
+    await expect(choice).toHaveValue("python");
+    await expect(editor.locator("pre code .hljs-keyword").first()).toHaveText("def");
+    await choice.selectOption({ label: "SQL" });
+    await expect(editor.locator("pre code .hljs-keyword", { hasText: "def" })).toHaveCount(0);
+    await choice.selectOption({ label: "Python" });
+    await expect(editor.locator("pre code .hljs-keyword").first()).toHaveText("def");
+    await app.close();
+
+    const second = await launchApp(dataDir);
+    await openFirstNote(second.window);
+    const reopened = second.window.getByTestId("mind-editor");
+    await expect(reopened.getByLabel(translate(language, "editor.code.language"))).toHaveValue(
+      "python",
+    );
+    await expect(reopened.locator("pre code .hljs-keyword").first()).toHaveText("def");
+    await second.app.close();
+  });
+}

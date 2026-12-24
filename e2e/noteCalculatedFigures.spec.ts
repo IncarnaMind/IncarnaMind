@@ -249,15 +249,28 @@ for (const [language, width] of [
       await markers.nth(0).focus();
       await window.keyboard.press("Escape");
       await expect(card).toBeHidden();
-      await pointAndClick(window, figures.nth(1), { button: "right" });
-      await pointAndClick(
-        window,
-        window.getByRole("menuitem", { name: t("figures.inline.convert") }),
-      );
+      const fromMenu = async (label: string) => {
+        await pointAndClick(window, figures.nth(1), { button: "right" });
+        await pointAndClick(window, window.getByRole("menuitem", { name: label }));
+      };
+      await fromMenu(t("figures.inline.convert"));
       await expect(figures).toHaveCount(1);
       await expect(editor).toContainText("83.0%");
       await window.keyboard.press("ControlOrMeta+z");
       await expect(figures).toHaveCount(2);
+
+      // Its menu opens the card, which stays, and Delete takes the number out with its working.
+      await fromMenu(t("figures.inline.open"));
+      await window.mouse.move(0, 0);
+      await expect(card).toContainText("83.0%");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+      await fromMenu(t("figures.inline.delete"));
+      await expect(figures).toHaveCount(1);
+      await expect(editor).not.toContainText("83.0%");
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(figures).toHaveCount(2);
+      await expect(editor).toContainText("83.0%");
     } finally {
       await app.close();
     }
@@ -470,6 +483,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, button("figures.checkRemaining"));
       await expect(rows.first()).toHaveAttribute("data-state", "supported", { timeout: 60_000 });
       await expect(button("figures.checkRemaining")).toHaveCount(0);
+
+      // A row chosen: ⌘K keeps it as the User's view, then checks it again.
+      await rows.first().click({ position: { x: 4, y: 4 } });
+      await runCommand(window, "figures.keepChosen", t("claim.keepAsView"));
+      await expect(rows.first()).toHaveAttribute("data-state", "kept");
+      await runCommand(window, "figures.checkChosen", t("claim.checkAgain"));
+      await expect(rows.first()).toHaveAttribute("data-state", "supported", { timeout: 60_000 });
 
       const sort = button("figures.sortStatus");
       await pointAndClick(window, sort);

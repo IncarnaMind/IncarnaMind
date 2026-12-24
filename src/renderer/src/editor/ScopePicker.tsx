@@ -35,6 +35,7 @@ import { useAppStore } from "../store";
 import { resolveDocPos } from "./docPos";
 import { inNoteText, listenForDocumentPickerKeys, takeTypedTrigger } from "./documentPicker";
 import { asOneStep } from "./editorUndo";
+import { mindIdOf } from "./openEditors";
 import { suggestionMenu } from "./suggestionMenu";
 
 const DOCUMENTS_ONLY: readonly ChoiceKind[] = ["document"];
@@ -163,10 +164,15 @@ function ChoiceIcon({ choice }: { choice: ScopeChoice }) {
   return <DocumentLineIcon kind={choice.documentKind ?? "text"} className={className} />;
 }
 
-function ScopePickerList({ query, command, ref }: ScopePickerListProps) {
+function ScopePickerList({ editor, query, command, ref }: ScopePickerListProps) {
+  const mindId = mindIdOf(editor);
+  const folderId = useAppStore(
+    (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
+  );
   return (
     <ScopeChoiceList
       scope={NO_SCOPE}
+      ownFolderId={folderId}
       kinds={DOCUMENTS_ONLY}
       query={query}
       onChoose={command}

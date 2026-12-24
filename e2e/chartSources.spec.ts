@@ -185,6 +185,10 @@ for (const [language, width] of [
         await pointAndClick(window, window.getByTestId(`chart-kind-${name}`));
         await expect(chart).toHaveAttribute("data-kind", name);
       };
+      const fromMenu = async (command: string) => {
+        await chart.locator(".chart-head").click({ button: "right", position: { x: 4, y: 4 } });
+        await pointAndClick(window, window.getByTestId("chart-actions").getByTestId(command));
+      };
       for (const name of ["bar", "line", "pie", "scatter"] as const) {
         await kind(name);
         await window.mouse.move(0, 0);
@@ -205,12 +209,24 @@ for (const [language, width] of [
           await expect(series).toHaveCount(2);
           for (const each of await series.all())
             await expect(each).toHaveAttribute("role", "menuitemradio");
-          await window.keyboard.press("Escape");
+          // The other year is one press away: four slices in place of three, and back.
+          await expect(series.nth(1)).toHaveAttribute("aria-checked", "true");
+          await pointAndClick(window, series.nth(0));
+          await expect(window.getByTestId("chart-kind-menu")).toHaveCount(0);
+          await expect(chart.getByTestId("chart-point")).toHaveCount(4);
+          await expect(chart.getByTestId("chart-source")).not.toContainText(words.pieValues);
+          await pointAndClick(window, chart.getByTestId("chart-kind"));
+          await expect(series.nth(0)).toHaveAttribute("aria-checked", "true");
+          await pointAndClick(window, series.nth(1));
+          await expect(chart.getByTestId("chart-source")).toContainText(words.pieValues);
         }
       }
 
       // In Show as table, it scrolls to the cell, which shows a quiet ○, and puts it in focus.
-      await kind("bar");
+      for (const name of ["bar", "scatter", "bar"] as const) {
+        await fromMenu(`chart.kind.${name}`);
+        await expect(chart).toHaveAttribute("data-kind", name);
+      }
       await pointAndClick(window, chart.getByTestId("chart-show-table"));
       await window.mouse.move(0, 0);
       await find.evaluate((element) => element.scrollIntoView({ block: "center" }));
@@ -236,9 +252,9 @@ for (const [language, width] of [
       await window.keyboard.press("Tab");
       await window.keyboard.type("420.0");
       await chart
-        .getByTestId("chart-update")
+        .getByTestId("chart-kind")
         .evaluate((element) => element.scrollIntoView({ block: "center" }));
-      await pointAndClick(window, chart.getByTestId("chart-update"));
+      await fromMenu("chart.update");
       await expect(find).toHaveText(words.uncitedSeveral);
       for (const [index, at] of [
         [1, chartPoint(chart, 3, 1)],
@@ -369,6 +385,20 @@ for (const language of ["en", "zh-CN"] as const) {
           await expect(card).toHaveCount(0);
         }
       }
+
+      // The card marks the figure itself: its mark is on the figure in the table too.
+      await pointAndClick(window, chartPoint(chart, 0, 0));
+      const mark = card.getByTestId("sign-off-toggle");
+      await expect(mark).toHaveAttribute("aria-pressed", "false");
+      await pointAndClick(window, mark);
+      await expect(mark).toHaveAttribute("aria-pressed", "true");
+      await expect(card.getByTestId("sign-off-line")).toHaveAttribute("data-state", "checked");
+      await window.keyboard.press("Escape");
+      await expect(card).toHaveCount(0);
+      await pointAndClick(window, editor.getByTestId("calculated-figure-marker").first());
+      await expect(
+        window.locator(".calculated-figure-card").getByTestId("sign-off-line"),
+      ).toHaveAttribute("data-state", "checked");
     } finally {
       await app.close();
     }
