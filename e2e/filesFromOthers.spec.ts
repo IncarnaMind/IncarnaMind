@@ -22,10 +22,11 @@ import {
   setLanguage,
   urlsOpened,
 } from "./app";
+import { connectCanvasAgent, publishCanvas, showCanvasTab } from "./canvases";
 
 /*
- * Files somebody else made: one too large to draw, a file or Note whose drawing stopped the window,
- * and links whose words don't say where they go.
+ * Files somebody else made: one too large to draw, a file, Note or Canvas whose drawing stopped its
+ * page, and links whose words don't say where they go.
  */
 
 const SENTENCE = "The survey found silt in each of the nine basins.";
@@ -155,6 +156,32 @@ test("a Note that stopped the window opens again when asked, with its words", as
   await second.window.getByTestId("stopped-item-open").click();
   await expect(frontMind(second.window)).toHaveAttribute("data-mind-id", mindId ?? "");
   await expect.poll(stoppedItems).toEqual([]);
+});
+
+test("a Canvas that stopped answering is drawn again only when asked", async () => {
+  test.slow();
+  const first = await launchApp(dataDir);
+  await dismissChatSetup(first.window);
+  const agent = await connectCanvasAgent(first.window);
+  const fine = await publishCanvas(agent, "Fine", "<p>Fine</p>");
+  const endless = await publishCanvas(agent, "Endless", "<script>while (true) {}</script>");
+  await agent.close();
+  await showCanvasTab(first.window, fine);
+  await showCanvasTab(first.window, endless);
+  await expect.poll(stoppedItems, { timeout: 15_000 }).toEqual([endless]);
+  await first.app.close();
+
+  const second = await launchApp(dataDir);
+  const line = second.window.getByTestId("stopped-item");
+  await expect(line).toContainText("This Canvas stopped answering last time");
+  await setLanguage(second.window, "zh-CN");
+  await expect(line).toContainText("上次打开这个页面时，它停止了响应");
+  await expect(second.window.getByTestId("canvas-frame")).toHaveCount(0);
+  await second.window.getByTestId("stopped-item-open").click();
+  await expect(second.window.getByTestId("canvas-frame")).toBeAttached();
+  await showCanvasTab(second.window, fine);
+  await expect(line).toHaveCount(0);
+  await second.app.close();
 });
 
 test("a link shows its real address, and an e-mail link gives the mail app the address alone", async () => {

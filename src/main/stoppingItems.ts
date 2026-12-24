@@ -1,6 +1,7 @@
 /**
- * Remembers what a window was drawing when it stopped answering, or when its page crashed, so the
- * next start doesn't draw it again by itself. Kept in a file, as the User may have to end the app.
+ * Remembers what a page was drawing when it stopped answering, or when it crashed, so the next
+ * start doesn't draw it again by itself: a window, or a Canvas's own page. Kept in a file, as the
+ * User may have to end the app.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +25,7 @@ export function serveStoppingItems(
   dataDir: string,
   logger: Logger,
   trusted: (event: IpcMainEvent | IpcMainInvokeEvent) => boolean,
-): void {
+): { drawing(contents: WebContents, item: DrawnItem): void } {
   const file = join(dataDir, FILE);
   let stopped = readItems(file);
   const drawings = new Map<WebContents, Drawing>();
@@ -81,8 +82,10 @@ export function serveStoppingItems(
 
   ipcMain.handle(FILES_CHANNELS.stoppedItems, (event) => (trusted(event) ? stopped : []));
   ipcMain.on(FILES_CHANNELS.drawing, (event, item: unknown) => {
-    if (!trusted(event) || !isDrawnItem(item)) return;
-    const contents = event.sender;
+    if (trusted(event) && isDrawnItem(item)) drawing(event.sender, item);
+  });
+
+  function drawing(contents: WebContents, item: DrawnItem): void {
     if (!heeded.has(contents)) {
       heeded.add(contents);
       heed(contents);
@@ -93,13 +96,15 @@ export function serveStoppingItems(
       Object.assign(already, { item, until });
       return;
     }
-    const drawing = { item, until };
-    drawings.set(contents, drawing);
-    follow(contents, drawing).catch((error: unknown) => {
+    const begun = { item, until };
+    drawings.set(contents, begun);
+    follow(contents, begun).catch((error: unknown) => {
       drawings.delete(contents);
       if (!contents.isDestroyed()) logger.warn("window.notFollowed", { error: String(error) });
     });
-  });
+  }
+
+  return { drawing };
 }
 
 function readItems(file: string): DrawnItem[] {

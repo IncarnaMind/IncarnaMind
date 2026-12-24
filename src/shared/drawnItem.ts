@@ -1,14 +1,16 @@
-/** What a tab draws that can hold more, or stranger, content than its window can draw. */
+/** What a tab draws that can hold more, or stranger, content than can be drawn. */
 export interface DrawnItem {
-  kind: "document" | "mind";
+  kind: "document" | "mind" | "canvas";
   id: string;
 }
+
+const KINDS: readonly unknown[] = ["document", "mind", "canvas"] satisfies DrawnItem["kind"][];
 
 export const isDrawnItem = (value: unknown): value is DrawnItem =>
   typeof value === "object" &&
   value !== null &&
   "kind" in value &&
-  (value.kind === "document" || value.kind === "mind") &&
+  KINDS.includes(value.kind) &&
   "id" in value &&
   typeof value.id === "string";
 
