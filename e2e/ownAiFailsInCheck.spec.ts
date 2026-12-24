@@ -430,6 +430,9 @@ test("a check whose program is gone opens Settings, and one with no Documents ad
       await shot(window, `own-ai-missing-note-${language}`);
       await pointAndClick(window, window.getByTestId("checks-asked-open-settings"));
       await inSettings();
+      // The card stays open under Settings: closed, so the next round's press opens it.
+      await pointAndClick(window, noteCheck(window));
+      await expect(window.getByTestId("check-card")).toBeHidden();
     }
 
     await installOwnAiDriverShim(bin);
@@ -438,13 +441,15 @@ test("a check whose program is gone opens Settings, and one with no Documents ad
       for (const each of await core.listDocuments()) await core.deleteDocument(each.id);
     });
     await pointAndClick(window, noteCheck(window));
+    const checkAgain = window.getByTestId("checks-asked-line-ask");
+    await pointAndClick(window, checkAgain);
     const add = window.getByTestId("checks-asked-add-files");
     await expect(add).toHaveText(translate("en", "checks.addFiles"), { timeout: 30_000 });
     await interceptOpenDialog(app, join(sources, "Berths.md"));
     await pointAndClick(window, add);
     await expectDocumentStatus(window, "Berths");
     await openFromAllByKey(window, `mind:${mindId}`);
-    await pointAndClick(window, noteCheck(window));
+    await pointAndClick(window, checkAgain);
     await expect
       .poll(async () => results(window), { timeout: 60_000 })
       .toEqual(["supported", "supported"]);
