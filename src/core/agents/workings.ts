@@ -385,7 +385,7 @@ export function createWorkOut(deps: WorkOutDeps) {
     (id, value) => {
       const working = madeFor(id, to);
       if (!working) return { ok: false, problem: `no run of yours in this check has the id ${id}` };
-      const { whole } = withItsNumbers(working, said);
+      const { whole, backers } = withItsNumbers(working, said);
       if (!whole.ok) {
         return {
           ok: false,
@@ -404,7 +404,8 @@ export function createWorkOut(deps: WorkOutDeps) {
         };
       }
       const from = giving.every((each) => each.sheets) ? restingOn(whole, giving) : whole;
-      return from.ok ? from : { ok: false, problem: `${id} gave no figure` };
+      const backed = from.ok ? withBackers(from, null, backers) : from;
+      return backed.ok ? backed : { ok: false, problem: `${id} gave no figure` };
     };
 
   return {

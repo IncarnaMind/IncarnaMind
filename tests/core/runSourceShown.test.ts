@@ -406,6 +406,28 @@ describe("a sentence that rests on a run (#5093)", () => {
     });
   });
 
+  // protects=a rate the run's own code writes keeps its source on the card of a working that takes the run's figure; fails_when=the rate passes without a quote, or its Document isn't among the sources
+  it("keeps the quote of a rate its run wrote", async () => {
+    const [lark] = COMPANIES.en;
+    if (!lark) throw new Error("No company.");
+    const check = await checking("en", (words) => [words.sentence(lark)]);
+    const result = {
+      n: 1,
+      verdict: "supported",
+      working: {
+        inputs: [{ name: "yuan", value: inYuan(lark), cite: await check.run([lark], yuan(lark)) }],
+        expression: "yuan * 1",
+        figure: `¥${grouped(inYuan(lark))}`,
+      },
+    };
+    const bare = await check.report([result]);
+    expect(bare).toMatchObject({ marked: 0 });
+    expect(bare.how).toContain("the run's code writes 7.21 itself");
+    const cites = [await check.rate(lark)];
+    expect(await check.report([{ ...result, cites }])).toMatchObject({ marked: 1 });
+    expect((await check.cards())[0]?.documents).toEqual(["Larkspur sales", "Larkspur policy"]);
+  });
+
   it.each(["supported", "contradicted"])(
     "is asked for once more when its run stops at a sum the figure is worked out from (%s)",
     async (verdict) => {
