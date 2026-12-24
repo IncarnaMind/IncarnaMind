@@ -36,6 +36,12 @@ export interface RequestTraceChannel {
 }
 
 type Activity = "tool" | "program" | "ask" | "waiting";
+/** Written out, as a problem report keeps only names the code holds (#5142). */
+const STEP_EVENT = {
+  tool: "request.tool",
+  program: "request.program",
+  ask: "request.ask",
+} as const;
 type FinishStep = (ok: boolean, result?: unknown) => void;
 
 function sizeOf(value: unknown) {
@@ -134,7 +140,7 @@ function createRequestTrace({
       const resultBytes = sizeOf(result);
       const stepOk = ok && !markedFailed;
       record(`${kind}.end`, { id, name, ok: stepOk, durationMs, resultBytes, result }, run);
-      log.info(`request.${kind}`, {
+      log.info(STEP_EVENT[kind], {
         ...fields,
         name: logStepName(kind, name),
         run,

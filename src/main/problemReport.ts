@@ -10,6 +10,7 @@ import type { Language } from "../core/language";
 import { redactSecrets } from "../core/redact";
 import { formatFullDateTime } from "../shared/dates";
 import { type MessageKey, translate } from "../shared/i18n";
+import { unitsOf } from "../shared/i18n/join";
 import type { Scrubber } from "./crashScrubber";
 import type { ProgramSeen } from "./programsSeen";
 
@@ -185,7 +186,6 @@ const SYSTEMS: Readonly<Record<string, string>> = {
 
 const STATES: Readonly<Record<string, MessageKey>> = {
   ready: "problemReport.program.ready",
-  missing: "problemReport.program.missing",
   "signed-out": "problemReport.program.signedOut",
   "too-old": "problemReport.program.tooOld",
 };
@@ -222,6 +222,8 @@ export function problemReport({ facts, log, own, scrubber, language, now }: Repo
   const programs = new Map<string, ProgramSeen>();
   for (const { program } of all) if (program) programs.set(program.program, program);
   for (const each of facts.programs) programs.set(each.program, each);
+  const nameOf = ({ program }: ProgramSeen) => clientDefinition(program)?.name ?? own(program);
+  const missing = [...programs.values()].filter(({ state }) => state === "missing");
 
   return `${[
     t("problemReport.title"),
@@ -235,13 +237,18 @@ export function problemReport({ facts, log, own, scrubber, language, now }: Repo
     t("problemReport.computer", { memory: inGb(facts.memoryMb), free: inGb(facts.freeDiskMb) }),
     ...(facts.desktopInOneDrive ? [t("problemReport.oneDrive")] : []),
     ...(programs.size === 0 ? [t("problemReport.noProgram")] : []),
-    ...[...programs.values()].map(({ program, state, version }) => {
-      const name = clientDefinition(program)?.name ?? own(program);
+    ...[...programs.values()].flatMap((seen) => {
+      const { state, version } = seen;
+      if (missing.includes(seen)) return [];
       return t("problemReport.program", {
-        program: version && PLAIN_VERSION.test(version) ? `${name} ${version}` : name,
+        program:
+          version && PLAIN_VERSION.test(version) ? `${nameOf(seen)} ${version}` : nameOf(seen),
         state: t(STATES[state] ?? "problemReport.program.other"),
       });
     }),
+    ...(missing.length > 0
+      ? [t("problemReport.notInstalled", { programs: unitsOf(missing.map(nameOf), language) })]
+      : []),
     "",
     log === null ? t("problemReport.noLog") : t("problemReport.log", { mark: LEFT_OUT }),
     "",

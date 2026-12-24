@@ -1289,14 +1289,15 @@ export function createOwnAi({
     }
   });
   const lastFound = new Map<OwnAiClient, string>();
-  const preflight = createOwnAiPreflightCache<OwnAiClient>((program, { status, version }) => {
-    const found = (status.kind === "too-old" ? status.found : version) ?? null;
-    const state = `${status.kind} ${found}`;
-    if (lastFound.get(program) === state) return;
-    lastFound.set(program, state);
-    programsSeen.set(program, { program, state: status.kind, version: found });
-    log?.info("ownAi.program", { program, state: status.kind, version: found });
-  });
+  const sawProgram = (program: OwnAiClient, state: string, version: string | null) => {
+    if (lastFound.get(program) === `${state} ${version}`) return;
+    lastFound.set(program, `${state} ${version}`);
+    programsSeen.set(program, { program, state, version });
+    log?.info("ownAi.program", { program, state, version });
+  };
+  const preflight = createOwnAiPreflightCache<OwnAiClient>((program, { status, version }) =>
+    sawProgram(program, status.kind, (status.kind === "too-old" ? status.found : version) ?? null),
+  );
   const everFoundOnDisk = new Set<OwnAiClient>();
   let opencodeVersionId: string | null = null;
   const binaryStatId = async (filePath: string): Promise<string | null> => {
@@ -1495,6 +1496,7 @@ export function createOwnAi({
     if (path === null || statId === null) {
       if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
       else preflight.syncFingerprint(client, null);
+      if (client !== "custom-acp") sawProgram(client, "missing", null);
       return { kind: "missing", wasKnown };
     }
     everFoundOnDisk.add(client);

@@ -111,6 +111,9 @@ describe("a problem report", () => {
     const request = line(
       `INFO  request.end requestId=${id} program=claude-code outcome=failed totalMs=1200 firstTextMs=null`,
     );
+    const tool = line(
+      `INFO  request.tool requestId=${id} program=claude-code step=1 durationMs=15 outcome=ok`,
+    );
     const words = "Could not look for OpenCode runs' folders left behind:";
     const refused = line(
       'WARN  console.warn message="A request of the User\'s own Claude Code failed: status 529, code none"',
@@ -124,6 +127,7 @@ describe("a problem report", () => {
       );
     const log = [
       request,
+      tool,
       theirs("their own words"),
       frames,
       "    at theirs ([path]",
@@ -131,7 +135,7 @@ describe("a problem report", () => {
       held,
     ];
     expect(steps(report(log.join("\n")))).toBe(
-      `${[request, theirs(LEFT_OUT), frames, refused, held].join("\n")}\n`,
+      `${[request, tool, theirs(LEFT_OUT), frames, refused, held].join("\n")}\n`,
     );
   });
 
@@ -154,6 +158,18 @@ describe("a problem report", () => {
       programs: [{ program: "claude-code", state: "ready", version: "2.1.5" }],
     };
     expect(report(seen, { facts })).toContain("AI program: Claude Code 2.1.5, ready");
+    const gone = {
+      ...FACTS,
+      programs: ["claude-code", "codex"].map((program) => ({
+        program,
+        state: "missing",
+        version: null,
+      })),
+    };
+    expect(report(seen, { facts: gone })).toContain(
+      "AI programs not installed: Claude Code, ChatGPT",
+    );
+    expect(report(seen, { facts: gone })).not.toContain("Claude Code 2.1.4");
     // A program that answers with something else than a version.
     const odd = {
       ...FACTS,

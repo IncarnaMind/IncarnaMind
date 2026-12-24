@@ -20,6 +20,14 @@ export const silentLogger: Logger = {
   error: () => {},
 };
 
+/** Written out, as a problem report keeps only names the code holds (#5142). */
+const TEST_FAILED = {
+  chat: "chat.testFailed",
+  embedding: "embedding.testFailed",
+  rerank: "rerank.testFailed",
+  jev: "jev.testFailed",
+} as const;
+
 interface EventSource {
   on<E extends CoreEventName>(event: E, listener: CoreEventListener<E>): Unsubscribe;
 }
@@ -28,7 +36,7 @@ export interface ActivityLog {
   /** A Document was deleted. */
   documentDeleted(documentId: string): void;
   /** A test of a provider's settings failed, e.g. "chat" with the kind of error. */
-  testFailed(what: "chat" | "embedding" | "rerank" | "jev", errorKind: string): void;
+  testFailed(what: keyof typeof TEST_FAILED, errorKind: string): void;
   stop(): void;
 }
 
@@ -105,7 +113,7 @@ export function logActivity(
       log.info("document.deleted", { documentId });
     },
     testFailed(what, errorKind) {
-      log.warn(`${what}.testFailed`, { errorKind });
+      log.warn(TEST_FAILED[what], { errorKind });
     },
     stop() {
       for (const stop of stops) stop();
