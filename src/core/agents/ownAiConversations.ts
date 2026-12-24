@@ -2474,8 +2474,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       try {
         db.run(
           `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
-           WHERE outcome = 'waiting' AND id IN (${ids.map(() => "?").join(", ")})`,
-          [options.now(), ...ids],
+           WHERE outcome = 'waiting' AND id IN (SELECT value FROM json_each(?))`,
+          [options.now(), JSON.stringify(ids)],
         );
       } catch (error) {
         options.log.warn("agents.ownAiConversation.unsentNotKept", {
