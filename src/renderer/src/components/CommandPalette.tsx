@@ -14,6 +14,7 @@ import { keysHere, pressesShortcut } from "../commands/keymap";
 import { commands, labelOf } from "../commands/registry";
 import { mindInFront } from "../commands/targets";
 import { core } from "../core";
+import { foldersAmongAlike } from "../documentPlaces";
 import { errorMessage } from "../errors";
 import { findable, staleFound } from "../finding";
 import "../findingKinds";
@@ -104,6 +105,7 @@ function Palette() {
   const context = usePalette((state) => state.context);
   const minds = useAppStore((state) => state.minds);
   const documents = useAppStore((state) => state.documents);
+  const alike = useAppStore((state) => foldersAmongAlike(state.documents, state.linkedFolders));
   const version = useSyncExternalStore(findable.subscribe, findable.version);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is when the objects changed.
   const found = useMemo(() => findings(t), [version, t]);
@@ -148,8 +150,8 @@ function Palette() {
       ),
       ...(notes ? noteGroup(notes.items, minds, t) : []),
       ...(passages ? meetingTextGroup(meetingTextItems(passages.items, documents, minds, t)) : []),
-      ...(passages ? documentTextGroup(passages.items, documents, t) : []),
-      ...(annotations ? annotationTextGroup(annotations.items, documents, t) : []),
+      ...(passages ? documentTextGroup(passages.items, documents, t, alike) : []),
+      ...(annotations ? annotationTextGroup(annotations.items, documents, t, alike) : []),
       ...(said ? conversationTextGroup(said.items) : []),
     ];
   }, [
@@ -165,6 +167,7 @@ function Palette() {
     said,
     minds,
     documents,
+    alike,
   ]);
 
   const groups = useMemo(

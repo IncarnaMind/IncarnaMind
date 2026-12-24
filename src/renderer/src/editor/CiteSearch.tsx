@@ -12,6 +12,7 @@ import { INLINE_NODE } from "../../../shared/sentences";
 import { DocumentLineIcon } from "../components/icons";
 import { Marked } from "../components/Marked";
 import { core } from "../core";
+import { foldersAmongAlike, nameWithPlace } from "../documentPlaces";
 import { useT } from "../i18n";
 import { useMindScope } from "../keptScope";
 import { scopeWithin } from "../scope";
@@ -146,6 +147,7 @@ export function CiteSearch({
   );
   const named = useScopeName(hasSearchScope(scope) ? scope : null);
   const documents = useAppStore((state) => state.documents);
+  const alike = useAppStore((state) => foldersAmongAlike(state.documents, state.linkedFolders));
   const scopeLabel = !named
     ? t("composer.scope.all")
     : named.more > 0
@@ -366,7 +368,9 @@ export function CiteSearch({
                   <DocumentLineIcon kind={passage.documentKind} className="cite-result-icon" />
                   <span className="cite-result-body">
                     <span className="cite-result-head">
-                      <b>{passage.documentName}</b>
+                      <b>
+                        {nameWithPlace(passage.documentName, alike.get(passage.documentId) ?? null)}
+                      </b>
                       {where && <span data-testid="cite-result-where"> · {where}</span>}
                     </span>
                     <span data-testid="cite-result-text" className="cite-result-text">

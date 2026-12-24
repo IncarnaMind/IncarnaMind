@@ -180,4 +180,35 @@ describe("The place a Document shows when another has its name and its folder", 
     );
     expect(titles).toEqual([...each.months.map((month) => `${each.name} · ${month}`), "Budget"]);
   });
+
+  test("the words found in files of one name, and their cards, name each one's folder", async () => {
+    const { documentTextGroup } = await import("../../src/renderer/src/palette");
+    const { foldersAmongAlike } = await import("../../src/renderer/src/documentPlaces");
+    const { metaParts } = await import("../../src/renderer/src/components/all/itemWords");
+    const documents = ["2026-10", "2026-11"].map((month) => ({
+      id: month,
+      name: "Sales",
+      kind: "xlsx",
+      path: `/f/${month}/Sales.xlsx`,
+    })) as never;
+    const hit = (documentId: string) => ({ documentId, passageId: documentId, highlights: [] });
+    const [found] = documentTextGroup(
+      [hit("2026-10"), hit("2026-11")] as never,
+      documents,
+      en,
+      foldersAmongAlike(documents, []),
+    );
+    expect(found?.items.map((item) => "name" in item && item.name)).toEqual([
+      "Sales · 2026-10",
+      "Sales · 2026-11",
+    ]);
+
+    const item = { kind: "xlsx", madeBy: null, meetingMs: null, added: true } as never;
+    const at = "2026-12-01T00:00:00.000Z";
+    const said = (folder: string | null) =>
+      metaParts(item, at, new Date(at), "zh-CN", zh, folder).identity;
+    expect(said("2026-11")).toContain(" · 2026-11");
+    expect(said("2026-11")).not.toContain("你添加的");
+    expect(said(null)).toContain("你添加的");
+  });
 });
