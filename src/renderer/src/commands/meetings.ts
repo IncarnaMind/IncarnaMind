@@ -77,6 +77,22 @@ function startedMeetingInView(ctx?: CommandContext): Meeting | undefined {
   return meeting && meeting.status !== "ready" ? meeting : undefined;
 }
 
+/** The tab in view with a call's Note, whose Transcript sheet its recording details are in. */
+function sheetTabOf(meeting: Meeting): string | undefined {
+  if (!hasMeetingViews(meeting)) return undefined;
+  const shown = (useAppStore.getState().layout?.groups ?? []).map((group) =>
+    group.tabs.find((tab) => tab.id === group.activeTabId),
+  );
+  return shown.find((tab) => tab?.item.kind === "mind" && tab.item.mindId === meeting.mindId)?.id;
+}
+
+/** Whether a Meeting's recording details are on screen: a call's only while its sheet is raised. */
+function detailsInView(meeting: Meeting): boolean {
+  if (!useMeetings.getState().detailsShown[meeting.id]) return false;
+  const tabId = sheetTabOf(meeting);
+  return !tabId || meetingNoteViewFor(tabId, meeting.mindId) === "transcript";
+}
+
 /** The Meeting of the one Note a menu or ⌘K acts on, once it has started recording. */
 function recordedMeetingOf(ctx: CommandContext): Meeting | undefined {
   const mindId = mindOf(ctx);
@@ -368,8 +384,7 @@ export const meetingCommands: readonly Command[] = [
     id: "meeting.details",
     label: (_ctx, t) => {
       const meeting = startedMeetingInView();
-      const shown = meeting && useMeetings.getState().detailsShown[meeting.id];
-      return t(shown ? "meetings.health.hide" : "meetings.health.show");
+      return t(meeting && detailsInView(meeting) ? "meetings.health.hide" : "meetings.health.show");
     },
     group: "main",
     // Pressed again, it undoes itself.
@@ -378,7 +393,11 @@ export const meetingCommands: readonly Command[] = [
     enabled: () => (startedMeetingInView() ? true : { reason: "meetings.health.none" }),
     run() {
       const meeting = startedMeetingInView();
-      if (meeting) useMeetings.getState().showDetails(meeting.id);
+      if (!meeting) return;
+      const show = !detailsInView(meeting);
+      useMeetings.getState().showDetails(meeting.id, show);
+      const tabId = sheetTabOf(meeting);
+      if (show && tabId) showMeetingNoteView(tabId, meeting.mindId, "transcript");
     },
   },
   {
