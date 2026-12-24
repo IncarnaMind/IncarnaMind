@@ -1,14 +1,12 @@
-import * as Y from "yjs";
+import type * as Y from "yjs";
 import { takesOnlyAt } from "../../../shared/cellLists";
 import type { Verification } from "../../../shared/verification";
-import { billTableOf } from "./billTables";
 import { numbersOfBlock } from "./citedNumbers";
 import {
-  layOutAsGiven,
+  givenLayouts,
   type SentenceContext,
   sectionsRead,
   sentenceContext,
-  type TableLayout,
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
 import { questionBeside } from "./formLines";
@@ -42,20 +40,14 @@ export function contextReader(
 ): (line: Pick<SelectedSentence, "element" | "from" | "to" | "text">) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification);
-  const grids = new Map<Y.XmlElement, TableLayout>();
-  const read = sectionsRead();
+  const grids = givenLayouts();
+  const read = sectionsRead(true);
   const sumsOf = lineSumsReader(verification);
-  const inNote = (element: Y.XmlElement): LineContext => {
-    const { table, cell } = billTableOf(element) ?? {};
-    const itsTable = cell?.parent?.parent;
-    if (table?.isWithheld && itsTable instanceof Y.XmlElement) layOutAsGiven(itsTable, grids);
-    return sentenceContext(element, grids, true, title, read);
-  };
   const framed = (element: Y.XmlElement): LineContext =>
     perCellWorkbook
       ? workbookCellHeadings(element, workbookCells, tableCache)
       : verification === null
-        ? inNote(element)
+        ? sentenceContext(element, grids, true, title, read)
         : !verification.sheets
           ? fileLineContext(element, grids, title, read, tableCache)
           : {};

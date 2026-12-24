@@ -16,11 +16,12 @@ import {
   workbookRowLabel,
 } from "../../../shared/workbookTable";
 import type { TableGrid } from "../../documents/tables";
+import { isLeftOut } from "../../leftOut";
 import type { NodeJSON } from "../blocks";
 import { rowCellsOf, type SelectedSentence, wordsOf, workbookCellsOfCheck } from "./sentences";
 import { inTextBox } from "./textBox";
 import { firstCellText, MAY_HEAD_ATTRIBUTE, mayHead, tableGridHeadings } from "./verifyTableGrid";
-import { cellAround, cellBlockIdOf } from "./workbookCellTree";
+import { cellAround, cellBlockIdOf, givenCellsOf } from "./workbookCellTree";
 
 const cell = (type: string, text: string, right: boolean | undefined): NodeJSON => ({
   type,
@@ -72,8 +73,8 @@ export interface WorkbookCells {
 }
 
 /** A row's cells as its claim reads them: each as the Note shows it, but in a Note checked before #3412, a formula's result left out. */
-const cellsOf = (row: Y.XmlElement, workbook?: WorkbookCells) =>
-  rowCellsOf(row, workbook).map((each) => each.text);
+const cellsOf = (row: Y.XmlElement, workbook?: WorkbookCells, read = rowCellsOf) =>
+  read(row, workbook).map((each) => each.text);
 
 interface CachedRow {
   cells: unknown[];
@@ -98,11 +99,15 @@ interface CachedTable {
  */
 export interface TableCache {
   tables: Map<Y.XmlElement, CachedTable>;
+  /** Read as a model is given them, with nothing the User left out (ADR-0022). */
+  readonly isGiven: boolean;
 }
 
-export function createTableCache(): TableCache {
-  return { tables: new Map() };
+export function createTableCache(isGiven = false): TableCache {
+  return { tables: new Map(), isGiven };
 }
+
+const readerOf = ({ isGiven }: TableCache) => (isGiven ? givenCellsOf : rowCellsOf);
 
 interface FoundTable {
   cell: Y.XmlElement;
@@ -124,15 +129,16 @@ function cachedTableOf(
   const existing = cache.tables.get(table);
   if (existing) return existing;
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const { headings, cellColumns, overHeadings } = tableGridHeadings(rows, workbook);
-  const caption = captionOf(table);
+  const read = readerOf(cache);
+  const { headings, cellColumns, overHeadings } = tableGridHeadings(rows, workbook, read);
+  const caption = captionOf(table, cache.isGiven);
   const sections = new Map<Y.XmlElement, string | undefined>();
   let currentSection: string | undefined;
   for (const each of rows) {
     sections.set(each, currentSection);
     if (/[:：]$/.test(firstCellText(each))) {
-      const texts = cellsOf(each, workbook);
-      if (isWorkbookSectionRow(texts)) currentSection = texts[0];
+      if (isWorkbookSectionRow(cellsOf(each, workbook)))
+        currentSection = cellsOf(each, workbook, read)[0];
     }
   }
   const built: CachedTable = {
@@ -148,11 +154,16 @@ function cachedTableOf(
   return built;
 }
 
-function cachedRowOf(table: CachedTable, row: Y.XmlElement, workbook?: WorkbookCells): CachedRow {
+function cachedRowOf(
+  table: CachedTable,
+  row: Y.XmlElement,
+  workbook?: WorkbookCells,
+  read = rowCellsOf,
+): CachedRow {
   const existing = table.rowData.get(row);
   if (existing) return existing;
   const cells = row.toArray();
-  const rowCells = rowCellsOf(row, workbook);
+  const rowCells = read(row, workbook);
   const cols = table.cellColumns.get(row) ?? [];
   const headings = table.overHeadings.has(row) ? [] : table.headings;
   const fullLabel = rowCells[0]?.text ?? "";
@@ -184,7 +195,7 @@ function tableOf(
   if (!(table instanceof Y.XmlElement && table.nodeName === "table")) return null;
   if (cache) {
     const cached = cachedTableOf(table, workbook, cache);
-    const rowData = cachedRowOf(cached, row, workbook);
+    const rowData = cachedRowOf(cached, row, workbook, readerOf(cache));
     const column = rowData.cells.indexOf(cell);
     if (column < 0) return null;
     return {
@@ -230,11 +241,10 @@ function sectionAbove(
   return undefined;
 }
 
-const captionOf = (table: Y.XmlElement): string => {
+const captionOf = (table: Y.XmlElement, isGiven = false): string => {
   const before = table.prevSibling;
-  return before instanceof Y.XmlElement && before.nodeName !== "table"
-    ? wordsOf(before).trim()
-    : "";
+  if (!(before instanceof Y.XmlElement) || before.nodeName === "table") return "";
+  return isGiven && isLeftOut(before) ? "" : wordsOf(before).trim();
 };
 
 /** The table a file's row is in, and what of its place the row's result stands on (`rowClaim`). */
@@ -271,11 +281,12 @@ function rowRead(
   const rowCells = cached ? cachedRowOf(cached, row, workbook).rowCells : rowCellsOf(row, workbook);
   if (workbook?.typed && isOnlyWorkedOutRow(rowCells)) return "not-a-claim";
   const cells = rowCells.map((each) => each.text);
-  const anchor = cells.findIndex((text) => text !== "");
+  const written = tableCache?.isGiven ? cellsOf(row, workbook) : cells;
+  const anchor = written.findIndex((text) => text !== "");
   if (cell.nodeName === "tableHeader" || column !== anchor) {
     return "not-a-claim";
   }
-  if (isWorkbookSectionRow(cells) || isLabelAlone(cells)) return "not-a-claim";
+  if (isWorkbookSectionRow(written) || isLabelAlone(written)) return "not-a-claim";
   const saidUnder = (under: readonly string[]) => (texts: readonly string[]) => {
     const label = anchor === 0 ? (texts[0] ?? "") : "";
     const values = texts.flatMap((text, col) => {

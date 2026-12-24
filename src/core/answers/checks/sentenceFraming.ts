@@ -5,7 +5,8 @@ import {
   type SentenceFrame,
   sectionsRead,
   sentenceContext,
-  type TableLayout,
+  type TableLayouts,
+  wholeLayouts,
 } from "./figureOccurrences";
 import type { LineContext } from "./lineContext";
 import { joinsQuotation, namesPaper } from "./saidOfSources";
@@ -19,7 +20,7 @@ export interface SentenceFramingParts {
 }
 
 interface FramingRead {
-  layouts: Map<Y.XmlElement, TableLayout>;
+  layouts: TableLayouts;
   sections: SectionsRead;
   digests: Map<string, string>;
 }
@@ -30,7 +31,11 @@ export function createFramingPartsReader(
   titlePart: string,
   fingerprint: (input: { claim: string; context: string }) => string,
 ): (element: Y.XmlElement) => SentenceFramingParts {
-  const read: FramingRead = { layouts: new Map(), sections: sectionsRead(), digests: new Map() };
+  const read: FramingRead = {
+    layouts: wholeLayouts(),
+    sections: sectionsRead(false),
+    digests: new Map(),
+  };
   const known = new Map<Y.XmlElement, SentenceFramingParts>();
   const digest = (claim: string, context: string): string => {
     const key = `${claim}\u0000${context}`;
