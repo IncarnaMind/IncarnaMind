@@ -106,8 +106,10 @@ test.afterEach(async () => {
 /** Goes to an outline's entry: it is marked as the one in view, and what it names is in view. */
 async function goByOutline(viewer: Locator, entry: string, arrivesAt: Locator) {
   const window = viewer.page();
-  await pointAndClick(window, viewer.getByTestId("outline-button"));
   const outline = viewer.getByTestId("outline");
+  if (!(await outline.isVisible())) {
+    await pointAndClick(window, viewer.getByTestId("outline-button"));
+  }
   const item = outline.getByTestId("outline-item").filter({ hasText: entry });
   await expect(arrivesAt).not.toBeInViewport();
   await pointAndClick(window, item);

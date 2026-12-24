@@ -154,7 +154,8 @@ test("a scan with a page that couldn't be read says which, and Try again reads i
   await writeFile(script, JSON.stringify(read));
   const { app, window } = await launchApp(dataDir, { scans: script });
   try {
-    await openDocumentFromAll(window, "Scan");
+    // The pages are read, so the Document is named after its first line.
+    await openDocumentFromAll(window, "The quay is");
     const line = window.getByTestId("viewer").getByTestId("scan-unread");
     await expect(line).toContainText("2");
     await capture(window, "scan-page-unread");
@@ -173,8 +174,8 @@ test("a scan with a page that couldn't be read says which, and Try again reads i
   }
 });
 
-/** A program that answers as LibreOffice does, and writes `converted` for any file it is given. */
-async function installLibreOffice(folder: string, converted: string): Promise<void> {
+/** A program that answers as LibreOffice does: a file's copy is the one of its name in `copies`. */
+async function installLibreOffice(folder: string, copies: string): Promise<void> {
   const program = join(folder, "soffice");
   await writeFile(
     program,
@@ -185,22 +186,26 @@ while [ $# -gt 1 ]; do
   shift
 done
 name=$(basename "$1")
-cp "${converted}" "$out/\${name%.*}.docx"
+cp "${copies}/\${name%.*}.docx" "$out/\${name%.*}.docx"
 `,
   );
   await chmod(program, 0o755);
 }
 
-// protects=Convert with LibreOffice from a file skipped as it was added, from a Document whose name hides an older format and from Import a Word file… (#332); fails_when=a press adds no copy, or the import stays refused; no_claim=what the real LibreOffice makes of a file.
+// protects=Convert with LibreOffice from a file skipped as it was added, from a Document whose name hides an older format, whose copy then opens, and from Import a Word file… (#332); fails_when=a press adds no copy, the viewer stays on the file that can't be read, or the import stays refused; no_claim=what the real LibreOffice makes of a file.
 test("an older Word file is converted from each place that offers it", async () => {
   test.skip(
     process.platform !== "linux",
     "Only there is LibreOffice looked for on the PATH alone.",
   );
   const bin = await createDataFolder();
-  const converted = join(sources, "converted.docx");
-  await writeFile(converted, wordFile({ body: paragraph("Rent is due on the first.") }));
-  await installLibreOffice(bin, converted);
+  const copies = await createDataFolder();
+  await writeFile(
+    join(copies, "Lease.docx"),
+    wordFile({ body: paragraph("Rent is due monthly.") }),
+  );
+  await writeFile(join(copies, "Renewal.docx"), wordFile({ body: paragraph("Renewed in June.") }));
+  await installLibreOffice(bin, copies);
   const older = join(sources, "Lease.doc");
   const hidden = join(sources, "Renewal.docx");
   const legacy = Buffer.concat([
@@ -235,7 +240,9 @@ test("an older Word file is converted from each place that offers it", async () 
     await openDocumentFromAll(window, "Renewal");
     await capture(window, "viewer-convert");
     await pointAndClick(window, window.getByTestId("viewer").getByTestId("viewer-fix-convert"));
-    await expect.poll(convertedFrom).toEqual(["Lease.doc", "Renewal.docx"]);
+    await expect(window.getByTestId("viewer").getByText("Renewed in June.")).toBeVisible();
+    await capture(window, "viewer-converted");
+    expect(await convertedFrom()).toEqual(["Lease.doc", "Renewal.docx"]);
 
     await interceptOpenDialog(app, older);
     const dialog = await importWordFromMenu(window);
@@ -245,10 +252,10 @@ test("an older Word file is converted from each place that offers it", async () 
     await pointAndClick(window, dialog.getByTestId("word-import-confirm"));
     await expect(dialog).toBeHidden();
     await expect(window.locator('[data-testid="mind-editor"]:visible')).toContainText(
-      "Rent is due on the first.",
+      "Rent is due monthly.",
     );
   } finally {
     await app.close();
-    await removeDataFolder(bin);
+    for (const dir of [bin, copies]) await removeDataFolder(dir);
   }
 });
