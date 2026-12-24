@@ -175,20 +175,20 @@ export function createSharedTexts({ db, rule, keyOf, fingerprintOf, read }: Shar
     };
   };
 
-  /** Each step is little enough to do at once. */
-  function* answer(
-    documentIds: readonly string[],
-    otherIds: readonly string[],
-  ): Generator<void, SharedTexts> {
-    const others = othersOf(otherIds);
-    const wanted = others.reduce((all, { bit }) => all | bit, 0n);
-    const versions = versionsOf(documentIds);
+  type Compared = ReturnType<typeof othersOf>;
+
+  const missingFor = (version: TextVersion, others: Compared): bigint => {
+    const compared = known.get(keyOf(version))?.compared ?? 0n;
+    return others.reduce((all, { bit }) => all | bit, 0n) & ~compared;
+  };
+
+  function* compareMissing(versions: readonly TextVersion[], others: Compared): Generator<void> {
     const byMissing = new Map<bigint, Asked[]>();
     for (const version of versions) {
-      const key = keyOf(version);
-      const missing = wanted & ~(known.get(key)?.compared ?? 0n);
+      const missing = missingFor(version, others);
       if (missing === 0n) continue;
       yield;
+      const key = keyOf(version);
       // A text with no fingerprint yet gets one here, which forgets its answers: they come after.
       const print = fingerprintOf(version);
       const asked = { version, key, print, answers: answersOf(key) };
@@ -201,13 +201,30 @@ export function createSharedTexts({ db, rule, keyOf, fingerprintOf, read }: Shar
       for (const group of groupsOf(left)) yield* compareWith(asked, group);
       for (const { answers } of asked) answers.compared |= missing;
     }
-    return new Map(
-      versions.map((version) => {
-        const sharing = known.get(keyOf(version))?.sharing ?? 0n;
-        const near = others.filter(({ bit }) => (bit & sharing) !== 0n);
-        return [version.documentId, new Set(near.map((other) => other.version.documentId))];
-      }),
-    );
+  }
+
+  /** Each step is little enough to do at once. */
+  function* answer(
+    documentIds: readonly string[],
+    otherIds: readonly string[],
+  ): Generator<void, SharedTexts> {
+    for (;;) {
+      const others = othersOf(otherIds);
+      const versions = versionsOf(documentIds);
+      yield* compareMissing(versions, others);
+      // A text read again between two steps is forgotten, with what was just found of it.
+      const forgotten =
+        others.some(({ version, bit }) => bits.get(keyOf(version)) !== bit) ||
+        versions.some((version) => missingFor(version, others) !== 0n);
+      if (forgotten) continue;
+      return new Map(
+        versions.map((version) => {
+          const sharing = known.get(keyOf(version))?.sharing ?? 0n;
+          const near = others.filter(({ bit }) => (bit & sharing) !== 0n);
+          return [version.documentId, new Set(near.map((other) => other.version.documentId))];
+        }),
+      );
+    }
   }
 
   let last: Promise<unknown> = Promise.resolve();
