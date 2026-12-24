@@ -394,8 +394,8 @@ export const isTableCaption = (element: Y.XmlElement): boolean =>
 
 /**
  * A sentence that only names the Document it cites says where, not what (#3093), and a line left to
- * be filled in says nothing yet, as one that only gives a table's unit (#5023) or a dash for no
- * figure (`TableReading`): no check reads them.
+ * be filled in says nothing yet, as one that only gives a table's unit (#5023), a dash for no figure
+ * or a form's question beside its answer (`TableReading`): no check reads them.
  */
 const statesNothing = (
   element: Y.XmlElement,
@@ -405,7 +405,8 @@ const statesNothing = (
   onlyNamesItsSource(span.text, span.citations) ||
   isLeftBlank(span.text) ||
   isUnitLine(span.text, cellAround(element) !== null) ||
-  tables.isNoFigure(element, span.text);
+  tables.isNoFigure(element, span.text) ||
+  tables.isFormLabel(element);
 
 /** A paragraph no check reads as sentences: a table's heading, an Analysis table's caption or cell. */
 const notSentences = (element: Y.XmlElement) =>

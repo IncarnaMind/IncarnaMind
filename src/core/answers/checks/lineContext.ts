@@ -8,8 +8,10 @@ import {
   type TableLayout,
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
+import { questionOf } from "./formLines";
 import { clausesOfBlock } from "./namedClauses";
 import { textOf } from "./readText";
+import type { SelectedSentence } from "./sentences";
 import { isPerCellWorkbook, workbookCellsOf } from "./standing";
 import { type LineSums, lineSumsReader } from "./tableTotals";
 import { type TableCache, wholeRowOf, workbookCellHeadings } from "./verifyTables";
@@ -28,7 +30,7 @@ export function contextReader(
   verification: Verification | null,
   tableCache: TableCache,
   title: string,
-): (element: Y.XmlElement) => LineContext {
+): (line: Pick<SelectedSentence, "element" | "from" | "text">) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification);
   const grids = new Map<Y.XmlElement, TableLayout>();
@@ -42,12 +44,20 @@ export function contextReader(
         : !verification.sheets
           ? fileLineContext(element, grids, title, read, tableCache)
           : {};
-  return (element) => {
+  return (line) => {
+    const { element } = line;
     const sums = sumsOf(element);
     const row =
       verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
+    const context = framed(element);
+    const { above = "" } = context.frame ?? {};
+    const question = perCellWorkbook ? "" : questionOf(line);
+    const asked = !above.endsWith(question) && {
+      frame: { ...context.frame, above: [above, question].filter(Boolean).join("\n") },
+    };
     return {
-      ...framed(element),
+      ...context,
+      ...asked,
       ...(sums && { sums }),
       ...clausesOfBlock(element, row),
       ...numbersOfBlock(element, row),

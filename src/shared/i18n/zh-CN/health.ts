@@ -2,6 +2,8 @@ import type { messages as english } from "../en/health";
 
 export const messages = {
   "health.allSupported": "全部有依据",
+  "health.blankAnswers": "{count} 个问题还没有回答",
+  "health.blankAnswers.one": "1 个问题还没有回答",
   "health.kept": "已保留 {count} 句原文",
   "health.kept.one": "已保留 1 句原文",
   "health.keptCharts": "{count} 张图表已保留为你的观点",

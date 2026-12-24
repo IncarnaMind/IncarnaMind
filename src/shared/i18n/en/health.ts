@@ -1,5 +1,7 @@
 export const messages = {
   "health.allSupported": "All supported",
+  "health.blankAnswers": "{count} questions have no answer",
+  "health.blankAnswers.one": "1 question has no answer",
   "health.kept": "{count} kept as written",
   "health.kept.one": "1 kept as written",
   "health.keptCharts": "{count} charts kept as your view",

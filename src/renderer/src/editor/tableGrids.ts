@@ -2,12 +2,14 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { WORD_CHANGE_ID } from "../../../core/api";
 import { givesValue, gridOfTable, type SourceGrid } from "../../../shared/charts";
 import { dashGivesNoFigure, isDash } from "../../../shared/dashCells";
+import { isFormLabel } from "../../../shared/formTable";
 
 /** Each table's reads, made once while the table stays the same. */
 const grids = new WeakMap<ProseMirrorNode, SourceGrid>();
 const noFigures = new WeakMap<ProseMirrorNode, ReadonlySet<number>>();
+const formLabels = new WeakMap<ProseMirrorNode, ReadonlySet<number>>();
 
-function gridOf(table: ProseMirrorNode): SourceGrid {
+export function gridOf(table: ProseMirrorNode): SourceGrid {
   const grid = grids.get(table) ?? gridOfTable(table.toJSON(), WORD_CHANGE_ID);
   grids.set(table, grid);
   return grid;
@@ -24,18 +26,33 @@ export function inValueCell(doc: ProseMirrorNode, pos: number): boolean {
   return false;
 }
 
-/** The table's cells whose dash only says there is no figure, each by its place from the table's. */
-export function noFigureCells(table: ProseMirrorNode): ReadonlySet<number> {
-  const known = noFigures.get(table);
+/** The cells that `counts`, each by its place from the table's, read once for each table. */
+function cellsWhere(
+  table: ProseMirrorNode,
+  read: WeakMap<ProseMirrorNode, ReadonlySet<number>>,
+  counts: (cell: ProseMirrorNode, grid: SourceGrid, row: number, at: number) => boolean,
+): ReadonlySet<number> {
+  const known = read.get(table);
   if (known) return known;
   const grid = gridOf(table);
   const cells = new Set<number>();
   table.forEach((row, rowOffset, rowIndex) => {
     row.forEach((cell, cellOffset, cellIndex) => {
-      if (isDash(cell.textContent) && dashGivesNoFigure(grid, rowIndex, cellIndex))
-        cells.add(rowOffset + cellOffset + 2);
+      if (counts(cell, grid, rowIndex, cellIndex)) cells.add(rowOffset + cellOffset + 2);
     });
   });
-  noFigures.set(table, cells);
+  read.set(table, cells);
   return cells;
 }
+
+/** The table's cells whose dash only says there is no figure. */
+export const noFigureCells = (table: ProseMirrorNode): ReadonlySet<number> =>
+  cellsWhere(
+    table,
+    noFigures,
+    (cell, grid, row, at) => isDash(cell.textContent) && dashGivesNoFigure(grid, row, at),
+  );
+
+/** The cells of a form that only ask, or number a row (`isFormLabel`). */
+export const formLabelCells = (table: ProseMirrorNode): ReadonlySet<number> =>
+  cellsWhere(table, formLabels, (_, grid, row, at) => isFormLabel(grid, row, at));

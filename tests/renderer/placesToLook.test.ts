@@ -126,6 +126,16 @@ describe("what a row of a file's check card shows of a long sentence (#5040)", (
     expect(words).toContain(row.slice(1));
   });
 
+  // protects=a long question never pushes its wrong answer off the row; fails_when=the row is cut around 是 in the question, or not at all
+  test("a form's row is shown around its wrong answer", () => {
+    const question = `是否允许员工在客户现场单独作业？${"请说明贵公司的有关规定。".repeat(5)}`;
+    const cells = ["17", question, "是"];
+    const words = cells.join(" · ");
+    const at = lookedAt(words, check({ change: { replace: "是", with: "否" } } as never), cells);
+    expect(at).toEqual({ start: words.length - 1, end: words.length });
+    expect(rowWords(words, at)).toMatch(/^….* · 是$/u);
+  });
+
   test("a sentence whose figure comes early is not cut", () => {
     const words = `At Fenby 95,317 tankers went out, ${"after a long spell with one line closed ".repeat(3)}.`;
     const change = { replace: words, with: words.replace("95,317", "93,517") };

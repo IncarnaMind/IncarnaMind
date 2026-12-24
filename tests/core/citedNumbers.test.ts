@@ -155,7 +155,11 @@ describe("a check on the User's own AI", () => {
   it("reads no line of a table of contents as an entry, whichever way Word keeps it", async () => {
     const { core, files, checked, asked } = await checkedFilesCore(DRAFTS[0].facts, supported);
     const { claim, title, list } = DRAFTS[0];
-    const contents = fieldOver('TOC \\o "1-3" \\h', ["1 Ferries in 2021", "2 Results", "References"]);
+    const contents = fieldOver('TOC \\o "1-3" \\h', [
+      "1 Ferries in 2021",
+      "2 Results",
+      "References",
+    ]);
     const { check } = await checked(
       await writeSourceFile(
         files,

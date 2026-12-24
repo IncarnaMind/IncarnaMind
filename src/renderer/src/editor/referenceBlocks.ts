@@ -4,6 +4,7 @@
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { FOOTNOTE_NODE } from "../../../core/api";
+import { type FormLine, standingAnswers } from "../../../shared/formAnswers";
 import { keptBlockOf } from "../../../shared/keptList";
 import { skippedNow } from "../../../shared/mindCheck";
 import {
@@ -13,7 +14,9 @@ import {
 } from "../../../shared/referenceEntries";
 import type { ListBlock } from "../../../shared/referenceList";
 import { type RecutKeys, recutKeysOf, withRecuts } from "../../../shared/skippedRecuts";
+import { wordBoxSign } from "../../../shared/wordFiles";
 import { claimPlaces } from "./claimChecks";
+import { isTextBox } from "./rowResults";
 
 /** A Note's text Blocks, as a reference list is read from them. */
 export function listBlocksOf(root: ProseMirrorNode): ListBlock[] {
@@ -38,6 +41,32 @@ export function listBlocksOf(root: ProseMirrorNode): ListBlock[] {
     return false;
   });
   return blocks;
+}
+
+const formLines = new WeakMap<ProseMirrorNode, readonly FormLine[]>();
+
+/** A Note's lines as its check read them for a form's answers and their questions. */
+function formLinesOf(root: ProseMirrorNode): readonly FormLine[] {
+  const known = formLines.get(root);
+  if (known) return known;
+  const lines: FormLine[] = [];
+  const read = (parent: ProseMirrorNode, inTable: boolean, inNumbered = false) =>
+    parent.forEach((node, _offset, at) => {
+      if (!node.isTextblock) {
+        const numbered = parent.type.name === "orderedList";
+        read(node, node.type.name === "table" ? !isTextBox(node) : inTable, numbered);
+        return;
+      }
+      lines.push({
+        id: String(node.attrs.id ?? ""),
+        text: node.children.map((each) => each.text ?? wordBoxSign(each.attrs) ?? "").join(""),
+        apart: inTable || node.type.name === "heading",
+        numbered: inNumbered && at === 0,
+      });
+    });
+  read(root, false);
+  formLines.set(root, lines);
+  return lines;
 }
 
 const proposals = new WeakMap<ProseMirrorNode, ReferenceProposal | null>();
@@ -77,7 +106,14 @@ export const skippedOn = (doc: ProseMirrorNode, skipped: Iterable<string>): Set<
   const keys = [...skipped];
   if (keys.length === 0) return new Set();
   return withRecuts(
-    skippedNow(keys, () => standingBlocks(proposalIn(doc), keys)),
+    skippedNow(
+      keys,
+      () =>
+        new Set([
+          ...standingBlocks(proposalIn(doc), keys),
+          ...standingAnswers(() => formLinesOf(doc), keys),
+        ]),
+    ),
     recutKeysOn(doc),
   );
 };

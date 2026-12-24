@@ -2,21 +2,26 @@ import type * as Y from "yjs";
 import type { Verification } from "../../../shared/verification";
 import type { ClaimCheckAttributes, JudgedWith } from "../../api";
 import { numbersNow } from "./citedNumbers";
+import { questionNow } from "./formLines";
 import { clausesNow } from "./namedClauses";
 import { sumNowReader } from "./tableTotals";
 import { createTableCache, wholeRowOf } from "./verifyTables";
 
-/** What a result was given beside its sentence, as it is now: its totals' rows, the clauses it names and the entries its numbers stand for. */
+/**
+ * What a result was given beside its sentence, as it is now: its totals' rows, the clauses it names,
+ * the entries its numbers stand for and the question it answers.
+ */
 export function besideNowReader(
   blocks: Y.XmlFragment,
   verification: Verification | null,
-): (check: ClaimCheckAttributes, element: Y.XmlElement) => JudgedWith {
+): (check: ClaimCheckAttributes, place: { element: Y.XmlElement; from: number }) => JudgedWith {
   const sumNow = sumNowReader(verification);
   const tableCache = createTableCache();
-  return (check, element) => {
+  return (check, { element, from }) => {
     const { judgedWith, text } = check;
     const row = () => wholeRowOf({ element, text }, verification, tableCache);
     return {
+      ...questionNow(judgedWith, { element, from, text }),
       ...sumNow(judgedWith, element),
       ...clausesNow(judgedWith, blocks, text, row),
       ...numbersNow(check, blocks, row),

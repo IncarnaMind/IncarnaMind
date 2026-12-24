@@ -75,7 +75,7 @@ import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
 import { textIn } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
-import { holdsUnfilled, isUnfilled, rowsOf } from "./docxControls";
+import { controlInfo, holdsUnfilled, legacyBoxIn, rowsOf, symbolBoxOf } from "./docxControls";
 import {
   type ImportListInfo,
   ImportListTracker,
@@ -1241,10 +1241,11 @@ class Reader {
     const toc = gallery === "Table of Contents";
     const text = blockText(content);
     const looks = toc ? this.lineLooks(content, text) : null;
+    const info = controlInfo(sdt);
     return this.blockAtom("control", this.place(sdt), {
       text,
       ...(toc && { info: { field: "TOC", ...(looks && { looks }) } }),
-      ...(isUnfilled(sdt) && { info: { prompt: true } }),
+      ...(info && { info }),
     });
   }
 
@@ -1683,10 +1684,10 @@ class Reader {
   }
 
   private control(element: XmlElement, content: XmlElement): NodeJSON {
-    const prompt = this.promptRuns.has(element) || holdsUnfilled(element);
+    const info = controlInfo(element, this.promptRuns.has(element) || holdsUnfilled(element));
     return this.atom("control", this.place(element), {
-      label: textIn(content),
-      ...(prompt && { info: { prompt } }),
+      label: symbolBoxOf(element) ?? textIn(content),
+      ...(info && { info }),
     });
   }
 
@@ -1970,7 +1971,8 @@ class Reader {
     const type = element.attrs["w:fldCharType"];
     if (type === "begin") {
       if (this.fieldDepth === 0) {
-        this.field = { start: run, instruction: "", result: "", separated: false };
+        const result = legacyBoxIn(element) ?? "";
+        this.field = { start: run, instruction: "", result, separated: false };
       }
       this.fieldDepth++;
     } else if (type === "separate") {

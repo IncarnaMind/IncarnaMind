@@ -37,7 +37,7 @@ import {
 import { useAppStore } from "./store";
 import { useKeptInsideOf } from "./turnWall";
 import { CitedAreaContext } from "./viewer/citedArea";
-import { lookedAt, rowWords } from "./viewer/rowWords";
+import { BETWEEN_CELLS, lookedAt, rowWords } from "./viewer/rowWords";
 
 /** How a sentence's result is drawn beside the file's text. */
 export type FileMarkState =
@@ -127,15 +127,16 @@ export function fileCheckMarks(
       const state = markStateOf(claim);
       const text = claim.sentence.text.replaceAll(INLINE_NODE, "");
       const cells = (read?: typeof saidCell) =>
-        byRow ? checkedRowCells(root, claim.sentence.from, read)?.join(" · ") : undefined;
-      const row = cells();
-      const words = cells(saidCell) ?? saidOf(claim).replaceAll(INLINE_NODE, "");
+        byRow ? checkedRowCells(root, claim.sentence.from, read) : null;
+      const row = cells()?.join(BETWEEN_CELLS);
+      const said = cells(saidCell);
+      const words = said?.join(BETWEEN_CELLS) ?? saidOf(claim).replaceAll(INLINE_NODE, "");
       return {
         checkId: claim.check.id,
         blockId,
         text,
         ...(row !== undefined && { row }),
-        shown: rowWords(words, lookedAt(words, claim.check)),
+        shown: rowWords(words, lookedAt(words, claim.check, said)),
         ...(blockId && headings[blockId] !== undefined && { under: headings[blockId] }),
         state,
         ...(outOfDateLook(claim.shown, claim.check) && { outdatedLook: true as const }),
