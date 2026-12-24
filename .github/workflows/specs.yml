@@ -90,6 +90,8 @@ jobs:
         run: |
           sed -i.bak 's/session2.send("Network.enable")/session2.send("Network.enable", { maxTotalBufferSize: 1, maxResourceBufferSize: 1 })/' node_modules/playwright-core/lib/coreBundle.js
           grep -c "maxTotalBufferSize: 1" node_modules/playwright-core/lib/coreBundle.js
+          sed -i.bak2 's/"Emulation.setFocusEmulationEnabled", { enabled: true }/"Emulation.setFocusEmulationEnabled", { enabled: false }/' node_modules/playwright-core/lib/coreBundle.js
+          grep -c 'setFocusEmulationEnabled", { enabled: false }' node_modules/playwright-core/lib/coreBundle.js
       # Downloads from GitHub's releases fail now and then (a 500), so a failed download is tried
       # again here rather than failing every spec.
       - name: Make sure Electron is installed
@@ -128,6 +130,18 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: ffmpeg
+      - name: Package the app
+        if: runner.os == 'Windows'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          node node_modules/electron-vite/bin/electron-vite.js build --mode test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item e2e/lifecycleMain.cjs out/main/lifecycle.cjs
+          npx electron-builder --win --x64 --dir --publish never "--config.extraMetadata.main=./out/main/lifecycle.cjs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "INCARNAMIND_PACKAGED_APP=$(Join-Path $pwd 'dist/win-unpacked/IncarnaMind.exe')" >> $env:GITHUB_ENV
       # On Linux the app needs a display: two virtual ones, one for each of the two workers, as in
       # ci.yml. The word split of $SPECS is safe: the check above allowed only e2e paths.
       - name: Run the specs
@@ -149,6 +163,10 @@ jobs:
             export DISPLAY=:98 INCARNAMIND_DISPLAYS=:98,:99
             args+=("--workers=${WORKERS:-2}")
             names=(node scripts/namesLookedUp.ts)
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            node node_modules/@playwright/test/cli.js test $SPECS "${args[@]}" --workers=1 --retries=0
+            exit $?
           fi
           "${names[@]}" npm run test:smoke -- $SPECS "${args[@]}"
       # Every test's trace, video and window picture, passed or failed (e2e/app.ts).
