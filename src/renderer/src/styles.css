@@ -2894,7 +2894,6 @@
       display: none;
     }
     .meeting-sheet > .meeting-sheet-body {
-      flex-basis: 0;
       min-height: 48px;
     }
   }
@@ -3120,7 +3119,7 @@
   /* Three lines of the words said at the least. */
   .meeting-sheet-body {
     display: flex;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 80px;
     flex-direction: column;
     overflow: hidden;

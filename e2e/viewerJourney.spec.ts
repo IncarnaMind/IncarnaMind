@@ -296,6 +296,12 @@ for (const language of ["en", "zh-CN"] as const) {
         viewer.getByRole("heading", { name: "Dredging", exact: true }),
       );
       await capture(window, `markdown-outline-${language}`);
+      // The last heading, which the end of the file keeps from the top, is still the one marked.
+      await goByOutline(
+        viewer,
+        "Handover",
+        viewer.getByRole("heading", { name: "Handover", exact: true }),
+      );
       await hideOutline(viewer);
 
       // The highlights of one colour in the whole Library become a Note.

@@ -127,8 +127,9 @@ export const useCalendars = create<CalendarsStore>()((set, get) => {
         action: {
           label: (t) => t("calendars.connectAgain"),
           testId: "calendar-connect-again",
-          run: () => void get().connect(account.service),
+          run: () => void get().connect(account.service, CALENDARS_UNDO_PLACE),
         },
+        shownAt: CALENDARS_UNDO_PLACE,
       });
     },
 

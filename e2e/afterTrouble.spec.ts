@@ -8,7 +8,6 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { expectDocumentStatus, openDocumentFromAll } from "./all";
 import {
-  addDocuments,
   capture,
   coreOf,
   createDataFolder,
@@ -146,7 +145,7 @@ test("a scan with a page that couldn't be read says which, and Try again reads i
   const first = await launchApp(dataDir, { scans: script });
   try {
     await dismissChatSetup(first.window);
-    await addDocuments(first.window, [file]);
+    await first.window.getByTestId("add-documents-input").setInputFiles([file]);
     await expectDocumentStatus(first.window, "Scan", "failed", { timeout: 30_000 });
   } finally {
     await first.app.close();
@@ -222,8 +221,12 @@ test("an older Word file is converted from each place that offers it", async () 
     await setWindowSize(app, window, 1024, 700);
     await dismissChatSetup(window);
     await window.getByTestId("add-documents-input").setInputFiles([older, hidden]);
-    const skipped = window.getByTestId("sidebar").getByTestId("skipped-files");
+    const sidebar = window.getByTestId("sidebar");
+    // Both files are through, so the lines above Settings have stopped moving.
+    await expect(sidebar.getByTestId("undo-line")).toContainText("1 couldn’t be read");
+    const skipped = sidebar.getByTestId("skipped-files");
     await pointAndClick(window, skipped.getByTestId("skipped-files-show"));
+    await expect(skipped.getByTestId("skipped-convert")).toBeVisible();
     await capture(window, "skipped-convert");
     await pointAndClick(window, skipped.getByTestId("skipped-convert"));
     await expect(skipped).toHaveCount(0);

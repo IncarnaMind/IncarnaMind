@@ -1506,7 +1506,7 @@ export async function openAddSheet(settings: Locator): Promise<Locator> {
 /** Closes Settings with its close button. */
 export async function closeSettings(window: Page): Promise<void> {
   const settings = window.getByTestId("settings");
-  await settings.getByRole("button", { name: "Close Settings" }).click();
+  await settings.getByRole("button", { name: /^(Close Settings|关闭设置)$/ }).click();
   await expect(settings).toBeHidden();
 }
 

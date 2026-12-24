@@ -117,6 +117,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(sheet).toBeHidden();
       await runCommand(window, "meeting.details", t("meetings.health.show"));
       await expect(sheet.getByTestId("meeting-details")).toBeVisible();
+      // Every line of them, however many words the call has said.
+      await expect(sheet.getByTestId("meeting-details-line").last()).toBeInViewport({ ratio: 1 });
       await capture(window, `recording-details-${language}`);
       await runCommand(window, "meeting.details", t("meetings.health.hide"));
       await expect(sheet.getByTestId("meeting-details")).toHaveCount(0);

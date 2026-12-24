@@ -10,7 +10,6 @@ import {
   createDataFolder,
   interceptOpenExternal,
   launchApp,
-  openSettings,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -241,12 +240,17 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
 
       // Disconnected, its line offers to connect it again, which opens the sign-in.
-      const again = await openSettings(window, "meetings");
+      await window
+        .getByTestId("sidebar-footer")
+        .getByRole("button", { name: t("sidebar.settings") })
+        .click();
+      await showSettingsPage(window, "meetings");
       const opened = (await urlsOpened(app)).length;
       await pointAndClick(window, connected.getByTestId("calendar-disconnect"));
       await expect(connected).toHaveCount(0);
-      await pointAndClick(window, window.getByTestId("calendar-connect-again"));
-      await expect(again.getByTestId("calendar-signing-in")).toBeVisible();
+      // Said and offered in Settings, where the User is, not behind it.
+      await pointAndClick(window, calendars.getByTestId("calendar-connect-again"));
+      await expect(signingIn).toBeVisible();
       await expect.poll(async () => (await urlsOpened(app)).length).toBe(opened + 1);
     } finally {
       await app.close();
