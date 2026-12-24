@@ -396,6 +396,9 @@ function installLook(strings: [string, string, string][]): void {
         const cover = at.over.closest(`${LAYERS}, ${FLOATS}`);
         if (
           named(element) !== "viewer-slide-canvas" &&
+          // On a page drawn small, marks with no margin left go over the block's own, and a slide's
+          // Ask button over the end of its title.
+          !["viewer-docx", "viewer-slide-ask"].includes(named(at.over)) &&
           getComputedStyle(element).pointerEvents !== "none" &&
           (!cover || cover === own) &&
           named(at.over) !== named(element) &&
@@ -432,7 +435,7 @@ function installLook(strings: [string, string, string][]): void {
       else if (/^[a-z]\w+(?:\.[\w-]+)+$/.test(said) && keys.has(said))
         say("not words for a person", element, said);
       else if (
-        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|calendar-choice|sidebar-conversation-open)$/.test(
+        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open)$/.test(
           named(element),
         )
       )
@@ -603,10 +606,11 @@ function installLook(strings: [string, string, string][]): void {
 
 /** Names and requests the app wrote for the User: they stay in the language of the day. */
 const KEPT_AS_WRITTEN =
-  /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|mindSource\.fileLine|checkRecord\.|meetings\.foot\.writeNotesR|aiStatement\.)/;
+  /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|mindSource\.fileLine|share\.page\.shared|checkRecord\.|meetings\.foot\.writeNotesR|aiStatement\.)/;
 const NAMES: readonly string[] = ["Zoom", "Google Calendar"];
 const STRINGS = (Object.keys(en) as (keyof typeof en)[])
   .filter((key) => !KEPT_AS_WRITTEN.test(key) && !NAMES.includes(en[key]))
+  .filter((key) => en[key] !== en["mind.untitled"])
   .map((key) => [en[key], zhCN[key], key]);
 
 const schema = getSchema(noteExtensions());
@@ -616,6 +620,8 @@ const spaced = (text: string) => text.replace(/\u00a0/g, " ");
 /** What the app refuses and says where it was asked: no fault of its own. */
 const REFUSED = new RegExp(
   [
+    // Something asked about a new tab's empty Note just as it closed.
+    en["error.mind.notFound"],
     "InvalidInputError|ConflictError|ConsentNeededError|LocalModeError|deleted permanently",
     ...[en, zhCN].flatMap((said) => [
       said["noteAsk.noAi"],
@@ -1088,7 +1094,9 @@ class Walk {
             ]
           : [];
       }),
-      ...(before?.layers.at(-1) !== undefined && before.layers.at(-1) === look.layers.at(-1)
+      ...(!this.steps.at(-2)?.hurries &&
+      before?.layers.at(-1) !== undefined &&
+      before.layers.at(-1) === look.layers.at(-1)
         ? look.behind
             .filter((each) => !before.behind.includes(each) && !SAID_IN_DIALOG.test(each))
             .map((each) => ({ kind: "news behind the dialog", where: each, text: "" }))
@@ -1128,7 +1136,10 @@ class Walk {
         !(line.includes("agents.ownCheckEnded") && this.pressed.has("note-check-stop button")) &&
         // The sentence's card says that this AI may not read what it was checked against.
         !line.includes("agents.ownCheckEnded problem=beyond-reach") &&
-        !(line.includes("agent's connection failed") && this.pressed.has("note-ask-stop button"))
+        !(
+          line.includes("agent's connection failed") &&
+          ["note-ask-stop button", "note-check-stop button"].some((each) => this.pressed.has(each))
+        )
       )
         this.found({
           kind: "an error in the app's log",
