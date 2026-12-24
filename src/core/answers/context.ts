@@ -193,7 +193,7 @@ function pieceOf(
   }
   // A Note.
   if (leftOut(block)) return null;
-  const text = toMarkdown(block, documents, review, ids, missingNumber);
+  const text = toMarkdown(block, documents, review, ids, missingNumber, true);
   return text ? { role: "user", text } : null;
 }
 
