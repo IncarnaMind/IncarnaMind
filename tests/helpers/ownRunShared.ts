@@ -151,9 +151,20 @@ export function judging(log: {
   };
 }
 
+/** A program's run, over at once when it is ended, whatever it waits for. */
+async function whileRunning(signal: AbortSignal, act: () => Promise<RunEnd>): Promise<RunEnd> {
+  signal.throwIfAborted();
+  const acting = act();
+  acting.catch(() => undefined);
+  return new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    acting.then(resolve, reject);
+  });
+}
+
 export function runner(
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
-  { rulesOnPages = false } = {},
+  { rulesOnPages = false, endsWhileWaiting = false } = {},
 ) {
   const runs: RunRequest[] = [];
   const adapter: OwnAiRunner = {
@@ -166,8 +177,10 @@ export function runner(
       // As the app's own runner does for the programs that keep a session's instructions (#4036).
       if (!rulesOnPages) request.rules?.held();
       request.started?.();
-      return act(await connectLegacyAgent(request.server), request);
+      const acting = async () => act(await connectLegacyAgent(request.server), request);
+      return endsWhileWaiting ? whileRunning(request.signal, acting) : acting();
     },
+    endsWhileWaiting: () => endsWhileWaiting,
   };
   return { adapter, runs };
 }

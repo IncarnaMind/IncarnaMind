@@ -69,6 +69,16 @@ npm run eval:live:result-limit -- --program claude-code --home "$HOME" --out /tm
 npm run eval:live:result-limit -- --program claude-code --dry-run --dry-run-request-limit 300000
 ```
 
+## Long reports: what a background Check costs (#4036)
+
+Checks the same report at two lengths, as a Note and as a Word file in the Folder of its evidence. It has prose and yearly tables with the same ports in each, and errors planted from start to end; a table's wrong cell is the port's figure of another year. The report gives each run's tokens (fresh, written, cached, output), their total and use, requests, the first request of each session, seconds to the first mark, the longest silence and the end, the errors caught by third, and what was right and called wrong. With two lengths it says how many times the shorter one's cost, use and time the longer one took.
+
+```sh
+npm run eval:live:profile -- --program claude-code --model claude-haiku-5-5 --home "$HOME" --shapes check-long --sentences 100,400 --of note --langs en --timeout-s 3600 --keep-data --out /tmp/im-check-long/en-note.md
+```
+
+`--of file` checks the Word file, `--langs zh` the Chinese report, `--sentences` takes multiples of 50 up to 400, and `--dry-run` needs no sign-in (it gives no tokens).
+
 ## Everyday requests: large PDF, Folder summary, and single-paragraph edit (#4392)
 
 Measures three natural everyday requests in English and Simplified Chinese, both in a Note's conversation (with `--conversation-files` or without it) and with the program alone in a folder holding the same generated files:

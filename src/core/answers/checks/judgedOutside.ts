@@ -327,6 +327,12 @@ export function markRefused(
   return matched.size > 0;
 }
 
+/** Whether one of `tasks` still holds a sentence with no result. */
+export const hasUnlanded = (share: CheckShare, tasks: ReadonlySet<string>): boolean =>
+  [...share.held].some(
+    ([line, task]) => tasks.has(task) && !share.landed.has(line) && !share.refused.has(line),
+  );
+
 /**
  * Gives back every sentence a task holds with no result yet, as when every run has ended: true when
  * any is left to draw. Sentences already refused repeatedly stay out so recovery never loops (#3961).

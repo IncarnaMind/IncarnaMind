@@ -31,7 +31,7 @@ import {
   type SingleSentenceCheckScope,
 } from "./askedChecks";
 import { createCheckPlaces, MOST_RUNS } from "./checkPlaces";
-import { type CheckRunGrant, endGrant } from "./checkRunGrant";
+import { type CheckRunGrant, endGrant, openRunGrant } from "./checkRunGrant";
 import { clientWaitsForToolsListed } from "./clients";
 import type { DocumentsToCheckAgainst } from "./documentsToCheckAgainst";
 import { isNewerVersionCheckStop } from "./newerVersionCheck";
@@ -58,7 +58,6 @@ import { createOwnCheckUsage } from "./ownCheckUsage";
 import {
   type CheckAttempt,
   type CheckTarget,
-  checkGrantExtras,
   checkPromptFor,
   failureRank,
   goesNoFurther,
@@ -78,6 +77,7 @@ import {
 
 export { type OwnAiNoteCheck, type OwnAiNoteCheckEnd, ownAiClientOf } from "./ownRunPrompts";
 
+import { createRunLeave } from "./ownRunLeave";
 import {
   type RequestTraceStore,
   traceBackgroundCheck,
@@ -108,7 +108,7 @@ export interface OwnAiChecksOptions extends DocumentsToCheckAgainst {
     onShareTask?: (task: string) => void,
     requestTrace?: CheckRun["requestTrace"],
     narrow?: CheckRun["narrow"],
-    extras?: Pick<CheckRun, "onShareChanged" | "allDocuments">,
+    extras?: Pick<CheckRun, "onShareChanged" | "nothingAsked" | "allDocuments">,
   ): CheckRunGrant;
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
@@ -444,6 +444,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     });
     let runs = 0;
     let live = 0;
+    let endedEarly = 0;
     let firstEnd: OwnAiEnd | null = null;
     let failedEnd: Extract<OwnAiEnd, { kind: "failed" }> | null = null;
     let failed: OwnAiFailure | null = null;
@@ -657,6 +658,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const runStopped = () => stopped() || runStop.signal.aborted;
       // Each run gets its own grant so a late repeated refusal aborts ONLY that run (#3961).
       const runTasks = new Set<string>();
+      const leaving = createRunLeave({
+        stopped: runSignal,
+        endable: runner.endsWhileWaiting?.(client) === true,
+        share,
+        tasks: runTasks,
+      });
       const onRunRepeated: NonNullable<CheckRun["onRepeated"]> = (detail) => {
         anyRefused = true;
         refusedProblem ??= detail?.cause ?? "failed";
@@ -666,36 +673,23 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         }
         runStop.abort();
       };
-      const runGrant =
-        target.kind === "reply" && options.replyCheckGrant
-          ? options.replyCheckGrant(
-              pairing.id,
-              target.turnId,
-              target.scopeMindId,
-              runStopped,
-              called,
-              onRunRepeated,
-              runPrefix,
-              stoppedFor,
-              runTrace?.current,
-            )
-          : options.checkGrant(
-              pairing.id,
-              target.scopeMindId,
-              runStopped,
-              share,
-              called,
-              onRunRepeated,
-              runPrefix,
-              stoppedFor,
-              (task) => {
-                runTasks.add(task);
-                shareLease?.claim(task);
-              },
-              runTrace?.current,
-              narrow,
-              checkGrantExtras(target, (kind) => feedback?.onShareChanged(kind)),
-            );
+      const runGrant = openRunGrant(options, target, {
+        pairingId: pairing.id,
+        stopped: runStopped,
+        share,
+        called,
+        onRepeated: onRunRepeated,
+        runPrefix,
+        stoppedFor,
+        onShareTask(task) {
+          runTasks.add(task);
+          shareLease?.claim(task);
+        },
+        requestTrace: runTrace?.current,
+        narrow,
+        onShareChanged: (kind) => feedback?.onShareChanged(kind),
+        nothingAsked: leaving.nothingAsked,
+      });
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
         if (!runGrants.delete(runGrant)) return;
@@ -705,8 +699,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         ? runGrant.waitForToolsListed
         : undefined;
       place?.taken();
-      void runner
-        .run({
+      void leaving
+        .run(runner, {
           client,
           ...(runTrace && { trace: runTrace }),
           server: runGrant.launch,
@@ -715,7 +709,6 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           instructions: wholeNote && share ? WHOLE_NOTE_INSTRUCTIONS : SINGLE_RUN_INSTRUCTIONS,
           ...(wholeNote && share && runGrant.rules && { rules: runGrant.rules }),
           prompt,
-          signal: runSignal,
           progress(step) {
             quiet?.heard(run, step);
             if (step.kind === "model") runGrant.setModel?.(step.model);
@@ -762,6 +755,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           }
           live -= 1;
           if (first) firstEnd = end;
+          if (leaving.left()) endedEarly += 1;
           if (
             !runStop.signal.aborted &&
             end.kind === "failed" &&
@@ -770,12 +764,16 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             failed = end.reason;
             failedEnd = end;
           }
+          // A run ended early isn't there to take over the pages of one that then fails (#4036).
+          const takenOver = end.kind === "failed" && !runStop.signal.aborted && endedEarly > 0;
           if (
             live === 0 &&
-            (failed === null || failed === "safety") &&
-            (end.kind === "finished" || runStop.signal.aborted || leftPage) &&
+            (takenOver ||
+              ((failed === null || failed === "safety") &&
+                (end.kind === "finished" || runStop.signal.aborted || leftPage))) &&
             orphansLeft()
           ) {
+            if (takenOver) endedEarly -= 1;
             runOne();
           } else if (live === 0) {
             finish().catch((error: unknown) => {

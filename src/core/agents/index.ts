@@ -1779,7 +1779,7 @@ export function createAgents(options: AgentsOptions) {
       onShareTask?: (task: string) => void,
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
-      extras?: Pick<CheckRun, "onShareChanged" | "allDocuments">,
+      extras?: Pick<CheckRun, "onShareChanged" | "nothingAsked" | "allDocuments">,
     ) {
       askedChecks.withdraw(mindId);
       return checkGrantFor(pairingId, {

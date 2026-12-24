@@ -80,6 +80,8 @@ export interface OpenHostOptions {
   scanScript?: FakeScanScript;
 }
 
+export type CheckTargetKind = "note" | "file";
+
 export interface DedicatedShapeContext {
   spec: ProgramSpec;
   programId: LiveProgramId;
@@ -97,6 +99,8 @@ export interface DedicatedShapeContext {
   workbookCells?: readonly (100 | 500)[];
   firstDraws?: readonly number[];
   firstDrawFirstSessionOnly?: boolean;
+  sentenceCounts?: readonly number[];
+  checkTargets?: readonly CheckTargetKind[];
   conversationFiles?: boolean;
   checkAfter?: boolean;
   keepData?: boolean;
@@ -222,6 +226,8 @@ export interface LiveShape {
   defaultIncluded?: boolean;
   requires?: readonly LiveShapeRequirement[];
   supportsStandalone?: boolean;
+  /** Records each reply's own output tokens, for runs of Claude Code the app may end itself. */
+  recordsReplyTokens?: boolean;
   cases?: readonly LiveShapeCase[];
   extraFixtureDocs?: {
     inFolder?: readonly FixtureDocument[];

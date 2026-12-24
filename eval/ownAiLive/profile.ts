@@ -70,6 +70,7 @@ import {
 } from "./noteInspect";
 import { detectWireProgramError, formatProgramError } from "./programError";
 import {
+  type CheckTargetKind,
   type CheckToolCounts,
   type LiveShape,
   loadRegisteredShapes,
@@ -119,6 +120,8 @@ interface ProfileArgs {
   checkAfter?: boolean;
   workbookCols?: number;
   docCounts?: number[];
+  sentenceCounts?: number[];
+  checkTargets?: CheckTargetKind[];
   questions?: number;
   timeoutSec: number;
   dryRun: boolean;
@@ -244,6 +247,22 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
         throw new Error("--docs must be a positive integer (or comma-separated list)");
       }
       out.docCounts = parsed;
+    } else if (arg === "--sentences") {
+      const parsed = next()
+        .split(",")
+        .map((v) => Number(v.trim()));
+      if (parsed.some((n) => !Number.isInteger(n) || n < 1)) {
+        throw new Error("--sentences must be a positive integer (or comma-separated list)");
+      }
+      out.sentenceCounts = parsed;
+    } else if (arg === "--of") {
+      const parsed = next()
+        .split(",")
+        .map((v) => v.trim().toLowerCase());
+      if (parsed.some((v) => v !== "note" && v !== "file")) {
+        throw new Error("--of must be note, file, or note,file");
+      }
+      out.checkTargets = parsed as CheckTargetKind[];
     } else if (arg === "--questions") {
       const n = Number(next());
       if (!Number.isInteger(n) || n < 1) {
@@ -1656,7 +1675,7 @@ export async function runProfileCli(
         "Options:",
         "  --program <id>      claude-code | codex | opencode | qwen-code | antigravity | goose | custom-acp | gemini-cli | cursor-cli | copilot-cli",
         "  --home <dir>        HOME passed ONLY to the target program env (required unless --dry-run)",
-        "  --model <name>      Model override (for Goose, sets GOOSE_MODEL in both Note and standalone)",
+        "  --model <name>      Model override (for Goose and Claude Code, also sets GOOSE_MODEL or ANTHROPIC_MODEL, which a background Check follows)",
         "  --mode <asks|acts>  Conversation permission mode before turn 1 (Note only: asks=Asks first, acts=On its own)",
         '  --requests <file>   Custom request file (JSON array or newline prompts; entries may set "arms": ["note","standalone"] and "note": "empty")',
         "  --docs-dir <dir>    Use files from this folder (read as raw bytes) instead of the built-in two",
@@ -1670,6 +1689,8 @@ export async function runProfileCli(
         "  --conversation-files  No-op (Note conversations always mirror reachable Documents and Notes into library/)",
         "  --check-after       Write request 2's reply into the Note and run the conversation's Check on it",
         "  --docs <n[,n...]>   Document counts for scalable Library shapes (e.g. 200 or 2000,10000)",
+        "  --sentences <n[,n]> Lengths of the report check-long checks (default: 100,400)",
+        "  --of <note,file>    What check-long checks: the report as a Note, as a Word file (default: both)",
         "  --questions <n>     Questions per direction for multi-question shapes (e.g. 5 or 10)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
@@ -1810,6 +1831,9 @@ export async function runProfileCli(
     if (args.model && spec.id === "goose") {
       envOverrides.GOOSE_MODEL = args.model;
     }
+    if (args.model && spec.id === "claude-code") {
+      envOverrides.ANTHROPIC_MODEL = args.model;
+    }
     if (options?.env) {
       Object.assign(envOverrides, options.env);
     }
@@ -1839,6 +1863,8 @@ export async function runProfileCli(
           metricsOut,
           wireOut,
           mode: "note",
+          partialMessages:
+            spec.id === "claude-code" && selectedShapes.some((each) => each.recordsReplyTokens),
         },
         null,
         2,
@@ -1900,6 +1926,8 @@ export async function runProfileCli(
         repeats: args.repeats,
         langs: args.langs,
         ...(args.docCounts ? { docCounts: args.docCounts } : {}),
+        ...(args.sentenceCounts ? { sentenceCounts: args.sentenceCounts } : {}),
+        ...(args.checkTargets ? { checkTargets: args.checkTargets } : {}),
         ...(args.questions !== undefined ? { questions: args.questions } : {}),
         ...(args.mode ? { mode: args.mode } : {}),
         ...(args.model ? { model: args.model } : {}),
