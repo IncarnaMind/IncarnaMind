@@ -30,12 +30,12 @@ import type {
   CreateAnnotationInput,
   SelectedPart,
 } from "../api";
-import { keywordQuery, keywordText } from "../documents/keywords";
+import { keywordText } from "../documents/keywords";
 import type { FileAnnotation } from "../documents/pdfAnnotations";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { Language } from "../language";
 import type { Database } from "../storage";
-import { excerptOf, searchTerms } from "../wordSearch";
+import { excerptOf, holdsNumbers, searchTerms, termQuery } from "../wordSearch";
 
 /** Where re-anchoring reads a Document's current version (see `citeSelection`). */
 export interface AnnotationCiter {
@@ -537,11 +537,11 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
       return toAnnotation(stored(id));
     },
 
-    /** The annotations whose quote or note holds the words, best match first. */
+    /** The annotations whose quote and note hold every word, best match first. */
     search(query: string, limit: number): AnnotationMatch[] {
       const terms = searchTerms(query);
-      const match = keywordQuery(query);
-      if (terms.length === 0 || match === null) return [];
+      if (terms.length === 0) return [];
+      const match = terms.map(termQuery).join(" AND ");
       const find = () =>
         db.all<AnnotationRow & { score: number }>(
           `SELECT ${COLUMNS}, bm25(annotation_text_fts) AS score
@@ -555,12 +555,11 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
       let rows = find();
       // A Document at a new version re-anchors first: its rows are read as it says now.
       for (const id of new Set(rows.map((row) => row.document_id))) reanchor(id);
-      rows = find();
+      rows = find().filter((row) => holdsNumbers(`${row.quote}\n${row.note ?? ""}`, terms));
       return rows.map((row) => {
         const annotation = toAnnotation(row);
         const text =
           annotation.note === null ? annotation.quote : `${annotation.quote}\n${annotation.note}`;
-        const { excerpt, highlights } = excerptOf(text, terms);
         return {
           annotationId: annotation.id,
           documentId: annotation.documentId,
@@ -568,8 +567,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
           colour: annotation.colour,
           source: annotation.source,
           note: annotation.note,
-          excerpt,
-          highlights,
+          ...excerptOf(text, terms),
           pageFrom: annotation.pageFrom,
           pageTo: annotation.pageTo,
           location: annotation.location,

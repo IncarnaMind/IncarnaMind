@@ -16,6 +16,7 @@ export function useFound<T>(
   searching: boolean,
   text: string,
   search: (text: string) => Promise<readonly T[]>,
+  delayMs = WORDS_DELAY_MS,
 ): Found<T> | null {
   const [found, setFound] = useState<Found<T> | null>(null);
   const latest = useRef(search);
@@ -28,11 +29,11 @@ export function useFound<T>(
         (items) => current && setFound({ query: text, items }),
         (error: unknown) => current && setFound({ query: text, items: [], failed: { error } }),
       );
-    }, WORDS_DELAY_MS);
+    }, delayMs);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [searching, text]);
+  }, [searching, text, delayMs]);
   return searching && found && keepsPreviousFound(found.query, text) ? found : null;
 }

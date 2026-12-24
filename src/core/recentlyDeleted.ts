@@ -11,9 +11,8 @@
  * kept of an unlinked Document does.
  */
 import type { MessageKey, MessageParams } from "../shared/i18n";
-import { isTagColour } from "../shared/tagColours";
 import { endPurgedHanded } from "./agentFiles/kept";
-import type { TagAsShown } from "./api";
+import { dropPurgedChecks } from "./answers/checks/purgedChecks";
 import {
   DELETED_KINDS,
   type DeletedItem,
@@ -29,7 +28,9 @@ import {
 import type { Canvases } from "./canvases";
 import type { Conversations } from "./conversations";
 import type { createDocuments } from "./documents";
+import { WAITS_FOR_FILE } from "./documents/linkedAgain";
 import { NOTE_FIGURE_CHECKPOINT_PREFIX } from "./documents/retention";
+import { earliestRestorable } from "./earliestRestorable";
 import { InvalidInputError, isRecord, NotFoundError } from "./errors";
 import type { createLibrary } from "./library";
 import type { RestoredMeeting } from "./meetings";
@@ -37,6 +38,7 @@ import type { createMindContent } from "./mindContent";
 import { forgetMindBlocks } from "./mindIndex";
 import type { createMinds } from "./minds";
 import type { Database } from "./storage";
+import { parseTagSources } from "./tagSources";
 import { parseTagLinkStates, type TagsStore } from "./tags";
 
 const TABLES: Readonly<Record<DeletedKind, string>> = {
@@ -62,9 +64,6 @@ const NAMES: Readonly<Record<DeletedKind, string>> = {
   tag: "name",
   canvas: "title",
 };
-
-export const earliestRestorable = (now: string) =>
-  new Date(Date.parse(now) - RECENTLY_DELETED_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
 /**
  * The Folder a deleted item was in, from the latest live record of a Folder's deletion that took
@@ -92,40 +91,6 @@ function parseRefs(input: unknown, what: string): RestoreRef[] {
   });
 }
 
-/** The Tags whose source a restore puts back, from its `tagSources` option. */
-function parseTagSources(
-  options: unknown,
-): { tagId: string; madeByUser: boolean; expected: TagAsShown }[] {
-  if (!isRecord(options) || options.tagSources === undefined) return [];
-  if (!Array.isArray(options.tagSources))
-    throw new InvalidInputError("restore's tagSources must be a list.");
-  return options.tagSources.map((each) => {
-    if (
-      !isRecord(each) ||
-      typeof each.tagId !== "string" ||
-      each.tagId === "" ||
-      typeof each.madeByUser !== "boolean" ||
-      !isRecord(each.expected) ||
-      typeof each.expected.name !== "string" ||
-      typeof each.expected.description !== "string" ||
-      !isTagColour(each.expected.colour)
-    ) {
-      throw new InvalidInputError(
-        "A Tag source says which Tag, whether it was the User's, and what it showed.",
-      );
-    }
-    return {
-      tagId: each.tagId,
-      madeByUser: each.madeByUser,
-      expected: {
-        name: each.expected.name,
-        description: each.expected.description,
-        colour: each.expected.colour,
-      },
-    };
-  });
-}
-
 /** Drops the text of Documents deleted permanently, keeping the Units Citations point to (ADR-0010). */
 export type DocumentText = (documentIds: readonly string[]) => void;
 
@@ -140,6 +105,7 @@ function purge(
   if (ids.length === 0) return;
   const list = JSON.stringify(ids);
   const IN = "IN (SELECT value FROM json_each(?))";
+  if (kind === "document" || kind === "canvas") dropPurgedChecks(db, ids, at);
   if (kind === "mind") {
     for (const table of ["ai_use", "mind_updates", "word_export_citations", "word_export_files"])
       db.run(`DELETE FROM ${table} WHERE mind_id ${IN}`, [list]);
@@ -236,6 +202,7 @@ function purge(
 export function purgeExpired(db: Database, now: string, documentText: DocumentText): void {
   const before = earliestRestorable(now);
   db.transaction(() => {
+    dropPurgedChecks(db, [], now);
     for (const kind of KINDS) {
       const ids = db.all<{ id: string }>(
         `SELECT id FROM ${TABLES[kind]} WHERE deleted_at < ? AND purged_at IS NULL`,
@@ -399,13 +366,13 @@ export function createRecentlyDeleted(options: {
             group_id: string | null;
             linked_folder_id: string | null;
           }>(
-            // Not those unlinked with their Linked folder, nor those whose file is in the Library again.
+            // Not those unlinked with their Linked folder, waiting for their file or not, nor those whose file is in the Library again.
             `SELECT d.id, d.name, d.kind, d.deleted_at,
                COALESCE(g.group_id, ${wasIn("document", "d")}) AS group_id, d.linked_folder_id
              FROM documents d
              LEFT JOIN document_groups g ON g.document_id = d.id AND g.deleted_at IS NULL
              WHERE d.deleted_at >= ? AND d.purged_at IS NULL
-               AND (d.linked_folder_id IS NULL OR EXISTS (
+               AND d.file_status <> '${WAITS_FOR_FILE}' AND (d.linked_folder_id IS NULL OR EXISTS (
                  SELECT 1 FROM linked_folders l WHERE l.id = d.linked_folder_id AND l.deleted_at IS NULL))
                AND NOT EXISTS (SELECT 1 FROM documents o WHERE o.path = d.path AND o.deleted_at IS NULL)`,
             [since],

@@ -15,7 +15,7 @@ Documents stay where the User keeps them: IncarnaMind indexes each file at its o
 - A new version that can't be read (half-written by a sync client, or corrupt) replaces nothing: the last good one stays searched, and the Document shows the failure with Retry.
 - A file that moves or is renamed is found again by its content, and its Citations and Search scopes follow; one also edited unseen is found by its identity on disk, or as the one clear candidate (ADR-0020, #389).
 - A file that disappears leaves a missing Document whose text, Citations and saved cited pages remain.
-- Unlinking a Linked folder removes its Documents from the index but keeps the Units (ADR-0011) that Citations quote or something retains, until nothing does.
+- Unlinking a Linked folder removes its Documents from the index but keeps the Units (ADR-0011) that Citations quote or something retains, until nothing does. The highlights and check results of its files are kept for 30 days and come back when the same folder is linked again; then they go for good (#5129).
 
 **A Document is a file at a place** (#171): its Linked folder and its path inside it, the data folder, or a file of its own (ADR-0020); it was "a file at a path". Locate folder… points a Linked folder that moved, or is elsewhere on another computer, at where it is now; its Documents keep their ids, versions, Tags and Citations, and unchanged files aren't processed again (migration 58). The same content in two places is two Documents, and search shows each Passage once, preferring the copy inside the Search scope.
 

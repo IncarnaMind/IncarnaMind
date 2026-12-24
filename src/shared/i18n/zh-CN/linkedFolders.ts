@@ -64,9 +64,9 @@ export const messages = {
   "linkedFolders.state.unavailable": "无法访问",
   "linkedFolders.state.unavailable.full":
     "无法访问这个文件夹，其中已保存的文字仍可搜索。如果已移动，请用“定位文件夹…”。",
-  "linkedFolders.unlink.body": "你的文件不受影响。IncarnaMind 会忘掉从中读取的内容。",
+  "linkedFolders.unlink.body": "你的文件不受影响。30 天内重新关联，高亮和核对结果都会恢复。",
   "linkedFolders.unlink.cancel": "取消",
-  "linkedFolders.unlink.citations": "只保留引用中引述的原文，引用仍可核对。",
+  "linkedFolders.unlink.citations": "引用中引述的原文会保留，引用仍可核对。",
   "linkedFolders.unlink.confirm": "移除",
   "linkedFolders.unlink.notes": "其中的笔记仍留在文件夹“{folder}”中。",
   "linkedFolders.unlink.title": "移除关联文件夹“{name}”？",

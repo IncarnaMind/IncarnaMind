@@ -67,6 +67,7 @@ import {
   type SheetDeliveryRecord,
   type SheetDeliveryStore,
 } from "../answers/checks/judgedOutside";
+import { OTHER_AMOUNT } from "../answers/checks/leftOutCites";
 import * as narrowCheck from "../answers/checks/narrowCheck";
 import type { OnlyScope } from "../answers/checks/onlyScope";
 import { estimateTokens } from "../answers/context";
@@ -272,7 +273,12 @@ import {
   refusedChangeProblem,
 } from "./noteWriteRefusal";
 import { resolveBuiltOnTold } from "./noteWriteVersion";
-import { createOtherLanguageSearch, languageNames, languagesInFolder } from "./otherLanguageSearch";
+import {
+  createOtherLanguageSearch,
+  languageNames,
+  languagesInFolder,
+  startOfNote,
+} from "./otherLanguageSearch";
 import {
   type CheckHolds,
   frameHolds,
@@ -355,6 +361,7 @@ import {
   outcomeFromLiveHandle,
   placeOfResolve,
   type ReportCiteOutcome,
+  saysSomething,
 } from "./reportCiteOutcome";
 import { parseReportFileQuote } from "./reportFileQuote";
 import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
@@ -377,6 +384,7 @@ import {
 import * as revise from "./reviseProposal";
 import type { partReadCursor, ReadCursor } from "./runCallTypes";
 import { landOnRuns, type SentenceRun } from "./runSource";
+import { withoutScaleSlips } from "./scaleSlipResults";
 import { sessionReadsOf } from "./sessionReads";
 import {
   addCoveredRange,
@@ -596,10 +604,11 @@ export function createAgentAccess(
 
   const otherLanguages = createOtherLanguageSearch(
     languagesInFolder(deps, (folderIds) => searchScopeOf(deps.admit(pairingId), folderIds)),
+    startOfNote(deps),
   );
 
   const rulesTracker = createCheckRulesTracker({
-    languages: (folderId) => languageNames(otherLanguages.languages(folderId)),
+    languages: (mindId, folderId) => languageNames(otherLanguages.languages(mindId, folderId)),
     bound,
     fits: resultFits,
     withNarrowRules: (rules) => narrowCheck.withNarrowRules(rules, grant),
@@ -6035,7 +6044,8 @@ export function createAgentAccess(
           const share = silentPreload ? silentPreload.offerShare : shareOf(hears, mind.id, true);
           if (share) {
             const isConversation = grant?.kind === "conversation";
-            const writeCheck = isConversation && Boolean(hears?.changedMind?.(mind.id));
+            const writes = (isConversation && hears?.writesTo?.(mind.id)) || 0;
+            const writeCheck = writes > 0;
             let only: OnlyScope | undefined;
             let onlyMatchedIds: readonly string[] | undefined;
             if (isConversation && !silentPreload && input?.only !== undefined) {
@@ -6098,17 +6108,12 @@ export function createAgentAccess(
             }
             if (isConversation && !silentPreload) {
               if (input?.again !== true) {
-                only ??= conversationHeld.goingOnly(
-                  mind.id,
-                  share,
-                  writeCheck,
-                  deps.onlyCheck?.follow,
-                );
+                only ??= conversationHeld.goingOnly(mind.id, share, writes, deps.onlyCheck?.follow);
               }
               const gone = only?.narrow.targets.length === 0;
               conversationHeld.keepOnly(
                 mind.id,
-                only && !gone ? { share, scope: only, wrote: writeCheck } : undefined,
+                only && !gone ? { share, scope: only, writes } : undefined,
               );
               if (gone) throw new AgentRefusedError("changed", t("agents.check.onlyGone"));
             }
@@ -6475,7 +6480,8 @@ export function createAgentAccess(
           // file quote's outcome ready (#4392).
           await fileQuotes?.allAhead(input.results, conversationFiles, hears);
           if (fileQuotes) notStopped(hears);
-          const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
+          const resolveReportCite = (given: ReportCiteInput) => saysSomething(lookUpCite(given));
+          const lookUpCite = (given: ReportCiteInput): ReportCiteOutcome => {
             const fileQuote = resolveFileQuote
               ? parseReportFileQuote(given, conversationFiles)
               : null;
@@ -6672,6 +6678,7 @@ export function createAgentAccess(
             : otherLanguages.searchedResults(
                 itsCheck,
                 overPeriods,
+                mind.id,
                 allDocumentsOfGrant(grant) ? null : mind.folderId,
                 lineOf,
                 (n, languages) => {
@@ -6683,7 +6690,15 @@ export function createAgentAccess(
             : restOfSource.readResults(itsCheck, looked, lineOf, (n, documents) => {
                 workings.push({ n, problem: t("agents.check.restOfSource", { documents }) });
               });
-          const judged = landOnRuns(itsCheck, readOn, runs, lineOf, workings, t);
+          const scaled = withoutScaleSlips({
+            check: itsCheck,
+            results: readOn,
+            lineOf,
+            aroundOf: ({ passageId }) => deps.passage(passageId)?.text,
+            held: (n, problem) => workings.push({ n, problem }),
+            t,
+          });
+          const judged = landOnRuns(itsCheck, scaled, runs, lineOf, workings, t);
           const sentBack = reported.flatMap((each) =>
             judged.includes(each) ? [] : [{ ...each, sentBack: "now" as const }],
           );
@@ -6942,7 +6957,11 @@ export function createAgentAccess(
                   ]
                 : [],
             );
-          const evidenceLines = evidenceUnkept.flatMap(({ n, cite, ended, leftOut, text }) => {
+          const evidenceLines = evidenceUnkept.flatMap((each) => {
+            const { n, cite, ended, leftOut, text } = each;
+            if (each.reason === OTHER_AMOUNT.reason) {
+              return [t("agents.check.scaleSlip.ended", { n: String(n) })];
+            }
             if (leftOut !== undefined) {
               const again = leftOut === "own-file" ? ".ownFile" : "";
               return [
@@ -7236,7 +7255,7 @@ export function createAgentAccess(
             ? t("error.mind.newerVersionEdit")
             : null;
           let drawReadOnly = landed.value.settingsReadOnly === true;
-          const reportWriteCheck = isConversation && Boolean(hears?.changedMind?.(mind.id));
+          const reportWriteCheck = isConversation && (hears?.writesTo?.(mind.id) ?? 0) > 0;
           if (
             !drawReadOnly &&
             share &&

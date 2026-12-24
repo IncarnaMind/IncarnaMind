@@ -88,14 +88,14 @@ function inTurn(act: ReturnType<typeof checkingBy>): typeof act {
 export async function checkingCore(
   verdict: Verdict,
   dataDir?: string,
-  { oneRunAtATime = false } = {},
+  { now, oneRunAtATime = false }: { now?: () => Date; oneRunAtATime?: boolean } = {},
 ) {
   const asked: Asked = { sentences: [], passages: [], textEnds: [], clauses: {}, how: [] };
   const check = checkingBy(verdict, asked);
   const own = runner(oneRunAtATime ? inTurn(check) : check);
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: own.adapter },
+    { ownAi: own.adapter, ...(now && { now }) },
     { modelSetUp: false, ...(dataDir !== undefined && { dataDir }) },
   );
   const { core } = started;
