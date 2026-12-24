@@ -113,6 +113,14 @@ const lastTurn = (window: Page, mind: string) =>
     return { count: turns.length, outcome: turns.at(-1)?.outcome ?? "none" };
   }, mind);
 
+async function closeTabs(window: Page) {
+  for (let at = 0; at < 6; at++) {
+    if ((await window.locator('[role="tab"]').count()) <= 1) break;
+    await window.keyboard.press("ControlOrMeta+w");
+    await wait(200);
+  }
+}
+
 async function begin(day: Day, works: Work[], key: string): Promise<Begun> {
   const { window } = day;
   if (works.includes("check")) {
@@ -237,11 +245,7 @@ async function end(day: Day, begun: Begun, title: string) {
     .screenshot({ path: join(OUT, `${title.replace(/\W+/g, "-")}.png`) })
     .catch(() => undefined);
   await writeOwnAiScenario(folders.ai, { mode: "plain-reply" });
-  for (let at = 0; at < 6; at++) {
-    if ((await window.locator('[role="tab"]').count()) <= 1) break;
-    await window.keyboard.press("ControlOrMeta+w");
-    await wait(200);
-  }
+  await closeTabs(window);
 }
 
 let wrong = 0;
@@ -385,6 +389,7 @@ for (const how of ["quit", "ended in Task Manager"] as const)
       });
       day.app = again.app;
       day.window = again.window;
+      await closeTabs(day.window);
       const turn = await lastTurn(day.window, day.notes[0] ?? "");
       const meetings = await day.window.evaluate(async () =>
         (await (globalThis as unknown as Core).incarnamind.listMeetings()).map(
