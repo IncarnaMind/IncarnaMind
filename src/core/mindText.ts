@@ -142,7 +142,7 @@ import {
   type WordLook,
   type WordNoteNumbering,
 } from "./api";
-import { detectLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
+import { detectOwnLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
 import { isRecord } from "./errors";
 import { type TableDimensions, tableBlock, withWordLook } from "./tableDimensions";
 
@@ -1565,7 +1565,7 @@ export function textStart(blocks: Y.XmlFragment, length: number): string {
 
 /** The language a Mind is written in, told from its start as a Document's is. */
 export const mindTextLanguage = (blocks: Y.XmlFragment): TextLanguage | null =>
-  detectLanguage(textStart(blocks, LANGUAGE_SAMPLE).slice(0, LANGUAGE_SAMPLE));
+  detectOwnLanguage(textStart(blocks, LANGUAGE_SAMPLE).slice(0, LANGUAGE_SAMPLE));
 
 /**
  * All the text in an element, without marks or structure. A footnote's text

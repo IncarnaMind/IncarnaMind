@@ -174,6 +174,32 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     await buildAgentShim();
   }, 60_000);
 
+  it.each([
+    [
+      "an English Note that quotes Chinese",
+      "The tide table says “大潮每月出现两次，分别在新月和满月前后，大潮的潮差是一个月中最大的” of the springs (小潮的潮差是一个月中最小的，约为一米).",
+      "The table has nothing on the range of a neap tide.",
+    ],
+    [
+      "a Chinese Note that quotes English",
+      "潮汐表写明“Spring tides happen twice a month, at new moon and full moon, and the range of a spring tide is the largest of the month”。",
+      "潮汐表没有写小潮的潮差。",
+    ],
+  ])("%s is in its own language, not in what it quotes (#5125)", async (_name, text, says) => {
+    const { core, agent, mindId, given } = await paired(text);
+    await lookedInBoth(agent);
+    const reported = await report(
+      agent,
+      mindId,
+      given.task,
+      given.sentences.map(({ n }) => ({ n, verdict: "not found", explanation: says })),
+    );
+    expect(reported.next ?? "").not.toContain("Marked with an explanation in");
+    const shown = [...(await cards(core, mindId)).values()];
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.every(({ explains }) => explains === says)).toBe(true);
+  });
+
   // protects=a Chinese User can read why their AI marked a sentence; fails_when=an English explanation stays on a Chinese Note's card after the AI was asked once, or a Chinese one that quotes English titles, names, units or a quote in quotation marks is asked for again
   it("in a Chinese Note, asks again for an English explanation by name, and not for Chinese ones that quote English", async () => {
     const { core, agent, mindId, given } = await paired(

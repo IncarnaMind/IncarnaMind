@@ -1,5 +1,10 @@
 import { listOf } from "../../shared/i18n/join";
-import { detectLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "../documents/textLanguage";
+import {
+  detectLanguage,
+  detectOwnLanguage,
+  LANGUAGE_SAMPLE,
+  type TextLanguage,
+} from "../documents/textLanguage";
 import { textStart } from "../mindText";
 import type { AgentAccessDeps } from "./access/deps";
 import { askedAgain, wordsOfLine } from "./askedAgain";
@@ -60,7 +65,7 @@ export const startOfNote =
 /** Whether `text` is in another language than `language`; one too short to tell is told by its script. */
 function inAnotherLanguage(text: string, language: TextLanguage | undefined): boolean {
   if (language === undefined || !/\p{L}/u.test(text)) return false;
-  const own = detectLanguage(text);
+  const own = detectOwnLanguage(text);
   return own === null ? CJK_LANGUAGES.has(language) !== CJK.test(text) : own !== language;
 }
 

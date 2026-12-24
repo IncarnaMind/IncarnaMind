@@ -359,6 +359,7 @@ import {
   outcomeFromLiveHandle,
   placeOfResolve,
   type ReportCiteOutcome,
+  saysSomething,
 } from "./reportCiteOutcome";
 import { parseReportFileQuote } from "./reportFileQuote";
 import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
@@ -6476,7 +6477,8 @@ export function createAgentAccess(
           // file quote's outcome ready (#4392).
           await fileQuotes?.allAhead(input.results, conversationFiles, hears);
           if (fileQuotes) notStopped(hears);
-          const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
+          const resolveReportCite = (given: ReportCiteInput) => saysSomething(lookUpCite(given));
+          const lookUpCite = (given: ReportCiteInput): ReportCiteOutcome => {
             const fileQuote = resolveFileQuote
               ? parseReportFileQuote(given, conversationFiles)
               : null;
