@@ -32,13 +32,21 @@ function counted(labels: readonly string[]): ResultCount[] {
 export const resultCounts = (items: readonly RecordItem[], t: Translator): ResultCount[] =>
   counted(items.map((item) => resultText(item, t)));
 
-/** How many sentences have each result, and `linesNotChecked` for all that have none. */
+/**
+ * How many sentences have each result, and `linesNotChecked` for all that have none. One not
+ * checked whose Citation's quote isn't there is among those that need a look, and counted as that.
+ */
 export function sentenceCounts(record: Sentences, t: Translator): ResultCount[] {
   const waiting = linesNotChecked(record);
   return [
-    ...resultCounts(
-      record.sentences.filter((sentence) => !withoutResult(sentence)),
-      t,
+    ...counted(
+      record.sentences
+        .filter((sentence) => !withoutResult(sentence))
+        .map((sentence) =>
+          sentence.row === "look" && sentence.result === "notChecked"
+            ? t("aiStatement.citations.notFound")
+            : resultText(sentence, t),
+        ),
     ),
     ...(waiting > 0 ? [[t(SENTENCE_RESULT_LABELS.notChecked), waiting] as const] : []),
   ];

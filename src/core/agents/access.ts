@@ -5247,6 +5247,7 @@ export function createAgentAccess(
             const { rows } = error.values;
             throw invalidNoteWrite(t, refusedChangeProblem(error.key), error.key, {
               ...error.values,
+              command: t("question.context.include"),
               ...(typeof rows === "number" && { rows: rowsSaid(rows, t) }),
               name: error.paragraph,
               line,

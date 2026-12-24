@@ -289,8 +289,12 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
     mindId = front.id;
     const { client } = front;
     /** Asks, applies what the AI wrote as the window does, and gives the Note's paragraphs. */
-    const ask = async (input: Partial<NoteRequestInput> = {}) => {
+    const ask = async (input: Partial<NoteRequestInput> = {}, blocks?: JSONContent[]) => {
       results.length = 0;
+      if (blocks) {
+        writeMind(client, blocks);
+        await client.settled();
+      }
       const sent = await world.ask({ mindId, words: words.ask, ...input });
       const end = world.ends.at(-1);
       await world.core.applyAskedChanges({
@@ -308,7 +312,7 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
       });
       return lines;
     };
-    return { ask, shown, left };
+    return { ask, shown, left, source: world.source };
   };
 
   // protects=ADR-0022: a paragraph the AI wasn't given keeps its words and its place whatever it changes around it; fails_when=its number can be rewritten or removed, or a change of its neighbours moves it or switches it on
@@ -370,6 +374,32 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
       ["Nobody", false],
       [last, true],
     ]);
+  }, 60_000);
+
+  // protects=the words selected are changed though the rest of the paragraph has a Citation of its own, which stays; fails_when=the change is refused because of a Citation it doesn't touch
+  it("changes the words selected beside a Citation the User didn't select", async () => {
+    const { ask, shown, left, source } = await drafted(() => [
+      [{ paragraph: "¶2", text: "Nobody" }],
+    ]);
+    const { content = [] } = left;
+    const cited = { ...left, content: [...content, source] };
+    const at = middle.indexOf(SECRETS.paragraph);
+    const { results } = await ask(
+      {
+        words: last,
+        quote: SECRETS.paragraph,
+        selection: [
+          {
+            blockId: String(left.attrs?.id),
+            before: middle.slice(0, at),
+            after: `${middle.slice(at + SECRETS.paragraph.length)}\uFFFC`,
+          },
+        ],
+      },
+      [note(first), cited, note(last)],
+    );
+    expect(results).toEqual(["applied"]);
+    expect(shown()[1]).toEqual([middle.replace(SECRETS.paragraph, "Nobody"), false]);
   }, 60_000);
 
   // protects=Fix on a sentence's card in a paragraph the User left out mends that sentence and nothing else of it; fails_when=the change is refused, or the paragraph's other sentence is sent or replaced
@@ -440,6 +470,77 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
     });
     expect((await called(agent, "read_request", {})).text).toContain(middle);
     expect(await propose()).toEqual({ read: true, refused: false });
+  }, 60_000);
+
+  // protects=ADR-0022: a paragraph left out and then put in a list, a quote or a table's cell is still given to no AI, and a table's rewrite keeps it; fails_when=the Note's name or a Tool's result holds its words, or the table loses it
+  it("is still left out inside a list, a quote or a table", async () => {
+    const { launch, noteOf } = await asked(words, async () => undefined);
+    const agent = await connectLegacyAgent(launch);
+    const inside = (text: string) => off(note(text));
+    const grid = table("Berths");
+    const [cells] = grid.content ?? [];
+    cells?.content?.push({ type: "tableCell", content: [inside(SECRETS.table)] });
+    const blocks = [
+      { type: "blockquote", content: [inside(SECRETS.heading)] },
+      { type: "bulletList", content: [{ type: "listItem", content: [inside(SECRETS.list)] }] },
+      note(first),
+      grid,
+    ];
+    const { id: mindId, client } = await noteOf("", blocks);
+    expect(secretsIn(await readsOf(agent, [mindId]))).toEqual([]);
+
+    const { given, text } = await called(agent, "read_mind", { mindId, named: true });
+    const row = /(¶\d+) \([^\n]*\n\| ¶\d+ Berths \| (¶\d+) 12 \| (¶\d+)/u.exec(
+      JSON.parse(text).markdown,
+    );
+    const [, whole = "", cell = "", left = ""] = row ?? [];
+    const write = async (change: object) =>
+      (
+        await called(agent, "propose_changes", {
+          mindId,
+          version: given.version,
+          changes: [change],
+        })
+      ).text;
+    const before = readMind(client).textContent;
+    const rows = (cells: string) => `| ${cells} |\n|${" --- |".repeat(cells.split("|").length)}`;
+    for (const change of [
+      { paragraph: whole, text: rows("Berths | 14 | ") },
+      { paragraph: whole, text: rows("Berths | 14") },
+      { paragraph: whole, remove: true },
+      { paragraph: left, text: "14" },
+    ]) {
+      expect(await write(change)).toContain(left);
+    }
+    await client.settled();
+    expect(readMind(client).textContent).toBe(before);
+    await write({ paragraph: cell, text: "14" });
+    await client.settled();
+    expect(readMind(client).textContent).toContain("14");
+    expect(readMind(client).textContent).toContain(SECRETS.table);
+  }, 60_000);
+
+  // protects=ADR-0022: what a table left out holds can't be asked for by its handle in text added after it; fails_when=the added text takes the table's footnote, which the AI then reads
+  it("gives no footnote of a table left out to the text added after it", async () => {
+    const { launch, noteOf } = await asked(words, async () => undefined);
+    const agent = await connectLegacyAgent(launch);
+    const noted = note("14");
+    noted.content?.push({
+      type: "footnote",
+      attrs: { id: randomUUID() },
+      content: [{ type: "text", text: SECRETS.source }],
+    });
+    const grid = table("Berths");
+    grid.content?.[0]?.content?.push({ type: "tableCell", content: [noted] });
+    const { id: mindId, client } = await noteOf("Harbour", [note(first), off(grid), note(last)]);
+    for (const after of ["¶2+", "¶3+", "¶5+"]) {
+      const { given } = await called(agent, "read_mind", { mindId, named: true });
+      const changes = [{ paragraph: after, text: "Fourteen berths.[note:1]" }];
+      await called(agent, "propose_changes", { mindId, version: given.version, changes });
+    }
+    await client.settled();
+    expect(secretsIn((await called(agent, "read_mind", { mindId, named: true })).sent)).toEqual([]);
+    expect(readMind(client).textContent.split(SECRETS.source)).toHaveLength(2);
   }, 60_000);
 
   // protects=ADR-0022: the app's own model isn't given such a paragraph as what a short answer replies to, nor as the text around a long edit; fails_when=either request holds its words

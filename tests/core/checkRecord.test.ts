@@ -685,6 +685,27 @@ describe("The check record as CSV", () => {
     expect(summaryOf(on).get("“Keep everything on this computer” when exported")).toBe("On");
   });
 
+  // protects=the record's count of lines not checked is the one its list of corrections gives; fails_when=a line with no result whose Citation's quote isn't in the Document, which that list gives as one to look at, is named Not checked beside the others
+  test("counts a line with no result by its Citation when the quote isn't found", async () => {
+    const setup = await setUp();
+    const { core, client, mind, tides, localModel } = setup;
+    const failed = (sentence: string) =>
+      text(sentence, {
+        type: "claimCheck",
+        attrs: checked(tides, sentence, "not-checked", localModel),
+      });
+    writeMind(client, [
+      paragraph(randomUUID(), failed("Nobody would say.")),
+      paragraph(randomUUID(), failed("The tides follow the Moon."), citation(tides, "not-found")),
+    ]);
+    await client.settled();
+
+    const csv = readFileSync((await saveRecord(setup, "csv")).path, "utf8");
+
+    expect(summaryOf(csv).get("Sentences")).toBe("Quote not found 1; Not checked 1");
+    expect((await core.fileCorrections(mind.id)).text).toContain("1 not checked yet");
+  });
+
   test("a Mind nothing was checked in says nothing was searched and no model was used, and still has its header", async () => {
     const { core, out } = await setUp();
     const mind = await core.createMind({ title: "Empty" });

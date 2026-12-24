@@ -74,6 +74,8 @@ describe("where a suggestion goes", () => {
       content: [{ type: "listItem", content: [paragraph(text(LONG))] }],
     };
     expect(suggestionPlace(stateWith([list], () => 3 + LONG.length))).toBeNull();
+    const inside = { type: "bulletList", content: [{ type: "listItem", content: [left] }] };
+    expect(suggestionPlace(stateWith([inside], () => 3 + LONG.length))).toBeNull();
   });
 
   test("in a list's paragraph, as body text", () => {

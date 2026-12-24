@@ -32,10 +32,10 @@ export function suggestionPlace(state: EditorState): SuggestionPlace | null {
   if (paragraph.type.name !== "paragraph" || $at.parentOffset !== paragraph.content.size) {
     return null;
   }
-  for (let depth = $at.depth - 1; depth > 0; depth--) {
-    if (NOT_BODY.has($at.node(depth).type.name)) return null;
+  for (let depth = $at.depth; depth > 0; depth--) {
+    const node = $at.node(depth);
+    if (NOT_BODY.has(node.type.name) || isSwitchedOff(node)) return null;
   }
-  if (isSwitchedOff($at.node(1))) return null;
   const text = paragraph.textContent;
   if ([...text.trim()].length < MIN_PARAGRAPH_CHARACTERS) return null;
   return { pos: $at.pos, text };

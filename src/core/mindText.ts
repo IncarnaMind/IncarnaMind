@@ -694,7 +694,7 @@ function firstText(element: Y.XmlElement, options?: PlainTextOptions): string {
   const children = element.toArray();
   if (hasTextChild(children)) return plainText(element, false, options);
   for (const child of children) {
-    if (!(child instanceof Y.XmlElement)) continue;
+    if (!(child instanceof Y.XmlElement) || (options?.forAi && leftOut(child))) continue;
     const text = firstText(child, options);
     if (text.trim() !== "") return text;
   }

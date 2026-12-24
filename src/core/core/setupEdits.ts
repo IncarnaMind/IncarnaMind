@@ -17,6 +17,7 @@ import {
   type SearchScope,
 } from "../api";
 import { createEdits } from "../edits";
+import { leavesOut } from "../leftOut";
 import { createLibraryListsCache } from "../library/listsCache";
 import type { NewMind } from "../minds";
 import { insertBlocks } from "../noteAdding";
@@ -215,7 +216,7 @@ export function setupEdits(ctx: Stage9) {
   events.on("mind.update", ({ mindId }) => nothingLeftOut.delete(mindId));
   const mayLeaveOut = (mindId: string) => {
     if (nothingLeftOut.has(mindId)) return false;
-    if (content.isLoaded(mindId)) return true;
+    if (content.isLoaded(mindId)) return content.read(mindId, leavesOut);
     const may = content.storedHolds(mindId, INCLUDE_IN_CONTEXT_ATTRIBUTE);
     if (!may) nothingLeftOut.add(mindId);
     return may;
@@ -246,6 +247,7 @@ export function setupEdits(ctx: Stage9) {
     gatedAutoTitle,
     libraryListsOf,
     makeMind,
+    mayLeaveOut,
     newNoteStyle,
     readFigureSchedule,
     startInWritingStyle,

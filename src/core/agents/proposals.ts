@@ -500,6 +500,9 @@ function heldNodes(element: Y.XmlElement): {
   return held;
 }
 
+const includedIn = (table: Y.XmlElement) =>
+  textBlocksOf(table).filter(({ element }) => !isLeftOut(element));
+
 /**
  * The ids a table's handles number, across all its cells in order (#3958): a handle a table
  * sent whole or cell by cell carries names the one footnote or Citation it read, wherever the
@@ -507,7 +510,7 @@ function heldNodes(element: Y.XmlElement): {
  */
 function tableHeldIds(table: Y.XmlElement): HeldIds {
   const ids: HeldIds = { citations: [], footnotes: [], figures: [] };
-  for (const { element } of textBlocksOf(table)) {
+  for (const { element } of includedIn(table)) {
     const own = heldIds(element);
     ids.citations.push(...own.citations);
     ids.footnotes.push(...own.footnotes);
@@ -701,6 +704,12 @@ export function namedNote(
     }
     return null;
   };
+  /** Has a cell's paragraph told in its table, unless the User left out the whole table. */
+  const inItsTable = (element: Y.XmlElement, blockId: string, paragraph: NamedParagraph) => {
+    byId.set(blockId, paragraph);
+    const table = enclosingTable(element);
+    if (table && !isLeftOut(table)) tableFor.set(blockId, table);
+  };
   /** Names a paragraph the User left out in its place, with only the words the request chose of it. */
   const nameLeftOut = (
     element: Y.XmlElement,
@@ -714,7 +723,7 @@ export function namedNote(
       chosen && !yours
         ? readSelection(blocks, { blockId, offset: from }, { blockId, offset: to }, null, true)
         : null;
-    paragraphs.push({
+    const paragraph: NamedParagraph = {
       name: title ? "¶0" : paragraphName(paragraphs.length - (titled ? 1 : 0)),
       blockId,
       text: read?.ok ? escapeOpening(shownText(read.selection, words)) : "",
@@ -723,7 +732,9 @@ export function namedNote(
       leftOut: true,
       ...(chosen && { chosen }),
       ...(yours && { yours: "changed" as const }),
-    });
+    };
+    paragraphs.push(paragraph);
+    inItsTable(element, blockId, paragraph);
     places.push(tops.get(topElement(element)) ?? 0);
   };
   // A heading put in the title's place is the title.
@@ -846,9 +857,7 @@ export function namedNote(
       ...takes,
     };
     paragraphs.push(namedParagraph);
-    byId.set(blockId, namedParagraph);
-    const table = enclosingTable(element);
-    if (table && !isLeftOut(table)) tableFor.set(blockId, table);
+    inItsTable(element, blockId, namedParagraph);
     places.push(tops.get(topElement(element)) ?? 0);
   }
   const status = (paragraph: NamedParagraph) => {
@@ -901,7 +910,7 @@ export function namedNote(
   let told = -1;
   paragraphs.forEach((paragraph, index) => {
     if (index <= told) return;
-    told = leftOutRunEnd(paragraphs, index, places, tabs);
+    told = tableFor.has(paragraph.blockId) ? index : leftOutRunEnd(paragraphs, index, places, tabs);
     if (told > index) {
       const names = `${paragraph.name}–${paragraphs[told]?.name}`;
       shown.push({ at: places[index] ?? 0, text: saidOf(names, words.leftOutMany) });
@@ -1497,6 +1506,7 @@ export class ChangeRefused extends Error {
     readonly key:
       | "agents.propose.formula"
       | "agents.propose.lost"
+      | "agents.propose.leftOut"
       | UpdateCitationRefusal
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
@@ -2163,18 +2173,27 @@ function withIdsOf(node: NodeJSON, newId: () => string): NodeJSON {
 }
 
 /** Puts what a change keeps by handle into `placed`. */
-function tallyBack(placed: CitingNodes, kept: Kept, request: string): void {
+function tallyBack(placed: CitingNodes, kept: Kept, request: string, by = 1): void {
   for (const footnote of kept.footnotes) {
-    tally(placed, citingKey(footnote), 1);
-    tallyCiting(placed, footnote, request);
+    tally(placed, citingKey(footnote), by);
+    tallyCiting(placed, footnote, request, by);
   }
-  for (const citation of kept.citations) tally(placed, citationKey(citation), 1);
-  for (const figure of kept.figures) tally(placed, citingKey(figure), 1);
+  for (const citation of kept.citations) tally(placed, citationKey(citation), by);
+  for (const figure of kept.figures) tally(placed, citingKey(figure), by);
 }
 
-/** Takes the citing nodes of a paragraph a change rewrites out of `placed`, and what it keeps back in. */
-function tallyKept(placed: CitingNodes, element: Y.XmlElement, request: string, kept: Kept): void {
-  tallyCiting(placed, element, request, -1);
+/**
+ * Takes the citing nodes of what a change rewrites, a paragraph or the words chosen in one, out of
+ * `placed`, and what it keeps back in.
+ */
+function tallyKept(
+  placed: CitingNodes,
+  rewritten: Y.XmlElement | Kept,
+  request: string,
+  kept: Kept,
+): void {
+  if (rewritten instanceof Y.XmlElement) tallyCiting(placed, rewritten, request, -1);
+  else tallyBack(placed, rewritten, request, -1);
   tallyBack(placed, kept, request);
 }
 
@@ -2521,6 +2540,7 @@ function writeChanges(
   const boxed: BoxedItem[] = [];
   const rewrites: {
     element: Y.XmlElement;
+    part: ChosenPart;
     selection: Selection;
     name: string;
     text: string;
@@ -2601,16 +2621,16 @@ function writeChanges(
         handleKey(marker.startsWith("[^") ? "note" : "kept", Number(/\d+/.exec(marker)?.[0])),
       );
     }
-    rewrites.push({ element, selection: read.selection, name: paragraph.name, ...written });
+    rewrites.push({ element, part, selection: read.selection, name: paragraph.name, ...written });
   }
 
   const placed = tallyCiting(new Map(), blocks, options.request);
-  for (const { element, selection, fresh, kept } of rewrites) {
+  for (const { element, part, selection, fresh, kept } of rewrites) {
     const numbers = (prefix: "[" | "[^" | "[=") =>
       kept
         .filter((marker) => (/^\[[\^=]?/.exec(marker)?.[0] ?? "") === prefix)
         .map((marker) => Number(/\d+/.exec(marker)?.[0]) - 1);
-    tallyKept(placed, element, options.request, {
+    tallyKept(placed, part === "whole" ? element : selection, options.request, {
       citations: numbers("[").flatMap((n) => selection.citations.slice(n, n + 1)),
       footnotes: numbers("[^").flatMap((n) => selection.footnotes.slice(n, n + 1)),
       figures: numbers("[=").flatMap((n) => selection.figures.slice(n, n + 1)),
@@ -2833,7 +2853,7 @@ function tableHeldNodes(
     footnotes: [] as Y.XmlElement[],
     figures: [] as Y.XmlElement[],
   };
-  for (const { element } of textBlocksOf(table)) {
+  for (const { element } of includedIn(table)) {
     const own = heldNodes(element);
     for (const node of own.citations) {
       const { [PROPOSAL_ATTRIBUTE]: _waiting, ...attributes } = node.getAttributes();
@@ -3331,6 +3351,13 @@ export function tableChangesIn(
         read.rows.flatMap((each) => each.cells.map((cell) => cell.shown)).join("\n"),
         sentText,
       );
+      const left = read.rows
+        .flatMap((each) => each.cells.flatMap((cell) => cell.at))
+        .find((at) => note.paragraphs[at]?.leftOut);
+      // Its text isn't in the table the AI read, so what it sent for the whole can't keep it.
+      if (left !== undefined && outcome.kind !== "cells") {
+        throw new ChangeRefused("agents.propose.leftOut", note.paragraphs[left]?.name ?? named);
+      }
       if (outcome.kind !== "rows") {
         if (outcome.kind === "cells") out.push(...removes);
         else if (outcome.kind === "remove-table") out.push({ kind: "remove", at: read.at });

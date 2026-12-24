@@ -1,5 +1,6 @@
 /** What the User left out of what a model is given: "Include your text in Question context", off. */
 import * as Y from "yjs";
+import { perNote } from "../shared/memo";
 import { BLOCK_ID_ATTRIBUTE, INCLUDE_IN_CONTEXT_ATTRIBUTE } from "./api";
 
 export const leftOut = (block: Y.XmlElement) =>
@@ -11,6 +12,9 @@ export function isLeftOut(element: Y.XmlElement): boolean {
     if (leftOut(at)) return true;
   return false;
 }
+
+/** Whether the User left out anything of the Note, kept until the Note changes. */
+export const leavesOut = perNote((blocks) => leftOutIds(blocks).size > 0);
 
 const isElement = (node: unknown) => node instanceof Y.XmlElement;
 
