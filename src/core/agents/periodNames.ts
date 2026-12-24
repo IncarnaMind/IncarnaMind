@@ -46,18 +46,18 @@ function periodOfName(name: string): Period | null {
 }
 
 /** The period of the folders a file is in, nearest first: "2026-11", or "11月" inside "2026". */
-function periodOfFolders([nearest, above]: readonly string[]): Period | null {
-  if (nearest === undefined) return null;
-  const own = periodOfName(nearest);
-  const outer = above === undefined ? null : periodOfName(above);
-  if (own?.part && own.year === undefined) {
-    return outer?.year === undefined ? own : { ...own, year: outer.year };
+function periodOfFolders(folders: readonly string[]): Period | null {
+  const periods = folders.map(periodOfName);
+  const yearFrom = (at: number) => yearOf(periods.slice(at).find((each) => each?.year) ?? null);
+  for (const [at, own] of periods.entries()) {
+    if (own?.part) return { ...yearFrom(at + 1), ...own };
+    const month = /^(1[0-2]|0?[1-9])$/.exec(folders[at]?.trim() ?? "")?.[1];
+    const outer = periods[at + 1];
+    if (month && outer?.year !== undefined && !outer.part) {
+      return { year: outer.year, part: `m${Number(month)}` };
+    }
   }
-  const month = /^(1[0-2]|0?[1-9])$/.exec(nearest.trim())?.[1];
-  if (month && outer?.year !== undefined && !outer.part) {
-    return { year: outer.year, part: `m${Number(month)}` };
-  }
-  return own ?? outer;
+  return periods.find(Boolean) ?? null;
 }
 
 /** The period a file is for, by its name, or by its folder where the name leaves it out. */
@@ -73,37 +73,58 @@ export function periodOfFile(name: string, folders: readonly string[]): Period |
 
 const yearOf = (period: Period | null) => (period?.year === undefined ? {} : { year: period.year });
 
+const capital = (name: string) => `${name[0]?.toUpperCase()}${name.slice(1)}`;
+const SHORT_IN_A_LINE = "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec";
 const IN_A_LINE = new RegExp(
-  `(?<!\\p{L}|\\b[Ss]ince\\s+)(${MONTHS.map((name) => `${name[0]?.toUpperCase()}${name.slice(1)}`).join("|")})(?!\\p{L})`,
+  `(?<!\\p{L}|\\b[Ss]ince\\s+)(?:(${MONTHS.map(capital).join("|")})(?!\\p{L})|(${SHORT_IN_A_LINE})\\.)`,
   "gu",
 );
 const HAN_IN_A_LINE = new RegExp(
   `(?<![\\d\\-–至到~自从]|十)${HAN_MONTH}\\s*月(?!\\s*(?:\\d|以来|起|至|到|-|–|~))`,
   "gu",
 );
+const LONGER_IN_A_LINE: readonly (readonly [form: RegExp, part: (found: string) => string])[] = [
+  [/(?<![\p{L}\d]|\b[Ss]ince\s+)Q([1-4])(?![\p{L}\d])/gu, (found) => `q${found}`],
+  [/(?<![\p{L}\d]|\b[Ss]ince\s+)H([12])(?![\p{L}\d])/gu, (found) => `h${found}`],
+  [/(?<![自从至到])第?([一二三四1-4])季度(?!以来|起|至|到)/gu, (found) => `q${numberOf(found)}`],
+  [/(?<![自从至到])([上下])半年(?!以来|起)/gu, (found) => (found === "上" ? "h1" : "h2")],
+];
 /** "May we" and "March on" name no month. */
 const ALSO_A_WORD = /^(?:May|March)$/;
 const BEFORE_A_MONTH =
   /(?:^|\P{L})(?:in|on|of|for|to|from|than|with|by|until|and|versus|vs\.?|against|at)\s+$/iu;
 
-/** The months a line names without their year, each the last such month up to `own`. */
-function monthsIn(line: string, own: Period | undefined): Period[] {
-  const months = [
-    ...[...line.matchAll(IN_A_LINE)].flatMap(({ 1: month = "", index }) =>
-      ALSO_A_WORD.test(month) && !BEFORE_A_MONTH.test(line.slice(0, index)) ? [] : [monthOf(month)],
+/** The months, quarters and halves a line names without their year. */
+function partsIn(line: string): string[] {
+  return [
+    ...[...line.matchAll(IN_A_LINE)].flatMap(({ 1: full, 2: short = "", index }) =>
+      full && ALSO_A_WORD.test(full) && !BEFORE_A_MONTH.test(line.slice(0, index))
+        ? []
+        : [monthOf(full ?? short)],
     ),
     ...[...line.matchAll(HAN_IN_A_LINE)].map(({ 1: month = "" }) => `m${numberOf(month)}`),
+    ...LONGER_IN_A_LINE.flatMap(([form, part]) =>
+      [...line.matchAll(form)].map(({ 1: found = "" }) => part(found)),
+    ),
   ];
-  return months.map((part) => ({ part, ...yearOfMonth(part, own) }));
+}
+
+const MONTHS_LONG = { m: 1, q: 3, h: 6 };
+/** The first month of a part, and its last. */
+function monthsOf(part: string): readonly [first: number, last: number] {
+  const long = MONTHS_LONG[part[0] as keyof typeof MONTHS_LONG];
+  const last = Number(part.slice(1)) * long;
+  return [last - long + 1, last];
 }
 
 const monthNumber = ({ part }: Period): number | null =>
   part?.startsWith("m") ? Number(part.slice(1)) : null;
 
-function yearOfMonth(part: string, own: Period | undefined): { year?: number } {
-  if (own?.year === undefined) return {};
-  const month = monthNumber(own);
-  return { year: month !== null && Number(part.slice(1)) > month ? own.year - 1 : own.year };
+/** `part` in the year a text for `own` means by it: the last one begun, as a December in January. */
+export function partFor(part: string, own: Period | undefined): Period {
+  if (own?.year === undefined) return { part };
+  const ends = own.part ? monthsOf(own.part)[1] : 12;
+  return { year: monthsOf(part)[0] > ends ? own.year - 1 : own.year, part };
 }
 
 const MONTH_BEFORE =
@@ -124,14 +145,29 @@ function monthsAway(own: Period, away: number): Period | null {
 
 const isMonthly = ({ part, day, unsure }: Period) => part !== undefined && !day && !unsure;
 
+/** The parts a line names, each in the year the line states before it, or else by `own`. */
+function partsNamed(line: string, own: Period | undefined): Period[] {
+  const { periods } = periodsIn(line);
+  const [year] = periods;
+  const at =
+    year?.part === undefined && !year?.unsure && periods.length === 1
+      ? line.indexOf(String(year?.year))
+      : -1;
+  const said = (text: string, by: Period | undefined) =>
+    partsIn(periodsIn(text).rest).map((part) => partFor(part, by));
+  return at < 0
+    ? said(line, own)
+    : [...said(line.slice(0, at), own), ...said(line.slice(at), year)];
+}
+
 /** The periods a sentence of a text for `own` names, or compares with. */
 export function periodsNamed(line: string, own: Period | undefined): Period[] {
-  const { periods, rest } = periodsIn(line);
+  const { periods } = periodsIn(line);
   const before = own && MONTH_BEFORE.test(line) ? monthsAway(own, -1) : null;
   const lastYear = own && YEAR_BEFORE.test(line) ? monthsAway(own, -12) : null;
   return distinct([
     ...periods.filter(isMonthly),
-    ...monthsIn(rest, own),
+    ...partsNamed(line, own),
     ...(before ? [before] : []),
     ...(lastYear ? [lastYear] : []),
   ]);

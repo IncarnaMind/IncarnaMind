@@ -25,6 +25,8 @@ describe("the period a file is for", () => {
     ["Sales", ["11月", "2026年"], { year: 2026, part: "m11" }],
     ["Sales", ["sources", "2026-11"], { year: 2026, part: "m11" }],
     ["Sales 2026", ["2026-11"], { year: 2026, part: "m11" }],
+    ["Sales", ["final", "exports", "2026-11"], { year: 2026, part: "m11" }],
+    ["销售数据", ["定稿", "导出", "11月", "财务", "2026年"], { year: 2026, part: "m11" }],
     ["Budget 2026", ["Plans"], { year: 2026 }],
   ])("reads %s in %j", (name, folders, period) => {
     expect(periodOfFile(name, folders)).toEqual(period);
@@ -67,12 +69,31 @@ describe("the periods a text and its sentences are for", () => {
     ["Sales fell by 4% on last month.", [{ year: 2026, part: "m10" }]],
     ["收入环比上升4%。", [{ year: 2026, part: "m10" }]],
     ["收入同比上升4%。", [{ year: 2025, part: "m11" }]],
+    ["In Oct. the West brought in 326,799 euros.", [{ year: 2026, part: "m10" }]],
+    ["The West lost ground in Dec.", [{ year: 2025, part: "m12" }]],
     ["Orders rose in May.", [{ year: 2026, part: "m5" }]],
     ["May we remind you that March on is planned.", []],
     ["Since January the North has brought in 4,224,079 euros.", []],
     ["1月以来累计收入4,224,079元。", []],
   ])("reads %s", (line, periods) => {
     expect(periodsNamed(line, own)).toEqual(periods);
+  });
+
+  // protects=a report written in January or February means last year's months and quarters, unless the sentence gives the year; fails_when=December, Q4 or 11月 is put in the year that has just begun
+  it.each([
+    ["The North was up on December.", [{ year: 2026, part: "m12" }]],
+    ["In Q4 the North brought in 1,209,066 euros.", [{ year: 2026, part: "q4" }]],
+    ["H2 closed at 5,400,000 euros.", [{ year: 2026, part: "h2" }]],
+    ["Q1 has started well.", [{ year: 2027, part: "q1" }]],
+    ["11月收入为454,293元。", [{ year: 2026, part: "m11" }]],
+    ["第四季度收入为1,209,066元。", [{ year: 2026, part: "q4" }]],
+    ["下半年收入为5,400,000元。", [{ year: 2026, part: "h2" }]],
+    ["In 2025 the North did best in December.", [{ year: 2025, part: "m12" }]],
+    ["2025年的冠军月是12月。", [{ year: 2025, part: "m12" }]],
+    ["Since Q3 the North has grown.", []],
+    ["第四季度以来收入上升。", []],
+  ])("reads %s in January", (line, periods) => {
+    expect(periodsNamed(line, { year: 2027, part: "m1" })).toEqual(periods);
   });
 
   // protects=a quarter's or a year's source still answers for its month, after the month's own; fails_when=another year's or quarter's does, or a wider source counts as much as the month's
