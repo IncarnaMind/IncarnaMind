@@ -21,6 +21,17 @@ export const holdsLeftOut = (block: Y.XmlElement): boolean =>
 /** Whether the User left out anything of the Note, kept until the Note changes. */
 export const leavesOut = perNote((blocks) => leftOutIds(blocks).size > 0);
 
+/** How many Blocks with something in them the User left out; one inside another is part of it. */
+export function leftOutCount(blocks: Y.XmlFragment | Y.XmlElement): number {
+  let count = 0;
+  for (const child of blocks.toArray()) {
+    if (!(child instanceof Y.XmlElement)) continue;
+    if (!leftOut(child)) count += leftOutCount(child);
+    else if (child.length > 0) count += 1;
+  }
+  return count;
+}
+
 const isElement = (node: unknown) => node instanceof Y.XmlElement;
 
 /** The ids of the Blocks the User left out, those inside one too. */

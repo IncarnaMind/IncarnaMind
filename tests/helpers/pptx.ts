@@ -232,3 +232,20 @@ export function plainDeck(slides: readonly PlainSlide[]): Buffer {
 /** A relationship, for `SlideInput.rels`. */
 export const rel = (id: string, type: string, target: string, external = false) =>
   `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"${external ? ` TargetMode="External"` : ""}/>`;
+
+/** A deck of titled slides, the last one holding a picture of this size in EMU, which no check reads. */
+export const pictureDeck = (
+  titles: readonly string[],
+  [width, height]: readonly [number, number] = [6_000_000, 3_000_000],
+): Buffer =>
+  pptxOf({
+    slides: titles.map((title, at) => {
+      const last = at === titles.length - 1;
+      const picture = `<p:pic><p:nvPicPr><p:cNvPr id="5" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rImage"/></p:blipFill><p:spPr>${xfrm(500_000, 1_500_000, width, height)}</p:spPr></p:pic>`;
+      return {
+        shapes: `${sp({ id: 2, name: "Title", ph: `<p:ph type="title"/>`, body: txBody(para(title)) })}${last ? picture : ""}`,
+        ...(last && { rels: rel("rImage", "image", "../media/image1.png") }),
+      };
+    }),
+    parts: [{ name: "ppt/media/image1.png", data: Buffer.from("not really a picture") }],
+  });

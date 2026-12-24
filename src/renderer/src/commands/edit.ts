@@ -64,7 +64,7 @@ function placeOf(ctx: CommandContext, step: "undo" | "redo" = "undo"): EditMenuS
   return placeAt(document.activeElement, step);
 }
 
-// A reviewing pane's note is the one in its own Mind tab (#697): the tab beside may show the same Mind.
+// A reviewing pane's or an outline's note is the one in its own Mind tab (#697): the tab beside may show the same Mind.
 function noteHere(focus: Element | null) {
   const askMind = emptyNoteAskMind(focus);
   if (askMind !== null) {
@@ -73,7 +73,7 @@ function noteHere(focus: Element | null) {
       noteAround(page?.querySelector('[data-testid="mind-editor"]') ?? null) ?? mindEditor(askMind)
     );
   }
-  const tab = focus?.closest("[data-review-of]")?.closest(".mind-tab-row");
+  const tab = focus?.closest("[data-review-of], .note-outline")?.closest(".mind-tab-row");
   return noteAround(tab?.querySelector('[data-testid="mind-editor"]') ?? focus);
 }
 

@@ -1,8 +1,9 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { allItems, openAll, openFolderInAll } from "./all";
 import {
@@ -10,8 +11,10 @@ import {
   blocksUpdate,
   createDataFolder,
   dismissChatSetup,
+  interceptShowItemInFolder,
   launchApp,
   mindNode,
+  pathsShown,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -102,10 +105,19 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(place).toHaveText(words.folder);
       const named = ((await place.textContent()) ?? "").split(" › ")[1] ?? "";
       await screenshot(window, `notes-export-window-${language}`);
+      const cancel = translate(language, "export.cancel");
+      await dialog.getByRole("button", { name: cancel, exact: true }).click();
+      await expect(dialog).toBeHidden();
+      expect(await readdir(out)).toEqual([]);
+      await items.nth(1).getByTestId("all-open").click({ button: "right" });
+      await row.click();
       await dialog.getByTestId("notes-export-start").click();
       await expect(dialog.getByRole("heading")).toHaveText(words.done);
       await expect(dialog.getByTestId("notes-exported-where")).toHaveText(words.folder);
       await screenshot(window, `notes-export-done-${language}`);
+      await interceptShowItemInFolder(app);
+      await dialog.getByTestId("notes-export-show").click();
+      await expect.poll(() => pathsShown(app)).toEqual([join(await realpath(out), named)]);
       await dialog.getByTestId("notes-export-close").click();
       await expect(dialog).toBeHidden();
       expect((await readdir(join(out, named))).toSorted()).toEqual([
@@ -145,6 +157,22 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(dialog.getByRole("heading")).toContainText("3");
       await expect(place).toHaveText(`Exports › ${named} 2`);
       await screenshot(window, `notes-export-all-${language}`);
+
+      // Stop keeps what is written so far, and says how far it came.
+      await window.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        for (let at = 0; at < 150; at++) await core.createMind({ title: `Minute ${at}` });
+      });
+      await window.getByTestId("export-all-notes").click();
+      await expect(dialog.getByRole("heading")).toContainText("153");
+      await dialog.getByTestId("notes-export-start").click();
+      await dialog.getByTestId("notes-export-stop").click();
+      await expect(dialog.getByTestId("notes-exported")).toContainText("153");
+      await screenshot(window, `notes-export-stopped-${language}`);
+      const kept = (await readdir(join(out, `${named} 2`))).length;
+      expect(kept).toBeLessThan(153);
     } finally {
       await app.close();
     }

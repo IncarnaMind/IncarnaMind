@@ -29,6 +29,7 @@ import {
   noteCheck,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   toggleConversationFromPageMenu,
@@ -380,6 +381,9 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     ).toHaveCount(1);
     await motionSettled(window);
     await capture(window, "3889-put-checked-in-note-zh-1440");
+    await runCommandNamed(window, "edit.undoApplied", "command.edit.undoApplied");
+    await expect(editor).not.toContainText("07:40 班次多数工作日会晚点");
+    await expect(editor).toContainText("季度汇报草稿。");
   } finally {
     await app.close();
   }

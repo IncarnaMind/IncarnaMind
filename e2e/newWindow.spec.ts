@@ -191,6 +191,35 @@ async function closeNativeWindow(app: ElectronApplication, windowId: string): Pr
   }, windowId);
 }
 
+/**
+ * Presses a menu item's keys in the window in front, as they reach the menu from the page off
+ * macOS. There the system's own menu takes them before the app, so the item itself is chosen.
+ */
+async function pressMenuKeys(
+  app: ElectronApplication,
+  item: { id?: string; role?: string },
+  keyCode: string,
+  modifiers: ("control" | "alt" | "shift")[],
+): Promise<void> {
+  await app.evaluate(
+    ({ BrowserWindow, Menu }, { item: wanted, keyCode: key, modifiers: held }) => {
+      const window = BrowserWindow.getFocusedWindow();
+      if (!window) throw new Error("No window is in front.");
+      if (process.platform !== "darwin") {
+        window.webContents.sendInputEvent({ type: "rawKeyDown", keyCode: key, modifiers: held });
+        window.webContents.sendInputEvent({ type: "keyUp", keyCode: key, modifiers: held });
+        return;
+      }
+      const found = Menu.getApplicationMenu()
+        ?.items.flatMap((each) => each.submenu?.items ?? [])
+        .find((each) => (wanted.id ? each.id === wanted.id : each.role === wanted.role));
+      if (!found) throw new Error("The menu item is missing.");
+      found.click(undefined, window, window.webContents);
+    },
+    { item, keyCode, modifiers },
+  );
+}
+
 async function saveStill(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   const path = testInfo.outputPath(`${name}.png`);
   await page.screenshot({ path, animations: "disabled" });
@@ -478,6 +507,32 @@ test("Quit and restart restores both windows with their tabs and sidebars; secon
   await expect(restored2.getByTestId("mind-tab").filter({ hasText: "Beta" })).toHaveCount(1);
   await expect(restored2.getByTestId("sidebar-panel")).toHaveAttribute("data-hidden", "true");
   await restarted.app.close();
+});
+
+// protects=Zoom In, Zoom Out and Actual Size change the size of the window they are pressed in alone, and Close All closes every window, by their keys off macOS; fails_when=a key does nothing, zooms the other window too, or leaves a window open
+test("the menu's zoom keys resize the window in front alone, and Close All closes every window", async () => {
+  test.setTimeout(120_000);
+  const { app, window: win1 } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(win1);
+    const win2 = await waitForAppWindow(app, () => runCommand(win1, "window.new", "New Window"));
+    await focusNativeWindow(app, windowIdOf(win2));
+    const ratio = (page: Page) => page.evaluate(() => globalThis.devicePixelRatio);
+    const [first, second] = [await ratio(win1), await ratio(win2)];
+    await pressMenuKeys(app, { role: "zoomin" }, "=", ["control", "shift"]);
+    await expect.poll(() => ratio(win2)).toBeGreaterThan(second);
+    await saveStill(win2, test.info(), "zoomed-in");
+    await pressMenuKeys(app, { role: "resetzoom" }, "0", ["control"]);
+    await expect.poll(() => ratio(win2)).toBe(second);
+    await pressMenuKeys(app, { role: "zoomout" }, "-", ["control"]);
+    await expect.poll(() => ratio(win2)).toBeLessThan(second);
+    await saveStill(win2, test.info(), "zoomed-out");
+    expect(await ratio(win1)).toBe(first);
+    await pressMenuKeys(app, { id: "window.closeAll" }, "w", ["control", "alt", "shift"]);
+    await expect.poll(() => appPages(app).length).toBe(0);
+  } finally {
+    await app.close();
+  }
 });
 
 test("One Note in two windows syncs typing, waiting changes, running Checks with Stop in both, Note conversation, and a Meeting recording survives closing its initiating window (#3937)", async () => {

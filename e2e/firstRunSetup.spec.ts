@@ -3,20 +3,26 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { EXAMPLE_SETS } from "../src/core/exampleSets";
+import { translate } from "../src/shared/i18n";
 import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
+  capture,
   createDataFolder,
   exampleRow,
   expectExampleInFront,
+  flushUsageData,
   frontMindName,
+  interceptOpenExternal,
   launchApp,
   openExample,
   openSettings,
   paletteOffers,
+  pointAndClick,
   removeDataFolder,
   setWindowSize,
   startFakePostHog,
+  urlsOpened,
 } from "./app";
 import { chooseMeetings } from "./firstRunSetup";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
@@ -198,6 +204,56 @@ test("a fresh profile opens on the setup: two picks, sent once, lead to their ex
     await posthog.close();
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=each way on that sends or keeps nothing does so: Continue without sending sends no pick, Get a key opens the service's own page, and Set up when I record leaves a typed key unsaved; fails_when=a pick reaches PostHog, the link leads elsewhere or nowhere, or the key or the route is kept; no_claim=the service's page.
+  test(`Continue without sending, Get a key and Set up when I record (${language})`, async () => {
+    test.setTimeout(120_000);
+    const posthog = await startFakePostHog();
+    try {
+      const window = await launch({ usageData: { host: posthog.host } }, 1024);
+      const running = app;
+      if (!running) throw new Error("The app isn't running.");
+      await interceptOpenExternal(running);
+      await bridge(window).setLanguage(language);
+      const work = await atStep(window, "work");
+      await work.locator('[data-testid="setup-work"][data-value="meetings"] input').check();
+      await capture(window, `work-picked-${language}`);
+      await pointAndClick(window, work.getByTestId("setup-work-dont-send"));
+      await (await atStep(window, "ai")).getByTestId("setup-skip").click();
+
+      const meetings = await atStep(window, "meetings");
+      await pointAndClick(
+        window,
+        meetings.getByRole("link", { name: translate(language, "meetings.key.get") }),
+      );
+      await expect.poll(async () => (await urlsOpened(running)).length).toBe(1);
+      expect((await urlsOpened(running))[0]).toMatch(/^https:\/\/([\w-]+\.)*soniox\.com\//);
+      await acceptPlainTextKeys(window, meetings);
+      await meetings.getByTestId("setup-transcription-key").fill("sk-fake-12345");
+      await capture(window, `meetings-key-${language}`);
+      await pointAndClick(window, meetings.getByTestId("setup-skip"));
+      await expect(panelOf(window)).toHaveCount(0);
+
+      expect((await bridge(window).settings()).device).toMatchObject({
+        work: ["meetings"],
+        setupFinished: true,
+        transcriptionRoute: null,
+      });
+      expect(
+        await window.evaluate(async () => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const { services } = await core.listTranscriptionServices();
+          return services.filter((each) => each.hasKey);
+        }),
+      ).toEqual([]);
+      await flushUsageData(running);
+      expect(posthog.events()).toEqual([]);
+    } finally {
+      await posthog.close();
+    }
+  });
+}
 
 // protects=Skip on every step reaches the credit paper with nothing set up, a setup quit halfway returns to the same step, a finished one never shows again, and ⌘J with no AI connected leads to Connect your AI, with no assistant column (#3819, #3767); fails_when=a step sets something up when skipped, the example is made before the end, the setup loses its step or shows again once ended, or ⌘J opens the assistant; no_claim=Connect your AI's own page.
 test("Skip on every step: nothing set, the setup gone for good, and ⌘J leads to Connect your AI", async () => {

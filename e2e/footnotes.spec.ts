@@ -19,6 +19,7 @@ import {
   motionRunning,
   motionSettled,
   newMind,
+  pointAndClick,
   removeDataFolder,
   runCommand,
   setMotionSpeed,
@@ -365,6 +366,15 @@ test("in Chinese: footnotes typed with an input method number together with an A
   await expect(citationRow).toHaveAttribute("data-number", "3");
   await expect(citationRow).toHaveAttribute("data-check", "found");
   await expect(citationRow).toContainText("Tides");
+  // Its number goes to the Citation in the text, the caret after it.
+  await pointAndClick(window, citationRow.locator(".footnote-area-number"));
+  await expect(editor).toBeFocused();
+  expect(
+    await editor.evaluate((dom) => {
+      const { $from } = (dom as unknown as { editor: Editor }).editor.state.selection;
+      return [$from.nodeBefore?.type.name, $from.parent.textContent];
+    }),
+  ).toEqual(["citation", expect.stringContaining("Spring tides happen")]);
 
   // A footnote holding a found Citation: the Answer's, copied into a new footnote's text.
   const copied = await editor.evaluate((dom) => {

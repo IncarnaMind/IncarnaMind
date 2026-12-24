@@ -389,6 +389,8 @@ describe("shortcuts", () => {
       const command = commands.get(id);
       expect(command, id).toBeDefined();
       expect(command?.shortcut?.keys).toBe(MENU_COMMANDS[id].keys);
+      // The menu and its keys name no object, so a command that asks for one would do nothing there.
+      expect(!command?.appliesTo || command.orInFront, id).toBe(true);
       if (typeof command?.label === "string") expect(command.label).toBe(MENU_COMMANDS[id].label);
     }
   });

@@ -70,6 +70,7 @@ import type { AgentChangeStep } from "./noteTurns";
 import type { Money } from "./providers";
 import type {
   Document,
+  MindSourceSaved,
   MindSourceUpdate,
   OfficeConversionResult,
   WebPageResult,
@@ -194,10 +195,11 @@ export interface LibraryCoreApi {
   /**
    * Saves a snapshot of a Mind as a Document marked "Your note" (#335), in the
    * Mind's Folder and named after it: its headings and paragraphs are the
-   * Document's Locations, so a Citation points at the exact passage. A Mind
+   * Document's Locations, so a Citation points at the exact passage. What the User left out of
+   * what an AI is given isn't in it (ADR-0022). A Mind
    * with a snapshot already updates it, as `updateMindSourceSnapshot` does.
    */
-  saveMindAsSource(mindId: string): Promise<Document>;
+  saveMindAsSource(mindId: string): Promise<MindSourceSaved>;
   /**
    * Takes a new snapshot of a Mind over its Document's file, so the Document
    * has a new version and old Citations keep the version they quoted (#79).

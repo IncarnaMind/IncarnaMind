@@ -207,8 +207,7 @@ test("⌘Z takes back a Citation in one step", async () => {
   try {
     await window.keyboard.type(`${SENTENCE} /`);
     await chooseCite(window);
-    await expect(window.getByTestId("cite-result").first()).toBeVisible();
-    await window.keyboard.press("Enter");
+    await pointAndClick(window, window.getByTestId("cite-result").first());
     const citation = editor.getByTestId("citation");
     await expect(citation).toHaveCount(1);
     await expect(editor).toBeFocused();

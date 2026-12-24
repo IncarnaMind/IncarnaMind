@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
@@ -15,6 +15,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
+  exportFromMenu,
   frontMind,
   importWordFile,
   markShownFor,
@@ -23,8 +24,11 @@ import {
   pointAndClick,
   removeDataFolder,
   runCommand,
+  savedLine,
   setLanguage,
+  useOutputLocation as setOutputLocation,
   setWindowSize,
+  writeNote,
 } from "./app";
 import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
@@ -393,6 +397,57 @@ test("a Note imported from a Word file isn't supported by its own file, and the 
     await expect(card.getByTestId("claim-left-out")).toHaveText(
       "也出现在“Draft memo”（正在核对的文档的副本）中，未计为依据",
     );
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=an export of a Note is no evidence for another Note until Count it, and Check again then checks the sentence against it; fails_when=Count it leaves the old result with no way on, or the sentence can't be supported by the file the User counted
+test("a sentence only an exported Note's file says is checked again once the User counts that file", async () => {
+  test.setTimeout(120_000);
+  const papers = join(sources, "Papers");
+  await mkdir(papers);
+  await writeFile(join(papers, "Seabirds.txt"), `${ELSEWHERE}\n`);
+  const { app, window } = await launched();
+  try {
+    await window.evaluate(async (path) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const linked = await core.addLinkedFolder(path);
+      await core.setLinkedFolderWriting(linked.id, true);
+    }, papers);
+    await setOutputLocation(window, papers);
+    const written = await writeNote(window, "Harbour times", [{ text: OWN }]);
+    await openFromAllByKey(window, `mind:${written}`);
+    await exportFromMenu(window);
+    await expect(window.getByTestId("export-done")).toContainText(
+      savedLine("Harbour times.docx", papers),
+    );
+    await expect
+      .poll(
+        async () => (await (await coreOf(window)).evaluate((core) => core.listDocuments())).length,
+      )
+      .toBe(2);
+    await expectDocumentStatus(window, "Harbour times");
+
+    const mindId = await writeNote(window, "Harbour memo", [{ text: OWN }, { text: ELSEWHERE }]);
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
+    await checkNote(window);
+    const mark = window.getByTestId("claim-mark").first();
+    await expect(mark).toHaveAttribute("data-check", "unsupported", { timeout: 60_000 });
+    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, mark);
+    const card = window.getByTestId("claim-card");
+    await expect(card.getByTestId("claim-left-out")).toContainText(
+      translate("en", "evidence.excluded.ownFile", { name: "Harbour times" }),
+    );
+    await pointAndClick(window, card.getByTestId("count-it"));
+    await expect(card.getByTestId("claim-counted")).toContainText(
+      translate("en", "evidence.counted", { name: "Harbour times" }),
+    );
+    await pointAndClick(window, card.getByTestId("claim-counted-again"));
+    await expect(mark).toHaveAttribute("data-check", "supported", { timeout: 60_000 });
   } finally {
     await app.close();
   }

@@ -545,7 +545,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   const sheet = await openMeetingSheet(window);
   await expect(sheet.getByRole("heading")).toHaveText("转写稿");
   const beside = sheet.getByTestId("meeting-sheet-beside");
-  await expect(beside).toHaveAccessibleName("在右侧一栏中打开转写稿");
+  await expect(beside).toHaveAccessibleName("在左侧一栏中打开转写稿");
   await pointAndClick(window, beside);
   await expect(sheet).toBeHidden();
   await expect(window.getByTestId("transcript-live")).toHaveText("实时");

@@ -267,6 +267,16 @@ for (const widened of [false, true]) {
     await expect(window.getByTestId("claim-card").getByTestId("claim-search-all")).toHaveCount(
       widened ? 0 : 1,
     );
+    await window.keyboard.press("Escape");
+
+    // The sentence's own card offers the check again too, once a Document that backs it is added.
+    await writeFile(join(sources, "Seabirds.pdf"), buildPdf([{ lines: ["Seabirds", PENGUINS] }]));
+    await fileInto(window, ["Seabirds"], join(sources, "Seabirds.pdf"));
+    await pointAndClick(window, unsupportedAfter);
+    await pointAndClick(window, window.getByTestId("claim-card").getByTestId("claim-added-check"));
+    await expect(
+      window.getByTestId("claim-mark").and(window.locator('[data-check="supported"]')),
+    ).toHaveCount(2, { timeout: 30_000 });
     await app.close();
   });
 }
