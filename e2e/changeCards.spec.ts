@@ -397,16 +397,18 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
 test("in a narrow window an applied change's card leaves a call's control in reach once the AI is disconnected (#5175)", async () => {
   test.setTimeout(150_000);
   await writeMode("change");
-  const { app, window } = await launchApp(dataDir, {
+  const launchOpts = {
     home,
     ownAi: programAt(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
-  });
+  };
+  const first = await launchApp(dataDir, launchOpts);
   try {
+    const { app, window } = first;
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await setupClaudeNote(window, "Before the call", ["Nothing here yet."]);
-    const control = await recordMeeting(window);
+    await recordMeeting(window);
     await firstTranscriptLine(window);
     await stopMeeting(window);
     await transcriptSaved(window);
@@ -417,9 +419,16 @@ test("in a narrow window an applied change's card leaves a call's control in rea
     const input = window.getByTestId("note-ask-input");
     await input.fill("Make this louder");
     await input.press("Enter");
+    await expect(window.getByTestId("applied-change-card")).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await first.app.close();
+  }
+
+  const { app, window } = await launchApp(dataDir, launchOpts);
+  try {
     const card = window.getByTestId("applied-change-card");
-    await expect(card).toBeVisible({ timeout: 30_000 });
     await setWindowSize(app, window, 900, 660);
+    await expect(card).toBeVisible();
     await window.evaluate(async () => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const { pairings } = await core.getAgents();
@@ -428,7 +437,7 @@ test("in a narrow window an applied change's card leaves a call's control in rea
     const connect = window.getByTestId("note-ask-connect");
     await expect(connect).toBeVisible();
     await expect(card).toBeVisible();
-    for (const part of [control, connect])
+    for (const part of [window.getByTestId("meeting-foot"), connect])
       await expect
         .poll(async () => {
           const [[over], [under]] = await Promise.all([rectsOf(card), rectsOf(part)]);
