@@ -394,8 +394,8 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     bytes: () => pptxOf({ slides: [{ shapes: PICTURE_ONLY }] }),
     outcome: {
       refused: "empty-pictures",
-      line: "There’s no text in it; text inside pictures isn’t read.",
-      zh: "里面没有文字；图片中的文字不会读取。",
+      line: "There’s no text in it. Pictures in a file with no other text aren’t read.",
+      zh: "里面没有文字；只有图片的文件不会识别。",
     },
   },
   {

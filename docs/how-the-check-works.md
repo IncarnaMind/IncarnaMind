@@ -2,13 +2,15 @@
 
 **English** · [简体中文](how-the-check-works.zh-CN.md)
 
-IncarnaMind checks in two ways. Quotes are checked locally, word for word, against the Document where they point (no model). Claims are checked by a model: your own AI program, or an in-app model (with a decision model first when `Checking sentences` is on). Results show beside the sentence or on the Citation's card.
+Quotes are checked locally, word for word, against the Document where they point (no model). Claims are checked by a model: your own AI program, or an in-app model (with a decision model first when `Checking sentences` is on). Results show beside the sentence or on the Citation's card.
 
 ## A Citation's quote
 
 `Quote found on p. 68` means the words appear there; `Quote not found on p. 68` means they do not (words and place, not truth). Others: `Can’t check` (Document gone or unreadable), `Picture, not checked`, `Check the page` (OCR may have misread a word).
 
-Quoted spans in a cited sentence (4+ words, or 6+ Chinese/Japanese characters) are checked too. A Document's name in quotes isn't a quote: `This is the Document’s name, not a quote from its pages`.
+Pictures in PDFs, decks and Word files are read on this computer; small or repeated ones aren't.
+
+Quoted spans in a cited sentence (4+ words, or 6+ Chinese/Japanese characters) are checked too. A Document's name isn't a quote: `This is the Document’s name, not a quote from its pages`.
 
 ## A sentence's claim
 
@@ -37,10 +39,10 @@ Multi-part sentences show their worst factual Mark. Opinions beside facts read `
 
 ## After a check
 
-- `Partly checked`: it ended early. Its results stand; `Check the rest with Claude Code` goes on from there.
+- `Partly checked`: it ended early. Results stand; `Check the rest with Claude Code` goes on.
 - `What Check didn’t read`: places in the file it passed over, such as text boxes, footnotes, charts and pictures.
 - **Correcting a Word file:** a check never changes it. Use `Edit as a note`, then export a new file; a line says where an old figure still stands (a header, a chart).
-- `Export to Word with comments`: whoever receives it sees a comment on each sentence that needs a look. Comments quote and name your Documents; `Save without quotes and names` leaves those out.
+- `Export to Word with comments`: a comment on each sentence that needs a look, quoting and naming your Documents; `Save without quotes and names` leaves those out.
 
 ## What the check never promises
 

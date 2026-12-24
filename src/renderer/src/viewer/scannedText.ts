@@ -152,6 +152,23 @@ function widthAt100(text: string): number {
 }
 
 /**
+ * How a run is laid over its line's box, on a page `width` by `height`: the height of its line, how
+ * far it is stretched to the line's length in the sans-serif it is set in, and turned with it.
+ */
+export function runShape({ text, quad }: ScannedRun, width: number, height: number) {
+  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = quad;
+  const length = Math.hypot((x1 - x0) * width, (y1 - y0) * height);
+  const lineHeight = Math.max(1, Math.hypot((x3 - x0) * width, (y3 - y0) * height));
+  return {
+    left: `${x0 * 100}%`,
+    top: `${y0 * 100}%`,
+    lineHeight,
+    scaleX: length / ((widthAt100(text.trimEnd()) * lineHeight) / 100),
+    angle: Math.atan2((y1 - y0) * height, (x1 - x0) * width),
+  };
+}
+
+/**
  * The page's text layer for its scanned text: a `textLayer` of transparent
  * runs, each over its line's box, sized as pdf.js sizes its own (in the
  * page's units, scaled by the layer's `--scale-factor`), turned with the line.
@@ -167,21 +184,15 @@ export function scannedTextLayer(
   const divs: HTMLElement[] = [];
   const strings: string[] = [];
   for (const run of page.runs) {
-    const [x0 = 0, y0 = 0, x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = run.quad;
-    const length = Math.hypot((x1 - x0) * width, (y1 - y0) * height);
-    const lineHeight = Math.max(1, Math.hypot((x3 - x0) * width, (y3 - y0) * height));
-    const angle = Math.atan2((y1 - y0) * height, (x1 - x0) * width);
+    const { left, top, lineHeight, scaleX, angle } = runShape(run, width, height);
     const span = document.createElement("span");
     span.textContent = run.text;
-    span.style.left = `${x0 * 100}%`;
-    span.style.top = `${y0 * 100}%`;
+    span.style.left = left;
+    span.style.top = top;
     span.style.fontFamily = "sans-serif";
     span.style.setProperty("--font-height", `${lineHeight}px`);
     span.style.setProperty("--rotate", `${angle}rad`);
-    span.style.setProperty(
-      "--scale-x",
-      String(length / ((widthAt100(run.text.trimEnd()) * lineHeight) / 100)),
-    );
+    span.style.setProperty("--scale-x", String(scaleX));
     container.append(span);
     // A line's end, as pdf.js marks it in its own layer: what the User selects reads as the page's text.
     if (run.breakAfter) container.append(document.createElement("br"));

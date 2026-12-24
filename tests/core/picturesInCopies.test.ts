@@ -88,5 +88,6 @@ describe("the words of a file's pictures", () => {
   it("are said to be from a picture where an export names the source", () => {
     expect(readFrom([units[1] as (typeof units)[number]], "Night berth $2,075")).toBe("picture");
     expect(readFrom([units[1] as (typeof units)[number]], "booked a day ahead")).toBeNull();
+    expect(readFrom([units[1] as (typeof units)[number]], "Night berth $9,999")).toBeNull();
   });
 });

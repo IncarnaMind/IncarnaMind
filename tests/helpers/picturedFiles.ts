@@ -30,6 +30,17 @@ export function tableLines(
   );
 }
 
+/** A PDF of a page each, whose pictures are the same size: true, the page's before it again. */
+export const pdfRepeating = (again: readonly boolean[]): Uint8Array =>
+  buildPdf(
+    again.map((sameScan, at) => ({
+      lines: [`Part ${at + 1} of the report on the harbour.`],
+      scan: JPEG,
+      sameScan,
+      scanAt: [384, 216, 72, 400],
+    })),
+  );
+
 const slidePicture = (part: string, width: number, height: number) =>
   `<p:pic><p:nvPicPr><p:cNvPr id="5" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${part}"/></p:blipFill><p:spPr>${xfrm(914_400, 1_828_800, width, height)}</p:spPr></p:pic>`;
 

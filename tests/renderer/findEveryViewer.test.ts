@@ -103,6 +103,15 @@ describe("Find in the words a viewer draws (#1464)", () => {
     expect(found(root, "SLIDE")).toEqual(["slide"]);
   });
 
+  test("a picture's words laid unseen over a slide are found, a row at a time", () => {
+    const root = host(
+      `<div aria-hidden="true" data-quote-skip data-picture-words><span>Crane hire\t</span><span>$315</span><br><span>Pilotage</span></div>`,
+    );
+    expect(found(root, "crane hire $315")).toEqual(["Crane hire\t$315"]);
+    expect(found(root, "$315 pilotage")).toEqual(["$315Pilotage"]);
+    expect(found(root, "315pilotage")).toEqual([]);
+  });
+
   test("full-width words drawn are found by a half-width query, and Chinese by Chinese", () => {
     const root = host("<p>ＲＥＶＥＮＵＥ 收入</p><p>revenue，收入</p>");
     expect(found(root, "revenue")).toEqual(["ＲＥＶＥＮＵＥ", "revenue"]);

@@ -116,7 +116,33 @@ function withoutOwnText(
   return readingOrder(lines).filter((row) => !row.every(isOwn));
 }
 
-const squeezed = (text: string) => text.normalize("NFKC").replace(/\s+/gu, "").toLowerCase();
+const plain = (text: string) => text.normalize("NFKC").toLowerCase();
+
+const IN_WORD = /[\p{L}\p{N}]/u;
+
+/**
+ * Tells whether words stand in `text`, however it is spaced, and whole: "Crane hire $31" isn't in
+ * "Crane hire $315", nor "fee" in "coffee".
+ */
+function wordsIn(text: string): (words: string) => boolean {
+  const own = plain(text);
+  const figures = figuresOf(own);
+  const isInside = (at: number) =>
+    (IN_WORD.test(own.charAt(at - 1)) && IN_WORD.test(own.charAt(at))) ||
+    figures.some(({ start, end }) => at > start && at < end);
+  const places = [...own.matchAll(/\S/g)].map(({ index }) => index);
+  const unspaced = own.replace(/\s+/g, "");
+  return (words) => {
+    const sought = plain(words).replace(/\s+/g, "");
+    if (sought === "") return true;
+    for (let at = unspaced.indexOf(sought); at !== -1; at = unspaced.indexOf(sought, at + 1)) {
+      const start = places[at] ?? 0;
+      const last = places[at + sought.length - 1] ?? start;
+      if (!isInside(start) && !isInside(last + 1)) return true;
+    }
+    return false;
+  };
+}
 
 /** What was read on a picture, as its Unit is to hold it: `beside` is the Unit's own text. */
 export function wordsOf(
@@ -130,8 +156,9 @@ export function wordsOf(
   const rows = withoutOwnText(shownLines(read.lines, read, crop), picture.ownText ?? []);
   const lines = withDoubtfulFigures(rows, detail);
   const { text, anchors, label } = scannedUnit(picture.unit, lines, read, reader);
-  const own = squeezed(beside);
-  if (text.split("\n").every((row) => own.includes(squeezed(row))))
+  const isBeside = wordsIn(beside);
+  // As a whole too: a paragraph's rows break off in the middle of its words, in Chinese always.
+  if (isBeside(text) || text.split("\n").every(isBeside))
     return { source, reader, text: "", lines: [], unsure: [] };
   const along = (share: number, from: number, to: number) =>
     Math.min(Math.max((share - from) / (1 - from - to), 0), 1);
