@@ -33,6 +33,7 @@ export const messages = {
   "aiStatement.sentences.notChecked": "Not checked",
   "aiStatement.sentences.notFound": "Not found",
   "aiStatement.sentences.ownView": "Writer’s own view",
+  "aiStatement.sentences.worksOut": "Adds up",
   "aiStatement.sentences.recheck": "Needs re-check",
   "aiStatement.sentences.supported": "Supported",
   "aiStatement.sentences.unsupported": "Unsupported",

@@ -1,12 +1,12 @@
 /** A page of a Note's or a file's sentences for an agent to judge. */
 
 import type { WorkbookSheetFraming } from "../../../shared/workbookTable";
-import type { CitedQuote } from "../../api";
 import type { SentenceFrame } from "./figureOccurrences";
 import type { DrawnLinks, NamedLink } from "./linkedDocuments";
 import type { OfferedEntry } from "./referenceEntries";
+import type { SearchedBy } from "./rowNames";
 import type { BesideHolds } from "./sentenceFraming";
-import type { SumGap } from "./tableTotals";
+import type { GivenSums } from "./tableTotals";
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
 export interface CheckFrame extends SentenceFrame {
@@ -22,7 +22,7 @@ export interface CheckTask extends BesideHolds {
   task: string;
   /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
   frames?: CheckFrame[];
-  sentences: {
+  sentences: (GivenSums & {
     n: number;
     text: string;
     grouped?: string;
@@ -34,13 +34,12 @@ export interface CheckTask extends BesideHolds {
     row?: string;
     column?: string;
     rowText?: string;
-    sums?: SumGap[];
     /** What stands in the text at each clause it names (#5090). */
     clauses?: string[];
     links?: NamedLink[];
     /** Read with `peek`: the id of the result the sentence holds now, which a later one replaces. */
     result?: string;
-  }[];
+  })[];
   /** Read with `peek`: the Note's sentences no check judges, such as one found nothing to check, by id. */
   skippedIds?: string[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
@@ -55,6 +54,6 @@ export interface CheckTask extends BesideHolds {
   framingSheets?: string[];
   /** Two-class framing inputs (Class 1 units/headers/preamble, Class 2 commentary) per sheet (#3974). */
   sheetFraming?: WorkbookSheetFraming[];
-  /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
-  drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] } & DrawnLinks;
+  /** Drawn from a share: what its sentences are searched by. */
+  drawn?: SearchedBy & DrawnLinks;
 }

@@ -3,7 +3,7 @@ import type { SourceGrid } from "../../../shared/charts";
 import { dashGivesNoFigure, isDash } from "../../../shared/dashCells";
 import { isFormLabel } from "../../../shared/formTable";
 import { verificationOf } from "../../../shared/verification";
-import { tableStructureOf } from "./figureOccurrences";
+import { tableStructureOf } from "./tableStructure";
 import { cellAround } from "./workbookCellTree";
 
 /** How the checks read a Note's tables, its record read once for all their cells. */

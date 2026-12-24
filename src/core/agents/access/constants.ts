@@ -156,9 +156,10 @@ export const REFUSED_SENTENCE_CHARS = 200;
 export const SENT: ReadonlySet<string> = new Set(["checked", "failed", "cancelled"]);
 
 export const CLAIM_RESULTS = {
-  // A supported sentence or a view is told only when one of its Citations isn't found: it needs a look.
+  // A supported sentence, a view or a figure that adds up is told only when one of its Citations isn't found: it needs a look.
   supported: "citation-not-found",
   ownView: "citation-not-found",
+  worksOut: "citation-not-found",
   unsupported: "unsupported",
   contradicted: "contradicted",
   notFound: "not-found",
