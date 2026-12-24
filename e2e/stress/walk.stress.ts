@@ -12,6 +12,7 @@ import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 import type { TestHooks } from "../../src/shared/testHooks";
+import { createFakeCalendars } from "../../tests/helpers/fakeCalendars";
 import { buildPdf } from "../../tests/helpers/pdf";
 import { random } from "../../tests/helpers/random";
 import { openFromAllByKey } from "../all";
@@ -166,7 +167,8 @@ interface Control {
   name: string;
   x: number;
   y: number;
-  /** In the dialog or menu on top, or on the page when none is open. */
+  /** Which of the controls scrolled out of view it is; none for one on the screen. */
+  away?: number;
   field: boolean;
   tab: boolean;
   /** In the dialog or menu on top. */
@@ -197,7 +199,7 @@ interface Look {
   working: string[];
   marks: Mark[];
   notes: Record<string, string>;
-  /** News with a button that shows out of reach, behind the dialog on top. */
+  /** Passing news with a button that shows out of reach, behind the dialog on top. */
   behind: string[];
   aiWorks: boolean;
 }
@@ -209,6 +211,12 @@ interface Fault extends Wrong {
   shortest?: string[];
 }
 
+interface WalkInWindow {
+  look(): Look;
+  /** Scrolls a control the last look found out of view to the middle of its box. */
+  bring(away: number): void;
+}
+
 /** Installed in each window: reads the whole screen in one go. */
 function installLook(strings: [string, string, string][]): void {
   const LAYERS =
@@ -217,7 +225,12 @@ function installLook(strings: [string, string, string][]): void {
     'button, a[href], input, textarea, select, summary, [role="button"], [role^="menuitem"], [role="option"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="treeitem"], [role="link"]';
   /** The User's own content, whose words and lay-out are theirs. */
   const OWN =
-    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"]';
+    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"], [data-testid="version-note-readonly"]';
+  /** What floats over the page for a while and goes by itself or by its own button. */
+  const FLOATS =
+    '[role="status"], [role="alert"], [role="tooltip"], .sidebar-panel[data-hidden], [data-testid="find-bar"], [data-testid="export-result"]';
+  const NEWS =
+    '[data-testid^="undo-"], [data-testid="error-notice"], [data-testid="export-result"]';
   const han = /\p{Script=Han}/u;
   const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   /** The other language's words, whole or with values in them, by how they begin. */
@@ -319,6 +332,33 @@ function installLook(strings: [string, string, string][]): void {
     return over && most ? { x: 0, y: 0, over } : null;
   };
 
+  /** The box a User would scroll to have it on the screen, when it lies out of what that shows. */
+  const scrollerOf = (element: Element): Element | null => {
+    const box = element.getBoundingClientRect();
+    if (box.width < 4 || box.height < 4) return null;
+    for (let up = element.parentElement; up; up = up.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(up);
+      const clip = up.getBoundingClientRect();
+      const [middle, centre] = [box.top + box.height / 2, box.left + box.width / 2];
+      if (/auto|scroll/.test(overflowY) && (middle < clip.top || middle > clip.bottom)) return up;
+      if (/auto|scroll/.test(overflowX) && (centre < clip.left || centre > clip.right)) return up;
+      if (up.matches(LAYERS)) return null;
+    }
+    return null;
+  };
+  let away: Element[] = [];
+  const bring = (index: number) => {
+    const element = away[index];
+    const scroller = element && scrollerOf(element);
+    if (!scroller) return;
+    const [box, clip] = [element.getBoundingClientRect(), scroller.getBoundingClientRect()];
+    scroller.scrollBy({
+      top: box.top + box.height / 2 - (clip.top + clip.height / 2),
+      left: box.left + box.width / 2 - (clip.left + clip.width / 2),
+      behavior: "instant",
+    });
+  };
+
   const look = (): Look => {
     const wrong: Wrong[] = [];
     const say = (kind: string, element: Element, text = words(element)) =>
@@ -330,19 +370,19 @@ function installLook(strings: [string, string, string][]): void {
     const modal = layers.findLast((each) => each.matches("dialog:modal"));
 
     const controls: Control[] = [];
+    away = [];
     for (const element of document.querySelectorAll<HTMLElement>(CONTROLS)) {
       if (!seen(element) || element.closest("[inert]")) continue;
       if (modal && !modal.contains(element)) continue;
       const off =
         (element as HTMLButtonElement).disabled || element.closest('[aria-disabled="true"]');
       const at = reach(element);
-      if (!at) continue;
-      if (at.over) {
+      if (!at && (off || !scrollerOf(element))) continue;
+      if (at?.over) {
         const own = element.closest(LAYERS);
-        const cover = at.over.closest(
-          `${LAYERS}, [role="status"], [role="alert"], [role="tooltip"]`,
-        );
+        const cover = at.over.closest(`${LAYERS}, ${FLOATS}`);
         if (
+          named(element) !== "viewer-slide-canvas" &&
           getComputedStyle(element).pointerEvents !== "none" &&
           (!cover || cover === own) &&
           named(at.over) !== named(element) &&
@@ -356,8 +396,9 @@ function installLook(strings: [string, string, string][]): void {
       controls.push({
         key: `${named(element)} ${role}`.replace(/[0-9a-f-]{12,}|\d+/g, "#"),
         name: words(element),
-        x: at.x,
-        y: at.y,
+        x: at?.x ?? 0,
+        y: at?.y ?? 0,
+        ...(at ? {} : { away: away.push(element) - 1 }),
         field: element.matches(
           'textarea, input:not([type]), input[type="text"], input[type="search"]',
         ),
@@ -376,7 +417,9 @@ function installLook(strings: [string, string, string][]): void {
       else if (/^[a-z]\w+(?:\.[\w-]+)+$/.test(said) && keys.has(said))
         say("not words for a person", element, said);
       else if (
-        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name)$/.test(named(element))
+        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|calendar-choice)$/.test(
+          named(element),
+        )
       )
         return;
       else if (
@@ -516,7 +559,7 @@ function installLook(strings: [string, string, string][]): void {
     }
 
     const behind = modal
-      ? [...document.querySelectorAll('[role="status"] button, [role="alert"] button')]
+      ? [...document.querySelectorAll(`:is(${NEWS}) button`)]
           .filter((each) => seen(each) && !modal.contains(each) && shownBox(each).whole.width > 0)
           .map((each) => `${named(each)}: ${words(each)}`)
       : [];
@@ -532,12 +575,12 @@ function installLook(strings: [string, string, string][]): void {
     };
   };
   const keys = new Set(strings.map((each) => each[2]));
-  (globalThis as unknown as { walk: { look: () => Look } }).walk = { look };
+  (globalThis as unknown as { walk: WalkInWindow }).walk = { look, bring };
 }
 
 /** Names and requests the app wrote for the User: they stay in the language of the day. Zoom is a name. */
 const KEPT_AS_WRITTEN =
-  /^(?:meetings\.transcript\.name|folder\.untitled|meetings\.foot\.writeNotesR)/;
+  /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|meetings\.foot\.writeNotesR|aiStatement\.)/;
 const STRINGS = (Object.keys(en) as (keyof typeof en)[])
   .filter((key) => !KEPT_AS_WRITTEN.test(key) && en[key] !== "Zoom")
   .map((key) => [en[key], zhCN[key], key]);
@@ -547,7 +590,9 @@ const schema = getSchema(noteExtensions());
 const spaced = (text: string) => text.replace(/\u00a0/g, " ");
 
 /** What the app refuses and says where it was asked: no fault of its own. */
-const REFUSED = /InvalidInputError|ConflictError/;
+const REFUSED = new RegExp(
+  `InvalidInputError|ConflictError|${en["noteAsk.noAi"]}|${zhCN["noteAsk.noAi"]}`,
+);
 
 /** Every Note's words as the core has them, read the way the screen's are. */
 async function savedNotes(window: Page): Promise<Record<string, string>> {
@@ -596,12 +641,14 @@ interface Places {
   bin: string;
   script: string;
   out: string;
+  /** Where the stand-in for Google's and Microsoft's calendars answers. */
+  calendars: string;
 }
 
 const tomorrow = new Date(Date.now() + 86_400_000);
 const CALENDAR: SystemCalendarFixture = {
   access: "allowed",
-  calendars: [{ id: "home", title: "Home", source: "iCloud", kind: "caldav" }],
+  calendars: [{ id: "home", title: "Family", source: "iCloud", kind: "caldav" }],
   events: [
     {
       calendarId: "home",
@@ -622,15 +669,53 @@ const CALENDAR: SystemCalendarFixture = {
   ],
 };
 
+/** The User's own Google calendar: a call soon, and one tomorrow with other people. */
+const calendarsOf = () => {
+  const priya = { email: "priya@example.com", name: "Priya Raman" };
+  const from = (start: number) => ({
+    start: new Date(start).toISOString(),
+    end: new Date(start + 1_800_000).toISOString(),
+  });
+  return {
+    google: {
+      ...priya,
+      calendars: [
+        {
+          id: "northwind",
+          name: "Northwind",
+          primary: true,
+          events: [
+            { id: "standup", title: "Harbour call", ...from(Date.now() + 5_400_000) },
+            {
+              id: "renewal",
+              title: "Aldermoor renewal",
+              ...from(tomorrow.getTime()),
+              attendees: [
+                { ...priya, response: "accepted" as const },
+                { email: "ana@aldermoor.example", name: "Ana Costa" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+};
+
 async function launch(places: Places) {
   const { app, window } = await launchApp(places.data, {
     home: places.home,
     ownAi: await installOwnAiDriverShim(places.bin),
     systemCalendar: CALENDAR,
+    calendars: places.calendars,
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: places.script },
   });
   await app.evaluate(
-    ({ dialog, app: electronApp }, { sources, out }) => {
+    ({ dialog, shell, app: electronApp }, { sources, out, calendars }) => {
+      // The browser: a calendar's sign-in page sends it straight back, and nothing else opens.
+      shell.openExternal = async (url: string) => {
+        if (url.startsWith(calendars)) await fetch(url);
+      };
       let asked = 0;
       dialog.showOpenDialog = (async (...args: unknown[]) => {
         const options = args.at(-1) as { properties?: string[] };
@@ -650,7 +735,7 @@ async function launch(places: Places) {
           done?.(true, "")) as never;
       });
     },
-    { sources: places.sources, out: places.out },
+    { sources: places.sources, out: places.out, calendars: places.calendars },
   );
   return { app, window };
 }
@@ -690,8 +775,9 @@ const CONTENT = {
   },
 } as const;
 
-const PIXEL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const PICTURE = `data:image/png;base64,${readFileSync(
+  join(__dirname, "../../tests/fixtures/obsidian-vault/diagram.png"),
+).toString("base64")}`;
 
 async function makeNote(window: Page, title: string, blocks: Y.XmlElement[]): Promise<string> {
   const doc = new Y.Doc();
@@ -746,6 +832,7 @@ async function makeLibrary(places: Places, language: Language): Promise<void> {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     await core.setOutputLocation(folder);
     await core.connectCalendar("mac");
+    await core.connectCalendar("google");
   }, places.out);
 
   const id = () => ({ id: crypto.randomUUID() });
@@ -777,7 +864,7 @@ async function makeLibrary(places: Places, language: Language): Promise<void> {
         ),
       ),
     ),
-    mindNode("picture", { ...id(), src: PIXEL, alt: say.picture, width: "240", height: "120" }),
+    mindNode("picture", { ...id(), src: PICTURE, alt: say.picture, width: "240", height: "120" }),
     paragraph(say.parts.join(", ")),
   ]);
   const costsId = await window.evaluate(async () => {
@@ -934,9 +1021,7 @@ class Walk {
     if (took > ANSWERS_WITHIN_MS)
       this.found({ kind: "the window did not answer", where: "window", text: `for ${took} ms` });
     if (!has) await page.evaluate(installLook, STRINGS as [string, string, string][]);
-    return page.evaluate(() =>
-      (globalThis as unknown as { walk: { look: () => Look } }).walk.look(),
-    );
+    return page.evaluate(() => (globalThis as unknown as { walk: WalkInWindow }).walk.look());
   }
 
   /** What is wrong now and still wrong a moment later, so nothing is caught half drawn. */
@@ -1056,7 +1141,7 @@ class Walk {
     }
     if (die < 0.1) return at("type", { words: pick(WORDS[this.language]) });
     if (die < 0.13) return at("erase", { size: [1 + Math.floor(next() * 12), 0] });
-    if (die < 0.2 && look.controls.some((each) => each.field))
+    if (die < 0.2 && look.controls.some((each) => each.field && each.away === undefined))
       return at("field", { words: pick(WORDS[this.language]), enter: next() < 0.6 });
     if (die < 0.27) return at("keys", { words: pick(KEYS) });
     if (die < 0.29) return at("escape");
@@ -1115,6 +1200,21 @@ class Walk {
   private async pressAt(page: Page, x: number, y: number, button: "left" | "right" = "left") {
     await page.mouse.move(x, y, { steps: 3 });
     await page.mouse.click(x, y, { button });
+  }
+
+  /** The control a step presses, scrolled to when it lies out of view. */
+  private async onScreen(page: Page, step: Step): Promise<Control | undefined> {
+    const find = (controls: readonly Control[]) =>
+      controls.find((each) => each.key === step.key && each.name === step.name) ??
+      controls.find((each) => each.key === step.key);
+    const target = find((await this.look(page)).controls);
+    if (target?.away === undefined) return target;
+    await page.evaluate(
+      (away) => (globalThis as unknown as { walk: WalkInWindow }).walk.bring(away),
+      target.away,
+    );
+    await page.waitForTimeout(200);
+    return find((await this.look(page)).controls.filter((each) => each.away === undefined));
   }
 
   /** Puts the caret at the end of a line of a Note on the screen; its Note, or null with none there. */
@@ -1241,6 +1341,7 @@ class Walk {
     const out = before.controls.find(
       (each) =>
         each.onTop &&
+        each.away === undefined &&
         (/^(?:Close|Cancel|Done|Not now|关闭|取消|完成|以后再说|暂不)(?![a-z])/.test(each.name) ||
           /(?:-close|-cancel|-done) button$/.test(each.key)),
     );
@@ -1278,10 +1379,7 @@ class Walk {
     switch (step.kind) {
       case "press":
       case "menu": {
-        const { controls } = await this.look(page);
-        const target =
-          controls.find((each) => each.key === step.key && each.name === step.name) ??
-          controls.find((each) => each.key === step.key);
+        const target = await this.onScreen(page, step);
         if (!target || LEAVES_THE_TEST.test(`${target.key} ${target.name}`)) return;
         this.pressed.set(target.key, (this.pressed.get(target.key) ?? 0) + 1);
         return this.pressAt(page, target.x, target.y, step.kind === "menu" ? "right" : "left");
@@ -1290,7 +1388,9 @@ class Walk {
       case "erase":
         return this.write(page, step);
       case "field": {
-        const fields = (await this.look(page)).controls.filter((each) => each.field);
+        const fields = (await this.look(page)).controls.filter(
+          (each) => each.field && each.away === undefined,
+        );
         const target = fields[Math.floor((step.place ?? 0) * fields.length)];
         if (!target) return;
         await this.pressAt(page, target.x, target.y);
@@ -1496,7 +1596,8 @@ for (const seed of SEEDS) {
     );
     if (!data || !sources || !home || !bin || !script || !out || !kept)
       throw new Error("No folder.");
-    const places: Places = { data, sources, home, bin, script, out };
+    const fake = await createFakeCalendars(calendarsOf());
+    const places: Places = { data, sources, home, bin, script, out, calendars: fake.origin };
     const results = join(__dirname, "../../test-results/walk");
     mkdirSync(results, { recursive: true });
     try {
@@ -1523,6 +1624,7 @@ for (const seed of SEEDS) {
             out: join(folder, "out"),
             bin,
             script,
+            calendars: fake.origin,
           };
           const again = new Walk(fresh, language, `try-${tries}`, null);
           return (await again.again(steps, key).catch(() => null)) !== null;
@@ -1559,6 +1661,7 @@ for (const seed of SEEDS) {
       );
       expect(faults.length, `\n${told.join("\n\n")}\n`).toBe(0);
     } finally {
+      await fake.close();
       for (const each of [data, sources, home, bin, script, out, kept])
         await removeDataFolder(each).catch(() => undefined);
     }
