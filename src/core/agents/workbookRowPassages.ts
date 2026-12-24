@@ -102,6 +102,8 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
     readonly end: number;
     readonly location?: string | null;
   };
+  /** A sentence's figures as Documents in another language write them, or "" (`figuresIn`). */
+  otherFigures?(text: string): string;
   /** Where `quote` of the Passage is, as `windowFor` gives it. */
   locationOf(passage: P, quote: string): string | null | undefined;
   /** Every Passage of a Document as it is now, in reading order. */
@@ -147,7 +149,8 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     };
   };
   const searched = searchIn(deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
-  for (const sentence of sentences) {
+  const figures = sentences.map(({ text }) => deps.otherFigures?.(text) ?? "");
+  for (const [at, sentence] of sentences.entries()) {
     if (deps.scope.length === 0) {
       found.push([]);
       continue;
@@ -155,13 +158,15 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     const framed = searchTextForSentence(sentence, deps.frameById);
     const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
     const hits = await searched(own);
-    found.push(own === framed ? hits : takeTurns(hits, await searched(framed)));
+    const words = own === framed ? hits : takeTurns(hits, await searched(framed));
+    found.push(figures[at] ? takeTurns(await searched(figures[at]), words) : words);
   }
   const rowsOfPeriod = await periodRowFinder(sentences, deps, searchIn);
   return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
+    const withFigures = (words: string) => keywordTerms(`${words} ${figures[at]}`);
     const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
-    const framed = keywordTerms(searchTextForSentence(sentence, deps.frameById));
-    const windowOf = memoizedWindowOf(deps.windowFor, keywordTerms(own), framed);
+    const framed = withFigures(searchTextForSentence(sentence, deps.frameById));
+    const windowOf = memoizedWindowOf(deps.windowFor, withFigures(own), framed);
     const searched = selectSearchedCheckPassages(
       found[at] ?? [],
       state.inScope,

@@ -16,11 +16,20 @@ export function normalizeOnlyText(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-/** The sentences a check of only some of them judges, and every line its Note held as it was asked. */
+type Line = { readonly blockId: string; readonly occurrence: number; readonly text: string };
+
+/** The sentences a check of only some of them judges, and how their Blocks read when it last looked. */
 export interface OnlyScope {
   readonly narrow: SingleSentenceCheckScope;
-  readonly known: ReadonlySet<string>;
+  readonly read: readonly Line[];
 }
+
+const readOf = (lines: readonly Line[], targets: readonly Line[]): Line[] => {
+  const blocks = new Set(targets.map((each) => each.blockId));
+  return lines.flatMap(({ blockId, occurrence, text }) =>
+    blocks.has(blockId) ? [{ blockId, occurrence, text }] : [],
+  );
+};
 
 export type MatchOnlyOutcome =
   | { readonly ok: true; readonly scope: OnlyScope; readonly ids: string[] }
@@ -98,36 +107,35 @@ export function matchOnlyLines<
         ...(grantNarrow?.part && { part: grantNarrow.part }),
         allDocuments: allDocuments || grantNarrow?.allDocuments === true,
       },
-      known: new Set(lines.map(idOf)),
+      read: readOf(lines, targets),
     },
     ids,
   };
 }
 
 /**
- * `scope` in its Note as it reads now: a sentence edited since is the one new in its block, and one
- * taken out is in it no more (#4036).
+ * `scope` in its Note as it reads now (#4036). A sentence edited since is told by its place among
+ * its Block's lines that changed; where their number changed too, it can be any of the new ones.
  */
-export function followOnlyLines<
-  L extends { readonly blockId: string; readonly occurrence: number; readonly text: string },
->(lines: readonly L[], { narrow, known }: OnlyScope, idOf: (line: L) => string): OnlyScope {
-  const kept = narrow.targets.filter((target) =>
-    lines.some((line) => findNarrowTarget(line, { ...narrow, targets: [target] })),
-  );
-  if (narrow.part || kept.length === narrow.targets.length) return { narrow, known };
-  const edited = new Set(
-    narrow.targets.filter((target) => !kept.includes(target)).map((target) => target.blockId),
-  );
-  const nowReads = lines.filter((line) => edited.has(line.blockId) && !known.has(idOf(line)));
-  const targets = [
-    ...kept,
-    ...nowReads.flatMap(({ blockId, occurrence, text }) =>
-      findNarrowTarget({ blockId, occurrence, text }, narrow)
-        ? []
-        : [{ blockId, occurrence, text, pendingId: randomUUID() }],
-    ),
-  ];
-  return { narrow: { ...narrow, targets }, known };
+export function followOnlyLines(lines: readonly Line[], { narrow, read }: OnlyScope): OnlyScope {
+  const same = (a: Line) => (b: Line) =>
+    a.blockId === b.blockId && a.occurrence === b.occurrence && a.text === b.text;
+  const targets = narrow.targets.flatMap((target) => {
+    if (narrow.part || lines.some(same(target))) return [target];
+    const inBlock = (each: Line) => each.blockId === target.blockId;
+    const gone = read.filter((each) => inBlock(each) && !lines.some(same(each)));
+    const added = lines.filter((each) => inBlock(each) && !read.some(same(each)));
+    const nowReads =
+      gone.length === added.length ? added.slice(gone.findIndex(same(target))).slice(0, 1) : added;
+    return nowReads.map(({ blockId, occurrence, text }) => ({
+      blockId,
+      occurrence,
+      text,
+      pendingId: randomUUID(),
+    }));
+  });
+  const once = targets.filter((each, at) => targets.findIndex(same(each)) === at);
+  return { narrow: { ...narrow, targets: once }, read: readOf(lines, [...once, ...read]) };
 }
 
 export interface OnlyCheckApi {
@@ -195,7 +203,7 @@ export function createOnlyCheck<
         grantNarrow,
       );
     },
-    follow: (mindId, scope) => followOnlyLines(deps.readNote(mindId).lines, scope, deps.idOf),
+    follow: (mindId, scope) => followOnlyLines(deps.readNote(mindId).lines, scope),
     isTaskFresh(task, mindId, sheetsKey) {
       const kept = deps.keptOf(task);
       if (kept?.mindId !== mindId) return false;

@@ -13,6 +13,7 @@ import type { CallHears } from "../askedChecks";
 import { citeTag } from "../citations";
 import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
+import { otherFiguresIn } from "../otherLanguageSearch";
 import { RULES_GIVEN } from "../ownCheck";
 import { PassageStatements } from "../passageStatements";
 import { attachPreloadOfferPassages, resolveCitedForTask } from "../preloadCheckPassages";
@@ -93,6 +94,7 @@ export function createCheckSheets(
       scope,
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
+      otherFigures: otherFiguresIn(deps.searchableLanguages?.(scope) ?? []),
       windowFor: batchWindowFor(),
       sheets: {
         among: (ids) =>

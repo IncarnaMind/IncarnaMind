@@ -14,8 +14,8 @@ export interface HeldConversationPage {
 interface GoingOnly {
   readonly share: CheckShare;
   readonly scope: OnlyScope;
-  /** Whether the AI had written in the Note by then: what it writes after is checked whole. */
-  readonly wrote: boolean;
+  /** How often the AI had written in the Note by then: what it writes after is checked whole. */
+  readonly writes: number;
 }
 
 /**
@@ -51,11 +51,11 @@ export function createConversationHeldPages() {
     goingOnly: (
       mindId: string,
       share: CheckShare,
-      wrote: boolean,
+      writes: number,
       follow: OnlyCheckApi["follow"] | undefined,
     ): OnlyScope | undefined => {
       const going = onlyGoing.get(mindId);
-      if (!going || going.share !== share || going.wrote !== wrote) return undefined;
+      if (!going || going.share !== share || going.writes !== writes) return undefined;
       return follow ? follow(mindId, going.scope) : going.scope;
     },
     /** Whether `held` is still the active, unreported page on `share` for `mindId`. */

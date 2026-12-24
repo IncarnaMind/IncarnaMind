@@ -1,7 +1,9 @@
 import { listOf } from "../../shared/i18n/join";
-import { detectLanguage, type TextLanguage } from "../documents/textLanguage";
+import { detectLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "../documents/textLanguage";
+import { textStart } from "../mindText";
 import type { AgentAccessDeps } from "./access/deps";
 import { askedAgain, wordsOfLine } from "./askedAgain";
+import { figuresIn } from "./otherLanguageFigures";
 import { AgentRefusedError } from "./refusals";
 import type { ScopeLanguage } from "./searchLanguages";
 
@@ -17,6 +19,15 @@ export function searchesIn(words: string, language: TextLanguage): boolean {
   const latin = detectLanguage((words.match(/\p{Script=Latin}+/gu) ?? []).join(" "), 1);
   return latin === null ? !CJK.test(words) : latin === language;
 }
+
+/** A sentence's amounts as those of `languages` it isn't in write them (`figuresIn`), "" for none. */
+export const otherFiguresIn = (languages: readonly ScopeLanguage[]) => (text: string) =>
+  /\p{L}/u.test(text)
+    ? figuresIn(
+        text,
+        languages.map((each) => each.language).filter((each) => !searchesIn(text, each)),
+      )
+    : "";
 
 /** The languages of the Documents a search of this Folder reads, read again once its reach changes. */
 export function languagesInFolder(
@@ -41,21 +52,36 @@ export function languagesInFolder(
   };
 }
 
+export const startOfNote =
+  (deps: Pick<AgentAccessDeps, "mindBlocks">) =>
+  (mindId: string): string =>
+    deps.mindBlocks(mindId, (blocks) => textStart(blocks, LANGUAGE_SAMPLE));
+
+/** Whether `text` is in another language than `language`; one too short to tell is told by its script. */
+function inAnotherLanguage(text: string, language: TextLanguage | undefined): boolean {
+  if (language === undefined || !/\p{L}/u.test(text)) return false;
+  const own = detectLanguage(text);
+  return own === null ? CJK_LANGUAGES.has(language) !== CJK.test(text) : own !== language;
+}
+
 export const languageNames = (languages: readonly TextLanguage[]): string =>
   listOf(languages, "en");
 
 /**
  * What a check must search again before a sentence is "not found": a search finds only the
  * language it is in, so the Chinese half of a call was never looked in for an English sentence
- * (#5036). `languagesOf` gives the languages of the Documents a check in that Folder reads.
+ * (#5036), nor English contracts for a Chinese report's. `languagesOf` gives the languages of the Documents a check in that Folder reads.
  */
 export function createOtherLanguageSearch(
   languagesOf: (folderId: string | null) => readonly ScopeLanguage[],
+  /** The start of a Note's text, which says what language it is in. */
+  startOf: (mindId: string) => string,
 ) {
   let searches: string[] = [];
-  const languages = (folderId: string | null): readonly TextLanguage[] => {
-    const all = languagesOf(folderId).map((each) => each.language);
-    return all.length > 1 ? all.slice(0, MOST_LANGUAGES) : [];
+  const languages = (mindId: string, folderId: string | null): readonly TextLanguage[] => {
+    const all = languagesOf(folderId);
+    if (all.length === 1 && !inAnotherLanguage(startOf(mindId), all[0]?.language)) return [];
+    return all.slice(0, MOST_LANGUAGES).map((each) => each.language);
   };
   return {
     languages,
@@ -70,6 +96,7 @@ export function createOtherLanguageSearch(
     searchedResults<R extends { n: number; verdict: string }>(
       check: object | undefined,
       results: readonly R[],
+      mindId: string,
       folderId: string | null,
       /** The sentence's line (`wordsOfLine`). */
       lineOf: (n: number) => string | undefined,
@@ -77,7 +104,9 @@ export function createOtherLanguageSearch(
     ): R[] {
       const since = searches;
       searches = [];
-      const among = results.some((each) => each.verdict === "not-found") ? languages(folderId) : [];
+      const among = results.some((each) => each.verdict === "not-found")
+        ? languages(mindId, folderId)
+        : [];
       if (among.length === 0 || !check) return [...results];
       return results.filter(({ n, verdict }) => {
         const line = verdict === "not-found" ? lineOf(n) : undefined;

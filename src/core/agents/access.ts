@@ -271,7 +271,12 @@ import {
   refusedChangeProblem,
 } from "./noteWriteRefusal";
 import { resolveBuiltOnTold } from "./noteWriteVersion";
-import { createOtherLanguageSearch, languageNames, languagesInFolder } from "./otherLanguageSearch";
+import {
+  createOtherLanguageSearch,
+  languageNames,
+  languagesInFolder,
+  startOfNote,
+} from "./otherLanguageSearch";
 import {
   type CheckHolds,
   frameHolds,
@@ -591,10 +596,11 @@ export function createAgentAccess(
 
   const otherLanguages = createOtherLanguageSearch(
     languagesInFolder(deps, (folderIds) => searchScopeOf(deps.admit(pairingId), folderIds)),
+    startOfNote(deps),
   );
 
   const rulesTracker = createCheckRulesTracker({
-    languages: (folderId) => languageNames(otherLanguages.languages(folderId)),
+    languages: (mindId, folderId) => languageNames(otherLanguages.languages(mindId, folderId)),
     bound,
     fits: resultFits,
     withNarrowRules: (rules) => narrowCheck.withNarrowRules(rules, grant),
@@ -6029,7 +6035,8 @@ export function createAgentAccess(
           const share = silentPreload ? silentPreload.offerShare : shareOf(hears, mind.id, true);
           if (share) {
             const isConversation = grant?.kind === "conversation";
-            const writeCheck = isConversation && Boolean(hears?.changedMind?.(mind.id));
+            const writes = (isConversation && hears?.writesTo?.(mind.id)) || 0;
+            const writeCheck = writes > 0;
             let only: OnlyScope | undefined;
             let onlyMatchedIds: readonly string[] | undefined;
             if (isConversation && !silentPreload && input?.only !== undefined) {
@@ -6092,17 +6099,12 @@ export function createAgentAccess(
             }
             if (isConversation && !silentPreload) {
               if (input?.again !== true) {
-                only ??= conversationHeld.goingOnly(
-                  mind.id,
-                  share,
-                  writeCheck,
-                  deps.onlyCheck?.follow,
-                );
+                only ??= conversationHeld.goingOnly(mind.id, share, writes, deps.onlyCheck?.follow);
               }
               const gone = only?.narrow.targets.length === 0;
               conversationHeld.keepOnly(
                 mind.id,
-                only && !gone ? { share, scope: only, wrote: writeCheck } : undefined,
+                only && !gone ? { share, scope: only, writes } : undefined,
               );
               if (gone) throw new AgentRefusedError("changed", t("agents.check.onlyGone"));
             }
@@ -6665,6 +6667,7 @@ export function createAgentAccess(
             : otherLanguages.searchedResults(
                 itsCheck,
                 reported,
+                mind.id,
                 allDocumentsOfGrant(grant) ? null : mind.folderId,
                 lineOf,
                 (n, languages) => {
@@ -7229,7 +7232,7 @@ export function createAgentAccess(
             ? t("error.mind.newerVersionEdit")
             : null;
           let drawReadOnly = landed.value.settingsReadOnly === true;
-          const reportWriteCheck = isConversation && Boolean(hears?.changedMind?.(mind.id));
+          const reportWriteCheck = isConversation && (hears?.writesTo?.(mind.id) ?? 0) > 0;
           if (
             !drawReadOnly &&
             share &&

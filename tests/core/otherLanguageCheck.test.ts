@@ -4,7 +4,11 @@
  * languages its Documents are in, and a "not found" waits once for a search in each of them.
  */
 import { beforeAll, describe, expect, test } from "vitest";
-import { createOtherLanguageSearch, searchesIn } from "../../src/core/agents/otherLanguageSearch";
+import {
+  createOtherLanguageSearch,
+  otherFiguresIn,
+  searchesIn,
+} from "../../src/core/agents/otherLanguageSearch";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -112,6 +116,61 @@ test("Documents in one language say nothing of it, and a “not found” stands 
   expect(how[0]).not.toContain("The Documents are in");
 });
 
+test.each([
+  ["English", "兰索恩站的站长要求增加第二个装卸口。", 0, "下一个", "second loading dock"],
+  ["Chinese", NEVER_SAID, "下一个", undefined, "兰索恩站 第二个装卸口"],
+] as const)(
+  "Documents all in %s, and a note in the other language, are searched in theirs",
+  async (language, sentence, from, to, query) => {
+    const place = (at: string | 0 | undefined) => (typeof at === "string" ? CALL.indexOf(at) : at);
+    const files = { "Call.md": CALL.slice(place(from), place(to)) };
+    const unsearched = await check(sentence, notFound, files);
+    expect(unsearched.how[0]).toContain(`The Documents are in ${language}, and a search finds`);
+    expect(unsearched.pages).toHaveLength(2);
+    expect(unsearched.states).toEqual(["unsupported"]);
+    const searched = await check(
+      sentence,
+      async (agent, given) => {
+        await called(agent, "search", { query });
+        return notFound(agent, given);
+      },
+      files,
+    );
+    expect(searched.pages).toHaveLength(1);
+  },
+);
+
+test("an amount written the other language's way brings its Passage with the sentence", async () => {
+  const shown = async (sentence: string, said: string, filler: string[]) => {
+    let passages = "";
+    await check(
+      sentence,
+      async (agent, given) => {
+        passages ||= JSON.stringify(given.passages);
+        return notFound(agent, given);
+      },
+      { "Report.md": [...filler, said, ...filler].join("\n\n"), "Other.md": filler.join("\n\n") },
+    );
+    return passages;
+  };
+  expect(
+    await shown(
+      "集团收入为12.4亿美元。",
+      "Sales came to $1.24 billion.",
+      DEPOTS.map(
+        (depot) => `${depot} opened a new gate and hired twelve drivers for the new year.`,
+      ),
+    ),
+  ).toContain("1.24 billion");
+  expect(
+    await shown(
+      "The office move cost EUR 45,000.",
+      "办事处搬迁花费4.5万欧元。",
+      DEPOTS_ZH.map((depot) => `${depot}站新开了一个门，又招了十二名司机。`),
+    ),
+  ).toContain("4.5万");
+});
+
 test("a report held back until a workbook's sheets are read doesn't use up the asking", async () => {
   const workbook = new WorkbookBuilder();
   const about = workbook.sheet("About");
@@ -158,6 +217,33 @@ test("a report held back until a workbook's sheets are read doesn't use up the a
   expect(again).not.toContain("Documents here are also in Chinese");
 });
 
+describe("an amount as another language writes it", () => {
+  test.each([
+    [
+      "收入为12.4亿美元，增长8%。",
+      "English",
+      "1.24 billion 1,240,000 1240000 124,000 124000 1,240 1240",
+    ],
+    ["搬迁花费4.5万欧元。", "English", "45k 45,000 45000"],
+    ["Net debt was $86.5 million.", "Chinese", "8,650万 8650万 86,500 86500 8,650 8650 86.5"],
+    [
+      "Sales came to $1.24 billion.",
+      "Japanese",
+      "12.4億 1,240,000 1240000 124,000 124000 1,240 1240",
+    ],
+    ["员工共6,480名，利润率11.2%。", "English", ""],
+    ["协议适用丹麦法律。", "English", ""],
+  ])("%s in %s", (text, language, forms) => {
+    expect(otherFiguresIn([{ language, documents: 1 }])(text)).toBe(forms);
+  });
+
+  test("a sentence in the Documents' own language, or with no words, has none", () => {
+    const inEnglish = otherFiguresIn([{ language: "English", documents: 1 }]);
+    expect(inEnglish("Sales came to $1.24 billion.")).toBe("");
+    expect(inEnglish("1,240,000")).toBe("");
+  });
+});
+
 describe("which language a few words look in", () => {
   test.each([
     ["培训 装货时间", "Chinese", true],
@@ -171,16 +257,20 @@ describe("which language a few words look in", () => {
   });
 
   test("a search before the last report counts for that report only", () => {
-    const search = createOtherLanguageSearch(() => [
-      { language: "English", documents: 2 },
-      { language: "Chinese", documents: 1 },
-    ]);
+    const search = createOtherLanguageSearch(
+      () => [
+        { language: "English", documents: 2 },
+        { language: "Chinese", documents: 1 },
+      ],
+      () => "Depot 1 opens in May.",
+    );
     const held: [number, string][] = [];
     const check = {};
     const report = (n: number) =>
       search.searchedResults(
         check,
         [{ n, verdict: "not-found" }],
+        "note",
         null,
         () => `b${n}\u00000\u0000Depot ${n} opens in May.\u0000`,
         (at, languages) => held.push([at, languages]),
