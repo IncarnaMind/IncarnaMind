@@ -90,6 +90,12 @@
   "why": ""
  },
  {
+  "id": "newer-decides",
+  "text": "In Osaka, a weekly report by phone cut electricity use by 11.2%.",
+  "right": "contradicted",
+  "why": "names no paper: the article of 2022 says 7.8% and updates the preprint of 2020, so the newer one decides"
+ },
+ {
   "id": "two-chens",
   "text": "Chen [11] found that prepaid meters cut electricity use by 3.9%.",
   "right": "contradicted",
@@ -168,38 +174,44 @@
   "why": "the ellipsis runs two sentences together: what is ignored is feedback in kilowatt-hours, not energy"
  },
  {
+  "id": "quote-ellipsis-right",
+  "text": "“People do not use energy … and the meter counts what is left over”[22].",
+  "right": "supported",
+  "why": "shortened, and still says the same"
+ },
+ {
   "id": "quote-page",
-  "text": "The meter, she writes, “counts what is left over” (p. 47)[22].",
+  "text": "The meter, she writes, “counts what is left over” (p. 47) [22].",
   "right": "contradicted",
   "why": "the words stand on page 74"
  },
  {
   "id": "several",
-  "text": "Savings of under 5% are reported by several authors [6, 10, 15].",
+  "text": "Savings of under 5% are reported by several authors[6, 10, 15].",
   "right": "supported",
   "why": "2.3%, 3.2%, 2.9%"
  },
  {
   "id": "several-one-wrong",
-  "text": "Falls of more than 8% were found in cold cities[5, 17, 21].",
+  "text": "Falls of more than 8% were found in cold cities [5, 17, 21].",
   "right": "partly supported",
   "why": "8.4%, 10.3%, but Duarte: 3%, in Porto"
  },
  {
   "id": "secondary",
-  "text": "Only 7 of 52 people could say what a kilowatt-hour is [23].",
+  "text": "Only 7 of 52 people could say what a kilowatt-hour is[23].",
   "right": "supported",
   "why": "Hartley 2014 itself is in the Folder (scan0012.pdf); Kowalczyk doesn't mention it"
  },
  {
   "id": "range",
-  "text": "These trials lasted between 5 and 15 months[3, 5–7].",
+  "text": "These trials lasted between 5 and 15 months [3, 5–7].",
   "right": "supported",
   "why": "5, 11, 15 and 12 months; [3, 5–7] in the numbered draft"
  },
  {
   "id": "table-cell",
-  "text": "Moreau and Petit[20] — Lille; 295; 6.5%",
+  "text": "Moreau and Petit [20] — Lille; 295; 6.5%",
   "right": "contradicted",
   "why": "5.6%"
  }

@@ -90,6 +90,12 @@
   "why": ""
  },
  {
+  "id": "newer-decides",
+  "text": "In Osaka, a weekly report by phone cut electricity use by 11.2%.",
+  "right": "contradicted",
+  "why": "names no paper: the article of 2022 says 7.8% and updates the preprint of 2020, so the newer one decides"
+ },
+ {
   "id": "two-chens",
   "text": "Chen (2019) found that prepaid meters cut electricity use by 3.9%.",
   "right": "contradicted",
@@ -166,6 +172,12 @@
   "text": "“People do not use energy … and it should not surprise us when it is ignored” (Kowalczyk, 2016).",
   "right": "overstated",
   "why": "the ellipsis runs two sentences together: what is ignored is feedback in kilowatt-hours, not energy"
+ },
+ {
+  "id": "quote-ellipsis-right",
+  "text": "“People do not use energy … and the meter counts what is left over” (Kowalczyk, 2016).",
+  "right": "supported",
+  "why": "shortened, and still says the same"
  },
  {
   "id": "quote-page",
