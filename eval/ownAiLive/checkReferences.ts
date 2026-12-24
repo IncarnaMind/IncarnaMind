@@ -20,7 +20,7 @@ import { referenceList } from "../../src/core/referenceChecks/list";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
-import { mindCheckOf } from "../../src/shared/mindCheck";
+import { blockTextKey, mindCheckOf } from "../../src/shared/mindCheck";
 import { connectForAskCheck, readAskedCheckLanded, runAskFileCheck } from "./askFileCheck";
 import { readCheckTraceMetrics } from "./checkMarkMetrics";
 import {
@@ -319,10 +319,11 @@ function readCheck(state: Uint8Array, entries: readonly string[], sentences: rea
     const marked = claimSpans(root, null).map(({ sentence }) => sentence.text.trim());
     const judged = entries.filter((entry) => marked.some((text) => entry.includes(text)));
     const skipped = mindCheckOf(doc)?.skipped ?? [];
-    const leftOutBlocks = new Set(skipped.map((key) => key.split(":")[0]));
     let sentencesLeftOut = 0;
     root.descendants((node) => {
-      const left = leftOutBlocks.has(String(node.attrs.id));
+      const left =
+        skipped.includes(blockTextKey(String(node.attrs.id), node.textContent)) &&
+        !marked.some((text) => node.textContent.includes(text));
       // A Block may hold a sentence beside an entry (`split-blocks`): it counts when left out.
       const holds = sentences.filter((sentence) => node.textContent.includes(sentence)).length;
       if (node.isTextblock && left) sentencesLeftOut += holds;

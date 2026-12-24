@@ -167,17 +167,18 @@ export const standingBlocks = (
 };
 
 /**
- * How many entries a check left out, as the file is now (#4244): those with a line left
- * out by its Block, each once, so no line is left out that the count doesn't hold. `keysOf`: a
- * Block's lines, by `sentenceKey`.
+ * How many entries a check left out, as the file is now (#4244): those with a Block none of whose
+ * lines was judged, each once. `keysOf`: a Block's lines, by `sentenceKey`.
  */
 export function entriesLeftOut(
   proposal: ReferenceProposal | null,
   skipped: ReadonlySet<string>,
   keysOf: (blockId: string) => readonly string[],
 ): number {
-  const out = (id: string) =>
-    proposal?.proposed.has(id) && keysOf(id).some((key) => skipped.has(blockLineKey(id, key)));
+  const out = (id: string) => {
+    const lines = proposal?.proposed.has(id) ? keysOf(id) : [];
+    return lines.length > 0 && lines.every((key) => skipped.has(blockLineKey(id, key)));
+  };
   return (proposal?.entries ?? []).filter((entry) => entry.blockIds.some(out)).length;
 }
 

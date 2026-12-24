@@ -26,6 +26,23 @@ const SPLIT = [
   ["bracketed, the sentence first", [`[1] ${A}`, `[2] ${SHORE} [3] ${B}`]],
 ] as const;
 
+type SplitLang = keyof typeof SPLIT_CASES;
+/** Names each entry of the `split-blocks` file and no sentence. */
+const rightOf =
+  (lang: SplitLang) =>
+  (asked: readonly Asked[]): number[] =>
+    asked
+      .filter(({ text }) => SPLIT_CASES[lang].entries.some((entry) => text.includes(entry)))
+      .map(({ b }) => b);
+const paragraphsOf = (lang: SplitLang): string[] => [
+  "# Harbour report",
+  ...PROSE,
+  ...SPLIT_CASES[lang].sections.flatMap(([heading, ...lines]) => [
+    `## ${heading}`,
+    ...lines.map((line) => line.replace(/^(\d+)\./, "$1\\.")),
+  ]),
+];
+
 describe("a reference-list Block holding several parts (#4244)", () => {
   // protects=#4244: a numbered sentence in one short Block with a real entry is asked about on its own words, and the Block is checked whole when the model names only the entry; fails_when=the Block is asked about once by all its words and left out, the sentence with it
   test.each(SPLIT)(
@@ -71,26 +88,37 @@ describe("a reference-list Block holding several parts (#4244)", () => {
   test.each(["en", "zh"] as const)(
     "the split-blocks fixture with a right answer (%s)",
     async (lang) => {
-      const { sections, entries, sentences, leftOut: expected } = SPLIT_CASES[lang];
-      const right = (asked: readonly Asked[]): number[] =>
-        asked.filter(({ text }) => entries.some((entry) => text.includes(entry))).map(({ b }) => b);
-      const paragraphs = [
-        "# Harbour report",
-        ...PROSE,
-        ...sections.flatMap(([heading, ...lines]) => [
-          `## ${heading}`,
-          ...lines.map((line) => line.replace(/^(\d+)\./, "$1\\.")),
-        ]),
-      ];
-      const { checked, leftOut, lookedUp, sent } = await checkFile(paragraphs, right, {
-        lookUp: true,
-      });
+      const { entries, sentences, leftOut: expected } = SPLIT_CASES[lang];
+      const { checked, leftOut, lookedUp, sent } = await checkFile(
+        paragraphsOf(lang),
+        rightOf(lang),
+        {
+          lookUp: true,
+        },
+      );
       for (const sentence of sentences) {
         expect(checked.some((paragraph) => paragraph.includes(sentence))).toBe(true);
         expect(sent.filter((request) => request.includes(sentence.slice(-24, -1)))).toEqual([]);
       }
       expect(lookedUp).toHaveLength(entries.length);
       expect(leftOut).toBe(expected);
+    },
+    60_000,
+  );
+
+  // protects=#4244: a line with nothing to check in a paragraph that was checked leaves the card's count of entries left out as it is; fails_when=the paragraph's entries count as left out, though its sentence was judged
+  test.each([
+    ["en", (text: string) => /\(\d{4}\)\.$|^\d+\.$/.test(text)],
+    ["zh", (text: string) => /\[[JM]\]\.$|^\[?\d+[\].]*$/.test(text)],
+  ] as const)(
+    "counts no entry of a checked Block as left out (%s)",
+    async (lang, nothingToCheck) => {
+      const { leftOut, checked } = await checkFile(paragraphsOf(lang), rightOf(lang), {
+        nothingToCheck,
+      });
+      expect(leftOut).toBe(SPLIT_CASES[lang].leftOut);
+      for (const sentence of SPLIT_CASES[lang].sentences)
+        expect(checked.some((paragraph) => paragraph.includes(sentence))).toBe(true);
     },
     60_000,
   );

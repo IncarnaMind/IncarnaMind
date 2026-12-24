@@ -52,6 +52,8 @@ describe("what a sentence says of its sources, for the rules its page needs (#51
 
 const JOINED = "Words in quotation marks joined by `…`";
 const PAPERS = "says which paper or author reported something";
+const YEAR =
+  "The year of a citation is only how the paper is named: that no Document gives it is nothing against the sentence.";
 
 describe("a check on the User's own AI", () => {
   beforeAll(buildAgentShim, 60_000);
@@ -85,11 +87,27 @@ describe("a check on the User's own AI", () => {
         await checked(await writeSourceFile(files, `${name}.docx`, file));
         expect(asked.sentences.slice(sentences)).toEqual([sentence]);
         const how = asked.how.slice(pages).join("\n");
-        return { joined: how.includes(JOINED), papers: how.includes(PAPERS) };
+        return {
+          joined: how.includes(JOINED),
+          papers: how.includes(PAPERS),
+          year: how.includes(YEAR),
+        };
       };
-      expect(await rulesFor("Plain", draft.plain)).toEqual({ joined: false, papers: false });
-      expect(await rulesFor("Joined", draft.joined)).toEqual({ joined: true, papers: false });
-      expect(await rulesFor("Named", draft.named)).toEqual({ joined: false, papers: true });
+      expect(await rulesFor("Plain", draft.plain)).toEqual({
+        joined: false,
+        papers: false,
+        year: false,
+      });
+      expect(await rulesFor("Joined", draft.joined)).toEqual({
+        joined: true,
+        papers: false,
+        year: false,
+      });
+      expect(await rulesFor("Named", draft.named)).toEqual({
+        joined: false,
+        papers: true,
+        year: true,
+      });
       await core.close();
     },
     60_000,

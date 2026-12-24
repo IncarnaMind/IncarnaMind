@@ -295,12 +295,6 @@ function institutionOf(lines: readonly PageLine[]): string | null {
   return university ?? (unit ? tidy(unit) : null) ?? named[0] ?? null;
 }
 
-/**
- * The year from a cover's or a running header's date, a labelled one first: a date on a line
- * that is mostly the date, or at the top of the page. Not a date in a sentence of the abstract,
- * nor the end of a range ("2020—2024 年"), nor when the paper was received or accepted. Years in
- * Chinese numerals ("二〇二六年五月") count.
- */
 function yearByVolume(text: string): string | null {
   for (const pattern of YEAR_BY_VOLUME) {
     const year = pattern.exec(text)?.[1];
@@ -309,6 +303,12 @@ function yearByVolume(text: string): string | null {
   return null;
 }
 
+/**
+ * The year from a cover's or a running header's date, a labelled one first: a date on a line
+ * that is mostly the date, or at the top of the page. Not a date in a sentence of the abstract,
+ * nor the end of a range ("2020—2024 年"), nor when the paper was received or accepted. Years in
+ * Chinese numerals ("二〇二六年五月") count.
+ */
 function yearOf(lines: readonly PageLine[]): string | null {
   const yearIn = (line: PageLine): string | null => {
     if (OTHER_DATE.test(line.text)) return null;

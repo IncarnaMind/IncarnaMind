@@ -184,7 +184,7 @@ const NUMBERS_LINE =
   "`citedNumbers` says which paper each number a sentence cites (`[14]`, `[5–7]`, ¹²) stands for in the text's own list; it is never a source. Judge who found something by that paper: another paper's finding doesn't support it, a Document that reports that paper's finding does.";
 
 const PAPERS_LINE =
-  "A sentence that says which paper or author reported something is judged by that one: a later paper's other figure doesn't contradict it, a correction of that paper (an erratum) does.";
+  "A sentence that says which paper or author reported something is judged by that one: a later paper's other figure doesn't contradict it, a correction of that paper (an erratum) does. The year of a citation is only how the paper is named: that no Document gives it is nothing against the sentence.";
 
 const JOINED_LINE =
   "Words in quotation marks joined by `…` must still say what the source says there: read what stands between them. Where the join gives the second part another subject or meaning, the sentence is overstated, though each part is in the source.";
