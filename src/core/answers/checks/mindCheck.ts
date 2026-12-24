@@ -1142,10 +1142,11 @@ export function createMindCheck(options: MindCheckOptions) {
       const id = parseMindId(mindId);
       options.requireMind(id);
       return [...(await options.documentsSince.inSlices(id))].map(
-        ([checkId, { added, changed }]) => ({
+        ([checkId, { added, changed, pictures }]) => ({
           checkId,
           documentIds: added,
           ...(changed.length > 0 && { changed }),
+          ...(pictures.length > 0 && { pictures }),
         }),
       );
     },
