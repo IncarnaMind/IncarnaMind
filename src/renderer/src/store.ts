@@ -2007,7 +2007,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         await core.removeLinkedFolder(linkedFolderId);
         withdrawLinkSteps(linkedFolderId);
         if (!linked) return;
-        let now = linkedFolderId;
+        let now: string | null = null;
         push(
           folderUnlinked(
             linkedFolderName(linked.path),
@@ -2016,13 +2016,16 @@ export const useAppStore = create<AppState>()((set, get) => {
                 linked.path,
                 folder ? { rebind: folder.id } : undefined,
               );
+              // A folder around it, linked since, has its files: that one isn't this step's to change.
+              if (again.path !== linked.path) return;
               now = again.id;
               showLinked(await core.setLinkedFolderLayout(now, linked.layout));
               useRequests.getState().ask({ showLinked: now });
               if (linked.status === "paused") pauseOnceRead(now);
             },
             async () => {
-              await core.removeLinkedFolder(now);
+              if (now !== null) await core.removeLinkedFolder(now);
+              now = null;
             },
           ),
         );

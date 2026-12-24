@@ -424,7 +424,7 @@ test("unlinking from the folder's menu offers Undo, which brings back each file 
   const menu = await openLinkedFolderMenu(linkedFolderRow(window, "Deals"));
   await menu.getByTestId("linkedFolder.unlink").click();
   await expect(window.getByTestId("unlink-folder-dialog")).toContainText(
-    "Highlights and check results are kept for 30 days, in case you link it again.",
+    "Link it again within 30 days for its highlights and check results.",
   );
   await window.getByTestId("confirm-unlink-folder").click();
   await expect(linkedFolderRow(window, "Deals")).toHaveCount(0);
