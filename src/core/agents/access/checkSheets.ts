@@ -15,6 +15,7 @@ import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
 import { otherFiguresIn } from "../otherLanguageSearch";
 import { RULES_GIVEN } from "../ownCheck";
+import { textPeriods } from "../ownPeriodPassages";
 import { PassageStatements } from "../passageStatements";
 import { attachPreloadOfferPassages, resolveCitedForTask } from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
@@ -109,6 +110,7 @@ export function createCheckSheets(
         unitsOf: ({ documentId, contentHash, pageFrom, pageTo }) =>
           deps.pageTexts(documentId, contentHash, pageFrom, pageTo),
       },
+      periods: textPeriods(deps, noteToCheck(deps.admit(pairingId), mindId)),
       locationOf,
       passagesOf: (documentId) => deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
       statements,

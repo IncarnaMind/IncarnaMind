@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import type { AllItem } from "../../allItems";
+import { useFolderAmongAlike } from "../../documentPlaces";
 import { useLanguage, useT } from "../../i18n";
 import { onMiddleClick } from "../../middleClick";
 import { openItem } from "../../openItem";
@@ -90,7 +91,8 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
   const document = useItemDocument(item);
   const recording = useIsRecording(item);
   const name = item.name || t("mind.untitled");
-  const { identity, time } = metaParts(item, at, now, language, t);
+  const folder = useFolderAmongAlike(document?.id ?? null);
+  const { identity, time } = metaParts(item, at, now, language, t, folder);
   const hasBadge = check !== null || documentHasStatus(document) || recording;
   // While its scanned pages are read, the status has the line to itself: the kind and the date
   // come back once they are, and the Info panel has them meanwhile (#3289).

@@ -1,5 +1,6 @@
 import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
 import { DocumentLineIcon } from "../components/icons";
+import { nameWithPlace, useFolderAmongAlike } from "../documentPlaces";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { openChipDocument } from "./documentChipKeys";
@@ -14,6 +15,7 @@ export function DocumentChipView({ node }: ReactNodeViewProps) {
   const documentId = String(node.attrs.documentId);
   const document = useAppStore((state) => state.documents.find((each) => each.id === documentId));
   const name = document?.name ?? String(node.attrs.name);
+  const folder = useFolderAmongAlike(documentId);
 
   return (
     <NodeViewWrapper className="document-chip-wrap">
@@ -23,7 +25,11 @@ export function DocumentChipView({ node }: ReactNodeViewProps) {
         data-document-id={documentId}
         data-missing={document ? undefined : "true"}
         tabIndex={-1}
-        title={document ? t("editor.chip.open", { name }) : t("editor.chip.deleted", { name })}
+        title={
+          document
+            ? t("editor.chip.open", { name: nameWithPlace(name, folder) })
+            : t("editor.chip.deleted", { name })
+        }
         aria-disabled={document ? undefined : true}
         className="document-chip"
         onClick={(event) => openChipDocument(documentId, { focus: event.detail === 0 })}

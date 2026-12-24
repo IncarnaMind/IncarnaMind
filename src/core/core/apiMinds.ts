@@ -6,6 +6,7 @@ import { APPLIED_CHANGE_KEY } from "../../shared/appliedChangeRecord";
 import { translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import { wordFontsOf, wordLookOf } from "../../shared/wordLook";
+import { RESULT_SETTINGS, withoutResults } from "../answers/checks/withoutResults";
 import { DEFAULT_MIND_KIND } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
 import { MY_COMMENTS_KEY } from "../exports/noteComments";
@@ -101,13 +102,15 @@ export function apiMinds(
         kind: parseKind(source.kind) ?? DEFAULT_MIND_KIND,
         folderId: source.folderId,
       });
-      content.apply(copy.id, content.state(source.id));
+      content.apply(copy.id, withoutResults(content.state(source.id)));
       // The copy is the source's, choices included: the new-Mind defaults makeMind wrote would
       // otherwise race the source's in the merge, and one of the two would win by client id.
       content.editSettings(copy.id, (mindSettings) => {
         for (const key of [...mindSettings.keys()]) mindSettings.delete(key);
         for (const [key, value] of settingsOfSource) {
-          if (key !== APPLIED_CHANGE_KEY && key !== MY_COMMENTS_KEY) mindSettings.set(key, value);
+          if (key === APPLIED_CHANGE_KEY || key === MY_COMMENTS_KEY || RESULT_SETTINGS.has(key))
+            continue;
+          mindSettings.set(key, value);
         }
       });
       wordImports.copyPackage(source.id, copy.id);

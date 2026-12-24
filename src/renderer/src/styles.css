@@ -10098,6 +10098,9 @@
     & > .meta-part:has(> .claim-source-name) {
       flex: 0 1 auto;
     }
+    & > .meta-part:has(> .claim-source-folder) {
+      max-width: 40%;
+    }
     .claim-card-cited {
       display: inline-flex;
       flex-shrink: 0;
@@ -10109,7 +10112,8 @@
   .claim-source-who {
     color: var(--color-ink-secondary);
   }
-  .claim-source-name {
+  .claim-source-name,
+  .claim-source-folder {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -10141,7 +10145,15 @@
       z-index: 2;
     }
     .claim-source-line {
-      & > .meta-part:has(> :is(.claim-source-who, .claim-source-name, .claim-source-place--text)) {
+      &
+        > .meta-part:has(
+          > :is(
+              .claim-source-who,
+              .claim-source-name,
+              .claim-source-folder,
+              .claim-source-place--text
+            )
+        ) {
         color: var(--color-accent);
       }
       .claim-source-who {
@@ -10159,7 +10171,7 @@
     }
     &:has(:is(.claim-quote-open, .claim-part-citation):hover)
       .claim-source-line
-      :is(.claim-source-who, .claim-source-name, .claim-source-place-text) {
+      :is(.claim-source-who, .claim-source-name, .claim-source-folder, .claim-source-place-text) {
       text-decoration: underline;
       text-underline-offset: 2px;
     }

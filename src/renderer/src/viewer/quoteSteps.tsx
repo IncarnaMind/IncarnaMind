@@ -94,6 +94,7 @@ export function markEachQuote(
  * Which quote the viewer is on, and its stepper (`QuoteStepper`) when it marks more than one.
  * `drawn` changes whenever the highlights are drawn again. Call it after the effects that mark
  * the quotes and before those that read `CURRENT_QUOTE`, which run again when `step` changes.
+ * `stepped` once the User chose a quote, so nothing drawn later moves the view off it.
  */
 export function useQuoteSteps({
   target,
@@ -113,7 +114,7 @@ export function useQuoteSteps({
   found?: readonly number[];
   /** Brings a quote found but not drawn yet into view: on a PDF page or sheet rows not drawn. */
   reach?: (quote: number) => void;
-}): { step: number; stepper: ReactNode } {
+}): { step: number; stepper: ReactNode; stepped: boolean } {
   const [chosen, setChosen] = useState<{ request: number; step: number } | null>(null);
   const [present, setPresent] = useState<readonly number[]>([]);
   const asked = chosen && chosen.request === target.request ? chosen.step : startOf(target);
@@ -157,7 +158,7 @@ export function useQuoteSteps({
         onStep={onStep}
       />
     ) : null;
-  return { step, stepper };
+  return { step, stepper, stepped: chosen?.request === target.request };
 }
 
 /** The stepper on a line of its own above the viewer's page, so it never covers the page's first line. */

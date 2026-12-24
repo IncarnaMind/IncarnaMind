@@ -125,7 +125,7 @@ async function renderCard(options: {
   detail: string | null;
   sentence: string;
   evidence?: CitationAttributes | null;
-  documents?: { id: string; name: string; contentHash: string }[];
+  documents?: { id: string; name: string; contentHash: string; path?: string }[];
   check?: Partial<ClaimCheckAttributes>;
   shown?: ClaimCheckShown;
 }) {
@@ -848,4 +848,45 @@ describe("a sentence Not checked for resting on what the check leaves out (#5070
     await show("en", "shared-text", "consent-widened");
     expect(line()).toBeNull();
   });
+
+  test.each([
+    { language: "en", name: "Sales", folder: "2026-11", other: "2026-10" },
+    { language: "zh-CN", name: "销售表", folder: "11月", other: "10月" },
+  ] as const)(
+    "names the folder of a source another file has the name of ($language)",
+    async (each) => {
+      const source = { id: "now", name: each.name, contentHash: "hash-now" };
+      const options = {
+        language: each.language,
+        reason: "unsure-word",
+        detail: null,
+        sentence: "North 454.",
+        evidence: {
+          passageId: "p",
+          documentId: source.id,
+          documentName: each.name,
+          contentHash: source.contentHash,
+          pageFrom: 1,
+          pageTo: 1,
+          location: { kind: "page", from: 1, to: 1 },
+          quote: "North 454",
+          check: "found",
+          checkReason: null,
+          unsure: [],
+        },
+      } as const;
+      const folder = () => container.querySelector('[data-testid="claim-source-folder"]');
+      const now = { ...source, path: `/r/${each.folder}/s.xlsx` };
+      const before = { ...source, id: "before", path: `/r/${each.other}/s.xlsx` };
+      await renderCard({ ...options, documents: [now, before] } as never);
+      expect(container.querySelector('[data-testid="claim-source"]')?.textContent).toBe(each.name);
+      expect(folder()?.textContent).toBe(each.folder);
+      expect(
+        container.querySelector('[data-testid="claim-open-quote"]')?.getAttribute("title"),
+      ).toContain(`${each.name} · ${each.folder}`);
+
+      await renderCard({ ...options, documents: [now] } as never);
+      expect(folder()).toBeNull();
+    },
+  );
 });

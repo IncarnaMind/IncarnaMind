@@ -12,6 +12,7 @@ import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { outsideCheckAccess } from "../answers/checks/outsideCheckAccess";
 import { recheckCitation } from "../answers/citations";
 import { CONTENT_SCHEMA_VERSION } from "../api";
+import { createPlacedDocuments } from "../documents/placed";
 import { NotFoundError } from "../errors";
 import { noteTranscripts } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
@@ -182,7 +183,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     },
     fileCheckTarget: checkTargets.mind,
     savedAgain: (check, stop) => late.checkedFileNow.outside(check, stop),
-    checksAFile: (targetId) => checkTargets.documentOf(targetId) !== null,
+    checkedDocumentOf: (targetId) => checkTargets.documentOf(targetId)?.id ?? null,
     exampleNotes: () => examples.made().mindIds,
     exampleDocuments: (mindId) => examples.documentsOf(mindId),
     duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
@@ -192,12 +193,10 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
       );
       return documents.named(documentIds).map((document) => {
         const notRead = partial.get(document.id) ?? null;
-        return {
-          ...document,
-          ...(notRead !== null && { notRead }),
-        };
+        return { ...document, ...(notRead !== null && { notRead }) };
       });
     },
+    placed: createPlacedDocuments(db, ctx.dataDir),
     documentFileNames: (documentIds) => documents.fileNames(documentIds),
     unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
     withoutPassages: (documentIds) => documents.withoutPassages(documentIds),

@@ -18,6 +18,7 @@ let cached: {
   linkedFolders: readonly LinkedFolder[];
   language: Language;
   places: ReadonlyMap<string, string>;
+  amongAlike: ReadonlyMap<string, string>;
   transcripts: ReadonlySet<string>;
 } | null = null;
 
@@ -49,6 +50,7 @@ function worked(documents: readonly Document[], linkedFolders: readonly LinkedFo
     places.delete(document.id);
     transcripts.add(document.id);
   }
+  const amongAlike = new Map(places);
   const roots = new Map(linkedFolders.map((each) => [each.id, each.path]));
   for (const document of documents) {
     const root = document.linkedFolderId ? roots.get(document.linkedFolderId) : undefined;
@@ -56,7 +58,7 @@ function worked(documents: readonly Document[], linkedFolders: readonly LinkedFo
     const folders = foldersWithin(root, document.path);
     if (folders) places.set(document.id, folders);
   }
-  cached = { documents, linkedFolders, language, places, transcripts };
+  cached = { documents, linkedFolders, language, places, amongAlike, transcripts };
   return cached;
 }
 
@@ -64,6 +66,19 @@ export const placesOf = (
   documents: readonly Document[],
   linkedFolders: readonly LinkedFolder[],
 ): ReadonlyMap<string, string> => worked(documents, linkedFolders).places;
+
+/** The folder of each Document that shares its shown name with another, by id: what tells them apart. */
+export const foldersAmongAlike = (
+  documents: readonly Document[],
+  linkedFolders: readonly LinkedFolder[],
+): ReadonlyMap<string, string> => worked(documents, linkedFolders).amongAlike;
+
+export const useFolderAmongAlike = (documentId: string | null): string | null =>
+  useAppStore((state) =>
+    documentId === null
+      ? null
+      : (foldersAmongAlike(state.documents, state.linkedFolders).get(documentId) ?? null),
+  );
 
 /** The Meetings' Transcripts whose shown name another Document shares, by id. */
 export const transcriptsNamedAlike = (

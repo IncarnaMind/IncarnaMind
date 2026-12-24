@@ -15,6 +15,7 @@ import {
   selectSearchedCheckPassages,
   takeTurns,
 } from "./diversePassages";
+import { ownPeriodSwap, type TextPeriods } from "./ownPeriodPassages";
 import { fromHeading, type PassageStatements } from "./passageStatements";
 import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
 import { type PeriodSheets, periodRowFinder, type SearchIn } from "./periodRowPassages";
@@ -112,6 +113,7 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
   readonly statements: PassageStatements<P>;
   refreshScope(): ReadScope<P>;
   readonly sheets?: PeriodSheets<P>;
+  readonly periods?: TextPeriods;
 }
 
 function memoizedWindowOf<P extends WorkbookPassageCandidate>(
@@ -148,6 +150,8 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       return hits;
     };
   };
+  const ownText = (sentence: AgentCheckSentence) =>
+    searchTextForSentence(sentence, deps.frameById, { opening: false });
   const searched = searchIn(deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
   const figures = sentences.map(({ text }) => deps.otherFigures?.(text) ?? "");
   for (const [at, sentence] of sentences.entries()) {
@@ -156,24 +160,25 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       continue;
     }
     const framed = searchTextForSentence(sentence, deps.frameById);
-    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
+    const own = ownText(sentence);
     const hits = await searched(own);
     const words = own === framed ? hits : takeTurns(hits, await searched(framed));
     found.push(figures[at] ? takeTurns(await searched(figures[at]), words) : words);
   }
+  const ofOwnPeriod = await ownPeriodSwap(sentences, found, ownText, deps);
   const rowsOfPeriod = await periodRowFinder(sentences, deps, searchIn);
   return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
     const withFigures = (words: string) => keywordTerms(`${words} ${figures[at]}`);
-    const own = searchTextForSentence(sentence, deps.frameById, { opening: false });
     const framed = withFigures(searchTextForSentence(sentence, deps.frameById));
-    const windowOf = memoizedWindowOf(deps.windowFor, withFigures(own), framed);
-    const searched = selectSearchedCheckPassages(
+    const windowOf = memoizedWindowOf(deps.windowFor, withFigures(ownText(sentence)), framed);
+    const picked = selectSearchedCheckPassages(
       found[at] ?? [],
       state.inScope,
       framed,
       windowOf,
       deps.sheets?.sheetOf,
-    ).map((passage) => {
+    );
+    const searched = ofOwnPeriod(at, state.inScope, picked).map((passage) => {
       const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);
     });
@@ -199,7 +204,8 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   deps: ResolveWorkbookPassagesDeps<P>,
 ): Promise<WorkbookSentencePassages[]> {
   let turnStarted = Date.now();
-  const queries = sentences.map((sentence) => searchTextForSentence(sentence, deps.frameById));
+  const queryOf = (sentence: AgentCheckSentence) => searchTextForSentence(sentence, deps.frameById);
+  const queries = sentences.map(queryOf);
   const byQuery = new Map<string, readonly P[]>();
   const searched = async (
     query: string,
@@ -225,6 +231,8 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
 
+  const ofOwnPeriod = await ownPeriodSwap(sentences, found, queryOf, deps);
+
   const { statements } = deps;
   statements.trim();
   const finders = sentences.map((sentence) =>
@@ -242,15 +250,11 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
       formatUnderHeading(passage, { start: fromHeading(statements.of(passage), start), end });
     const terms = keywordTerms(queries[at] ?? "");
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
-    const inScopeCandidates = (found[at] ?? []).filter((each) =>
-      state.inScope.has(each.documentId),
-    );
-    const basePicked = selectSearchedCheckPassages(
-      inScopeCandidates,
-      state.inScope,
-      terms,
-      windowOf,
-    );
+    const reachable = (found[at] ?? []).filter((each) => state.inScope.has(each.documentId));
+    const searchedFirst = selectSearchedCheckPassages(reachable, state.inScope, terms, windowOf);
+    const basePicked = ofOwnPeriod(at, state.inScope, searchedFirst);
+    const givenWay = searchedFirst.filter((each) => !basePicked.includes(each));
+    const inScopeCandidates = reachable.filter((each) => !givenWay.includes(each));
     const formatItem = (passage: P): FormattedPassageWithSpan => {
       const win = windowOf(passage);
       const format = state.formatWindow;

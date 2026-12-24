@@ -37,6 +37,7 @@ import type {
 } from "../../api";
 import type { CitedPlace } from "../../citedPages";
 import type { CitationSource } from "../../documents";
+import type { PlacedDocuments } from "../../documents/placed";
 import type { SearchPage, WindowedPassage } from "../../documents/search";
 import type { SearchToolParameters } from "../../documents/searchTool";
 import type { WordMade, WordSaved, WordSource } from "../../exports/agentWordFiles";
@@ -184,8 +185,8 @@ export interface AgentAccessDeps
    * undefined for any other id. Never a Note: no Tool but a check's reads or writes it.
    */
   fileCheckTarget?(targetId: string): Mind | undefined;
-  /** Whether `targetId` is a file's check (`file:<id>`), not a Canvas's. */
-  checksAFile?(targetId: string): boolean;
+  /** The Document a file's check (`file:<id>`) is of; null for a Canvas's. */
+  checkedDocumentOf?(targetId: string): string | null;
   /**
    * Settles once the files saved again that the check searches are read, before an outside AI
    * starts it. Resolves with what it is told when the checked file itself was saved again.
@@ -205,6 +206,8 @@ export interface AgentAccessDeps
   documentsNamed(
     documentIds: readonly string[],
   ): { id: string; name: string; kind: string; contentHash?: string; notRead?: string }[];
+  /** Where the User keeps each file: what its folder says of its period, or tells it apart by. */
+  placed?: PlacedDocuments;
   /** Exact stored filenames for unrenamed non-web Documents in `documentIds` (#4043). */
   documentFileNames?(documentIds: readonly string[]): ReadonlyMap<string, string>;
   /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
