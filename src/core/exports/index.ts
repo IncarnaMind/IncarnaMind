@@ -967,6 +967,12 @@ export function createExports(deps: ExportsDependencies) {
     ): Promise<MindExport> {
       const prepared = prepare(mindId, options, othersComments, named);
       const file = await write(prepared, named !== undefined);
+      deps.log.info("export.done", {
+        format: prepared.format,
+        intoWordFile: prepared.word !== null,
+        citations: prepared.preview.citations,
+        bytes: file.data.byteLength,
+      });
       const { gate } = prepared;
       return { ...file, ...unnamedSourcesOf(gate), unnamedDocuments: gate.walled };
     },

@@ -340,3 +340,19 @@ describe("what the log says", () => {
     );
   });
 });
+
+// protects=a failure met at every keystroke doesn't push out what led to it; fails_when=each is written, or how often it came is lost
+test("the same error again and again is written once, with how often it came", async () => {
+  const { logger, text } = await startLogger();
+  const full = new Error("database or disk is full");
+  for (let times = 0; times < 50; times += 1) logger.console("error", ["Not saved:", full]);
+  logger.info("app.quit");
+  logger.info("app.quit");
+  const lines = (await text()).split("\n").filter((line) => /^\d{4}-/.test(line));
+  expect(lines.map((line) => line.split(/\s+/).slice(1, 4).join(" "))).toEqual([
+    'ERROR console.error message="Not',
+    "INFO log.repeated times=49",
+    "INFO app.quit",
+    "INFO app.quit",
+  ]);
+});

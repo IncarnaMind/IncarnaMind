@@ -6,14 +6,30 @@
  * `log` adapter (./platform); the window's uncaught errors come over the files
  * bridge (./files).
  */
-import { arch, release } from "node:os";
+import { arch, cpus, release, totalmem } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { app } from "electron";
+import { app, powerMonitor } from "electron";
 import { ANALYSIS_ORIGIN } from "../shared/analysisWindow";
 import { pageName } from "./appEnd";
 import { createScrubber } from "./crashScrubber";
 import { createFileLogger, createLogFile, type FileLogger, logConsole, logsFolder } from "./log";
+import { logStalls, logStuckWindows } from "./stalls";
+import { freeBytesAt } from "./startupError";
+
+const MB = 1024 * 1024;
+
+/** What a fault can hang on and nobody thinks to say: never a path, only what is true of it. */
+function aboutTheComputer(dataDir: string) {
+  return {
+    freeDiskMb: Math.round(freeBytesAt(dataDir) / MB),
+    memoryMb: Math.round(totalmem() / MB),
+    cpus: cpus().length,
+    language: app.getPreferredSystemLanguages()[0],
+    desktopInOneDrive: /[\\/]OneDrive\b/i.test(app.getPath("desktop")),
+    homeInAscii: /^[\x20-\x7e]*$/.test(app.getPath("home")),
+  };
+}
 
 /** Starts the log in the data folder's `logs/`. Call once, as early as the data folder is known. */
 export function startLogging(dataDir: string): FileLogger {
@@ -80,5 +96,8 @@ export function startLogging(dataDir: string): FileLogger {
     packaged: app.isPackaged,
     pid: process.pid,
   });
+  logger.info("app.computer", aboutTheComputer(dataDir));
+  logStuckWindows(app, logger, (url) => pageName(url, ownPages));
+  void app.whenReady().then(() => logStalls(powerMonitor, logger));
   return logger;
 }

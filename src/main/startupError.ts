@@ -70,7 +70,7 @@ export function folderRefused(
     : null;
 }
 
-function freeBytesAt(folder: string): number {
+export function freeBytesAt(folder: string): number {
   try {
     const { bavail, bsize } = statfsSync(folder);
     return bavail * bsize;

@@ -40,6 +40,8 @@ const MAX_ENTRY_LENGTH = 16 * 1024;
 const MAX_FRAMES = 12;
 /** How far down an error's causes a code is looked for. */
 const MAX_CAUSES = 4;
+/** How long the same warning or error is counted rather than written again. */
+const REPEATED_MS = 60_000;
 const MAX_FIELD_LENGTH = 200;
 const EVENT_NAME = /^[A-Za-z][\w.-]{0,63}$/;
 const FIELD_NAME = /^[A-Za-z][\w.-]{0,39}$/;
@@ -226,11 +228,23 @@ export function createFileLogger(options: FileLoggerOptions): FileLogger {
     return { summary: `(${error === null ? "null" : typeof error})`, frames: [] };
   };
 
+  // A failure met at every keystroke, as on a full disk, would push out what led to it (#PLACE).
+  let last = { said: "", at: 0, repeats: 0 };
   const write = (level: Level, event: string, fields?: LogFields, extra = "") => {
     const name = EVENT_NAME.test(event) ? event : "event";
-    let entry = `${now().toISOString()} ${level.toUpperCase().padEnd(5)} ${name}${fieldsText(fields)}${extra}`;
-    if (entry.length > MAX_ENTRY_LENGTH) entry = `${entry.slice(0, MAX_ENTRY_LENGTH - 1)}…`;
-    file.write(entry);
+    const at = now();
+    const said = `${level.toUpperCase().padEnd(5)} ${name}${fieldsText(fields)}${extra}`;
+    if (level !== "info" && said === last.said && at.getTime() - last.at < REPEATED_MS) {
+      last.repeats += 1;
+      return;
+    }
+    const time = at.toISOString();
+    if (last.repeats > 0) file.write(`${time} INFO  log.repeated times=${last.repeats}`);
+    last = { said, at: at.getTime(), repeats: 0 };
+    const entry = `${time} ${said}`;
+    file.write(
+      entry.length > MAX_ENTRY_LENGTH ? `${entry.slice(0, MAX_ENTRY_LENGTH - 1)}…` : entry,
+    );
   };
 
   const exception: FileLogger["exception"] = (

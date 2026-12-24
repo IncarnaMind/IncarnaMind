@@ -1,5 +1,6 @@
 import type { Logger, OwnAiClient } from "../adapters";
 import type { AgentClientId } from "../api";
+import { watchQuiet } from "./requestQuiet";
 import { LOG_PROGRAM_KINDS, logMode, logOutcome, logStepName } from "./requestTraceNames";
 import { traceError } from "./requestTraceScoped";
 
@@ -69,22 +70,21 @@ function createRequestTrace({
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   let ended = false;
+  const quiet = watchQuiet((quietMs) =>
+    log.info("request.quiet", { ...fields, doing: doing(), quietMs, atMs: elapsed() }),
+  );
   const record = (event: string, data?: unknown, run?: number) => {
-    if (!ended && write)
-      write({ at: new Date().toISOString(), elapsedMs: elapsed(), event, run, data });
+    if (ended) return;
+    quiet.heard();
+    if (write) write({ at: new Date().toISOString(), elapsedMs: elapsed(), event, run, data });
   };
   let cursor = 0;
   const active = { tool: 0, program: 0, ask: 0 };
   const time = { tool: 0, program: 0, ask: 0, waiting: 0 };
+  const doing = (): Activity =>
+    active.ask ? "ask" : active.tool ? "tool" : active.program ? "program" : "waiting";
   const advance = (now: number) => {
-    const activity: Activity = active.ask
-      ? "ask"
-      : active.tool
-        ? "tool"
-        : active.program
-          ? "program"
-          : "waiting";
-    time[activity] += now - cursor;
+    time[doing()] += now - cursor;
     cursor = now;
   };
   let firstTextMs: number | undefined;
@@ -176,6 +176,7 @@ function createRequestTrace({
     advance(totalMs);
     record("end", { outcome, data });
     ended = true;
+    quiet.stop();
     log.info("request.end", {
       ...fields,
       outcome: logOutcome(outcome),
