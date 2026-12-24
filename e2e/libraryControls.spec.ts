@@ -251,7 +251,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await runCommand(window, "deleted.empty", t("deleted.emptyAction"));
       await expect(ask.getByRole("heading")).toHaveText(t("deleted.confirm.title.empty"));
       await pointAndClick(window, ask.getByRole("button", { name: t("deleted.confirm.cancel") }));
-      await expect(ask).toHaveCount(0);
+      await expect(ask).toBeHidden();
       await expect(deleted).toHaveCount(4);
       await runCommand(window, "deleted.empty", t("deleted.emptyAction"));
       await pointAndClick(window, ask.getByTestId("confirm-delete-permanently"));
@@ -326,6 +326,13 @@ for (const language of ["en", "zh-CN"] as const) {
       const collected = window.locator('[data-testid="mind-editor"]:visible').first();
       await expect(collected.locator("blockquote").first()).toContainText(words);
       await expect(collected).toContainText("风险登记表");
+      // The line of what was done stands over the export's, not on it.
+      const [saved, done] = await Promise.all([
+        window.getByTestId("annotation-export-line").boundingBox(),
+        window.getByTestId("undo-pill").boundingBox(),
+      ]);
+      if (!saved || !done) throw new Error("The export's line or the undo line isn't drawn.");
+      expect(done.y + done.height).toBeLessThanOrEqual(saved.y);
       await capture(window, `folder-collected-${language}`);
 
       // Cite as: the kind of source changes, is kept, and Undo takes it back.
@@ -337,8 +344,10 @@ for (const language of ["en", "zh-CN"] as const) {
           documentId,
         );
       const before = await typeNow();
+      // The Note of its highlights has its name too.
+      const costs = allItem(window, "Harbour costs").and(window.locator('[data-kind="markdown"]'));
       await openAll(window);
-      await fromAllItemMenu(window, allItem(window, "Harbour costs"), "document.citeAs");
+      await fromAllItemMenu(window, costs, "document.citeAs");
       const citing = window.getByTestId("all-cite-as").getByTestId("cite-as");
       const type = citing.getByTestId("reference-type");
       await type.selectOption("report");
@@ -402,7 +411,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await runCommand(window, "mind.openBeside", t("command.openBeside"));
       await expect(groups).toHaveCount(2);
       await expect(groups.last().getByTestId("mind-tab")).toHaveText("Note 9");
-      await allItem(window, "Harbour costs").getByTestId("all-open").focus();
+      await costs.getByTestId("all-open").focus();
       await runCommand(window, "document.openBeside", t("command.openBeside"));
       await expect(groups).toHaveCount(2);
       await expect(groups.last().getByTestId("viewer")).toBeVisible();

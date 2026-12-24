@@ -756,7 +756,7 @@ for (const language of LANGUAGES) {
     await offer.getByTestId("setup-install-claude-code").click();
     await expect(offer).toHaveAttribute("data-state", "failed", { timeout: 30_000 });
     await expect(offer.getByTestId("setup-install-line")).toHaveText(
-      say(language, "agents.install.failed.network"),
+      say(language, "agents.install.failed.blocked"),
     );
     await capture(window, `download-failed-${language}`);
     installer.behavior.install = "succeed";

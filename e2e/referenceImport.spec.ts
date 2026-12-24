@@ -41,8 +41,12 @@ async function writeSources() {
   }
   await writeFile(join(sources, "notes.txt"), "Buy milk.\nCall the bank.\n");
   await mkdir(join(sources, "files"));
-  const rust = join(sources, "files", "rust-book.pdf");
-  await writeFile(rust, buildPdf([{ lines: ["The Rust Programming Language"] }]));
+  await writeFile(
+    join(sources, "files", "rust-book.pdf"),
+    buildPdf([{ lines: ["The Rust Programming Language"] }]),
+  );
+  const attention = join(sources, "attention.pdf");
+  await writeFile(attention, buildPdf([{ lines: ["Attention Is All You Need"] }]));
   const bowler = join(sources, "bowler.pdf");
   await writeFile(
     bowler,
@@ -55,7 +59,7 @@ async function writeSources() {
       info: { Title: "Reasoning about Uncertainty", Author: "Joseph Halpern" },
     }),
   );
-  return { bowler, halpern, rust };
+  return { attention, bowler, halpern };
 }
 
 async function shot(window: Page, name: string) {
@@ -74,7 +78,7 @@ async function importReferences(window: Page): Promise<void> {
 }
 
 test("Import references: matched to Documents, the rest kept, Add the PDF, and Undo", async () => {
-  const { bowler, halpern, rust } = await writeSources();
+  const { attention, bowler, halpern } = await writeSources();
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
@@ -124,21 +128,21 @@ test("Import references: matched to Documents, the rest kept, Add the PDF, and U
     await window.getByTestId("import-help").locator("summary").click();
     await expect(window.getByTestId("import-help")).toContainText("Zotero: File ▸ Export Library…");
 
-    // "Add the PDF…" gives a reference its Document.
-    await interceptOpenDialog(app, rust);
-    const rustRow = window
-      .getByTestId("import-unmatched-row")
-      .filter({ hasText: "The Rust Programming Language" });
-    await rustRow.getByTestId("import-add-pdf").click();
-    await expect(window.getByTestId("import-unmatched-row")).toHaveCount(2);
-    await expect(window.getByTestId("import-unmatched").locator("summary")).toContainText(
-      "Without a Document: 2",
-    );
-
-    // The files the export attached become Documents.
+    // The file the export attached becomes a Document.
     await window.getByTestId("import-add-files").click();
     await expect(window.getByTestId("import-files")).toHaveCount(0);
+    await expect(window.getByTestId("import-unmatched-row")).toHaveCount(2);
+
+    // "Add the PDF…" gives a reference its Document.
+    await interceptOpenDialog(app, attention);
+    const attentionRow = window
+      .getByTestId("import-unmatched-row")
+      .filter({ hasText: "Attention Is All You Need" });
+    await attentionRow.getByTestId("import-add-pdf").click();
     await expect(window.getByTestId("import-unmatched-row")).toHaveCount(1);
+    await expect(window.getByTestId("import-unmatched").locator("summary")).toContainText(
+      "Without a Document: 1",
+    );
 
     // Undo takes the import back: the panel goes, and so do the references it added.
     await window.getByTestId("undo-action").click();

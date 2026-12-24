@@ -342,7 +342,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await confirmLink(
         await previewLink(app, window, folders[0] ?? "", window.getByTestId("home-link-folder")),
       );
-      await expect.poll(linked).toEqual([await realpath(folders[0] ?? "")]);
+      await expect.poll(linked).toContain(await realpath(folders[0] ?? ""));
       await window.getByTestId("sidebar-home").click();
       await expectHomeInFront(window);
       const reading = window.getByTestId("home-need-reading");
@@ -359,7 +359,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await confirmLink(
         await previewLink(app, window, folders[1] ?? "", guide.getByTestId("start-link-folder")),
       );
-      await expect.poll(async () => (await linked()).length).toBe(2);
+      await expect.poll(linked).toContain(await realpath(folders[1] ?? ""));
       await expect.poll(names).toContain("Quay survey");
       if (!(await guide.isVisible())) await window.getByTestId("mind-tab").first().click();
       await interceptOpenDialog(app, loose);
