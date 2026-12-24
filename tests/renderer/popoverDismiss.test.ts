@@ -96,6 +96,7 @@ function pressEscape(target: EventTarget, opts: { isComposing?: boolean } = {}) 
   Object.defineProperty(event, "key", { value: "Escape" });
   Object.defineProperty(event, "isComposing", { value: opts.isComposing ?? false });
   target.dispatchEvent(event);
+  return event;
 }
 
 describe("Popover outside-press and Escape dismissal (#4309)", () => {
@@ -144,25 +145,22 @@ describe("Popover outside-press and Escape dismissal (#4309)", () => {
     const container = document.createElement("div");
     const link = document.createElement("a");
     page.body.append(link, container);
-    const heard: string[] = [];
-    const onKey = (event: Event) => heard.push(event.defaultPrevented ? "taken" : "free");
-    page.body.addEventListener("keydown", onKey);
+    const dismissed: string[] = [];
     const root = createRoot(container);
     try {
       await act(async () => {
         root.render(
           createElement(
             Popover,
-            { anchor: link, inert: true, onDismiss: (how) => heard.push(how) },
+            { anchor: link, inert: true, onDismiss: (how) => dismissed.push(how) },
             "harbour.example",
           ),
         );
       });
-      pressEscape(link);
-      expect(heard.sort()).toEqual(["escape", "free"]);
+      expect(pressEscape(link).defaultPrevented).toBe(false);
+      expect(dismissed).toEqual(["escape"]);
     } finally {
       await act(async () => root.unmount());
-      page.body.removeEventListener("keydown", onKey);
       link.remove();
       container.remove();
     }

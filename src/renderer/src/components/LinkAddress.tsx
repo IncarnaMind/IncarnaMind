@@ -57,8 +57,10 @@ export function LinkAddress() {
     };
   }, [point, leave, show, blur, quiet]);
 
+  if (!tip.shown || !link?.isConnected) return null;
   // Beside the cursor in a Note's link, its own bubble says the address.
-  if (!tip.shown || !link?.isConnected || document.querySelector(".link-bubble")) return null;
+  const said = document.querySelector(".link-bubble-address")?.textContent;
+  if (said === link.getAttribute("href")) return null;
   const address = shownAddress(link.href);
   if (address === null) return null;
   return (

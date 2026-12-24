@@ -7,5 +7,6 @@ export async function openLink(url: string): Promise<void> {
   if (new URL(url).protocol !== "mailto:") return systemBrowser.open(url);
   const address = mailAddressOf(url);
   if (address === null) throw new Error("Refusing to open an e-mail link without an address.");
-  await shell.openExternal(`mailto:${address}`);
+  const named = address.split(",").map((each) => encodeURIComponent(each).replace("%40", "@"));
+  await shell.openExternal(`mailto:${named.join(",")}`);
 }

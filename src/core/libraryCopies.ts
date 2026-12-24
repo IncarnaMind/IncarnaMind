@@ -105,14 +105,16 @@ export function createLibraryCopies(options: {
 
   async function found(): Promise<LibraryDamage> {
     damageKnown = true;
-    if (!damage) {
-      const good = await adapter?.store.newestGood().catch((error: unknown) => {
-        options.reportError(error);
-        return null;
-      });
+    if (damage) return damage;
+    try {
+      const good = await adapter?.store.newestGood();
       damage ??= { copyMadeAt: good?.madeAt ?? null };
+      return damage;
+    } catch (error) {
+      options.reportError(error);
+      // Looked for again when asked again: the copies may be readable by then.
+      return { copyMadeAt: null };
     }
-    return damage;
   }
 
   async function due(store: LibraryCopyStore): Promise<boolean> {

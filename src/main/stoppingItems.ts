@@ -50,11 +50,17 @@ export function serveStoppingItems(
     const current = () => !contents.isDestroyed() && drawings.get(contents) === drawing;
     while (current() && performance.now() < drawing.until) {
       const { item } = drawing;
-      const still = setTimeout(() => current() && stop(item), STILL_MS);
+      let late: DrawnItem | null = null;
+      const still = setTimeout(() => {
+        if (!current()) return;
+        // Another tab may have begun to draw since the page was asked.
+        late = drawing.item;
+        stop(late);
+      }, STILL_MS);
       // Answered once the page's own thread is free.
       await contents.executeJavaScript("0").finally(() => clearTimeout(still));
       if (!current()) return;
-      goesOn(item);
+      goesOn(late ?? item);
       await new Promise((resolve) => setTimeout(resolve, ASK_EVERY_MS));
     }
     if (drawings.get(contents) === drawing) drawings.delete(contents);

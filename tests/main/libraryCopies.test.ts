@@ -197,28 +197,34 @@ describe("an update", () => {
     db.close();
   }
 
-  it("copies the database first, and that copy opens in the new version through its migrations", async () => {
-    const older = await createTempDataFolder();
-    atVersion(older, ALPHA_10);
-    const seen: string[] = [];
-    const log = { ...quiet, info: (event: string) => void seen.push(event) };
+  it.each([
+    ["alpha.10", ALPHA_10],
+    ["a version before AIs connected", 50],
+  ])(
+    "copies the database of %s first, and that copy opens in the new version through its migrations",
+    async (_from, version) => {
+      const older = await createTempDataFolder();
+      atVersion(older, version);
+      const seen: string[] = [];
+      const log = { ...quiet, info: (event: string) => void seen.push(event) };
 
-    await migrateOffThread(older, log, () => undefined);
+      await migrateOffThread(older, log, () => undefined);
 
-    expect(seen).toContain("libraryCopy.madeBeforeUpdate");
-    const copies = libraryCopiesIn(older);
-    expect(copies).toMatchObject([{ beforeUpdate: true }]);
-    const [copy] = copies;
-    if (!copy) throw new Error("No copy.");
-    const inside = new DatabaseSync(libraryCopyPath(older, copy), { readOnly: true });
-    expect(inside.prepare("PRAGMA user_version").get()).toEqual({ user_version: ALPHA_10 });
-    inside.close();
+      expect(seen).toContain("libraryCopy.madeBeforeUpdate");
+      const copies = libraryCopiesIn(older);
+      expect(copies).toMatchObject([{ beforeUpdate: true }]);
+      const [copy] = copies;
+      if (!copy) throw new Error("No copy.");
+      const inside = new DatabaseSync(libraryCopyPath(older, copy), { readOnly: true });
+      expect(inside.prepare("PRAGMA user_version").get()).toEqual({ user_version: version });
+      inside.close();
 
-    restoreLibraryCopy(older, copy);
-    await expect(migrateOffThread(older, quiet, () => undefined)).resolves.toBe("migrated");
-    expect(await titles(older)).toEqual(["Harbour"]);
-    expect(libraryCopiesIn(older)).toHaveLength(1);
-  });
+      restoreLibraryCopy(older, copy);
+      await expect(migrateOffThread(older, quiet, () => undefined)).resolves.toBe("migrated");
+      expect(await titles(older)).toEqual(["Harbour"]);
+      expect(libraryCopiesIn(older)).toHaveLength(1);
+    },
+  );
 
   it("makes none for a new Library, or when the database is current", async () => {
     const dataDir = await createTempDataFolder();

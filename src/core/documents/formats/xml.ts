@@ -221,9 +221,9 @@ export async function* streamElements(
     if (awaited !== "") {
       pieces.push(chunk);
       held += chunk.length;
-      if (held > MAX_PART_BYTES) throw tooLargeToOpen(MAX_PART_BYTES / 1024 / 1024);
       const searched = tail + chunk;
       if (!searched.includes(awaited)) {
+        if (held > MAX_PART_BYTES) throw tooLargeToOpen(MAX_PART_BYTES / 1024 / 1024);
         tail = searched.slice(-awaited.length);
         continue;
       }
