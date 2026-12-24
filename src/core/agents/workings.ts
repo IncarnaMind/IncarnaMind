@@ -282,7 +282,7 @@ export function createWorkOut(deps: WorkOutDeps) {
         mindIds: read?.read.mindIds ?? [],
       },
       worked: workedRun(run, counted, false),
-      wrote: run.output.literals.filter((each) => !isNoData(each.value, rows.length)),
+      wrote: run.output.literals.filter((each) => !isNoData(each, rows.length, run.code)),
       unbacked: workedRun(run, counted, true),
       gives: runGives(run, counted !== null),
       backs: new Set(),

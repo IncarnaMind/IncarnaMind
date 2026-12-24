@@ -3,6 +3,7 @@
  * holds the same rows, so only the file's name or its folder tells one month's from another's.
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import { periodsAsked } from "../../src/core/agents/ownPeriodPassages";
 import { buildAgentShim } from "../helpers/agents";
 import { grouped, monthFile, wordOf } from "../helpers/annualReports";
 import { type Given, givenFor } from "../helpers/givenPassages";
@@ -156,6 +157,23 @@ describe("the sources of the period a report is for", () => {
     },
     120_000,
   );
+
+  // protects=a year's column is asked for its own year, whatever year the report is; fails_when=2025's cell of a 2026 report is judged against 2026's figures alone, or a month's row takes the report's year
+  it("asks a cell under a year's heading for that year", () => {
+    const own = [{ year: 2026 }];
+    const cell = (column: string, row: string) =>
+      periodsAsked({ n: 1, text: `${row}: 4,539,455`, column, row }, own, undefined);
+    expect(cell("2025", "North")).toEqual([{ year: 2025 }]);
+    expect(cell("2025年", "华北")).toEqual([{ year: 2025 }]);
+    expect(cell("2025", "March")).toEqual([{ year: 2025, part: "m3" }]);
+    expect(cell("March", "North")).toEqual([{ year: 2026, part: "m3" }]);
+    expect(cell("2025 orders", "North")).toEqual(own);
+    const row = { n: 1, text: "North — 2025: 4,539,455; 2026: 4,934,190" };
+    const frame = { id: 1, headers: "Region | 2025 | 2026" };
+    expect(periodsAsked(row, own, frame)).toEqual(
+      expect.arrayContaining([{ year: 2025 }, { year: 2026 }]),
+    );
+  });
 
   // protects=two files of one name reach the AI told apart by their folder's name, never the path; fails_when=both are only "Sales", the path goes along, or a file whose name is its own carries its folder
   it("tells files of one name apart by their folder", async () => {

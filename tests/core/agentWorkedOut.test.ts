@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { AnalysisRuntime } from "../../src/core/adapters";
 import { workedFrom } from "../../src/core/agents/ownWorking";
-import { NOT_DATA } from "../../src/core/agents/runBacking";
+import { isNoData, NOT_DATA } from "../../src/core/agents/runBacking";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import type { Citation } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -1150,6 +1150,31 @@ describe("the numbers a working may write that no quote gives (#3661)", () => {
       ok: false,
       problem: expect.stringMatching(/^4 is written into the expression/),
     });
+    for (const [expression, figure] of [
+      ["(m0 + m1 + m2) * 3", "270"],
+      ["3 * (m0 + m1 + m2)", "270"],
+      ["m0 + m1 + m2 + 3", "93"],
+      ["(3 + m0 + m1 + m2) / 3", "31"],
+    ] as const) {
+      expect(average(expression, figure), expression).toMatchObject({
+        ok: false,
+        problem: expect.stringMatching(/^3 is written into the expression/),
+      });
+    }
+  });
+
+  // protects=a run's average over its twelve sheets stands, and a price of 12 no quote gives doesn't; fails_when=the count is refused for a label or comment that writes it too, or a price passes for the count
+  it.each([
+    ['result("mean", total / 12, "Average of 12 months")  # 12 sheets', true],
+    ["mean = round(total /12, 2)", true],
+    ["if len(months) == 12:\n  mean = total / 12", true],
+    ["price = 12\nsales = units * price", false],
+    ["sales = units * 12", false],
+    ["sales = 12 * units / 12", false],
+    ["sales = total(units, price=12)", false],
+  ])("tells the count in a run's code from a price: %s", (code, counts) => {
+    expect(isNoData({ text: "12", value: 12 }, 12, code)).toBe(counts);
+    expect(isNoData({ text: "12", value: 12 }, 11, code)).toBe(false);
   });
 
   // protects=a working may write without a quote only the numbers a run's code may (counting, halves, percentages); fails_when=one list grows and the other doesn't

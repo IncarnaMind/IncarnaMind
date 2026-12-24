@@ -77,14 +77,14 @@ export function workedFrom(
   const worked = workPlain({ inputs: plainInputs, formula: expression, shown: figure });
   if ("problems" in worked) return { ok: false, problem: worked.problems.join("; ") };
   const quotes = [...withVerdict, ...inputCitations].map((each) => each.quote);
-  const wrote = worked.literals.filter((each) => !isNoData(each.value, inputs.length));
+  const wrote = worked.literals.filter((each) => !isNoData(each, inputs.length, expression));
   // A quote cited with the verdict that gives a written number is read as the inputs' are: its
   // Document's version is recorded, and must be one the check may read.
   const backers = withVerdict.filter((c) => wrote.some((each) => quoted(each.value, [c.quote])));
   const written = [
     ...new Set(
       worked.literals.flatMap((e) =>
-        isNoData(e.value, inputs.length) || quoted(e.value, quotes) ? [] : [e.text],
+        isNoData(e, inputs.length, expression) || quoted(e.value, quotes) ? [] : [e.text],
       ),
     ),
   ];

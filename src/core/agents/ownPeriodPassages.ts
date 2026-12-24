@@ -100,13 +100,17 @@ export function periodsAsked(
   const named = periodsNamed(sentence.text, own[0]);
   const ofText = FIGURE.test(sentence.text) || named.length > 0 ? [...own, ...named] : [];
   const byTable = periodOfTable(frame) ?? own[0];
-  const headed = (cells: readonly (string | undefined)[]) =>
+  const headed = (cells: readonly (string | undefined)[], table = byTable) =>
     cells.flatMap((cell) => {
       const period = cell ? periodOfCell(cell) : null;
-      return period?.part ? [{ ...partFor(period.part, byTable), ...period }] : [];
+      if (!period || period.unsure) return [];
+      return [period.part ? { ...partFor(period.part, table), ...period } : period];
     });
-  const ofCell = headed([sentence.column, sentence.row]);
-  if (ofCell.length > 0) return ofCell;
+  // "March" under "2025" is March 2025, whatever year the table is for.
+  const itsYear = headed([sentence.column, sentence.row]).find((each) => !each.part);
+  const ofCell = headed([sentence.column, sentence.row], itsYear);
+  const months = ofCell.filter((each) => each.part);
+  if (ofCell.length > 0) return months.length > 0 ? months : ofCell;
   // A file's table is asked by the row, so its figures are of every period the columns name.
   return [...headed((frame?.headers ?? frame?.firstRow ?? "").split("|")), ...ofText];
 }

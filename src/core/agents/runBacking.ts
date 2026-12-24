@@ -16,12 +16,35 @@ import { type RunFigure, sheetOf } from "./runSource";
  */
 export const NOT_DATA: readonly number[] = [0, 1, 2, -1, 100];
 
+const TEXTS_AND_COMMENTS = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#.*$/gm;
+
+/** Whether `code` divides by the number `text` or only counts with it, wherever it writes it. */
+const countsWith = (text: string, written: string): boolean => {
+  const code = written.replace(TEXTS_AND_COMMENTS, '""');
+  const number = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const places = [...code.matchAll(new RegExp(`(?<![\\w.])${number}(?![\\w.])`, "g"))];
+  return (
+    places.length > 0 &&
+    places.every(({ index }) => {
+      const before = code.slice(0, index).trimEnd();
+      const after = code.slice(index + text.length).trimStart();
+      if (/[/÷]$/.test(before)) return true;
+      return /(?:[([,:]|[=!<>]=|[<>])$/.test(before) && !/^[-+*/%×÷−]/.test(after);
+    })
+  );
+};
+
 /**
  * Whether a number a working or a run writes itself gives no data: the count of what it read too,
- * which an average over the months of a year divides by.
+ * where the code divides by it, as an average does, or counts with it (`range(12)`). A price or a
+ * rate that happens to equal the count multiplies, is added or is given a name.
  */
-export const isNoData = (value: number, inputs: number): boolean =>
-  NOT_DATA.includes(value) || (inputs > 2 && value === inputs);
+export const isNoData = (
+  { text, value }: { text: string; value: number },
+  inputs: number,
+  code: string,
+): boolean =>
+  NOT_DATA.includes(value) || (inputs > 2 && value === inputs && countsWith(text, code));
 
 /** Whether a number a working or a run wrote itself stands, by its digits, in one of `quotes`. */
 export const quoted = (value: number, quotes: readonly string[]) =>
