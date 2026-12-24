@@ -334,6 +334,9 @@ for (const language of ["en", "zh-CN"] as const) {
       if (!saved || !done) throw new Error("The export's line or the undo line isn't drawn.");
       expect(done.y + done.height).toBeLessThanOrEqual(saved.y);
       await capture(window, `folder-collected-${language}`);
+      const beside = window.getByTestId("tab-group").last();
+      await pointAndClick(window, beside.getByTestId("tab-close"));
+      await expect(window.getByTestId("tab-group")).toHaveCount(1);
 
       // Cite as: the kind of source changes, is kept, and Undo takes it back.
       const typeNow = async () =>
