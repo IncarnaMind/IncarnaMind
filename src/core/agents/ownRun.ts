@@ -6,22 +6,18 @@
  * from the link route; the windows hear how it ended. An agent that can't run it so, or no agent at
  * all, leaves the check to the link.
  */
-import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
+import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
-import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
+import { hasUnlanded, markRefused } from "../answers/checks/judgedOutside";
 import type {
   AgentPairing,
   MindCheckEarly,
   OwnAiCheckEnd,
   OwnAiCheckProblem,
-  OwnAiCheckProgress,
-  OwnAiCheckQuiet,
   OwnAiCheckStart,
   OwnAiCheckStarted,
-  ReplyCheckEnd,
 } from "../api";
 import { TranslatableError } from "../errors";
-import type { UsageEventFields } from "../usageEvents";
 import {
   CHECK_RUN_TOOLS,
   type CheckRefusalCause,
@@ -33,9 +29,8 @@ import {
 import { createCheckPlaces, MOST_RUNS } from "./checkPlaces";
 import { type CheckRunGrant, endGrant, openRunGrant } from "./checkRunGrant";
 import { clientWaitsForToolsListed } from "./clients";
-import type { DocumentsToCheckAgainst } from "./documentsToCheckAgainst";
 import { isNewerVersionCheckStop } from "./newerVersionCheck";
-import { type NoteCheckShareLease, standaloneNoteCheckShare } from "./noteCheckShares";
+import { standaloneNoteCheckShare } from "./noteCheckShares";
 import { emptyScopeRefusal } from "./ownAiCheckStarted";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { createCheckClock } from "./ownCheckClock";
@@ -78,106 +73,9 @@ import {
 export { type OwnAiNoteCheck, type OwnAiNoteCheckEnd, ownAiClientOf } from "./ownRunPrompts";
 
 import { createRunLeave } from "./ownRunLeave";
-import {
-  type RequestTraceStore,
-  traceBackgroundCheck,
-  traceError,
-  traceForRun,
-} from "./requestTrace";
-
-type HeldBack = "access" | "local-mode" | "taken-back";
-
-export interface OwnAiChecksOptions extends DocumentsToCheckAgainst {
-  runner: OwnAiRunner | undefined;
-  requestTraces?: RequestTraceStore;
-  /**
-   * The agents a Check of this target may run on now, the one connected or used last first: a
-   * Note's or file's own Check may go where asking may not (#4292).
-   */
-  askable(target: CheckTarget): AgentPairing[];
-  /** `called`: each call the run's own connections make, and no other connection's (#3955). */
-  checkGrant(
-    pairingId: string,
-    mindId: string,
-    stopped?: () => boolean,
-    share?: CheckShare,
-    called?: (call: RunCall) => void,
-    onRepeated?: CheckRun["onRepeated"],
-    runPrefix?: string,
-    stoppedFor?: CheckRun["stoppedFor"],
-    onShareTask?: (task: string) => void,
-    requestTrace?: CheckRun["requestTrace"],
-    narrow?: CheckRun["narrow"],
-    extras?: Pick<CheckRun, "onShareChanged" | "nothingAsked" | "allDocuments">,
-  ): CheckRunGrant;
-  /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
-  acquireShare?(mindId: string): NoteCheckShareLease;
-  replyCheckGrant?(
-    pairingId: string,
-    turnId: string,
-    scopeMindId: string,
-    stopped?: () => boolean,
-    called?: (call: RunCall) => void,
-    onRepeated?: CheckRun["onRepeated"],
-    runPrefix?: string,
-    stoppedFor?: CheckRun["stoppedFor"],
-    requestTrace?: CheckRun["requestTrace"],
-  ): CheckRunGrant;
-  /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
-  ensureReachable?(): Promise<void>;
-  /**
-   * Asks once for a connection made before this existed; false: the User said no, or took the
-   * consent back in Settings › Privacy, which never asks again.
-   */
-  consented(pairing: AgentPairing): Promise<boolean>;
-  /** Why a run of the agent for the Note may no longer go on, or null while it may. */
-  heldBack(pairing: AgentPairing, target: CheckTarget): HeldBack | null;
-  /** True when the Note was written by a newer IncarnaMind and cannot be edited (#4392). */
-  mindReadOnly?(mindId: string): boolean;
-  /** About how many of the Note's sentences hold no result yet. */
-  toJudge?(mindId: string): number;
-  /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
-  progress(mindId: string, share: CheckShare): { done: number; total: number; pending?: number };
-  /** Unlanded sentences currently held by any live draw of `share`, on the Note as it stands now. */
-  heldEarly?(mindId: string, share: CheckShare): MindCheckEarly["sentences"];
-  /** Emits the sentences currently being checked so windows draw `EarlyMark` spinners (#4036). */
-  checkingEarly?(event: MindCheckEarly): void;
-  /** Calls `listener` whenever `mindId`'s Note content updates; returns its unsubscribe. */
-  onMindUpdate?(mindId: string, listener: () => void): () => void;
-  /**
-   * Marks the sentences its runs, by `runPrefix`, left unrepaired from unretainable evidence as not
-   * checked, and returns the count (#3961).
-   */
-  finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
-  /** How long a check may go without a new result: 15 minutes unless a test says. */
-  checkMs?: number;
-  /** The most programs the checks of Notes and files run at once in all; 8 unless the host says. */
-  mostPrograms?: number | undefined;
-  /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
-  onReachChange(listener: () => void): () => void;
-  started?(event: OwnAiCheckStarted): void;
-  ended(end: OwnAiCheckEnd): void;
-  /** How many of a Note's sentences its check has judged, as each report lands. */
-  progressed?(progress: OwnAiCheckProgress): void;
-  /** Nothing has come from a check's program for a minute, or something came again (#4995). */
-  quiet?(event: OwnAiCheckQuiet): void;
-  replyEnded?(end: ReplyCheckEnd): void;
-  titleOf(mindId: string): string;
-  /** Clock in milliseconds, for `check_run` duration bands (#4048); defaults to `Date.now`. */
-  clock?(): number;
-  /** Whether usage data is being collected right now, checked at start and finish (#4048). */
-  usageEnabled?(): boolean;
-  /** Called when a button-started check settles, for `check_run` usage data (#4048). */
-  onCheckRun?(fields: UsageEventFields<"check_run">): void;
-  /** Called when a run fails in a way that says the program's sign-in or binary changed. */
-  onPreflightInvalidated?(client: OwnAiClient): void;
-  /** Whether a pairing exists only from the Settings › AI tick (no external link setup). */
-  isTickedOnly?(pairing: AgentPairing): boolean;
-  /** Shared set of programs seen installed in this session across Ask and Check (#4260). */
-  everInstalled?: Set<OwnAiClient>;
-  lifetime: AbortSignal;
-  log: Logger;
-}
+import type { OwnAiChecksOptions } from "./ownRunOptions";
+import { createRelay, type RelayTurn } from "./ownRunRelay";
+import { traceBackgroundCheck, traceError, traceForRun } from "./requestTrace";
 
 type CheckObservation = ReturnType<typeof observeCheck>;
 
@@ -443,6 +341,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       told = resolve;
     });
     let runs = 0;
+    let handedOn = 0;
     let live = 0;
     let endedEarly = 0;
     let firstEnd: OwnAiEnd | null = null;
@@ -506,7 +405,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
      * leaves them to one more run, up to a bound.
      */
     const orphansLeft = (): boolean => {
-      if (!wholeNote || !shareLease || stopped() || lost || halted() || runs >= MOST_RUNS * 2)
+      if (
+        !wholeNote ||
+        !shareLease ||
+        stopped() ||
+        lost ||
+        halted() ||
+        runs - handedOn >= MOST_RUNS * 2
+      )
         return false;
       const released = shareLease.releaseOwn();
       if (released) feedback?.syncEarly();
@@ -522,10 +428,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const place = wholeNote
       ? places.join({
           helps: () => begun && !stopped() && !halted() && moreToDraw(),
-          start: runOne,
+          start: () => void runOne(),
         })
       : undefined;
     const runsFor = (total: number) => place?.needs(total);
+    const newTurn = createRelay(() => {
+      if (stopped() || halted() || !place?.roomToHandOn()) return null;
+      handedOn += 1;
+      return runOne(true);
+    });
 
     /** The check is to judge some sentences, and each the Note still holds has a result. */
     const judgedAll = () => {
@@ -644,7 +555,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       }
     }
 
-    function runOne(): void {
+    function runOne(goesOn = false): RelayTurn {
+      const turn = newTurn();
       runs += 1;
       live += 1;
       const run = runs;
@@ -681,10 +593,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         onRepeated: onRunRepeated,
         runPrefix,
         stoppedFor,
-        onShareTask(task) {
+        onShareTask(task, workbook) {
+          // Each session is given a workbook's sheets whole, so a new one would cost more.
+          if (share && !workbook) turn.drew(share.left, hasUnlanded(share, runTasks));
           runTasks.add(task);
           shareLease?.claim(task);
         },
+        handedOn: turn.handedOn,
+        goesOn,
         requestTrace: runTrace?.current,
         narrow,
         onShareChanged: (kind) => feedback?.onShareChanged(kind),
@@ -698,7 +614,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const waitForToolsListed = clientWaitsForToolsListed(client)
         ? runGrant.waitForToolsListed
         : undefined;
-      place?.taken();
+      place?.taken(goesOn);
       void leaving
         .run(runner, {
           client,
@@ -741,6 +657,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         })
         .then(async (end) => {
           place?.given();
+          if (end.kind === "failed") turn.failed();
           // End this run's grant as soon as it settles so its token never outlives its run (#3961).
           await endRunGrant();
           quiet?.settled(run);
@@ -755,7 +672,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           }
           live -= 1;
           if (first) firstEnd = end;
-          if (leaving.left()) endedEarly += 1;
+          if (leaving.left() || turn.handedOn()) endedEarly += 1;
           if (
             !runStop.signal.aborted &&
             end.kind === "failed" &&
@@ -800,6 +717,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           }
         })
         .finally(() => places.fill());
+      return turn;
     }
 
     runOne();

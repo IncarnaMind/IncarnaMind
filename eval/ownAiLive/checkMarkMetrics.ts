@@ -75,19 +75,20 @@ export function countSettledMarks(snapshot: MindContentSnapshot | null): number 
   }
 }
 
-export function computeLongestGapMs(landingsMs: readonly number[], totalMs: number): number {
-  const clampedTotal = Math.max(0, Math.round(totalMs));
-  if (landingsMs.length === 0) return clampedTotal;
-  const sorted = [...landingsMs].map((ms) => Math.max(0, Math.round(ms))).sort((a, b) => a - b);
-  let longest = sorted[0] ?? 0;
-  for (let i = 1; i < sorted.length; i += 1) {
-    const gap = (sorted[i] ?? 0) - (sorted[i - 1] ?? 0);
-    if (gap > longest) longest = gap;
+/** The longest time with no new mark, from the start to the end, and when it began. */
+export function longestGapOf(landingsMs: readonly number[], totalMs: number) {
+  const clamped = (ms: number) => Math.max(0, Math.round(ms));
+  let longest = { ms: 0, fromMs: 0 };
+  let from = 0;
+  for (const at of [...landingsMs.map(clamped).sort((a, b) => a - b), clamped(totalMs)]) {
+    if (at - from > longest.ms) longest = { ms: at - from, fromMs: from };
+    from = at;
   }
-  const tail = Math.max(0, clampedTotal - (sorted[sorted.length - 1] ?? 0));
-  if (tail > longest) longest = tail;
   return longest;
 }
+
+export const computeLongestGapMs = (landingsMs: readonly number[], totalMs: number): number =>
+  longestGapOf(landingsMs, totalMs).ms;
 
 /**
  * Tracks when settled verdict marks actually land on the Note via `mind.update` (#4036).

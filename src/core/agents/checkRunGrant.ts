@@ -2,7 +2,7 @@ import type { Logger } from "../adapters";
 import type { AgentLaunch } from "../api";
 import type { CheckRun } from "./askedChecks";
 import type { OwnAiRunRequest } from "./ownAiRunRequest";
-import type { OwnAiChecksOptions } from "./ownRun";
+import type { OwnAiChecksOptions } from "./ownRunOptions";
 import { type CheckTarget, widensToAllDocuments } from "./ownRunPrompts";
 
 export interface CheckRunGrant {
@@ -13,6 +13,11 @@ export interface CheckRunGrant {
   rules?: NonNullable<OwnAiRunRequest["rules"]>;
   end(): Promise<void>;
 }
+
+export type CheckRunExtras = Pick<
+  CheckRun,
+  "onShareChanged" | "nothingAsked" | "handedOn" | "goesOn" | "allDocuments"
+>;
 
 /** The grant one run of a check of `target` works on. */
 export function openRunGrant(
@@ -48,6 +53,8 @@ export function openRunGrant(
     {
       onShareChanged: run.onShareChanged,
       nothingAsked: run.nothingAsked,
+      handedOn: run.handedOn,
+      goesOn: run.goesOn,
       ...(widensToAllDocuments(target) && { allDocuments: true }),
     },
   );

@@ -2303,7 +2303,7 @@ export function createAgentAccess(
     page: (part: DrawnPart) => object,
     howOf: (holds: CheckHolds) => PageRules,
     includeUnchangedSheets = false,
-    onTask?: (task: string) => void,
+    onTask?: (task: string, workbook?: boolean) => void,
     conversation?: {
       scopeMindId: string;
       runKey: string;
@@ -2700,7 +2700,10 @@ export function createAgentAccess(
 
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
-      const { taskLimits, rollback } = claimSharedDraw(share, draws, deps);
+      const { taskLimits, rollback } = claimSharedDraw(share, draws, {
+        ...deps,
+        ...(grant?.kind === "check" && grant.goesOn && { checkFirstDrawFirstSessionOnly: true }),
+      });
       const drawn = deps.checkTask(
         mindId,
         checkReach(pairing),
@@ -2754,7 +2757,7 @@ export function createAgentAccess(
       });
       heldTasks.set(mindId, task);
       tasksGiven.push(task);
-      onTask?.(task);
+      onTask?.(task, sheetsKey !== null || hasWorkbookCells(drawn.value.sentences));
       let read: Awaited<ReturnType<typeof withPassages>>;
       try {
         read = await withPassages(mindId, drawn.value);
@@ -5980,8 +5983,8 @@ export function createAgentAccess(
               : undefined;
           // The call just after a check's rules came alone gives the page they had no room for.
           const afterAlone = rulesTracker.takeAfterAlone(mind.id, carried);
-          const shareTask = (drawnTaskId: string) => {
-            if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId);
+          const shareTask = (drawnTaskId: string, workbook?: boolean) => {
+            if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId, workbook);
             else if (grant?.kind === "conversation") hears?.onShareTask?.(mind.id, drawnTaskId);
           };
           // A Note with nothing left gives no sheets: there is no sentence to read them for, and
@@ -6281,6 +6284,7 @@ export function createAgentAccess(
                       unkept: 0,
                     },
                   }),
+                ...(!isConversation && sentences.length === 0 && { nothingAsked: true }),
               };
             }
             const longCount = drawn.value.tooLongCount ?? 0;
@@ -7264,7 +7268,8 @@ export function createAgentAccess(
             !drawReadOnly &&
             share &&
             task === heldTasks.get(mind.id) &&
-            (!isConversation || !asksFirst)
+            (!isConversation || !asksFirst) &&
+            !(grant?.kind === "check" && grant.handedOn?.())
           ) {
             if (isConversation) conversationHeld.delete(mind.id);
             if (isConversation && (again || changedCites.length > 0 || unknownCites.length > 0)) {
@@ -7307,8 +7312,8 @@ export function createAgentAccess(
                 (part) => drawnTask(mind, part, aside),
                 howOf,
                 false,
-                (drawnTaskId) => {
-                  if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId);
+                (drawnTaskId, workbook) => {
+                  if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId, workbook);
                   else if (grant?.kind === "conversation")
                     hears?.onShareTask?.(mind.id, drawnTaskId);
                 },

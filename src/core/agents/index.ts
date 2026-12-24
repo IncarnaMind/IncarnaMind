@@ -87,6 +87,7 @@ import {
   type RunGrant,
   replyTargetId,
 } from "./askedChecks";
+import type { CheckRunExtras } from "./checkRunGrant";
 import { sessionRules } from "./checkSessionRules";
 import { createAgentCitations } from "./citations";
 import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
@@ -1776,10 +1777,10 @@ export function createAgents(options: AgentsOptions) {
       onRepeated?: CheckRun["onRepeated"],
       runPrefix?: string,
       stoppedFor?: CheckRun["stoppedFor"],
-      onShareTask?: (task: string) => void,
+      onShareTask?: CheckRun["onShareTask"],
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
-      extras?: Pick<CheckRun, "onShareChanged" | "nothingAsked" | "allDocuments">,
+      extras?: CheckRunExtras,
     ) {
       askedChecks.withdraw(mindId);
       return checkGrantFor(pairingId, {

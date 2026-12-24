@@ -12,6 +12,8 @@ export const checkProgramsAtOnce = (memoryBytes: number): number =>
 /** About as many sentences as one run judges in good time; the most runs one check starts. */
 const SENTENCES_A_RUN = 15;
 export const MOST_RUNS = 4;
+/** The most programs a check runs beside those while one hands on to the next (#4036). */
+const MOST_HANDING_ON = 2;
 
 interface PlacedCheck {
   /** Whether another program beside those it runs would help it now: never once it was stopped. */
@@ -22,7 +24,9 @@ interface PlacedCheck {
 export interface CheckPlace {
   /** The check has about `sentences` to judge, so it wants a program for each few of them. */
   needs(sentences: number): void;
-  taken(): void;
+  /** Whether one more program may start to go on where another of the check's leaves off. */
+  roomToHandOn(): boolean;
+  taken(handedOn?: boolean): void;
   given(): void;
   leave(): void;
 }
@@ -34,10 +38,11 @@ export interface CheckPlace {
  */
 export function createCheckPlaces(most = MOST_PROGRAMS) {
   const checks = new Set<PlacedCheck & { running: number; started: number; wanted: number }>();
+  const full = () => [...checks].reduce((sum, each) => sum + each.running, 0) >= most;
   const fill = () => {
     for (;;) {
+      if (full()) return;
       const fewestFirst = [...checks].sort((a, b) => a.running - b.running);
-      if (fewestFirst.reduce((sum, each) => sum + each.running, 0) >= most) return;
       const next = fewestFirst.find((each) => each.started < each.wanted && each.helps());
       if (!next) return;
       next.start();
@@ -53,9 +58,10 @@ export function createCheckPlaces(most = MOST_PROGRAMS) {
           joined.wanted = Math.min(MOST_RUNS, Math.ceil(sentences / SENTENCES_A_RUN));
           fill();
         },
-        taken() {
+        roomToHandOn: () => !full() && joined.running < joined.wanted + MOST_HANDING_ON,
+        taken(handedOn = false) {
           joined.running += 1;
-          joined.started += 1;
+          if (!handedOn) joined.started += 1;
         },
         given() {
           joined.running -= 1;

@@ -28,10 +28,13 @@ export interface Given {
     text: string;
     cell?: string;
     row?: string;
+    column?: string;
+    frame?: number;
     clauses?: string[];
     passages?: string[];
     cited?: string[];
   }[];
+  frames?: { id: number; heading?: string; headers?: string; rowLine?: string }[];
   passages?: {
     ref: string;
     passageId: string;

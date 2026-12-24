@@ -105,7 +105,11 @@ export interface CheckRun {
   /** The Note's sentences this run draws from, with the runs beside it (#3946). */
   share?: CheckShare;
   /** Records each task this run draws on `share` so releasing unlanded work touches only its own (#4057). */
-  onShareTask?: (task: string) => void;
+  onShareTask?: (task: string, workbook?: boolean) => void;
+  /** Whether another run goes on in this one's place, so it is given no more pages (#4036). */
+  handedOn?(): boolean;
+  /** Whether this run goes on where another left off: its first page is a full one (#4036). */
+  goesOn?: boolean;
   /** Fires immediately when a shared Check draws, lands, or gives back tasks (#4036). */
   onShareChanged?: (kind: "drawn" | "landed" | "given-back") => void;
   /**

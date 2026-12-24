@@ -28,7 +28,7 @@ import {
   noteBlocksOf,
   wordFileOf,
 } from "./checkLongReport";
-import { computeLongestGapMs } from "./checkMarkMetrics";
+import { longestGapOf } from "./checkMarkMetrics";
 import {
   CANCEL_GRACE_MS,
   delay,
@@ -65,7 +65,7 @@ export interface CheckLongRun {
   given: number;
   use: CheckUse;
   firstMarkMs: number | null;
-  longestSilenceMs: number;
+  longestSilence: { ms: number; fromMs: number };
   endMs: number;
   items: JudgedItem[];
   errors: string[];
@@ -286,7 +286,7 @@ export async function runCheckLong(options: {
     given,
     use,
     firstMarkMs: landed[0] ?? null,
-    longestSilenceMs: computeLongestGapMs(landed, endMs),
+    longestSilence: longestGapOf(landed, endMs),
     endMs,
     items: judgeLongReport(
       state ? Uint8Array.from(state) : new Uint8Array([0, 0]),
@@ -366,7 +366,7 @@ export function renderCheckLongMarkdown(report: CheckLongReport): string {
     ...runs.map((run) => {
       const wrong = rightCalledWrong(run.items);
       const thirds = caughtByThird(run.items).map((each) => `${each.caught} of ${each.planted}`);
-      return `| ${nameOf(run)} | ${seconds(run.firstMarkMs)} | ${seconds(run.longestSilenceMs)} | ${seconds(run.endMs)} | ${thirds.join(" | ")} | ${wrong.filter((each) => each.kind === "sentence").length} | ${wrong.filter((each) => each.kind === "row").length} | ${run.items.filter((each) => each.says === "unmarked").length} |`;
+      return `| ${nameOf(run)} | ${seconds(run.firstMarkMs)} | ${seconds(run.longestSilence.ms)}, from ${seconds(run.longestSilence.fromMs)} | ${seconds(run.endMs)} | ${thirds.join(" | ")} | ${wrong.filter((each) => each.kind === "sentence").length} | ${wrong.filter((each) => each.kind === "row").length} | ${run.items.filter((each) => each.says === "unmarked").length} |`;
     }),
     "",
     "## First request of each session",
