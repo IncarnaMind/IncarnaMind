@@ -38,10 +38,10 @@ const SAID = {
     footnoted: "The night service carries 86 passengers on an average evening.",
     numbered: "Ferry staff grew to 57 people [2].",
     unsaved: "The council held 12 public meetings.",
-    list: "References",
+    list: "Sources",
     entries: [
       "[1] Kestrel Bay Council. The night service. 2025.",
-      `[2] Kestrel Bay Council. Ferry staff. 2025. ${SITE}/staff`,
+      "[2] Ferry staff, the council's page",
     ],
     words: {
       fare: "single fare",
@@ -62,8 +62,8 @@ const SAID = {
     footnoted: "夜间航班平均每晚运送86名乘客。",
     numbered: "渡轮员工增加到57人[2]。",
     unsaved: "市政府召开了12次公开会议。",
-    list: "参考文献",
-    entries: ["[1] 星港市政府. 夜间航班. 2025.", `[2] 星港市政府. 渡轮员工. 2025. ${SITE}/staff`],
+    list: "资料来源",
+    entries: ["[1] 星港市政府. 夜间航班. 2025.", "[2] 渡轮员工，市政府网页"],
     words: { fare: "单程票价", night: "夜间航班", staff: "渡轮员工", name: "星港" },
   },
 } as const;
@@ -126,7 +126,8 @@ function draft(language: SiteLanguage): Buffer {
       paragraph(said.numbered),
       line(said.unsaved, [[said.unsaved.slice(0, 4), "/meetings"]]),
       paragraph(said.list, { style: "Heading1" }),
-      ...said.entries.map((entry) => paragraph(entry)),
+      paragraph(said.entries[0]),
+      line(said.entries[1], [[said.entries[1].slice(4), "/staff"]]),
     ].join(""),
     footnotes: note("footnote", 1, [`${SITE}/night`]),
     rels: rels.join(""),

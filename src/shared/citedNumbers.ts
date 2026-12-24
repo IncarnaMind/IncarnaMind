@@ -76,6 +76,8 @@ export interface NumberedEntry {
   text: string;
   entry: string;
   blockIds: readonly string[];
+  /** Whether it says when or where it was published, as an item of any other numbered list needn't. */
+  published: boolean;
 }
 
 /**
@@ -87,7 +89,7 @@ export function numberedEntries(
   entries: readonly ParsedReference[],
   drawn: (blockId: string) => string | undefined,
 ): ReadonlyMap<number, NumberedEntry> {
-  const found: Omit<NumberedEntry, "entry">[] = [];
+  const found: Pick<NumberedEntry, "number" | "text" | "blockIds">[] = [];
   for (const { blockIds, texts, shaped } of entries) {
     const words = squashed(texts.join(" "));
     const written = NUMBER_START.exec(words)?.[0];
@@ -100,8 +102,14 @@ export function numberedEntries(
     found.push({ number, text, blockIds });
   }
   return new Map(
-    found
-      .filter(({ text }) => yearOf(text) !== null || DOI_IN_TEXT.test(text) || DATED.test(text))
-      .map((each) => [each.number, { ...each, entry: shortened(each.text) }]),
+    found.map((each) => [
+      each.number,
+      {
+        ...each,
+        entry: shortened(each.text),
+        published:
+          yearOf(each.text) !== null || DOI_IN_TEXT.test(each.text) || DATED.test(each.text),
+      },
+    ]),
   );
 }
