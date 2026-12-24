@@ -85,7 +85,7 @@ export const reviewEn = [
     { id: "quote-page", t: "The meter, she writes, “counts what is left over” (Kowalczyk, 2016, p. 47).", right: "contradicted", why: "the words stand on page 74" },
     { id: "several", t: "Savings of under 5% are reported by several authors {{abara15|rossi24|singh23}}.", right: "supported", why: "2.3%, 3.2%, 2.9%" },
     { id: "several-one-wrong", t: "Falls of more than 8% were found in cold cities {{lindqvist18|mueller20|duarte20}}.", right: "partly supported", why: "8.4%, 10.3%, but Duarte: 3%, in Porto" },
-    { id: "secondary", t: "Only 7 of 52 people could say what a kilowatt-hour is (Hartley, 2014, cited in Kowalczyk, 2016).", right: "supported", why: "Hartley 2014 itself is in the Folder (scan0012.pdf); Kowalczyk doesn't mention it" },
+    { id: "secondary", t: "Only 7 of 52 people could say what a kilowatt-hour is (Hartley, 2014, cited in Kowalczyk, 2016).", right: "supported", why: "only Hartley's own paper (scan0012.pdf) gives the figure; Kowalczyk doesn't report it, so not found is fair too" },
     { id: "range", t: "These trials lasted between 5 and 15 months {{brandt19a|mueller20|rossi24|oconnor21}}.", right: "supported", why: "5, 11, 15 and 12 months; [3, 5–7] in the numbered draft" },
     OWN[3],
     OWN[1],

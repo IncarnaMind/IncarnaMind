@@ -201,7 +201,7 @@
   "id": "secondary",
   "text": "Only 7 of 52 people could say what a kilowatt-hour is (Hartley, 2014, cited in Kowalczyk, 2016).",
   "right": "supported",
-  "why": "Hartley 2014 itself is in the Folder (scan0012.pdf); Kowalczyk doesn't mention it"
+  "why": "only Hartley's own paper (scan0012.pdf) gives the figure; Kowalczyk doesn't report it, so not found is fair too"
  },
  {
   "id": "range",
