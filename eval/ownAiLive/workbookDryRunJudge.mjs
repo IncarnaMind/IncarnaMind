@@ -88,6 +88,9 @@ function metricValueOnLine(column, line) {
 
 const isCorrectionLine = (line) => /post-audit correction for|审计更正（/i.test(line);
 
+/** A row its excerpt cuts lacks its last figures, so the whole one takes its place. */
+const isCutLine = (line) => /…$/.test(line);
+
 const isLedgerLine = (line) =>
   /revenue was|cargo throughput|active berths|assigned crew|营收为|货运量为|在用泊位|配员为|\bM\d+ was \d|指标\d+为\d/i.test(
     line,
@@ -104,7 +107,8 @@ function cacheAllTerminalEntries(entries, rowCache) {
       if (num) rowCache.set(`corr:${code}:m${num}`, e);
       continue;
     }
-    if (isLedgerLine(e.line) && !rowCache.has(code)) {
+    const held = rowCache.get(code);
+    if (isLedgerLine(e.line) && (!held || (isCutLine(held.line) && !isCutLine(e.line)))) {
       rowCache.set(code, e);
     }
   }

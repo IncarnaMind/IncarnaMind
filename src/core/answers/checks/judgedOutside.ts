@@ -63,6 +63,7 @@ import {
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
 import { type RetainVersion, retainedVersionProblem } from "../../documents/retention";
+import { inDifferentLanguages } from "../../documents/textLanguage";
 import { MindReadOnlyError } from "../../errors";
 import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
@@ -674,6 +675,18 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
   const written = explanationLanguage(explanation);
   return written !== null && written !== language;
 }
+
+/**
+ * Whether a result's explanation is asked for again, in the Note's language. What a supported
+ * sentence's quote in another language states is extra: its mark stands without it (#5125).
+ */
+const explainsInOther = (each: JudgedSentence, sentence: string, language: Language | null) =>
+  inOtherLanguage(each.explanation, language) &&
+  !(
+    each.verdict === "supported" &&
+    !each.replaced?.length &&
+    each.evidence.some(({ quote }) => inDifferentLanguages(quote ?? "", sentence))
+  );
 
 function workbookSheetsOf(
   blocks: Y.XmlFragment,
@@ -2257,7 +2270,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               continue;
             }
             if (each.sentBack === "now") {
-              if (explainAsked && inOtherLanguage(each.explanation, language)) {
+              if (explainAsked && explainsInOther(each, givenTextOf(sentence), language)) {
                 explainAsked.add(id);
                 explainToo.push(each.n);
               }
@@ -2555,7 +2568,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               item.each.sentBack !== "before" &&
               !explainAsked.has(item.id) &&
               item.result.verdict !== "not-checked" &&
-              inOtherLanguage(item.each.explanation, language)
+              explainsInOther(item.each, givenTextOf(item.sentence), language)
             ) {
               explainAsked.add(item.id);
               explainAgain.push(item.each.n);

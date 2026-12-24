@@ -114,6 +114,7 @@ test("Documents in one language say nothing of it, and a “not found” stands 
   });
   expect(pages).toHaveLength(1);
   expect(how[0]).not.toContain("The Documents are in");
+  expect(how[0]).not.toContain("what the quote states");
 });
 
 test.each([
@@ -139,6 +140,38 @@ test.each([
     expect(searched.pages).toHaveLength(1);
   },
 );
+
+const SAYS_ZH = "报告写明，销售额为12.4亿美元。";
+const REPORT_EN = `${CALL.slice(0, CALL.indexOf("下一个"))}\n\nSales came to $1.24 billion.`;
+
+test.each([
+  ["in the sentence's language is kept", SAYS_ZH],
+  ["left out leaves the mark as it is", undefined],
+  [
+    "in the quote's language is not asked for again",
+    "The report gives $1.24 billion for the year.",
+  ],
+])("what a supported sentence's foreign quote states, %s", async (_name, explanation) => {
+  const { pages, how, claims, states } = await check(
+    "集团收入为12.4亿美元。",
+    async (_agent, given) =>
+      (given.sentences ?? []).map(({ n }) => ({
+        n,
+        verdict: "supported",
+        cites: [
+          (given.passages ?? [])
+            .map(({ text }) => citeOf(text, "Sales came to $1.24 billion."))
+            .find(Boolean),
+        ],
+        ...(explanation && { explanation }),
+      })),
+    { "Report.md": REPORT_EN },
+  );
+  expect(how[0]).toContain("in the sentence's own language, that says what the quote states");
+  expect(pages).toHaveLength(1);
+  expect(states).toEqual(["supported"]);
+  expect(claims[0]?.check.says ?? null).toBe(explanation ?? null);
+});
 
 test("an amount written the other language's way brings its Passage with the sentence", async () => {
   const shown = async (sentence: string, said: string, filler: string[]) => {

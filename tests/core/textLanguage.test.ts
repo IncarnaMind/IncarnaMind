@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   detectLanguage,
   detectLanguages,
+  inDifferentLanguages,
   languageList,
 } from "../../src/core/documents/textLanguage";
 
@@ -107,4 +108,16 @@ describe("the languages a fair part of a text is in", () => {
   ])("%s", (_name, text, languages) => {
     expect(new Set(detectLanguages(text))).toEqual(new Set(languages));
   });
+});
+
+test("whether two texts are in different languages, a short one told by its script", () => {
+  for (const [one, other, differ] of [
+    ["集团收入为12.4亿美元。", "Sales came to $1.24 billion.", true],
+    ["Sales came to $1.24 billion.", "营业收入 | 1,240", true],
+    ["Sales came to $1.24 billion.", "Revenue | 1,240", false],
+    ["The Shenzhen office of 华为 moved in May.", "The office is moved to the port.", false],
+    ["Die Kosten der Lieferung sind nicht für das Jahr.", "The cost of the delivery is $4.", true],
+    ["集团收入为12.4亿美元。", "1,240", false],
+  ] as const)
+    expect(inDifferentLanguages(one, other), `${one} / ${other}`).toBe(differ);
 });
