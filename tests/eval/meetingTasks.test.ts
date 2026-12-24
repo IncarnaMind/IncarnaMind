@@ -147,6 +147,16 @@ describe("a finished note against the truth (#3602)", () => {
     expect(renderScores([score])).toContain("| **missing** | 0:21 |");
   });
 
+  test("a figure somebody gave about the account is not the article given to them", () => {
+    const figure =
+      "公众号关注三万一千多人，上个月涨了八百（小唐）。涨得多是因为写店里老台灯的那篇文章转发很多。";
+    const told = scored("zh-weekly", `## 宣传\n- ${figure}\n\n## 待办\n- 周哲：写公众号预告文章。`);
+    expect(byId(told, "c2")).toMatchObject({ who: "right", listed: true, stale: null });
+    expect(byId(scored("zh-weekly", `## 宣传\n- ${figure}`), "c2").entry).toBeNull();
+    const old = scored("zh-weekly", "## 待办\n- 小唐：写公众号预告文章。");
+    expect(byId(old, "c2").stale).toContain("小唐");
+  });
+
   test("a task told in prose is there, under no list; its owner may be the item above it", () => {
     const score = scored(
       "en-weekly",

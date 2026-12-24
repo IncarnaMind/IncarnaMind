@@ -478,7 +478,7 @@ export const TRUTH: Record<CallId, CallTruth> = {
         kind: "changed",
         what: "周哲写公众号文章，不是小唐",
         marks: ["c2", "c2b", "c2x", "c2y"],
-        about: [/公众号|预告/],
+        about: [/预告|公众号(?:的)?(?:文章|推文)|写.{0,4}公众号/],
         who: "周哲",
         day: null,
         was: { who: "小唐" },
