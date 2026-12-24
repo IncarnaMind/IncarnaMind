@@ -14,6 +14,11 @@ export function LinkAddress() {
   const { point, leave, show, blur, quiet } = tip;
 
   useEffect(() => {
+    // A dialog that opens on its first link says nothing of it: only the User's own Tab does.
+    let tabbed = false;
+    const key = (event: KeyboardEvent) => {
+      tabbed = event.key === "Tab";
+    };
     const move = (event: PointerEvent) => {
       const under = linkAt(event.target);
       if (under !== trigger.current) {
@@ -25,7 +30,7 @@ export function LinkAddress() {
     };
     const focus = (event: FocusEvent) => {
       const focused = linkAt(event.target);
-      if (!focused || focused !== event.target || !focused.matches(":focus-visible")) return;
+      if (!focused || focused !== event.target || !tabbed) return;
       trigger.current = focused;
       setLink(focused);
       blur();
@@ -35,15 +40,18 @@ export function LinkAddress() {
       if (event.target === trigger.current) blur();
     };
     const press = (event: PointerEvent) => {
+      tabbed = false;
       if (linkAt(event.target)) quiet();
     };
     document.addEventListener("pointermove", move, { passive: true });
     document.addEventListener("pointerdown", press, true);
+    document.addEventListener("keydown", key, true);
     document.addEventListener("focusin", focus);
     document.addEventListener("focusout", unfocus);
     return () => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("keydown", key, true);
       document.removeEventListener("focusin", focus);
       document.removeEventListener("focusout", unfocus);
     };
@@ -54,7 +62,7 @@ export function LinkAddress() {
   const address = shownAddress(link.href);
   if (address === null) return null;
   return (
-    <TipPopover anchor={link} tip={tip} through>
+    <TipPopover anchor={link} tip={tip} inert>
       <span data-testid="link-address" dir="ltr" className="line-clamp-3 break-all">
         {address}
       </span>

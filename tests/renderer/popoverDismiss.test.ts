@@ -139,6 +139,35 @@ describe("Popover outside-press and Escape dismissal (#4309)", () => {
     }
   });
 
+  // protects=Esc closes a dialog at once while a link's address shows over it; fails_when=a label that is only shown takes the Esc meant for the dialog, as the feedback dialog's first link did
+  test("one that is only shown goes on Escape and leaves the key to what it lies over", async () => {
+    const container = document.createElement("div");
+    const link = document.createElement("a");
+    page.body.append(link, container);
+    const heard: string[] = [];
+    const onKey = (event: Event) => heard.push(event.defaultPrevented ? "taken" : "free");
+    page.body.addEventListener("keydown", onKey);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            Popover,
+            { anchor: link, inert: true, onDismiss: (how) => heard.push(how) },
+            "harbour.example",
+          ),
+        );
+      });
+      pressEscape(link);
+      expect(heard.sort()).toEqual(["escape", "free"]);
+    } finally {
+      await act(async () => root.unmount());
+      page.body.removeEventListener("keydown", onKey);
+      link.remove();
+      container.remove();
+    }
+  });
+
   test("VirtualElement with contextElement (e.g. editor.view.dom) STILL dismisses when clicking inside contextElement", async () => {
     const editorDom = document.createElement("div");
     const paragraph = document.createElement("p");

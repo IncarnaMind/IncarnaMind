@@ -12,14 +12,14 @@ export function TipPopover({
   anchor,
   tip,
   id,
-  through = false,
+  inert = false,
   children,
 }: {
   anchor: HTMLElement;
   tip: Pick<ReturnType<typeof useTip>, "close" | "point" | "leave">;
   id?: string;
-  /** The pointer reaches what the bubble lies over, where that may be the next of its triggers. */
-  through?: boolean;
+  /** Only shown: the pointer reaches what the bubble lies over, and Esc what it is meant for. */
+  inert?: boolean;
   children: ReactNode;
 }) {
   const modal = useTopModal();
@@ -28,7 +28,7 @@ export function TipPopover({
       anchor={anchor}
       role="tooltip"
       id={id}
-      className={through ? "pointer-events-none" : ""}
+      inert={inert}
       onDismiss={tip.close}
       onPointerMove={tip.point}
       onPointerLeave={tip.leave}
