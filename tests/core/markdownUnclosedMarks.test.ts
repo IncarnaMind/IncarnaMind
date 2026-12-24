@@ -43,6 +43,21 @@ describe("a Markdown file of marks that nothing closes", () => {
     ]);
   });
 
+  it("keeps an address, or another link, in a link's words from being a link of its own", () => {
+    for (const words of [
+      "https://bank.example",
+      "<https://bank.example>",
+      "[bank](https://b.example)",
+    ])
+      expect(parseMarkdown(`[${words}](https://elsewhere.example)`)).toMatchObject([
+        {
+          inlines: [
+            { kind: "link", href: "https://elsewhere.example", children: [{ kind: "text" }] },
+          ],
+        },
+      ]);
+  });
+
   it("reads what is nested too deeply as words", () => {
     const source = `${">".repeat(100_000)} deep`;
     let block: Block | undefined = parseMarkdown(source)[0];

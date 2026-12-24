@@ -142,6 +142,8 @@ interface Context {
   vault: boolean;
   scan: Scanner;
   depth: number;
+  /** In a link's words, where an address or another link is words too. */
+  inLink?: boolean;
 }
 
 /** Whether a line starts a block, so it ends a paragraph before it. */
@@ -592,7 +594,7 @@ export function parseInlineMarkdown(source: string): Inline[] {
 /** Parses the inline Markdown in `source` from `start` to `end`. */
 function parseInlines(context: Context, start: number, end: number): Inline[] {
   if (tooDeep(context)) return start < end ? [{ kind: "text", start, end }] : [];
-  const { source, vault } = context;
+  const { source, vault, inLink } = context;
   const inlines: Inline[] = [];
   let textStart = start;
   let at = start;
@@ -673,11 +675,8 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
           inside.includes("@") && !/^mailto:/i.test(inside) && !inside.includes("//")
             ? `mailto:${inside}`
             : inside;
-        inlines.push({
-          kind: "link",
-          href,
-          children: [{ kind: "text", start: at + 1, end: close }],
-        });
+        const words: Inline = { kind: "text", start: at + 1, end: close };
+        inlines.push(inLink ? words : { kind: "link", href, children: [words] });
         at = close + 1;
         textStart = at;
         continue;
@@ -685,6 +684,7 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
     }
 
     if (
+      !inLink &&
       (char === "h" || char === "H" || char === "w" || char === "W") &&
       !isWordCharacter(source[at - 1])
     ) {
@@ -732,11 +732,13 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
           if (image) {
             inlines.push({ kind: "image", src: href, alt: source.slice(open + 1, closeBracket) });
           } else {
-            inlines.push({
-              kind: "link",
-              href: SAFE_LINK.test(href) ? href : null,
-              children: parseInlines(deeper(context), open + 1, closeBracket),
-            });
+            const children = parseInlines(
+              { ...deeper(context), inLink: true },
+              open + 1,
+              closeBracket,
+            );
+            if (inLink) inlines.push(...children);
+            else inlines.push({ kind: "link", href: SAFE_LINK.test(href) ? href : null, children });
           }
           at = after;
           textStart = at;

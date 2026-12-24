@@ -40,7 +40,7 @@ import { type DocxStyles, docxStyles } from "./docxStyles";
 import { type WordPicture, wordPicturesIn } from "./drawnPicture";
 import { mainRootOf, OfficePackage, partOfType, type Relationships } from "./officePackage";
 import { readStyleTable } from "./wordStyleTable";
-import { child, elements, local, parseXml, type XmlElement } from "./xml";
+import { child, descendants, elements, local, parseXml, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
 
 /** A section longer than this many characters is split into parts at paragraph ends. */
@@ -635,7 +635,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     headingStyles: [...styles.levels].filter(([, level]) => level > 0).map(([id]) => id),
     unreadable: pkg.unreadable,
     // One after the last of the text stands in the last section.
-    paragraphs: paragraphs.length,
+    paragraphs: body ? descendants(body, "w:p").length : 0,
     pictures: pictures.map((each) => ({ ...each, unit: Math.min(each.unit, sections) })),
     embedded: [...rels.values()].flatMap((rel) =>
       !rel.external && EMBEDDED_TYPES.some((type) => rel.type.endsWith(type))
