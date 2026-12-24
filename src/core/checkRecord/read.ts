@@ -121,7 +121,7 @@ export type TextOrigin = "user" | "ai" | "other";
 
 export interface RecordDocument {
   name: string;
-  /** The file's name where it is kept, or a web page's address; null once the Document is gone. */
+  /** The file's name where it is kept, or a web page's address and the day it was saved; null once the Document is gone. */
   file: string | null;
   deleted: boolean;
   /** In bytes, when this version is the file as it is now. */

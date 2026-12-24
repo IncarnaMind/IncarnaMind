@@ -6,6 +6,7 @@ import type { CheckItem, ClaimChange, OwnAiCheckEnd } from "../../src/core/api";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
+import type { TestAdapters } from "./core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "./documents";
 import { connectToFileCheck, type FileCheckClient } from "./fileChecks";
 import type { MindClient } from "./mindClient";
@@ -117,7 +118,11 @@ function inTurn(act: ReturnType<typeof checkingBy>): typeof act {
 export async function checkingCore(
   verdict: Verdict,
   dataDir?: string,
-  { now, oneRunAtATime = false }: { now?: () => Date; oneRunAtATime?: boolean } = {},
+  {
+    now,
+    oneRunAtATime = false,
+    webPages,
+  }: { now?: () => Date; oneRunAtATime?: boolean; webPages?: TestAdapters["webPages"] } = {},
 ) {
   const asked: Asked = {
     sentences: [],
@@ -133,7 +138,7 @@ export async function checkingCore(
   const own = runner(oneRunAtATime ? inTurn(check) : check);
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi: own.adapter, ...(now && { now }) },
+    { ownAi: own.adapter, ...(now && { now }), ...(webPages && { webPages }) },
     { modelSetUp: false, ...(dataDir !== undefined && { dataDir }) },
   );
   const { core } = started;

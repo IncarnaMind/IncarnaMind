@@ -108,6 +108,7 @@ export async function walkLinkedFolderParts<
     for (const doc of partKnown) if (ctx.settling?.(doc.path)) ctx.known.delete(doc.path);
     for (const file of files) {
       if (ctx.settling?.(file.path)) continue;
+      if (file.besidePage && !ctx.known.has(file.path)) continue;
       if (!file.onlineOnly || ctx.known.has(file.path)) {
         ctx.found.set(file.path, { ...file, owner: row });
       } else if (!ctx.downloading) {
