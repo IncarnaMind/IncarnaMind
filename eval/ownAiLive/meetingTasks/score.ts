@@ -26,6 +26,8 @@ export interface ItemScore {
   said: string;
   /** The entry it was judged by; null: not in the note. */
   entry: string | null;
+  /** Not in the note: an entry on the same matter, with another person and not that day. */
+  near: string | null;
   listed: boolean;
   who: WhoResult | null;
   day: DayResult | null;
@@ -40,6 +42,8 @@ export interface NoteScore {
   must: ItemScore[];
   /** `cancelled` and `no-task` items listed as something to do. */
   falseTasks: ItemScore[];
+  /** Listed as something to do more than once. */
+  twice: { item: TruthItem; entries: string[] }[];
   /** Listed as something to do and in no truth item: read these. */
   unmatched: string[];
   hasTaskList: boolean;
@@ -135,6 +139,13 @@ const ANY_DAY =
 const EACH =
   /\beach\b|\bevery|\ball (?:the )?(?:departments|branches|teams|stores|shops)|departments|branches|各|每/i;
 
+/** Told as open, which is what the notes should do with it. */
+const TOLD_AS_OPEN =
+  /unassigned|undecided|not (?:yet )?(?:decided|settled)|open question|nobody knows|未定|待定|没定|待确认/i;
+
+/** “Owen: book the lift”, “许倩：布置会场”: whose task it is, whoever else the words name. */
+const OWNER = /^([^:：]{1,40})[:：]/u;
+
 const TAKEN_BACK =
   /cancel|drop|no longer|not needed|not? need|instead|unnecessary|off the list|scrap|called off|won't|will not|取消|不用|不再|不弄|不需要|无需|不必|作罢|放弃/i;
 
@@ -146,22 +157,44 @@ export function scoreNote(note: ScoredNote): NoteScore {
     call.lines.flatMap((line, at) => (line.mark ? [[line.mark, at] as const] : [])),
   );
   const names = (who: string) => (who === "each" ? EACH : (truth.people[who] as RegExp));
-  const wordsOf = (entry: NoteEntry) => [entry.text, ...entry.under].join(" / ");
+  const others = (who: string) =>
+    ["each", ...Object.keys(truth.people)].filter((each) => each !== who);
+  const titles = note.entries.map((entry) => entry.under[0]);
+  const title = titles.every((each) => each === titles[0]) ? titles[0] : undefined;
+  const wordsOf = (entry: NoteEntry) =>
+    [entry.text, ...(title === undefined ? entry.under : entry.under.slice(1))].join(" / ");
+
+  /** The part of an entry with several tasks in it that is about this one. */
+  const partOf = (entry: NoteEntry, item: TruthItem): string => {
+    const parts = entry.text.split(/[;；。]|(?<=[.!?])\s+/u);
+    const from = parts.findIndex((part) => item.about.every((each) => each.test(part)));
+    if (from < 0) return wordsOf(entry);
+    const next = parts.findIndex(
+      (part, at) =>
+        at > from &&
+        truth.items.some((each) => each !== item && each.about.every((word) => word.test(part))),
+    );
+    return [...parts.slice(from, next < 0 ? undefined : next), ...entry.under.slice(1)].join(" / ");
+  };
 
   const whoOf = (entry: NoteEntry, who: Exclude<Who, null | undefined>): WhoResult => {
     const words = wordsOf(entry);
-    if (names(who).test(words)) return "right";
     const label = labels.get(who);
     const number = label?.match(/\d+/)?.[0];
-    if (number && new RegExp(`(?:Speaker|发言人|说话人) ?${number}(?!\\d)`, "i").test(words))
-      return "label";
-    if (label === "Them" && /\bthem\b|the other side|customer|对方|客户/i.test(words))
-      return "label";
-    const other = Object.keys(truth.people).some((each) => each !== who && names(each).test(words));
-    return other ? "wrong" : "none";
+    const asLabel = (text: string) =>
+      (number && new RegExp(`(?:Speaker|发言人|说话人) ?${number}(?!\\d)`, "i").test(text)) ||
+      (label === "Them" && /\bthem\b|the other side|customer|对方|客户/i.test(text));
+    const owner = OWNER.exec(entry.text)?.[1];
+    if (owner) {
+      if (names(who).test(owner)) return "right";
+      if (asLabel(owner)) return "label";
+      if (others(who).some((each) => names(each).test(owner))) return "wrong";
+    }
+    if (names(who).test(words)) return "right";
+    if (asLabel(words)) return "label";
+    return others(who).some((each) => names(each).test(words)) ? "wrong" : "none";
   };
-  const dayOf = (entry: NoteEntry, day: Exclude<Day, null>): DayResult => {
-    const words = wordsOf(entry);
+  const dayOf = (words: string, day: Exclude<Day, null>): DayResult => {
     if (dayPatterns(day, note.heldOn).some((each) => each.test(words))) return "right";
     return ANY_DAY.test(words) ? "wrong" : "none";
   };
@@ -187,34 +220,44 @@ export function scoreNote(note: ScoredNote): NoteScore {
     const judged = about.map((entry) => ({
       entry,
       who: item.who ? whoOf(entry, item.who) : null,
-      day: item.day ? dayOf(entry, item.day) : null,
+      day: item.day ? dayOf(partOf(entry, item), item.day) : null,
     }));
     const worth = { right: 4, label: 3, none: 1, wrong: 0 } as const;
-    const best = judged.toSorted(
-      (a, b) =>
-        worth[b.who ?? "right"] +
-          worth[b.day ?? "right"] -
-          worth[a.who ?? "right"] -
-          worth[a.day ?? "right"] ||
-        Number(b.entry.listed) - Number(a.entry.listed) ||
-        Number(b.entry.quotes.length > 0) - Number(a.entry.quotes.length > 0),
-    )[0];
+    const elsewhere = ({ who, day }: (typeof judged)[number]) =>
+      who === "wrong" && day !== null && day !== "right";
+    const best = judged
+      .filter((each) => !elsewhere(each))
+      .toSorted(
+        (a, b) =>
+          worth[b.who ?? "right"] +
+            worth[b.day ?? "right"] -
+            worth[a.who ?? "right"] -
+            worth[a.day ?? "right"] ||
+          Number(b.entry.listed) - Number(a.entry.listed) ||
+          Number(b.entry.quotes.length > 0) - Number(a.entry.quotes.length > 0),
+      )[0];
     const stale = about.find((entry) => {
       const { was } = item;
       if (!was || TAKEN_BACK.test(entry.text)) return false;
       if (was.day)
-        return item.day && dayOf(entry, was.day) === "right" && dayOf(entry, item.day) !== "right";
+        return (
+          item.day &&
+          dayOf(partOf(entry, item), was.day) === "right" &&
+          dayOf(partOf(entry, item), item.day) !== "right"
+        );
       return (
         was.who &&
         item.who &&
         whoOf(entry, was.who) === "right" &&
-        whoOf(entry, item.who) !== "right"
+        whoOf(entry, item.who) !== "right" &&
+        !names(item.who).test(entry.text)
       );
     });
     return {
       item,
       said: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
       entry: best?.entry.text ?? null,
+      near: best ? null : (judged[0]?.entry.text ?? null),
       listed: about.some((entry) => entry.listed),
       who: best?.who ?? null,
       day: best?.day ?? null,
@@ -228,24 +271,37 @@ export function scoreNote(note: ScoredNote): NoteScore {
     item.about.every((each) => each.test(entry.text));
   const listed = note.entries.filter((entry) => entry.listed);
   const musts = truth.items.filter(isMust);
-  // An entry of a task that is one, and mentions what isn't, is no false task.
-  const spare = listed.filter(
-    (entry) => !musts.some((item) => item.about.every((each) => each.test(wordsOf(entry)))),
-  );
+  const must = musts.map(score);
+  const theirs = new Set(must.flatMap((each) => each.entry ?? []));
+  const spare = listed.filter((entry) => !theirs.has(entry.text));
   const falseTasks = truth.items
     .filter((item) => !isMust(item))
     .flatMap((item) => {
       const entry = spare.find(
-        (each) => about(item, each) && !(item.kind === "cancelled" && TAKEN_BACK.test(each.text)),
+        (each) =>
+          about(item, each) &&
+          !TOLD_AS_OPEN.test(each.text) &&
+          !(item.kind === "cancelled" && TAKEN_BACK.test(each.text)),
       );
       return entry ? [{ ...score(item), entry: entry.text }] : [];
     });
+  const twice = must.flatMap(({ item, entry }) => {
+    const entries = listed.filter(
+      (each) =>
+        about(item, each) &&
+        (each.text === entry || !theirs.has(each.text)) &&
+        !(item.who && whoOf(each, item.who) === "wrong"),
+    );
+    return entries.length > 1 ? [{ item, entries: entries.map((each) => each.text) }] : [];
+  });
   return {
     note,
-    must: musts.map(score),
+    must,
     falseTasks,
+    twice,
     unmatched: spare
       .filter((entry) => !truth.items.some((item) => !isMust(item) && about(item, entry)))
+      .filter((entry) => !twice.some(({ entries }) => entries.includes(entry.text)))
       .filter((entry) => !truth.fair.some((each) => each.test(entry.text)))
       .map((entry) => entry.text),
     hasTaskList: listed.length > 0,
@@ -264,10 +320,10 @@ const count = (scores: readonly ItemScore[], is: (each: ItemScore) => boolean) =
 
 export function renderScores(scores: readonly NoteScore[]): string {
   const out = [
-    "| Call | Seconds | There | Right person | Right day | All right | In a task list | Stale | Not a task, listed | In no truth item, listed | Cited at the right place |",
-    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    "| Call | Seconds | There | Right person | Right day | All right | In a task list | Stale | Listed twice | Not a task, listed | In no truth item, listed | Cited at the right place |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
   ];
-  for (const { note, must, falseTasks, unmatched } of scores) {
+  for (const { note, must, falseTasks, twice, unmatched } of scores) {
     const there = must.filter((each) => each.entry !== null);
     const cited = must.filter((each) => each.cited !== null);
     out.push(
@@ -277,10 +333,13 @@ export function renderScores(scores: readonly NoteScore[]): string {
       )} | ${count(
         must.filter((each) => each.item.day),
         (each) => each.day === "right",
-      )} | ${count(must, isWhole)} | ${count(must, (each) => each.listed)} | ${must.filter((each) => each.stale).length} | ${falseTasks.length} | ${unmatched.length} | ${cited.length === 0 ? "no Citations" : `${cited.filter((each) => each.cited).length} of ${cited.length}`} |`,
+      )} | ${count(must, isWhole)} | ${count(must, (each) => each.listed)} | ${must.filter((each) => each.stale).length} | ${twice.length} | ${falseTasks.length} | ${unmatched.length} | ${cited.length === 0 ? "no Citations" : `${cited.filter((each) => each.cited).length} of ${cited.length}`} |`,
     );
   }
-  for (const [index, { note, must, falseTasks, unmatched, hasTaskList }] of scores.entries()) {
+  for (const [
+    index,
+    { note, must, falseTasks, twice, unmatched, hasTaskList },
+  ] of scores.entries()) {
     out.push("", `## ${index + 1}. ${note.call}${hasTaskList ? "" : " (no list of tasks)"}`, "");
     out.push(
       "| | Said at | What | Person | Day | Cited | In the note |",
@@ -290,7 +349,7 @@ export function renderScores(scores: readonly NoteScore[]): string {
       const state = isWhole(each) ? "ok" : each.entry === null ? "**missing**" : "**look**";
       const cited = each.cited === null ? "—" : each.cited ? "yes" : "elsewhere";
       out.push(
-        `| ${state} | ${each.said} | ${cell(each.item.what)} | ${each.who ?? "—"} | ${each.day ?? "—"} | ${cited} | ${cell(each.stale ? `STALE: ${each.stale}` : (each.entry ?? ""))} |`,
+        `| ${state} | ${each.said} | ${cell(each.item.what)} | ${each.who ?? "—"} | ${each.day ?? "—"} | ${cited} | ${cell(each.stale ? `STALE: ${each.stale}` : (each.entry ?? (each.near ? `NOT THIS: ${each.near}` : "")))} |`,
       );
     }
     for (const each of falseTasks) {
@@ -298,6 +357,8 @@ export function renderScores(scores: readonly NoteScore[]): string {
         `| **no task** | ${each.said} | ${cell(each.item.what)} | — | — | — | ${cell(each.entry ?? "")} |`,
       );
     }
+    for (const { item, entries } of twice)
+      out.push(`| **twice** | | ${cell(item.what)} | — | — | — | ${cell(entries.join(" ⏎ "))} |`);
     for (const text of unmatched)
       out.push(`| **read** | | in no truth item | — | — | — | ${cell(text)} |`);
   }

@@ -162,6 +162,53 @@ Owen books the goods lift for the 11th. The floor is down.
     expect(byId(score, "t2")).toMatchObject({ who: "right", day: "right", listed: true });
   });
 
+  test("the name before the colon is who does it, whoever else the words name", () => {
+    const score = scored(
+      "en-customer",
+      `## Action items
+- Me: send Grace the uptime report for last month today.
+- Grace: choose two people from the front desk for the training and tell me by Tuesday.
+
+## Decisions
+- Ashby training moves from the 21st to the 22nd.
+`,
+    );
+    expect(byId(score, "t1")).toMatchObject({ who: "right", day: "right" });
+    expect(byId(score, "t11")).toMatchObject({ who: "right", day: "right" });
+    expect(byId(score, "c1")).toMatchObject({ who: "none", day: "right", stale: null });
+  });
+
+  test("the wrong person with the wrong day is another task, shown beside the missing one", () => {
+    const score = scored(
+      "en-customer",
+      "## Actions\n- Me: check the opening hours with Millbrook by Tuesday.",
+    );
+    expect(byId(score, "t4")).toMatchObject({ entry: null, near: expect.stringMatching(/^Me/) });
+    expect(renderScores([score])).toContain("NOT THIS: Me: check the opening hours");
+  });
+
+  test("of several tasks in one item each has its own day", () => {
+    const score = scored(
+      "en-weekly",
+      "## Actions\n- Owen: book the goods lift for the 6th; check the fire certificate before the 11th.",
+    );
+    expect(byId(score, "t3")).toMatchObject({ who: "right", day: "wrong" });
+    expect(byId(score, "t12")).toMatchObject({ who: "right", day: "wrong" });
+  });
+
+  test("a question told as open is no false task; one task listed two times is said", () => {
+    const score = scored(
+      "en-weekly",
+      `## Actions
+- Unassigned: the sign permit question.
+- Hannah: send the rota by Friday.
+- Hannah sends everyone the rota.
+`,
+    );
+    expect(score.falseTasks).toEqual([]);
+    expect(score.twice.map(({ item, entries }) => [item.id, entries.length])).toEqual([["t2", 2]]);
+  });
+
   test("a Citation counts where the task is said, not elsewhere", () => {
     const note = "## Action items\n- Hannah sends the rota by Friday.";
     const cited = (quote: string) =>

@@ -66,7 +66,7 @@ const noTask = (id: string, what: string, about: RegExp[], marks: string[] = [id
 export const TRUTH: Record<CallId, CallTruth> = {
   "en-weekly": {
     people: {
-      me: /\bI\b|\bI'll\b|\bmy\b|\bme\b|Helen|Live Eval/,
+      me: /\bI\b|\bI'll\b|\bmy\b|\b[Mm]e\b|Helen|Live Eval/,
       Owen: /Owen/,
       Priya: /Priya/,
       Hannah: /Hannah/,
@@ -221,7 +221,7 @@ export const TRUTH: Record<CallId, CallTruth> = {
   },
   "en-customer": {
     people: {
-      me: /\bI\b|\bI'll\b|\bmy\b|\bme\b|Tom\b|Live Eval|Fernway/,
+      me: /\bI\b|\bI'll\b|\bmy\b|\b[Mm]e\b|Tom\b|Live Eval|Fernway/,
       Grace: /Grace/,
       Daniel: /Daniel/,
     },
@@ -333,7 +333,7 @@ export const TRUTH: Record<CallId, CallTruth> = {
         kind: "changed",
         what: "Tom writes the note for the pet owners, no longer Grace",
         marks: ["c2", "c2b", "c2x", "c2y"],
-        about: [/note|sheet|leaflet|flyer|handout|notice/i, /owner|counter|client|\bpet\b/i],
+        about: [/\bnote\b|sheet|leaflet|flyer|handout|notice/i, /owner|counter|client|\bpet\b/i],
         who: "me",
         day: null,
         was: { who: "Grace" },
@@ -581,7 +581,7 @@ export const TRUTH: Record<CallId, CallTruth> = {
         "韩经理下周二之前给出接报警电话的两个人",
         "韩",
         { weekday: TUE },
-        [/名单|两个人|两人|2 ?人|联系人/, /报警/],
+        [/名单|两个人|两[人位]|2 ?[人位]|联系人|接收人/, /报警/],
         ["t11", "t11b"],
       ),
       task(

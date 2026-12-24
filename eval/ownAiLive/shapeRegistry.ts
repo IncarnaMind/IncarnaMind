@@ -60,6 +60,7 @@ export interface NoteRepeatShapeContext {
 export interface DryRunSetupContext {
   spec: ProgramSpec;
   workspaceDir: string;
+  again?: boolean;
 }
 
 export interface DryRunSetupResult {
@@ -100,6 +101,10 @@ export interface DedicatedShapeContext {
   firstDrawFirstSessionOnly?: boolean;
   conversationFiles?: boolean;
   checkAfter?: boolean;
+  /** Of `meeting-tasks`: which calls, Write notes pressed again, the Transcript as a file. */
+  calls?: readonly string[];
+  again?: boolean;
+  transcriptAsFile?: boolean;
   keepData?: boolean;
   baseDataDir?: string;
   workbookCols?: number;

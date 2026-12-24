@@ -482,7 +482,8 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       }
       await core.stopMeeting(created.id);
       let transcriptDocumentId = "";
-      while (Date.now() < deadline) {
+      const savedBy = Math.max(deadline, Date.now() + 60_000);
+      while (Date.now() < savedBy) {
         const current = (await core.listMeetings()).find((m) => m.id === created.id);
         if (
           current?.transcript?.state === "saved" &&

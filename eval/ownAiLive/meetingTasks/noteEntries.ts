@@ -12,6 +12,8 @@ export interface NoteEntry {
   under: string[];
   /** In a list of tasks: under such a heading, a checkbox, or a row of a table that names owners. */
   listed: boolean;
+  /** Its checkbox: ticked or not; null without one. */
+  done?: boolean | null;
   /** What the note's Citations and checks beside it quote. */
   quotes: { quote: string; atMs: number | null }[];
 }
@@ -66,6 +68,7 @@ export function noteEntries(
       from: JSONContent | JSONContent[],
       parents: string[],
       listed: boolean,
+      done: boolean | null = null,
     ) => {
       const quotes: NoteEntry["quotes"] = [];
       quotesOf(from, transcriptId, quotes);
@@ -73,6 +76,7 @@ export function noteEntries(
         text: text.replace(/\s+/g, " ").trim(),
         under: [...headings.map((each) => each.text), ...parents],
         listed,
+        done,
         quotes,
       });
     };
@@ -106,7 +110,8 @@ export function noteEntries(
           const nested = content.filter((each) => /List$/.test(each.type ?? ""));
           const text = own.map(textOf).join(" ").trim();
           const listed = node.type === "taskItem" || underTasks(parents);
-          if (text) add(text, own, parents, listed && nested.length === 0);
+          const done = node.type === "taskItem" ? node.attrs?.checked === true : null;
+          if (text) add(text, own, parents, listed && nested.length === 0, done);
           walk(nested, text ? [...parents, text] : parents);
         } else if (node.type === "table") {
           const rows = content.map((row) => (row.content ?? []).map((cell) => textOf(cell).trim()));
@@ -140,7 +145,8 @@ export function entriesAsText(entries: readonly NoteEntry[]): string {
     const place = entry.under.join(" › ");
     if (place !== under) lines.push("", `[${place}]`);
     under = place;
-    lines.push(`${entry.listed ? "☐" : "·"} ${entry.text}`);
+    const box = entry.done === true ? "[x]" : entry.done === false ? "[ ]" : null;
+    lines.push(`${box ?? (entry.listed ? "- (task)" : "-")} ${entry.text}`);
   }
   return lines.join("\n").trim();
 }

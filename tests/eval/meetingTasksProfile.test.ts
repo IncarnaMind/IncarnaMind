@@ -15,17 +15,16 @@ const LOADER = [
   "./eval/ownAiLive/tsLoader.mjs",
 ];
 
-test("--shapes meeting-tasks writes notes on a whole call with no network, and they can be scored again (#3602)", async () => {
+test.concurrent("--shapes meeting-tasks writes notes on a whole call with no network, and they can be scored again (#3602)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "meeting-tasks-"));
   try {
     const args = [
       ...LOADER,
       ...["eval/ownAiLive/profile.ts", "--program", "claude-code", "--shapes", "meeting-tasks"],
-      ...["--dry-run", "--out", join(dir, "report.md")],
+      ...["--calls", "zh-weekly", "--dry-run", "--out", join(dir, "report.md")],
     ];
     await run(process.execPath, args, {
       cwd: ROOT,
-      env: { ...process.env, EVAL_MEETING_CALLS: "zh-weekly" },
     });
     const file = join(dir, "report.json");
     const report = JSON.parse(await readFile(file, "utf8")) as MeetingTasksReport;
@@ -46,4 +45,28 @@ test("--shapes meeting-tasks writes notes on a whole call with no network, and t
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}, 120_000);
+}, 180_000);
+
+test.concurrent("--again ticks and rewords tasks as the User, and says where each is listed after (#3602)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "meeting-tasks-again-"));
+  try {
+    const args = [
+      ...LOADER,
+      ...["eval/ownAiLive/profile.ts", "--program", "claude-code", "--shapes", "meeting-tasks"],
+      ...["--calls", "en-customer", "--again", "--dry-run", "--out", join(dir, "report.md")],
+    ];
+    await run(process.execPath, args, { cwd: ROOT });
+    const file = join(dir, "report.json");
+    const [note] = (JSON.parse(await readFile(file, "utf8")) as MeetingTasksReport).notes;
+    expect(note?.errors).toEqual([]);
+    // The scripted AI keeps what the User touched and lists every task again.
+    const boxes = note?.again?.after.map(({ did, places }) => [did, places.map((at) => at.box)]);
+    expect(boxes).toEqual([
+      ["ticked", ["done", "none"]],
+      ["ticked", ["done", "none"]],
+      ["reworded", ["open", "none"]],
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 180_000);
