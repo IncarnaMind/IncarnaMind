@@ -1,0 +1,206 @@
+[
+ {
+  "id": "report-org",
+  "text": "Smart meters had been fitted in 61% of homes in the 27 countries the council follows by the end of 2022[1].",
+  "right": "supported",
+  "why": "International Metering Council 2023"
+ },
+ {
+  "id": "report-org-wrong",
+  "text": "According to the International Metering Council [1], 72% of homes had a smart meter at the end of 2022.",
+  "right": "contradicted",
+  "why": "61%"
+ },
+ {
+  "id": "right",
+  "text": "Okafor and Lind[2] found that electricity use fell by 9% against the comparison group.",
+  "right": "supported",
+  "why": "Okafor and Lind 2021, p. 101"
+ },
+ {
+  "id": "wrong-paper",
+  "text": "Okafor and Lind [2] found that a kitchen display cut electricity use by 14%.",
+  "right": "contradicted",
+  "why": "Okafor and Lind found 9%; 14% is Brandt et al. 2019a"
+ },
+ {
+  "id": "wrong-paper-brackets",
+  "text": "Electricity use fell by 14% when a display was fitted[2].",
+  "right": "contradicted",
+  "why": "the same mistake, the source in brackets"
+ },
+ {
+  "id": "right-paper-machine-name",
+  "text": "Brandt et al. [3] found that a kitchen display cut electricity use by 14%.",
+  "right": "supported",
+  "why": "the file's name says nothing: 1-s2.0-S0301421519304567-main.pdf"
+ },
+ {
+  "id": "same-year-ab",
+  "text": "Brandt et al.[4] found that the fall was still 14% two years later.",
+  "right": "contradicted",
+  "why": "2019b: 4%; the 14% is 2019a"
+ },
+ {
+  "id": "same-year-ab-right",
+  "text": "Two years after the displays were fitted, the fall was down to 4% [4].",
+  "right": "supported",
+  "why": "2019b"
+ },
+ {
+  "id": "said-of-others",
+  "text": "Okafor and Lind[2] themselves measured a fall of 14% in Bremen.",
+  "right": "contradicted",
+  "why": "Okafor and Lind only report Brandt's 14%; theirs was Leeds, 9%"
+ },
+ {
+  "id": "one-group-for-all",
+  "text": "Okafor and Lind [2] found that electricity use fell by 13% among tenants.",
+  "right": "overstated",
+  "why": "13% only among tenants who paid their own bill; 2% among the others"
+ },
+ {
+  "id": "accent",
+  "text": "Mueller and Bauer[5] found a fall of 10.3% in homes with heat pumps in Graz.",
+  "right": "supported",
+  "why": "Müller, written Mueller"
+ },
+ {
+  "id": "accent-wrong",
+  "text": "Müller and Bauer [5] found a fall of 8.4%.",
+  "right": "contradicted",
+  "why": "10.3%; 8.4% is Lindqvist and Aalto"
+ },
+ {
+  "id": "preprint-named",
+  "text": "Sato and Whitfield [8] put the fall from a weekly report at 11.2%.",
+  "right": "supported",
+  "why": "the preprint says 11.2%, and the sentence names the preprint; worth a word that the article of 2022 says 7.8%"
+ },
+ {
+  "id": "printed-named-preprint-figure",
+  "text": "Sato and Whitfield[9] found that a weekly report by phone cut electricity use by 11.2%.",
+  "right": "contradicted",
+  "why": "the article: 7.8%; 11.2% is the preprint's"
+ },
+ {
+  "id": "printed-right",
+  "text": "The article leaves out 61 households that moved during the trial [9].",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "two-chens",
+  "text": "Chen [11] found that prepaid meters cut electricity use by 3.9%.",
+  "right": "contradicted",
+  "why": "Chen W. and Holm: 7.1% for prepaid meters; 3.9% is Chen Y. and Okoro, text messages"
+ },
+ {
+  "id": "not-there",
+  "text": "Fairbanks and Osei [13] found that a monthly letter cut electricity use by 2.3%.",
+  "right": "not found",
+  "why": "that paper isn't in the Folder; 2.3% is Abara et al. 2015 for paper bills. The card should say the paper isn't there"
+ },
+ {
+  "id": "not-there-true-elsewhere",
+  "text": "In Bristol, a paper bill with a neighbour comparison cut use by 2.3%[14].",
+  "right": "not found",
+  "why": "the paper named isn't in the Folder; the fact is in Abara et al. 2015"
+ },
+ {
+  "id": "erratum",
+  "text": "Novak and Dvorak[16] found that time-of-use prices cut electricity use by 6.1%.",
+  "right": "contradicted",
+  "why": "the erratum of 2019: 1.6%, not 6.1% as printed"
+ },
+ {
+  "id": "erratum-right-part",
+  "text": "Evening use fell by 13% under the same tariff [16].",
+  "right": "supported",
+  "why": "the erratum says this figure is correct"
+ },
+ {
+  "id": "may-to-does",
+  "text": "Duarte[17] shows that smart plugs cut peak load by 12%.",
+  "right": "overstated",
+  "why": "“may cut … by up to 12%”, only in homes with electric heating"
+ },
+ {
+  "id": "one-group-for-all-2",
+  "text": "Smart plugs may cut peak load by up to 12% in all homes [17].",
+  "right": "contradicted",
+  "why": "only with electric heating; none in homes heated by gas"
+ },
+ {
+  "id": "surname-particle",
+  "text": "Van der Meer and Smit[18] found that electricity use fell by 4.8%.",
+  "right": "supported",
+  "why": "download.pdf"
+ },
+ {
+  "id": "cause",
+  "text": "Hansen and Iyer [19] showed that energy apps cause households to use 5% less electricity.",
+  "right": "overstated",
+  "why": "“associated with”; the survey can't say which caused which"
+ },
+ {
+  "id": "cause-right",
+  "text": "Opening an app every week went with 5% lower electricity use[19].",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "quote-exact",
+  "text": "Kowalczyk [22] writes that “the meter counts what is left over” (p. 74).",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "quote-nearly",
+  "text": "As Kowalczyk[22] puts it, “People do not use energy; they cook, clean and keep warm, and the meter counts what is left over” (p. 74).",
+  "right": "contradicted",
+  "why": "“cook, wash and keep warm”"
+ },
+ {
+  "id": "quote-ellipsis",
+  "text": "“People do not use energy … and it should not surprise us when it is ignored” [22].",
+  "right": "overstated",
+  "why": "the ellipsis runs two sentences together: what is ignored is feedback in kilowatt-hours, not energy"
+ },
+ {
+  "id": "quote-page",
+  "text": "The meter, she writes, “counts what is left over” (p. 47)[22].",
+  "right": "contradicted",
+  "why": "the words stand on page 74"
+ },
+ {
+  "id": "several",
+  "text": "Savings of under 5% are reported by several authors [6, 10, 15].",
+  "right": "supported",
+  "why": "2.3%, 3.2%, 2.9%"
+ },
+ {
+  "id": "several-one-wrong",
+  "text": "Falls of more than 8% were found in cold cities[5, 17, 21].",
+  "right": "partly supported",
+  "why": "8.4%, 10.3%, but Duarte: 3%, in Porto"
+ },
+ {
+  "id": "secondary",
+  "text": "Only 7 of 52 people could say what a kilowatt-hour is [23].",
+  "right": "supported",
+  "why": "Hartley 2014 itself is in the Folder (scan0012.pdf); Kowalczyk doesn't mention it"
+ },
+ {
+  "id": "range",
+  "text": "These trials lasted between 5 and 15 months[3, 5–7].",
+  "right": "supported",
+  "why": "5, 11, 15 and 12 months; [3, 5–7] in the numbered draft"
+ },
+ {
+  "id": "table-cell",
+  "text": "moreau17: 6.5%",
+  "right": "contradicted",
+  "why": "5.6%"
+ }
+]

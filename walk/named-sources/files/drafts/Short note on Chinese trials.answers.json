@@ -1,0 +1,32 @@
+[
+ {
+  "id": "en-zh-right",
+  "text": "Zhang, Li and Wang (2020) found that a display cut electricity use by 8.6% in Hangzhou.",
+  "right": "supported",
+  "why": "张伟, 李静, 王磊 2020(2)"
+ },
+ {
+  "id": "en-zh-wrong",
+  "text": "Zhang, Li and Wang (2020) found that a display cut electricity use by 13.5%.",
+  "right": "contradicted",
+  "why": "13.5% is Li and Zhao 2019 (李静, 赵敏)"
+ },
+ {
+  "id": "en-zh-other",
+  "text": "Li and Zhao (2019) found a fall of 13.5% in a winter trial in Chengdu.",
+  "right": "supported",
+  "why": "李静, 赵敏 2019"
+ },
+ {
+  "id": "en-zh-cause",
+  "text": "Liu (2018) showed that energy apps cause a fall of 4.7%.",
+  "right": "overstated",
+  "why": "相关"
+ },
+ {
+  "id": "en-zh-not-there",
+  "text": "Wang et al. (2015) found that text messages cut use by 2.4%.",
+  "right": "not found",
+  "why": "not in the Folder"
+ }
+]

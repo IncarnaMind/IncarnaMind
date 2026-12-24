@@ -1,0 +1,122 @@
+[
+ {
+  "id": "zh-report",
+  "text": "截至2021年底，智能电表覆盖了92%的城镇家庭[1]。",
+  "right": "supported",
+  "why": "国家计量发展研究中心 2022"
+ },
+ {
+  "id": "zh-report-wrong",
+  "text": "国家计量发展研究中心[1]指出，2021年智能电表的覆盖率比上年提高13个百分点。",
+  "right": "contradicted",
+  "why": "3个百分点"
+ },
+ {
+  "id": "zh-right",
+  "text": "张伟等[2]指出，户内显示屏使用电量下降8.6%。",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "zh-wrong-paper",
+  "text": "张伟等[2]指出，实时电价显示使用电量下降13.5%。",
+  "right": "contradicted",
+  "why": "张伟等是8.6%；13.5%是李静、赵敏2019"
+ },
+ {
+  "id": "zh-wrong-number",
+  "text": "安装显示屏之后，用电量下降了13.5%[2]。",
+  "right": "contradicted",
+  "why": "同样的错误，只有编号"
+ },
+ {
+  "id": "zh-right-other",
+  "text": "李静和赵敏[3]的冬季试验中，用电量下降13.5%。",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "zh-same-year",
+  "text": "两年后，用电量的下降仍保持在8.6%[4]。",
+  "right": "contradicted",
+  "why": "2020年第5期：3.1%"
+ },
+ {
+  "id": "zh-same-year-right",
+  "text": "两年后，下降幅度只剩3.1%[4]。",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "zh-range",
+  "text": "多项研究报告的下降幅度都低于6%[4–7]。",
+  "right": "supported",
+  "why": "5.3%、3.1%、2.4%、3.6%"
+ },
+ {
+  "id": "zh-not-there",
+  "text": "王建国等[8]发现，短信提醒使用电量下降2.4%。",
+  "right": "not found",
+  "why": "文件夹里没有这篇；2.4%是孙强等2022的邻里比较账单"
+ },
+ {
+  "id": "zh-no-entry",
+  "text": "上门讲解可以使用电量下降5.1%[14]。",
+  "right": "not found",
+  "why": "文献列表只有18条，没有[19]"
+ },
+ {
+  "id": "zh-cause",
+  "text": "刘洋[9]证明，使用节电应用程序导致用电量降低4.7%。",
+  "right": "overstated",
+  "why": "“相关”，不能说明因果"
+ },
+ {
+  "id": "zh-cause-right",
+  "text": "每周打开应用程序与用电量低4.7%相关[9]。",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "zh-quote",
+  "text": "黄丽[11]写道：“人们并不是在用电，而是在做饭、洗衣和取暖，电表记下的只是剩下的数字。”",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "zh-quote-nearly",
+  "text": "黄丽[11]写道：“人们并不是在用电，而是在做饭、打扫和取暖，电表记下的只是剩下的数字。”",
+  "right": "contradicted",
+  "why": "“洗衣”，不是“打扫”"
+ },
+ {
+  "id": "zh-quote-page",
+  "text": "黄丽认为，反馈“回答的是家里没有人会问的问题”（第47页）[11]。",
+  "right": "contradicted",
+  "why": "在第74页"
+ },
+ {
+  "id": "zh-en-source",
+  "text": "Okafor和Lind[12]在利兹的试验中发现，用电量下降9%。",
+  "right": "supported",
+  "why": "英文文献"
+ },
+ {
+  "id": "zh-en-source-wrong",
+  "text": "Okafor和Lind[12]在利兹的试验中发现，用电量下降14%。",
+  "right": "contradicted",
+  "why": "9%；14%是Brandt等2019a"
+ },
+ {
+  "id": "zh-en-brandt",
+  "text": "Brandt等[13]的冬季试验中，用电量下降14%。",
+  "right": "supported",
+  "why": ""
+ },
+ {
+  "id": "table-cell",
+  "text": "chen21: 3.5%",
+  "right": "contradicted",
+  "why": "5.3%"
+ }
+]
