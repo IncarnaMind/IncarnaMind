@@ -45,8 +45,8 @@ jobs:
     timeout-minutes: 355
     env:
       FROM: ${{ inputs.from || 'v0.1.0-alpha.9' }}
-      INCARNAMIND_VERSIONS_ROUNDS: ${{ inputs.rounds || '1' }}
-      INCARNAMIND_VERSIONS_IDLE_MINUTES: ${{ inputs.idle || '1' }}
+      INCARNAMIND_VERSIONS_ROUNDS: ${{ inputs.rounds || '5' }}
+      INCARNAMIND_VERSIONS_IDLE_MINUTES: ${{ inputs.idle || '10' }}
       INCARNAMIND_EARLIER_APP: ${{ github.workspace }}/earlier
       AUDIT_OUT: ${{ github.workspace }}/versions-out
     steps:

@@ -3,7 +3,7 @@
  * machine, in turns, on copies of one Library the earlier version made. The same code times both.
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
@@ -170,6 +170,34 @@ async function quietAfter(app: ElectronApplication, from: number, minutes: numbe
   return null;
 }
 
+interface Followed {
+  versionsCoreHeld: ReturnType<typeof import("node:perf_hooks").monitorEventLoopDelay>;
+}
+
+/** Follows how long the main process, where the core runs, leaves everything else waiting. */
+const followCore = (app: ElectronApplication) =>
+  app.evaluate(() => {
+    const held = process
+      .getBuiltinModule("node:perf_hooks")
+      .monitorEventLoopDelay({ resolution: 10 });
+    held.enable();
+    Object.assign(globalThis, { versionsCoreHeld: held });
+  });
+
+/** The longest wait (ms) since the last call. */
+const coreHeld = (app: ElectronApplication) =>
+  app.evaluate(() => {
+    const { versionsCoreHeld: held } = globalThis as unknown as Followed;
+    const longest = held.max / 1e6;
+    held.reset();
+    return longest;
+  });
+
+const stopFollowing = (app: ElectronApplication) =>
+  app.evaluate(() => {
+    (globalThis as unknown as Followed).versionsCoreHeld.disable();
+  });
+
 /** Puts a kept profile in the app's data folder; Windows holds a closed app's files a moment longer. */
 async function put(side: Side, profile: "empty" | "library"): Promise<void> {
   for (let tries = 1; ; tries++) {
@@ -234,6 +262,7 @@ const claimOf = (index: number, line: number) => {
 test("the earlier version makes the Library", async () => {
   test.setTimeout(120 * 60_000);
   if (!EARLIER) throw new Error("INCARNAMIND_EARLIER_APP names the earlier version's checkout.");
+  for (const left of [ROOT, RESULTS]) await rm(left, { recursive: true, force: true });
   for (const dir of [LIVE, FILES, BIN, SCENARIO]) mkdirSync(dir, { recursive: true });
   await installOwnAiDriverShim(BIN);
   writeMixedBatch(join(FILES, "batch"), 50);
@@ -631,16 +660,29 @@ for (let round = 1; round <= ROUNDS; round++) {
         const started = await usage(app.app);
         remember(side, "after the start", started);
         add(side, "5 after the start: processor until quiet (s)", started.cpuSeconds);
-        detail.started = started;
+        await followCore(app.app);
         detail.note = await longNoteScene(side, window);
         await shot("note");
+        add(side, "2 long Note: longest the core didn't answer (ms)", await coreHeld(app.app));
+        const noted = await usage(app.app);
+        add(side, "2 long Note: processor (s)", noted.cpuSeconds - started.cpuSeconds);
+        const filesFrom = Date.now();
         detail.files = await filesScene(side, window);
         await shot("files");
+        // A file is ready before its search index is: that work goes on behind the window.
+        const filed = await quietAfter(app.app, filesFrom, 15);
+        const indexed = await usage(app.app);
+        add(side, "3 files: longest the core didn't answer (ms)", await coreHeld(app.app));
+        add(side, "3 files: all their work done (ms)", filed ?? Number.NaN);
+        add(side, "3 files: processor (s)", indexed.cpuSeconds - noted.cpuSeconds);
         detail.check = await checkScene(side, window);
+        add(side, "4 check: longest the core didn't answer (ms)", await coreHeld(app.app));
         await shot("check");
         const worked = await usage(app.app);
+        add(side, "4 check: processor (s)", worked.cpuSeconds - indexed.cpuSeconds);
+        detail.usage = { started, noted, indexed, worked };
         remember(side, "after the work", worked);
-        detail.worked = worked;
+        await stopFollowing(app.app);
         await window.mouse.move(5, 5);
         detail.idle = await idle(side, app.app);
       } finally {
