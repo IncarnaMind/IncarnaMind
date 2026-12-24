@@ -558,19 +558,24 @@ function installLook(strings: [string, string, string][]): void {
       doc.descendants((block) => {
         if (!block.isTextblock) return true;
         const said = block.textBetween(0, block.content.size, "", " ");
-        const ends = [...said.matchAll(/[!?。！？]|\.(?=\s|$)/g)].map((each) => each.index + 1);
+        // As the app reads it, words in lower case after a full stop belong to the sentence before.
+        const ends = [...said.matchAll(/[。！？]|[.!?](?=\s+[^\p{Ll}\s]|\s*$)/gu)].map(
+          (each) => each.index + 1,
+        );
+        const judged = new Map<string, { from: number; to: number; state: string }>();
         block.forEach((node, from) => {
           const check = node.marks.find((each) => each.type.name === "claimCheck");
           const state = check && states.get(String(check.attrs.id));
           if (!check || !state) return;
-          const start = ends.findLast((end) => end <= from) ?? 0;
-          const end = ends.find((each) => each > from) ?? said.length;
-          marks.push({
-            id: `${check.attrs.id} ${check.attrs.text ?? ""}`,
-            state,
-            sentence: flat(said.slice(start, end)),
-          });
+          const id = `${check.attrs.id} ${check.attrs.text ?? ""}`;
+          const to = from + node.nodeSize;
+          judged.set(id, { from: judged.get(id)?.from ?? from, to, state });
         });
+        for (const [id, { from, to, state }] of judged) {
+          const start = ends.findLast((end) => end <= from) ?? 0;
+          const end = ends.find((each) => each >= to) ?? said.length;
+          marks.push({ id, state, sentence: flat(said.slice(start, end)) });
+        }
         return false;
       });
     }
@@ -611,14 +616,20 @@ const spaced = (text: string) => text.replace(/\u00a0/g, " ");
 /** What the app refuses and says where it was asked: no fault of its own. */
 const REFUSED = new RegExp(
   [
-    "InvalidInputError|ConflictError|ConsentNeededError",
+    "InvalidInputError|ConflictError|ConsentNeededError|LocalModeError|deleted permanently",
     ...[en, zhCN].flatMap((said) => [
       said["noteAsk.noAi"],
       ...[said["noteAsk.paused.localMode"], said["noteAsk.paused.off"]].map(
         (each) => each.split(/[“「]/)[0],
       ),
+      said["noteAsk.paused.consent.one"].replace("{agent}", "").trim(),
     ]),
   ].join("|"),
+);
+
+/** The export dialog's own row shows the style chosen in it, and changes it back. */
+const SAID_IN_DIALOG = new RegExp(
+  [en, zhCN].map((said) => said["citationStyle.changed"].split("{")[0]).join("|"),
 );
 
 /** Every Note's words as the core has them, read the way the screen's are. */
@@ -1025,7 +1036,7 @@ class Walk {
       : "";
     const fault: Fault = {
       ...wrong,
-      text: wrong.text.slice(0, 400),
+      text: wrong.text.slice(0, 2000),
       step,
       said: this.said.slice(-30),
       picture,
@@ -1079,7 +1090,7 @@ class Walk {
       }),
       ...(before?.layers.at(-1) !== undefined && before.layers.at(-1) === look.layers.at(-1)
         ? look.behind
-            .filter((each) => !before.behind.includes(each))
+            .filter((each) => !before.behind.includes(each) && !SAID_IN_DIALOG.test(each))
             .map((each) => ({ kind: "news behind the dialog", where: each, text: "" }))
         : []),
     ];
@@ -1115,6 +1126,8 @@ class Walk {
         !REFUSED.test(line) &&
         // A check the User stops ends as one that failed, in the log alone.
         !(line.includes("agents.ownCheckEnded") && this.pressed.has("note-check-stop button")) &&
+        // The sentence's card says that this AI may not read what it was checked against.
+        !line.includes("agents.ownCheckEnded problem=beyond-reach") &&
         !(line.includes("agent's connection failed") && this.pressed.has("note-ask-stop button"))
       )
         this.found({

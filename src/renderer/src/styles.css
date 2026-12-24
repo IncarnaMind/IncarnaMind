@@ -6056,6 +6056,14 @@
     }
   }
   @container meeting-bar (width < 440px) {
+    /* One line can't hold it here, and two would cover the note's first words. */
+    .meeting-bar .meeting-line-over {
+      position: static;
+      height: auto;
+      margin: 0;
+      padding: 0 4px 2px;
+      white-space: normal;
+    }
     :root:not(:lang(zh)) [data-fold="help"] {
       display: none;
     }
