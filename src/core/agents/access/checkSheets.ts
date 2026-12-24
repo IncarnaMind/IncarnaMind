@@ -236,6 +236,14 @@ export function createCheckSheets(
       notReadIds: partials.map((each) => each.id),
     };
   };
+  /** What the numbers `sentences` cite stand for, as a page of them holds it (#5143). */
+  const citedNumbersIn = (mindId: string, sentences: readonly { text: string }[]) => {
+    const citedNumbers = deps.citedNumbers?.(
+      mindId,
+      sentences.map(({ text }) => text),
+    );
+    return citedNumbers?.length ? { citedNumbers } : {};
+  };
   /** A draw of a check IncarnaMind started, as `check_mind_yourself` gives it (#3946). */
   const drawnTask = (mind: Mind, part: DrawnPart, aside: CheckAside): AgentCheckTask => ({
     mindId: mind.id,
@@ -243,6 +251,7 @@ export function createCheckSheets(
     task: part.task,
     ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
     sentences: part.sentences,
+    ...citedNumbersIn(mind.id, part.sentences),
     ...(part.references && { references: part.references }),
     ...(part.passages !== undefined && { passages: part.passages }),
     left: part.left,
@@ -289,6 +298,7 @@ export function createCheckSheets(
     omittedSheetLines,
     withSheetNotes,
     besideCheck,
+    citedNumbersIn,
     drawnTask,
     planOfDelivery,
     sentencesBesideSheets,

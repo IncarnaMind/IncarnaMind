@@ -178,11 +178,11 @@ export interface OwnAiPreflightCache<TClient extends string = OwnAiClient> {
 /**
  * Deduplicates concurrent probes per program and remembers positive binary/readiness/version facts
  * until invalidated, using per-program generations so stale in-flight probes never repopulate a
- * cleared entry.
+ * cleared entry. `checked` hears what each probe found.
  */
-export function createOwnAiPreflightCache<
-  TClient extends string = OwnAiClient,
->(): OwnAiPreflightCache<TClient> {
+export function createOwnAiPreflightCache<TClient extends string = OwnAiClient>(
+  checked?: (client: TClient, result: OwnAiStatusProbeResult) => void,
+): OwnAiPreflightCache<TClient> {
   const generations = new Map<TClient, number>();
   const paths = new Map<TClient, string>();
   const finding = new Map<TClient, { gen: number; promise: Promise<string | null> }>();
@@ -231,6 +231,7 @@ export function createOwnAiPreflightCache<
       if (inFlight && inFlight.gen === gen) return inFlight.promise;
       const promise = probe()
         .then((result) => {
+          checked?.(client, result);
           if (result.status.kind === "ready" && generationOf(client) === gen) {
             ready.add(client);
             if (result.version) versions.set(client, result.version);

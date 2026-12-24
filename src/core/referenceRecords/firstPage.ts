@@ -69,7 +69,7 @@ const hasSurname = (name: string) =>
   SURNAMES.has(name[0] ?? "") || COMPOUND_SURNAMES.has(name.slice(0, 2));
 
 /** Words in a heading or a sentence that no person's name has. */
-const NOT_A_NAME = /\b(?:of|the|for|in|on|to|with|from|at)\b/iu;
+const NOT_A_NAME = /(?<!\p{L})(?:of|the|for|in|on|to|with|from|at)(?!\p{L})/iu;
 /** Words that end a heading under a title, never a name: "文献综述", "研究进展". */
 const NOT_A_CHINESE_NAME =
   /(?:综述|研究|进展|分析|报告|论文|摘要|引言|概述|简介|绪论|目录|前言|要点|专论|述评|评论)$/u;

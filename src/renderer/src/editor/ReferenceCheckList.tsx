@@ -119,7 +119,7 @@ function ReferenceRow({
   t,
 }: {
   reference: ListedCheck;
-  onShow(blockId: string): void;
+  onShow(reference: ListedCheck): void;
   t: Translate;
 }) {
   return (
@@ -129,7 +129,7 @@ function ReferenceRow({
         data-testid="reference-check"
         data-mark={reference.mark}
         className="mind-reference"
-        onClick={() => onShow(reference.blockId)}
+        onClick={() => onShow(reference)}
       >
         <span className="mind-reference-text" title={reference.reference}>
           {reference.reference}
@@ -158,7 +158,7 @@ export function ReferenceCheckList({
   onShow,
 }: {
   references: readonly ListedCheck[];
-  onShow(blockId: string): void;
+  onShow(reference: ListedCheck): void;
 }) {
   const t = useT();
   const language = useLanguage();

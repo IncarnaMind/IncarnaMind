@@ -138,6 +138,8 @@ export interface JudgingRules {
   workings?: boolean;
   /** A sentence names a clause of its own text (#5090). */
   clauses?: boolean;
+  /** A sentence cites its own text's reference list by number (#5143). */
+  numbers?: boolean;
   /** A sentence is a row of a table whose first row may be its headings (#3318). */
   firstRow?: boolean;
   /** A cell of the page is chosen from a list (#5137). */
@@ -166,6 +168,7 @@ export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
       "sums",
       "workings",
       "clauses",
+      "numbers",
       "firstRow",
       "lists",
       "sheets",
@@ -176,7 +179,16 @@ export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
 
 export type CheckHolds = Pick<
   JudgingRules,
-  "framed" | "opening" | "sums" | "workings" | "clauses" | "firstRow" | "lists" | "sheets" | "rows"
+  | "framed"
+  | "opening"
+  | "sums"
+  | "workings"
+  | "clauses"
+  | "numbers"
+  | "firstRow"
+  | "lists"
+  | "sheets"
+  | "rows"
 >;
 
 /** What a page's frames and totals hold, for the rules it needs. */
@@ -186,6 +198,7 @@ export const frameHolds = (page: {
   sums?: boolean;
   workings?: boolean;
   clauses?: boolean;
+  numbers?: boolean;
   firstRow?: boolean;
   lists?: boolean;
 }) => ({
@@ -194,6 +207,7 @@ export const frameHolds = (page: {
   ...(page.sums && { sums: true }),
   ...(page.workings && { workings: true }),
   ...(page.clauses && { clauses: true }),
+  ...(page.numbers && { numbers: true }),
   ...(page.firstRow && { firstRow: true }),
   ...(page.lists && { lists: true }),
 });
@@ -211,6 +225,9 @@ export const OPENING_LINE =
   "When an item's frame has `opening`, those are the lines that open the Note or an outer section. Add `opening: true` to that item's result only if it cannot be read without them, because they supply its unit, scale, currency, period, or what its figures cover; leave it out when they are only an introduction or background.";
 
 export const CLAUSES_LINE = `An item's \`clauses\` are what stands, in the text you are checking, at each clause, section, annex or table the item names. ${READ_CLAUSES}`;
+
+export const NUMBERS_LINE =
+  "`citedNumbers` says which paper each number a sentence cites (`[14]`, `[5–7]`, ¹²) stands for in the text's own list; it is never a source. Judge who found something by that paper: another paper's finding doesn't support it, a Document that reports that paper's finding does.";
 
 export const FIRST_ROW_LINE =
   "A frame's `firstRow` is the first row of the item's table in a file that doesn't say whether it names the columns; tell by the rows below it. Where it names them (`Item | Amount`, `Name | Role | 2024`), it gives the other rows their columns' names, units and periods, and the item that is that row itself is `nothing to check`. Where it states a fact as the rows below do (`Client | Fernway Ltd` above `Fee | £4,000`), judge the item that is that row like any other, also when it holds no figure; it then says nothing of the rows below it.";
@@ -244,6 +261,7 @@ export const howToJudge = (
     sums?: boolean;
     workings?: boolean;
     clauses?: boolean;
+    numbers?: boolean;
     firstRow?: boolean;
     lists?: boolean;
     conversationFiles?: boolean;
@@ -294,6 +312,7 @@ export const howToJudge = (
     ...(holds.sums ? [SUMS_LINE] : []),
     ...(holds.workings ? [WORKINGS_LINE] : []),
     ...(holds.clauses ? [CLAUSES_LINE] : []),
+    ...(holds.numbers ? [NUMBERS_LINE] : []),
     ...(holds.firstRow ? [FIRST_ROW_LINE] : []),
     ...(holds.lists ? [LISTS_LINE] : []),
     "",
@@ -326,6 +345,7 @@ export const rulesText = (rules: JudgingRules): string =>
     ...(rules.sums && { sums: true }),
     ...(rules.workings && { workings: true }),
     ...(rules.clauses && { clauses: true }),
+    ...(rules.numbers && { numbers: true }),
     ...(rules.firstRow && { firstRow: true }),
     ...(rules.lists && { lists: true }),
     ...(rules.conversationFiles && { conversationFiles: true }),

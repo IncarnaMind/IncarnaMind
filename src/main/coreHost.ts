@@ -20,6 +20,7 @@ import { serveNoteTurnStream } from "./noteTurnStream";
 import { whenPageLoaded } from "./pageLoaded";
 import { refreshLoginShellEnvironments, systemBrowser } from "./platform";
 import type { createQuitWait } from "./quitWait";
+import { serveProblemReport } from "./saveProblemReport";
 import type { Instance } from "./singleInstance";
 import { relaunchOptions } from "./startDuringQuit";
 import { guardQuit } from "./unsavedChanges";
@@ -54,6 +55,7 @@ export interface CoreHostParams {
   systemLoginItems: boolean;
   initialKeepsRunning: () => boolean;
   closingForUpdate: () => boolean;
+  quitting: () => boolean;
   setClosingForUpdate(): void;
   isFromOurRenderer(event: IpcMainInvokeEvent | IpcMainEvent): boolean;
   appWindows(): BrowserWindow[];
@@ -176,10 +178,12 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     takeUnexpectedEnd: params.endsToTell.take,
     openNewWindow: () => void params.openNewWindow(),
   });
+  serveProblemReport(core, app.getPath("userData"), params.isFromOurRenderer);
   serveMeetingPanel(core, {
     rendererUrl: params.rendererUrl,
     appWindows: params.appWindows,
     trusted: params.isFromOurRenderer,
+    quitting: params.quitting,
     mac: process.platform === "darwin",
     log: logger,
     testHooks: params.testHooks,

@@ -38,6 +38,10 @@ interface Asked {
   textEnds: Given["textEnds"][];
   /** What each sentence was given of the clauses it names. */
   clauses: Record<string, string[] | undefined>;
+  /** What each number the sentences cite was said to stand for. */
+  numbers: Record<number, string>;
+  /** The lines of a reference list it was asked about. */
+  references: string[];
   /** What each page said of how to judge. */
   how: string[];
 }
@@ -81,6 +85,8 @@ const checkingBy =
       }
       asked.textEnds.push(given.textEnds);
       for (const { text, clauses } of given.sentences ?? []) asked.clauses[text] = clauses;
+      for (const { number, entry } of given.citedNumbers ?? []) asked.numbers[number] = entry;
+      asked.references.push(...(given.references ?? []).map(({ text }) => text));
       asked.how.push(given.how ?? "");
       asked.passages.push(...(given.passages ?? []).map(({ text }) => text));
       const handleFor = (refs: readonly string[] = []) =>
@@ -138,6 +144,8 @@ export async function checkingCore(
     passages: [],
     textEnds: [],
     clauses: {},
+    numbers: {},
+    references: [],
     how: [],
   };
   const check = checkingBy(verdict, asked);

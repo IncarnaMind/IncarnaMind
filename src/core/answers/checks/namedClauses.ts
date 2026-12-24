@@ -46,7 +46,7 @@ interface NumberedLine extends TextLine {
 }
 
 /** The number a Note's list draws before each item, by the item's first Block of text. */
-function drawnNumbers(node: Y.XmlElement, outer?: OuterList): [Y.XmlElement, string][] {
+export function drawnNumbers(node: Y.XmlElement, outer?: OuterList): [Y.XmlElement, string][] {
   const items = node.toArray().filter((each) => each instanceof Y.XmlElement);
   if (node.nodeName !== "orderedList") return items.flatMap((each) => drawnNumbers(each));
   const numbering = numberingOf(node, outer);

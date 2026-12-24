@@ -122,6 +122,8 @@ export interface BesideHolds {
   workings?: boolean;
   /** A line names a clause of its own text (#5090). */
   clauses?: boolean;
+  /** A line cites an entry of its own text's reference list by its number (#5143). */
+  numbers?: boolean;
   /** A line is of a table whose first row may be its headings (#3318). */
   firstRow?: boolean;
   /** A line is a cell chosen from a list (#5137). */
@@ -133,6 +135,7 @@ export const besideHolds = (lines: readonly LineContext[]): BesideHolds => ({
   ...(lines.some(({ sums }) => sums?.gaps) && { sums: true }),
   ...(lines.some(({ sums }) => sums?.workings) && { workings: true }),
   ...(lines.some(({ clauses }) => clauses) && { clauses: true }),
+  ...(lines.some(({ numbers }) => numbers) && { numbers: true }),
   ...(lines.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
   ...(lines.some(({ takesOnly }) => takesOnly) && { lists: true }),
 });
@@ -155,7 +158,8 @@ export const contextKeyOf = (ctx: LineContext): string => {
     ctx.column !== undefined ||
     ctx.sums?.gaps !== undefined ||
     ctx.sums?.workings !== undefined ||
-    ctx.clauses !== undefined;
+    ctx.clauses !== undefined ||
+    ctx.numbers !== undefined;
   if (!hasStructural && opening === "") return "";
   const structuralKey = hasStructural
     ? JSON.stringify([
@@ -166,6 +170,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ...(ctx.sums?.gaps ?? []),
         ...(ctx.sums?.workings ?? []),
         ...(ctx.clauses ?? []),
+        ...(ctx.numbers ?? []),
       ])
     : "";
   return JSON.stringify([structuralKey, opening]);

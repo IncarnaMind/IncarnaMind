@@ -120,7 +120,7 @@ function start(
   mode = "ready",
   extraPreloads: string[] = [],
   language = "en",
-  choice?: "relaunch",
+  choice?: "relaunch" | "report",
 ): ChildProcess {
   const copy = startLifecycleCopy(
     data,
@@ -422,7 +422,10 @@ for (const language of ["en", "zh-CN"]) {
     expect(problem).toMatchObject({
       pid: child.pid,
       title: language === "en" ? "IncarnaMind couldn’t start" : "IncarnaMind 无法启动",
-      buttons: language === "en" ? ["Relaunch", "Quit"] : ["重新启动", "退出"],
+      buttons:
+        language === "en"
+          ? ["Relaunch", "Quit", "Save a problem report…"]
+          : ["重新启动", "退出", "保存问题报告…"],
       visibleWindows: 0,
     });
     const prefix =
@@ -507,4 +510,19 @@ test("choosing Relaunch on a startup error schedules a relaunch and releases its
       throw new Error(what, { cause: error });
     }),
   ).toBe(false);
+});
+
+// protects=an app that doesn't open still gives the User what we need to find out why, and then its usual choices; fails_when=the report isn't written there, doesn't hold the failed start, or the choice of Relaunch or Quit doesn't come back
+test("a startup error offers a problem report, then asks again", async () => {
+  await mkdir(join(data, "incarnamind.db"));
+  const child = start("ready", [], "en", "report");
+  await done(child);
+  const recorded = await events();
+  expect(recorded.filter((event) => event.kind === "problem")).toHaveLength(2);
+  const saved = join(home, "report.txt");
+  expect(recorded.filter((event) => event.kind === "shown")).toMatchObject([{ path: saved }]);
+  const text = await readFile(saved, "utf8");
+  expect(text).toContain("AI programs: none looked for yet");
+  expect(text).toMatch(/ERROR app\.startFailed error=/);
+  expect(text).not.toContain(home);
 });

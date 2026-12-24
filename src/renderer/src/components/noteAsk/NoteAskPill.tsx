@@ -11,6 +11,7 @@ import { dismissAgentNote } from "../../agentNotes";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { pendingIn } from "../../editor/proposalReview";
+import { useFixFirst } from "../../fixFirst";
 import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
 import { showWaitingChanges } from "../../mindChanges";
@@ -28,7 +29,6 @@ import {
   type StoredTurnAsk,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { claudeCodeNeed, useClaudeCodeFix } from "../../useClaudeCodeFix";
 import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
@@ -409,7 +409,7 @@ export function FailureLine({
     noteAgents.find((each) => each.id === ask.pairingId) ??
     allAgents.find((each) => each.id === ask.pairingId);
   const client = ask.client ?? pairing?.client;
-  const fix = useClaudeCodeFix(claudeCodeNeed(ask.problem, client), "note-ask", ask.startedAt);
+  const fix = useFixFirst(ask.problem, client, "note-ask", ask.startedAt);
   const tryAgainAction: ProblemAction | undefined = again
     ? {
         label: t(ask.problem === "app-closed" ? "ownAsk.askAgain" : "noteAsk.tryAgain"),
@@ -434,12 +434,12 @@ export function FailureLine({
             useAppStore.getState().reportError,
           ),
       }
-    : fix?.action
-      ? fix.action
+    : fix.before
+      ? fix.before
       : planLimit
         ? switchAiAction
         : tryAgainAction;
-  const also: ProblemAction | undefined = planLimit ? tryAgainAction : (fix?.instead ?? undefined);
+  const also: ProblemAction | undefined = planLimit ? tryAgainAction : (fix.instead ?? undefined);
   return (
     <ProblemLine
       testId="note-ask-problem"
@@ -448,7 +448,7 @@ export function FailureLine({
       action={action}
       also={also}
     >
-      {fix?.words ?? failureProblemText(t, language, { ...ask, ...(client && { client }) })}
+      {fix.words ?? failureProblemText(t, language, { ...ask, ...(client && { client }) })}
     </ProblemLine>
   );
 }

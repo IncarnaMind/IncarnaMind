@@ -39,6 +39,8 @@ export interface Given {
     passages?: string[];
     cited?: string[];
   }[];
+  citedNumbers?: { number: number; entry: string }[];
+  references?: { b: number; text: string }[];
   passages?: {
     ref: string;
     passageId: string;

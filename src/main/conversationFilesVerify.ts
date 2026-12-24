@@ -17,8 +17,10 @@ import {
 import type { ConversationFilesState } from "./conversationFilesState";
 import { verifyManifestOwnsDirWithIds } from "./conversationFilesVerifiedRemove";
 
+export type KeyedQueue = <T>(key: string, task: () => Promise<T>) => Promise<T>;
+
 /** Creates a FIFO async queue keyed by string id or canonical folder path (#4392). */
-export function createKeyedQueue() {
+export function createKeyedQueue(): KeyedQueue {
   const chains = new Map<string, Promise<void>>();
   return <T>(key: string, task: () => Promise<T>): Promise<T> => {
     const prev = chains.get(key) ?? Promise.resolve();

@@ -1,4 +1,4 @@
-/** What each sentence a check gives an AI to judge comes with, as its Tool says it. */
+/** What each sentence a check gives an AI to judge comes with, and what its page holds beside them, as its Tool says it. */
 import { z } from "zod";
 
 /** Deduplicated structural frame shared by sentences in a check response (#3973). */
@@ -67,3 +67,17 @@ export const checkSentence = z.object({
     .optional()
     .describe("The [cite:…] of each quote it cites, to give in report_check's cites as it is."),
 });
+
+export const referenceBlocks = z
+  .array(z.object({ b: z.number(), text: z.string() }))
+  .optional()
+  .describe(
+    "Paragraphs of the file's reference list to say which are entries of, in report_check.",
+  );
+
+export const citedNumbers = z
+  .array(z.object({ number: z.number(), entry: z.string() }))
+  .optional()
+  .describe(
+    "The entry of the text's own list each number its sentences cite stands for: no source.",
+  );

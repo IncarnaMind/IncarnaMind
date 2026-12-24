@@ -314,6 +314,7 @@ export async function codexStatus(
   path: string,
   onEnvKey?: (key: string) => void,
   onAuthMode?: (mode: "account" | "custom-provider") => void,
+  onVersion?: (version: string) => void,
 ): Promise<OwnAiStatus> {
   const version = await short(path, ["--version"]);
   if (version.kind === "absent") return { kind: "missing" };
@@ -322,6 +323,7 @@ export async function codexStatus(
     console.info("Codex gave no version, so it runs no check here; the check goes by its link.");
     return { kind: "unsupported" };
   }
+  onVersion?.(found);
   if (older(found, LOWEST_CODEX)) return { kind: "too-old", found, lowest: LOWEST_CODEX };
   const auth = await inspectCodexAuth(path);
   if (auth.state === "account" || auth.state === "custom-provider") {

@@ -13,6 +13,9 @@ export const DOWNLOAD_BUTTON = 0;
 /** Index of "Relaunch" in the buttons of a startup-error dialog (#3756). */
 export const RELAUNCH_BUTTON = 0;
 
+/** Index of "Save a problem report…" there: with the app closed, nothing else in it can be reached. */
+export const REPORT_BUTTON = 2;
+
 export interface StartupDialog {
   title: string;
   message: string;
@@ -70,7 +73,7 @@ export function folderRefused(
     : null;
 }
 
-function freeBytesAt(folder: string): number {
+export function freeBytesAt(folder: string): number {
   try {
     const { bavail, bsize } = statfsSync(folder);
     return bavail * bsize;
@@ -120,6 +123,7 @@ export function startupDialog(error: unknown, language: Language, folder?: strin
     buttons: [
       translate(language, "error.startup.relaunch"),
       translate(language, "error.startup.newer.quit"),
+      translate(language, "feedback.report"),
     ],
     defaultId: RELAUNCH_BUTTON,
     cancelId: 1,
