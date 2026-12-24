@@ -93,7 +93,8 @@ interface Ids {
 const ids = () => JSON.parse(readFileSync(IDS, "utf8")) as Ids;
 
 const RESULTS = join(ensureDir(AUDIT_OUT), "versions.json");
-function add(side: Side, row: string, value: number): void {
+function add(side: Side, row: string, value: number | null): void {
+  if (value === null) return;
   const all: Samples = existsSync(RESULTS) ? JSON.parse(readFileSync(RESULTS, "utf8")) : {};
   const of = all[row] ?? { earlier: [], now: [] };
   of[side].push(Math.round(value * 10) / 10);
@@ -364,7 +365,7 @@ test("this version takes the Library over", async () => {
       `update.${profile}: first window (ms)`,
       app.timing.interactiveMs - app.timing.launchMs,
     );
-    add("now", `update.${profile}: all work done (ms)`, took ?? Number.NaN);
+    add("now", `update.${profile}: all work done (ms)`, took);
     add("now", `update.${profile}: processor (s)`, (await usage(app.app)).cpuSeconds);
     await close(app);
     await copyTree(LIVE, kept("now", profile));
@@ -432,7 +433,8 @@ async function start(side: Side, profile: "empty" | "library"): Promise<Launched
     await window.keyboard.type("x");
     await window.waitForTimeout(20);
   }
-  add(side, `1 start, ${profile}: first paint (ms)`, (timing.firstPaintMs ?? 0) - timing.launchMs);
+  const painted = timing.firstPaintMs === null ? null : timing.firstPaintMs - timing.launchMs;
+  add(side, `1 start, ${profile}: first paint (ms)`, painted);
   add(side, `1 start, ${profile}: window ready (ms)`, timing.interactiveMs - timing.launchMs);
   add(side, `1 start, ${profile}: a letter typed (ms)`, landed - timing.launchMs);
   return app;
@@ -673,7 +675,7 @@ for (let round = 1; round <= ROUNDS; round++) {
         const filed = await quietAfter(app.app, filesFrom, 15);
         const indexed = await usage(app.app);
         add(side, "3 files: longest the core didn't answer (ms)", await coreHeld(app.app));
-        add(side, "3 files: all their work done (ms)", filed ?? Number.NaN);
+        add(side, "3 files: all their work done (ms)", filed);
         add(side, "3 files: processor (s)", indexed.cpuSeconds - noted.cpuSeconds);
         detail.check = await checkScene(side, window);
         add(side, "4 check: longest the core didn't answer (ms)", await coreHeld(app.app));
