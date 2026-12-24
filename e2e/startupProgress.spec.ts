@@ -624,10 +624,13 @@ const restoreButton = {
 
 /** Leaves a Library with the Note "Harbour" and one copy of it, after the app was killed. */
 async function libraryWithCopy(): Promise<string> {
-  const copy = start("ready", [], "en", undefined, { copyQuietMs: 500 });
-  await inCopyWindow(await ownerWindow(copy), async (window) => {
+  const writing = start();
+  await inCopyWindow(await ownerWindow(writing), async (window) => {
     await (await coreOf(window)).evaluate((api) => api.createMind({ title: "Harbour" }));
   });
+  await kill(writing);
+  const copy = start("ready", [], "en", undefined, { copyQuietMs: 500 });
+  await ownerWindow(copy);
   await expect
     .poll(
       async () => {
