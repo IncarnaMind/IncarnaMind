@@ -39,7 +39,7 @@ import {
   writeOwnAiScenario,
 } from "../ownAiStandIn";
 import { grown, type Heap } from "./leftOpenHeap";
-import { runShort, whatTheWindowHolds } from "./leftOpenHolds";
+import { allocators, memoryMap, runShort } from "./leftOpenHolds";
 import {
   type Counts,
   mainHeap,
@@ -663,7 +663,11 @@ for (const [arm, names] of Object.entries({
       const day = await start();
       const held: Counts[] = [];
       const steps: Counts[] = [];
-      const hold = async () => held.push(await whatTheWindowHolds(day.app));
+      const hold = async () =>
+        held.push({
+          ...(await memoryMap(day.app)),
+          ...(await allocators(day.app, day.window, "light")),
+        });
       try {
         await hold();
         for (let block = 0; block < blocks; block++) {
@@ -697,3 +701,11 @@ for (const [arm, names] of Object.entries({
       }
       expect(failed).toBe(0);
     });
+
+for (const ask of ["none", "light", "detailed"] as const)
+  test(`can the window tell what it holds: ${ask}`, async () => {
+    const day = await start();
+    say(`MAP ${JSON.stringify(await memoryMap(day.app))}`);
+    if (ask !== "none") say(`ASKED ${JSON.stringify(await allocators(day.app, day.window, ask))}`);
+    await day.app.close();
+  });

@@ -17,29 +17,62 @@ const mb = (value: string | number | undefined) =>
   Math.round((typeof value === "string" ? Number.parseInt(value, 16) : (value ?? 0)) / 104_857.6) /
   10;
 
-/** What the window's own process holds, by Chromium's allocators, in MB. */
-export async function whatTheWindowHolds(app: ElectronApplication): Promise<Counts> {
-  const { file, pid } = await app.evaluate(async ({ BrowserWindow, contentTracing }) => {
-    const pid = BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId() ?? 0;
-    await contentTracing.startRecording({
-      included_categories: ["disabled-by-default-memory-infra"],
-      excluded_categories: ["*"],
-      memory_dump_config: {
-        triggers: [
-          { mode: "detailed", periodic_interval_ms: 2_000, min_time_between_dumps_ms: 2_000 },
-        ],
-      },
-    });
-    await new Promise((done) => setTimeout(done, 5_000));
-    return { file: await contentTracing.stopRecording(), pid };
+const windowPid = (app: ElectronApplication) =>
+  app.evaluate(
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId() ?? 0,
+  );
+
+/** The window's own process, by the kind of memory the system lists for it, in MB. */
+export async function memoryMap(app: ElectronApplication): Promise<Counts> {
+  const pid = await windowPid(app);
+  const held: Counts = { "= private": 0 };
+  let kind = "";
+  for (const line of readFileSync(`/proc/${pid}/smaps`, "utf8").split("\n")) {
+    const mapped = /^[0-9a-f]+-[0-9a-f]+ (\S+) \S+ \S+ \S+\s*(.*)$/.exec(line);
+    if (mapped) {
+      const name = mapped[2] ?? "";
+      kind = `map ${name === "" ? "unnamed" : name.startsWith("/") ? "files" : name} ${mapped[1]}`;
+      continue;
+    }
+    const kept = /^(Private_Dirty|Swap): +(\d+) kB/.exec(line);
+    if (!kept) continue;
+    held[kind] = (held[kind] ?? 0) + Number(kept[2]);
+    held["= private"] = (held["= private"] ?? 0) + Number(kept[2]);
+  }
+  return Object.fromEntries(
+    Object.entries(held).map(([name, kb]) => [name, Math.round(kb / 102.4) / 10]),
+  );
+}
+
+export type Ask = "light" | "detailed";
+
+/** The same by Chromium's allocators. */
+export async function allocators(
+  app: ElectronApplication,
+  page: Page,
+  levelOfDetail: Ask,
+): Promise<Counts> {
+  const pid = await windowPid(app);
+  const session = await sessionOf(app, page);
+  const events: TraceEvent[] = [];
+  const collect = ({ value }: { value: object[] }) => events.push(...(value as TraceEvent[]));
+  session.on("Tracing.dataCollected", collect);
+  await session.send("Tracing.start", {
+    transferMode: "ReportEvents",
+    traceConfig: {
+      includedCategories: ["disabled-by-default-memory-infra"],
+      excludedCategories: ["*"],
+      memoryDumpConfig: { triggers: [] } as object as Record<string, string>,
+    },
   });
-  const events = (JSON.parse(readFileSync(file, "utf8")) as { traceEvents: TraceEvent[] })
-    .traceEvents;
+  await session.send("Tracing.requestMemoryDump", { deterministic: false, levelOfDetail });
+  const complete = new Promise((done) => session.once("Tracing.tracingComplete", done));
+  await session.send("Tracing.end");
+  await complete;
+  session.off("Tracing.dataCollected", collect);
   const held: Counts = {};
   for (const event of events) {
     if (event.ph !== "v" || event.pid !== pid) continue;
-    const totals = event.args?.dumps?.process_totals;
-    if (totals?.private_footprint_bytes) held["= private"] = mb(totals.private_footprint_bytes);
     for (const [name, { attrs }] of Object.entries(event.args?.dumps?.allocators ?? {})) {
       if (name.split("/").length > 4 || /0x|\/global|bucket|segment/.test(name)) continue;
       const size = mb(attrs?.size?.value);
