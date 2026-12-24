@@ -791,7 +791,9 @@ export function createLibrary(options: LibraryOptions) {
       changes.announced.add(row.id);
       noteMoved(row, place, changes);
       if (name !== row.name) hooks.renamed(row.id);
-      return seen.newVersion || current.status === "queued" ? hooks.toProcess(row.id) : undefined;
+      return seen.newVersion || current.status === "queued"
+        ? hooks.toProcess(row.id, seen.newVersion)
+        : undefined;
     });
     queue?.();
     // A copy in the data folder isn't needed once the original is linked: the old layout's, or a
