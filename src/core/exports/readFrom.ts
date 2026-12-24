@@ -6,5 +6,6 @@ import type { UnitText } from "../../shared/units";
 export function readFrom(units: readonly UnitText[], quote: string): "scan" | "picture" | null {
   const scans = units.flatMap(({ label }) => (label?.scan ? [label.scan] : []));
   if (scans.length > 0) return scans.some((scan) => !scan.picture) ? "scan" : "picture";
-  return units.some(hasPictureText) && !quoteInUnits(units.map(ownPart), quote) ? "picture" : null;
+  if (!units.some(hasPictureText) || quoteInUnits(units.map(ownPart), quote)) return null;
+  return quoteInUnits(units, quote) ? "picture" : null;
 }

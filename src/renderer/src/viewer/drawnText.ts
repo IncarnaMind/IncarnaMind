@@ -3,6 +3,8 @@ import { BLOCK_BREAK, findNeedle, foldText, spansOf } from "./findText";
 /** Words that are the viewer's own, not the Document's: a slide's number, a button, a hidden copy. */
 const NOT_THE_DOCUMENT =
   "[data-quote-skip], [aria-hidden='true'], [hidden], script, style, noscript, template, button";
+/** Words the Document has in a picture, laid over it unseen for Find alone (`PictureWords`). */
+const IN_A_PICTURE = "[data-picture-words]";
 /** Elements that start a block of their own: a match never runs from one into the next. */
 const BLOCK =
   "p, li, td, th, h1, h2, h3, h4, h5, h6, pre, blockquote, figcaption, dt, dd, div, section, article";
@@ -41,7 +43,7 @@ export function drawnText(root: Element): DrawnText {
       } else if (node.nodeType === ELEMENT_NODE) {
         const element = node as Element;
         if (element.tagName === "BR") lineBreak = true;
-        else if (!element.matches(NOT_THE_DOCUMENT)) {
+        else if (!element.matches(NOT_THE_DOCUMENT) || element.matches(IN_A_PICTURE)) {
           read(element, element.matches(BLOCK) ? element : block);
         }
       }

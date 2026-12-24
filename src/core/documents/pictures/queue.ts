@@ -28,8 +28,11 @@ export interface PictureQueueOptions {
   reportError(error: unknown): void;
 }
 
-/** `changed`: its file is another version. `gone`: it was removed, or is being read again. */
-type Outcome = "read" | "changed" | "gone" | "no-reader" | "closed";
+/**
+ * `failed`: its pictures couldn't be looked for to the end. `changed`: its file is another version.
+ * `gone`: it was removed, or is being read again.
+ */
+type Outcome = "read" | "failed" | "changed" | "gone" | "no-reader" | "closed";
 
 export function createPictureQueue(options: PictureQueueOptions) {
   const { store, textRecognition, log } = options;
@@ -80,41 +83,44 @@ export function createPictureQueue(options: PictureQueueOptions) {
       words ||= unit.pictures.some(({ text }) => text !== "");
       return true;
     };
-    const ended = (outcome: Outcome): Outcome => {
-      if (words) options.added(id);
-      return outcome;
-    };
-    while (await quiet()) {
-      const next = await finder.next();
-      if (closed) return "closed";
-      if ("looking" in next) continue;
-      if ("end" in next && next.end === "changed") return ended("changed");
-      if ("error" in next || "end" in next) {
-        if ("error" in next) log.warn("documents.picturesNotFound", { documentId: id });
-        return ended(storeUnit() ? "read" : "gone");
-      }
-      const { found } = next;
-      if (found.unit !== unit.number) {
-        if (!storeUnit()) return ended("gone");
-        unit.number = found.unit;
-        unit.pictures = [];
-      }
-      const beside = store.ownTextOf(document, found.unit);
-      if (beside === null) {
-        if (store.isCurrent(document)) continue;
-        return ended("gone");
-      }
-      try {
-        const lines = await read(found);
+    try {
+      while (await quiet()) {
+        const next = await finder.next();
         if (closed) return "closed";
-        unit.pictures.push(wordsOf(found, lines, reader, beside));
-      } catch (error) {
-        if (closed) return "closed";
-        if (error instanceof TextRecognitionUnavailableError) return ended("no-reader");
-        log.warn("documents.pictureNotRead", { documentId: id, unit: found.unit });
+        if ("looking" in next) continue;
+        if ("end" in next && next.end === "changed") return "changed";
+        if ("error" in next || "end" in next) {
+          if ("error" in next) log.warn("documents.picturesNotFound", { documentId: id });
+          if (!storeUnit()) return "gone";
+          return "error" in next ? "failed" : "read";
+        }
+        const { found } = next;
+        if (found.unit !== unit.number) {
+          if (!storeUnit()) return "gone";
+          unit.number = found.unit;
+          unit.pictures = [];
+        }
+        // Finding it can take a while, in which something else may have come to want the computer.
+        if (!(await quiet())) return "closed";
+        const beside = store.ownTextOf(document, found.unit);
+        if (beside === null) {
+          if (store.isCurrent(document)) continue;
+          return "gone";
+        }
+        try {
+          const lines = await read(found);
+          if (closed) return "closed";
+          unit.pictures.push(wordsOf(found, lines, reader, beside));
+        } catch (error) {
+          if (closed) return "closed";
+          if (error instanceof TextRecognitionUnavailableError) return "no-reader";
+          log.warn("documents.pictureNotRead", { documentId: id, unit: found.unit });
+        }
       }
+      return "closed";
+    } finally {
+      if (words && !closed) options.added(id);
     }
-    return "closed";
   }
 
   async function run(): Promise<void> {
@@ -143,8 +149,9 @@ export function createPictureQueue(options: PictureQueueOptions) {
       if (outcome === "closed") return;
       current = null;
       if (outcome === "read") store.finish(document, textRecognition.reader);
+      else if (outcome === "failed") store.fail(document, textRecognition.reader);
       else store.stop(document);
-      if (outcome === "changed") skipped.add(document.id);
+      if (outcome === "changed" || outcome === "failed") skipped.add(document.id);
       if (outcome === "no-reader") return;
     }
   }

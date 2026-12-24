@@ -82,7 +82,7 @@ export const messages = {
     "有文档可搜索时下载一次内置排序模型；如果这台电脑能用 GPU，还会下载它的 GPU 版本。",
   "privacy.traffic.text-recognition-model": "下载文字识别模型",
   "privacy.traffic.text-recognition-model.tip":
-    "内置文字识别模型在第一次需要识别扫描页时下载一次。扫描件在本机识别，不会发送任何内容。",
+    "内置文字识别模型在第一次需要识别扫描件或文件中的图片时下载一次。识别都在本机进行，不会发送任何内容。",
   "privacy.traffic.title": "其他网络连接",
   "privacy.traffic.transcription-model": "下载语音模型",
   "privacy.traffic.transcription-model.tip":

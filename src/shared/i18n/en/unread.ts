@@ -47,7 +47,8 @@ export const messages = {
     "Changed since it was last read, and it’s online-only. Download it, then check again.",
   "unread.reason.damaged": "The file is damaged or couldn’t be opened.",
   "unread.reason.empty": "There’s no text in it.",
-  "unread.reason.emptyPictures": "There’s no text in it; text inside pictures isn’t read.",
+  "unread.reason.emptyPictures":
+    "There’s no text in it. Pictures in a file with no other text aren’t read.",
   "unread.reason.emptySheets": "Its sheets have no cells with anything in them.",
   "unread.reason.format":
     "Format not read yet ({extension}). Convert it to PDF, Word, PowerPoint or Excel.",

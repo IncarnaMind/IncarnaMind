@@ -47,7 +47,7 @@ export const messages = {
   "unread.reason.changedOnline": "上次读取后已改动，但它仅在云端。请先下载，再重新核对。",
   "unread.reason.damaged": "文件已损坏，或无法打开。",
   "unread.reason.empty": "里面没有文字。",
-  "unread.reason.emptyPictures": "里面没有文字；图片中的文字不会读取。",
+  "unread.reason.emptyPictures": "里面没有文字；只有图片的文件不会识别。",
   "unread.reason.emptySheets": "工作表中没有任何内容。",
   "unread.reason.format":
     "暂不支持此格式（{extension}）。请转换为 PDF、Word、PowerPoint 或 Excel。",
