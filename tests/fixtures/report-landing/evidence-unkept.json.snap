@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task1>",
-      "how": "#509fc865de8e02e7 (16820)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -70,6 +70,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -147,6 +148,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -222,7 +224,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#509fc865de8e02e7 (16820)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -282,6 +284,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -359,6 +362,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -434,7 +438,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#509fc865de8e02e7 (16820)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,
@@ -494,6 +498,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -571,6 +576,7 @@
           "checkedAt": "<time>",
           "outside": true,
           "judgedWith": {
+            "links": "[]",
             "frame": "3EuQFiOVBOb5eprKJbh60x"
           },
           "parts": [
@@ -646,7 +652,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#509fc865de8e02e7 (16820)",
+      "how": "#e8e3f2eb22ecb9e7 (17039)",
       "sentences": [
         {
           "n": 1,

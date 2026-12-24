@@ -24,6 +24,7 @@ export const ROW_WORDS = {
   supported: "checks.row.supported",
   ownNotes: "checks.row.ownNotes",
   notYetCited: "checks.row.canBeCited",
+  worksOut: "checks.row.worksOut",
   ownViews: "checks.row.ownViews",
   checking: "checks.row.checking",
   toCheck: "checks.row.notChecked",
@@ -35,6 +36,7 @@ export const ITEM_ROW_WORDS = {
   supported: "checks.row.item.supported",
   ownNotes: "checks.row.item.ownNotes",
   notYetCited: "checks.row.item.canBeCited",
+  worksOut: "checks.row.item.worksOut",
   ownViews: "checks.row.item.ownViews",
   checking: "checks.row.item.checking",
   toCheck: "checks.row.item.notChecked",
@@ -57,6 +59,8 @@ export function RowMark({ row, outdated = false }: { row: CheckRow; outdated?: b
       return <ClaimMarkIcon state="supported" ownNoteOnly className="mind-health-icon" />;
     case "notYetCited":
       return <NotYetCitedIcon className="mind-health-icon mind-health-icon--wide" />;
+    case "worksOut":
+      return <ClaimMarkIcon state="works-out" className="mind-health-icon" />;
     case "ownViews":
       return <ClaimMarkIcon state="own-view" className="mind-health-icon" />;
     case "checking":

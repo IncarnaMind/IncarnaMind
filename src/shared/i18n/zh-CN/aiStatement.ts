@@ -33,6 +33,7 @@ export const messages = {
   "aiStatement.sentences.notChecked": "未核对",
   "aiStatement.sentences.notFound": "未找到",
   "aiStatement.sentences.ownView": "作者的判断",
+  "aiStatement.sentences.worksOut": "计算无误",
   "aiStatement.sentences.recheck": "需重新核对",
   "aiStatement.sentences.supported": "有依据",
   "aiStatement.sentences.unsupported": "无依据",

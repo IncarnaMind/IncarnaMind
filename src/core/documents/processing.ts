@@ -40,7 +40,7 @@ import { ExtractionError, extractText, type PageReading, pdfMetadata } from "./e
 import { readableText } from "./fileProperties";
 import { officeProperties } from "./formats/coreProperties";
 import { extractCsv } from "./formats/csv";
-import { htmlTitleOf } from "./formats/html";
+import { htmlHeadOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { ownText, processedOf } from "./laidOut";
@@ -300,19 +300,6 @@ export const SCAN_CURRENT_SINCE = 41;
  */
 export const PICTURES_CURRENT_SINCE = 10;
 
-/**
- * The version of the metadata read: what a Document's creation date is
- * worked out from (see ./creationDate). A Document whose metadata was read
- * by an older version, or not at all (`metadata_version` 0, as every
- * Document from before migration 24 is), has it read again by a metadata
- * job, in the background, without being processed or embedded again. When
- * only the metadata read changes, bump this, not `PROCESSING_VERSION`.
- * 1: #53 (creation dates). 2: #213 (titles). 3: #286 (reference records).
- * 4: #706 (reference records from a PDF's first page). 5: #2458 (the file's
- * own dates and author, which a check of a sentence about the file cites).
- */
-export const METADATA_VERSION = 5;
-
 /** How many of a PDF's first pages a DOI or an arXiv id is looked for in (#286). */
 export const REFERENCE_PAGES = 2;
 
@@ -488,6 +475,7 @@ export interface VersionMetadata {
    * a web page, whose file is IncarnaMind's snapshot of it.
    */
   properties: FileProperties | null;
+  savedFrom?: string | null;
 }
 
 export type ProcessingResult =
@@ -795,8 +783,8 @@ export async function readMetadata(job: MetadataJob, password?: string): Promise
   };
 }
 
-const hasMetadata = (kind: DocumentKind) =>
-  kind === "pdf" || kind === "docx" || kind === "pptx" || kind === "xlsx" || kind === "web";
+const WITH_METADATA: readonly DocumentKind[] = ["pdf", "docx", "pptx", "xlsx", "web", "html"];
+const hasMetadata = (kind: DocumentKind) => WITH_METADATA.includes(kind);
 
 /** The local calendar year now: no later creation date is plausible. */
 const thisYear = () => new Date().getFullYear();
@@ -833,6 +821,7 @@ async function readMetadataOf(
   let fromMetadata: (string | null)[] = [];
   let property: string | null = null;
   let properties: FileProperties | null = recordsNone(kind) ? NO_PROPERTIES : null;
+  let savedFrom: string | null = null;
   const parts: FileMetadata = { kind, firstPages: firstPages ?? [] };
   try {
     if (kind === "web") {
@@ -885,7 +874,7 @@ async function readMetadataOf(
       if (firstPages === null) parts.firstPages = pdf.firstPages;
     } else if (kind === "html") {
       // The page's own title, as its head says it; its text names it otherwise.
-      property = htmlTitleOf(bytes);
+      ({ title: property, savedFrom } = htmlHeadOf(bytes));
     } else if (hasMetadata(kind)) {
       const office = await officeProperties(bytes);
       fromMetadata = [office.created === null ? null : w3cDate(office.created)];
@@ -906,6 +895,7 @@ async function readMetadataOf(
     title: documentTitle(property, firstUnit),
     reference: readReference(parts),
     properties,
+    savedFrom,
   };
 }
 

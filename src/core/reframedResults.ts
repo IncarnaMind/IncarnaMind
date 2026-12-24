@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readJudgedWith } from "../shared/claimChecks";
 import { isRecord } from "../shared/record";
-import { framingTitle, reframedNow } from "./answers/checks/standing";
+import { reframedNow } from "./answers/checks/reframedNow";
+import { framingTitle } from "./answers/checks/standing";
 import type { JudgedWith } from "./api";
 import type { MindContent } from "./mindContent";
 import type { Database } from "./storage";

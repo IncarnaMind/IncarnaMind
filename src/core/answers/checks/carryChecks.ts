@@ -17,6 +17,7 @@ import { askedIn } from "./checkingMark";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
 import { questionGiven } from "./formLines";
+import { reframedNow } from "./reframedNow";
 import {
   everySentence,
   markedSentences,
@@ -30,7 +31,6 @@ import {
   fileNow,
   isPerCellWorkbook,
   judgedWithOf,
-  reframedNow,
   resolveWorkbookBasisFromBlocks,
   workbookTablesFromBlocks,
 } from "./standing";

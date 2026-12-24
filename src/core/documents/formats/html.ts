@@ -18,6 +18,7 @@ import {
 import { ExtractionError, tooLargeToOpen } from "./errors";
 import { decodeHtmlEntities } from "./htmlEntities";
 import { htmlTitle } from "./htmlTitle";
+import { savedAddress } from "./savedAddress";
 
 /** The HTML of a page's article alone; null to read the whole page. */
 export type ArticleOf = (source: string) => string | null;
@@ -546,7 +547,9 @@ export function htmlTextToMarkdown(source: string): string {
 }
 
 /** A saved .html file's title, from bytes decoded as the page says it is. */
-export function htmlTitleOf(bytes: Uint8Array): string | null {
+export function htmlHeadOf(bytes: Uint8Array): { title: string | null; savedFrom: string | null } {
   const source = decodeHtml(bytes);
-  return source === null ? null : htmlTitle(source.text);
+  return source === null
+    ? { title: null, savedFrom: null }
+    : { title: htmlTitle(source.text), savedFrom: savedAddress(source.text) };
 }

@@ -57,6 +57,7 @@ const SENTENCE_ROWS: readonly [keyof SentenceCounts, MessageKey][] =
       "notFound",
       "unsupported",
       "ownView",
+      "worksOut",
       "needsRecheck",
       "notChecked",
     ] as const
