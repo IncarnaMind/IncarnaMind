@@ -35,6 +35,7 @@ import { closeLateWindows, quitUnderWay } from "./quitUnderWay";
 import { createQuitWait } from "./quitWait";
 import { ANALYSIS_SCHEME_PRIVILEGES, CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 import { acquireInstance } from "./singleInstance";
+import { keepSpellingOffline } from "./spelling";
 import {
   quitAfterStartupProblem,
   reopenAfterQuit,
@@ -84,6 +85,8 @@ const engineCheckReport = app.commandLine.getSwitchValue(CHECK_ENGINES_SWITCH);
 const dataDirOverride =
   process.env.INCARNAMIND_DATA_DIR || (engineCheckReport ? engineCheckDataFolder() : undefined);
 if (dataDirOverride !== undefined) app.setPath("userData", resolve(dataDirOverride));
+
+keepSpellingOffline(app);
 
 // The log in the data folder's `logs/`, from the start, so it has what goes wrong at startup too.
 const logger = startLogging(app.getPath("userData"));

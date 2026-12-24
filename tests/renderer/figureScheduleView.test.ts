@@ -144,6 +144,7 @@ function schedule(rows: FigureScheduleRow[]): FigureSchedule {
       checking: 2,
       kept: 1,
       ownViews: 1,
+      worksOut: 0,
     },
     checkedAt: "2026-10-27T12:00:00.000Z",
     model: { providerId: "provider", modelId: "model" },

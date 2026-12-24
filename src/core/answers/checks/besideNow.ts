@@ -6,8 +6,8 @@ import { questionGiven, questionNow } from "./formLines";
 import { linksGiven, linksNow, savedPagesOf } from "./linkedDocuments";
 import { clausesNow } from "./namedClauses";
 import type { SelectedSentence } from "./sentences";
-import { sumNowReader } from "./tableTotals";
 import { createTableCache, type TableCache, wholeRowOf } from "./verifyTables";
+import { sumNowReader } from "./workNow";
 
 /**
  * What a result was given beside its sentence, as it is now: its totals' rows, the clauses it names,
@@ -20,14 +20,14 @@ export function besideNowReader(
   check: ClaimCheckAttributes,
   place: { element: Y.XmlElement; from: number; to: number },
 ) => JudgedWith {
-  const sumNow = sumNowReader(verification);
+  const sumNow = sumNowReader(blocks, verification);
   const tableCache = createTableCache();
   return (check, { element, from, to }) => {
     const { judgedWith, text } = check;
     const row = () => wholeRowOf({ element, text }, verification, tableCache);
     return {
       ...questionNow(judgedWith, { element, from, text }),
-      ...sumNow(judgedWith, element),
+      ...sumNow(judgedWith, { element, text }),
       ...clausesNow(judgedWith, blocks, text, row),
       ...numbersNow(check, blocks, row),
       // Only a file's rows are judged whole, and keep their results in the Note made from it (#5152).

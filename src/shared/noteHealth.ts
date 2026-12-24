@@ -91,6 +91,8 @@ export interface NoteHealth {
   citable: number[];
   /** The sentences the check found to be their writer's own view (#3322): checked, never a look. */
   ownViews: number[];
+  /** The figures no Document states that others in their table come to (#5150): checked, never a look. */
+  worksOut: number[];
   checkable: number;
   supported: number;
   checkedAt: string | null;
@@ -264,6 +266,10 @@ export function countSentence(
     if (!lookFor(true)) health.ownViews.push(from);
     return;
   }
+  if (claim.shown.state === "works-out") {
+    if (!lookFor(true)) health.worksOut.push(from);
+    return;
+  }
   const unsupported = claimMarkState(claim.shown.state, claim.check) === "unsupported";
   const contradicted = claim.shown.state === "contradicted";
   if (unsupported) health.unsupported.push(from);
@@ -315,7 +321,7 @@ export function countTable(health: NoteHealth, from: number, shown: AnalysisTabl
  * not found: its own card says which), what is supported, with the ones only the User's own notes
  * back named under it (`ownNotes`, of the supported), what can be cited: Supported, not yet cited
  * (#3019), and supported with a Passage to add (#3358),
- * what is its writer's own view (#3322), what is being checked and what isn't checked, the
+ * what adds up from the file's other figures (#5150), what is its writer's own view (#3322), what is being checked and what isn't checked, the
  * sentences the last whole check couldn't sort among them (named on that check's line too). Each
  * counts once, in its worst state: needs a look, then not checked, then supported, so an Analysis
  * table with a column not recalculated is one not checked. Rows with none are left out.
@@ -325,6 +331,7 @@ export const CHECK_ROWS = [
   "supported",
   "ownNotes",
   "notYetCited",
+  "worksOut",
   "ownViews",
   "checking",
   "toCheck",
@@ -362,6 +369,7 @@ export function checkRows(health: NoteHealth): { row: CheckRow; places: readonly
     supported: supportedAt,
     ownNotes: health.ownNotes.filter((pos) => supported.has(pos)),
     notYetCited: [...health.notYetCited, ...health.citable].sort((a, b) => a - b),
+    worksOut: health.worksOut,
     ownViews: health.ownViews,
     checking: health.checking,
     toCheck,

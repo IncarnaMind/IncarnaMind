@@ -55,5 +55,6 @@ export function asRecorded(
 export const foundAgainst = (check: ClaimCheckAttributes, result: SentenceResult): boolean =>
   result !== "supported" &&
   result !== "ownView" &&
+  result !== "worksOut" &&
   (check.state === "contradicted" ||
     (check.state === "unsupported" && check.unsupported?.word !== "own-view"));

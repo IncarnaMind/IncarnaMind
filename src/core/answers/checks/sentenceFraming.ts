@@ -119,6 +119,8 @@ export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
 export interface BesideHolds {
   /** A line is a total its rows don't add up to (#2994). */
   sums?: boolean;
+  /** A line's figure is worked out from others in its table (#5150). */
+  workings?: boolean;
   /** A line names a clause of its own text (#5090). */
   clauses?: boolean;
   /** A line cites an entry of its own text's reference list by its number (#5143). */
@@ -145,6 +147,7 @@ export const besideHolds = <L extends { text: string }>(
   const numbers = given.some((each) => each.numbers);
   return {
     ...(given.some(({ sums }) => sums?.gaps) && { sums: true }),
+    ...(given.some(({ sums }) => sums?.workings) && { workings: true }),
     ...(given.some(({ clauses }) => clauses) && { clauses: true }),
     ...(numbers && { numbers: true }),
     ...((numbers || lines.some(({ text }) => namesPaper(text))) && { papers: true }),
@@ -174,6 +177,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
     ctx.row !== undefined ||
     ctx.column !== undefined ||
     ctx.sums?.gaps !== undefined ||
+    ctx.sums?.workings !== undefined ||
     ctx.clauses !== undefined ||
     ctx.numbers !== undefined ||
     ctx.links !== undefined;
@@ -185,6 +189,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.row ?? "",
         ctx.column ?? "",
         ...(ctx.sums?.gaps ?? []),
+        ...(ctx.sums?.workings ?? []),
         ...(ctx.clauses ?? []),
         ...(ctx.numbers ?? []),
         ...(ctx.links ?? []).map(({ on, documentId }) => `${on}\n${documentId}`),
