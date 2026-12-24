@@ -264,7 +264,7 @@ test("empty states and Settings › AI offer Install Claude Code, Cancel restore
   expect(standIn.installCalls).toBe(1);
   await pointAndClick(window, failed.getByTestId("claude-code-install-local-mode-off"));
   await expect(progress).toBeVisible();
-  expect(standIn.installCalls).toBe(2);
+  await expect.poll(() => standIn?.installCalls).toBe(2);
   expect(
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
