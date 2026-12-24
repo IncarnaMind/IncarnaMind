@@ -323,12 +323,9 @@ export function createRecentlyDeleted(options: {
       if (!db.get("SELECT 1 FROM documents WHERE id = ? AND deleted_at IS NULL", [documentId]))
         throw new NotFoundError({ key: "error.restore.documentGone" });
       const tag = rowOf("tag", tagId);
-      if (!tag || tag.deleted_at !== null)
-        throw new NotFoundError(
-          tag?.name
-            ? { key: "error.restore.tagGone", values: { name: tag.name } }
-            : { key: "error.restore.unknown" },
-        );
+      if (!tag?.name) throw new NotFoundError({ key: "error.restore.unknown" });
+      if (tag.deleted_at !== null)
+        throw new NotFoundError({ key: "error.restore.tagGone", values: { name: tag.name } });
     }
   }
 
