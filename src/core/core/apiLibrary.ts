@@ -25,6 +25,8 @@ export function apiLibrary(
   | "deleteAgain"
   | "listDeleted"
   | "deletePermanently"
+  | "libraryDamage"
+  | "libraryDamageFound"
   | "moveToFolder"
   | "listTags"
 > {
@@ -44,6 +46,7 @@ export function apiLibrary(
     keptDecks,
     late,
     library,
+    libraryCopies,
     lifetime,
     mayFileWithin,
     meetings,
@@ -117,9 +120,12 @@ export function apiLibrary(
       }
       if (deletedMindIds.length > 0) await late.clearMindsFiles?.(deletedMindIds);
     },
+    libraryDamage: async () => libraryCopies.damage(),
+    libraryDamageFound: () => libraryCopies.found(),
     listDeleted: async () => recentlyDeleted.list(),
     deletePermanently: async (refs) => {
       const purged = recentlyDeleted.deletePermanently(refs);
+      libraryCopies.deletedForGood();
       const notRemoved = meetings.dropPurged();
       const removals: (Promise<unknown> | undefined)[] = [
         webPages.dropPurged(),

@@ -10,7 +10,7 @@ import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { LIBRARY_ENTRIES, libraryLoss, moveLibraryAside } from "../../src/main/libraryAside";
 import { SECRETS_FILE } from "../../src/main/secretsFile";
-import { startupDialog } from "../../src/main/startupError";
+import { libraryDialog } from "../../src/main/startupError";
 import { migrateOffThread } from "../../src/main/storageStart";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
@@ -101,7 +101,8 @@ describe("a data folder whose database is gone", () => {
     const dataDir = await usedFolder();
     await writeFile(join(dataDir, DATABASE_FILE), "not a database at all ".repeat(500));
     const damaged = await start(dataDir).catch((each: unknown) => each);
-    const english = startupDialog(damaged, "en", "/data");
+    expect(libraryLoss(damaged)).toBe("damaged");
+    const english = libraryDialog("damaged", "en", "/data");
     expect(english.detail).toMatch(
       /^The file that holds your notes, incarnamind\.db, is damaged\./,
     );
@@ -112,8 +113,28 @@ describe("a data folder whose database is gone", () => {
       "Save a problem report…",
       "Start empty",
     ]);
-    const chinese = startupDialog(damaged, "zh-CN", "/data");
+    const chinese = libraryDialog("damaged", "zh-CN", "/data");
     expect(chinese.detail).toMatch(/^存放笔记的文件 incarnamind\.db 已损坏。/);
     expect(chinese.buttons).toEqual(["显示文件夹", "退出", "保存问题报告…", "从空白开始"]);
+  });
+
+  it("puts restoring first when there is a copy, and says what it doesn't hold", () => {
+    const madeAt = new Date(new Date().getFullYear(), 11, 23, 18, 40).toISOString();
+    const english = libraryDialog("missing", "en", "/data", madeAt);
+    expect(english.buttons[0]).toMatch(/^Restore the copy of 23 Dec, (18:40|6:40 pm)$/);
+    expect(english.buttons.slice(1)).toEqual([
+      "Quit",
+      "Save a problem report…",
+      "Show the folder",
+      "Start empty",
+    ]);
+    expect(english.detail).toContain("What was written after that isn’t in it.");
+    expect(english.detail).toContain("a folder named “Old data”");
+    const asked = libraryDialog("asked", "zh-CN", "/data", madeAt);
+    expect(asked.title).toBe("从副本恢复笔记");
+    expect(asked.buttons[0]).toMatch(/^恢复 12月23日 .*的副本$/);
+    expect(asked.buttons.at(-1)).toBe("仍然打开");
+    expect(asked.choices.at(-1)).toBe("openAnyway");
+    expect(asked.detail).not.toContain("从空白开始");
   });
 });

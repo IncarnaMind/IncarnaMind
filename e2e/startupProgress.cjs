@@ -33,7 +33,7 @@ app.whenReady().then(() => {
 });
 
 const choice = process.env.INCARNAMIND_TEST_STARTUP_CHOICE;
-if (choice === "relaunch" || choice === "start-empty") {
+if (["relaunch", "start-empty", "restore", "open-anyway"].includes(choice)) {
   app.relaunch = (options) => record("relaunch", { options: options ?? null });
 }
 let reports = choice === "report" ? 1 : 0;
@@ -59,7 +59,13 @@ dialog.showMessageBox = async (...args) => {
     visibleWindows: BrowserWindow.getAllWindows().filter((window) => window.isVisible()).length,
   });
   if (reports-- > 0) return { response: 2, checkboxChecked: false };
-  const chosen = { relaunch: 0, "show-folder": 0, "start-empty": 3 }[choice];
+  const chosen = {
+    relaunch: 0,
+    "show-folder": 0,
+    "start-empty": 3,
+    restore: 0,
+    "open-anyway": 4,
+  }[choice];
   return {
     response: chosen ?? options?.cancelId ?? 1,
     checkboxChecked: false,

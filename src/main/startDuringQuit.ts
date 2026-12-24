@@ -10,6 +10,8 @@ import { UPDATE_RECOVERY_PREFIX } from "./instanceUpdate";
 import type { FileLogger } from "./log";
 
 const STARTED_AGAIN = "--started-again-after-stall";
+/** On a start the User asked for to restore their Library from a copy; no later start repeats it. */
+export const RESTORE_LIBRARY = "--restore-library";
 const STALL_MS = 5_000;
 
 export function relaunchOptions(extra: string[] = []): RelaunchOptions {
@@ -18,7 +20,10 @@ export function relaunchOptions(extra: string[] = []): RelaunchOptions {
       .slice(1)
       .filter(
         (arg) =>
-          arg !== STARTED_AGAIN && arg !== "--updated" && !arg.startsWith(UPDATE_RECOVERY_PREFIX),
+          arg !== STARTED_AGAIN &&
+          arg !== RESTORE_LIBRARY &&
+          arg !== "--updated" &&
+          !arg.startsWith(UPDATE_RECOVERY_PREFIX),
       ),
     ...extra,
   ];

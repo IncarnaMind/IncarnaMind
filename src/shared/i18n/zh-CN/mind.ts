@@ -36,6 +36,8 @@ export const messages = {
   "mind.source.savedMany": "已将 {count} 篇笔记保存为来源",
   "mind.source.updated": "已更新“{name}”的快照",
   "mind.source.updatedMany": "已更新 {count} 个快照",
+  "mind.source.without.one": "{done}，未含你排除的 {count} 处",
+  "mind.source.without.other": "{done}，未含你排除的 {count} 处",
   "mind.sourceFoot": "已作为来源 · 快照于 {date} {time}",
   "mind.untitled": "未命名",
   "mind.update.body": "较新版本的 IncarnaMind 创建了这篇笔记。更新后即可打开。",

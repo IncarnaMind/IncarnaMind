@@ -139,13 +139,14 @@ export function createMinds(db: Database, now: () => string) {
      * A Mind's name, and when it was deleted (null: it isn't), for what points at it, as
      * `locate` gives a conversation's; null for one deleted permanently or not on this computer.
      */
-    locate(mindId: string): { name: string; deletedAt: string | null } | null {
-      const row = db.get<{ name: string; deleted_at: string | null }>(
-        `SELECT CASE WHEN title <> '' THEN title ELSE auto_title END AS name, deleted_at
-         FROM minds WHERE id = ? AND purged_at IS NULL`,
+    locate(mindId: string): { name: string; titled: boolean; deletedAt: string | null } | null {
+      const row = db.get<{ title: string; auto_title: string; deleted_at: string | null }>(
+        "SELECT title, auto_title, deleted_at FROM minds WHERE id = ? AND purged_at IS NULL",
         [mindId],
       );
-      return row ? { name: row.name, deletedAt: row.deleted_at } : null;
+      if (!row) return null;
+      const titled = row.title !== "";
+      return { name: titled ? row.title : row.auto_title, titled, deletedAt: row.deleted_at };
     },
 
     /** Makes a Mind; its Folder, if any, is the caller's to have checked. */

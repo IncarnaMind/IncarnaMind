@@ -7,15 +7,19 @@
  * computer is told only as many as fit (../transcription/context), and a cloud service only as
  * many as its own field takes (../transcription/cloud/words).
  *
- * They are two lists, cut at `MAX_WORDS`. `sent` is what a cloud service may be told; `here` stays
- * on this computer, for its engine and a line's spelling: each part's words, with the capitalised
- * words that are a name as often as an ordinary word (./names). During the call the Note is read
- * again when it changes (by the User or the assistant), for `here` alone: `sent` is kept as first
- * gathered until IncarnaMind quits, and gathered again for a Meeting recorded on after a reopen.
+ * They are two lists, cut at `MAX_WORDS`. `sent` is what a cloud service may be told, with no name
+ * from what the User left out of what an AI is given (ADR-0022); `here` stays on this computer, for
+ * its engine and a line's spelling: each part's words, with the capitalised words that are a name as
+ * often as an ordinary word (./names). During the call the Note is read again when it changes (by
+ * the User or the assistant), for `here` alone: `sent` is kept as first gathered until IncarnaMind
+ * quits, and gathered again for a Meeting recorded on after a reopen.
  */
+import * as Y from "yjs";
 import { wordKey } from "../../shared/meetingWords";
 import type { CalendarAttendee } from "../api";
 import { companiesOf } from "../calendars/events";
+import { leavesOut } from "../leftOut";
+import { blockText } from "../mindText";
 import type { Database } from "../storage";
 import { namesIn } from "./names";
 
@@ -45,6 +49,8 @@ export interface MeetingWordSources {
   folderName(folderId: string): string | null;
   /** The live Documents in that Folder. */
   folderDocuments(folderId: string): readonly string[];
+  /** The Note's text as a service may be told it (`givenLinesOf`). */
+  givenLines?(mindId: string): readonly NoteLine[] | null;
   /** The people on the calendar event the Note was made for (#190); none for any other. */
   attendees?(mindId: string): readonly CalendarAttendee[];
 }
@@ -110,24 +116,54 @@ const noteOf = ({ db, meetingId }: MeetingWordSources) =>
     [meetingId],
   );
 
+interface NoteLine {
+  kind: string;
+  text: string;
+}
+
+/** A Note's Blocks without what the User left out of what an AI is given (ADR-0022); null when nothing is. */
+export const givenLinesOf = (blocks: Y.XmlFragment): NoteLine[] | null =>
+  leavesOut(blocks)
+    ? blocks
+        .toArray()
+        .flatMap((block) =>
+          block instanceof Y.XmlElement
+            ? [{ kind: block.nodeName, text: blockText(block, true) }]
+            : [],
+        )
+    : null;
+
+const namesInNote = (title: string, lines: readonly NoteLine[]) =>
+  namesIn(
+    [
+      title,
+      // A list's items come without their markers: they are written as a typed list's are.
+      ...lines.map(({ kind, text }) => (LISTS.has(kind) ? text.replace(/^/gmu, "- ") : text)),
+    ].join("\n"),
+  );
+
 /** The names in the Note's title and text, and last the words kept here that open its items. */
-function fromNote(db: Database, note: NoteRow | undefined): [WordsFrom, WordsFrom] {
+function fromNote(
+  db: Database,
+  note: NoteRow | undefined,
+  given: readonly NoteLine[] | null = null,
+): [WordsFrom, WordsFrom] {
   if (!note) return [everywhere("note", []), everywhere("noteItems", [])];
-  const lines = db
-    .all<{ kind: string; text: string }>(
+  const found = namesInNote(
+    note.title,
+    db.all<NoteLine>(
       "SELECT kind, text FROM mind_blocks WHERE mind_id = ? AND deleted_at IS NULL ORDER BY position",
       [note.mind_id],
-    )
-    // A list's items come without their markers: they are written as a typed list's are.
-    .map((block) => (LISTS.has(block.kind) ? block.text.replace(/^/gmu, "- ") : block.text));
-  const found = namesIn([note.title, ...lines].join("\n"));
+    ),
+  );
+  const told = given ? namesInNote(note.title, given) : found;
   const count = (name: string) =>
     (found.names.get(name) ?? 0) + (found.besideChinese.get(name) ?? 0);
   const here = [...new Set([...found.names.keys(), ...found.besideChinese.keys()])].sort(
     (a, b) => count(b) - count(a),
   );
   return [
-    { from: "note", sent: short(found.names.keys()), here: short(here) },
+    { from: "note", sent: short(told.names.keys()), here: short(here) },
     { from: "noteItems", sent: [], here: short(found.itemOpeners.keys()) },
   ];
 }
@@ -169,7 +205,8 @@ function fromDocuments(sources: MeetingWordSources, folderId: string): WordsFrom
  */
 export function meetingWords(sources: MeetingWordSources, first?: MeetingWords): MeetingWords {
   const note = noteOf(sources);
-  const [noteNames, noteItems] = fromNote(sources.db, note);
+  const given = note && !first ? sources.givenLines?.(note.mind_id) : null;
+  const [noteNames, noteItems] = fromNote(sources.db, note, given);
   if (first) {
     const readAgain = new Map([noteNames, noteItems].map((part) => [part.from, part.here]));
     const parts = first.parts.map((part) => ({

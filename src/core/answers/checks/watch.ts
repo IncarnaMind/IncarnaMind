@@ -46,6 +46,7 @@ import type {
 } from "../../api";
 import type { BackgroundQueue } from "../../backgroundQueue";
 import type { EvidenceScope } from "../../documents/evidence";
+import { isLeftOut } from "../../leftOut";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import type { RecordCitePlace } from "../../recordCites/referents";
@@ -287,7 +288,7 @@ export function createContradictionWatch(options: WatchOptions) {
           blockId: sentence.blockId,
           ...recordReadingOf(sentence),
           text: sentence.text,
-          context: sentence.context,
+          context: isLeftOut(sentence.element) ? sentence.text : sentence.context,
           scope,
           ...checkedFigures(sentence),
           ...(sentence.projection && { said: sentence.projection.said }),

@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { formatShortDate } from "../src/shared/dates";
+import { translate } from "../src/shared/i18n";
 import { documentInAll, openAll } from "./all";
 import {
   addDocuments,
@@ -21,6 +22,7 @@ import {
   openPageMenu,
   pointAndClick,
   removeDataFolder,
+  runCommand,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -351,5 +353,28 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect
       .poll(async () => (await snapshotOf(window, "Loop"))?.id ?? null, { timeout: 60_000 })
       .toBe(beforeUndo.id);
+
+    // A paragraph switched off for AI isn't in the next snapshot, and the line says so.
+    await frontMind(window).getByTestId("mind-editor").locator(":scope > p").last().click();
+    await runCommand(
+      window,
+      "block.includeInContext",
+      translate(language, "question.context.include"),
+    );
+    const leftOutMenu = await openPageMenu(window);
+    await pointAndClick(
+      window,
+      (await openMoreMenu(window, leftOutMenu)).getByTestId("mind.updateSourceSnapshot"),
+    );
+    await expect(window.getByTestId("undo-message")).toHaveText(
+      translate(language, "mind.source.without.one", {
+        done: translate(language, "mind.source.updated", { name: "Loop" }),
+        count: 1,
+      }),
+    );
+    await capture(window, `updated-without-${language}-1440`);
+    await expect
+      .poll(() => snapshotText(window, beforeUndo.id), { timeout: 60_000 })
+      .not.toContain(OTHER);
   });
 }

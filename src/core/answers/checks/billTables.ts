@@ -6,7 +6,7 @@ import { perBlockText } from "../../../shared/memo";
 import { type Place, type TableWorking, tableWorkings } from "../../../shared/tableWorkings";
 import type { TotalRow, TotalSlot, TotalSum } from "../../../shared/totalSum";
 import { readRole } from "../../figureScheduleLookups";
-import { isLeftOut, leftOut } from "../../leftOut";
+import { holdsLeftOut, isLeftOut } from "../../leftOut";
 import { wordsOf } from "./sentences";
 import { cellAround } from "./workbookCellTree";
 
@@ -86,9 +86,7 @@ function readTable(table: Y.XmlElement): BillTable {
     workings: Map.groupBy(workings, ({ row }) => row),
     few: figured.length > 2 ? [] : figured,
     total: lastTotalOf(read),
-    isWithheld:
-      isLeftOut(table) ||
-      !table.createTreeWalker((node) => node instanceof Y.XmlElement && leftOut(node)).next().done,
+    isWithheld: isLeftOut(table) || holdsLeftOut(table),
   };
 }
 
