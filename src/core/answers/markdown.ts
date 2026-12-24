@@ -28,12 +28,13 @@ import {
   HEADING,
   indentOf,
   isBlank,
-  isOrdered,
   LIST_ITEM,
   type ListMarker,
   listMarker,
+  listOfItems,
   MATH_BLOCK,
   type MarkdownBlockRanges,
+  PARTIAL_MARKER,
   pushMathAfterRange,
   pushTableInlineRanges,
   QUOTE,
@@ -89,7 +90,6 @@ export function markdownBlockRanges(source: string): MarkdownBlockRanges {
   return ranges;
 }
 
-const PARTIAL_MARKER = /^[ \t]*(?:[-*+_]{1,2}|\d{1,9}[.)]?|#{1,6}|>|[`~]{1,2}|\$|\\)$/;
 /** A line break written into a table cell, where a row can't break. */
 const BREAK_TAG = /<br[ \t]*\/?>/gi;
 /** Holding back an unclosed formula or link stops after this many characters: it was plain text after all. */
@@ -409,8 +409,7 @@ function parseList(
 ): { block: NodeJSON | null; next: number } {
   const build = ranges === undefined;
   const firstMarker = listMarker(texts[start] as string) as ListMarker;
-  const ordered = isOrdered(firstMarker.marker);
-  const items: NodeJSON[] = [];
+  const items: { marker: ListMarker; content: NodeJSON[] }[] = [];
   let i = start;
 
   while (i < lines.length) {
@@ -455,7 +454,7 @@ function parseList(
     const content = parseBlocks(itemLines, open && i >= lines.length, completeTableRows, ranges);
     if (build) {
       if (content[0]?.type !== "paragraph") content.unshift({ type: "paragraph" });
-      items.push({ type: "listItem", content });
+      items.push({ marker: item, content });
     }
 
     // Blank lines between items keep the list going.
@@ -474,14 +473,7 @@ function parseList(
   }
 
   if (!build) return { block: null, next: i };
-  const block: NodeJSON = ordered
-    ? {
-        type: "orderedList",
-        attrs: { start: Number.parseInt(firstMarker.marker, 10) || 1 },
-        content: items,
-      }
-    : { type: "bulletList", content: items };
-  return { block, next: i };
+  return { block: listOfItems(items), next: i };
 }
 
 // ---------------------------------------------------------------------------

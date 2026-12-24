@@ -66,6 +66,8 @@ export const messages = {
   "agents.propose.elsewhere.user": "你读取这篇笔记后，用户修改了其他部分；如需用到，请重新读取。",
   "agents.propose.keptTyping":
     "你上一次修改从这篇笔记删去的一段又回来了：用户当时正在其中输入。不要告诉用户它已删除。",
+  "agents.propose.checklist":
+    "{name} 是列表中的一项，而列表只能整个改成待办清单：在一次调用中把其中每一项都写成 - [ ] 或 - [x]，或者各项都不带方框。",
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.figureHandle":

@@ -118,6 +118,9 @@ interface ProfileArgs {
   firstDrawFirstSessionOnly?: boolean;
   conversationFiles?: boolean;
   checkAfter?: boolean;
+  calls?: string[];
+  again?: boolean;
+  transcriptAsFile?: boolean;
   workbookCols?: number;
   docCounts?: number[];
   sentenceCounts?: number[];
@@ -233,6 +236,14 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
       out.conversationFiles = true;
     } else if (arg === "--check-after") {
       out.checkAfter = true;
+    } else if (arg === "--calls") {
+      out.calls = next()
+        .split(",")
+        .map((each) => each.trim());
+    } else if (arg === "--again") {
+      out.again = true;
+    } else if (arg === "--transcript-as-file") {
+      out.transcriptAsFile = true;
     } else if (arg === "--cols") {
       const n = Number(next().trim());
       if (!Number.isInteger(n) || n < 1) {
@@ -1688,6 +1699,9 @@ export async function runProfileCli(
         "  --first-draw-first-session-only  Limit the small first draw to the first arriving session only (default: off)",
         "  --conversation-files  No-op (Note conversations always mirror reachable Documents and Notes into library/)",
         "  --check-after       Write request 2's reply into the Note and run the conversation's Check on it",
+        "  --calls <list>      Of meeting-tasks: these calls, e.g. en-customer,zh-weekly (default: every call of --langs)",
+        "  --again             Of meeting-tasks: tick two tasks, reword one and press Write notes again",
+        "  --transcript-as-file  Of meeting-tasks: no Transcript fits the request, so the AI reads its file",
         "  --docs <n[,n...]>   Document counts for scalable Library shapes (e.g. 200 or 2000,10000)",
         "  --sentences <n[,n]> Lengths of the report check-long checks (default: 100,400)",
         "  --of <note,file>    What check-long checks: the report as a Note, as a Word file (default: both)",
@@ -1792,7 +1806,7 @@ export async function runProfileCli(
       let useCheckDriver = false;
       let scenarioDirName = "driver-scenario";
       for (const shape of selectedShapes) {
-        const setup = await shape.dryRunSetup?.({ spec, workspaceDir });
+        const setup = await shape.dryRunSetup?.({ spec, workspaceDir, again: args.again });
         if (!setup) continue;
         if (setup.env) Object.assign(envOverrides, setup.env);
         if (setup.driver === "own-ai-check-driver") {
@@ -1901,6 +1915,7 @@ export async function runProfileCli(
         tapCommand: tapShim,
         timeoutMs,
         ...(hostOpts.enableSeededMeetings ? { enableSeededMeetings: true } : {}),
+        ...(hostOpts.tellSpeakersApart ? { tellSpeakersApart: true } : {}),
         ...(hostOpts.workbookCellPageCap !== undefined
           ? { workbookCellPageCap: hostOpts.workbookCellPageCap }
           : {}),
@@ -1937,6 +1952,9 @@ export async function runProfileCli(
         ...(args.firstDrawFirstSessionOnly ? { firstDrawFirstSessionOnly: true } : {}),
         conversationFiles: true,
         ...(args.checkAfter ? { checkAfter: true } : {}),
+        ...(args.calls ? { calls: args.calls } : {}),
+        ...(args.again ? { again: true } : {}),
+        ...(args.transcriptAsFile ? { transcriptAsFile: true } : {}),
         keepData: args.keepData,
         baseDataDir,
         ...(args.workbookCols !== undefined ? { workbookCols: args.workbookCols } : {}),
