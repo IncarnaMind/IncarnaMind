@@ -115,6 +115,18 @@ describe.each(WORDS)("a Block switched out of what an AI reads ($language)", (wo
     expect(await page(client)).toMatchObject({ supported: 2, toCheck: [item] });
   }, 60_000);
 
+  // protects=what leaves the computer says a Block the User switched out wasn't checked; fails_when=the list of corrections reads as if every sentence had been
+  it("still counts as not checked in the record's list of corrections", async () => {
+    const { core, folderId, page } = await ferry(words);
+    const { id: mindId } = await core.createMind({ title: "Ferry", folderId });
+    const client = await connectToMind(core, mindId);
+    const left = note(off);
+    writeMind(client, [note(on), { ...left, attrs: { ...left.attrs, includeInContext: false } }]);
+    await core.checkMind({ requestId: "all", mindId, mode: "all" });
+    expect((await page(client)).toCheck).toEqual([]);
+    expect((await core.fileCorrections(mindId)).text).toContain("1 not checked yet");
+  }, 60_000);
+
   // protects=ADR-0022: a connected AI's check of the Note isn't given a Block the User switched out, and is once it is switched on; fails_when=check_mind_yourself gives its sentences
   it("is left out of a connected AI's check", async () => {
     const { core, folderId, page } = await ferry(words);
@@ -151,7 +163,7 @@ describe.each(WORDS)("a Block switched out of what an AI reads ($language)", (wo
     expect(sentences.map(({ text }) => text)).toEqual([on]);
     const results = [{ n: 1, verdict: "not found", explanation: says }];
     const { counts } = await call("report_check", { mindId, task, results });
-    expect(counts).toEqual({ needLook: 1 });
+    expect(counts).toEqual({ needLook: 1, notChecked: 2 });
     expect(await page(client)).toMatchObject({ marked: [on], checkable: 1, toCheck: [] });
 
     editMind(client, switched(null));
