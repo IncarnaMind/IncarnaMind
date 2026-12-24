@@ -19,8 +19,9 @@ import { type AgentClientId, MIND_CONTENT_FIELD, type OwnAiCheckEnd } from "../.
 import { referenceList } from "../../src/core/referenceChecks/list";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { sentencesOf as linesOf } from "../../src/renderer/src/editor/paragraphSentences";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
-import { blockTextKey, mindCheckOf } from "../../src/shared/mindCheck";
+import { blockLineKey, mindCheckOf } from "../../src/shared/mindCheck";
 import { connectForAskCheck, readAskedCheckLanded, runAskFileCheck } from "./askFileCheck";
 import { readCheckTraceMetrics } from "./checkMarkMetrics";
 import {
@@ -318,16 +319,16 @@ function readCheck(state: Uint8Array, entries: readonly string[], sentences: rea
     );
     const marked = claimSpans(root, null).map(({ sentence }) => sentence.text.trim());
     const judged = entries.filter((entry) => marked.some((text) => entry.includes(text)));
-    const skipped = mindCheckOf(doc)?.skipped ?? [];
+    const skipped = new Set(mindCheckOf(doc)?.skipped);
     let sentencesLeftOut = 0;
     root.descendants((node) => {
-      const left =
-        skipped.includes(blockTextKey(String(node.attrs.id), node.textContent)) &&
-        !marked.some((text) => node.textContent.includes(text));
+      if (!node.isTextblock) return true;
+      const id = String(node.attrs.id);
+      const lines = linesOf(node);
       // A Block may hold a sentence beside an entry (`split-blocks`): it counts when left out.
-      const holds = sentences.filter((sentence) => node.textContent.includes(sentence)).length;
-      if (node.isTextblock && left) sentencesLeftOut += holds;
-      return !node.isTextblock;
+      if (lines.length > 0 && lines.every(({ key }) => skipped.has(blockLineKey(id, key))))
+        sentencesLeftOut += sentences.filter((text) => node.textContent.includes(text)).length;
+      return false;
     });
     const sent = referenceList(doc.getXmlFragment(MIND_CONTENT_FIELD)).map(({ text }) => text);
     const sends = (line: string) => sent.some((text) => line.includes(text) || text.includes(line));
