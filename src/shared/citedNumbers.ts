@@ -75,6 +75,9 @@ export interface NumberedEntry {
   /** All it says, its number left out. */
   text: string;
   entry: string;
+  blockIds: readonly string[];
+  /** Whether it says when or where it was published, as an item of any other numbered list needn't. */
+  published: boolean;
 }
 
 /**
@@ -86,7 +89,7 @@ export function numberedEntries(
   entries: readonly ParsedReference[],
   drawn: (blockId: string) => string | undefined,
 ): ReadonlyMap<number, NumberedEntry> {
-  const found: { number: number; text: string }[] = [];
+  const found: Pick<NumberedEntry, "number" | "text" | "blockIds">[] = [];
   for (const { blockIds, texts, shaped } of entries) {
     const words = squashed(texts.join(" "));
     const written = NUMBER_START.exec(words)?.[0];
@@ -96,11 +99,17 @@ export function numberedEntries(
     if (!number) continue;
     const text = squashed(words.slice(written?.length ?? 0));
     if (found.length > 0 && number <= (found.at(-1)?.number ?? 0)) return new Map();
-    found.push({ number, text });
+    found.push({ number, text, blockIds });
   }
   return new Map(
-    found
-      .filter(({ text }) => yearOf(text) !== null || DOI_IN_TEXT.test(text) || DATED.test(text))
-      .map(({ number, text }) => [number, { number, text, entry: shortened(text) }]),
+    found.map((each) => [
+      each.number,
+      {
+        ...each,
+        entry: shortened(each.text),
+        published:
+          yearOf(each.text) !== null || DOI_IN_TEXT.test(each.text) || DATED.test(each.text),
+      },
+    ]),
   );
 }

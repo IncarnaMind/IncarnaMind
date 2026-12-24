@@ -15,6 +15,7 @@ import {
   selectSearchedCheckPassages,
   takeTurns,
 } from "./diversePassages";
+import { linkedPassages } from "./linkedPassages";
 import { periodPassages } from "./monthFiles";
 import type { TextPeriods } from "./ownPeriodPassages";
 import { fromHeading, type PassageStatements } from "./passageStatements";
@@ -81,6 +82,8 @@ export interface ReadScope<P extends WorkbookPassageCandidate> {
 export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate> {
   readonly scope: readonly string[];
   readonly frameById: ReadonlyMap<number, AgentCheckFrame>;
+  /** The Documents each sentence links to, in the sentences' order (#5152). */
+  readonly linked?: readonly (readonly string[])[];
   search(
     query: string,
     scope: readonly string[],
@@ -158,6 +161,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     const words = own === framed ? hits : takeTurns(hits, await searched(framed));
     found.push(figures[at] ? takeTurns(await searched(figures[at]), words) : words);
   }
+  const withLinked = await linkedPassages(sentences, deps, searchIn, ownText);
   const ofPeriods = await periodPassages(sentences, found, ownText, deps);
   const rowsOfPeriod = await periodRowFinder(sentences, deps, searchIn);
   return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
@@ -172,7 +176,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       deps.sheets?.sheetOf,
     );
     const given = ofPeriods(at, state.inScope, picked);
-    const searched = given.picked.map((passage) => {
+    const searched = withLinked(at, state.inScope, given.picked).map((passage) => {
       const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);
     });

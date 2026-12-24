@@ -41,7 +41,7 @@ function isPageFiles(name: string, siblings: readonly string[]): boolean {
   const page = PAGE_FILES.exec(name)?.[1];
   if (page === undefined) return false;
   const pages = [".html", ".htm", ".xhtml"].map((extension) => lowered(page + extension));
-  return siblings.some((each) => pages.includes(lowered(each)));
+  return siblings.some((each) => pages.includes(lowered(iCloudStubTarget(each) ?? each)));
 }
 
 /** As `isPageFiles`, where a walk starts; a folder linked itself is the User's. */

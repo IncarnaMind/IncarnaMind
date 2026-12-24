@@ -28,6 +28,7 @@ interface Asked {
     headers?: string;
     rowLine?: string;
     takesOnly?: string[];
+    links?: { on: string; document: string }[];
   }[];
   passages: string[];
   /** How each part of a check said its text begins and ends. */
@@ -53,7 +54,7 @@ const checkingBy =
     const inBoth = (given.how ?? "").includes("The Documents are in");
     while (given.task && (given.sentences ?? []).length > 0) {
       asked.sentences.push(...(given.sentences ?? []).map(({ text }) => text));
-      for (const { text, row, column, frame, takesOnly } of given.sentences ?? []) {
+      for (const { text, row, column, frame, takesOnly, links } of given.sentences ?? []) {
         const known = given.frames?.find(({ id }) => id === frame);
         const { headers, rowLine } = known ?? { headers: undefined, rowLine: undefined };
         asked.given.push({
@@ -63,6 +64,7 @@ const checkingBy =
           ...(headers && { headers }),
           ...(rowLine && { rowLine }),
           ...(takesOnly && { takesOnly }),
+          ...(links && { links }),
         });
       }
       asked.textEnds.push(given.textEnds);

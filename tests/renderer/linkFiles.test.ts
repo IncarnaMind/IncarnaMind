@@ -37,3 +37,19 @@ test("a link file gives its address; every other file is left to be added", asyn
   expect(addresses).toEqual([ADDRESS, ADDRESS, ADDRESS, "http://a.co/b"]);
   expect(rest).toEqual([report, notLink]);
 });
+
+test("a number written for a character is read as it, and an unclosed file holds no link", async () => {
+  const numbered = WEBLOC.replace("&amp;", "&#38;");
+  const unclosed = new File([`<string>${" ".repeat(60_000)}x`], "Broken.webloc");
+  const { addresses, rest } = await linkFilesOf([new File([numbered], "Fares.webloc"), unclosed]);
+  expect(addresses).toEqual([ADDRESS]);
+  expect(rest).toEqual([unclosed]);
+});
+
+// protects=the other files of a drop are added though its link file can't be read; fails_when=one unreadable file stops the whole drop
+test("a link file that can't be read is left to be added like any file", async () => {
+  const gone = new File([URL_FILE], "Gone.url");
+  gone.arrayBuffer = () => Promise.reject(new DOMException("Not found", "NotFoundError"));
+  const report = new File(["%PDF-1.7"], "Report.pdf");
+  expect(await linkFilesOf([gone, report])).toEqual({ addresses: [], rest: [gone, report] });
+});

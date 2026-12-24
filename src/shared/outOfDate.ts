@@ -11,6 +11,7 @@ const OUT_OF_DATE: ReadonlySet<RecheckReason> = new Set([
   "scope",
   "search-scope",
   "figures",
+  "linked-page",
 ]);
 
 /** Whether what a result rests on, or where it looked, has changed since the check. */

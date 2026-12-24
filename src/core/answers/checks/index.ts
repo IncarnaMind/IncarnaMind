@@ -1675,6 +1675,7 @@ export function createChecks(given: ChecksOptions) {
       libraryLists: (targetId) => libraryLists(targetId === null ? null : scopeMindOf(targetId)),
     }),
     searched,
+    namesOf: (ids) => new Map(options.documents.live(ids).map(({ id, name }) => [id, name])),
     citedOutside: (documentId) =>
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),

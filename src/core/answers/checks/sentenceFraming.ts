@@ -131,12 +131,15 @@ export interface BesideHolds {
   firstRow?: boolean;
   /** A line is a cell chosen from a list (#5137). */
   lists?: boolean;
+  /** A line links to a web page saved among the Documents (#5152). */
+  links?: boolean;
 }
 
 /** What any of these lines say or are given beside their words, which a check's rules then speak of. */
 export const besideHolds = <L extends { text: string }>(
   lines: readonly L[],
   contextOf: (line: L) => LineContext,
+  inScope?: ReadonlySet<string>,
 ): BesideHolds => {
   const given = lines.map(contextOf);
   const numbers = given.some((each) => each.numbers);
@@ -148,6 +151,9 @@ export const besideHolds = <L extends { text: string }>(
     ...(lines.some(({ text }) => joinsQuotation(text)) && { joined: true }),
     ...(given.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
     ...(given.some(({ takesOnly }) => takesOnly) && { lists: true }),
+    ...(given.some(({ links }) => links?.some(({ documentId }) => inScope?.has(documentId))) && {
+      links: true,
+    }),
   };
 };
 
@@ -169,7 +175,8 @@ export const contextKeyOf = (ctx: LineContext): string => {
     ctx.column !== undefined ||
     ctx.sums?.gaps !== undefined ||
     ctx.clauses !== undefined ||
-    ctx.numbers !== undefined;
+    ctx.numbers !== undefined ||
+    ctx.links !== undefined;
   if (!hasStructural && opening === "") return "";
   const structuralKey = hasStructural
     ? JSON.stringify([
@@ -180,6 +187,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ...(ctx.sums?.gaps ?? []),
         ...(ctx.clauses ?? []),
         ...(ctx.numbers ?? []),
+        ...(ctx.links ?? []).map(({ on, documentId }) => `${on}\n${documentId}`),
       ])
     : "";
   return JSON.stringify([structuralKey, opening]);

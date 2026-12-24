@@ -13,6 +13,9 @@ const TOPIC =
   /\bcookies?\b|\bconsent|\bpartners?\b|\bvendors?\b|\bprivacy\b|\btracking\b|\bpersonali[sz]ed\b|\byour (?:choices?|preferences|settings|device|data)\b|\bsubscri|小型文本文件|隐私|同意|合作伙伴|跟踪|追踪|个性化|偏好|设备|设置|选择|订阅/i;
 const TO_THE_READER =
   /\b(?:we|us|our|you|your)\b|\b(?:accept|agree|reject|manage|allow)\b|我们|您|你|本网站|本站|接受|拒绝/i;
+/** A notice speaks for its site, or asks to be accepted; advice on a browser's cookies does neither. */
+const ASKS =
+  /\b(?:we|us|our|accept|agree|consent)\b|\bthis (?:web)?site\b|我们|接受|同意|本网站|本站/i;
 /** What a page about cookies or privacy calls itself. */
 const POLICY =
   /(?:cookies?|privacy)[\s_-]*(?:policy|policies|statement|declaration)|policy on cookies|about[\s_-]cookies|(?:cookies?|隐私|小型文本文件)\s*(?:政策|声明|说明|条款)/i;
@@ -30,5 +33,6 @@ export function isCookieNotice(
   if (readable(sentences.join(" ")) >= LONGEST_NOTICE) return false;
   const notice = (sentence: string) => TOPIC.test(sentence) && TO_THE_READER.test(sentence);
   if (!sentences.some((each) => notice(each) && NAMES_COOKIES.test(each))) return false;
+  if (!sentences.some((each) => notice(each) && ASKS.test(each))) return false;
   return readable(sentences.filter((each) => !notice(each)).join(" ")) < LEAST_BESIDE;
 }

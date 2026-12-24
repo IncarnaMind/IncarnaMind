@@ -51,7 +51,6 @@ import {
   type CheckedVersion,
   type CheckWorking,
   type Citation,
-  type CitedQuote,
   type ClaimChange,
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
@@ -71,6 +70,7 @@ import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import type { AskedAgain } from "./askedAgain";
+import { besideGiven } from "./besideNow";
 import { askAgainByChangedRows, drawAgain, rowsReader } from "./changedRows";
 import { sentencesToRead } from "./checkedWords";
 import { askedIn, askedOf } from "./checkingMark";
@@ -81,14 +81,15 @@ import {
   newCheckNumbering,
   newCheckShare,
 } from "./checkShare";
+import type { CheckFrame, CheckTask } from "./checkTask";
 import { admitReachDocuments } from "./chosenScopeReach";
 import { type CantCheckCites, SETTLED_NOT_CHECKED } from "./claimFailureTypes";
 import { perNoteAsCut } from "./earlierCuts";
 import { explanationLanguage } from "./explanations";
-import { inValueCell, type SentenceFrame } from "./figureOccurrences";
+import { inValueCell } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
 import { saysForeignQuote, withoutStrayFigures } from "./foreignQuoteSays";
-import { answerKeys, isChoice, questionGiven, withSigns } from "./formLines";
+import { answerKeys, isChoice, withSigns } from "./formLines";
 import { heldEarlySentences } from "./heldEarly";
 import {
   type EndedUnkept,
@@ -100,6 +101,7 @@ import {
   withoutLeftOutRun,
 } from "./leftOutCites";
 import { contextReader } from "./lineContext";
+import { linksTold, savedPagesOf } from "./linkedDocuments";
 import { clausesOf } from "./namedClauses";
 import {
   createCheckAnywayTracker,
@@ -121,7 +123,7 @@ import { outsidePendingMark } from "./outsideMark";
 import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
-import type { DirectRefs, OfferedEntry } from "./referenceEntries";
+import type { DirectRefs } from "./referenceEntries";
 import {
   besideReferences,
   countedLines,
@@ -130,7 +132,7 @@ import {
 } from "./referenceQuestions";
 import { rowCovered, rowKeyOf, rowKeysSaying } from "./rowResults";
 import { capMap, type TranscriptSearched } from "./searchedTranscripts";
-import { type BesideHolds, besideHolds, contextKeyOf, frameKeyOf } from "./sentenceFraming";
+import { besideHolds, contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
   hasAiText,
@@ -153,7 +155,6 @@ import {
   workbookCellsOf,
   workbookTablesFromBlocks,
 } from "./standing";
-import type { SumGap } from "./tableTotals";
 import { foundNoClaimIn } from "./textBox";
 import { takeUnkept, type UnkeptRuns } from "./unkeptRuns";
 import type { MindCheckScope } from "./verify";
@@ -234,56 +235,7 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
   doesntAddUp?: readonly number[];
 }
 
-/** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
-export interface CheckFrame extends SentenceFrame {
-  id: number;
-}
-
-export interface CheckTask extends BesideHolds {
-  /**
-   * Names the Note's sentences as numbered here, for every report on them: results after any of
-   * their words changed are refused. Empty when read with `peek` and no draw, which gives each
-   * sentence's id, text and result only.
-   */
-  task: string;
-  /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
-  frames?: CheckFrame[];
-  sentences: {
-    n: number;
-    text: string;
-    grouped?: string;
-    /** The only values its cell can be given, where it has a list (#5137). */
-    takesOnly?: readonly string[];
-    id?: string;
-    frame?: number;
-    cell?: string;
-    row?: string;
-    column?: string;
-    rowText?: string;
-    sums?: SumGap[];
-    /** What stands in the text at each clause it names (#5090). */
-    clauses?: string[];
-    /** Read with `peek`: the id of the result the sentence holds now, which a later one replaces. */
-    result?: string;
-  }[];
-  /** Read with `peek`: the Note's sentences no check judges, such as one found nothing to check, by id. */
-  skippedIds?: string[];
-  /** True when any open sentence carries structural framing in `frames` (#3973). */
-  framed?: boolean;
-  /** True when that framing holds a Note's opening lines (#4873). */
-  opening?: boolean;
-  /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
-  referenceOffer?: OfferedEntry[];
-  /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
-  sheets?: string[];
-  /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */
-  framingSheets?: string[];
-  /** Two-class framing inputs (Class 1 units/headers/preamble, Class 2 commentary) per sheet (#3974). */
-  sheetFraming?: WorkbookSheetFraming[];
-  /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
-  drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
-}
-
+export type { CheckFrame, CheckTask };
 export { type CheckDraw, type CheckNumbering, type CheckShare, newCheckNumbering, newCheckShare };
 
 /**
@@ -555,6 +507,8 @@ export interface JudgedOutsideOptions {
   /** The Library's lists as the Note's own Check counts them, for stamping `library-unsettled` (#2525). */
   libraryLists?(mindId: string | null): LibraryLists;
   searched: Searched;
+  /** The names of live Documents, by id. */
+  namesOf?(documentIds: readonly string[]): ReadonlyMap<string, string>;
   /** The results a press asks for again though they stand. */
   askedAgain?: Pick<AskedAgain, "has">;
   /** Whether the Document is a file an agent cited by its path: evidence for what cites it (#3509). */
@@ -1359,6 +1313,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     return { matches, missing };
   };
 
+  const contextOfLines = (verification: Verification | null, cache: TableCache, title: string) =>
+    contextReader(verification, cache, title, savedPagesOf(options.documentVersions()));
+
   /** The Documents the Note's Check searches, when all of them are in `reach`. */
   const scopeWithin = (
     mindId: string,
@@ -1475,7 +1432,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const lists = { open, unheld, notHeld };
         const beside = besideReferences(note.references(), draw, direct, lists, lineId);
         const title = options.titleOf?.(mindId) ?? "";
-        const contextOf = contextReader(verification, tableCache, title);
+        const contextOf = contextOfLines(verification, tableCache, title);
         const takeCount = draw
           ? perCellWorkbook && !draw.onlyIds
             ? workbookTakeCount(
@@ -1567,6 +1524,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           return result === undefined ? {} : { result };
         };
         const workbookCells = perCellWorkbook ? workbookCellsOf(verification) : undefined;
+        const linked = linksTold(sentenceContexts, scope.documentIds, options.namesOf);
         const givenSentences = sentences.map((sentence, index) => {
           const ctx = sentenceContexts[index];
           let frame: number | undefined;
@@ -1608,6 +1566,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(rowText && { rowText }),
             ...(ctx?.sums?.gaps && { sums: ctx.sums.gaps }),
             ...(ctx?.clauses && clausesOf(blocks, text)),
+            ...linked.of(index),
             ...resultOf(sentence),
           };
         });
@@ -1618,7 +1577,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const opening =
           frames.some((each) => each.opening !== undefined) ||
           (readFrames && open.some((sentence) => contextOf(sentence).frame?.opening));
-        const holds = besideHolds(draw ? open : sentences, contextOf);
+        const holds = besideHolds(draw ? open : sentences, contextOf, scope.documentIds);
         return {
           ok: true,
           value: {
@@ -1641,6 +1600,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               drawn: {
                 cited: sentences.map((sentence) => sentence.cited),
                 documentIds: [...scope.documentIds],
+                ...linked.drawn,
               },
             }),
           },
@@ -1760,7 +1720,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       readNote: (mindId) => content.read(mindId, noteReadOf),
       isPerCellWorkbook,
       contextKeyOf: (n, t, l: Line) =>
-        contextKeyOf(contextReader(n.verification, n.tableCache, t)(l)),
+        contextKeyOf(contextOfLines(n.verification, n.tableCache, t)(l)),
     }),
 
     /** Keeps only the sentences of `task` whose numbers are in `ns` (for bounded pages, #3941). */
@@ -1813,7 +1773,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const { verification, lines, tableCache } = note;
         const resolvedBasis = resolvedIn(note, skipped);
         if (share) unlandMoved(share, blocks, note, skipped, scope.reader, resolvedBasis);
-        const contextOf = contextReader(verification, tableCache, options.titleOf?.(mindId) ?? "");
+        const contextOf = contextOfLines(verification, tableCache, options.titleOf?.(mindId) ?? "");
         const taskLines = sentencesOf(
           task,
           mindId,
@@ -1991,7 +1951,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : null;
           const isOpen = isPending(blocks, skipped, scope.reader, liveResolved, verified);
           const title = options.titleOf?.(mindId) ?? "";
-          const contextOf = contextReader(verification, tableCache, title);
+          const contextOf = contextOfLines(verification, tableCache, title);
           const framing = framingPartsReader(title);
           const tieState = openingTies.stateFor(share, effectiveRunKey);
           const kept = given.get(task);
@@ -2360,7 +2320,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               scope: scope.check.marked,
               checkedAt: at,
               judgedWith: {
-                ...(!verification?.sheets && questionGiven(sentence)),
+                ...besideGiven(sentence, verification, tableCache, options.documentVersions()),
                 ...(verification
                   ? {
                       file:
