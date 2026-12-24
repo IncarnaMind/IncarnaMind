@@ -930,7 +930,8 @@ async function execute(
       },
     });
   } catch (error) {
-    run.trace?.current()?.record("error", traceError(error));
+    if (!run.signal.aborted) run.trace?.current()?.record("error", traceError(error));
+    else if (begun) run.trace?.current()?.modelRequestsUnsaid();
     // Ended before its turn started (settings this Codex didn't take, a server that didn't start,
     // something it printed that no turn of a check shows): nothing reached the model, so the check
     // goes by its link.
