@@ -10,9 +10,11 @@ import { join } from "node:path";
 import { stopProcessTree } from "../core/execution";
 import {
   createProcessRecordWriter,
+  isOwnRecord,
   listProcessRecordNames,
   readProcessRecord,
 } from "./agentProcessRecords";
+import { endOnWindows, leftOnWindows, listOnWindows } from "./leftRunsWindows";
 import { createPausedCadence, TREE_EVERY_MS } from "./processTreeCadence";
 
 /** How long a run asked to end may take to end what it started, before all of it is killed. */
@@ -128,32 +130,52 @@ export async function endLeftRuns(
   folder: string,
   list: () => Promise<ProcessRow[] | null> = listProcesses,
 ): Promise<void> {
-  if (process.platform === "win32") return;
-  const names = await listProcessRecordNames(folder);
-  if (names.length === 0) return;
-  const rows = await list();
-  if (rows === null) {
+  const left: { file: string; noted: SeenProcess[] | null }[] = [];
+  for (const name of await listProcessRecordNames(folder)) {
+    const file = join(folder, name);
+    if (isOwnRecord(file)) continue;
+    try {
+      left.push({ file, noted: (await readProcessRecord(file)) as SeenProcess[] | null });
+    } catch (error) {
+      console.warn("Could not read what a run left running:", error);
+      left.push({ file, noted: null });
+    }
+  }
+  if (left.length === 0) return;
+  // Runs start while the processes are listed, and one may get a number noted before.
+  const end = process.platform === "win32" ? await endingOnWindows() : await endingByGroup(list);
+  if (end === null) {
     // Never treat "cannot tell" as "nothing is running": keep the records for the next start.
     console.warn(
-      "agentCommand.endLeftRuns: keeping leftover process records because /bin/ps failed.",
+      "agentCommand.endLeftRuns: keeping leftover process records because the processes couldn't be listed.",
     );
     return;
   }
-  for (const name of names) {
-    const file = join(folder, name);
-    try {
-      const noted = (await readProcessRecord(file)) as SeenProcess[] | null;
-      if (noted !== null) {
-        const { pids, groups } = stillOurs(noted, rows);
-        const ownGroup = rows.find((row) => row.pid === process.pid)?.pgid;
-        for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);
-        for (const pid of pids) killNow(pid);
-      }
-    } catch (error) {
-      console.warn("Could not end what a run left running:", error);
-    }
-    await rm(file, { force: true });
+  for (const { file, noted } of left) {
+    if (noted !== null) await end(noted);
+    if (!isOwnRecord(file)) await rm(file, { force: true });
   }
+}
+
+type EndNoted = (noted: readonly SeenProcess[]) => Promise<void>;
+
+async function endingByGroup(list: () => Promise<ProcessRow[] | null>): Promise<EndNoted | null> {
+  const rows = await list();
+  if (rows === null) return null;
+  const ownGroup = rows.find((row) => row.pid === process.pid)?.pgid;
+  return async (noted) => {
+    const { pids, groups } = stillOurs(noted, rows);
+    for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);
+    for (const pid of pids) killNow(pid);
+  };
+}
+
+async function endingOnWindows(): Promise<EndNoted | null> {
+  const rows = await listOnWindows();
+  if (rows === null) return null;
+  return async (noted) => {
+    for (const pid of leftOnWindows(noted, rows)) await endOnWindows(pid);
+  };
 }
 
 /**
@@ -164,7 +186,7 @@ export async function endLeftRuns(
  * Claude Code then ends what it started. What still runs after a short wait, of what was seen under
  * it, is killed, each checked first to be the process that was seen. With `folder`, what it
  * started is noted there while it runs, for the next start to end after a crash. On Windows
- * `taskkill /T` ends the tree.
+ * `taskkill /T` ends the tree, and the run's own process alone is noted (./leftRunsWindows).
  */
 export function wholeTree(
   child: ChildProcess,
@@ -178,6 +200,10 @@ export function wholeTree(
   let ownGroup: number | null = null;
   const running = () => child.exitCode === null && child.signalCode === null;
   const records = createProcessRecordWriter(folder, pid);
+  if (pid !== undefined && !posix) {
+    records.note([{ pid, pgid: 0, started: new Date().toISOString() }]);
+    void closed.then(() => records.forget());
+  }
   const seeIn = (rows: readonly ProcessRow[], sync = false) => {
     if (pid === undefined) return;
     ownGroup ??= rows.find((row) => row.pid === process.pid)?.pgid ?? null;
