@@ -14,9 +14,16 @@ beforeAll(async () => {
 const DUES = "Harbour dues rose to 9 pounds in May.";
 
 /** Checks a file with an AI that gives `DUES` as supported and each other line it is asked `verdict`. */
-async function checkOf(name: string, bytes: Uint8Array, verdict = "own view") {
-  const started = await checkedFilesCore(`# Dues\n\n${DUES}\n`, (text) =>
-    text === DUES ? "supported" : verdict,
+async function checkOf(
+  name: string,
+  bytes: Uint8Array,
+  verdict = "own view",
+  options?: { oneRunAtATime: boolean },
+) {
+  const started = await checkedFilesCore(
+    `# Dues\n\n${DUES}\n`,
+    (text) => (text === DUES ? "supported" : verdict),
+    options,
   );
   const { core, files, coast, checked, asked } = started;
   const { check } = await checked(await writeSourceFile(files, name, bytes));
@@ -97,6 +104,8 @@ test("a sheet with a column of dashes is asked about in as few pages as without 
       checkOf(
         "Dues.xlsx",
         sheetOf([["Item", "Change", "Amount"], ...figures.map((each) => ["Berth", change, each])]),
+        "own view",
+        { oneRunAtATime: true },
       ),
     ),
   );
