@@ -4,7 +4,14 @@ import { expect, test } from "@playwright/test";
 import type { SystemCalendarEvent } from "../src/core/adapters";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey } from "../src/shared/i18n/types";
-import { coreOf, createDataFolder, dismissChatSetup, removeDataFolder, setLanguage } from "./app";
+import {
+  closeSettings,
+  coreOf,
+  createDataFolder,
+  dismissChatSetup,
+  removeDataFolder,
+  setLanguage,
+} from "./app";
 import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -51,7 +58,7 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       if (zh) await setLanguage(window, language);
       await dismissChatSetup(window);
-      await connectOwnAiStandIn(window);
+      const agentId = await connectOwnAiStandIn(window);
       await assertNoBuiltInChatModel(window);
       const bridge = await coreOf(window);
       const id = await bridge.evaluate(
@@ -108,6 +115,26 @@ for (const language of ["en", "zh-CN"] as const) {
       await eventBar
         .getByRole("button", { name: translate(language, "meetings.brief.title"), exact: true })
         .click();
+      // No AI may prepare it: the line leads to where one is chosen, or allowed once chosen.
+      const service = `agent:${agentId}`;
+      await bridge.evaluate((c, id) => c.revokeConsent("hosted-agents", id), service);
+      const offer = window.getByTestId("meeting-brief-needs-ai");
+      for (const [chosen, link, lands] of [
+        [null, "meeting-brief-choose-ai", "meeting-notes-agent"],
+        [agentId, "meeting-brief-allow-ai", "privacy-settings"],
+      ] as const) {
+        await bridge.evaluate(
+          async (c, id) => void (await c.updateSettings({ device: { meetingNotesAgentId: id } })),
+          chosen,
+        );
+        await offer.getByTestId(link).click();
+        await expect(window.getByTestId("settings").getByTestId(lands)).toBeVisible();
+        await closeSettings(window);
+      }
+      await bridge.evaluate(async (c, id) => {
+        await c.allowDataFlow("hosted-agents", id);
+        await c.updateSettings({ device: { meetingNotesAgentId: null } });
+      }, service);
       await eventBar.getByRole("button", { name: zh ? /准备简报/ : /Prepare with/ }).click();
       const questions = window.getByTestId("meeting-brief-questions");
       await expect(questions.getByRole("listitem")).toHaveCount(3);

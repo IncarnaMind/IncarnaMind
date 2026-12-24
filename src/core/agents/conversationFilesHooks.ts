@@ -147,12 +147,14 @@ export function createCoreConversationFilesHooks(
         folderByDocument,
         documents: () => {
           const { gatedAutoTitle } = deps;
+          const minds = gatedAutoTitle && deps.minds.list();
           return readConversationSourceDocs(
             deps.db,
             deps.documents.rows(),
             deps.documents.unreadPartial?.(),
             gatedAutoTitle &&
-              noteTitles({ minds: () => deps.minds.list(), gatedAutoTitle }).titleForAi,
+              minds &&
+              noteTitles({ minds: () => minds, gatedAutoTitle }).titleForAi,
           );
         },
         ...(deps.liveTranscripts && { liveTranscripts: deps.liveTranscripts }),

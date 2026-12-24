@@ -95,6 +95,7 @@ test.beforeEach(async () => {
   await writeFile(join(sources, "quay.png"), PIXEL);
   await copyFile(join(FORMATS, "Quarterly Research Update.pptx"), join(sources, "Update.pptx"));
   await copyFile(join(FORMATS, "Regional Revenue.xlsx"), join(sources, "Revenue.xlsx"));
+  await copyFile(join(FORMATS, "Coastal Flood Risk Review.docx"), join(sources, "Risks.docx"));
 });
 test.afterEach(async () => {
   server.closeAllConnections();
@@ -221,7 +222,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await catchCopies(window);
       await addDocuments(
         window,
-        ["Harbour costs.md", "Update.pptx", "Revenue.xlsx"].map((name) => join(sources, name)),
+        ["Harbour costs.md", "Update.pptx", "Revenue.xlsx", "Risks.docx"].map((name) =>
+          join(sources, name),
+        ),
       );
       const viewer = window.getByTestId("viewer").last();
 
@@ -310,6 +313,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(viewer.locator('[data-slide="1"]')).toBeVisible();
       await goByOutline(viewer, "Pipeline by stage", viewer.locator('[data-slide="4"]'));
       await capture(window, `deck-outline-${language}`);
+      await hideOutline(viewer);
+
+      await openDocumentBeside(window, "Risks");
+      const heading = "3.1 Limitations";
+      await goByOutline(viewer, heading, viewer.locator(".docx-view p", { hasText: heading }));
+      await capture(window, `word-outline-${language}`);
       await hideOutline(viewer);
 
       await openDocumentBeside(window, "Tea");
