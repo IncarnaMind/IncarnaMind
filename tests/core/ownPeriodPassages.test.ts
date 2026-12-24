@@ -56,6 +56,9 @@ describe("whether workbooks are the months of one", () => {
     [false, ["Larkspur summary", "Bramble summary"]],
     [false, ["Berlin January 2026", "Paris February 2026"]],
     [false, ["Berlin/2026-01/Sales", "Paris/2026-01/Sales"]],
+    [false, ["Berlin/2026-01/Sales", "Paris/2026-02/Sales"]],
+    [true, ["Berlin/2026/01/Sales", "Berlin/2026/02/Sales"]],
+    [true, ["Berlin/Q1/Sales March 2026", "Berlin/Q2/Sales April 2026"]],
     [false, ["Sales Jan 2026", "Sales 2025"]],
   ])("%s: %s", (are, files) => {
     expect(areMonths(...files)).toBe(are);

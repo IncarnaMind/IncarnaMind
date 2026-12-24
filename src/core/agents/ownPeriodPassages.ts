@@ -68,8 +68,18 @@ export function areMonthsOfOne(deps: Named, documentIds: readonly string[]): boo
       return period?.part?.startsWith("m") ? `${period.year ?? ""}-${period.part}` : null;
     }),
   );
+  // "Berlin/2026-01/Sales" and "Paris/2026-02/Sales" are two series; "2026-01" and "01" name none.
   const kinds = new Set(
-    deps.documentsNamed(documentIds).map(({ name }) => nameWithoutPeriod(name)),
+    deps
+      .documentsNamed(documentIds)
+      .map(({ id, name }) =>
+        [
+          nameWithoutPeriod(name),
+          ...(deps.placed?.foldersOf(id) ?? [])
+            .map(nameWithoutPeriod)
+            .filter((each) => /\p{L}/u.test(each)),
+        ].join("/"),
+      ),
   );
   return !months.has(null) && months.size === documentIds.length && kinds.size === 1;
 }
