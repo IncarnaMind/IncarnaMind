@@ -257,3 +257,30 @@ test("a program that quits during a request shows stopped before it finished wit
     await app.close();
   }
 });
+
+// protects=a question to an AI program that was uninstalled offers the way to another one, as a check does (#5142); fails_when=the line only says it isn't installed, or its press opens no Settings
+test("a question to a program that was uninstalled offers Open Settings, in English and Chinese", async () => {
+  await claudeCodeInHome(home);
+  const { app, window } = await launchApp(dataDir, { home, ownAi: programAt(bin, "claude") });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await harbourNote(window);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    await expect(group.getByTestId("note-ask-input")).toBeVisible();
+    await rm(programAt(bin, "claude"));
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("How many ship calls were there?");
+    await window.keyboard.press("Enter");
+    const open = group.getByTestId("note-ask-open-settings");
+    await expect(open).toHaveText("Open Settings", { timeout: 30_000 });
+    await still(window, "conversation-uninstalled-en");
+    await setLanguage(window, "zh-CN");
+    await expect(group.getByTestId("note-ask-problem")).toContainText("尚未安装在这台电脑上。");
+    await expect(open).toHaveText("打开设置");
+    await still(window, "conversation-uninstalled-zh-CN");
+    await pointAndClick(window, open);
+    await expect(window.getByTestId("settings")).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});

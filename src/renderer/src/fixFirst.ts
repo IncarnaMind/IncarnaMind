@@ -1,11 +1,10 @@
-import type { OwnAiCheckProblem } from "../../core/api";
 import { useT } from "./i18n";
 import { useAppStore } from "./store";
 import { type ClaudeCodeFix, claudeCodeNeed, useClaudeCodeFix } from "./useClaudeCodeFix";
 
 /** What has to be done before a check a program refused is tried again: signing in (#4956), installing it (#4995) or updating it (#5055). */
 export function useFixFirst(
-  problem: OwnAiCheckProblem | undefined,
+  problem: string | null | undefined,
   client: string | null | undefined,
   testId: string,
   at?: string | null,

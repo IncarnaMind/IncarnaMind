@@ -11,6 +11,8 @@ import {
 } from "../core";
 import type { CallWatchProblem, SandboxProblem } from "../core/api";
 import { DataFromNewerVersionError } from "../core/errors";
+import { translate } from "../shared/i18n";
+import { systemReason } from "../shared/systemReasons";
 import type { AppEnd } from "./appEnd";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
@@ -20,8 +22,15 @@ import { createFileLoginItem, createSystemLoginItem } from "./loginItem";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
 import { chooseExecutor, createElectronAdapters, systemBrowser } from "./platform";
+import { saveProblemReport } from "./saveProblemReport";
 import { relaunchOptions } from "./startDuringQuit";
-import { DOWNLOAD_BUTTON, RELAUNCH_BUTTON, RELEASES_PAGE, startupDialog } from "./startupError";
+import {
+  DOWNLOAD_BUTTON,
+  RELAUNCH_BUTTON,
+  RELEASES_PAGE,
+  REPORT_BUTTON,
+  startupDialog,
+} from "./startupError";
 
 export interface CoreStartParams {
   logger: FileLogger;
@@ -88,8 +97,22 @@ function callWatching(logger: FileLogger): { callWatcher?: CallWatcher } {
 async function showStartupError(logger: FileLogger, error: unknown): Promise<void> {
   logger.exception("app.startFailed", error);
   const language = resolveLanguage("system", app.getPreferredSystemLanguages());
-  const options = startupDialog(error, language, app.getPath("userData"));
-  const { response } = await dialog.showMessageBox({ type: "error", ...options });
+  const dataDir = app.getPath("userData");
+  const options = startupDialog(error, language, dataDir);
+  const ask = () => dialog.showMessageBox({ type: "error", ...options });
+  let { response } = await ask();
+  while (response === REPORT_BUTTON) {
+    await saveProblemReport(null, dataDir, language).catch((reportError: unknown) => {
+      logger.exception("problemReport.failed", reportError);
+      const words = reportError instanceof Error ? reportError.message : String(reportError);
+      const reason = systemReason(words);
+      dialog.showErrorBox(
+        translate(language, "problemReport.failed"),
+        reason ? translate(language, reason) : words,
+      );
+    });
+    ({ response } = await ask());
+  }
   if (error instanceof DataFromNewerVersionError) {
     if (response === DOWNLOAD_BUTTON) {
       await systemBrowser.open(RELEASES_PAGE).catch((openError: unknown) => {

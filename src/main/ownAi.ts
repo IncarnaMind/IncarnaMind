@@ -23,6 +23,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type {
+  Logger,
   OwnAiClient,
   OwnAiEnd,
   OwnAiFailure,
@@ -134,6 +135,7 @@ import {
   opencodeDbOf,
 } from "./ownPlaces";
 import { programSaid } from "./programSaid";
+import { programsSeen } from "./programsSeen";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import {
   clearRecordedQwenProjectRules,
@@ -318,10 +320,7 @@ export function createOwnAiWhenPlaced(
     try {
       placed = createOwnAi({ ...options, customAcpCommand: customCommand, ...places() });
     } catch (error) {
-      console.warn("The folder of the Notes' conversations couldn't be found:", {
-        code: errorCode(error),
-        message: error instanceof Error ? error.message : "unknown",
-      });
+      console.warn("The folder of the Notes' conversations couldn't be found:", error);
     }
     return placed;
   };
@@ -408,7 +407,10 @@ export function createOwnAi({
   extraSearchFolders,
   warmIdleMs,
   stopGraceMs,
+  log,
 }: {
+  /** Told each program's state and version when they change. */
+  log?: Logger;
   command?: string | null;
   codexCommand?: string | null;
   opencodeCommand?: string | null;
@@ -571,10 +573,7 @@ export function createOwnAi({
   /** The conversation's folder, ready, or why it can't be: the request fails before it starts. */
   const folderReady = (key: string): Promise<Ready> =>
     prepared(key).catch((error: unknown) => {
-      console.warn("A conversation's folder couldn't be made:", {
-        code: errorCode(error),
-        message: error instanceof Error ? error.message : "unknown",
-      });
+      console.warn("A conversation's folder couldn't be made:", error);
       return { kind: "failed", reason: "folder" } as const;
     });
   /** Whether a conversation's folder is gone from where it is kept and from the data folder. */
@@ -590,9 +589,10 @@ export function createOwnAi({
     if (!formerConversations) return [];
     const dataDir = dirname(formerConversations);
     const real = await realpath(dataDir).catch((error: unknown) => {
-      console.warn("Could not find the data folder's real place for Codex's threads:", {
-        code: errorCode(error),
-      });
+      console.warn(
+        "Could not find the data folder's real place for Codex's threads:",
+        errorCode(error),
+      );
       return dataDir;
     });
     return [
@@ -1288,7 +1288,16 @@ export function createOwnAi({
       );
     }
   });
-  const preflight = createOwnAiPreflightCache<OwnAiClient>();
+  const lastFound = new Map<OwnAiClient, string>();
+  const sawProgram = (program: OwnAiClient, state: string, version: string | null) => {
+    if (lastFound.get(program) === `${state} ${version}`) return;
+    lastFound.set(program, `${state} ${version}`);
+    programsSeen.set(program, { program, state, version });
+    log?.info("ownAi.program", { program, state, version });
+  };
+  const preflight = createOwnAiPreflightCache<OwnAiClient>((program, { status, version }) =>
+    sawProgram(program, status.kind, (status.kind === "too-old" ? status.found : version) ?? null),
+  );
   const everFoundOnDisk = new Set<OwnAiClient>();
   let opencodeVersionId: string | null = null;
   const binaryStatId = async (filePath: string): Promise<string | null> => {
@@ -1487,6 +1496,7 @@ export function createOwnAi({
     if (path === null || statId === null) {
       if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
       else preflight.syncFingerprint(client, null);
+      if (client !== "custom-acp") sawProgram(client, "missing", null);
       return { kind: "missing", wasKnown };
     }
     everFoundOnDisk.add(client);
@@ -1658,10 +1668,10 @@ export function createOwnAi({
                 (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out))));
             if (!claudeOk) {
               ok = false;
-              console.warn("Claude Code didn't purge a deleted conversation:", {
-                conversationId: key,
-                code: purged.kind === "exited" ? `exit ${purged.code}` : purged.kind,
-              });
+              console.warn(
+                `Claude Code didn't purge the deleted conversation ${key}:`,
+                purged.kind === "exited" ? `exit ${purged.code}` : purged.kind,
+              );
             }
           }
           handled = true;
@@ -1747,23 +1757,24 @@ export function createOwnAi({
       const result = await preflight.checkStatus(client, async () => {
         if (client === "codex") {
           const path = resolvedPath ?? (await codex());
-          return {
-            status:
-              path === null
-                ? { kind: "missing" }
-                : await codexStatus(
-                    path,
-                    (key) => {
-                      if (!codexWatchedEnvKeys.has(key)) {
-                        codexWatchedEnvKeys.add(key);
-                        watchedKeyAdded = true;
-                      }
-                    },
-                    (mode) => {
-                      codexCustomProvider = mode === "custom-provider";
-                    },
-                  ),
-          };
+          if (path === null) return { status: { kind: "missing" } };
+          let version: string | undefined;
+          const status = await codexStatus(
+            path,
+            (key) => {
+              if (!codexWatchedEnvKeys.has(key)) {
+                codexWatchedEnvKeys.add(key);
+                watchedKeyAdded = true;
+              }
+            },
+            (mode) => {
+              codexCustomProvider = mode === "custom-provider";
+            },
+            (found) => {
+              version = found;
+            },
+          );
+          return { status, ...(version !== undefined && { version }) };
         }
         if (client === "opencode") {
           const path = resolvedPath ?? (await opencode());
@@ -1810,9 +1821,9 @@ export function createOwnAi({
           return { status: { kind: "ready" }, version: found };
         }
         if (signedIn.kind === "exited" && signedIn.code === 1) {
-          return { status: { kind: "signed-out" } };
+          return { status: { kind: "signed-out" }, version: found };
         }
-        return { status: { kind: "unknown" } };
+        return { status: { kind: "unknown" }, version: found };
       });
       if (
         snap.kind === "found" &&

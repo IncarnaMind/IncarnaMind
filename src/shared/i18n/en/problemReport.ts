@@ -1,0 +1,20 @@
+export const messages = {
+  "problemReport.computer": "Computer: {memory} of memory, {free} free on the disk with your notes",
+  "problemReport.failed": "The report couldn’t be saved",
+  "problemReport.log":
+    "The app’s steps and errors of its last day, in UTC. {mark} marks words left out, so no text or file name of yours is here.",
+  "problemReport.noLog": "The log couldn’t be read, so there are no steps or errors here.",
+  "problemReport.noProgram": "AI programs: none looked for yet",
+  "problemReport.notInstalled": "AI programs not installed: {programs}",
+  "problemReport.oneDrive": "The desktop is in OneDrive.",
+  "problemReport.program": "AI program: {program}, {state}",
+  "problemReport.program.other": "not ready",
+  "problemReport.program.ready": "ready",
+  "problemReport.program.signedOut": "not signed in",
+  "problemReport.program.tooOld": "too old",
+  "problemReport.save.title": "Save a problem report",
+  "problemReport.saved": "Saved: {time}",
+  "problemReport.system": "System: {system}, language {language}",
+  "problemReport.title": "IncarnaMind problem report",
+  "problemReport.version": "IncarnaMind: {version}",
+} as const satisfies Record<string, string>;

@@ -127,6 +127,7 @@ const files: FilesBridge = {
     invoke(FILES_CHANNELS.saveMeetingRecording, meetingId, name),
   openDataFolder: () => invoke(FILES_CHANNELS.openDataFolder),
   openLogsFolder: () => invoke(FILES_CHANNELS.openLogsFolder),
+  saveProblemReport: () => invoke(FILES_CHANNELS.saveProblemReport),
   pickSkill: (kind) => invoke(FILES_CHANNELS.pickSkill, kind),
   openDocumentExternally: (documentId) => invoke(FILES_CHANNELS.openDocumentExternally, documentId),
   showDocumentInFolder: (documentId) => invoke(FILES_CHANNELS.showDocumentInFolder, documentId),
