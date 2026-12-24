@@ -1989,6 +1989,12 @@ export interface OwnAiRunner {
    * `client` (leaving it to Note conversations only), without starting the program (#4049).
    */
   sealedCheckBlocked?(client: OwnAiClient): Promise<"managed-settings" | null>;
+  /**
+   * Whether aborting a run of `client` ends its program, and every process it started, while it
+   * waits for a Tool's answer, with nothing more sent to its AI (#4036). Absent or false: a
+   * check's every report is answered.
+   */
+  endsWhileWaiting?(client: OwnAiClient): boolean;
   /** Updates the active command for the User's custom ACP v1 program ("Another program…"; #4049). */
   setCustomAcpCommand?(command: string | null): void;
   /** Probes `command` via ACP `initialize` to verify ACP v1 & per-session server support. */

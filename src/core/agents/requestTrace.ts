@@ -93,8 +93,10 @@ function createRequestTrace({
   let programSteps = 0;
   let asks = 0;
   let modelRequests = 0;
+  let modelRequestsUnsaid = false;
   const pending = new Set<FinishStep>();
-  const failedToolNames = new Map<string, Set<() => void>>();
+  const toolOfRun = (name: string, run?: number) => `${run ?? ""}:${name}`;
+  const openTools = new Map<string, Set<{ fail(): void; finish: FinishStep }>>();
   let waitingToFinish: { outcome: string; data: unknown } | null = null;
 
   function firstTool(atMs: number) {
@@ -116,21 +118,14 @@ function createRequestTrace({
     const id = kind === "tool" ? ++toolCalls : kind === "ask" ? ++asks : ++programSteps;
     if (kind === "tool") firstTool(atMs);
     record(`${kind}.start`, { id, name, input }, run);
+    const toolKey = toolOfRun(name, run);
     let markedFailed = false;
-    const markFailed = () => {
-      markedFailed = true;
-    };
-    if (kind === "tool") {
-      const set = failedToolNames.get(name) ?? new Set<() => void>();
-      set.add(markFailed);
-      failedToolNames.set(name, set);
-    }
     const finish: FinishStep = (ok, result) => {
       if (!pending.delete(finish)) return;
       if (kind === "tool") {
-        const set = failedToolNames.get(name);
-        set?.delete(markFailed);
-        if (set?.size === 0) failedToolNames.delete(name);
+        const open = openTools.get(toolKey);
+        for (const each of open ?? []) if (each.finish === finish) open?.delete(each);
+        if (open?.size === 0) openTools.delete(toolKey);
       }
       const end = elapsed();
       advance(end);
@@ -155,6 +150,16 @@ function createRequestTrace({
       }
     };
     pending.add(finish);
+    if (kind === "tool") {
+      const open = openTools.get(toolKey) ?? new Set();
+      open.add({
+        fail() {
+          markedFailed = true;
+        },
+        finish,
+      });
+      openTools.set(toolKey, open);
+    }
     return finish;
   };
 
@@ -184,7 +189,7 @@ function createRequestTrace({
       toolCalls,
       programSteps,
       asks,
-      modelRequests,
+      modelRequests: modelRequestsUnsaid ? null : modelRequests,
     });
   }
   log.info("request.start", { ...fields, mode: logMode(mode) });
@@ -194,9 +199,12 @@ function createRequestTrace({
     record,
     mode: noteMode,
     step,
-    failTool(name: string) {
-      const first = failedToolNames.get(name)?.values().next().value;
-      first?.();
+    failTool(name: string, run?: number) {
+      openTools.get(toolOfRun(name, run))?.values().next().value?.fail();
+    },
+    /** Ends a Tool's call whose answer may never be sent, as its program is being ended (#4036). */
+    endTool(name: string, result: unknown, run?: number) {
+      openTools.get(toolOfRun(name, run))?.values().next().value?.finish(true, result);
     },
     firstTool() {
       if (!ended) firstTool(elapsed());
@@ -210,6 +218,10 @@ function createRequestTrace({
       if (ended) return;
       modelRequests += 1;
       log.info("request.model", { ...fields, number: modelRequests, atMs: elapsed() });
+    },
+    /** A program that says its requests only at its end was ended before it. */
+    modelRequestsUnsaid() {
+      modelRequestsUnsaid = true;
     },
     finish(outcome: string, data?: unknown, waitForSteps = false) {
       if (ended) return;

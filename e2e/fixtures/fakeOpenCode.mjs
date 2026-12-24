@@ -560,6 +560,18 @@ let currentSession = null;
 let currentCwd = process.cwd();
 let currentModel = MODELS[0].value;
 let cancelCurrentTurn = null;
+let turnCancelled = false;
+/** A turn OpenCode ends at `session/cancel`, whatever it waits for. */
+const cancellable = (turn) =>
+  Promise.race([
+    turn,
+    new Promise((resolve) => {
+      cancelCurrentTurn = () => {
+        turnCancelled = true;
+        resolve({ stopReason: "cancelled" });
+      };
+    }),
+  ]);
 
 const modelSetupFor = (liveMode) => {
   if (liveMode === "conv-hosted-default") {
@@ -867,6 +879,7 @@ async function runPrompt(promptMode, promptText) {
           rawInput: input,
         });
         const result = await callMcpTool(tool, input);
+        if (turnCancelled) return new Promise(() => undefined);
         sendUpdate({
           sessionUpdate: "tool_call_update",
           toolCallId: callId,
@@ -3176,7 +3189,9 @@ lines.on("line", async (line) => {
     const promptMode =
       userRequest.includes("follow-up") && liveMode !== "request-trace" ? "" : liveMode;
     try {
-      const result = await runPrompt(promptMode, promptText);
+      const result = await (promptMode === "check-ok" ? cancellable : (turn) => turn)(
+        runPrompt(promptMode, promptText),
+      );
       answer(result);
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error), error?.code ?? -32603);
