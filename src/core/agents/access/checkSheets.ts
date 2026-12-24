@@ -104,6 +104,7 @@ export function createCheckSheets(
       scope,
       rowNames: task.drawn?.rowNames,
       frameById,
+      ...(task.drawn?.linked && { linked: task.drawn.linked }),
       search: (query, ids, params) => deps.search(query, ids, params),
       otherFigures: otherFiguresIn(deps.searchableLanguages?.(scope) ?? []),
       windowFor: batchWindowFor(),

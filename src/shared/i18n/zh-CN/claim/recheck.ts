@@ -6,6 +6,7 @@ export const messages = {
   "claim.recheck.edited": "核对之后，这句话改过了。",
   "claim.recheck.figures": "核对它时，其中的数字尚未逐个对照各自的来源。",
   "claim.recheck.library": "核对之后，资料库有了变动。",
+  "claim.recheck.linked-page": "它链接的网页是核对之后新增的。",
   "claim.recheck.new-version": "核对时用到的文档有了新版本。",
   "claim.recheck.reach": "它依据的文档不在智能体能读取的文件夹里。",
   "claim.recheck.referent": "其中 Id. 或 supra 所指的记录引用已改动。",

@@ -201,6 +201,9 @@ const SUMS_LINE =
 const WORKINGS_LINE =
   "Each of an item's `workings` is a `figure` it states and what others in its file come to (`working`, `comesTo`). Where it `agrees` and you are sure the figure is meant to be exactly that, such as a price times its quantity or a tax on the total before it, put its `id` in the item's `worksOut`: it then needs no source, so judge what is left of the item, such as its quantity, price or rate and which total the rate is taken on; where nothing is left, it is `nothing to check`. Where it doesn't agree, put its `id` in `doesntAddUp`, apart from the verdict, only when you are sure it is meant to be exactly that, not when a discount, a minimum or rounding could explain it. A figure a Document states otherwise is still contradicted.";
 
+const LINKS_LINE =
+  "An item's `links` say which Document each link in it leads to: `on` is the words that carry the link, `footnote`, or the number or address it is written as; they are never a source. First see what a link is on. On the name of an organisation, a person or a place that the statement is about (`[Kestrel Bay] opened 40 berths`, `[凯斯特湾]新增40个泊位`) it is no source: judge the item as if it had no link, by all the Documents, so another Document that states it supports it and one that gives another value contradicts it. On any other words, also those for the thing it is about (`the [berth fee] is €12`, `[泊位费]为12欧元`), on a footnote or a number, the Document it leads to is the source of the statement: judge the statement by that one. Where it says nothing of it, another Document that states it doesn't support it: it is `not found`, and the `explanation` names both, the one it links to and the one that states it. A Document that reports what the linked one says does support it. A part of an item with no link of its own is judged as any other. Where several links stand on parts of one item, judge each part by its own.";
+
 const BESIDE_LINES = {
   sums: SUMS_LINE,
   workings: WORKINGS_LINE,
@@ -210,6 +213,7 @@ const BESIDE_LINES = {
   joined: JOINED_LINE,
   firstRow: FIRST_ROW_LINE,
   lists: LISTS_LINE,
+  links: LINKS_LINE,
 } as const satisfies Record<keyof BesideHolds, string>;
 const BESIDE = Object.keys(BESIDE_LINES) as (keyof BesideHolds)[];
 

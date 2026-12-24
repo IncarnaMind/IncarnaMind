@@ -9,6 +9,10 @@ export const messages = {
   "agents.mind.fromOutOfRange": "{from} 不在这篇笔记中：段落范围为 {first} 至 {last}。",
   "agents.mind.left":
     "这不是整篇笔记：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
+  "agents.mind.leftOut": "（用户没有把这段给 AI 看）",
+  "agents.mind.leftOutChosen":
+    "（用户没有把这段给 AI 看，但选中了其中这些文字：修改时只会替换这些文字）",
+  "agents.mind.leftOutMany": "（用户没有把这几段给 AI 看）",
   "agents.mind.leftNamed":
     "这不是整篇笔记：从 {from} 起还有 {count} 个字符（共 {total} 个）未读。请带 named: true，把 from 设为“{from}”接着读。",
   "agents.mind.leftNamedMid":

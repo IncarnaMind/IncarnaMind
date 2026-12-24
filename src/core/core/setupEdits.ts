@@ -9,8 +9,15 @@ import { hasSearchScope } from "../../shared/searchScope";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { createFigureScheduleReader } from "../answers/checks/readFigureSchedule";
 import { recheckKept } from "../answers/citations";
-import type { ChatModelChoice, FigureSchedule, Mind, SearchScope } from "../api";
+import {
+  type ChatModelChoice,
+  type FigureSchedule,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
+  type Mind,
+  type SearchScope,
+} from "../api";
 import { createEdits } from "../edits";
+import { leavesOut } from "../leftOut";
 import { createLibraryListsCache } from "../library/listsCache";
 import type { NewMind } from "../minds";
 import { insertBlocks } from "../noteAdding";
@@ -204,7 +211,18 @@ export function setupEdits(ctx: Stage9) {
     pageTexts: (documentId: string, contentHash: string, from: number | null, to: number | null) =>
       documents.pageTexts(documentId, contentHash, from, to),
   };
+  // Read from what is stored, without decoding every untitled Note each time their names are listed.
+  const nothingLeftOut = new Set<string>();
+  events.on("mind.update", ({ mindId }) => nothingLeftOut.delete(mindId));
+  const mayLeaveOut = (mindId: string) => {
+    if (nothingLeftOut.has(mindId)) return false;
+    if (content.isLoaded(mindId)) return content.read(mindId, leavesOut);
+    const may = content.storedHolds(mindId, INCLUDE_IN_CONTEXT_ATTRIBUTE);
+    if (!may) nothingLeftOut.add(mindId);
+    return may;
+  };
   const { gatedAutoTitle, readFigureSchedule } = createFigureScheduleReader({
+    mayLeaveOut,
     hasWallOutside,
     mayRecheckIn,
     walledFolderName,
@@ -229,6 +247,7 @@ export function setupEdits(ctx: Stage9) {
     gatedAutoTitle,
     libraryListsOf,
     makeMind,
+    mayLeaveOut,
     newNoteStyle,
     readFigureSchedule,
     startInWritingStyle,

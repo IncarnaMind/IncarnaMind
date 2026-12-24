@@ -101,6 +101,7 @@ import {
   unescapeNames,
   unnameRemovals,
 } from "../edits/prompt";
+import { isLeftOut } from "../leftOut";
 import { cutAtRaised, isRaised, readRaised, verticalIn } from "../raisedDigits";
 import {
   BLOCK_MARKER,
@@ -438,7 +439,11 @@ export function readSelection(
     });
     plain.push(tokens.map((token) => token.text ?? NODE_CHARACTER).join(""));
     text.push(modelText);
-    context.push(blockText(element, missingNumber));
+    context.push(
+      isLeftOut(element)
+        ? blockText(element, missingNumber, start, end)
+        : blockText(element, missingNumber),
+    );
     characters += shownText.length;
   }
   const firstBlock = chosen[0]?.element;
@@ -465,10 +470,14 @@ export function readSelection(
         .join("\n\n"),
       marked,
       context: context.join("\n\n"),
-      before: firstBlock
-        ? nearWords(blockText(firstBlock, missingNumber, 0, from.offset), "before")
-        : "",
-      after: lastBlock ? nearWords(blockText(lastBlock, missingNumber, to.offset), "after") : "",
+      before:
+        firstBlock && !isLeftOut(firstBlock)
+          ? nearWords(blockText(firstBlock, missingNumber, 0, from.offset), "before")
+          : "",
+      after:
+        lastBlock && !isLeftOut(lastBlock)
+          ? nearWords(blockText(lastBlock, missingNumber, to.offset), "after")
+          : "",
       characters,
       missingNumber,
       marks,
@@ -600,12 +609,12 @@ export function withBlocksAround(blocks: Y.XmlFragment, selection: Selection): S
   const to = last ? all.indexOf(last) : -1;
   if (from < 0 || to < from) return selection;
   const words = selection.missingNumber;
-  const before =
-    from > 0 ? endingWith(blockText(all[from - 1] as Y.XmlElement, words), AROUND_CHARACTERS) : "";
-  const after =
-    to < all.length - 1
-      ? startingWith(blockText(all[to + 1] as Y.XmlElement, words), AROUND_CHARACTERS)
-      : "";
+  const beside = (at: number) => {
+    const element = all[at];
+    return element && !isLeftOut(element) ? blockText(element, words) : "";
+  };
+  const before = endingWith(beside(from - 1), AROUND_CHARACTERS);
+  const after = startingWith(beside(to + 1), AROUND_CHARACTERS);
   if (before === "" && after === "") return selection;
   return {
     ...selection,

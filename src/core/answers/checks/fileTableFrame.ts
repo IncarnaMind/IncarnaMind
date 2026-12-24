@@ -4,10 +4,10 @@ import { perBlockText } from "../../../shared/memo";
 import { targetHash } from "../../../shared/proposals";
 import { type JudgedWith, WORD_CHANGE_ID } from "../../api";
 import { cellTable } from "../../documents/tableCells";
+import { leftOut } from "../../leftOut";
 import { nodeOf } from "../blocks";
 import {
   clipLabel,
-  leftOut,
   type SectionsRead,
   type SentenceContext,
   sentenceContext,

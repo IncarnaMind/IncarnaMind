@@ -83,6 +83,8 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
   /** What names the table row of each sentence, in their order (`rowNameOf`). */
   readonly rowNames?: readonly (string | undefined)[];
   readonly frameById: ReadonlyMap<number, AgentCheckFrame>;
+  /** The Documents each sentence links to, in the sentences' order (#5152). */
+  readonly linked?: readonly (readonly string[])[];
   search(
     query: string,
     scope: readonly string[],

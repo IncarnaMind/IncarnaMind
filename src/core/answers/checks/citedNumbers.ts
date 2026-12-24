@@ -14,8 +14,9 @@ import {
   type JudgedWith,
   NOTE_TAB_NODE,
 } from "../../api";
+import { leftOutIds } from "../../leftOut";
 import { listBlocksOf } from "../../referenceChecks/list";
-import { checkedWords, leftOutIds } from "./checkedWords";
+import { checkedWords } from "./checkedWords";
 import { drawnNumbers } from "./namedClauses";
 import { wordsOf } from "./sentences";
 import { fingerprintOf } from "./standingDigest";
@@ -25,6 +26,10 @@ export interface CitedNumber {
   entry: string;
 }
 
+/** What a list of web pages is headed; the reference check looks up none of these (#5152). */
+const SOURCES_HEADING =
+  /^(?:[\dIVX]+\.?\s*)?(?:(?:list of |web )?sources|links|资料来源|信息来源|来源|参考链接|参考网页)\s*[:：]?$/i;
+
 const NONE: ReadonlyMap<number, NumberedEntry> = new Map();
 
 /** None for a workbook, nor for a Note of several tabs, each a text of its own. */
@@ -33,7 +38,10 @@ const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedE
     block instanceof Y.XmlElement && block.nodeName === NOTE_TAB_NODE;
   if (!checkedWords(blocks) || blocks.toArray().filter(isTab).length > 1) return NONE;
   const leftOut = leftOutIds(blocks);
-  const entries = parsedReferences(listBlocksOf(blocks)).entries.filter(
+  const listed = listBlocksOf(blocks).map((block) =>
+    SOURCES_HEADING.test(block.text.trim()) ? { ...block, text: "References" } : block,
+  );
+  const entries = parsedReferences(listed).entries.filter(
     ({ blockIds }) => !blockIds.some((id) => leftOut.has(id)),
   );
   if (entries.length === 0) return NONE;
@@ -48,9 +56,13 @@ const entriesIn = perNote((blocks: Y.XmlFragment): ReadonlyMap<number, NumberedE
 
 /** Those `texts` cite, each once; a line of the list isn't one that cites its own entry. */
 export const citedNumbers = (blocks: Y.XmlFragment, texts: readonly string[]): CitedNumber[] =>
-  entriesCited(blocks, texts).map(({ number, entry }) => ({ number, entry }));
+  publishedCited(blocks, texts).map(({ number, entry }) => ({ number, entry }));
 
-function entriesCited(blocks: Y.XmlFragment, texts: readonly string[]): NumberedEntry[] {
+const publishedCited = (blocks: Y.XmlFragment, texts: readonly string[]) =>
+  entriesCited(blocks, texts).filter(({ published }) => published);
+
+/** With those that say nothing of when or where they were published: one may only be a link. */
+export function entriesCited(blocks: Y.XmlFragment, texts: readonly string[]): NumberedEntry[] {
   const cited = texts.map((text) => ({ text, numbers: numbersCited(text) }));
   const entries = cited.some(({ numbers }) => numbers.length > 0) ? entriesIn(blocks) : NONE;
   if (entries.size === 0) return [];
@@ -74,14 +86,14 @@ export function numbersOfBlock(
   let at: unknown = element.parent;
   while (at instanceof Y.XmlElement) at = at.parent;
   if (!(at instanceof Y.XmlFragment) || entriesIn(at).size === 0) return {};
-  const cited = entriesCited(at, [row ?? wordsOf(element)]);
+  const cited = publishedCited(at, [row ?? wordsOf(element)]);
   return cited.length > 0 ? { numbers: cited.map(told) } : {};
 }
 
 const told = ({ number, text }: NumberedEntry) => `[${number}] ${text}`;
 
 const digest = (blocks: Y.XmlFragment, sentence: string): string | null => {
-  const cited = entriesCited(blocks, [sentence]);
+  const cited = publishedCited(blocks, [sentence]);
   return cited.length > 0
     ? fingerprintOf({ claim: "numbers:v1", context: cited.map(told).join("\n").normalize("NFC") })
     : null;

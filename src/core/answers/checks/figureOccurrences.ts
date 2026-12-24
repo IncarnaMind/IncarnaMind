@@ -42,9 +42,9 @@ import {
   CHART_NODE,
   type CheckFigure,
   CITATION_NODE,
-  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   type TextStretch,
 } from "../../api";
+import { leftOut } from "../../leftOut";
 import { layout, textBlocksOf } from "../../proposals/write";
 import { recordCiteSpans } from "../../recordCites/parser";
 import { nodeOf } from "../blocks";
@@ -586,10 +586,6 @@ export const sectionsRead = (): SectionsRead => ({
   chains: new Map(),
   sections: new Map(),
 });
-
-/** Whether the User left the Block out of what a model is sent. */
-export const leftOut = (block: Y.XmlElement) =>
-  (block.getAttributes() as Record<string, unknown>)[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false;
 
 /**
  * Every Block before `node` as the Note reads, nearest first: its earlier siblings (a list's

@@ -156,7 +156,14 @@ test("links outside the text, and those that aren't pages to add, aren't counted
         paragraph(
           `${run("The same page again: ")}${link(`http://kestrelbay.example/fares/`, "fares")}${run(".")}`,
         ),
-        paragraph("The timetable is at https://timetable.example/spring, says the office."),
+        paragraph(
+          "The timetable is at https://timetable.example/spring, says the office. The fares are elsewhere.",
+        ),
+        paragraph(
+          ["The ferry runs daily.", "Best regards,", "Jo", "https://jo.example/one-paragraph"]
+            .map((line) => run(line))
+            .join("<w:r><w:br/></w:r>"),
+        ),
         paragraph(
           `${run("Write to ")}${link("mailto:ann@kestrelbay.example", "Ann")}${run(" for more.")}`,
         ),
@@ -184,6 +191,23 @@ test("links outside the text, and those that aren't pages to add, aren't counted
     "https://timetable.example/spring",
     "https://study.example/ferries",
   ]);
+
+  const checkDoc = await core.readCheckDoc({ kind: "file", documentId: file.id });
+  if (!checkDoc) throw new Error("The card has nothing to read.");
+  const { root, doc } = parseCheckRoot(checkDoc.state);
+  const bySentence: string[][] = [];
+  root.descendants((node, at) => {
+    const second = node.isTextblock ? node.textContent.indexOf("The fares are") : -1;
+    if (second < 0) return true;
+    const from = at + 1;
+    bySentence.push(
+      linkedPagesBetween(root, from, from + second),
+      linkedPagesBetween(root, from + second, from + node.content.size),
+    );
+    return false;
+  });
+  doc.destroy();
+  expect(bySentence).toEqual([["https://timetable.example/spring"], []]);
 });
 
 // protects=a sentence's card names the page that sentence links to, and the exported record says which day the page that backs it was saved; fails_when=a neighbour's or a list's links are taken for the sentence's, or the File column gives the address without the day

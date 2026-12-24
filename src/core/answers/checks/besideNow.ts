@@ -2,22 +2,27 @@ import type * as Y from "yjs";
 import type { Verification } from "../../../shared/verification";
 import type { ClaimCheckAttributes, JudgedWith } from "../../api";
 import { numbersNow } from "./citedNumbers";
-import { questionNow } from "./formLines";
+import { questionGiven, questionNow } from "./formLines";
+import { linksGiven, linksNow, savedPagesOf } from "./linkedDocuments";
 import { clausesNow } from "./namedClauses";
-import { createTableCache, wholeRowOf } from "./verifyTables";
+import type { SelectedSentence } from "./sentences";
+import { createTableCache, type TableCache, wholeRowOf } from "./verifyTables";
 import { sumNowReader } from "./workNow";
 
 /**
  * What a result was given beside its sentence, as it is now: its totals' rows, the clauses it names,
- * the entries its numbers stand for and the question it answers.
+ * the entries its numbers stand for, the pages it links to and the question it answers.
  */
 export function besideNowReader(
   blocks: Y.XmlFragment,
   verification: Verification | null,
-): (check: ClaimCheckAttributes, place: { element: Y.XmlElement; from: number }) => JudgedWith {
+): (
+  check: ClaimCheckAttributes,
+  place: { element: Y.XmlElement; from: number; to: number },
+) => JudgedWith {
   const sumNow = sumNowReader(blocks, verification);
   const tableCache = createTableCache();
-  return (check, { element, from }) => {
+  return (check, { element, from, to }) => {
     const { judgedWith, text } = check;
     const row = () => wholeRowOf({ element, text }, verification, tableCache);
     return {
@@ -25,6 +30,25 @@ export function besideNowReader(
       ...sumNow(judgedWith, { element, text }),
       ...clausesNow(judgedWith, blocks, text, row),
       ...numbersNow(check, blocks, row),
+      ...linksNow(judgedWith, { element, from, to, text }, row),
     };
   };
 }
+
+/** The question and the linked pages a sentence is judged with, which its result keeps. */
+export const besideGiven = (
+  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
+  verification: Verification | null,
+  tableCache: TableCache,
+  versions: ReadonlyMap<string, string>,
+): JudgedWith =>
+  verification?.sheets
+    ? {}
+    : {
+        ...questionGiven(sentence),
+        ...linksGiven(
+          sentence,
+          verification && wholeRowOf(sentence, verification, tableCache),
+          savedPagesOf(versions),
+        ),
+      };

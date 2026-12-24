@@ -1,9 +1,11 @@
 import { translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import { readAlikeEntries } from "../../shared/readAlike";
+import { savedPageEntries } from "../../shared/savedPages";
 import type { AgentReach } from "../agents/workings";
 import type { DocumentKind, LibrarySource, Mind } from "../api";
 import { readAlikeOfAll } from "../documents/readAlike";
+import { savedPagesOfAll } from "../documents/savedPages";
 import { documentDataStamp } from "../documents/searchCatalog";
 import { transcriptVersions } from "../documents/transcriptVersions";
 import type { Language } from "../language";
@@ -112,6 +114,7 @@ export function createLibraryListsCache(
       }))
         versions.set(key, now);
     }
+    for (const [key, ids] of savedPageEntries(savedPagesOfAll(db))) versions.set(key, ids);
     cachedVersions = { stamp, versions };
     return versions;
   };

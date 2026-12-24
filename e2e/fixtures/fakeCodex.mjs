@@ -516,7 +516,11 @@ if (mode.startsWith("check-call:")) {
   const given = await use("check_mind_yourself", { mindId });
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
-  if (mode === "check-bare") refused("report_check");
+  if (mode === "check-bare") {
+    refused("report_check");
+    // The app hears of the refusal on this program's output and of the report over MCP.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
   await whileHeld(modeFile);
   if (mode === "check-bare-loop") {
     await new Promise(() => setInterval(() => refused("report_check"), 20));

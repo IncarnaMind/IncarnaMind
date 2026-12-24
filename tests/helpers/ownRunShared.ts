@@ -35,6 +35,7 @@ export interface Given {
     rowText?: string;
     sums?: SumGap[];
     workings?: GivenWorking[];
+    links?: { on: string; document: string }[];
     clauses?: string[];
     passages?: string[];
     cited?: string[];

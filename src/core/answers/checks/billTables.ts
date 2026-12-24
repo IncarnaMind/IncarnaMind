@@ -6,8 +6,7 @@ import { perBlockText } from "../../../shared/memo";
 import { type Place, type TableWorking, tableWorkings } from "../../../shared/tableWorkings";
 import type { TotalRow, TotalSlot, TotalSum } from "../../../shared/totalSum";
 import { readRole } from "../../figureScheduleLookups";
-import { isLeftOut } from "./checkedWords";
-import { leftOut } from "./figureOccurrences";
+import { isLeftOut, leftOut } from "../../leftOut";
 import { wordsOf } from "./sentences";
 import { cellAround } from "./workbookCellTree";
 

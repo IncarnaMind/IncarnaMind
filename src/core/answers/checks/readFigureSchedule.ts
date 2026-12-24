@@ -16,6 +16,8 @@ export interface FigureScheduleReaderDeps {
   hasWallOutside(mindId: string): boolean;
   mayRecheckIn(mindId: string, documentId: string): boolean;
   walledFolderName(documentId: string): string | null;
+  /** Whether the Note may hold Blocks the User left out of what an AI is given. */
+  mayLeaveOut(mindId: string): boolean;
   documentNames(): readonly { id: string; contentHash: string }[];
   getMind(mindId: string): Mind;
   readMindScope(mindId: string): SearchScope | null;
@@ -60,11 +62,15 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
   const gatedAutoTitle = (mind: Mind): string => {
     if (mind.title !== "" || mind.autoTitle === "") return mind.autoTitle;
     const wallWriting = wallFigureWritingFor(mind.id, agentWallWording);
-    if (!wallWriting) return mind.autoTitle;
+    if (!wallWriting && !deps.mayLeaveOut(mind.id)) return mind.autoTitle;
     return deps.peekBlocks(mind.id, (fragment) =>
       firstLineOf(fragment, {
-        figureText: (element) => gatedFigureText(element, wallWriting, true),
-        withheldDocumentChip: (element) => withheldChipText(element, wallWriting.gate, wallWriting),
+        forAi: true,
+        ...(wallWriting && {
+          figureText: (element) => gatedFigureText(element, wallWriting, true),
+          withheldDocumentChip: (element) =>
+            withheldChipText(element, wallWriting.gate, wallWriting),
+        }),
       }),
     );
   };

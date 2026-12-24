@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock } from "../api";
+import { leftOut } from "../leftOut";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_CARET } from "./ownAiConversations/constants";
 import { MAX_PRELOADED_NOTE_CHARS } from "./preloadedRequest";
@@ -153,6 +154,7 @@ export function liveCaretWords(blocks: Y.XmlFragment, blockId: string, length: n
   for (const child of blocks.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
     if (child.getAttribute(BLOCK_ID_ATTRIBUTE) !== blockId) continue;
+    if (leftOut(child)) return "";
     return normalizeMatch(shownText(child)).slice(0, length).trim();
   }
   return "";

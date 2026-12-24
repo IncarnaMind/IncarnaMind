@@ -58,6 +58,7 @@ import { missesOfItsOwn } from "./ownMisses";
 import { comparableWords, readRaisedWords, sameWords } from "./raisedWords";
 import { quotedReadsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
+import { linkedPageAdded } from "./savedPages";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableSentence, hasWords, isClaim } from "./sentences";
@@ -438,6 +439,8 @@ export type RecheckReason =
   | "library"
   /** What frames it, its slide or a heading it is under, reads otherwise now (#3412). */
   | "context"
+  /** It links to a page added, or put there, since (#5152). */
+  | "linked-page"
   /** It rests on a Document whoever reads it doesn't reach (#3412). */
   | "reach";
 
@@ -1028,6 +1031,8 @@ export function claimCheckShown(kept: ClaimCheckAttributes, now: ClaimCheckNow):
   const shown = judgedShown(check, shownNow(check, now), now);
   if (shown.state === "checking" || shown.state === "needs-recheck" || shown.state === "kept")
     return shown;
+  if (LANDED.has(check.state) && linkedPageAdded(check.judgedWith, now.versions))
+    return { state: "needs-recheck", why: "linked-page" };
   const { reach } = now;
   if (reach) {
     const relied = reliedOn(check);
@@ -1066,6 +1071,9 @@ export function judgedShown(
   if (shown.state === "kept" && check.judgedWith?.file === undefined) return shown;
   const judged = check.judgedWith ? (now.judgedWith?.() ?? null) : null;
   if (!judged || !check.judgedWith || !judgedOtherwise(check.judgedWith, judged)) return shown;
+  const { links: _, ...around } = judged;
+  if (!judgedOtherwise(check.judgedWith, around))
+    return shown.state === "kept" ? shown : { state: "needs-recheck", why: "linked-page" };
   if (shown.state === "kept") return { ...shown, framedOtherwise: true };
   return { state: "needs-recheck", why: "context" };
 }

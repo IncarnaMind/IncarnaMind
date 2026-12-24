@@ -2777,6 +2777,12 @@ export function ClaimCard({
             {!ownView && openRows.some((row) => partFoundNothing(row.part)) && (
               <ClaimLeftUnread doc={doc} check={check} />
             )}
+            <ClaimWebPages
+              editor={editor}
+              mindId={mindId}
+              sentence={claim.sentence}
+              evidence={null}
+            />
           </>
         ) : (
           <>

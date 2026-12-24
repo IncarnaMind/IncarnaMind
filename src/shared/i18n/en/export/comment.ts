@@ -27,6 +27,8 @@ export const messages = {
     "Needs re-check: checked before each of its figures was checked with its own source.",
   "export.comment.sentence.needs-recheck.library":
     "Needs re-check: the Documents have changed since it was checked.",
+  "export.comment.sentence.needs-recheck.linked-page":
+    "Needs re-check: it links to a page that is new since it was checked.",
   "export.comment.sentence.needs-recheck.new-version":
     "Needs re-check: a Document it was checked against has a new version.",
   "export.comment.sentence.needs-recheck.reach":

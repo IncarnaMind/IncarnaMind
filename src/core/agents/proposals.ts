@@ -76,6 +76,7 @@ import {
   CITATION_NODE,
   CLAIM_CHECK_MARK,
   FOOTNOTE_NODE,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   MIND_CONTENT_FIELD,
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
@@ -97,6 +98,7 @@ import {
   unescapeOpening,
 } from "../edits/prompt";
 import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
+import { isLeftOut } from "../leftOut";
 import { shownWithUserName, type UserNameOptions, withUserName } from "../meetings/userName";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
@@ -127,7 +129,15 @@ import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableD
 import { type BoxedItem, boxedItem, rebuiltFrom, rebuiltPlaceOf } from "./checklistChanges";
 import { CITATION_TOKEN } from "./citations";
 import { visualUserNameReplacer, withNoteUserName } from "./conversationUserName";
+import {
+  type ChosenPart,
+  type ChosenWords,
+  chosenReader,
+  leftOutRunEnd,
+  saidOf,
+} from "./leftOutNote";
 import * as meetingUsers from "./meetingNotesGuard";
+import { rowsShown } from "./movedNames";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
 import {
@@ -204,6 +214,10 @@ export interface NamedParagraph {
    * so no change can name it (#3958).
    */
   gone?: true;
+  /** The User left it out of what an AI is given: named in its place, neither read nor changed. */
+  leftOut?: true;
+  /** Of one left out, the words the request itself chose: all that is read of it, and all a change of it replaces. */
+  chosen?: readonly [from: number, to: number];
 }
 
 export interface NamedOutlineItem {
@@ -247,6 +261,10 @@ export interface NamedWords {
    * Absent: tabs aren't read.
    */
   untitledTab?(number: number): string;
+  /** In place of a paragraph the User left out, of several in a row, and before the words chosen in one. */
+  leftOut?: string;
+  leftOutMany?: string;
+  leftOutChosen?: string;
 }
 
 export interface NamedOptions {
@@ -268,6 +286,8 @@ export interface NamedOptions {
    * places its next change there (`ProposeOptions.own`).
    */
   ownPending?: OwnProposals;
+  /** What the request itself chose of the paragraphs the User left out. */
+  chosen?: ChosenWords;
 }
 
 /**
@@ -402,11 +422,10 @@ function replacementOf(element: Y.XmlElement, own: OwnProposals | undefined): Y.
 const sizeOf = (element: Y.XmlElement) =>
   layout(element).reduce((sum, child) => sum + child.size, 0);
 
-const wholeOf = (element: Y.XmlElement, blockId: string) =>
-  ({
-    from: { blockId, offset: 0 },
-    to: { blockId, offset: sizeOf(element) },
-  }) as const;
+const wholeOf = (element: Y.XmlElement, blockId: string, part: ChosenPart = "whole") => {
+  const [from, to] = part === "whole" ? [0, sizeOf(element)] : part;
+  return { from: { blockId, offset: from }, to: { blockId, offset: to } } as const;
+};
 
 /**
  * The changes waiting in a paragraph: in its words and inline nodes, on it, and on
@@ -481,6 +500,9 @@ function heldNodes(element: Y.XmlElement): {
   return held;
 }
 
+const includedIn = (table: Y.XmlElement) =>
+  textBlocksOf(table).filter(({ element }) => !isLeftOut(element));
+
 /**
  * The ids a table's handles number, across all its cells in order (#3958): a handle a table
  * sent whole or cell by cell carries names the one footnote or Citation it read, wherever the
@@ -488,7 +510,7 @@ function heldNodes(element: Y.XmlElement): {
  */
 function tableHeldIds(table: Y.XmlElement): HeldIds {
   const ids: HeldIds = { citations: [], footnotes: [], figures: [] };
-  for (const { element } of textBlocksOf(table)) {
+  for (const { element } of includedIn(table)) {
     const own = heldIds(element);
     ids.citations.push(...own.citations);
     ids.footnotes.push(...own.footnotes);
@@ -604,137 +626,6 @@ function shownText(selection: Selection, words: NamedWords, held?: HeldIds): str
   );
 }
 
-/** A stretch of the names an agent read that a change moved, each by `by`; `to` null: to the last. */
-export interface MovedNames {
-  from: string;
-  to: string | null;
-  by: number;
-}
-
-/**
- * How a change moved the names the agent read in `before` (#3970): what it added, a Block it
- * replaced with several, or one it had added and took back. A paragraph it replaced reads as
- * what took its place; one gone ends a stretch, so each says only what holds for every name in it.
- */
-export function movedNames(
-  before: readonly Pick<NamedParagraph, "name" | "blockId">[],
-  after: readonly NamedParagraph[],
-): MovedNames[] {
-  const now = new Map<string, string>();
-  for (const paragraph of after) {
-    now.set(paragraph.blockId, paragraph.name);
-    if (paragraph.takes !== undefined) now.set(paragraph.takes, paragraph.name);
-  }
-  const numberOf = (name: string) => Number(name.slice(1));
-  const stretches: MovedNames[] = [];
-  let open: MovedNames | null = null;
-  for (const paragraph of before) {
-    const name = now.get(paragraph.blockId);
-    const by = name === undefined ? null : numberOf(name) - numberOf(paragraph.name);
-    if (open && by === open.by) {
-      open.to = paragraph.name;
-      continue;
-    }
-    if (open) stretches.push(open);
-    open = by === null || by === 0 ? null : { from: paragraph.name, to: paragraph.name, by };
-  }
-  if (open) stretches.push({ ...open, to: null });
-  return stretches;
-}
-
-/** How many of a table's rows its reading shows. */
-const rowsShown = (rows: readonly ReadRow[]) => rows.filter((row) => !row.hidden).length;
-
-export interface TakenOut {
-  /** Each table taken out, by its name as read, with how many rows it had. */
-  tables: { name: string; rows: number }[];
-  /** The other paragraphs taken out that the call didn't name, by their names as read. */
-  names: string[];
-}
-
-/**
- * What a call took out that the agent can't tell from its own changes: a table, whose rows went
- * with its name, and each other paragraph it read and didn't name that is no longer in the Note
- * (#4033). A cell whose words a table sent whole still holds, in a row it moved, is no paragraph
- * taken out, though the row's cells are new. `read` is the names as the agent holds them,
- * `before` the Note the call was placed in, `named` the Blocks its changes name.
- */
-export function takenOutBeyond(
-  read: readonly Pick<NamedParagraph, "name" | "blockId">[],
-  before: NamedNote,
-  named: ReadonlySet<string>,
-  after: NamedNote,
-): TakenOut {
-  const live = (note: NamedNote) =>
-    new Set(
-      note.paragraphs.flatMap((paragraph) =>
-        paragraph.yours === "removed" || paragraph.gone
-          ? []
-          : [paragraph.blockId, ...(paragraph.takes === undefined ? [] : [paragraph.takes])],
-      ),
-    );
-  const was = live(before);
-  const now = live(after);
-  const names = new Map(before.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]));
-  for (const paragraph of read) names.set(paragraph.blockId, paragraph.name);
-  const out = (blockId: string) => was.has(blockId) && !now.has(blockId);
-  const cellsOf = (note: NamedNote, table: ReadTable, keep: (blockId: string) => boolean) => {
-    const cells: { id: string; words: string }[] = [];
-    for (const row of table.rows) {
-      for (const cell of row.cells) {
-        cell.at.forEach((at, index) => {
-          const id = note.paragraphs[at]?.blockId;
-          if (id !== undefined && keep(id)) cells.push({ id, words: cell.parts[index] ?? "" });
-        });
-      }
-    }
-    return cells;
-  };
-  const written = new Map(
-    [...after.tables].map(([blockId, table]) => [
-      blockId,
-      cellsOf(after, table, (id) => !was.has(id)).map((cell) => cell.words),
-    ]),
-  );
-  const moved = new Set<string>();
-  for (const [blockId, table] of before.tables) {
-    const anew = written.get(blockId);
-    if (!anew) continue;
-    for (const { id, words } of cellsOf(before, table, out)) {
-      const at = words.trim() === "" ? -1 : anew.indexOf(words);
-      if (at < 0) continue;
-      anew.splice(at, 1);
-      moved.add(id);
-    }
-  }
-  const inTables = new Set<string>();
-  const tables: TakenOut["tables"] = [];
-  for (const [blockId, table] of before.tables) {
-    if (!out(blockId)) continue;
-    inTables.add(blockId);
-    for (const row of table.rows) {
-      for (const cell of row.cells) {
-        for (const at of cell.at) {
-          const id = before.paragraphs[at]?.blockId;
-          if (id !== undefined) inTables.add(id);
-        }
-      }
-    }
-    tables.push({ name: names.get(blockId) ?? "", rows: rowsShown(table.rows) });
-  }
-  return {
-    tables,
-    names: before.paragraphs.flatMap((paragraph) =>
-      out(paragraph.blockId) &&
-      !named.has(paragraph.blockId) &&
-      !inTables.has(paragraph.blockId) &&
-      !moved.has(paragraph.blockId)
-        ? [names.get(paragraph.blockId) ?? paragraph.name]
-        : [],
-    ),
-  };
-}
-
 /**
  * The Note's paragraphs and headings by name, at any depth, as `textBlocks` lists them: a
  * table's cells, a list's items and an Answer's paragraphs too. An empty one has no name, nor
@@ -776,6 +667,7 @@ export function namedNote(
   /** Each table met, with the place of its own name: none for one another's change adds. */
   const tableNames = new Map<Y.XmlElement, number | null>();
   const tableElements = new Map<string, Y.XmlElement>();
+  const chosenOf = chosenReader(blocks, options.chosen);
   /** Blocks this run replaced whole: their names go to what took their place. */
   const replaced = new Set<Y.XmlElement>();
   /** The first Block put in each one's place, to the Block id it takes the name of. */
@@ -812,6 +704,45 @@ export function namedNote(
     }
     return null;
   };
+  /** Has a cell's paragraph told in its table, unless the User left out the whole table. */
+  const inItsTable = (element: Y.XmlElement, blockId: string, paragraph: NamedParagraph) => {
+    byId.set(blockId, paragraph);
+    const table = enclosingTable(element);
+    if (table && !isLeftOut(table)) tableFor.set(blockId, table);
+  };
+  /** Names a paragraph the User left out in its place, with only the words the request chose of it. */
+  const nameLeftOut = (
+    element: Y.XmlElement,
+    blockId: string,
+    chosen: readonly [number, number] | null,
+    title = false,
+  ) => {
+    const yours = onlyOwn(element, own);
+    const [from, to] = chosen ?? [0, 0];
+    const read =
+      chosen && !yours
+        ? readSelection(blocks, { blockId, offset: from }, { blockId, offset: to }, null, true)
+        : null;
+    const paragraph: NamedParagraph = {
+      name: title ? "¶0" : paragraphName(paragraphs.length - (titled ? 1 : 0)),
+      blockId,
+      text: read?.ok ? escapeOpening(shownText(read.selection, words)) : "",
+      held: !read || read.ok ? null : read.reason === "busy" ? "busy" : "waiting",
+      users: null,
+      leftOut: true,
+      ...(chosen && { chosen }),
+      ...(yours && { yours: "changed" as const }),
+    };
+    paragraphs.push(paragraph);
+    inItsTable(element, blockId, paragraph);
+    places.push(tops.get(topElement(element)) ?? 0);
+  };
+  // A heading put in the title's place is the title.
+  const isTitle = (element: Y.XmlElement, takes: { takes: string } | null) =>
+    options.title === true &&
+    paragraphs.length === 0 &&
+    element.nodeName === "heading" &&
+    (blocks.get(opening ? 1 : 0) === element || (takes !== null && takes.takes === titleId));
   const nameTable = (table: Y.XmlElement) => {
     tableNames.set(table, null);
     const blockId = table.getAttribute(BLOCK_ID_ATTRIBUTE);
@@ -821,6 +752,10 @@ export function namedNote(
     const added = onceIn !== null && adding !== null && matchesOwnProposal(adding, own);
     if (adding !== null && !added) return;
     seen.add(blockId);
+    if (isLeftOut(table) && !added) {
+      nameLeftOut(table, blockId, null);
+      return;
+    }
     const taken = takenOutBy(table, own);
     const others = pendingIn(table).some((ref) => !matchesOwnProposal(ref, own));
     tableNames.set(table, paragraphs.length);
@@ -852,6 +787,11 @@ export function namedNote(
     const adding = addingProposal(element);
     const added = onceIn !== null && adding !== null && matchesOwnProposal(adding, own);
     if (adding !== null && !added) continue;
+    const part = isLeftOut(element) && !added ? (chosenOf(element) ?? "none") : "whole";
+    if (part !== "whole" && whole !== null) {
+      nameLeftOut(element, blockId, null);
+      continue;
+    }
     if (whole !== null) {
       const waits = !added && pendingIn(element).length > 0;
       const taken = waits && onceIn !== null && onlyOwn(element, own);
@@ -878,6 +818,13 @@ export function namedNote(
     if (!added) {
       const { from, to } = wholeOf(element, blockId);
       const read = readSelection(blocks, from, to, null, true, textEntries.get(element));
+      if (part !== "whole") {
+        if ((read.ok ? read.selection.text : heldWords(element)).trim() === "") continue;
+        const title = isTitle(element, null);
+        titled ||= title;
+        nameLeftOut(element, blockId, part === "none" ? null : part, title);
+        continue;
+      }
       held = read.ok ? null : read.reason === "busy" ? "busy" : "waiting";
       // This run's own change in a paragraph of the Note reads as it will be, or as taken out.
       const changed =
@@ -891,18 +838,13 @@ export function namedNote(
       text =
         changed ??
         (read.ok
-          ? shownText(read.selection, words, numberedIn(element))
+          ? shownText(read.selection, words, isLeftOut(element) ? undefined : numberedIn(element))
           : escapeNames(heldWords(element)));
     }
     text = escapeOpening(text);
     if (text.trim() === "" && !emptied) continue;
     const takes = takesOf(element);
-    // A heading put in the title's place is the title.
-    const title =
-      options.title === true &&
-      paragraphs.length === 0 &&
-      element.nodeName === "heading" &&
-      (blocks.get(opening ? 1 : 0) === element || (takes !== null && takes.takes === titleId));
+    const title = isTitle(element, takes);
     titled ||= title;
     const namedParagraph: NamedParagraph = {
       name: title ? "¶0" : paragraphName(paragraphs.length - (titled ? 1 : 0)),
@@ -915,9 +857,7 @@ export function namedNote(
       ...takes,
     };
     paragraphs.push(namedParagraph);
-    byId.set(blockId, namedParagraph);
-    const table = enclosingTable(element);
-    if (table) tableFor.set(blockId, table);
+    inItsTable(element, blockId, namedParagraph);
     places.push(tops.get(topElement(element)) ?? 0);
   }
   const status = (paragraph: NamedParagraph) => {
@@ -935,10 +875,14 @@ export function namedNote(
   // A paragraph this run takes out reads as taken out, never as words this request keeps.
   const line = (paragraph: NamedParagraph) =>
     [
-      named(paragraph),
+      paragraph.leftOut
+        ? saidOf(named(paragraph), paragraph.chosen ? words.leftOutChosen : words.leftOut)
+        : named(paragraph),
       status(paragraph),
       paragraph.users === null ? null : options.users?.[paragraph.users],
-      paragraph.yours === "removed" ? null : paragraph.text,
+      paragraph.yours === "removed" || (paragraph.leftOut && !paragraph.text)
+        ? null
+        : paragraph.text,
     ]
       .filter((part) => part !== null && part !== undefined)
       .join(" ");
@@ -949,7 +893,7 @@ export function namedNote(
     [
       ...paragraphs.map(
         (paragraph) =>
-          `${paragraph.blockId}\u0000${paragraph.yours ?? paragraph.held ?? ""}\u0000${paragraph.users ?? ""}\u0000${paragraph.text}\u0000${paragraph.content ?? ""}`,
+          `${paragraph.blockId}\u0000${paragraph.yours ?? paragraph.held ?? ""}\u0000${paragraph.users ?? ""}\u0000${paragraph.text}\u0000${paragraph.content ?? ""}${paragraph.leftOut ? "\u0000left" : ""}`,
       ),
       ...tabs.map((tab) => `${NOTE_TAB_NODE}\u0000${tab.at}\u0000${tab.text}`),
     ].join("\u0001"),
@@ -963,7 +907,15 @@ export function namedNote(
     [];
   const placeOf = new Map(paragraphs.map((paragraph, index) => [paragraph, index]));
   const tables = new Map<string, ReadTable>();
+  let told = -1;
   paragraphs.forEach((paragraph, index) => {
+    if (index <= told) return;
+    told = tableFor.has(paragraph.blockId) ? index : leftOutRunEnd(paragraphs, index, places, tabs);
+    if (told > index) {
+      const names = `${paragraph.name}–${paragraphs[told]?.name}`;
+      shown.push({ at: places[index] ?? 0, text: saidOf(names, words.leftOutMany) });
+      return;
+    }
     const table = paragraph.table
       ? tableElements.get(paragraph.blockId)
       : tableFor.get(paragraph.blockId);
@@ -1536,6 +1488,8 @@ export interface ProposeOptions {
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
    */
   own?: OwnProposals;
+  /** What the request itself chose of the paragraphs the User left out (`NamedOptions.chosen`). */
+  chosen?: ChosenWords;
   /**
    * What `openOwn` opened of the Blocks this run's changes add, with their Proposals. In a table
    * this call takes over (`TableRows.takeover`), they and `besides`, the User's cells in the place
@@ -1552,6 +1506,7 @@ export class ChangeRefused extends Error {
     readonly key:
       | "agents.propose.formula"
       | "agents.propose.lost"
+      | "agents.propose.leftOut"
       | UpdateCitationRefusal
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
@@ -1926,7 +1881,8 @@ function addAfter(
     item && LIST_ITEMS.has(item.nodeName) && item.parent instanceof Y.XmlElement
       ? item.parent
       : null;
-  if (item && list && nodes.every((node) => node.type === list.nodeName)) {
+  // In a list the User left out, what an AI adds would be left out too.
+  if (item && list && !isLeftOut(list) && nodes.every((node) => node.type === list.nodeName)) {
     const items = nodes.flatMap((node) =>
       (node.content ?? []).map((each) => proposedElement(each, options)),
     );
@@ -2217,18 +2173,27 @@ function withIdsOf(node: NodeJSON, newId: () => string): NodeJSON {
 }
 
 /** Puts what a change keeps by handle into `placed`. */
-function tallyBack(placed: CitingNodes, kept: Kept, request: string): void {
+function tallyBack(placed: CitingNodes, kept: Kept, request: string, by = 1): void {
   for (const footnote of kept.footnotes) {
-    tally(placed, citingKey(footnote), 1);
-    tallyCiting(placed, footnote, request);
+    tally(placed, citingKey(footnote), by);
+    tallyCiting(placed, footnote, request, by);
   }
-  for (const citation of kept.citations) tally(placed, citationKey(citation), 1);
-  for (const figure of kept.figures) tally(placed, citingKey(figure), 1);
+  for (const citation of kept.citations) tally(placed, citationKey(citation), by);
+  for (const figure of kept.figures) tally(placed, citingKey(figure), by);
 }
 
-/** Takes the citing nodes of a paragraph a change rewrites out of `placed`, and what it keeps back in. */
-function tallyKept(placed: CitingNodes, element: Y.XmlElement, request: string, kept: Kept): void {
-  tallyCiting(placed, element, request, -1);
+/**
+ * Takes the citing nodes of what a change rewrites, a paragraph or the words chosen in one, out of
+ * `placed`, and what it keeps back in.
+ */
+function tallyKept(
+  placed: CitingNodes,
+  rewritten: Y.XmlElement | Kept,
+  request: string,
+  kept: Kept,
+): void {
+  if (rewritten instanceof Y.XmlElement) tallyCiting(placed, rewritten, request, -1);
+  else tallyBack(placed, rewritten, request, -1);
   tallyBack(placed, kept, request);
 }
 
@@ -2540,6 +2505,7 @@ function writeChanges(
 ): Wrote<Written> {
   const options = withNoteUserName(blocks, rawOptions);
   const elements = namedElements(blocks);
+  const chosenOf = chosenReader(blocks, options.chosen);
   // What a table holds is kept by handle once, wherever its changes send it (#3958).
   const tableKeeps = new Map<Y.XmlElement, Keeps>();
   const keepsOfTable = (table: Y.XmlElement): Keeps => {
@@ -2558,7 +2524,7 @@ function writeChanges(
     const paragraph = at === null ? undefined : note.paragraphs[at];
     const element = paragraph && elements.get(paragraph.blockId);
     const table = element && (paragraph.table ? element : namedTableOf(element));
-    if (table) keepsOfTable(table);
+    if (table && !isLeftOut(table)) keepsOfTable(table);
   }
   for (const { at } of tables) {
     const table = elements.get(note.paragraphs[at]?.blockId ?? "");
@@ -2574,6 +2540,7 @@ function writeChanges(
   const boxed: BoxedItem[] = [];
   const rewrites: {
     element: Y.XmlElement;
+    part: ChosenPart;
     selection: Selection;
     name: string;
     text: string;
@@ -2614,12 +2581,15 @@ function writeChanges(
     ) {
       throw new ChangeRefused("agents.propose.visualAdded", paragraph.name);
     }
-    const { from, to } = wholeOf(element, paragraph.blockId);
+    const part = paragraph.chosen ? chosenOf(element) : "whole";
+    if (part === null) throw new HeldParagraph(paragraph, "waiting");
+    const { from, to } = wholeOf(element, paragraph.blockId, part);
     const read = readSelection(blocks, from, to, null, true);
     if (!read.ok) throw new HeldParagraph(paragraph, read.reason === "busy" ? "busy" : "waiting");
     const keeps: Keeps = { selection: read.selection, named: new Set() };
     keepsAt.set(change.at, keeps);
-    const box = change.kind === "rewrite" && boxedItem(element, paragraph, change);
+    const box =
+      change.kind === "rewrite" && part === "whole" && boxedItem(element, paragraph, change);
     if (box) {
       boxed.push(box);
       continue;
@@ -2628,7 +2598,12 @@ function writeChanges(
     // whole, as the Blocks it means (#3747), with what it keeps by handle: a rewrite of its words
     // would keep their marks as words. One inside a list or a table is rewritten as one there,
     // its marks read as its kind.
-    if (change.kind === "rewrite" && element.parent === blocks && holdsOtherBlocks(change.text)) {
+    if (
+      change.kind === "rewrite" &&
+      part === "whole" &&
+      element.parent === blocks &&
+      holdsOtherBlocks(change.text)
+    ) {
       replaces.push({ element, name: paragraph.name, text: change.text, keeps });
       continue;
     }
@@ -2646,16 +2621,16 @@ function writeChanges(
         handleKey(marker.startsWith("[^") ? "note" : "kept", Number(/\d+/.exec(marker)?.[0])),
       );
     }
-    rewrites.push({ element, selection: read.selection, name: paragraph.name, ...written });
+    rewrites.push({ element, part, selection: read.selection, name: paragraph.name, ...written });
   }
 
   const placed = tallyCiting(new Map(), blocks, options.request);
-  for (const { element, selection, fresh, kept } of rewrites) {
+  for (const { element, part, selection, fresh, kept } of rewrites) {
     const numbers = (prefix: "[" | "[^" | "[=") =>
       kept
         .filter((marker) => (/^\[[\^=]?/.exec(marker)?.[0] ?? "") === prefix)
         .map((marker) => Number(/\d+/.exec(marker)?.[0]) - 1);
-    tallyKept(placed, element, options.request, {
+    tallyKept(placed, part === "whole" ? element : selection, options.request, {
       citations: numbers("[").flatMap((n) => selection.citations.slice(n, n + 1)),
       footnotes: numbers("[^").flatMap((n) => selection.footnotes.slice(n, n + 1)),
       figures: numbers("[=").flatMap((n) => selection.figures.slice(n, n + 1)),
@@ -2681,7 +2656,7 @@ function writeChanges(
   // Drawn once the rewrites are written: a chart is drawn from its table as these changes leave it.
   const tableAbove = (element: Y.XmlElement | null) => {
     const table = element && tableOf(element);
-    return table && acceptedNode(table, options.request);
+    return table && !isLeftOut(table) ? acceptedNode(table, options.request) : null;
   };
   // Taken out and put in its place, a Block is one change for the User to decide.
   const replaceWhole = (
@@ -2702,10 +2677,14 @@ function writeChanges(
     const parent = element.parent instanceof Y.XmlElement ? element.parent : blocks;
     // Copied words aren't told from words the User types there: a decline keeps neither.
     const added = blockProposal(proposal, "insert", copies ? taken : "");
+    const stillLeftOut = isLeftOut(element) ? { [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false } : {};
     parent.insert(
       parent.toArray().indexOf(element) + 1,
       nodes.map((node) =>
-        createElement({ ...node, attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: added } }),
+        createElement({
+          ...node,
+          attrs: { ...node.attrs, ...stillLeftOut, [PROPOSAL_ATTRIBUTE]: added },
+        }),
       ),
     );
   };
@@ -2874,7 +2853,7 @@ function tableHeldNodes(
     footnotes: [] as Y.XmlElement[],
     figures: [] as Y.XmlElement[],
   };
-  for (const { element } of textBlocksOf(table)) {
+  for (const { element } of includedIn(table)) {
     const own = heldNodes(element);
     for (const node of own.citations) {
       const { [PROPOSAL_ATTRIBUTE]: _waiting, ...attributes } = node.getAttributes();
@@ -3372,6 +3351,13 @@ export function tableChangesIn(
         read.rows.flatMap((each) => each.cells.map((cell) => cell.shown)).join("\n"),
         sentText,
       );
+      const left = read.rows
+        .flatMap((each) => each.cells.flatMap((cell) => cell.at))
+        .find((at) => note.paragraphs[at]?.leftOut);
+      // Its text isn't in the table the AI read, so what it sent for the whole can't keep it.
+      if (left !== undefined && outcome.kind !== "cells") {
+        throw new ChangeRefused("agents.propose.leftOut", note.paragraphs[left]?.name ?? named);
+      }
       if (outcome.kind !== "rows") {
         if (outcome.kind === "cells") out.push(...removes);
         else if (outcome.kind === "remove-table") out.push({ kind: "remove", at: read.at });

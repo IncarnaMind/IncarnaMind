@@ -4,6 +4,7 @@ import { perNote } from "../../../shared/memo";
 import { verificationOf } from "../../../shared/verification";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import { type ClaimCheckResult, NOTE_TAB_NODE } from "../../api";
+import { isLeftOut } from "../../leftOut";
 import type { MindContent } from "../../mindContent";
 import { textBlocks } from "../../proposals/write";
 import { checkedWords, firstOf, lastOf } from "./checkedWords";
@@ -26,7 +27,7 @@ export const textEndsIn = perNote((blocks: Y.XmlFragment): TextEnds | null => {
   const isTab = (block: unknown) =>
     block instanceof Y.XmlElement && block.nodeName === NOTE_TAB_NODE;
   if (blocks.toArray().filter(isTab).length > 1) return null;
-  const all = textBlocks(blocks);
+  const all = textBlocks(blocks).filter(({ element }) => !isLeftOut(element));
   const wordsAt = (at: number): string => {
     const block = all[at];
     return block ? read(block) : "";

@@ -33,6 +33,7 @@ interface Asked {
     rowText?: string;
     sums?: SumGap[];
     workings?: GivenWorking[];
+    links?: { on: string; document: string }[];
   }[];
   passages: string[];
   /** The Documents whose Passages each sentence came with, in their order. */
@@ -70,6 +71,7 @@ const checkingBy =
         rowText,
         sums,
         workings,
+        links,
       } of given.sentences ?? []) {
         const known = given.frames?.find(({ id }) => id === frame);
         const { headers, rowLine } = known ?? { headers: undefined, rowLine: undefined };
@@ -84,6 +86,7 @@ const checkingBy =
           ...(rowText && { rowText }),
           ...(sums && { sums }),
           ...(workings && { workings }),
+          ...(links && { links }),
         });
       }
       asked.textEnds.push(given.textEnds);

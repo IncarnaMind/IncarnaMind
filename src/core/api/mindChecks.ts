@@ -140,9 +140,10 @@ export interface ClaimCheckScope {
  * one of its own; a check without it on a footnote's words is of the sentence around it (#4978).
  * "clauses": what stood in the text at each clause the sentence names (#5090). "question": what a
  * form asks above a short answer, which its words alone don't say. "numbers": the entries of the
- * text's own reference list that the numbers the sentence cites stood for (#5143). "work": the
- * figures worked out from others that the check confirmed, which stands while they still work out
- * (`WorkedFigures`).
+ * text's own reference list that the numbers the sentence cites stood for (#5143). "links": the
+ * web pages the sentence links to and the Documents saved from each, readable (`recordedPages`),
+ * so that a page added since asks for a new check (#5152). "work": the figures worked out from
+ * others that the check confirmed, which stands while they still work out (`WorkedFigures`).
  */
 export type JudgedWithKind =
   | "file"
@@ -156,6 +157,7 @@ export type JudgedWithKind =
   | "clauses"
   | "question"
   | "numbers"
+  | "links"
   | "work";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */

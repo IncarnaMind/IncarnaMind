@@ -61,6 +61,7 @@ import type {
 import { CHART_NODE } from "../../api";
 import { parseModel } from "../../edits";
 import { InvalidInputError, isRecord } from "../../errors";
+import { isLeftOut } from "../../leftOut";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { parseMindId } from "../../minds";
@@ -70,7 +71,6 @@ import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
-import { isLeftOut } from "./checkedWords";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
 import {
   admitOutsideCheckDocuments,

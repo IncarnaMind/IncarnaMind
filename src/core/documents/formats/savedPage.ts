@@ -8,6 +8,7 @@ import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom/worker";
 import { escapeXml } from "../../../shared/escaping";
 import { CJK } from "../../../shared/text";
+import { dataTables, leavesOutTable, squeezed } from "./dataTables";
 import { htmlTitle } from "./htmlTitle";
 
 /** Less than this isn't an article; a CJK character counts as three letters. */
@@ -24,23 +25,6 @@ function letters(text: string): number {
   return count;
 }
 
-const squeezed = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, "");
-
-type Page = ReturnType<typeof parseHTML>["document"];
-
-/** The words of each table that holds data rather than the page's layout. */
-function dataTables(page: Page): string[] {
-  return Array.from(page.querySelectorAll("table")).flatMap((table) => {
-    if (table.querySelector("table")) return [];
-    const rows = Array.from(table.querySelectorAll("tr")).filter(
-      (row) =>
-        Array.from(row.querySelectorAll("td, th")).filter((cell) => squeezed(cell.textContent))
-          .length > 1,
-    );
-    return rows.length > 1 ? [squeezed(table.textContent)] : [];
-  });
-}
-
 /** Null where the page is better read whole: hardly an article, or one that leaves out a table. */
 export function articleOf(source: string): string | null {
   const page = parseHTML(source).document;
@@ -51,9 +35,8 @@ export function articleOf(source: string): string | null {
   if (!article?.content) return null;
   const found = letters(article.textContent ?? "");
   if (found < LEAST_ARTICLE || found < whole * LEAST_SHARE) return null;
-  const read = squeezed(article.textContent);
-  if (tables.some((table) => !read.includes(table))) return null;
+  if (leavesOutTable(tables, article.textContent)) return null;
   const title = article.title?.trim() || htmlTitle(source);
-  const titled = title && !read.startsWith(squeezed(title));
+  const titled = title && !squeezed(article.textContent).startsWith(squeezed(title));
   return `${titled ? `<h1>${escapeXml(title)}</h1>` : ""}${article.content}`;
 }

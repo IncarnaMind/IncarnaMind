@@ -7,6 +7,7 @@ import {
   selectSearchedCheckPassages,
   takeTurns,
 } from "./diversePassages";
+import { linkedPassages } from "./linkedPassages";
 import { periodPassages } from "./monthFiles";
 import { type NamedRow, namedRow, ofMonth, otherFormsIn } from "./namedRowPassages";
 import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
@@ -81,6 +82,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     if (row) named.set(at, row);
     found.push(row ? row.ranked : all);
   }
+  const withLinked = await linkedPassages(sentences, deps, searchIn, ownText);
   const ofPeriods = await periodPassages(sentences, found, ownText, deps);
   const rowsOfPeriod = await periodRowFinder(sentences, deps, searchIn);
   return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
@@ -106,7 +108,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
         state.inScope.has(each.documentId) &&
         !given.picked.some(({ documentId }) => documentId === each.documentId),
     );
-    const searched = [...given.picked, ...others].map((passage) => {
+    const searched = withLinked(at, state.inScope, [...given.picked, ...others]).map((passage) => {
       const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);
     });

@@ -83,3 +83,15 @@ test.each([
 ] as const)("%s: news about cookies is added", (language, title, text) => {
   expect(refusal(pageHtml({ title, paragraphs: [text] }, language))).toBeNull();
 });
+
+test("advice on a browser's cookies is not a notice", () => {
+  const advice = [
+    "Cookies are off by default in some browsers, so check your settings first.",
+    "Open the menu, choose your privacy settings, and turn cookies on for the site you need.",
+    "Close every window and open your browser again, or the cookies stay blocked on your device.",
+    "Some browsers keep your cookies apart for each profile, so change each profile you use on your device.",
+    "To remove old cookies, choose the time range you want and clear your browsing data.",
+  ];
+  const html = `<html lang="en"><head><title>Turn on cookies</title></head><body><article><h1>Turn on cookies</h1>${advice.map((each) => `<p>${each}</p>`).join("")}</article></body></html>`;
+  expect(refusal(html)).toBeNull();
+});

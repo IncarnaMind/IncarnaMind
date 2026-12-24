@@ -123,12 +123,11 @@ export function carryCheck(blocks: Y.XmlFragment, carried: CarriedCheck, title: 
   const besideNow = besideNowReader(blocks, null);
   const asNote = (
     element: Y.XmlElement,
-    from: number,
-    check: ClaimCheckAttributes,
+    { from, to, check }: CarriedCheck["results"][number],
   ): ClaimCheckAttributes => {
     const { judgedWith } = check;
     if (!judgedWith || element.nodeName === "heading" || rowKeyOf(element) !== null) return check;
-    const now = besideNow(check, { element, from });
+    const now = besideNow(check, { element, from, to });
     // What the sentence names elsewhere in the text is kept, but where the Note reads it otherwise.
     const beside = (Object.keys(now) as JudgedWithKind[]).flatMap((kind) => {
       const kept = { [kind]: judgedWith[kind] };
@@ -140,10 +139,11 @@ export function carryCheck(blocks: Y.XmlFragment, carried: CarriedCheck, title: 
     };
   };
   let unplaced = 0;
-  for (const { blockId, words, from, to, check } of carried.results) {
+  for (const result of carried.results) {
+    const { blockId, words, from, to } = result;
     const element = blockId === "" ? undefined : byId.get(blockId);
     if (element && textOf(element) === words) {
-      markSentence(element, from, to, asNote(element, from, check));
+      markSentence(element, from, to, asNote(element, result));
     } else unplaced++;
   }
   const settings = doc.getMap(MIND_SETTINGS_FIELD);

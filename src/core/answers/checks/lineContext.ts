@@ -12,6 +12,7 @@ import {
 } from "./figureOccurrences";
 import { fileLineContext } from "./fileTableFrame";
 import { questionBeside } from "./formLines";
+import { type LinkedDocument, linkedDocuments, type SavedFrom } from "./linkedDocuments";
 import { clausesOfBlock } from "./namedClauses";
 import { textOf } from "./readText";
 import type { SelectedSentence } from "./sentences";
@@ -29,13 +30,16 @@ export interface LineContext extends SentenceContext {
   numbers?: string[];
   /** The only values its cell can be given, where it has a list (#5137). */
   takesOnly?: readonly string[];
+  /** The Documents saved from the pages it links to (#5152). */
+  links?: LinkedDocument[];
 }
 
 export function contextReader(
   verification: Verification | null,
   tableCache: TableCache,
   title: string,
-): (line: Pick<SelectedSentence, "element" | "from" | "text">) => LineContext {
+  savedFrom?: SavedFrom,
+): (line: Pick<SelectedSentence, "element" | "from" | "to" | "text">) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification);
   const grids = new Map<Y.XmlElement, TableLayout>();
@@ -73,6 +77,7 @@ export function contextReader(
       ...clausesOfBlock(element, row),
       ...numbersOfBlock(element, row),
       ...takesOnlyAt(verification?.workbook?.lists, context.cell),
+      ...(!perCellWorkbook && linkedDocuments(line, row || null, savedFrom)),
     };
   };
 }
