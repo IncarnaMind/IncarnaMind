@@ -1,0 +1,143 @@
+name: Two versions side by side
+
+# Is this build slower or heavier than an earlier release? Both test builds run on one machine, in
+# turns, on copies of one Library the earlier release made (e2e/audit/versions.audit.ts): starting,
+# a long checked Note, files, a check, and memory and processor use, at work and left alone. By hand
+# before a release, with temporary home and data folders and stand-ins for every AI program.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The earlier release's tag, such as v0.1.0-alpha.9
+        required: true
+        type: string
+      rounds:
+        description: Rounds of both versions
+        type: string
+        default: "5"
+      idle:
+        description: Minutes left alone at the end of each round
+        type: string
+        default: "10"
+
+permissions:
+  contents: read
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+concurrency:
+  group: versions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  versions:
+    name: Beside ${{ inputs.from }} on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Linux, os: ubuntu-latest }
+          - { system: Windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 355
+    env:
+      FROM: ${{ inputs.from }}
+      INCARNAMIND_VERSIONS_ROUNDS: ${{ inputs.rounds }}
+      INCARNAMIND_VERSIONS_IDLE_MINUTES: ${{ inputs.idle }}
+      INCARNAMIND_EARLIER_APP: ${{ github.workspace }}/earlier
+      AUDIT_OUT: ${{ github.workspace }}/versions-out
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: now
+      - name: Check the tag
+        shell: bash
+        run: '[[ "$FROM" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]'
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.FROM }}
+          path: earlier
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: now/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            now/package-lock.json
+            earlier/package-lock.json
+      - name: Install both
+        shell: bash
+        run: |
+          for side in earlier now; do
+            (cd "$side" && npm ci)
+            for attempt in 1 2 3; do
+              (cd "$side" && node node_modules/electron/install.js) && break
+              [ "$attempt" = 3 ] && exit 1
+              sleep 20
+            done
+          done
+      - name: Let Electron's sandbox start
+        if: runner.os == 'Linux'
+        run: |
+          for side in earlier now; do
+            sudo chown root:root "$side/node_modules/electron/dist/chrome-sandbox"
+            sudo chmod 4755 "$side/node_modules/electron/dist/chrome-sandbox"
+          done
+      - name: Start a display
+        if: runner.os == 'Linux'
+        run: |
+          Xvfb :98 -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 &
+          for _ in $(seq 100); do [ -S /tmp/.X11-unix/X98 ] && break; sleep 0.2; done
+          echo "DISPLAY=:98" >> "$GITHUB_ENV"
+      - name: Build both
+        shell: bash
+        run: |
+          (cd earlier && npx electron-vite build --mode test)
+          (cd now && npx electron-vite build --mode test)
+      - name: Run them in turns
+        shell: bash
+        working-directory: now
+        run: npx playwright test -c e2e/audit/playwright.audit.config.ts versions.audit.ts
+      - name: Say what was found
+        if: always()
+        shell: bash
+        run: cat "$AUDIT_OUT/versions.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: versions-${{ matrix.system }}-${{ github.run_id }}
+          path: versions-out/
+          retention-days: 14
+          if-no-files-found: ignore
+  installers:
+    name: Installer on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Linux, os: ubuntu-latest, build: --linux --x64 }
+          - { system: Windows, os: windows-latest, build: --win --x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      FROM: ${{ inputs.from }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx electron-vite build
+      - run: npx electron-builder ${{ matrix.build }} --publish never
+      - name: Compare with the earlier release's installers
+        shell: bash
+        run: |
+          {
+            echo "Now, bytes:"
+            wc -c dist/*.exe dist/*.AppImage dist/*.deb 2>/dev/null || true
+            echo "$FROM, bytes:"
+            gh release view "$FROM" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[] | select(.name | test("\\.(exe|AppImage|deb)$")) | "\(.size) \(.name)"'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
