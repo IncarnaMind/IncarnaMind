@@ -3,6 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Document } from "../../../core/api";
 import { addressesIn, linkedPage, pageKey } from "../../../shared/linkedPages";
 import type { ListedReference } from "../../../shared/referenceList";
+import { pagesSavedAs } from "../../../shared/savedPages";
 import { signingLines } from "./signatureLines";
 
 /** The addresses of a paragraph and the footnotes in it: those its words link to, and those written out. */
@@ -99,11 +100,7 @@ const known = new WeakMap<readonly Document[], ReadonlySet<string>>();
 export function pagesNotAdded(pages: readonly string[], documents: readonly Document[]): string[] {
   let added = known.get(documents);
   if (added === undefined) {
-    added = new Set(
-      documents.flatMap(({ web, found }) =>
-        [web?.address, found?.address].flatMap((address) => (address ? [pageKey(address)] : [])),
-      ),
-    );
+    added = new Set(documents.flatMap(pagesSavedAs));
     known.set(documents, added);
   }
   const saved = added;

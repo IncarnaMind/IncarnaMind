@@ -2,8 +2,8 @@
 import { expect, test } from "vitest";
 import type { AgentCheckSentence } from "../../src/core/agents/access/checkTypes";
 import type { AgentPassage } from "../../src/core/agents/access/readTypes";
+import { resolveCheckTaskPassages } from "../../src/core/agents/checkTaskPassages";
 import { PassageStatements } from "../../src/core/agents/passageStatements";
-import { resolveCheckTaskPassages } from "../../src/core/agents/workbookRowPassages";
 
 const found = ["ledger", "salaries"].map((documentId, index) => ({
   passageId: `${documentId}-1`,

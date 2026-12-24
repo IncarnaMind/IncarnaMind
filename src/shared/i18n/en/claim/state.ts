@@ -16,4 +16,5 @@ export const messages = {
   "claim.state.unitsMayDiffer": "Needs a look · Units may differ",
   "claim.state.unsupported": "Needs a look · Unsupported",
   "claim.state.workedOut": "Supported · worked out",
+  "claim.state.works-out": "Adds up",
 } as const satisfies Record<string, string>;

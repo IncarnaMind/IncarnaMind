@@ -13,14 +13,14 @@ import {
   CHECK_PASSAGE_SEARCH_PARAMETERS,
   type DiversePassageCandidate,
   selectSearchedCheckPassages,
-  takeTurns,
 } from "./diversePassages";
-import { linkedPassages } from "./linkedPassages";
 import { periodPassages } from "./monthFiles";
+import { ofMonth, withNaming } from "./namedRowPassages";
 import type { TextPeriods } from "./ownPeriodPassages";
 import { fromHeading, type PassageStatements } from "./passageStatements";
 import { assembled, yieldTurnIfLong } from "./passagesWithPauses";
-import { type PeriodSheets, periodRowFinder, type SearchIn } from "./periodRowPassages";
+import { memoizedWindowOf } from "./passageWindows";
+import type { PeriodSheets } from "./periodRowPassages";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
 import { passageHoldsRow, selectPassagesForWorkbookCell, textHoldsRow } from "./workbookCellCover";
 import { workbookFigureOf } from "./workbookFigureForms";
@@ -36,7 +36,6 @@ import {
   rowPassages,
   underHeading,
 } from "./workbookOtherFigures";
-import { hasWorkbookCells } from "./workbookPageSize";
 
 export interface PassageWindowSpan {
   readonly start: number;
@@ -81,6 +80,8 @@ export interface ReadScope<P extends WorkbookPassageCandidate> {
 
 export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate> {
   readonly scope: readonly string[];
+  /** What names the table row of each sentence, in their order (`rowNameOf`). */
+  readonly rowNames?: readonly (string | undefined)[];
   readonly frameById: ReadonlyMap<number, AgentCheckFrame>;
   /** The Documents each sentence links to, in the sentences' order (#5152). */
   readonly linked?: readonly (readonly string[])[];
@@ -112,86 +113,6 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
   readonly periods?: TextPeriods;
 }
 
-function memoizedWindowOf<P extends WorkbookPassageCandidate>(
-  windowFor: ResolveWorkbookPassagesDeps<P>["windowFor"],
-  terms: readonly string[],
-  around?: readonly string[],
-): (passage: P) => ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]> {
-  const cache = new Map<P, ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]>>();
-  return (passage) => {
-    let hit = cache.get(passage);
-    if (!hit) {
-      hit = windowFor(passage, terms, around);
-      cache.set(passage, hit);
-    }
-    return hit;
-  };
-}
-
-export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidate>(
-  sentences: readonly AgentCheckSentence[],
-  deps: ResolveWorkbookPassagesDeps<P>,
-): Promise<WorkbookSentencePassages[]> {
-  if (hasWorkbookCells(sentences)) return resolveWorkbookRowPassages(sentences, deps);
-  let turnStarted = Date.now();
-  const found: (readonly P[])[] = [];
-  const searchIn: SearchIn<P> = (scope, params) => {
-    const byQuery = new Map<string, readonly P[]>();
-    return async (query) => {
-      const cached = byQuery.get(query);
-      if (cached !== undefined) return cached;
-      turnStarted = await yieldTurnIfLong(turnStarted);
-      const hits = await deps.search(query, scope, params);
-      byQuery.set(query, hits);
-      return hits;
-    };
-  };
-  const ownText = (sentence: AgentCheckSentence) =>
-    searchTextForSentence(sentence, deps.frameById, { opening: false });
-  const searched = searchIn(deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
-  const figures = sentences.map(({ text }) => deps.otherFigures?.(text) ?? "");
-  for (const [at, sentence] of sentences.entries()) {
-    if (deps.scope.length === 0) {
-      found.push([]);
-      continue;
-    }
-    const framed = searchTextForSentence(sentence, deps.frameById);
-    const own = ownText(sentence);
-    const hits = await searched(own);
-    const words = own === framed ? hits : takeTurns(hits, await searched(framed));
-    found.push(figures[at] ? takeTurns(await searched(figures[at]), words) : words);
-  }
-  const withLinked = await linkedPassages(sentences, deps, searchIn, ownText);
-  const ofPeriods = await periodPassages(sentences, found, ownText, deps);
-  const rowsOfPeriod = await periodRowFinder(sentences, deps, searchIn);
-  return assembled(sentences, deps, turnStarted, (sentence, at, state, entry) => {
-    const withFigures = (words: string) => keywordTerms(`${words} ${figures[at]}`);
-    const framed = withFigures(searchTextForSentence(sentence, deps.frameById));
-    const windowOf = memoizedWindowOf(deps.windowFor, withFigures(ownText(sentence)), framed);
-    const picked = selectSearchedCheckPassages(
-      found[at] ?? [],
-      state.inScope,
-      framed,
-      windowOf,
-      deps.sheets?.sheetOf,
-    );
-    const given = ofPeriods(at, state.inScope, picked);
-    const searched = withLinked(at, state.inScope, given.picked).map((passage) => {
-      const win = windowOf(passage);
-      return state.formatWindow(passage, win, win.location);
-    });
-    const passages = [...(entry?.cited ?? []), ...searched];
-    const rows = rowsOfPeriod(at, state, passages);
-    return {
-      sentence: entry?.sentence ?? sentence,
-      passages: [...passages, ...rows],
-      cites: entry?.cites ?? [],
-      ...(rows.length > 0 && { ifRoom: new Set(rows) }),
-      ...(given.months && { months: given.months }),
-    };
-  });
-}
-
 /**
  * Resolves Passages for a task containing workbook cells: runs each sentence's own search (so no
  * same-Document correction or other-Document restatement is ranked below row-level noise), keeps
@@ -221,6 +142,16 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   };
   const found: (readonly P[])[] = [];
   for (const query of queries) found.push(await searched(query, CHECK_PASSAGE_SEARCH_PARAMETERS));
+  const byName = new Map<string, readonly P[]>();
+  for (const { row } of sentences) {
+    if (row && !byName.has(row)) byName.set(row, await searched(row, FIGURE_SEARCH_PARAMETERS));
+  }
+  for (const [at, { row }] of sentences.entries()) {
+    const near = found[at];
+    if (row && near) {
+      found[at] = withNaming(row, near, byName.get(row) ?? [], ofMonth(deps.periods));
+    }
+  }
   const figures = sentences.map((sentence) =>
     sentence.cell && !sentence.row?.trim() ? workbookFigureOf(sentence.text) : null,
   );

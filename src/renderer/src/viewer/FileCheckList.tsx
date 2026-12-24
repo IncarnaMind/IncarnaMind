@@ -24,6 +24,7 @@ export const MARK_ICON = {
   look: "unsupported",
   contradicted: "contradicted",
   "own-view": "own-view",
+  "works-out": "works-out",
   checking: "checking",
   "not-checked": "not-checked",
   recheck: "needs-recheck",
@@ -36,6 +37,7 @@ const ORDER: readonly FileCheckMark["state"][] = [
   "recheck",
   "not-checked",
   "own-view",
+  "works-out",
   "supported",
 ];
 

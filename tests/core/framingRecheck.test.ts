@@ -879,7 +879,9 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     expect(await it.again()).toEqual(["The Alder ferry opens each day."]);
     const stored = storedChecks(it.client);
     expect(stored.get("The Alder ferry opens each day.")?.judgedWith).toEqual(
-      way === OUTSIDE ? { frame: expect.any(String) } : { framing: expect.any(String) },
+      way === OUTSIDE
+        ? { frame: expect.any(String), links: "[]" }
+        : { framing: expect.any(String) },
     );
     expect(stored.get(BIRCH)?.judgedWith).toBeUndefined();
   });
@@ -1009,11 +1011,11 @@ const PINNED_DIGESTS = [
 ];
 
 const PINNED_FRAME_DIGESTS = [
-  [ALDER, { frame: "yWpPnyjMIDV_OpZR_d-JHx" }],
-  [BIRCH, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ" }],
-  [CEDAR, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ" }],
-  [PELLIN_FERRY, { frame: "Hiv_QGkmA2dxMbS6JBEoaj" }],
-  [DOGWOOD, { frame: "5qrVDL8_N_6KU_HnpHRoXx" }],
+  [ALDER, { frame: "yWpPnyjMIDV_OpZR_d-JHx", links: "[]" }],
+  [BIRCH, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ", links: "[]" }],
+  [CEDAR, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ", links: "[]" }],
+  [PELLIN_FERRY, { frame: "Hiv_QGkmA2dxMbS6JBEoaj", links: "[]" }],
+  [DOGWOOD, { frame: "5qrVDL8_N_6KU_HnpHRoXx", links: "[]" }],
 ];
 
 // protects=what a Note's results store as what framed each sentence stays compatible across upgrades: legacy `framing` digests stay untouched for old results and Check this Note, while outside checks store structural `frame` digests (#3986, #4873); fails_when=a change to the framing's rules, bounds, normalization or hashing changes a stored digest
@@ -1548,8 +1550,8 @@ describe("the frame the User's own AI is handed with a sentence", () => {
     expect(frames.get(ALDER)?.above).not.toContain(USD);
     expect(frames.get(ALDER)?.above).toContain(LOG.at(-1));
     expect([...storedChecks(client)].map(([text, check]) => [text, check.judgedWith])).toEqual([
-      [ALDER, { frame: "05kT7_rRjl051n7hh19E6T" }],
-      [BIRCH, { frame: "05kT7_rRjl051n7hh19E6T" }],
+      [ALDER, { frame: "05kT7_rRjl051n7hh19E6T", links: "[]" }],
+      [BIRCH, { frame: "05kT7_rRjl051n7hh19E6T", links: "[]" }],
     ]);
   });
 });

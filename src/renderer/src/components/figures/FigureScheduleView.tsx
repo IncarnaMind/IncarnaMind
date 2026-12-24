@@ -363,6 +363,7 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
     t("figures.notChecked", { count: counts.notChecked + counts.checking }),
     ...(counts.kept > 0 ? [t("figures.yourView", { count: counts.kept })] : []),
     ...(counts.ownViews > 0 ? [t("figures.ownView", { count: counts.ownViews })] : []),
+    ...(counts.worksOut > 0 ? [t("figures.worksOut", { count: counts.worksOut })] : []),
   ].join(" · ");
   return (
     <section

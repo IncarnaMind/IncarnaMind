@@ -42,6 +42,7 @@ import {
   widthToPixels,
 } from "./sheetLayout";
 import { type ImageBudget, MAX_WORKBOOK_IMAGE_BYTES, readSheetExtras } from "./xlsxDrawings";
+import { definedNames } from "./xlsxNames";
 import {
   brokenPart,
   cutRows,
@@ -129,13 +130,14 @@ export async function workbookSheets(
  * hidden ones too. With `layout`, it also reads how they look, for the sheet
  * preview (see the file's comment). Hidden sheets are read after the visible
  * ones, under a budget of their own, so the Units a Citation already points at
- * keep their numbers (#740).
+ * keep their numbers (#740). `only`: the sheets to read, by their names in capitals.
  */
 export async function readWorkbook(
   bytes: Uint8Array,
   limits: Limits = { rows: MAX_ROWS, cells: MAX_CELLS },
   layout?: LayoutOptions,
   readHidden = false,
+  only?: ReadonlySet<string>,
 ): Promise<Workbook> {
   const zip = openPackage(bytes);
   const pkg = new OfficePackage(zip);
@@ -219,6 +221,7 @@ export async function readWorkbook(
     const isChartSheet =
       rel?.type.endsWith("/chartsheet") === true || (part?.includes("chartsheets/") ?? false);
     const name = entry.attrs.name ?? `Sheet${(positions.get(entry) ?? 0) + 1}`;
+    if (only && !only.has(name.toUpperCase())) continue;
     const hidden = isHiddenSheet(entry);
     if (!readHidden && hidden) {
       hiddenSheets.push(name);
@@ -737,19 +740,4 @@ class SheetFormulas {
     }
     return text === "" ? null : text;
   }
-}
-
-/** A workbook's defined names, but Excel's own (print areas, filters: "_xlnm."). */
-function definedNames(
-  workbook: XmlElement,
-  sheets: readonly XmlElement[],
-): NonNullable<WorkbookFacts["names"]> {
-  return descendants(workbook, "definedName").flatMap((each) => {
-    const name = each.attrs.name ?? "";
-    const refersTo = textOf(each).trim();
-    if (name === "" || refersTo === "" || /^_xlnm\./i.test(name)) return [];
-    const local = each.attrs.localSheetId;
-    const sheet = local === undefined ? null : (sheets[Number(local)]?.attrs.name ?? null);
-    return [{ name, sheet, refersTo }];
-  });
 }

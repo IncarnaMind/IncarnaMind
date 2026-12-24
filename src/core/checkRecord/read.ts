@@ -41,7 +41,6 @@ import { isSkippedLine, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import { type CheckRow, checkRowOf } from "../../shared/noteHealth";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
-import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "../../shared/sentences";
 import {
   citationSignOffBasis,
@@ -556,7 +555,7 @@ export function readRecord(sources: RecordSources): {
       ...(noteText !== undefined && { noteText }),
     };
     const { check, shown, kept } = asRecorded(
-      withPageConfirmed(marked.check),
+      reading.asNow(marked.check),
       (each) => reading.ofMarked(at, each),
       sources.listKept,
     );

@@ -6,8 +6,8 @@ import { checkedFilesCore } from "../helpers/checkedFiles";
 import { writeSourceFile } from "../helpers/documents";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 
-const rule = (cells: string, formula: string, type = "list") =>
-  `<dataValidation type="${type}" allowBlank="1" sqref="${cells}"><formula1>${formula}</formula1></dataValidation>`;
+const rule = (cells: string, formula: string, type = "list", more = "") =>
+  `<dataValidation type="${type}"${more} allowBlank="1" sqref="${cells}"><formula1>${formula}</formula1></dataValidation>`;
 const rules = (...each: string[]) =>
   `<dataValidations count="${each.length}">${each.join("")}</dataValidations>`;
 
@@ -23,12 +23,14 @@ test("a cell's list is read however the workbook writes it", async () => {
     rule("D4", "Lists!$B$1:$B$30"),
     rule("D5", "INDIRECT(A1)"),
     rule("D6", "10", "whole"),
+    rule("D7", "&quot;Yes,No&quot;", "list", ' errorStyle="warning"'),
   )}<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:dataValidations count="1" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:dataValidation type="list"><x14:formula1><xm:f>Lists!$A$1:$A$2</xm:f></x14:formula1><xm:sqref>F2:F9</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>`;
   const lists = book.sheet("Lists");
   lists.state = "hidden";
   lists.text("A1", "是").text("A2", "否").text("C1", "Small").text("C2", "Large");
   for (let row = 1; row <= 30; row++) lists.text(`B${row}`, `Country ${row}`);
-  book.name("Sizes", "Lists!$C$1:$C$2");
+  book.name("Sizes", "Lists!$B$1:$B$30");
+  book.name("Sizes", "Lists!$C$1:$C$2", "The form");
 
   const found = await cellLists(book.xlsx());
   const at = (cell: string, sheet = "The form") => listAt(found, `${sheet}!${cell}`);
@@ -37,7 +39,7 @@ test("a cell's list is read however the workbook writes it", async () => {
   expect(at("D2")).toEqual(["是", "否"]);
   expect(at("D3")).toEqual(["Small", "Large"]);
   expect(at("F9")).toEqual(["是", "否"]);
-  for (const cell of ["C5", "D4", "D5", "D6", "B2"]) expect(at(cell), cell).toBeNull();
+  for (const cell of ["C5", "D4", "D5", "D6", "D7", "B2"]) expect(at(cell), cell).toBeNull();
   expect(at("C3", "Lists")).toBeNull();
 });
 
