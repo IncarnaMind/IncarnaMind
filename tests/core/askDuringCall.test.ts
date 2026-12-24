@@ -6,7 +6,7 @@
  * Note or after Stop, goes without it.
  */
 import type { MockLanguageModelV4 } from "ai/test";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { ConversationAnswer, ConversationAskResult, Core } from "../../src/core";
 import { FAKE_LINES } from "../../src/core/transcription/fake";
 import { answerEnded, shownPassages } from "../helpers/citations";
@@ -15,7 +15,7 @@ import { heldClock } from "../helpers/heldClock";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
-import { transcribingCore, until } from "../helpers/transcription";
+import { transcribingCore, transcriptRead, until } from "../helpers/transcription";
 
 const SECOND = 1000;
 const NEWEST = FAKE_LINES[5] as string;
@@ -68,7 +68,7 @@ async function setUp(model: MockLanguageModelV4) {
   await core.reconcileDocuments();
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   const meeting = await core.createMeeting();
-  return { core, record, meeting, clock };
+  return { core, dataDir, record, meeting, clock };
 }
 
 async function written(core: Core, result: ConversationAskResult): Promise<ConversationAnswer> {
@@ -87,19 +87,16 @@ const ask = async (core: Core, meetingId: string, text: string) =>
 describe("Asking during a call", { timeout: 60_000 }, () => {
   test("a Question from the meeting's Mind goes with the transcript up to now, and its Answer cites a line by time; the note is untouched", async () => {
     const calls: ModelCall[] = [];
-    const { core, record, meeting, clock } = await setUp(listeningModel(calls));
+    const { core, dataDir, record, meeting, clock } = await setUp(listeningModel(calls));
     await core.startMeeting({ meetingId: meeting.id });
-    record(9 * SECOND, ["microphone"]);
-    const early = await until(core, meeting.id, (transcript) => transcript.lines >= 4);
-    // Line 0 creates and indexes the Document; lines 1–3 wait on the held clock's 20 s pace timer.
+    // Each reading is waited for before more is said: one still under way would read that too (#1741).
+    record(3 * SECOND, ["microphone"]);
+    const { documentId } = await until(core, meeting.id, (transcript) => transcript.lines >= 1);
+    await transcriptRead(core, dataDir, meeting.id, documentId as string);
+    record(6 * SECOND, ["microphone"]);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 4);
     clock.advance(20_000);
-    await vi.waitFor(
-      async () => {
-        const found = await core.searchPassages("eighteenth of November", { mode: "keyword" });
-        expect(found.map((passage) => passage.documentId)).toContain(early.documentId);
-      },
-      { timeout: 20_000, interval: 50 },
-    );
+    await transcriptRead(core, dataDir, meeting.id, documentId as string);
     // The newest lines, just said: the Transcript isn't indexed again for a while yet.
     record(5 * SECOND, ["microphone"]);
     const live = await until(core, meeting.id, (transcript) => transcript.lines >= 6);
