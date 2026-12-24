@@ -6,8 +6,7 @@
  * out stands only on a calculation or a run IncarnaMind made for that agent in this check (#3363).
  */
 import { randomUUID } from "node:crypto";
-import * as Y from "yjs";
-import { isConfirmed } from "../../../shared/checkedSums";
+import type * as Y from "yjs";
 import type { ChangeProblem } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import {
@@ -45,13 +44,11 @@ import {
 } from "../../../shared/workbookTable";
 import { workbookTakeCount } from "../../agents/workbookPageSize";
 import {
-  ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
   type CheckedVersion,
   type CheckWorking,
   type Citation,
-  type CitedQuote,
   type ClaimChange,
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
@@ -84,7 +81,9 @@ import {
 import { admitReachDocuments } from "./chosenScopeReach";
 import { type CantCheckCites, SETTLED_NOT_CHECKED } from "./claimFailureTypes";
 import { perNoteAsCut } from "./earlierCuts";
+import { blockIdsOf, inAnswerBlock } from "./enclosingBlocks";
 import { explanationLanguage } from "./explanations";
+import { createFigureAsks, type FigureAsk } from "./figureAsks";
 import { inValueCell, type SentenceFrame } from "./figureOccurrences";
 import { rowGivenWith } from "./fileTableFrame";
 import { saysForeignQuote, withoutStrayFigures } from "./foreignQuoteSays";
@@ -128,6 +127,7 @@ import {
   forgetAsked,
   referenceQuestionsOf,
 } from "./referenceQuestions";
+import { rowNamesOf, type SearchedBy } from "./rowNames";
 import { rowCovered, rowKeyOf, rowKeysSaying } from "./rowResults";
 import { capMap, type TranscriptSearched } from "./searchedTranscripts";
 import { type BesideHolds, besideHolds, contextKeyOf, frameKeyOf } from "./sentenceFraming";
@@ -153,7 +153,7 @@ import {
   workbookCellsOf,
   workbookTablesFromBlocks,
 } from "./standing";
-import { type GivenSums, sumsGiven } from "./tableTotals";
+import { type GivenSums, needsNoSource, sumsGiven } from "./tableTotals";
 import { foundNoClaimIn } from "./textBox";
 import { takeUnkept, type UnkeptRuns } from "./unkeptRuns";
 import type { MindCheckScope } from "./verify";
@@ -281,8 +281,8 @@ export interface CheckTask extends BesideHolds {
   framingSheets?: string[];
   /** Two-class framing inputs (Class 1 units/headers/preamble, Class 2 commentary) per sheet (#3974). */
   sheetFraming?: WorkbookSheetFraming[];
-  /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
-  drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
+  /** Drawn from a share: what its sentences are searched by. */
+  drawn?: SearchedBy;
 }
 
 export { type CheckDraw, type CheckNumbering, type CheckShare, newCheckNumbering, newCheckShare };
@@ -502,6 +502,8 @@ export interface LandedCheck {
   } | null;
   /** The same of results sent back for another reason, which the answer says with it (#5036). */
   explainToo?: { language: Language; sentences: number[] };
+  /** Results on a figure left unmarked, and what to ask of each again (#5150). */
+  figureAsks?: readonly FigureAsk[];
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
   /** The id of each result this report marked, by its sentence's line (#3948). */
@@ -605,23 +607,6 @@ const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   isClaim(sentence.text) ||
   (sentence.figures?.length ?? 0) > 0 ||
   sentence.cited.length > 0;
-
-/** The Block ids of `element` and its enclosing Blocks, so nested cells/items clear their parent Block too. */
-const blockIdsOf = (element: Y.XmlElement): string[] => {
-  const ids: string[] = [];
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    const id = at.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (typeof id === "string" && id !== "") ids.push(id);
-  }
-  return ids;
-};
-
-const inAnswerBlock = (element: Y.XmlElement): boolean => {
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    if (at.nodeName === ANSWER_BLOCK) return true;
-  }
-  return false;
-};
 
 /** A line's words as the User's AI is given them, and told of it by. */
 const givenTextOf = (line: Line) =>
@@ -1641,6 +1626,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(draw && {
               drawn: {
                 cited: sentences.map((sentence) => sentence.cited),
+                rowNames: rowNamesOf(sentences, verification),
                 documentIds: [...scope.documentIds],
               },
             }),
@@ -2143,6 +2129,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const explainAgain: number[] = [];
           const explainAgainTexts: { n: number; text: string }[] = [];
           const explainToo: number[] = [];
+          const asks = createFigureAsks(explainAsked);
           const changesNotKept: LandedCheck["changesNotKept"] = [];
           const replacedOutsideScope: number[] = [];
           const rows = rowsReader();
@@ -2272,7 +2259,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               if (share && share.held.get(id) === task && share.held.delete(id)) share.left += 1;
               continue;
             }
-            if (each.sentBack === "now") {
+            const isAsked = asks.asks(id, each, givenTextOf(sentence), contextOf(sentence).sums);
+            if (isAsked || each.sentBack === "now") {
               if (explainAsked && explainsInOther(each, givenTextOf(sentence), language)) {
                 explainAsked.add(id);
                 explainToo.push(each.n);
@@ -2307,12 +2295,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               continue;
             }
             const sums = contextOf(sentence).sums?.checked(each.doesntAddUp, each.worksOut);
-            // A total that doesn't add up states something, so its result is kept to say so.
-            const states = each.verdict === "nothing-to-check" && sums && isConfirmed(sums);
             const decision = checkAnywayTracker.classify(
               effectiveRunKey,
               id,
-              states ? { ...each, verdict: "not-found" as const } : each,
+              needsNoSource(each, sums) ? { ...each, verdict: "not-found" as const } : each,
               sentence.always,
               narrow,
               language,
@@ -2715,6 +2701,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               changesNotKept,
               ...(replacedOutsideScope.length > 0 && { replacedOutsideScope }),
               ...rows.told(),
+              ...asks.told(),
               explainIn:
                 language !== null && explainAgain.length > 0
                   ? { language, sentences: explainAgain, texts: explainAgainTexts }

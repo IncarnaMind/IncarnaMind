@@ -9,6 +9,7 @@
  */
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { resolveCheckTaskPassages } from "../../src/core/agents/checkTaskPassages";
 import { fitWorkbookCheckPassages } from "../../src/core/agents/fitWorkbookPassages";
 import { PassageStatements } from "../../src/core/agents/passageStatements";
 import * as resultBound from "../../src/core/agents/resultBound";
@@ -24,10 +25,7 @@ import {
   WORKBOOK_EVIDENCE_OMITTED_NOTE,
   workbookRowKeyOf,
 } from "../../src/core/agents/workbookPageSize";
-import {
-  resolveCheckTaskPassages,
-  resolveWorkbookRowPassages,
-} from "../../src/core/agents/workbookRowPassages";
+import { resolveWorkbookRowPassages } from "../../src/core/agents/workbookRowPassages";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";

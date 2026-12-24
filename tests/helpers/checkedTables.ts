@@ -30,6 +30,10 @@ export type Drawn = GivenSums & { n: number; text: string; rowText?: string };
 /** What the AI says of a line's figures: the ids of those that don't add up, or of each kind. */
 export type Told = number[] | { doesntAddUp?: number[]; worksOut?: number[] };
 export type Flags = (line: Drawn) => Told;
+/** One verdict for every line, or each line's own. */
+export type Verdicts = string | ((line: Drawn) => string);
+/** What the AI answers of a line sent back to it. */
+export type Again = (line: Drawn) => { verdict: string; worksOut?: number[] };
 interface Page {
   task?: string;
   how?: string;
@@ -40,6 +44,8 @@ interface Page {
 
 const LOG =
   "# Sales log\n\nNorth sold 150. South sold 250. The total is 400.\n\n华北 150，华南 250，合计 400。\n";
+/** What the log says of the North. */
+const STATED = "North sold 150.";
 export const sales = (language: Language, total: string): Rows =>
   language === "en"
     ? [
@@ -91,7 +97,11 @@ const noteTable = (rows: Rows, headed: boolean) => ({
   })),
 });
 
-const citeIn = (text: string) => text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]\s]+\]/)?.[0];
+/** The Citation a page gives before `words`, else its first. */
+const citeIn = (text: string, words = "") =>
+  [...text.matchAll(/(\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]\s]+\]) ?([^[]*)/g)].find(([, , said]) =>
+    said?.startsWith(words),
+  )?.[1];
 
 /** A Citation of `quote` the AI finds itself, as it does in its own app. */
 async function citedBy(agent: Agent, quote: string): Promise<string | undefined> {
@@ -111,9 +121,12 @@ async function judge(
   agent: Agent,
   mindId: string,
   flags: Flags,
-  verdict = "supported",
-): Promise<{ lines: Drawn[]; rules: string }> {
+  verdict: Verdicts = "supported",
+  quotes = true,
+  again?: Again,
+): Promise<{ lines: Drawn[]; rules: string; reports: string[] }> {
   const lines: Drawn[] = [];
+  const reports: string[] = [];
   let rules = "";
   let cite: string | undefined;
   let call = await called(agent, "check_mind_yourself", { mindId });
@@ -128,8 +141,8 @@ async function judge(
     }
     lines.push(...page.sentences);
     cite ??= page.passages
-      ? citeIn(page.passages.map((passage) => passage.text).join("\n"))
-      : await citedBy(agent, "North sold 150.");
+      ? citeIn(page.passages.map((passage) => passage.text).join("\n"), again && STATED)
+      : await citedBy(agent, STATED);
     call = await called(agent, "report_check", {
       mindId,
       task: page.task,
@@ -140,15 +153,26 @@ async function judge(
           : said;
         return {
           n: line.n,
-          verdict,
-          cites: cite ? [cite] : [],
+          verdict: typeof verdict === "string" ? verdict : verdict(line),
+          cites: cite && quotes ? [cite] : [],
           ...(doesntAddUp.length > 0 && { doesntAddUp }),
           ...(worksOut.length > 0 && { worksOut }),
         };
       }),
     });
+    reports.push(call.text);
+    const { unreported = [] } = call.given as { unreported?: number[] };
+    if (!again || unreported.length === 0) continue;
+    call = await called(agent, "report_check", {
+      mindId,
+      task: page.task,
+      results: page.sentences
+        .filter(({ n }) => unreported.includes(n))
+        .map((line) => ({ n: line.n, cites: cite && quotes ? [cite] : [], ...again(line) })),
+    });
+    reports.push(call.text);
   }
-  return { lines, rules };
+  return { lines, rules, reports };
 }
 
 export const all = (line: Drawn) => (line.sums ?? []).map(({ id }) => id);
@@ -163,6 +187,8 @@ export interface Checked {
   client: Pick<MindClient, "doc" | "blocks" | "settled">;
   lines: Drawn[];
   rules: string;
+  /** What the AI was answered to each of its reports. */
+  reports: string[];
   check(flags: Flags): Promise<void>;
 }
 
@@ -174,16 +200,30 @@ export async function checkTotals(
   {
     headed = false,
     verdict = "supported",
+    quotes = true,
+    again,
     printer,
     after = [],
-  }: { headed?: boolean; verdict?: string; printer?: Printer; after?: readonly string[] } = {},
+  }: {
+    headed?: boolean;
+    verdict?: Verdicts;
+    /** Whether the AI quotes a Passage for its verdicts. */
+    quotes?: boolean;
+    again?: Again;
+    printer?: Printer;
+    after?: readonly string[];
+  } = {},
 ): Promise<Checked> {
   let told = flags;
-  let seen: Awaited<ReturnType<typeof judge>> = { lines: [], rules: "" };
+  let seen: Awaited<ReturnType<typeof judge>> = { lines: [], rules: "", reports: [] };
   const own = runner(async (agent, request) => {
     // A longer Note is shared out over several runs at once.
-    const { lines, rules } = await judge(agent, mindIdOf(request), told, verdict);
-    seen = { lines: [...seen.lines, ...lines], rules: seen.rules + rules };
+    const its = await judge(agent, mindIdOf(request), told, verdict, quotes, again);
+    seen = {
+      lines: [...seen.lines, ...its.lines],
+      rules: seen.rules + its.rules,
+      reports: [...seen.reports, ...its.reports],
+    };
     return { kind: "finished", reply: "" };
   });
   const { core } = await startAgentsCore(
@@ -245,7 +285,7 @@ export async function checkTotals(
   if (route === "own-app") {
     expect(start.kind).toBe("ask");
     await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
-    seen = await judge(await connectLegacyAgent(launch), mindId, told, verdict);
+    seen = await judge(await connectLegacyAgent(launch), mindId, told, verdict, quotes, again);
   } else {
     await finished(0);
   }

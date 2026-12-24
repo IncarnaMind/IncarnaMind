@@ -10,6 +10,7 @@ import { keywordTerms } from "../../documents/keywords";
 import { notReadSummary } from "../../documents/notRead";
 import type { WindowedPassage } from "../../documents/search";
 import type { CallHears } from "../askedChecks";
+import { resolveCheckTaskPassages } from "../checkTaskPassages";
 import { citeTag } from "../citations";
 import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
@@ -21,7 +22,7 @@ import { PassageStatements } from "../passageStatements";
 import { attachPreloadOfferPassages, resolveCitedForTask } from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
 import type { SheetFramingPlan } from "../sheetParts";
-import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../workbookRowPassages";
+import type { WorkbookSentencePassages } from "../workbookRowPassages";
 import type { AccessStage3 } from "./base";
 import type { createCallFormat } from "./callFormat";
 import type { createCheckTargets } from "./checkTargets";
@@ -101,6 +102,7 @@ export function createCheckSheets(
     const checked = noteToCheck(admitted, mindId);
     const found = await resolveCheckTaskPassages(publicSentences, {
       scope,
+      rowNames: task.drawn?.rowNames,
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
       otherFigures: otherFiguresIn(deps.searchableLanguages?.(scope) ?? []),

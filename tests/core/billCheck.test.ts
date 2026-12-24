@@ -10,8 +10,10 @@ import {
   checkTotals,
   type Drawn,
   lineOf,
+  none,
   type Rows,
   retype,
+  sales,
   shownOn,
   type Told,
 } from "../helpers/checkedTables";
@@ -118,6 +120,87 @@ describe.each(["file", "own-app", "note", "workbook"] as const)("a bill checked 
       const wrong = await shownOn(at, language, route === "workbook" ? "1728" : "1,728.00", label);
       expect(wrong).toMatchObject({ head: words.not, onWrongRow: false });
       if (route !== "workbook") expect(wrong.lines).toEqual([words.line]);
+      await at.core.close();
+    },
+    60_000,
+  );
+});
+
+// protects=a figure whose working the AI confirmed reads "Adds up" when the AI calls it supported and quotes nothing for it (#5150); fails_when=it reads "Not checked", or a line that says more than its figures reads "Adds up"
+describe.each(["file", "note", "workbook"] as const)("supported without a quote by %s", (route) => {
+  test.each(["en", "zh-CN"] as const)(
+    "a figure that needs nothing else adds up, a row left without a quote doesn't (%s)",
+    async (language) => {
+      const words = WORDS[language];
+      const at = await checkTotals(route, language, bill(language), meant, {
+        verdict: "supported",
+        quotes: false,
+        headed: true,
+      });
+      const isBook = route === "workbook";
+      const total = await shownOn(at, language, isBook ? "5335.2" : "5,335.20", words.total);
+      expect(total).toMatchObject({ shown: { state: "works-out" }, head: words.adds });
+      const shelf = language === "en" ? "Shelf" : "墙架";
+      const line = await shownOn(at, language, isBook ? "924" : "924.00", shelf);
+      expect(line.shown.state).toBe(route === "file" ? "not-checked" : "works-out");
+      const price = await shownOn(at, language, isBook ? "38.5" : "38.50", shelf);
+      expect(price.shown.state).toBe("not-checked");
+      await at.core.close();
+    },
+    60_000,
+  );
+});
+
+// protects=a total in words that says otherwise than the figures reads "Doesn't add up" whatever verdict came with it (#5150); fails_when=it reads "Not checked" or "not found"
+describe.each(["file", "note", "workbook"] as const)("a wrong total in words by %s", (route) => {
+  test.each([
+    ["en", "Total in words: four thousand pounds."],
+    ["zh-CN", "金额大写：人民币肆仟元整。"],
+  ] as const)(
+    "doesn't add up (%s)",
+    async (language, said) => {
+      const rows = bill(language);
+      for (const verdict of ["contradicted", "supported", "not found"]) {
+        const at = await checkTotals(
+          route,
+          language,
+          route === "workbook" ? [...rows, [said]] : rows,
+          meant,
+          { headed: true, verdict, quotes: false, after: route === "workbook" ? [] : [said] },
+        );
+        expect((await shownOn(at, language, said)).head, verdict).toBe(WORDS[language].not);
+        await at.core.close();
+      }
+    },
+    90_000,
+  );
+});
+
+// protects=a number called contradicted on a quote that gives it, and a total that adds up called not found with nothing said of its working, are each asked again once (#5150); fails_when=they land unasked, are asked twice, or the second answer isn't what stands
+describe.each([
+  ["taken back", { verdict: "supported" }, "supported", "works-out"],
+  ["kept", { verdict: "contradicted" }, "contradicted", "unsupported"],
+] as const)("a result its own figures speak against, %s", (_, { verdict }, price, total) => {
+  test.each(["en", "zh-CN"] as const)(
+    "is asked again once (%s)",
+    async (language) => {
+      const isTotal = (line: Drawn) => line.text === "400";
+      const at = await checkTotals("workbook", language, sales(language, "400"), none, {
+        verdict: (line) => (isTotal(line) ? "not found" : "contradicted"),
+        again: (line) =>
+          isTotal(line)
+            ? verdict === "supported"
+              ? { verdict: "nothing to check", worksOut: [1] }
+              : { verdict: "not found" }
+            : { verdict },
+      });
+      const told = at.reports.join("\n");
+      expect(told.match(/its quote states 150 too/g)).toHaveLength(1);
+      expect(told.match(/400 is what the item’s own `workings` 1 comes to/g)).toHaveLength(1);
+      expect(told).not.toContain("its quote states 250");
+      expect((await shownOn(at, language, "150")).shown.state).toBe(price);
+      expect((await shownOn(at, language, "250")).shown.state).toBe("contradicted");
+      expect((await shownOn(at, language, "400")).shown.state).toBe(total);
       await at.core.close();
     },
     60_000,

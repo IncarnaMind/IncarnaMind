@@ -6843,6 +6843,7 @@ export function createAgentAccess(
             replacedOutsideScope = [],
             explainIn,
             explainToo,
+            figureAsks = [],
             evidenceUnkept,
             left,
             results,
@@ -6855,6 +6856,20 @@ export function createAgentAccess(
           for (const n of [...(explainIn?.sentences ?? []), ...checkAnywayRefused]) {
             const line = lineOf(n);
             if (itsCheck && line !== undefined) askedAgain.first(itsCheck, line);
+          }
+          for (const { n, quoted, workings: left = [] } of figureAsks) {
+            const line = lineOf(n);
+            if (itsCheck && line !== undefined) askedAgain.first(itsCheck, line);
+            if (quoted)
+              workings.push({
+                n,
+                problem: t("agents.check.figureAsks.quoted", { figure: quoted }),
+              });
+            for (const { id, figure, working } of left)
+              workings.push({
+                n,
+                problem: t("agents.check.figureAsks.working", { id, figure, working }),
+              });
           }
           for (const n of explainToo?.sentences ?? []) {
             const working = workings.find((each) => each.n === n);

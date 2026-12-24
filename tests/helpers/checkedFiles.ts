@@ -34,6 +34,8 @@ interface Asked {
     workings?: GivenWorking[];
   }[];
   passages: string[];
+  /** The Documents whose Passages each sentence came with, in their order. */
+  documents: Record<string, string[]>;
   /** How each part of a check said its text begins and ends. */
   textEnds: Given["textEnds"][];
   /** What each sentence was given of the clauses it names. */
@@ -84,7 +86,12 @@ const checkingBy =
         });
       }
       asked.textEnds.push(given.textEnds);
-      for (const { text, clauses } of given.sentences ?? []) asked.clauses[text] = clauses;
+      for (const { text, clauses, passages = [] } of given.sentences ?? []) {
+        asked.clauses[text] = clauses;
+        asked.documents[text] = passages.flatMap((ref) =>
+          (given.passages ?? []).filter((each) => each.ref === ref).map(({ document }) => document),
+        );
+      }
       for (const { number, entry } of given.citedNumbers ?? []) asked.numbers[number] = entry;
       asked.references.push(...(given.references ?? []).map(({ text }) => text));
       asked.how.push(given.how ?? "");
@@ -142,6 +149,7 @@ export async function checkingCore(
     sentences: [],
     given: [],
     passages: [],
+    documents: {},
     textEnds: [],
     clauses: {},
     numbers: {},

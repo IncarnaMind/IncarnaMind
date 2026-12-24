@@ -1,5 +1,6 @@
 import type * as Y from "yjs";
 import { amountInWords } from "../../../shared/amountInWords";
+import { doesntAddUp, isConfirmed } from "../../../shared/checkedSums";
 import { figureOf, sumLike } from "../../../shared/columnFigures";
 import { readFigures } from "../../../shared/figures";
 import type { Place, TableWorking } from "../../../shared/tableWorkings";
@@ -60,6 +61,21 @@ export interface KeptSums {
   /** Of the figures confirmed, so it needs one only once they no longer work out. */
   work?: WorkedFigures;
 }
+
+/**
+ * Whether what an AI says of a line without a source is of figures it confirmed, which its result
+ * then shows: "nothing to check", or a verdict without a quote where one of them doesn't add up, or
+ * where it calls supported a line that is them alone.
+ */
+export const needsNoSource = (
+  { verdict, evidenceProblem }: { verdict: string; evidenceProblem?: string },
+  sums: KeptSums | undefined,
+): boolean =>
+  sums !== undefined &&
+  isConfirmed(sums) &&
+  (verdict === "nothing-to-check" ||
+    (evidenceProblem === "no-cite" &&
+      (doesntAddUp(sums) || (verdict === "supported" && sums.work?.alone === true))));
 
 type Line = { element: Y.XmlElement; text: string };
 
@@ -172,17 +188,19 @@ function readerOf(isWord: boolean, isWorkbook: boolean) {
   };
 }
 
+/** A row with more figures than this is no line of a bill. */
+const FIGURES_BESIDE = 10;
+
 /** The figures beside one in a table of a row or two, where no rows show how they belong together. */
 function besideIn({ rows, few }: BillTable, at: Place): string | null {
   const { slots = [] } = few.includes(at.row) ? (rows[at.row] ?? {}) : {};
   if (!figureOf(slots[at.column]?.text ?? "")) return null;
-  return slots
-    .flatMap((slot, column) => {
-      if (!slot || column === at.column || !figureOf(slot.text)) return [];
-      const heading = rows[0]?.slots[column]?.text;
-      return [heading && heading !== slot.text ? `${heading}: ${slot.text}` : slot.text];
-    })
-    .join(" | ");
+  const beside = slots.flatMap((slot, column) => {
+    if (!slot || column === at.column || !figureOf(slot.text)) return [];
+    const heading = rows[0]?.slots[column]?.text;
+    return [heading && heading !== slot.text ? `${heading}: ${slot.text}` : slot.text];
+  });
+  return beside.length > FIGURES_BESIDE ? null : beside.join(" | ");
 }
 
 const kept = ({ heading, says, gives, of, agrees, words }: LineFigure): CheckedSum => ({
@@ -259,6 +277,7 @@ export function lineSumsReader(
         const others = isWorkbook
           ? []
           : sums.filter((sum) => !confirmed.some((figure) => figure.sum?.column === sum.column));
+        const isAll = alone && confirmed.length === figures.length;
         const { broken } = restsOn(
           table,
           confirmed.flatMap(({ from }) => from),
@@ -272,11 +291,11 @@ export function lineSumsReader(
             )
             .map((figure) => ({
               ...kept(figure),
-              ...(alone && figure.agrees && confirmed.includes(figure) && { meant: true as const }),
+              ...(isAll && figure.agrees && { meant: true as const }),
             })),
           ...(others.length > 0 && { read: sumsRead(sums) }),
           ...(confirmed.length > 0 && {
-            work: { figures: confirmed.map(kept), broken, ...(alone && { alone: true as const }) },
+            work: { figures: confirmed.map(kept), broken, ...(isAll && { alone: true as const }) },
           }),
         };
       },
