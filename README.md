@@ -118,10 +118,10 @@ You don't need an account. IncarnaMind reads your files where they are and chang
 | Your own AI in a note's conversation (Claude Code, Codex, OpenCode, Antigravity and others) | IncarnaMind lays out plain-text copies of the Documents and Notes it may read in the conversation's folder (removed within seconds if taken out of reach, and cleaned up while the app runs after an hour idle). Your AI can also act on this computer with its own tools (commands, files, the web), by its own settings for them. IncarnaMind shows each step and passes on what it asks, with the answers it can show plainly. An answer that lasts is kept in that program's own settings. IncarnaMind can't see or undo what those tools do |
 | Meeting audio | Transcribed on your computer, unless you choose a cloud service |
 | Optional cloud services (cloud transcription, cloud search, reranking, checking references, finding papers, calendars, installing Claude Code) | Only after you say yes |
-| Usage data and crash reports | Off by default in release builds (test builds can switch usage data off at any time); crash reports are opt-in; never with your files |
+| Usage data and crash reports | Test builds send usage data until you turn it off; release builds don't unless you turn it on. Crash reports only if you turn them on. Never with your files |
 | API keys | Your system's secure storage |
 
-Where a provider offers the choice, IncarnaMind asks it not to keep your requests. It can't make a provider comply. What each one sends, and how to turn it off, is in [docs/privacy.md](docs/privacy.md) and **Settings → Privacy**. For client work, read the [client data statement](docs/client-data-statement.md).
+What your AI's service keeps depends on your plan and settings there; IncarnaMind can't control it. Only for a model set up in an earlier version does IncarnaMind ask the provider, where it offers the choice, not to keep your requests. What each one sends, and how to turn it off, is in [docs/privacy.md](docs/privacy.md) and **Settings → Privacy**. For client work, read the [client data statement](docs/client-data-statement.md).
 
 <details>
 <summary><b>Questions</b></summary>
