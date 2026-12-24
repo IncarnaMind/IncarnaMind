@@ -44,6 +44,8 @@ export function metaParts(
   now: Date,
   language: Language,
   t: Say,
+  /** The folder of a file another shares its name with, said in place of who added it. */
+  folder: string | null = null,
 ): MetaParts {
   const who =
     item.meetingMs !== null
@@ -51,7 +53,7 @@ export function metaParts(
       : item.madeBy
         ? item.madeBy
         : item.added
-          ? t("all.addedByYou")
+          ? (folder ?? t("all.addedByYou"))
           : null;
   const identity = [kindWords(item.kind, item.madeBy !== null, t), who].filter(Boolean).join(" · ");
   return { identity, time: timeAgo(new Date(at), now, language, t) };

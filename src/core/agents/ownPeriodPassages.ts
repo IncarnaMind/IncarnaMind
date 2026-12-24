@@ -1,0 +1,152 @@
+/**
+ * Gives a figure the source of the period its text is for. A folder that holds a workbook for each
+ * month holds the same rows in each, so a search finds any month's as well, and a figure left from
+ * last month then stands beside last month's row alone.
+ */
+import { mindName } from "../../shared/naming";
+import { matchingTerms } from "../answers/citing";
+import type { Mind } from "../api";
+import { keywordTerms } from "../documents/keywords";
+import type { AgentAccessDeps, AgentCheckSentence } from "./access";
+import { byRank } from "./diversePassages";
+import { yieldTurnIfLong } from "./passagesWithPauses";
+import { answers, periodOfFile, periodsNamed, periodsOfText } from "./periodNames";
+import { FIGURE } from "./periodRowPassages";
+import { type Period, periodOfCell } from "./statedPeriods";
+import { FIGURE_SEARCH_PARAMETERS } from "./workbookFigurePassages";
+import type { ResolveWorkbookPassagesDeps, WorkbookPassageCandidate } from "./workbookRowPassages";
+
+/** What a check knows of the periods its text and its Documents are for. */
+export interface TextPeriods {
+  readonly own: readonly Period[];
+  periodOf(documentId: string): Period | null;
+}
+
+export function textPeriods(
+  deps: Pick<AgentAccessDeps, "checkedDocumentOf" | "documentsNamed" | "placed" | "textEnds">,
+  mind: Mind,
+): TextPeriods {
+  const foldersOf = (documentId: string) => deps.placed?.foldersOf(documentId) ?? [];
+  const checked = deps.checkedDocumentOf?.(mind.id);
+  const file = periodOfFile(mindName(mind), checked ? foldersOf(checked) : []);
+  return {
+    own: periodsOfText(file, deps.textEnds?.(mind.id)?.begins ?? ""),
+    periodOf: (documentId) => {
+      const [document] = deps.documentsNamed([documentId]);
+      return document ? periodOfFile(document.name, foldersOf(documentId)) : null;
+    },
+  };
+}
+
+/** The periods a sentence's figure may be of: its text's own, and those it names. */
+function periodsAsked(sentence: AgentCheckSentence, own: readonly Period[]): Period[] {
+  const inCell = [sentence.column, sentence.row].flatMap((each) => {
+    const period = each && sentence.cell ? periodOfCell(each) : null;
+    return period?.part ? [{ ...own[0], ...period }] : [];
+  });
+  if (inCell.length > 0) return inCell;
+  const named = periodsNamed(sentence.text, own[0]);
+  return FIGURE.test(sentence.text) || named.length > 0 ? [...own, ...named] : [];
+}
+
+/** Puts, among the Passages picked for sentence `at`, those of its periods over the weakest. */
+export type PeriodSwap<P> = (
+  at: number,
+  inScope: ReadonlySet<string>,
+  picked: readonly P[],
+) => readonly P[];
+
+export async function ownPeriodSwap<P extends WorkbookPassageCandidate>(
+  sentences: readonly AgentCheckSentence[],
+  found: readonly (readonly P[])[],
+  queryOf: (sentence: AgentCheckSentence) => string,
+  deps: Pick<ResolveWorkbookPassagesDeps<P>, "periods" | "scope" | "search" | "sheets">,
+): Promise<PeriodSwap<P>> {
+  const { periods, scope } = deps;
+  const unchanged: PeriodSwap<P> = (_at, _inScope, picked) => picked;
+  if (!periods) return unchanged;
+  const ofDocument = new Map(scope.map((id) => [id, periods.periodOf(id)]));
+  if (![...ofDocument.values()].some(Boolean)) return unchanged;
+  const ofSheets = new Map<string, Period[]>();
+  const sheetPeriods = (passage: P): Period[] => {
+    const known = ofSheets.get(passage.passageId);
+    if (known) return known;
+    const read = (deps.sheets?.unitsOf(passage) ?? []).flatMap((unit) => {
+      const sheet = unit.kind === "rows" ? unit.label?.sheet : undefined;
+      const period = sheet ? periodOfFile(sheet, []) : null;
+      return period?.part ? [{ ...ofDocument.get(passage.documentId), ...period }] : [];
+    });
+    ofSheets.set(passage.passageId, read);
+    return read;
+  };
+  const answersBy = (passage: P, asked: Period): number => {
+    const sheets = sheetPeriods(passage);
+    if (sheets.length > 0) return Math.max(...sheets.map((each) => answers(each, asked)));
+    const held = ofDocument.get(passage.documentId);
+    return held ? answers(held, asked) : 0;
+  };
+
+  let turnStarted = Date.now();
+  const hitsOf = new Map<string, readonly P[]>();
+  const searched = async (query: string, among: readonly string[]): Promise<readonly P[]> => {
+    const key = `${among.join()}:${query}`;
+    const known = hitsOf.get(key);
+    if (known) return known;
+    turnStarted = await yieldTurnIfLong(turnStarted);
+    const hits = await deps.search(query, among, FIGURE_SEARCH_PARAMETERS);
+    hitsOf.set(key, hits);
+    return hits;
+  };
+  const askedOf = sentences.map((sentence) => periodsAsked(sentence, periods.own));
+  const best = new Map<number, readonly (readonly [asked: Period, passages: readonly P[]])[]>();
+  for (const [at, sentence] of sentences.entries()) {
+    const forEach: (readonly [Period, readonly P[]])[] = [];
+    for (const asked of askedOf[at] ?? []) {
+      const holding = scope.filter((id) => {
+        const held = ofDocument.get(id);
+        return held != null && answers(held, asked) > 0;
+      });
+      if (holding.length === 0) continue;
+      const known = (found[at] ?? []).filter((each) => answersBy(each, asked) === 2);
+      const hits = known.length > 0 ? known : await searched(queryOf(sentence), holding);
+      const ranked = byRank(hits)
+        .map((passage) => ({ passage, by: answersBy(passage, asked) }))
+        .filter(({ by }) => by > 0)
+        .sort((a, b) => b.by - a.by);
+      if (ranked.length > 0) forEach.push([asked, ranked.map(({ passage }) => passage)]);
+    }
+    if (forEach.length > 0) best.set(at, forEach);
+  }
+
+  return (at, inScope, picked) => {
+    const sentence = sentences[at];
+    const wanted = best.get(at);
+    if (!sentence || !wanted) return picked;
+    const terms = keywordTerms(queryOf(sentence)).filter((term) => /\p{L}/u.test(term));
+    const shares = (passage: P) => matchingTerms(terms, passage.text ?? "").length;
+    const asked = askedOf[at] ?? [];
+    const now = [...picked];
+    for (const [period, passages] of wanted) {
+      const [own] = passages.filter((each) => inScope.has(each.documentId));
+      if (!own) continue;
+      const by = answersBy(own, period);
+      const given = shares(own);
+      const ofPeriod = now.findIndex((each) => answersBy(each, period) >= by);
+      if (now.some((each) => answersBy(each, period) >= by && shares(each) >= given)) continue;
+      // Another period's Passage gives way to one half as like the sentence: what it shares beyond
+      // that is mostly the wording of last month's report. One of a period that holds this one, or
+      // of none, can be what the sentence is about, so it gives way only to one as like it.
+      const weakest = (ofAnother: boolean) =>
+        now.findLastIndex((each, index) => {
+          const held = Math.max(...asked.map((one) => answersBy(each, one)));
+          if (index === 0 || held === 2) return false;
+          const dated = ofDocument.get(each.documentId) != null || sheetPeriods(each).length > 0;
+          const another = dated && held === 0;
+          return another === ofAnother && given >= Math.max(1, shares(each) / (another ? 2 : 1));
+        });
+      const place = [ofPeriod, weakest(true), weakest(false)].find((index) => index > 0);
+      if (place !== undefined) now[place] = own;
+    }
+    return now;
+  };
+}

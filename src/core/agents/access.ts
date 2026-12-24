@@ -283,7 +283,12 @@ import {
 } from "./ownCheck";
 import { createPassageCiteRegistry, HANDLE_STAND_IN, sentenceTag } from "./passageCites";
 import { citeSpansOf, type PassageSentenceSpan } from "./passageSentences";
-import { createPassageWindowFormatter, excerpt, PASSAGE_CHARS } from "./passageWindowFormat";
+import {
+  createPassageWindowFormatter,
+  excerpt,
+  PASSAGE_CHARS,
+  sameNamedFolders,
+} from "./passageWindowFormat";
 import { type DocumentHits, documentHits } from "./phraseMatches";
 import { type PhraseSentence, readPhraseSentences } from "./phraseScan";
 import {
@@ -2117,7 +2122,7 @@ export function createAgentAccess(
 
   const { formatPassageWindow, asResult, batchWindowFor, locationOf } =
     createPassageWindowFormatter({
-      passageReading,
+      ...{ passageReading, folderBeside: sameNamedFolders(deps, scopeOf) },
       notCited: (id) => deps.notCited(id),
       indexPassage: (...args) => passageCites.indexPassage(...args),
       placeOf,

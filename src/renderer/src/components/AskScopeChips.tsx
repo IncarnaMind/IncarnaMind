@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { DocumentKind, SearchScope } from "../../../core/api";
 import { hasSearchScope, type ScopeKind, splitDocumentMiddle } from "../../../shared/searchScope";
 import { folderByDocumentMap } from "../askScopeReach";
+import { foldersAmongAlike, nameWithPlace } from "../documentPlaces";
 import { folderWallOf } from "../folders";
 import { useLanguage, useT } from "../i18n";
 import { folderName } from "../linkedFolders";
@@ -45,6 +46,7 @@ export function useResolvedScopeItems(
   const linkedFolders = useAppStore((state) => state.linkedFolders);
   const tags = useAppStore((state) => state.tags);
   const documents = useAppStore((state) => state.documents);
+  const alike = foldersAmongAlike(documents, linkedFolders);
   const assignments = useAppStore((state) => state.library?.assignments);
   if (!hasSearchScope(scope)) return [];
   const folderByDocument = folderByDocumentMap(assignments);
@@ -87,7 +89,9 @@ export function useResolvedScopeItems(
   for (const id of scope.documentIds) {
     const document = documents.find((each) => each.id === id);
     const deleted = !document;
-    const name = document?.name ?? t("scope.chip.deleted.document");
+    const name = document
+      ? nameWithPlace(document.name, alike.get(id) ?? null)
+      : t("scope.chip.deleted.document");
     const groupId = folderByDocument.get(id) ?? null;
     const wall = groupId === null || !groups ? null : folderWallOf(groups, groupId);
     const notRead =
