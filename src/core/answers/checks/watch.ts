@@ -50,9 +50,9 @@ import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { currentTask } from "../../runs/current";
+import { sentencesToWatch } from "./checkedWords";
 import { askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
-import { sentencesToWatch } from "./mailThread";
 import {
   type CheckOutcome,
   type CheckRuns,

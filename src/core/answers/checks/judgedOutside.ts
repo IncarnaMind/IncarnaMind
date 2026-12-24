@@ -72,6 +72,7 @@ import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import type { AskedAgain } from "./askedAgain";
 import { askAgainByChangedRows, drawAgain, rowsReader } from "./changedRows";
+import { sentencesToRead } from "./checkedWords";
 import { askedIn, askedOf } from "./checkingMark";
 import {
   type CheckDraw,
@@ -99,7 +100,6 @@ import {
   withoutLeftOutRun,
 } from "./leftOutCites";
 import { contextReader } from "./lineContext";
-import { withoutMailThread } from "./mailThread";
 import { clausesOf } from "./namedClauses";
 import {
   createCheckAnywayTracker,
@@ -851,8 +851,8 @@ interface GivenSentence {
 
 /** A line a check of the Note judges, with the claim it is judged as. */
 interface Line extends SelectedSentence, Pick<TableClaim, "asked"> {
-  /** Of the mail thread below the draft, which the whole Note's check leaves out. */
-  inMailThread?: boolean;
+  /** The whole Note's check leaves it out (`sentencesToRead`). */
+  isLeftOut?: boolean;
   said: string;
   /** Its key in the Note's list of lines a check found nothing to check in. */
   key: string;
@@ -897,14 +897,14 @@ function linesOf(
     return { verification, lines, every: sentences };
   }
   const every = cachedEverySentence(blocks, false);
-  const own = new Set(withoutMailThread(blocks, every));
+  const own = new Set(sentencesToRead(blocks, every));
   const lines = every.map((sentence) => ({
     ...sentence,
     said: claimTextOf(sentence),
     key: sentenceKey(sentence.text),
     // A value cell's figure is checked whatever a check calls it, as the Note counts it (#2447).
     always: inValueCell(sentence.figures),
-    inMailThread: !own.has(sentence),
+    isLeftOut: !own.has(sentence),
     inWorkbookCell: false,
   }));
   return { verification: null, lines, every };
@@ -1618,7 +1618,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const opening =
           frames.some((each) => each.opening !== undefined) ||
           (readFrames && open.some((sentence) => contextOf(sentence).frame?.opening));
-        const holds = besideHolds((draw ? open : sentences).map((each) => contextOf(each)));
+        const holds = besideHolds(draw ? open : sentences, contextOf);
         return {
           ok: true,
           value: {

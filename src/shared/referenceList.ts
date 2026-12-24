@@ -155,9 +155,13 @@ const PART_END = /[.。]\s+|(?<=\p{Lu}\.):\s+/u;
 const QUOTED_TITLE = /[“"]([^”"]{3,}?)[,.]?[”"]/;
 /** A title before its type, as GB/T 7714 writes it: 机器学习[M]. */
 const TYPED_TITLE = /([^.。]+?)\s*\[(?:J|M|C|D|R|S|P|N|EB\/OL|Z)\]/;
-/** A title after the year, as APA and Harvard write it: (2017). Attention is all you need. */
+/**
+ * A title after the year, as APA and Harvard write it: (2017). Attention is all you need. One that
+ * asks a question can go on after it, to a full stop with more text behind it: the words after
+ * "Is attention all you need?" are the journal's when a number or nothing follows them.
+ */
 const TITLE_AFTER_YEAR =
-  /(?:\((?:1[5-9]|20)\d\d[a-z]?\)\.?|(?<!\d)(?:1[5-9]|20)\d\d[a-z]?\.)\s*([^.?!。]+[?!]?)/;
+  /(?:\((?:1[5-9]|20)\d\d[a-z]?\)\.?|(?<!\d)(?:1[5-9]|20)\d\d[a-z]?\.)\s*([^.?!。？！]+(?:[?!？！](?:\s*[^.?!。？！\d]+(?=[.。]\s*(?!https?:|doi)\p{L}))?)?)/iu;
 
 /** Quoted, before its type, after the year, or else the first part after the authors. */
 export function titleOf(reference: string): string | null {

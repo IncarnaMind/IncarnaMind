@@ -6,7 +6,7 @@ import { sentencesOf } from "./paragraphSentences";
 import { proposalIn, skippedOn } from "./referenceBlocks";
 
 /**
- * The entries of `root`'s reference list each of whose Blocks has every line left out by that
+ * The entries of `root`'s reference list with a Block every line of which was left out by that
  * Block, by the keys its check left lines out by: one edited, moved or checked since stops counting
  * at once.
  */

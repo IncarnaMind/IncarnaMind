@@ -70,6 +70,7 @@ import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
+import { isLeftOut } from "./checkedWords";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
 import {
   admitOutsideCheckDocuments,
@@ -543,9 +544,10 @@ export function createMindCheck(options: MindCheckOptions) {
       const every = everySentence(blocks);
       // A write's Check reads only that write's Blocks; the rest of the Note is the Note's own Check's.
       const inWrite = blockIds === null ? null : new Set(blockIds);
-      const sentences = inWrite
+      const inReach = inWrite
         ? every.filter((sentence) => inWrite.has(topLevelBlockId(sentence)))
         : withoutMailThread(blocks, every);
+      const sentences = figureIds ? inReach : inReach.filter(({ element }) => !isLeftOut(element));
       const opinions = blocks.doc ? resolveOpinions(every, readOpinionSentences(blocks.doc)) : [];
       // A run keeps what makes no claim by its words, which a value cell can share with another
       // sentence or hold from a run before #2447: its figure is checked all the same.
