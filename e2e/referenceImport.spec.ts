@@ -15,6 +15,7 @@ import {
   dismissChatSetup,
   interceptOpenDialog,
   launchApp,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -201,6 +202,10 @@ test("Import references speaks Chinese, and says why a file can't be imported", 
       "“notes.txt”不是 CSL JSON、BibTeX 或 RIS 文件。· 选择其他文件…",
     );
     await shot(window, "287-import-zh-failed");
+    await interceptOpenDialog(app, join(sources, "library.ris"));
+    await pointAndClick(window, window.getByTestId("import-another"));
+    await expect(window.getByTestId("import-failed")).toHaveCount(0);
+    await expect(window.getByTestId("import-unmatched")).toBeVisible();
     await window.getByTestId("import-dismiss").click();
     await expect(panel).toHaveCount(0);
   } finally {

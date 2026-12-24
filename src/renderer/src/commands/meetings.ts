@@ -5,6 +5,7 @@ import { markNow, noteOf } from "../editor/meetingNotes";
 import { translateNow } from "../i18n";
 import { currentMindIdOf, currentTabOf } from "../layoutSlice";
 import { saveRecording } from "../meetingAudio";
+import { detailsInView, toggleDetails } from "../meetingDetails";
 import { helpKeysLabel } from "../meetingHelp";
 import { canRecordMeetings, isLive, useMeetings } from "../meetings";
 import {
@@ -368,8 +369,7 @@ export const meetingCommands: readonly Command[] = [
     id: "meeting.details",
     label: (_ctx, t) => {
       const meeting = startedMeetingInView();
-      const shown = meeting && useMeetings.getState().detailsShown[meeting.id];
-      return t(shown ? "meetings.health.hide" : "meetings.health.show");
+      return t(meeting && detailsInView(meeting) ? "meetings.health.hide" : "meetings.health.show");
     },
     group: "main",
     // Pressed again, it undoes itself.
@@ -378,7 +378,7 @@ export const meetingCommands: readonly Command[] = [
     enabled: () => (startedMeetingInView() ? true : { reason: "meetings.health.none" }),
     run() {
       const meeting = startedMeetingInView();
-      if (meeting) useMeetings.getState().showDetails(meeting.id);
+      if (meeting) toggleDetails(meeting);
     },
   },
   {

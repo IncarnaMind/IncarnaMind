@@ -1,4 +1,5 @@
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import { translate } from "../src/shared/i18n";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -210,7 +211,7 @@ test("quick note: the panel never takes the keyboard by itself: not as it appear
 
 test("quick note: ⌃⌥N opens a collapsed or closed panel with the cursor in the field, the meeting's keys still ask while the field has the keyboard, and collapsing gives it back", async () => {
   test.setTimeout(90_000);
-  const { app, panel, meetingApp } = await recording();
+  const { app, window, panel, meetingApp } = await recording();
   await pointAndClick(panel, panel.getByTestId("panel-collapse"));
   await expect(panel.getByTestId("panel-pill")).toBeVisible();
 
@@ -236,6 +237,17 @@ test("quick note: ⌃⌥N opens a collapsed or closed panel with the cursor in t
   const opened = await panelOf(app);
   await expect(fieldOf(opened)).toBeFocused();
   await expect.poll(() => keyboardOf(app, opened, meetingApp)).toEqual(TAKEN);
+
+  // ⌘K does the same: Quick note opens it in Note, and Ask about this call puts the field in Ask.
+  await pointAndClick(opened, opened.getByTestId("panel-close"));
+  await expect.poll(() => opened.isClosed()).toBe(true);
+  await runCommand(window, "meeting.quick-note", "Quick note");
+  const again = await panelOf(app);
+  await expect(fieldOf(again)).toBeFocused();
+  await expect(again.getByTestId("field-mode-note")).toBeChecked();
+  await runCommand(window, "meeting.question", translate("en", "meetings.question"));
+  await expect(again.getByTestId("field-mode-ask")).toBeChecked();
+  await expect(fieldOf(again)).toBeFocused();
   await app.close();
 });
 

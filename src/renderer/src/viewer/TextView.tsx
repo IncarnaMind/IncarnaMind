@@ -41,9 +41,9 @@ import {
 import { sourceSelection, useSelectionReader } from "./selectedText";
 import { headingIndexes, headingsOf } from "./textHeadings";
 import { type DomFind, useDomFind } from "./useDomFind";
+import { useHeadingInView } from "./useHeadingInView";
 import { ViewerHeader } from "./ViewerHeader";
 import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
-import { scrollToElement } from "./viewScroll";
 
 type TextFailure = "viewer.textTooLarge" | "viewer.textUnreadable" | "viewer.textLoadFailed";
 
@@ -252,7 +252,11 @@ function TextContent({
   );
   const appliedRequest = useRef<number | null>(null);
   const appliedMode = useRef(source);
-  const [current, setCurrent] = useState<number | null>(null);
+  const { current, goTo, onScroll } = useHeadingInView(scroller, () =>
+    [...(scroller.current?.querySelectorAll<HTMLElement>("[data-heading]") ?? [])].map(
+      (element) => [Number(element.dataset.heading), element] as const,
+    ),
+  );
 
   // The cited Units' span of the file, when it has those Units.
   const cited = useMemo(() => {
@@ -379,17 +383,6 @@ function TextContent({
     scrollToTextTarget(container, quoted, unit, target, first || switched);
   }, [scroller, target, cited, citedHeading, source]);
 
-  const onScroll = () => {
-    const container = scroller.current;
-    if (!container || !outline) return;
-    const top = container.getBoundingClientRect().top + 48;
-    let heading: number | null = null;
-    for (const element of container.querySelectorAll<HTMLElement>("[data-heading]")) {
-      if (element.getBoundingClientRect().top <= top) heading = Number(element.dataset.heading);
-    }
-    setCurrent(heading);
-  };
-
   return (
     <QuoteStepContext.Provider value={step}>
       <div className="flex min-h-0 flex-1 flex-col">
@@ -400,12 +393,7 @@ function TextContent({
             <OutlinePanel
               entries={outline}
               current={current}
-              onGo={(heading) => {
-                const container = scroller.current;
-                const element = container?.querySelector(`[data-heading="${heading}"]`);
-                if (container && element) scrollToElement(container, element, 24);
-                setCurrent(heading);
-              }}
+              onGo={(heading) => goTo(heading, 24)}
             />
           )}
           <div
@@ -413,7 +401,7 @@ function TextContent({
             data-testid="viewer-text"
             data-view={blocks ? (source ? "source" : "formatted") : code ? "code" : "plain"}
             data-quote-tone={quoteTone(target.citation)}
-            onScroll={onScroll}
+            onScroll={outline ? onScroll : undefined}
             className="viewer-backdrop viewer-text-backdrop min-h-0 min-w-0 flex-1 overflow-auto select-text"
           >
             <article className="viewer-page viewer-text-page" data-area-unit="">

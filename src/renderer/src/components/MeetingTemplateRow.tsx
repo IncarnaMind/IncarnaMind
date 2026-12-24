@@ -16,7 +16,14 @@ import {
 import { MenuItemParts } from "./MenuItemParts";
 import { MetaLine } from "./MetaLine";
 import { SettingsRow, SettingsSwitch } from "./settings/SettingsGroup";
-import { dangerItemClass, iconButtonClass, menuClass, menuItemClass, menuRuleClass } from "./ui";
+import {
+  dangerItemClass,
+  iconButtonClass,
+  menuClass,
+  menuItemClass,
+  menuRuleClass,
+  tallMenuItemClass,
+} from "./ui";
 import { usePopoverMenu } from "./usePopoverMenu";
 
 export function MeetingTemplateRow({
@@ -110,7 +117,7 @@ export function MeetingTemplateRow({
                   role="menuitemcheckbox"
                   aria-checked={skill.meetingFillUncovered !== false}
                   data-testid="meeting-template-fill-uncovered"
-                  className={`${menuItemClass} pl-2`}
+                  className={`${tallMenuItemClass} pl-2`}
                   onClick={choose(() => {
                     void core
                       .setMeetingTemplateFillUncovered(

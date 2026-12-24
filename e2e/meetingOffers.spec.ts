@@ -309,7 +309,12 @@ for (const language of ["en", "zh-CN"] as const) {
           .poll(async () => (await notifications(app)).map((each) => each.kind))
           .toEqual(["ending"]);
         await shot(window, `offer-call-ended-${language}`);
-        await line.getByTestId("meeting-line-stop-now").click();
+        // With the Transcript raised, the sheet says it, and is where it is answered.
+        const sheet = await openMeetingSheet(window);
+        await expect(line).toHaveCount(1);
+        await expect(sheet.getByTestId("meeting-line-keep-recording")).toBeVisible();
+        await shot(window, `offer-call-ended-sheet-${language}`);
+        await sheet.getByTestId("meeting-line-stop-now").click();
       }
       await expect.poll(() => meetingStatuses(window)).toEqual(["stopped"]);
       await expect(line).toHaveCount(0);

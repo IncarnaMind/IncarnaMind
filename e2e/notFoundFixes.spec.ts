@@ -548,5 +548,14 @@ test("⌘K Choose the Citation… opens the Document for the sentence's Citation
   await expect(window.getByTestId("citation-pick-line")).toBeVisible();
   await window.keyboard.press("Escape");
   await expect(window.getByTestId("citation-pick-line")).toHaveCount(0);
+
+  // Asked again, ⌘K's Use as Citation takes the words held, as the menu's first item does.
+  await pointAndClick(window, editor.getByText("deep bay"));
+  await runCommand(window, "check.chooseCitation", "Choose the Citation");
+  await pickDocument(window, "Harbour times");
+  await selectOwn(window);
+  await runCommand(window, "viewer.selection.useAsCitation", "Use as Citation");
+  await expect(window.getByTestId("undo-message")).toHaveText("Added the Citation");
+  await expect(window.getByTestId("citation-pick-line")).toHaveCount(0);
   await app.close();
 });

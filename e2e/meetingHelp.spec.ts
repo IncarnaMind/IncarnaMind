@@ -126,6 +126,9 @@ test("help during the call: the floating panel above the meeting gives one or tw
   await expect(panel.getByTestId("help-set-up")).toHaveText(
     "Help during the call needs your AI · Connect your AI",
   );
+  await pointAndClick(panel, panel.getByTestId("help-set-up").getByRole("button"));
+  await expect(window.getByTestId("settings-page-ai")).toBeVisible();
+  await closeSettings(window);
   await connectOwnAiStandIn(window);
 
   // The panel opened with the recording: above other windows, never focused, kept out of
@@ -178,6 +181,9 @@ test("help during the call: the floating panel above the meeting gives one or tw
   await expect(sayNoSource).toContainText(/^Source 1 · /);
   await pointAndClick(panel, sayNoSource.locator("summary"));
   await expect(sayNoSource.locator("blockquote")).toContainText(/\S/);
+  // Its place in the call opens in the app, beside the meeting's notes.
+  await pointAndClick(panel, sayNoSource.getByRole("button", { name: "Open in transcript" }));
+  await expect(window.getByTestId("viewer-transcript")).toBeVisible();
   expect((await state()).focused).toBe(false);
   await shot(panel, "help-panel-say-no-en");
 
@@ -188,6 +194,18 @@ test("help during the call: the floating panel above the meeting gives one or tw
   );
   await expect(want).toContainText("Claude Code · Recent meeting transcript");
   await expectOptions(want);
+  // Added to the notes by the panel's own button, and taken out by its Undo.
+  const reading = await want.getByTestId("help-option").first().innerText();
+  const inNotes = window.getByTestId("mind-editor").getByTestId("citation");
+  expect(reading.trim()).not.toBe("");
+  await expect(inNotes).toHaveCount(0);
+  await pointAndClick(panel, panel.getByTestId("help-add"));
+  const added = panel.getByTestId("help-added");
+  await expect(added).toHaveText("Added to note · Undo");
+  await expect(inNotes).not.toHaveCount(0);
+  await pointAndClick(panel, added.getByRole("button", { name: "Undo" }));
+  await expect(added).toHaveCount(0);
+  await expect(inNotes).toHaveCount(0);
 
   // What to ask next writes options; Check what was said says transcript alone is not enough on own AI.
   await expectOptions(await pressHelp(panel, "What to ask next"));
@@ -259,6 +277,15 @@ test("help during the call: the floating panel above the meeting gives one or tw
   await expectLines(await pressHelp(panel, "核对刚才说的话"));
   await expectLines(await pressHelp(panel, "分歧在哪里"));
   await shot(panel, "help-panel-say-no-zh");
+
+  // The earlier replies: the rest of them shown, and one opened by its line.
+  const earlier = panel.getByTestId("help-earlier");
+  const lines = await earlier.count();
+  await pointAndClick(panel, panel.getByTestId("help-show-earlier"));
+  await expect(panel.getByTestId("help-show-earlier")).toHaveCount(0);
+  expect(await earlier.count()).toBeGreaterThan(lines);
+  await pointAndClick(panel, earlier.first());
+  await expect(panel.getByTestId("help-suggestion").first()).toContainText("礼貌地拒绝");
   await app.close();
 });
 
@@ -631,6 +658,11 @@ test("help during the call on Windows and Linux: no shortcut is held until the U
   await expect(problem).toHaveText("In use by another app · Choose another");
   await expect(field("say")).toHaveText("No key set");
   await expect.poll(() => held(app, "Ctrl+Alt+F9")).toBe(true);
+  await pointAndClick(window, problem.getByRole("button", { name: "Choose another" }));
+  await expect(problem).toHaveCount(0);
+  await expect(field("say")).toHaveText("Press the new keys…");
+  await window.keyboard.press("Escape");
+  await expect(field("say")).toHaveText("No key set");
 
   await setLanguage(window, "zh-CN");
   await expect(hint).toBeHidden();

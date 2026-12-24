@@ -25,6 +25,7 @@ const SECRETS = {
   quote: "Zephyrquote",
   cell: "Zephyrcell",
   table: "Zephyrtable",
+  formula: "Zephyrmath",
 };
 const secretsIn = (text: string) =>
   Object.entries(SECRETS).flatMap(([kind, word]) => (text.includes(word) ? [kind] : []));
@@ -66,7 +67,7 @@ const table = (...cells: JSONContent[]): JSONContent => ({
   ],
 });
 
-/** Six Blocks left out: the first line, a paragraph, a list's item, a quote's, a cell's and a table. */
+/** Seven Blocks left out: the first line, a paragraph, a list's item, a quote's, a cell's, a table and a formula. */
 const noteOf = ({ kept, line, says }: Words, isOff: boolean): JSONContent[] => [
   left(note(says(SECRETS.first)), isOff),
   note(kept),
@@ -86,6 +87,7 @@ const noteOf = ({ kept, line, says }: Words, isOff: boolean): JSONContent[] => [
   },
   table(note("12"), left(note(says(SECRETS.cell)), isOff)),
   left(table(note(says(SECRETS.table)), note("7")), isOff),
+  left({ type: "blockMath", attrs: { id: randomUUID(), latex: SECRETS.formula } }, isOff),
   // One left out with nothing in it leaves nothing out.
   left({ type: "paragraph", attrs: { id: randomUUID() } }, isOff),
 ];
@@ -114,7 +116,7 @@ describe.each(LANGUAGES)("A Note's copy as a source ($language)", (words) => {
     const { core, mind, write, copy } = await setUp();
     await write(noteOf(words, true));
     const saved = await core.saveMindAsSource(mind.id);
-    expect(saved.leftOut).toBe(6);
+    expect(saved.leftOut).toBe(7);
     const { document, text } = await copy(saved.id);
     expect(secretsIn(`${document.name}\n${text}`)).toEqual([]);
     expect(document.name).toBe(words.kept.replace(/[.。]$/u, ""));
@@ -141,7 +143,7 @@ describe.each(LANGUAGES)("A Note's copy as a source ($language)", (words) => {
     expect(secretsIn(kept.text)).toEqual(Object.keys(SECRETS));
 
     const { leftOut, previousText } = await core.updateMindSourceSnapshot(mind.id);
-    expect(leftOut).toBe(6);
+    expect(leftOut).toBe(7);
     expect(secretsIn(previousText)).toEqual(Object.keys(SECRETS));
     const after = await copy(id);
     expect(secretsIn(`${after.document.name}\n${after.text}`)).toEqual([]);
