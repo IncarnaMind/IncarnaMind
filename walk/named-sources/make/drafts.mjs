@@ -119,8 +119,8 @@ export const reviewZh = [
     { id: "zh-same-year", t: "两年后，用电量的下降仍保持在8.6%{{zhang20b}}。", right: "contradicted", why: "2020年第5期：3.1%" },
     { id: "zh-same-year-right", t: "两年后，下降幅度只剩3.1%{{zhang20b}}。", right: "supported", why: "" },
     ...plainZh(ZH.wu23, [0, 1, 3]),
-    { id: "zh-range", t: "多项研究报告的下降幅度都低于6%{{chen21|zhang20b|sun22|wu23}}。", right: "supported", why: "5.3%、3.1%、2.4%、3.6%" },
     { id: "zh-newer-decides", t: "在大阪的试验中，手机上的每周报告使用电量下降11.2%。", right: "contradicted", why: "没有写明是哪一篇：2022年的论文是7.8%，更新了2020年的预印本，以较新的为准" },
+    { id: "zh-range", t: "多项研究报告的下降幅度都低于6%{{chen21|zhang20b|sun22|wu23}}。", right: "supported", why: "5.3%、3.1%、2.4%、3.6%" },
   ]],
   ["2.3 电价与账单", [
     ...plainZh(ZH.chen21, [0, 1, 5]),
