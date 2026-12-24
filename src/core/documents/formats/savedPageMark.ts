@@ -9,7 +9,7 @@ const FILES_BESIDE =
   /\s(?:src|href)\s*=\s*(?:(["'])(?:\.\/)?[^"'>/]+_files\/[^"'>/]+\1|(?:\.\/)?[^"'\s>/]+_files\/[^"'\s>/]+[\s>])/i;
 /** Programs that write their own reports with such a folder: all of the page is the report. */
 const WRITTEN_AS_A_FILE =
-  /<meta\b(?=[^>]*\bname\s*=\s*["']?(?:generator|progid)\b)[^>]*(?:microsoft|word|excel|pandoc|quarto|rmarkdown|jupyter|libreoffice)/i;
+  /<meta\b(?=[^>]*\bname\s*=\s*["']?(?:generator|progid)\b)[^>]*(?:microsoft|word(?!press)|excel|pandoc|quarto|rmarkdown|jupyter|libreoffice)/i;
 
 /** The largest page an article is looked for in; a larger one is read whole. */
 const MOST_BYTES = 10 * 1024 * 1024;

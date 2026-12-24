@@ -100,6 +100,14 @@ test("a report another program wrote with its own files folder is read whole", a
   }
 });
 
+test("a page of a site made with WordPress is read as its article", async () => {
+  const html = withFilesBeside(page("en")).replace(
+    "<head>",
+    '<head><meta name="generator" content="WordPress 6.8">',
+  );
+  expect(await read(html)).not.toContain(CHROME.en.footer);
+});
+
 test("a saved page too short to be an article is read whole", async () => {
   const text = await read(savedFromUrl(page("en", ["Cyclists make up 18% of passengers."])));
   expect(text).toContain("Cyclists make up 18% of passengers.");

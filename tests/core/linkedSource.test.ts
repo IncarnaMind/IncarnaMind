@@ -2,6 +2,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, expect, test } from "vitest";
+import * as Y from "yjs";
+import { linksGiven, linksNow } from "../../src/core/answers/checks/linkedDocuments";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
 import type { PageFetch } from "../../src/core/documents/web/fetch";
 import { claimCheckShown } from "../../src/shared/claimChecks";
@@ -256,3 +258,38 @@ test("a check with no linked page among its Documents is told nothing of links",
   expect(asked.given.every(({ links }) => links === undefined)).toBe(true);
   expect(asked.how.join("\n")).not.toContain("`links`");
 }, 60_000);
+
+// protects=a row's result stands no longer once a link in any of its cells leads to another page, or is taken out; fails_when=only the first cell's links are compared, so the row keeps a result from a page it no longer links to
+test("a row is asked again once a link in one of its cells changes", () => {
+  const words = "Night service 86 passengers";
+  const rowOf = (path: string | null) => {
+    const blocks = new Y.Doc().getXmlFragment("content");
+    const cells = ["Night service", "86 passengers"].map((text, index) => {
+      const cell = new Y.XmlElement("tableCell");
+      const line = new Y.XmlElement("paragraph");
+      line.setAttribute("id", `cell-${index}`);
+      const said = new Y.XmlText();
+      said.insert(0, text, index === 1 && path ? { link: { href: `${SITE}${path}` } } : {});
+      line.insert(0, [said]);
+      cell.insert(0, [line]);
+      return { cell, line };
+    });
+    const row = new Y.XmlElement("tableRow");
+    row.insert(
+      0,
+      cells.map(({ cell }) => cell),
+    );
+    const table = new Y.XmlElement("table");
+    table.insert(0, [row]);
+    blocks.insert(0, [table]);
+    const element = cells[0]?.line;
+    if (!element) throw new Error("No cell.");
+    return { element, from: 0, to: "Night service".length, text: words };
+  };
+  const given = linksGiven(rowOf("/night"), words, () => ["night-page"]);
+  expect(given.links).toContain("night-page");
+  const now = (path: string | null) => linksNow(given, rowOf(path), () => words);
+  expect(now("/night")).toEqual(given);
+  expect(now("/staff")).not.toEqual(given);
+  expect(now(null)).not.toEqual(given);
+});

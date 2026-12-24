@@ -10,7 +10,7 @@ import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { CJK } from "../../../shared/text";
 import { escapeXml } from "../../exports/wordml";
-import { dataTables, leavesOutTable } from "../formats/dataTables";
+import { dataTables, leavesOutTable, withoutHidden } from "../formats/dataTables";
 import { BLOCK_ELEMENTS, readWebPage } from "../formats/web";
 import { isCookieNotice } from "./cookieNotice";
 import { WebPageError } from "./errors";
@@ -462,7 +462,7 @@ export function snapshotOf(html: string, url: string, address: string): Snapshot
   if (!article || !found) return refuse(0);
   // Finding the article takes the page apart, so the whole of it is read anew.
   const content: DomNode = leavesOutTable(tables, found.textContent)
-    ? (parseHTML(html).document.body ?? found)
+    ? withoutHidden(parseHTML(html).document.body)
     : found;
 
   let title = clean(article.title) ?? fallbackTitle ?? host ?? address;

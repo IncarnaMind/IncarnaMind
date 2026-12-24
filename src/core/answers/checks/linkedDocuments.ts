@@ -191,7 +191,10 @@ export function linksGiven(line: Line, row: string | null, savedFrom: SavedFrom)
     : { links: writtenPages(pages.map((page) => [page, savedFrom(page)])) };
 }
 
-/** `linksGiven` as it is now, for a result that recorded one: another where it links to a page it didn't. */
+/**
+ * `linksGiven` as it is now, for a result that recorded one: another where the pages differ, both
+ * from the sentence's own and from its row's, as a result doesn't say which it was judged as.
+ */
 export function linksNow(
   recorded: JudgedWith | undefined,
   line: Line,
@@ -199,7 +202,10 @@ export function linksNow(
 ): JudgedWith {
   if (recorded?.links === undefined) return {};
   const known = new Set(recordedPages(recorded.links).map(([page]) => page));
-  const isKnown = ({ page }: PageLink) => known.has(page);
-  const stands = pageLinks(line, null).every(isKnown) || pageLinks(line, row()).every(isKnown);
+  const isSame = (links: readonly PageLink[]) => {
+    const pages = new Set(links.map(({ page }) => page));
+    return pages.size === known.size && [...pages].every((page) => known.has(page));
+  };
+  const stands = isSame(pageLinks(line, null)) || isSame(pageLinks(line, row()));
   return { links: stands ? recorded.links : "other" };
 }

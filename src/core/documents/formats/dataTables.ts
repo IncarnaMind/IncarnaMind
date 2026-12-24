@@ -28,5 +28,19 @@ export function dataTables(page: Page): string[] {
   });
 }
 
+const HIDDEN = [
+  "[hidden]",
+  ...["display:none", "display: none", "visibility:hidden", "visibility: hidden"].map(
+    (style) => `[style*="${style}" i]`,
+  ),
+].join(", ");
+
+/** Takes out what a page doesn't show, as finding its article does; a table behind a tab stays. */
+export function withoutHidden<Body extends Pick<Page, "querySelectorAll">>(body: Body): Body {
+  for (const each of Array.from(body.querySelectorAll(HIDDEN)))
+    if (!each.closest("table") && !each.querySelector("table")) each.remove();
+  return body;
+}
+
 export const leavesOutTable = (tables: readonly string[], article: string | null | undefined) =>
   tables.some((table) => !squeezed(article).includes(table));

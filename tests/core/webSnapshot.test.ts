@@ -235,7 +235,10 @@ test.each(["en", "zh-CN"] as const)(
       )
         .blocks.map((block) => block.text)
         .join("\n");
-    const whole = read(`<div class="sidebar">${tableOf(rows)}</div>`);
+    const whole = read(
+      `<div class="sidebar">${tableOf(rows)}</div><p hidden>UNSEEN</p><p style="display: none">UNSEEN</p>`,
+    );
+    expect(whole).not.toContain("UNSEEN");
     expect(whole).toContain("212,400");
     for (const each of paragraphs) expect(whole).toContain(each);
     for (const other of [
