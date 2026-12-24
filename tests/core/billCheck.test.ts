@@ -250,18 +250,22 @@ describe("a bill corrected in the Note", () => {
 });
 
 test("a Note made from a checked file keeps its results", async () => {
-  const at = await checkTotals("file", "en", bill("en"), meant, NOT_FOUND);
+  const at = await checkTotals("file", "en", bill("en"), meant, {
+    ...NOT_FOUND,
+    after: [WORDS.en.after],
+  });
   const { core, documentId = "", folderId } = at;
   const made = await core.editFileAsNote({ kind: "file", documentId });
   if (made.kind !== "opened") throw new Error("The file wasn't opened as a Note.");
   const client = await connectToMind(core, made.mind.id);
   const note = { core, mindId: made.mind.id, folderId, client };
-  for (const row of ["Subtotal", "Total including VAT"])
+  const RESTING = ["Subtotal", "Total including VAT", "Total in words"];
+  for (const row of RESTING)
     expect(await shownOn(note, "en", row, row), row).toMatchObject({
       shown: { state: "works-out" },
     });
   retype(client, "58.00", "64.00");
-  for (const row of ["Subtotal", "Total including VAT"])
+  for (const row of RESTING)
     expect((await shownOn(note, "en", row, row)).shown, row).toEqual({
       state: "needs-recheck",
       why: "context",

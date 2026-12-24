@@ -120,6 +120,7 @@ for (const words of CASES) {
       await pointAndClick(window, mark);
       await expect(claim).toContainText(translate(language, "claim.state.works-out"));
       await expect(claim).toContainText(words.line);
+      await expect(claim).toContainText(`${subtotal} | 4,446.00`);
     };
     try {
       await dismissChatSetup(window);
@@ -165,10 +166,11 @@ for (const words of CASES) {
       for (const _ of "58.00") await window.keyboard.press("Backspace");
       await window.keyboard.type("64.00");
       await expect(editor.getByText("64.00", { exact: true })).toHaveCount(1);
-      const corrected = await checkCard(window);
       // The line itself, the three figures under it and the amount in words.
-      await expect(corrected.getByTestId("health-toCheck")).toHaveAttribute("data-count", "5");
-      await expect(inNote).toHaveCount(0);
+      await expect(
+        frontMind(window).locator('[data-testid="claim-mark"][data-check="needs-recheck"]'),
+      ).toHaveCount(5);
+      await expect(addsUp(frontMind(window))).toHaveCount(0);
       await still("price-corrected");
     } finally {
       await app.close();

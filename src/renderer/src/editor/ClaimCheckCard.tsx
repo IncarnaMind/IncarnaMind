@@ -1565,8 +1565,8 @@ export function ClaimCard({
   const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(check);
   // A checked file's table row is checked whole, on its first cell (#3412): the card says the whole
   // row, its figures with it, not the first cell alone (#3493).
-  const row =
-    verified !== null ? rowAt(editor, claim.sentence.from) : checkedRowWords(editor, claim);
+  const ofRow = verified !== null || checkedRowWords(editor, claim) !== null;
+  const row = ofRow ? rowAt(editor, claim.sentence.from) : null;
   const sentence = comparableSentence(row || saidOf(claim));
   const decided = state === "supported" || state === "contradicted";
   const calculation = decided ? check.calculation : null;

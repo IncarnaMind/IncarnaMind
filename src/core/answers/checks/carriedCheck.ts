@@ -5,6 +5,7 @@
  * sentence whose Block doesn't say the same gets no result, so the Note counts it as not checked.
  */
 import type * as Y from "yjs";
+import { judgedOtherwise } from "../../../shared/claimChecks";
 import {
   blockLineKey,
   isSkippedLine,
@@ -16,6 +17,7 @@ import { VERIFICATION_KEY, verificationOf } from "../../../shared/verification";
 import {
   BLOCK_ID_ATTRIBUTE,
   type ClaimCheckAttributes,
+  type JudgedWithKind,
   MIND_CHECK_READ_FIELD,
   MIND_CHECK_UNREAD_FIELD,
   MIND_SETTINGS_FIELD,
@@ -23,6 +25,7 @@ import {
 } from "../../api";
 import { textBlocks } from "../../proposals/write";
 import { skippedIn } from "../../referenceChecks/list";
+import { besideNowReader } from "./besideNow";
 import { textOf } from "./readText";
 import { inNamingRow, rowKeyOf } from "./rowResults";
 import { markedSentences, markSentence } from "./sentences";
@@ -117,15 +120,30 @@ export function carryCheck(blocks: Y.XmlFragment, carried: CarriedCheck, title: 
     textBlocks(blocks, { notes: true }).map(({ element }) => [idOf(element), element]),
   );
   const framing = framingPartsReader(title);
-  const asNote = (element: Y.XmlElement, check: ClaimCheckAttributes): ClaimCheckAttributes =>
-    check.judgedWith === undefined || element.nodeName === "heading" || rowKeyOf(element) !== null
-      ? check
-      : { ...check, judgedWith: { frame: framing(element).frame } };
+  const besideNow = besideNowReader(blocks, null);
+  const asNote = (
+    element: Y.XmlElement,
+    from: number,
+    check: ClaimCheckAttributes,
+  ): ClaimCheckAttributes => {
+    const { judgedWith } = check;
+    if (!judgedWith || element.nodeName === "heading" || rowKeyOf(element) !== null) return check;
+    const now = besideNow(check, { element, from });
+    // What the sentence names elsewhere in the text is kept, but where the Note reads it otherwise.
+    const beside = (Object.keys(now) as JudgedWithKind[]).flatMap((kind) => {
+      const kept = { [kind]: judgedWith[kind] };
+      return judgedOtherwise(kept, now) ? [] : [kept];
+    });
+    return {
+      ...check,
+      judgedWith: Object.assign({ frame: framing(element).frame }, ...beside),
+    };
+  };
   let unplaced = 0;
   for (const { blockId, words, from, to, check } of carried.results) {
     const element = blockId === "" ? undefined : byId.get(blockId);
     if (element && textOf(element) === words) {
-      markSentence(element, from, to, asNote(element, check));
+      markSentence(element, from, to, asNote(element, from, check));
     } else unplaced++;
   }
   const settings = doc.getMap(MIND_SETTINGS_FIELD);
