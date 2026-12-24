@@ -43,7 +43,12 @@ import {
   UPGRADE_ROOT,
   viaCore,
 } from "./layout";
-import { attachCheckpoints, SETTINGS_CHANGED, takeManifest } from "./manifest";
+import {
+  addCheckpointsOfQuit,
+  attachCheckpoints,
+  SETTINGS_CHANGED,
+  takeManifest,
+} from "./manifest";
 import { CHECK_STATES, noteUpdate, type PlannedBlock, type Run } from "./notes";
 import { copyTree } from "./restore";
 
@@ -392,6 +397,7 @@ async function fillProfile(profile: ProfileName): Promise<void> {
     throw error;
   }
   await attachCheckpoints(manifest, dirs.data);
+  await addCheckpointsOfQuit(manifest, dirs.data);
   for (const note of manifest.notes) {
     for (const checkpoint of note.checkpoints) {
       expect(checkpoint.read, `Checkpoint ${checkpoint.id} on ${note.title}`).not.toBeNull();
