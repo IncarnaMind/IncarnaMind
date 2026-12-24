@@ -53,6 +53,8 @@ export const refOf = (column: number, row: number): string => `${columnLetters(c
 export class SheetBuilder {
   readonly cells = new Map<string, Cell>();
   state?: "hidden";
+  /** What its part holds after its rows, as XML. */
+  after = "";
 
   constructor(
     readonly name: string,
@@ -185,7 +187,7 @@ export class WorkbookBuilder {
           return `<row r="${row}">${xml}</row>`;
         })
         .join("");
-      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet ${ns}><sheetData>${body}</sheetData></worksheet>`;
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet ${ns}><sheetData>${body}</sheetData>${sheet.after}</worksheet>`;
     };
     const definedNames =
       this.names.length === 0

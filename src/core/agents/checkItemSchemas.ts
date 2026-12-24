@@ -1,0 +1,57 @@
+/** What each sentence a check gives an AI to judge comes with, as its Tool says it. */
+import { z } from "zod";
+
+/** Deduplicated structural frame shared by sentences in a check response (#3973). */
+export const checkFrame = z.object({
+  id: z.number(),
+  heading: z.string().optional().describe("Enclosing Note heading(s) above these sentences."),
+  opening: z
+    .string()
+    .optional()
+    .describe("Opening lines from the Note's top or outer sections above these sentences."),
+  above: z.string().optional().describe("Lead-in lines framing a list or table."),
+  table: z.string().optional().describe("Non-heading caption of the table."),
+  headers: z.string().optional().describe("Table column header row."),
+  firstRow: z.string().optional().describe("Table first row, which may be its header row."),
+  rowLine: z.string().optional().describe("Full table row containing the cell."),
+});
+
+/** A sentence for a check to judge, and in a check IncarnaMind started, its Passages (#3946). */
+export const checkSentence = z.object({
+  n: z.number(),
+  text: z.string(),
+  grouped: z
+    .string()
+    .optional()
+    .describe("Same number as text, with thousands commas; copy change.replace from text."),
+  takesOnly: z.array(z.string()).optional().describe("The only values its cell can be given."),
+  frame: z.number().optional().describe("Id of this sentence's entry in `frames`."),
+  cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
+  row: z.string().optional().describe("A table cell's row label."),
+  column: z.string().optional().describe("A table cell's column heading."),
+  rowText: z
+    .string()
+    .optional()
+    .describe("The cell's own row with its column headings and values."),
+  sums: z
+    .array(
+      z.object({
+        id: z.number(),
+        column: z.string().optional(),
+        total: z.string(),
+        rows: z.array(z.string()),
+        addsTo: z.string(),
+      }),
+    )
+    .optional()
+    .describe("Totals it states, the rows above each and what those add to."),
+  clauses: z
+    .array(z.string())
+    .optional()
+    .describe("What stands in the text at each clause it names: context, no source."),
+  passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
+  cited: z
+    .array(z.string())
+    .optional()
+    .describe("The [cite:…] of each quote it cites, to give in report_check's cites as it is."),
+});

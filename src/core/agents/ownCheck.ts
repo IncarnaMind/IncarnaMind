@@ -138,6 +138,8 @@ export interface JudgingRules {
   clauses?: boolean;
   /** A sentence is a row of a table whose first row may be its headings (#3318). */
   firstRow?: boolean;
+  /** A cell of the page is chosen from a list (#5137). */
+  lists?: boolean;
   /** Conversation runs with Documents mirrored in `library/` and no `search` / `read_passages` / `cite` Tools (#4392). */
   conversationFiles?: boolean;
   /** Mirrored Library subfolder name when different from `library` (#4392). */
@@ -156,12 +158,22 @@ export const sameSources = (a: JudgingRules, b: JudgingRules): boolean =>
 /** Whether rules given for `last` say all that a page of `need` needs. */
 export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
   (
-    ["framed", "opening", "sums", "clauses", "firstRow", "sheets", "notRead", "rows"] as const
+    [
+      "framed",
+      "opening",
+      "sums",
+      "clauses",
+      "firstRow",
+      "lists",
+      "sheets",
+      "notRead",
+      "rows",
+    ] as const
   ).every((each) => !need[each] || last[each]);
 
 export type CheckHolds = Pick<
   JudgingRules,
-  "framed" | "opening" | "sums" | "clauses" | "firstRow" | "sheets" | "rows"
+  "framed" | "opening" | "sums" | "clauses" | "firstRow" | "lists" | "sheets" | "rows"
 >;
 
 /** What a page's frames and totals hold, for the rules it needs. */
@@ -171,12 +183,14 @@ export const frameHolds = (page: {
   sums?: boolean;
   clauses?: boolean;
   firstRow?: boolean;
+  lists?: boolean;
 }) => ({
   framed: page.framed === true,
   ...(page.opening && { opening: true }),
   ...(page.sums && { sums: true }),
   ...(page.clauses && { clauses: true }),
   ...(page.firstRow && { firstRow: true }),
+  ...(page.lists && { lists: true }),
 });
 
 export const languagesLine = (languages: string, files: boolean) =>
@@ -195,6 +209,9 @@ export const CLAUSES_LINE = `An item's \`clauses\` are what stands, in the text 
 
 export const FIRST_ROW_LINE =
   "A frame's `firstRow` is the first row of the item's table in a file that doesn't say whether it names the columns; tell by the rows below it. Where it names them (`Item | Amount`, `Name | Role | 2024`), it gives the other rows their columns' names, units and periods, and the item that is that row itself is `nothing to check`. Where it states a fact as the rows below do (`Client | Fernway Ltd` above `Fee | £4,000`), judge the item that is that row like any other, also when it holds no figure; it then says nothing of the rows below it.";
+
+export const LISTS_LINE =
+  "A cell with `takesOnly` can hold only one of those values, so its `change` makes it one of them.";
 
 export const SUMS_LINE =
   "An item with `sums` states a table's total, so it is never `nothing to check`. Each entry gives that `total`, the `rows` above it that IncarnaMind added and what they add to (`addsTo`), which is not what the total says; `column` is the column's heading. First judge the item against the Documents as any other. Then, apart from its verdict, put an entry's `id` in the item's `doesntAddUp` only when you are sure the total is meant to be the plain sum of exactly those rows, so the file's own arithmetic is wrong. Leave it out when the total is or may be an average, a rate, a price, a balance, a latest or highest value, or a count that leaves out repeats (such as unique customers); when a row is or may be part of another row (a country under its region, an \"of which\" or memo line), a heading's year, a subtotal, a figure to take away, in another currency or unit, or not a part of the total; when the total may cover rows this table does not show; when rounding could explain the difference; or when you have any doubt. A total wrongly said not to add up is worse than one nothing is said about.";
@@ -219,6 +236,7 @@ export const howToJudge = (
     sums?: boolean;
     clauses?: boolean;
     firstRow?: boolean;
+    lists?: boolean;
     conversationFiles?: boolean;
     libraryDir?: string;
     languages?: string;
@@ -267,6 +285,7 @@ export const howToJudge = (
     ...(holds.sums ? [SUMS_LINE] : []),
     ...(holds.clauses ? [CLAUSES_LINE] : []),
     ...(holds.firstRow ? [FIRST_ROW_LINE] : []),
+    ...(holds.lists ? [LISTS_LINE] : []),
     "",
     ...claimScope,
     "",
@@ -297,6 +316,7 @@ export const rulesText = (rules: JudgingRules): string =>
     ...(rules.sums && { sums: true }),
     ...(rules.clauses && { clauses: true }),
     ...(rules.firstRow && { firstRow: true }),
+    ...(rules.lists && { lists: true }),
     ...(rules.conversationFiles && { conversationFiles: true }),
     ...(rules.libraryDir && { libraryDir: rules.libraryDir }),
     ...(rules.languages && { languages: rules.languages }),
