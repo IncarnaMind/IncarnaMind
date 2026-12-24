@@ -166,7 +166,9 @@ async function harbour(
     usage,
     lookup,
     program = "claude-code",
+    rulesOnPages,
   }: {
+    rulesOnPages?: boolean | undefined;
     program?: "claude-code" | "codex" | undefined;
     /** The base URL the reference check's services answer at: the local stand-in. */
     lookup?: string | undefined;
@@ -181,21 +183,24 @@ async function harbour(
   const seen = newSeen();
   let started = 0;
   let stopIt: () => Promise<void> = async () => undefined;
-  const own = runner(async (agent, request) => {
-    const first = started++ === 0;
-    if (!first && apart > 0) await new Promise((resolve) => setTimeout(resolve, apart));
-    const end = first ? unanswered : undefined;
-    await answerPages(agent, mindIdIn(request), answer, seen, end !== undefined);
-    if (end === "fail") return { kind: "failed", reason: "stalled" };
-    if (end === "stop") {
-      const stopped = new Promise((resolve) => {
-        request.signal.addEventListener("abort", resolve, { once: true });
-      });
-      await stopIt();
-      await stopped;
-    }
-    return { kind: "finished", reply: end === undefined ? reply : "" };
-  });
+  const own = runner(
+    async (agent, request) => {
+      const first = started++ === 0;
+      if (!first && apart > 0) await new Promise((resolve) => setTimeout(resolve, apart));
+      const end = first ? unanswered : undefined;
+      await answerPages(agent, mindIdIn(request), answer, seen, end !== undefined);
+      if (end === "fail") return { kind: "failed", reason: "stalled" };
+      if (end === "stop") {
+        const stopped = new Promise((resolve) => {
+          request.signal.addEventListener("abort", resolve, { once: true });
+        });
+        await stopIt();
+        await stopped;
+      }
+      return { kind: "finished", reply: end === undefined ? reply : "" };
+    },
+    { rulesOnPages },
+  );
   const usageData: UsageDataSender | undefined = usage && {
     service: { id: "https://analytics.example.com", name: "Analytics" },
     testerBuild: false,
@@ -272,7 +277,14 @@ export async function checkFile(
     leave = false,
     lookUp = false,
     program,
-  }: { apart?: number; leave?: boolean; lookUp?: boolean; program?: "codex" } = {},
+    rulesOnPages,
+  }: {
+    apart?: number;
+    leave?: boolean;
+    lookUp?: boolean;
+    program?: "codex";
+    rulesOnPages?: boolean;
+  } = {},
 ) {
   const services = lookUp ? await startReferenceServices({ works: [] }) : null;
   const { core, coast, sources, seen, own } = await harbour(answer, {
@@ -280,6 +292,7 @@ export async function checkFile(
     ...(leave && { unanswered: "leave" as const }),
     lookup: services?.url,
     program,
+    rulesOnPages,
   });
   const [report] = await addAndProcess(core, [
     await writeSourceFile(sources, "Report.md", `${paragraphs.join("\n\n")}\n`),
