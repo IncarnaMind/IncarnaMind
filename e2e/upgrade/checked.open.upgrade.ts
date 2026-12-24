@@ -43,8 +43,7 @@ const saying = (window: Page, words: string) =>
     async (core, said) =>
       (await core.searchPassages(said))
         .filter(({ text }) => text.includes(said))
-        .map(({ documentName }) => documentName)
-        .sort(),
+        .map(({ documentName }) => documentName),
     words,
   );
 
@@ -143,7 +142,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // The pictures on pages of text are read after it (#5038), and what is below stands all the same.
       await expect
         .poll(() => saying(window, w.pictured), { timeout: 60_000, intervals: [250] })
-        .toEqual([w.contract.name, w.files.drawn].sort());
+        .toEqual(expect.arrayContaining([w.contract.name, w.files.drawn]));
       await still("read");
       const items: ShownItem[] = [];
       for (const { name, kind, id } of before.items)

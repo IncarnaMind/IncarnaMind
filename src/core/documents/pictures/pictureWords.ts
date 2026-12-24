@@ -1,4 +1,5 @@
 /** The words read on a Document's pictures, as its Units and Passages hold them (#5038). Pure. */
+import { FiguresNotRead, readFigures } from "../../../shared/figures";
 import { ownPart, pictureTextOf } from "../../../shared/pictureText";
 import type { Anchor, UnitFigure } from "../../../shared/units";
 import type { RecognizedLine } from "../../adapters";
@@ -25,6 +26,65 @@ const middleOf = ({ quad }: RecognizedLine): [number, number] => [
 
 const WHOLE: PictureCrop = { left: 0, top: 0, right: 0, bottom: 0 };
 
+/**
+ * The reader takes a digit in a line lower than this, in the picture's own pixels, for another and
+ * is sure of it: up to 23 of them, over 1,900 figures in tables at falling sizes (#5038).
+ */
+const LEAST_SURE_HEIGHT = 24;
+
+const isTooLow = ({ quad }: RecognizedLine, detail: number): boolean => {
+  const [topLeft, topRight, bottomRight, bottomLeft] = quad;
+  const side = (from: readonly number[], to: readonly number[]) =>
+    Math.hypot((to[0] ?? 0) - (from[0] ?? 0), (to[1] ?? 0) - (from[1] ?? 0));
+  const height = (side(topLeft, bottomLeft) + side(topRight, bottomRight)) / 2;
+  return height * detail < LEAST_SURE_HEIGHT;
+};
+
+/** What stands after a number and doesn't say what it is of, beside the units `readFigures` reads. */
+const UNIT_AFTER =
+  /(?<=\p{Nd})\s*(?:\p{Script=Latin}|(?:second|minute|hour|day|week|month|year)s?|[年月日号时分秒天周岁]|分钟|小时|个月)(?!\p{L})/giu;
+
+/** The figures of a row with their units; none where they can't be read, so that its letters count. */
+function figuresOf(text: string): { start: number; end: number }[] {
+  try {
+    return readFigures(text, { dates: true });
+  } catch (error) {
+    if (error instanceof FiguresNotRead) return [];
+    throw error;
+  }
+}
+
+/** Whether a row is figures alone: a chart's, with their labels on other rows. */
+function hasNoLabel(row: readonly RecognizedLine[]): boolean {
+  const text = row.map((line) => line.text.replace(UNIT_AFTER, "")).join("\t");
+  const inFigure = figuresOf(text);
+  return ![...text.matchAll(/\p{L}/gu)].some(
+    ({ index }) => !inFigure.some(({ start, end }) => index >= start && index < end),
+  );
+}
+
+const withFiguresUnsure = (line: RecognizedLine): RecognizedLine => ({
+  ...line,
+  characters: line.characters.map((character) =>
+    /\p{Nd}/u.test(character.text) ? { ...character, confidence: 0 } : character,
+  ),
+});
+
+/**
+ * With every figure to be compared with the picture marked unsure: one in a line too low to be sure
+ * of, or with no word on its row to say what it is of. `detail`: the picture's own pixels to one read.
+ */
+const withDoubtfulFigures = (
+  rows: readonly (readonly RecognizedLine[])[],
+  detail: number,
+): RecognizedLine[] =>
+  rows.flatMap((row) => {
+    const unlabelled = hasNoLabel(row);
+    return row.map((line) =>
+      unlabelled || isTooLow(line, detail) ? withFiguresUnsure(line) : line,
+    );
+  });
+
 /** The lines its file shows of a picture: those in a part it cuts off are left out. */
 function shownLines(
   lines: readonly RecognizedLine[],
@@ -46,29 +106,29 @@ function shownLines(
 function withoutOwnText(
   lines: readonly RecognizedLine[],
   ownText: readonly TextBox[],
-): RecognizedLine[] {
+): RecognizedLine[][] {
   const isOwn = (line: RecognizedLine) => {
     const [x, y] = middleOf(line);
     return ownText.some(
       (box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom,
     );
   };
-  return readingOrder(lines)
-    .filter((row) => !row.every(isOwn))
-    .flat();
+  return readingOrder(lines).filter((row) => !row.every(isOwn));
 }
 
 const squeezed = (text: string) => text.normalize("NFKC").replace(/\s+/gu, "").toLowerCase();
 
 /** What was read on a picture, as its Unit is to hold it: `beside` is the Unit's own text. */
 export function wordsOf(
-  picture: DocumentPicture & { ownText?: readonly TextBox[] },
+  picture: DocumentPicture & { ownText?: readonly TextBox[]; ownPixels?: number },
   read: { lines: readonly RecognizedLine[]; width: number; height: number },
   reader: string,
   beside: string,
 ): PictureWords {
-  const { source, place, crop = WHOLE } = picture;
-  const lines = withoutOwnText(shownLines(read.lines, read, crop), picture.ownText ?? []);
+  const { source, place, crop = WHOLE, ownPixels = Infinity } = picture;
+  const detail = Math.min(1, Math.sqrt(ownPixels / (read.width * read.height)));
+  const rows = withoutOwnText(shownLines(read.lines, read, crop), picture.ownText ?? []);
+  const lines = withDoubtfulFigures(rows, detail);
   const { text, anchors, label } = scannedUnit(picture.unit, lines, read, reader);
   const own = squeezed(beside);
   if (text.split("\n").every((row) => own.includes(squeezed(row))))

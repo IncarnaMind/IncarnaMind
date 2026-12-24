@@ -65,6 +65,18 @@ const touch = (a: SlidePlace, b: SlidePlace): boolean =>
   a.top <= b.top + b.height + TOUCHING &&
   b.top <= a.top + a.height + TOUCHING;
 
+/** How many pixels a region has, as fine as the largest picture in it is; undefined if unknown. */
+function pixelsOf(region: SlidePlace, pictures: readonly Placed[]): number | undefined {
+  const area = ({ width, height }: SlidePlace) => width * height;
+  const [largest] = pictures
+    .filter((each) => touch(each, region))
+    .sort((a, b) => area(b) - area(a));
+  const [width = 0, height = 0] = (largest?.pixels ?? "").split("x").map(Number);
+  return largest && width * height > 0
+    ? (width * height * area(region)) / area(largest)
+    : undefined;
+}
+
 function around(a: SlidePlace, b: SlidePlace): SlidePlace {
   const left = Math.min(a.left, b.left);
   const top = Math.min(a.top, b.top);
@@ -187,9 +199,8 @@ export async function* pdfPictures(
     const repeated = repeatedPictures([...placed.values()]);
     for (const [number, pictures] of placed) {
       if (done.includes(number)) continue;
-      const regions = pictureRegions(
-        pictures.filter((each) => !repeated(each) && each.width * each.height < FILLS),
-      );
+      const shown = pictures.filter((each) => !repeated(each) && each.width * each.height < FILLS);
+      const regions = pictureRegions(shown);
       if (regions.length === 0) continue;
       const page = await document.getPage(number);
       const text = await textOn(page);
@@ -197,7 +208,9 @@ export async function* pdfPictures(
       page.cleanup();
       for (const [index, place] of regions.entries()) {
         const cut = cutOut(picture, place, text);
-        if (cut) yield { found: { unit: number, source: String(index + 1), place, ...cut } };
+        if (!cut) continue;
+        const ownPixels = pixelsOf(place, shown);
+        yield { found: { unit: number, source: String(index + 1), place, ownPixels, ...cut } };
       }
     }
   } finally {

@@ -48,12 +48,17 @@ async function wordFilePictures(bytes: Uint8Array): Promise<PackagePicture[]> {
 }
 
 /** A picture's file, unless it is none IncarnaMind reads, too large, or too small to hold a line. */
-async function fileOf(zip: ZipArchive, part: string): Promise<Uint8Array | null> {
+async function fileOf(
+  zip: ZipArchive,
+  part: string,
+): Promise<{ file: Uint8Array; ownPixels: number } | null> {
   const file = await zip.read(part, MOST_BYTES).catch(() => undefined);
   const type = file && pictureType(file);
   if (!type || pictureProblem(file) !== null) return null;
   const size = pictureSize(file, type);
-  return size && Math.min(size.width, size.height) >= LEAST_SIDE ? file : null;
+  if (!size || Math.min(size.width, size.height) < LEAST_SIDE) return null;
+  // Copied out: the package's own bytes stay, while this moves to the core.
+  return { file: new Uint8Array(file), ownPixels: size.width * size.height };
 }
 
 /** A deck's or a Word file's pictures, in order; one shown again is read once, where it is first. */
@@ -68,7 +73,6 @@ export async function* officePictures(
     if (read.has(part)) continue;
     read.add(part);
     const file = await fileOf(zip, part);
-    // Copied out: the package's own bytes stay, while this moves to the core.
-    yield file ? { found: { ...picture, file: new Uint8Array(file) } } : { looking: true };
+    yield file ? { found: { ...picture, ...file } } : { looking: true };
   }
 }

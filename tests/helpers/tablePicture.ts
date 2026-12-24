@@ -4,13 +4,15 @@ import { createCanvas } from "@napi-rs/canvas";
 const WIDTH = 960;
 const HEIGHT = 540;
 
-/** Each cell stands where `tableLines` says the text reader finds it. */
+/** Each cell stands where `tableLines` says the text reader finds it; `width`: in pixels. */
 export function tablePicture(
   rows: readonly (readonly [string, string])[],
   type: "image/png" | "image/jpeg",
+  width = WIDTH,
 ): Buffer {
-  const canvas = createCanvas(WIDTH, HEIGHT);
+  const canvas = createCanvas(width, (width * HEIGHT) / WIDTH);
   const context = canvas.getContext("2d");
+  context.scale(width / WIDTH, width / WIDTH);
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, WIDTH, HEIGHT);
   context.textBaseline = "middle";

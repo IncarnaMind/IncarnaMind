@@ -7,6 +7,7 @@ vi.mock("../../src/renderer/src/core", () => ({
 }));
 
 import { READ_FROM_PICTURE } from "../../src/core/answers/readFromPicture";
+import type { FakeScanLine } from "../../src/core/documents/scan/fake";
 import { evaluateFileCheck } from "../../src/renderer/src/fileCheck";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel, type Plan } from "../helpers/checks";
@@ -20,6 +21,7 @@ import {
   tableLines,
 } from "../helpers/picturedFiles";
 import { pictureReader } from "../helpers/pictureReader";
+import { tablePicture } from "../helpers/tablePicture";
 
 const OWN = [
   "The harbour office publishes its fees for quarterly storage and crane hire every spring.",
@@ -44,6 +46,16 @@ const PLANS: Record<string, Plan> = {
   [ABSENT]: { verdict: "unsupported" },
 };
 
+/** Three large figures, each above what it is of, as a slide or a chart shows them. */
+const FIGURES_APART: FakeScanLine[] = ["$1,240", "$315", "$86"].flatMap((figure, at) => {
+  const [left, right] = [0.05 + at * 0.33, 0.25 + at * 0.33];
+  const label = ["Quarterly storage", "Crane hire", "Water"][at] ?? "";
+  return [
+    { text: figure, quad: [left, 0.2, right, 0.2, right, 0.35, left, 0.35] },
+    { text: label, quad: [left, 0.5, right, 0.5, right, 0.6, left, 0.6] },
+  ];
+});
+
 /** The words read as the model is shown them: a row on one line. */
 const row = (words: string, amount: string) => new RegExp(`${words}[\\s|]*\\${amount}`);
 
@@ -53,17 +65,33 @@ beforeAll(async () => {
 
 async function checked(
   format: PicturedFormat,
-  { unsure = [], reading = true }: { unsure?: string[]; reading?: boolean } = {},
+  {
+    unsure = [],
+    reading = true,
+    width = 960,
+    lines = tableLines(ROWS, unsure),
+    plans = PLANS,
+  }: {
+    unsure?: string[];
+    reading?: boolean;
+    width?: number;
+    lines?: FakeScanLine[];
+    plans?: Record<string, Plan>;
+  } = {},
 ) {
   const calls: ModelCall[] = [];
-  const { adapters } = pictureReader(tableLines(ROWS, unsure), {
+  const { adapters } = pictureReader(lines, {
     held: reading ? undefined : () => new Promise(() => {}),
   });
-  const { core } = await startAgentsCore(checkingModel(PLANS, calls), adapters);
+  const { core } = await startAgentsCore(checkingModel(plans, calls), adapters);
   const files = await createSourceFolder();
   const [draft, fees] = await addAndProcess(core, [
     await writeSourceFile(files, "Draft.md", `${RIGHT}\n\n${WRONG}\n\n${ABSENT}\n`),
-    await writeSourceFile(files, `Fees.${format}`, picturedFile(format, OWN)),
+    await writeSourceFile(
+      files,
+      `Fees.${format}`,
+      picturedFile(format, OWN, { drawn: (type) => tablePicture(ROWS, type, width) }),
+    ),
   ]);
   if (!draft || !fees) throw new Error("not added");
   const pictured = () => core.readScannedText(fees.id).then(({ pages }) => pages);
@@ -121,6 +149,30 @@ describe("a table in a picture", { timeout: 90_000 }, () => {
     expect(claimOf(WRONG)?.shown).toMatchObject({ state: "not-checked", reason: "unsure-word" });
     expect(claimOf(RIGHT)?.shown).toMatchObject({ state: "supported" });
   });
+
+  test("with its figures apart from their labels settles nothing, whichever way the AI judges", async () => {
+    const { claimOf } = await checked("pptx", {
+      lines: FIGURES_APART,
+      plans: {
+        ...PLANS,
+        [RIGHT]: { verdict: "supported", quote: "$1,240", says: "The slide says so." },
+        [WRONG]: { verdict: "contradicted", quote: "$315", says: "The slide says $315." },
+      },
+    });
+    for (const sentence of [RIGHT, WRONG])
+      expect(claimOf(sentence)?.shown).toMatchObject({
+        state: "not-checked",
+        reason: "unsure-word",
+      });
+  });
+
+  test.each(PICTURED_FORMATS)(
+    "240 pixels wide in a %s contradicts nothing, however sure the reader is of its figures",
+    async (format) => {
+      const { claimOf } = await checked(format, { width: 240 });
+      expect(claimOf(WRONG)?.shown).toMatchObject({ state: "not-checked", reason: "unsure-word" });
+    },
+  );
 
   test.each(PICTURED_FORMATS)(
     "in a %s isn't said to be unread once it was read, and is until then",

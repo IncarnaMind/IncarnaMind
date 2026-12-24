@@ -106,7 +106,7 @@ describe("the pictures in a file", { timeout: 60_000 }, () => {
     expect(await found(core, "harbour office spring")).toEqual(before);
   });
 
-  test("one the size of a logo isn't read, and nothing is fetched for it", async () => {
+  test("one the size of a logo isn't read, nothing is fetched for it, and its Document isn't updated", async () => {
     const dataDir = await createTempDataFolder();
     const { adapters, load, asked } = pictureReader(FEES);
     const core = startCore(dataDir, adapters);
@@ -114,9 +114,12 @@ describe("the pictures in a file", { timeout: 60_000 }, () => {
       core,
       await Promise.all(PICTURED_FORMATS.map((format) => pathOf(format, { small: true }))),
     );
+    const updatedAt = async () => (await core.listDocuments()).map((each) => each.updatedAt);
     const before = added.map((document) => stored(dataDir, document));
+    const updated = await updatedAt();
     for (const document of added) await readAll(dataDir, document);
     expect(added.map((document) => stored(dataDir, document))).toEqual(before);
+    expect(await updatedAt()).toEqual(updated);
     expect(asked).not.toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();
   });

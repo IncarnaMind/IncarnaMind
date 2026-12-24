@@ -69,12 +69,13 @@ export function createPictureStore({
       )
       .map(unitOf);
 
+  /** Only how far this computer got: the Document isn't another for it, so `updated_at` stays. */
   const setRead = (documentId: string, contentHash: string, read: string | null) =>
-    db.run(
-      `UPDATE documents SET pictures_read = ?, updated_at = ?
-       WHERE id = ? AND content_hash = ?`,
-      [read, now(), documentId, contentHash],
-    );
+    db.run("UPDATE documents SET pictures_read = ? WHERE id = ? AND content_hash = ?", [
+      read,
+      documentId,
+      contentHash,
+    ]);
 
   /** A Unit of a Document's current version, while what is read of it can be used. */
   const rowOf = ({ id, content_hash }: PicturedDocument, page: number) =>
@@ -213,6 +214,8 @@ export function createPictureStore({
             row.id,
           ],
         );
+        if (unit.text !== earlier.text)
+          db.run("UPDATE documents SET updated_at = ? WHERE id = ?", [at, id]);
         const last = db.get<{ position: number | null }>(
           "SELECT MAX(position) AS position FROM passages WHERE document_id = ? AND deleted_at IS NULL",
           [id],

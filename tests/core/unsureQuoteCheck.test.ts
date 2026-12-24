@@ -73,7 +73,7 @@ const FIXTURES: Record<
     cleanClaim: "The depot audit closed on 14 October.",
     explanation: "The scanned utility bill states Q3 water charges.",
     expectedReason:
-      "Can’t check this quote: the scan may have misread “£2.4”. Check it on the page.",
+      "Can’t check this quote: “£2.4” was read from a scan or picture. Compare it with the original.",
   },
   "zh-CN": {
     pictureId: "zh-clean",
@@ -89,7 +89,7 @@ const FIXTURES: Record<
     workingClaim: "第三季度水费的一半是 30,600 元。",
     cleanClaim: "库区审计于十月十四日结束。",
     explanation: "扫描水电账单记载了第三季度水费。",
-    expectedReason: "无法核对这段引文：扫描件中的“61,200”可能识别有误，请对照原页核对。",
+    expectedReason: "无法核对这段引文：“61,200”识别自扫描件或图片，请对照原件核对。",
   },
 };
 
@@ -1330,29 +1330,29 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
       const zhAdj = byText(zhAdjacentLine);
       expect(zhAdj?.detail).toBe("八点六");
       expect(reasonText(tZh, "zh-CN", "unsure-word", zhAdj?.detail ?? null)).toBe(
-        "无法核对这段引文：扫描件中的\u201c八点六\u201d可能识别有误，请对照原页核对。",
+        "无法核对这段引文：\u201c八点六\u201d识别自扫描件或图片，请对照原件核对。",
       );
 
       const zhSep = byText(zhSeparateLine);
       expect(reasonText(tZh, "zh-CN", "unsure-word", zhSep?.detail ?? null)).toBe(
-        "无法核对这段引文：扫描件中的\u201c十二、八点六\u201d可能识别有误，请对照原页核对。",
+        "无法核对这段引文：\u201c十二、八点六\u201d识别自扫描件或图片，请对照原件核对。",
       );
       expect(reasonText(tEn, "en", "unsure-word", zhSep?.detail ?? null)).toBe(
-        "Can’t check this quote: the scan may have misread “十二, 八点六”. Check it on the page.",
+        "Can’t check this quote: “十二, 八点六” was read from a scan or picture. Compare it with the original.",
       );
 
       const enAdj = byText(enAdjacentLine);
       expect(enAdj?.detail).toBe("£2.4 million");
       expect(reasonText(tEn, "en", "unsure-word", enAdj?.detail ?? null)).toBe(
-        "Can’t check this quote: the scan may have misread “£2.4 million”. Check it on the page.",
+        "Can’t check this quote: “£2.4 million” was read from a scan or picture. Compare it with the original.",
       );
 
       const enSep = byText(enSeparateLine);
       expect(reasonText(tEn, "en", "unsure-word", enSep?.detail ?? null)).toBe(
-        "Can’t check this quote: the scan may have misread “55, £2.4”. Check it on the page.",
+        "Can’t check this quote: “55, £2.4” was read from a scan or picture. Compare it with the original.",
       );
       expect(reasonText(tZh, "zh-CN", "unsure-word", enSep?.detail ?? null)).toBe(
-        "无法核对这段引文：扫描件中的\u201c55、£2.4\u201d可能识别有误，请对照原页核对。",
+        "无法核对这段引文：\u201c55、£2.4\u201d识别自扫描件或图片，请对照原件核对。",
       );
     } finally {
       await agent.close();

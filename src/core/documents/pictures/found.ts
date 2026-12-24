@@ -38,8 +38,11 @@ export interface TextBox {
   bottom: number;
 }
 
-export type PictureToRead = DocumentPicture &
-  ({ picture: PagePicture; ownText: TextBox[] } | { file: Uint8Array });
+/** `ownPixels`: how many pixels its file has of it, which may be enlarged to be read; if known. */
+export type PictureToRead = DocumentPicture & { ownPixels?: number } & (
+    | { picture: PagePicture; ownText: TextBox[] }
+    | { file: Uint8Array }
+  );
 
 /** What a look for the next picture found: one, none yet, or that there are no more. */
 export type NextPicture = { found: PictureToRead } | { looking: true };
