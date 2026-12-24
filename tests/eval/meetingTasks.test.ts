@@ -4,7 +4,12 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { CALL_IDS, type CallId, readCall } from "../../eval/ownAiLive/meetingTasks/call";
 import { noteEntries } from "../../eval/ownAiLive/meetingTasks/noteEntries";
-import { isWhole, renderScores, scoreNote } from "../../eval/ownAiLive/meetingTasks/score";
+import {
+  isWhole,
+  renderScores,
+  scoreNote,
+  taskShape,
+} from "../../eval/ownAiLive/meetingTasks/score";
 import { TRUTH } from "../../eval/ownAiLive/meetingTasks/truth";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
@@ -186,6 +191,36 @@ Owen books the goods lift for the 11th. The floor is down.
     expect(byId(score, "t1")).toMatchObject({ who: "right", day: "right" });
     expect(byId(score, "t11")).toMatchObject({ who: "right", day: "right" });
     expect(byId(score, "c1")).toMatchObject({ who: "none", day: "right", stale: null });
+  });
+
+  test("a name alone above a list says whose tasks those are, and the shape of the lists is told", () => {
+    const grouped = scored(
+      "en-customer",
+      `## Action items
+Me
+
+- Send Grace last month's uptime report: today.
+- Send a quote for the two extra licences by Wednesday.
+
+**Daniel**
+
+- Send me the list of everyone who has left by Thursday.
+
+Each branch (Grace agreed)
+
+- Check its own opening hours in the system by 15 January.
+`,
+    );
+    for (const id of ["t1", "t2", "t4", "t5"]) {
+      expect(byId(grouped, id)).toMatchObject({ who: "right", day: "right", listed: true });
+    }
+    expect(taskShape(grouped.note.entries)).toBe("bullets, in 3 groups");
+    const table = "## 待办\n| 事项 | 负责人 |\n| --- | --- |\n| 写公众号预告文章 | 周哲 |";
+    expect(taskShape(scored("zh-weekly", table).note.entries)).toBe("table");
+    expect(taskShape(scored("zh-weekly", "## 待办\n- [x] 周哲：写预告").note.entries)).toBe(
+      "checklist",
+    );
+    expect(taskShape(scored("zh-weekly", "## 概要\n周哲写预告。").note.entries)).toBe("no list");
   });
 
   test("the wrong person with the wrong day is another task, shown beside the missing one", () => {

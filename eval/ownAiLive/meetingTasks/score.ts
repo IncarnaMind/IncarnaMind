@@ -149,6 +149,39 @@ const OWNER = /^([^:：]{1,40})[:：]/u;
 const TAKEN_BACK =
   /cancel|drop|no longer|not needed|not? need|instead|unnecessary|off the list|scrap|called off|won't|will not|取消|不用|不再|不弄|不需要|无需|不必|作罢|放弃/i;
 
+/** “Me”, “Grace:” or “Each branch” alone on the line above a list: whose tasks those are. */
+function leadsOf(entries: readonly NoteEntry[]): Map<NoteEntry, string> {
+  const place = (entry: NoteEntry) => entry.under.join(" / ");
+  const leads = new Map<NoteEntry, string>();
+  let lead: string | null = null;
+  for (const [at, entry] of entries.entries()) {
+    const next = entries[at + 1];
+    if (!entry.listed) {
+      const alone = entry.text.length < 40 && !/[.!?。！？]$/u.test(entry.text);
+      lead = alone && next?.listed && place(next) === place(entry) ? entry.text : null;
+    } else if (lead !== null) leads.set(entry, lead);
+  }
+  return leads;
+}
+
+/** What the tasks stand in: whether the User has a list to tick (#3602). */
+export function taskShape(entries: readonly NoteEntry[]): string {
+  const listed = entries.filter((entry) => entry.listed);
+  if (listed.length === 0) return "no list";
+  const leads = leadsOf(entries);
+  const groups = new Set(listed.map((entry) => leads.get(entry) ?? entry.under.join(" / ")));
+  const kinds = new Set(
+    listed.map((entry) =>
+      typeof entry.done === "boolean"
+        ? "checklist"
+        : entry.text.includes(" | ")
+          ? "table"
+          : "bullets",
+    ),
+  );
+  return `${[...kinds].join(" and ")}${groups.size > 1 ? `, in ${groups.size} groups` : ""}`;
+}
+
 export function scoreNote(note: ScoredNote): NoteScore {
   const call = readCall(note.call);
   const truth = TRUTH[note.call];
@@ -161,8 +194,13 @@ export function scoreNote(note: ScoredNote): NoteScore {
     ["each", ...Object.keys(truth.people)].filter((each) => each !== who);
   const titles = note.entries.map((entry) => entry.under[0]);
   const title = titles.every((each) => each === titles[0]) ? titles[0] : undefined;
+  const leads = leadsOf(note.entries);
   const wordsOf = (entry: NoteEntry) =>
-    [entry.text, ...(title === undefined ? entry.under : entry.under.slice(1))].join(" / ");
+    [
+      entry.text,
+      ...(title === undefined ? entry.under : entry.under.slice(1)),
+      ...(leads.has(entry) ? [leads.get(entry)] : []),
+    ].join(" / ");
 
   /** The part of an entry with several tasks in it that is about this one. */
   const partOf = (entry: NoteEntry, item: TruthItem): string => {
@@ -184,7 +222,7 @@ export function scoreNote(note: ScoredNote): NoteScore {
     const asLabel = (text: string) =>
       (number && new RegExp(`(?:Speaker|发言人|说话人) ?${number}(?!\\d)`, "i").test(text)) ||
       (label === "Them" && /\bthem\b|the other side|customer|对方|客户/i.test(text));
-    const owner = OWNER.exec(entry.text)?.[1];
+    const owner = leads.get(entry) ?? OWNER.exec(entry.text)?.[1];
     if (owner) {
       if (names(who).test(owner)) return "right";
       if (asLabel(owner)) return "label";
@@ -320,8 +358,8 @@ const count = (scores: readonly ItemScore[], is: (each: ItemScore) => boolean) =
 
 export function renderScores(scores: readonly NoteScore[]): string {
   const out = [
-    "| Call | Seconds | There | Right person | Right day | All right | In a task list | Stale | Listed twice | Not a task, listed | In no truth item, listed | Cited at the right place |",
-    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    "| Call | Seconds | There | Right person | Right day | All right | In a task list | Tasks stand in | Stale | Listed twice | Not a task, listed | In no truth item, listed | Cited at the right place |",
+    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |",
   ];
   for (const { note, must, falseTasks, twice, unmatched } of scores) {
     const there = must.filter((each) => each.entry !== null);
@@ -333,7 +371,7 @@ export function renderScores(scores: readonly NoteScore[]): string {
       )} | ${count(
         must.filter((each) => each.item.day),
         (each) => each.day === "right",
-      )} | ${count(must, isWhole)} | ${count(must, (each) => each.listed)} | ${must.filter((each) => each.stale).length} | ${twice.length} | ${falseTasks.length} | ${unmatched.length} | ${cited.length === 0 ? "no Citations" : `${cited.filter((each) => each.cited).length} of ${cited.length}`} |`,
+      )} | ${count(must, isWhole)} | ${count(must, (each) => each.listed)} | ${taskShape(note.entries)} | ${must.filter((each) => each.stale).length} | ${twice.length} | ${falseTasks.length} | ${unmatched.length} | ${cited.length === 0 ? "no Citations" : `${cited.filter((each) => each.cited).length} of ${cited.length}`} |`,
     );
   }
   for (const [

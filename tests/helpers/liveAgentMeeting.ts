@@ -1,9 +1,15 @@
+import { vi } from "vitest";
 import type { CoreAdapters } from "../../src/core/adapters";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { createFakeCloud } from "../../src/core/transcription/fakeCloud";
 import { agentsAdapter } from "./agents";
 import { createTempDataFolder, manualClock, startCore, type TestAdapters } from "./core";
-import { inProcessTranscriber, NO_TRANSCRIPTION_FILES, until } from "./transcription";
+import {
+  inProcessTranscriber,
+  NO_TRANSCRIPTION_FILES,
+  transcriptFileLines,
+  until,
+} from "./transcription";
 
 /** `more`: adapters of the test's own, such as the User's own AI run in the background. */
 export async function startLiveAgentMeeting(
@@ -61,10 +67,15 @@ export async function startLiveAgentMeeting(
   };
   /** The User says a line too, so the Transcript has “Me”. */
   const sayMine = async () => {
-    const { lines: before } = await until(core, meeting.id, () => true);
     await core.setMeetingMicrophone({ meetingId: meeting.id, paused: false });
     push(2500, "microphone");
-    await until(core, meeting.id, (m) => m.lines > before);
+    await vi.waitFor(
+      () => {
+        const said = transcriptFileLines(dir, meeting.id);
+        if (!said.some((line) => line.speaker === "Me")) throw new Error("No line of the User's.");
+      },
+      { timeout: 20_000, interval: 20 },
+    );
   };
   const summary = async () => (await core.listMeetings()).find((m) => m.id === meeting.id)?.summary;
   return { dir, core, pairing, adapters, meeting, push, sayMine, summary };

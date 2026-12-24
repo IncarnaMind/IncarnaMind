@@ -16,7 +16,7 @@ import { runWholeNoteCheck, wholeNoteCheckFailureMessage } from "../wholeNoteChe
 import { type AfterAgain, afterAgain, editAsUser, isKept, type UsersEdits } from "./again";
 import { type Call, type CallId, readCall } from "./call";
 import { entriesAsText, noteEntries } from "./noteEntries";
-import { renderScores, type ScoredNote, scoreNote } from "./score";
+import { renderScores, type ScoredNote, scoreNote, taskShape } from "./score";
 
 export interface MeetingTasksRun extends ScoredNote {
   minutes: number;
@@ -158,7 +158,7 @@ async function runCall(
       seconds = secondsOf(await writeNotes());
     } else {
       errors.push(
-        "The first notes have no list under a heading of tasks with three of their own: not pressed again",
+        `No list in the first notes has three tasks of their own (they stand in: ${taskShape(had)}): not pressed again`,
       );
     }
   }
