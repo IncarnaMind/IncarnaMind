@@ -157,10 +157,16 @@ export const isMeetingNotesPurpose = (
 /** Whether this request tells the AI `USER_TOKEN` for the User (#4864). */
 export const meetingTellsUserName = (
   purpose: NoteRequestPurpose | undefined,
-  meeting: { stopped?: boolean; documentId?: string | null; kind?: string } | null,
+  meeting: {
+    stopped?: boolean;
+    documentId?: string | null;
+    kind?: string;
+    noMe?: boolean;
+  } | null,
   authorName: string | null | undefined,
 ): boolean =>
   isMeetingNotesPurpose(purpose) &&
+  !meeting?.noMe &&
   Boolean(meeting?.stopped && meeting.documentId && meeting.kind !== "memo") &&
   (authorName?.trim() ?? "") !== "";
 

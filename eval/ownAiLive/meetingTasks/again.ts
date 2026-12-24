@@ -49,7 +49,7 @@ function asChecklist(list: NodeJSON, ticked: ReadonlySet<string>): NodeJSON {
 }
 
 /**
- * The User makes the list of tasks a checklist, ticks two of them and adds words to a third. A
+ * The User makes the list under a heading of tasks a checklist, ticks two of them and adds words to a third. A
  * task written with others in one item is left alone: ticking it would say more than that task.
  */
 export function editAsUser(
@@ -57,6 +57,7 @@ export function editAsUser(
   notes: { call: CallId; heldOn: string; entries: NoteEntry[] },
 ): { edits: UsersEdits; update: Uint8Array } | null {
   const { must } = scoreNote({ ...notes, seconds: 0 });
+  const listed = new Set(notes.entries.flatMap((each) => (each.listed ? [each.text] : [])));
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, Uint8Array.from(snapshot.state));
@@ -74,6 +75,7 @@ export function editAsUser(
         const alone = must.flatMap(({ item, entry }) =>
           item.kind === "task" &&
           entry &&
+          listed.has(entry) &&
           items.includes(entry) &&
           must.filter((each) => each.entry === entry).length === 1
             ? [{ id: item.id, text: entry }]

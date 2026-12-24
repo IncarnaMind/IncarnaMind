@@ -129,7 +129,11 @@ async function acceptAll(core: ReturnType<typeof startCore>, mindId: string): Pr
   await client.settled();
 }
 
-async function startStoppedMeeting(runner: OwnAiRunner, authorName: string | null) {
+async function startStoppedMeeting(
+  runner: OwnAiRunner,
+  authorName: string | null,
+  userSpeaks = true,
+) {
   const started = await startLiveAgentMeeting(
     vi.fn<Summarize>(),
     false,
@@ -143,6 +147,7 @@ async function startStoppedMeeting(runner: OwnAiRunner, authorName: string | nul
   }
   started.push(4500);
   await until(started.core, started.meeting.id, (state) => state.lines >= 2);
+  if (userSpeaks) await started.sayMine();
   await started.core.stopMeeting(started.meeting.id);
   await until(
     started.core,
@@ -1191,6 +1196,31 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       started.core.close();
     }
   });
+
+  // protects=#3602: a Transcript where nobody is “Me” never tells the AI who the User is, so it can't take somebody in the room for them; fails_when=the request still explains “Me”, or tells the name's placeholder
+  test.each([null, "Dana"])(
+    "a Transcript with no line of the User's says nothing of who they are (name %s)",
+    async (name) => {
+      const runner = ownAi(async () => ({ kind: "finished", reply: "Done." }));
+      const started = await startStoppedMeeting(runner.adapter, name, false);
+      try {
+        const { ended } = watchEvents(started.core);
+        const ask = await started.core.askInNote({
+          mindId: started.meeting.mindId,
+          words: translate("en", "meetings.foot.writeNotesRequest"),
+          purpose: { kind: "meeting-notes" },
+        });
+        await ended(ask.kind === "started" ? ask.turnId : undefined);
+        const prompt = runner.runs[0]?.prompt ?? "";
+        expect(prompt).toContain("numbered speakers (Speaker 2, 发言人 2) are unnamed");
+        expect(prompt).not.toContain("“Me”");
+        expect(prompt).not.toContain("first person");
+        expect(prompt).not.toContain(USER_TOKEN);
+      } finally {
+        started.core.close();
+      }
+    },
+  );
 
   // protects=#4864: Chinese names take no space next to Western punctuation or emphasis marks (* _ ~), and Dana gets a space outside matching emphasis marks or before **负责**
   test("Chinese and Latin name spacing matches zh-CN rules in Note and reply", async () => {

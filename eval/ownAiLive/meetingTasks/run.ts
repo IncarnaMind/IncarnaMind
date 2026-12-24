@@ -157,7 +157,9 @@ async function runCall(
       first = { firstSeconds: seconds, firstNoteText: entriesAsText(had), edits: edited.edits };
       seconds = secondsOf(await writeNotes());
     } else {
-      errors.push("The first notes have no list with three tasks of their own: not pressed again");
+      errors.push(
+        "The first notes have no list under a heading of tasks with three of their own: not pressed again",
+      );
     }
   }
   let checked: ScoredNote["checked"] = null;

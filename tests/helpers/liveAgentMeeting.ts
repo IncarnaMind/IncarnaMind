@@ -59,6 +59,13 @@ export async function startLiveAgentMeeting(
       capture.push(side, 500, quiet);
     }
   };
+  /** The User says a line too, so the Transcript has “Me”. */
+  const sayMine = async () => {
+    const { lines: before } = await until(core, meeting.id, () => true);
+    await core.setMeetingMicrophone({ meetingId: meeting.id, paused: false });
+    push(2500, "microphone");
+    await until(core, meeting.id, (m) => m.lines > before);
+  };
   const summary = async () => (await core.listMeetings()).find((m) => m.id === meeting.id)?.summary;
-  return { dir, core, pairing, adapters, meeting, push, summary };
+  return { dir, core, pairing, adapters, meeting, push, sayMine, summary };
 }
