@@ -27,24 +27,26 @@ import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } fr
 const CASES = [
   {
     language: "en",
-    prices: "Price list 2026. Shelf: 38.50 each. Locker: 58.00 each. Chair: 19.80 each.",
+    prices:
+      "Price list 2026. Shelf: 38.50 each. Locker: 58.00 each. Chair: 19.80 each. VAT is 20%.",
     intro: "Thank you for your request. Our prices are below.",
     items: ["Shelf", "Locker", "Chair"],
     head: ["Item", "Quantity", "Unit price", "Amount"],
     totals: ["Subtotal", "VAT at 20%", "Total including VAT"],
     amount: "Total in words: five thousand three hundred and thirty-five pounds and twenty pence.",
-    adds: "4 add up",
+    adds: "3 add up",
     line: "The rows above add to 4,446.00",
   },
   {
     language: "zh-CN",
-    prices: "2026 年价目表。墙架每个 38.50 元。储物柜每个 58.00 元。椅子每把 19.80 元。",
+    prices:
+      "2026 年价目表。墙架每个 38.50 元。储物柜每个 58.00 元。椅子每把 19.80 元。增值税税率为 20%。",
     intro: "感谢询价，报价如下。",
     items: ["墙架", "储物柜", "椅子"],
     head: ["名称", "数量", "单价", "金额"],
     totals: ["小计", "增值税 20%", "价税合计"],
     amount: "金额大写：人民币伍仟叁佰叁拾伍元贰角整。",
-    adds: "4 处计算无误",
+    adds: "3 处计算无误",
     line: "上面各行相加为 4,446.00",
   },
 ] as const;
@@ -78,8 +80,8 @@ for (const words of CASES) {
     await writeOwnAiCheckConfig(scenario, {
       figuresMeant: true,
       truth: [
-        ...words.items.map((match) => ({ match, verdict: "supported" })),
-        { match: words.intro, verdict: "nothing to check" },
+        ...[...words.items, words.totals[1]].map((match) => ({ match, verdict: "supported" })),
+        ...[words.intro, words.head[0]].map((match) => ({ match, verdict: "nothing to check" })),
         { match: "", verdict: "not found" },
       ],
     });
