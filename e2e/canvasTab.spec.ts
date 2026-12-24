@@ -173,9 +173,9 @@ test("a Canvas says it is not checked against the User's files, follows the wind
     });
 
     await openFromAllByKey(window, `canvas:${canvasId}`);
-    const url = await showCanvasTab(window, canvasId);
+    const second = await showCanvasTab(window, canvasId);
     await expect
-      .poll(() => inCanvas(app, url, "document.getElementById('summary')?.textContent ?? null"))
+      .poll(() => inCanvas(app, second, "document.getElementById('summary')?.textContent ?? null"))
       .toContain("Shorter.");
 
     // Its first version, read in its own tab, beside what is there now, then put back.
@@ -207,14 +207,9 @@ test("a Canvas says it is not checked against the User's files, follows the wind
     await pointAndClick(window, earlier.getByTestId("version-bar-put-back"));
     await expect(earlier).toHaveCount(0);
     await expect(window.getByTestId("canvas-view")).toHaveAttribute("data-canvas-version", "3");
+    const url = await showCanvasTab(window, canvasId);
     await expect
-      .poll(async () =>
-        inCanvas(
-          app,
-          await showCanvasTab(window, canvasId),
-          "document.getElementById('summary')?.textContent ?? null",
-        ),
-      )
+      .poll(() => inCanvas(app, url, "document.getElementById('summary')?.textContent ?? null"))
       .toContain("The first draft.");
 
     const unchecked = window.getByTestId("canvas-unchecked");
