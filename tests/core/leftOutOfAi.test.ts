@@ -39,8 +39,8 @@ const LANGUAGES = [
     middle: `The dredging of the harbour cost €4.2 million, and ${SECRETS.paragraph} pays for it.`,
     yes: "Yes",
     ask: "Which company pays for the dredging of the harbour?",
-    one: "(the User left this paragraph out of what an AI is given)",
-    many: "(the User left these out of what an AI is given)",
+    one: "(the User's own paragraph stands here, complete, but switched off for AI, so you aren't given its text; leave it, and don't call it empty or a placeholder)",
+    many: "(the User's own paragraphs stand here, complete, but switched off for AI, so you aren't given their text; leave them, and don't call them empty or placeholders)",
     refused:
       "The User left ¶2 out of what an AI is given, so it can’t be changed here. Leave it where it is. If they want it changed, they can turn on “Include your text in Question context” in the paragraph’s menu, or select the words and ask.",
   },
@@ -51,8 +51,8 @@ const LANGUAGES = [
     middle: `港口疏浚工程费用为420万欧元，由${SECRETS.paragraph}公司支付。`,
     yes: "是",
     ask: "港口疏浚工程由哪家公司支付费用？",
-    one: "（用户没有把这段给 AI 看）",
-    many: "（用户没有把这几段给 AI 看）",
+    one: "（这里是用户自己写的一段，内容完整，只是没有给 AI 看，所以你看不到文字；请让它留在原处，不要说它是空的或占位内容）",
+    many: "（这里是用户自己写的几段，内容完整，只是没有给 AI 看，所以你看不到文字；请让它们留在原处，不要说它们是空的或占位内容）",
     refused:
       "用户没有把 ¶2 给 AI 看，所以这里不能改它，请让它留在原处。用户若想改，可以在该段的菜单里打开“提问时包含你写的内容”，或选中文字再提问。",
   },
@@ -518,6 +518,19 @@ describe.each(LANGUAGES)("what the User left out of what an AI is given ($langua
     await client.settled();
     expect(readMind(client).textContent).toContain("14");
     expect(readMind(client).textContent).toContain(SECRETS.table);
+  }, 60_000);
+
+  // protects=each paragraph left out is told once; fails_when=the line of those before a table with no name of its own takes in the table's first cell, which the table tells too
+  it("is told once when it is a table's first cell", async () => {
+    const { launch, noteOf } = await asked(words, async () => undefined);
+    const agent = await connectLegacyAgent(launch);
+    const { attrs: _, ...grid } = table("Berths");
+    const [cells] = grid.content ?? [];
+    cells?.content?.unshift({ type: "tableHeader", content: [off(note(SECRETS.table))] });
+    const { id: mindId } = await noteOf("Harbour", [off(note(middle)), grid, note(last)]);
+    const { text } = await called(agent, "read_mind", { mindId, named: true });
+    expect(text.split(words.one)).toHaveLength(3);
+    expect(text).not.toContain(words.many);
   }, 60_000);
 
   // protects=ADR-0022: what a table left out holds can't be asked for by its handle in text added after it; fails_when=the added text takes the table's footnote, which the AI then reads
