@@ -179,8 +179,8 @@ export function createCheckRulesTracker(deps: {
   conversationFiles?: boolean;
   /** Resolves the mirrored subfolder name currently active for this conversation (#4392). */
   libraryDir?: () => string | null;
-  /** The languages of the Documents a check in this Folder reads, when more than one (#5036). */
-  languages?: (folderId: string | null) => string | undefined;
+  /** The languages to search in for this Note, when they aren't just the one it is in (#5036). */
+  languages?: (mindId: string, folderId: string | null) => string | undefined;
   /** The rules the session's own instructions hold, once its agent has them there (#4036). */
   sessionRules?: () => JudgingRules | undefined;
 }): CheckRulesTracker {
@@ -203,7 +203,7 @@ export function createCheckRulesTracker(deps: {
   return {
     howFor(mindId, rawNeed, way) {
       const activeDir = deps.conversationFiles ? (deps.libraryDir?.() ?? undefined) : undefined;
-      const languages = deps.languages?.(rawNeed.folderId);
+      const languages = deps.languages?.(mindId, rawNeed.folderId);
       const need: JudgingRules = {
         ...rawNeed,
         ...(deps.conversationFiles && { conversationFiles: true }),

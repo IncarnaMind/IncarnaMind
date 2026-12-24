@@ -768,3 +768,51 @@ test("the Note's line says which Supported sentences were worked out, with every
   expect(claimWash({ state: "own-view" }, stated, true)).toBeNull();
   expect(claimWash({ state: "needs-recheck", why: "edited" }, reached, true)).toBeNull();
 });
+
+describe.each([
+  [
+    "en",
+    "Harwick's revenue was $1.24 billion.",
+    "哈威克本年度营业收入为12.4亿美元。",
+    "The report gives revenue of $1.24 billion for the year.",
+    "报告写明，全年营业收入为12.4亿美元。",
+  ],
+  [
+    "zh-CN",
+    "哈威克的营收为12.4亿美元。",
+    "Revenue for the year was $1.24 billion.",
+    "报告写明，全年营业收入为12.4亿美元。",
+    "The report gives revenue of $1.24 billion for the year.",
+  ],
+] as const)(
+  "a right sentence on a quote in another language (%s)",
+  (language, sentence, quote, says, unread) => {
+    const supported = (quotes: readonly string[], said: string | null) =>
+      checkOf(sentence, wholePart(sentence, { evidence: quotes.map(passage), says: said }));
+
+    test("has what the quote states above the quote, apart from it", async () => {
+      await card(language, sentence, supported([quote], says), { state: "supported" });
+      expect(texts("claim-says")).toEqual([says]);
+      expect(texts("claim-quote")).toEqual([quote]);
+      expect(order(["claim-says", "claim-quote"])).toEqual(["claim-says", "claim-quote"]);
+      expect(
+        container.querySelector('[data-testid="claim-says"]')?.closest(".citation-card-quote"),
+      ).toBeNull();
+    });
+
+    test("has only its quote where the AI said nothing or said it in the quote's language", async () => {
+      for (const said of [null, unread]) {
+        await card(language, sentence, supported([quote], said), { state: "supported" });
+        expect(texts("claim-says")).toEqual([]);
+        expect(texts("claim-quote")).toEqual([quote]);
+      }
+    });
+
+    test("says nothing beside a quote in its own language, or once it needs checking again", async () => {
+      await card(language, sentence, supported([sentence], says), { state: "supported" });
+      expect(texts("claim-says")).toEqual([]);
+      await card(language, sentence, supported([quote], says), { state: "needs-recheck" });
+      expect(texts("claim-says")).toEqual([]);
+    });
+  },
+);

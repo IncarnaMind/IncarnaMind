@@ -14,6 +14,7 @@ import { citeTag } from "../citations";
 import { allDocumentsOfGrant } from "../conversationFilesSession";
 import { fitCheckTaskPassages } from "../fitWorkbookPassages";
 import { createMonthGaps } from "../monthGaps";
+import { otherFiguresIn } from "../otherLanguageSearch";
 import { RULES_GIVEN } from "../ownCheck";
 import { isSheetFile, textPeriods } from "../ownPeriodPassages";
 import { PassageStatements } from "../passageStatements";
@@ -102,6 +103,7 @@ export function createCheckSheets(
       scope,
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
+      otherFigures: otherFiguresIn(deps.searchableLanguages?.(scope) ?? []),
       windowFor: batchWindowFor(),
       sheets: {
         among: (ids) =>
