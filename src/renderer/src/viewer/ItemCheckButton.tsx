@@ -50,6 +50,7 @@ import { showClaim } from "./fileClaims";
 import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
 import { marksBesideText, opensInPlace } from "./opensInPlace";
 import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
+import { useFileBlanks } from "./useFileBlanks";
 import { useItemCardProblem } from "./useItemCardProblem";
 
 export function ItemCheckButton({
@@ -294,6 +295,7 @@ export function ItemCheckButton({
     lastShown.current = { row, place: next };
     shownAt(mark.page, mark.text);
   };
+  const blanks = useFileBlanks(file, shownAt);
 
   return (
     <>
@@ -347,14 +349,14 @@ export function ItemCheckButton({
             {!unreadable && !running && file && (
               <FileCheckLines file={file} problem={cardProblem !== null} />
             )}
-            {!unreadable && !running && health && (
+            {!unreadable && !running && file && (
               <FileUnreadPlaces
                 documentId={item.kind === "file" ? item.documentId : null}
-                places={health.unreadPlaces ?? []}
-                pictures={file?.verification?.unread?.pictures}
+                file={file}
                 onShow={({ page, words }) => shownAt(page ?? null, words || null)}
               />
             )}
+            {!unreadable && !running && blanks}
             {!unreadable && !running && (
               <UnreadFilesLine
                 files={evaluation?.unread ?? []}

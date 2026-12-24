@@ -22,6 +22,9 @@ const ASKS = /[?？:：]\s*(?:\([^()]*\)|（[^（）]*）)?$/u;
 const NUMBERED =
   /^(?:[QＱ]?\d{1,3}(?:\.\d{1,3})*[.、)）:：]|[(（]\d{1,3}[)）]|\d{1,3}(?:\.\d{1,3})+\s|[一二三四五六七八九十]{1,3}、|[(（][一二三四五六七八九十]{1,3}[)）])\s*\S/u;
 
+/** A question or a label with words after it on its line. */
+const HOLDS_QUESTION = /[?？:：]\s*\S|^\s*[QＱ(（]?\d{1,3}[.、)）]/u;
+
 const MOST_WORDS = 8;
 const MOST_CHARACTERS = 16;
 
@@ -68,9 +71,13 @@ export function askedBefore(lines: readonly FormLine[], at: number): string {
 export const answerKey = (id: string, question: string, text: string): string =>
   blockTextKey(id, question + text);
 
+/** The key of the line at `at`; "" for one that has no question before it or in it, nor a box. */
 const keyAt = (lines: readonly FormLine[], at: number): string => {
   const line = lines[at];
-  return line ? answerKey(line.id, askedBefore(lines, at), line.text) : "";
+  if (!line) return "";
+  const question = askedBefore(lines, at);
+  const mayAnswer = question !== "" || boxesIn(line.text) > 0 || HOLDS_QUESTION.test(line.text);
+  return mayAnswer ? answerKey(line.id, question, line.text) : "";
 };
 
 /** A line longer than this is prose, whatever it ends in. */
@@ -79,7 +86,7 @@ export const LONGEST_LINE = 400;
 /** The key of each line that may be an answer, or hold one after its question. */
 export const answerKeysIn = (lines: readonly FormLine[]): string[] =>
   lines.flatMap(({ text, apart }, at) =>
-    apart || text.length > LONGEST_LINE ? [] : [keyAt(lines, at)],
+    apart || text.length > LONGEST_LINE ? [] : [keyAt(lines, at)].filter(Boolean),
   );
 
 /** The Blocks of those `keys` that still stand under their question. */

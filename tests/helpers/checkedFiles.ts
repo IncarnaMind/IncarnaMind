@@ -19,6 +19,8 @@ export type Verdict = (
 ) => string | { verdict: string; change: ClaimChange };
 interface Asked {
   sentences: string[];
+  /** Each sentence as the request gave it, with its table's row. */
+  given: { text: string; row?: string; column?: string; headers?: string; rowLine?: string }[];
   passages: string[];
   /** How each part of a check said its text begins and ends. */
   textEnds: Given["textEnds"][];
@@ -39,6 +41,17 @@ const checkingBy =
     const inBoth = (given.how ?? "").includes("The Documents are in");
     while (given.task && (given.sentences ?? []).length > 0) {
       asked.sentences.push(...(given.sentences ?? []).map(({ text }) => text));
+      for (const { text, row, column, frame } of given.sentences ?? []) {
+        const known = given.frames?.find(({ id }) => id === frame);
+        const { headers, rowLine } = known ?? { headers: undefined, rowLine: undefined };
+        asked.given.push({
+          text,
+          ...(row && { row }),
+          ...(column && { column }),
+          ...(headers && { headers }),
+          ...(rowLine && { rowLine }),
+        });
+      }
       asked.textEnds.push(given.textEnds);
       for (const { text, clauses } of given.sentences ?? []) asked.clauses[text] = clauses;
       asked.how.push(given.how ?? "");
@@ -78,7 +91,14 @@ const checkingBy =
 
 /** A core whose Claude Code answers each line by `verdict`, on the data an earlier one left. */
 export async function checkingCore(verdict: Verdict, dataDir?: string, now?: () => Date) {
-  const asked: Asked = { sentences: [], passages: [], textEnds: [], clauses: {}, how: [] };
+  const asked: Asked = {
+    sentences: [],
+    given: [],
+    passages: [],
+    textEnds: [],
+    clauses: {},
+    how: [],
+  };
   const own = runner(checkingBy(verdict, asked));
   const started = await startAgentsCore(
     checkingModel({}, []),

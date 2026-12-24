@@ -63,5 +63,8 @@ test("an answer left out stands while it and its question read as they did", () 
   const standing = (now: FormLine[]) => [...standingAnswers(() => now, keys)];
   expect(standing(lines)).toContain("b");
   expect(standing([line("a", "Certified?"), line("b", "Yes")])).toEqual([]);
-  expect(standing([line("a", "Insured?"), line("b", "No")])).toEqual(["a"]);
+  expect(standing([line("a", "Insured?"), line("b", "No")])).toEqual([]);
+  // A line that answers nothing has no key here: a reference list's would leave it out (#4244).
+  expect(answerKeysIn([line("a", "The ferry runs daily."), line("b", "Yes")])).toEqual([]);
+  expect(answerKeysIn([line("a", "Insured? Yes"), line("b", "☒ Yes ☐ No")])).toHaveLength(2);
 });

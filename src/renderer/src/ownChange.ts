@@ -59,6 +59,7 @@ export function changeAt(editor: Editor, mindId: string): ShownClaim | null {
 const REFUSED_LINE: Record<Exclude<ChangeRefused, "none">, MessageKey> = {
   changed: "error.check.partChanged",
   inside: "claim.change.inside",
+  choice: "claim.change.dropDown",
   review: "claim.change.underReview",
   editing: "edit.problem.busy",
   checking: "error.check.partChecking",

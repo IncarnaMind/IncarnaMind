@@ -30,6 +30,7 @@ import { unreadForCard } from "../unreadInChecks";
 import { AddedDocumentsLine } from "./AddedDocumentsLine";
 import { AnswerError } from "./AnswerView";
 import { AskedCheckLine } from "./AskedCheckLine";
+import { BlankAnswersRow } from "./BlankAnswersRow";
 import { CheckCardHead, checkedByOf } from "./CheckCardHead";
 import { CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
@@ -125,6 +126,7 @@ export function HealthCard({
     return t(count === 1 ? `${key}.one` : key, { count: format(count) });
   };
   const rows = checkRows(health);
+  const blanks = health.blankAnswers ?? [];
   const placesOf = (row: CheckRow): readonly number[] =>
     rows.find((each) => each.row === row)?.places ?? [];
   // The card keeps the height it opened with while a check runs (#2313): what the check's end
@@ -143,7 +145,7 @@ export function HealthCard({
 
   const rowsRef = useRef<HTMLDivElement>(null);
   const cardOver = () => rowsRef.current?.closest(".check-card") ?? null;
-  const goToUnread = ({ at }: Pick<UnreadPlace, "at">) => {
+  const goToPlace = ({ at }: Pick<UnreadPlace, "at">) => {
     if (editor.isDestroyed) return;
     const { doc } = editor.state;
     const node = at < doc.content.size ? doc.nodeAt(at) : null;
@@ -287,7 +289,18 @@ export function HealthCard({
           <UnreadPlacesRow
             places={state.unreadPlaces}
             testId="health-unread-places"
-            onShow={goToUnread}
+            onShow={goToPlace}
+          />
+        )}
+        {stage?.kind !== "checking" && (health.checkedAt ?? health.lastCheckedAt) && (
+          <BlankAnswersRow
+            blanks={blanks}
+            testId="health-blank-answers"
+            onNext={() => {
+              const { head } = editor.state.selection;
+              const next = blanks.find(({ at }) => at > head) ?? blanks[0];
+              if (next) goToPlace(next);
+            }}
           />
         )}
       </div>

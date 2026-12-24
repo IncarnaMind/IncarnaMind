@@ -1,4 +1,5 @@
 /** What a Word import reads of content controls: those nobody filled in, and tables with some in them. */
+import type { WordAtomInfo } from "../../api";
 import { child, descendants, elements, onOff, textOf, type XmlElement } from "./xml";
 
 /** Whether a control still shows its prompt: a field to fill in, not the writer's words (#4978). */
@@ -9,6 +10,13 @@ export const isUnfilled = (sdt: XmlElement): boolean => {
 
 export const holdsUnfilled = (element: XmlElement): boolean =>
   [element, ...descendants(element, "w:sdt")].some(isUnfilled);
+
+/** What the import keeps of a control: that nobody filled it in, that it is a drop-down. */
+export function controlInfo(sdt: XmlElement, prompt = isUnfilled(sdt)): WordAtomInfo | null {
+  const properties = child(sdt, "w:sdtPr") ?? sdt;
+  const choice = ["w:dropDownList", "w:comboBox"].some((name) => child(properties, name));
+  return prompt || choice ? { ...(prompt && { prompt }), ...(choice && { choice }) } : null;
+}
 
 /**
  * A table's rows and each row's cells, past the controls and custom XML that may wrap them; the runs
