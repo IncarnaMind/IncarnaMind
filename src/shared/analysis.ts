@@ -132,6 +132,8 @@ export type AnalysisValue =
       value: number;
       /** The rows it was worked out from; absent when the code didn't name them. */
       of?: AnalysisFigureRows;
+      /** The inputs it was worked out from, where the code named several instead of rows of one. */
+      inputs?: string[];
     }
   | { kind: "table"; name: string; label: string; unit: string | null; table: AnalysisTable };
 
@@ -481,8 +483,9 @@ function value(item: unknown): AnalysisValue | null {
   if (!named.name) return null;
   if (item.kind === "figure") {
     if (!finite(item.value)) return null;
+    const inputs = Array.isArray(item.inputs) && { inputs: item.inputs.map(label) };
     if (item.of === undefined || item.of === null)
-      return { kind: "figure", ...named, value: item.value };
+      return { kind: "figure", ...named, value: item.value, ...inputs };
     const of = readFigureRows(item.of);
     return of ? { kind: "figure", ...named, value: item.value, of } : null;
   }

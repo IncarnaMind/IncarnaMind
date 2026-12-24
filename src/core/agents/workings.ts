@@ -7,7 +7,7 @@
  */
 
 import type { AnalysisLiteral } from "../../shared/analysis";
-import { workPlain } from "../../shared/plainFigures";
+import { shownCarries } from "../../shared/plainFigures";
 import type { AnalysisRuntime } from "../adapters";
 import { type AnalysisCodeRead, type AnalysisToolOptions, analysisTool } from "../analysis/tool";
 import { answerLanguage, givenList } from "../answers/calculations";
@@ -19,8 +19,10 @@ import type { CitationSource } from "../documents";
 import type { WindowedPassage } from "../documents/search";
 import { isLibraryList, type LibraryLists } from "../library/lists";
 import type { AgentCitations } from "./citations";
+import type { RunNumber } from "./ownWorking";
 import type { RunCallRead } from "./readCoverage";
-import { isNoData, NOT_DATA, quoted, versionsOf, withBackers, workedRun } from "./runBacking";
+import { writtenByRun } from "./reportCheckInputs";
+import { isNoData, quoted, restingOn, withBackers, workedRun } from "./runBacking";
 import {
   figuresFrom,
   type RunGives,
@@ -28,9 +30,10 @@ import {
   type SaidOfSentence,
   type SentenceRun,
 } from "./runSource";
+import { fields, words } from "./workingFields";
 import { keepStoredReport, runCallReadsFromCode, unrunAnalysisPhase } from "./workingsReads";
 
-export { keepStoredReport, NOT_DATA };
+export { keepStoredReport };
 
 /** What a pairing may read now, as a run over the Library's lists reads it. */
 export interface AgentReach {
@@ -130,11 +133,6 @@ const NO_FILE =
 export const pythonRuns = (runtime: AnalysisRuntime | undefined): runtime is AnalysisRuntime =>
   runtime?.languages.some((each) => each.language === "python") === true;
 
-const fields = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-
 /** What an agent may read now. */
 interface ReachedIds {
   documentIds: ReadonlySet<string>;
@@ -147,7 +145,12 @@ const within = (read: AgentReach, reach: ReachedIds): boolean =>
   read.folderIds.every((each) => reach.folderIds.has(each)) &&
   read.mindIds.every((each) => reach.mindIds.has(each));
 
-const words = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+/** The check a report is of, and what it may read. */
+interface Confirming {
+  pairingId: string;
+  mindId: string;
+  reach: ReachedIds;
+}
 
 export function createWorkOut(deps: WorkOutDeps) {
   const { workings } = deps;
@@ -281,7 +284,7 @@ export function createWorkOut(deps: WorkOutDeps) {
       worked: workedRun(run, counted, false),
       wrote: run.output.literals.filter((each) => !isNoData(each.value, rows.length)),
       unbacked: workedRun(run, counted, true),
-      gives: runGives(run),
+      gives: runGives(run, counted !== null),
       backs: new Set(),
     });
     const fullReport = `Run ${id}\n${report}`;
@@ -318,24 +321,21 @@ export function createWorkOut(deps: WorkOutDeps) {
     return within(read, reach) ? { report: stored.report, documentIds: read.documentIds } : null;
   }
 
-  /**
-   * A run this pairing had made while it checked `mindId`, as a verdict rests on it; null when it
-   * is no such thing, or read what the pairing may no longer; undefined when no run is named. A
-   * number the run's code wrote must stand in a quote cited with the verdict or `alongside`: the
-   * ones that give one are read as its rows are.
-   */
-  function confirmed(
-    id: unknown,
-    to: { pairingId: string; mindId: string; reach: ReachedIds },
-    line: string | undefined,
-    said: SaidOfSentence,
-  ): SentenceRun | null | undefined {
-    if (words(id) === "") return undefined;
-    const working = workings.made.get(words(id));
-    if (!working || working.pairingId !== to.pairingId || working.mindId !== to.mindId) return null;
-    const { read, worked, wrote, unbacked, gives, backs } = working;
-    if (!within(read, to.reach)) return null;
-    const from = figuresFrom(gives, line ?? "", said);
+  /** A run this pairing made in the check it reports on, whose Documents it may still read. */
+  const madeFor = (id: string, to: Confirming): AgentWorking | null => {
+    const working = workings.made.get(id);
+    return working?.pairingId === to.pairingId &&
+      working.mindId === to.mindId &&
+      within(working.read, to.reach)
+      ? working
+      : null;
+  };
+
+  /** What it backs beside the quotes that give the numbers its code wrote. */
+  function withItsNumbers(
+    { worked, wrote, unbacked }: AgentWorking,
+    said: Pick<SaidOfSentence, "cited" | "alongside">,
+  ): { whole: Worked; backers: Citation[] } {
     const giving = (citations: readonly Citation[], values: typeof wrote) =>
       citations.filter(({ quote }) => values.some((each) => quoted(each.value, [quote])));
     const own = giving(said.cited, wrote);
@@ -346,100 +346,75 @@ export function createWorkOut(deps: WorkOutDeps) {
     const backers = [...own, ...giving(said.alongside, without(own))];
     const left = without(backers);
     const detail = [...new Set(left.map((each) => each.text))].join(", ");
-    const ran = left.length === 0 ? worked : unbacked.ok ? unbacked : { ...unbacked, detail };
+    return {
+      whole: left.length === 0 ? worked : unbacked.ok ? unbacked : { ...unbacked, detail },
+      backers,
+    };
+  }
+
+  /**
+   * A run this pairing had made while it checked `mindId`, as a verdict rests on it; null when it
+   * is no such thing, or read what the pairing may no longer; undefined when no run is named. A
+   * number the run's code wrote must stand in a quote cited with the verdict or `alongside`: the
+   * ones that give one are read as its rows are.
+   */
+  function confirmed(
+    id: unknown,
+    to: Confirming,
+    line: string | undefined,
+    said: SaidOfSentence,
+  ): SentenceRun | null | undefined {
+    if (words(id) === "") return undefined;
+    const working = madeFor(words(id), to);
+    if (!working) return null;
+    const { gives, backs } = working;
+    const from = figuresFrom(gives, line ?? "", said);
+    const { whole, backers } = withItsNumbers(working, said);
+    // A figure of rows of one sheet may compare them with another's: only where the run is shared,
+    // or the code named several, does the card show those sheets alone.
+    const named = said.onRun > 1 || [...backs].some((each) => each !== line);
+    const several = from.traced?.some((each) => (each.sheets?.length ?? 0) > 1);
+    const ran =
+      gives.oneKind && from.traced && (named || several) ? restingOn(whole, from.traced) : whole;
     return { worked: ran.ok ? withBackers(ran, from.sheet, backers) : ran, gives, backs, ...from };
   }
+
+  /** A run's number for a working of the report's (#5127), with the sheets it was worked out from. */
+  const numberOf =
+    (to: Confirming, said: Pick<SaidOfSentence, "cited" | "alongside">): RunNumber =>
+    (id, value) => {
+      const working = madeFor(id, to);
+      if (!working) return { ok: false, problem: `no run of yours in this check has the id ${id}` };
+      const { whole } = withItsNumbers(working, said);
+      if (!whole.ok) {
+        return {
+          ok: false,
+          problem:
+            writtenByRun(whole) ??
+            `${id} gave no figure a working can use: work it out in a run again`,
+        };
+      }
+      const giving = working.gives.figures.filter((each) =>
+        shownCarries(String(value), each.value),
+      );
+      if (giving.length === 0) {
+        return {
+          ok: false,
+          problem: `${id} doesn't give ${value}: give the figure as the run does`,
+        };
+      }
+      const from = giving.every((each) => each.sheets) ? restingOn(whole, giving) : whole;
+      return from.ok ? from : { ok: false, problem: `${id} gave no figure` };
+    };
 
   return {
     analyse,
     confirmed,
+    numberOf,
     reportOf,
     /** The Note a pairing is checking now: what it works out from here on is of that check. */
     checks(pairingId: string, mindId: string) {
       workings.checking.set(pairingId, mindId);
     },
   };
-}
-
-/**
- * A figure an agent worked out itself, as it gives it to `report_check` (#3393): each input's
- * number with the Citation whose quote holds it, the expression over their names and the figure
- * it gives. IncarnaMind confirms by digits that each number stands in its quote and that the
- * expression gives the figure, which reads no unit: the backing of a worked-out verdict; or what
- * doesn't hold, in words for the agent.
- */
-export function workedFrom(
-  given: unknown,
-  citationOf: (cite: unknown) => Citation | readonly Citation[] | null,
-  withVerdict: readonly Citation[] = [],
-): { ok: true; worked: Worked } | { ok: false; problem: string } {
-  const working = fields(given);
-  const expression = words(working.expression);
-  const figure = words(working.figure);
-  const inputs = givenList(working.inputs).map(fields);
-  if (inputs.length === 0 || expression === "" || figure === "") {
-    return {
-      ok: false,
-      problem:
-        "give working its inputs (name, value and cite of each), its expression and the figure it gives",
-    };
-  }
-  const problems: string[] = [];
-  const cited = inputs.flatMap((input) => {
-    const name = words(input.name) || "input";
-    const value =
-      typeof input.value === "number"
-        ? input.value
-        : words(input.value)
-          ? Number(input.value)
-          : NaN;
-    const raw = citationOf(typeof input.cite === "string" ? words(input.cite) : input.cite);
-    const citations = raw === null ? [] : Array.isArray(raw) ? raw : [raw];
-    if (!Number.isFinite(value)) {
-      problems.push(`${name}: give its value as a plain number`);
-      return [];
-    }
-    if (citations.length === 0) {
-      problems.push(
-        `${name}: give the [:…] or [cite:…] of a quote you can read now that holds its number`,
-      );
-      return [];
-    }
-    return [{ name, value, citations }];
-  });
-  if (problems.length > 0) return { ok: false, problem: problems.join("; ") };
-  const inputCitations = cited.flatMap((each) => each.citations);
-  const plainInputs = cited.map(({ name, value, citations }) => ({
-    name,
-    value,
-    quote: citations.map((each) => each.quote).join("\n"),
-  }));
-  const worked = workPlain({ inputs: plainInputs, formula: expression, shown: figure });
-  if ("problems" in worked) return { ok: false, problem: worked.problems.join("; ") };
-  const quotes = [...withVerdict, ...inputCitations].map((each) => each.quote);
-  const wrote = worked.literals.filter((each) => !isNoData(each.value, inputs.length));
-  // A quote cited with the verdict that gives a written number is read as the inputs' are: its
-  // Document's version is recorded, and must be one the check may read.
-  const backers = withVerdict.filter((c) => wrote.some((each) => quoted(each.value, [c.quote])));
-  const written = [
-    ...new Set(
-      worked.literals.flatMap((e) =>
-        isNoData(e.value, inputs.length) || quoted(e.value, quotes) ? [] : [e.text],
-      ),
-    ),
-  ];
-  if (written.length > 0) {
-    const one = written.length === 1;
-    const problem = `${written.join(", ")} ${one ? "is" : "are"} written into the expression, and no quote gives ${one ? "it" : "them"}: give ${one ? "it" : "each"} as an input with the [:…] or [cite:…] of a quote that holds ${one ? "it" : "its number"}; for a scale or a unit, give the input's value in it instead (the quote's digits moved by a power of ten); if no Document states ${one ? "it" : "them"}, report the sentence as not found`;
-    return { ok: false, problem };
-  }
-  const evidence = [...inputCitations, ...backers];
-  const documentIds = [...new Set(evidence.map((each) => each.documentId))];
-  const backing = {
-    evidence,
-    workedOut: worked.working,
-    versions: versionsOf(evidence),
-    documentIds,
-  };
-  return { ok: true, worked: { ok: true, backing } };
 }
