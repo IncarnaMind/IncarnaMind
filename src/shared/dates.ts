@@ -169,6 +169,17 @@ export function formatFullDateTime(
   return `${formatDate(date, language, options)}${BETWEEN_DAY_AND_TIME[language]}${formatTime(date, language, options)}`;
 }
 
+/** "12 Oct, 15:20", "10月12日 15:20" this year, else with the year: today's too. */
+export function formatShortDateTime(
+  moment: Moment,
+  language: Language,
+  options: DateOptions = {},
+): string {
+  const date = toDate(moment);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${formatShortDate(date, language, options)}${BETWEEN_DAY_AND_TIME[language]}${formatTime(date, language, options)}`;
+}
+
 /** "12 Oct 2026, 15:20"; "12 Oct, 15:20" this year; the time alone today. */
 export function formatDateTime(
   moment: Moment,
@@ -178,10 +189,9 @@ export function formatDateTime(
   const date = toDate(moment);
   if (Number.isNaN(date.getTime())) return "";
   const now = options.now ?? new Date();
-  const time = formatTime(date, language, options);
-  if (calendarOf(date, options.timeZone) === calendarOf(now, options.timeZone)) return time;
-  const day = formatShortDate(date, language, { ...options, now });
-  return `${day}${BETWEEN_DAY_AND_TIME[language]}${time}`;
+  return calendarOf(date, options.timeZone) === calendarOf(now, options.timeZone)
+    ? formatTime(date, language, options)
+    : formatShortDateTime(date, language, { ...options, now });
 }
 
 /**

@@ -20,7 +20,7 @@ import type { WindowedPassage } from "../documents/search";
 import { isLibraryList, type LibraryLists } from "../library/lists";
 import type { AgentCitations } from "./citations";
 import type { RunCallRead } from "./readCoverage";
-import { NOT_DATA, quoted, versionsOf, withBackers, workedRun } from "./runBacking";
+import { isNoData, NOT_DATA, quoted, versionsOf, withBackers, workedRun } from "./runBacking";
 import {
   figuresFrom,
   type RunGives,
@@ -45,7 +45,7 @@ interface AgentWorking {
   mindId: string | null;
   read: AgentReach;
   worked: Worked;
-  /** Numbers the run's code wrote itself, other than `NOT_DATA`. */
+  /** Numbers the run's code wrote itself, other than those of no data (`isNoData`). */
   wrote: readonly AnalysisLiteral[];
   /** What it backs where one of them stands in no quote cited with the verdict (#3661). */
   unbacked: Worked;
@@ -279,7 +279,7 @@ export function createWorkOut(deps: WorkOutDeps) {
         mindIds: read?.read.mindIds ?? [],
       },
       worked: workedRun(run, counted, false),
-      wrote: run.output.literals.filter((each) => !NOT_DATA.includes(each.value)),
+      wrote: run.output.literals.filter((each) => !isNoData(each.value, rows.length)),
       unbacked: workedRun(run, counted, true),
       gives: runGives(run),
       backs: new Set(),
@@ -417,14 +417,14 @@ export function workedFrom(
   const worked = workPlain({ inputs: plainInputs, formula: expression, shown: figure });
   if ("problems" in worked) return { ok: false, problem: worked.problems.join("; ") };
   const quotes = [...withVerdict, ...inputCitations].map((each) => each.quote);
-  const wrote = worked.literals.filter((each) => !NOT_DATA.includes(each.value));
+  const wrote = worked.literals.filter((each) => !isNoData(each.value, inputs.length));
   // A quote cited with the verdict that gives a written number is read as the inputs' are: its
   // Document's version is recorded, and must be one the check may read.
   const backers = withVerdict.filter((c) => wrote.some((each) => quoted(each.value, [c.quote])));
   const written = [
     ...new Set(
       worked.literals.flatMap((e) =>
-        NOT_DATA.includes(e.value) || quoted(e.value, quotes) ? [] : [e.text],
+        isNoData(e.value, inputs.length) || quoted(e.value, quotes) ? [] : [e.text],
       ),
     ),
   ];

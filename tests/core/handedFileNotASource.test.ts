@@ -4,8 +4,8 @@
  * names it, until the User cites it again, which makes it one of their own Documents. The User's
  * own search still finds it. Through the shim the app ships, as Claude Code calls it.
  */
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { translate } from "../../src/shared/i18n";
@@ -115,6 +115,23 @@ describe("a file an outside agent handed over", () => {
     await core.setNotCited(document.id, false);
     expect(await search(codex)).toContain(document.id);
     expect((await coastRow(codex))?.documents).toBe(3);
+  });
+
+  // protects=two files of one name an AI made come with nothing of where IncarnaMind keeps them; fails_when=the random id that names the item's own folder is sent as the folder that tells them apart
+  it("is never told apart by the folder IncarnaMind keeps it in", async () => {
+    const { core, coast, files, agent, handed, document } = await handedOver();
+    const again = join(files, "again", "Harbour review.pptx");
+    await mkdir(dirname(again));
+    await writeFile(again, plainDeck([{ title: "Harbour review" }, { lines: [EAST] }]));
+    const other = structured<Handed>(await handOver(agent, { path: again, folderId: coast.id }));
+    const named = (await core.listDocuments()).filter(({ name }) => name === "Harbour review");
+    expect(named.map(({ keptByApp }) => keptByApp)).toEqual([true, true]);
+    for (const { id } of named) await core.setNotCited(id, false);
+    const found = resultText(
+      await agent.callTool({ name: "search", arguments: { query: "east quay boats" } }),
+    );
+    expect(found).toContain(document.id);
+    for (const { fileId } of [handed, other]) expect(found).not.toContain(fileId);
   });
 
   // protects=an agent's run_analysis reads no rows of a handed-over workbook until the User cites it (#3492); fails_when=a figure is worked out from what an AI made, cited to it

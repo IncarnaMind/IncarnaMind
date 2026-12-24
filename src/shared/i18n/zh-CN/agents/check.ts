@@ -144,6 +144,9 @@ export const messages = {
     "你处理期间已删除：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
   "agents.check.documentsUnshared":
     "已不再与你共享：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
+  "agents.check.monthMissing":
+    "没有可读取的 {months} 工作簿，因此无法用其他月份算出整个期间的数字，也不能据此说它有误。如果有文档直接写明这个期间的数字，请只引用那处原文重新交回；否则请按 not found 交回，并在说明里写出缺的是哪个月。",
+  "agents.check.monthUnread": "{month}（“{name}”在，但无法读取）",
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
     "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",
@@ -165,11 +168,6 @@ export const messages = {
     "所给的内容只是{documents}的一部分：请先用 read_passages（cited: true）读完全文，再判断其中没有提到什么，然后重新交回这一句。",
   "agents.check.runGives":
     "这次运行没有给出 {figures}。请让运行直接给出决定这一句的数字，并在 cites 中给出代码里写的每个数字的原文；如果它已经用另一个单位给出，就照原样重新交回。",
-  "agents.check.scaleSlip":
-    "句中的 {said} 是 {saidValue}，引文或你的说明中的 {stated} 是 {statedValue}。请重新读一遍两处，连同表头注明的单位，再重新交回这一句。",
-  "agents.check.scaleSlip.ended": "第 {n} 句未核对：它的引文写的是另一个数额。",
-  "agents.check.scaleSlip.stays":
-    "句中的 {said} 仍是 {saidValue}，引文中的 {stated} 是 {statedValue}，所以这段引文不能支持这一句。请按引文实际写的内容交回结果，或引用确实写有 {said} 的原文，或用 working 给出它的算法。",
   "agents.check.runShared":
     "读了不止一个工作表的运行只能支持一句话。请给每句各做一次运行，只读这一句需要的工作表，数字所在的工作表放在最前面，并一起发出。运行要直接给出决定这一句的数字，cites 中给出代码里写的每个数字的原文。",
   "agents.check.runShared.too": "同样需要单独运行一次。",

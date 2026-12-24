@@ -14,6 +14,10 @@ import { PassageStatements } from "../../src/core/agents/passageStatements";
 import * as resultBound from "../../src/core/agents/resultBound";
 import { ANTIGRAVITY_RESULT_BYTES, RESULT_BYTES } from "../../src/core/agents/resultBound";
 import {
+  stripCiteMarkers,
+  workbookPassagesCoverCell,
+} from "../../src/core/agents/workbookCellCover";
+import {
   alignWorkbookRowBoundary,
   MAX_WHOLE_WORKBOOK_ROW_CELLS,
   WORKBOOK_CELL_PAGE_CAP,
@@ -23,8 +27,6 @@ import {
 import {
   resolveCheckTaskPassages,
   resolveWorkbookRowPassages,
-  stripCiteMarkers,
-  workbookPassagesCoverCell,
 } from "../../src/core/agents/workbookRowPassages";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";

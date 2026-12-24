@@ -58,7 +58,7 @@ export function withoutScaleSlips<R extends Reported>({
     if (before >= MOST_SENT_BACK) return [{ ...each, otherAmount: true }];
     const { said, stated } = slip;
     const values = { saidValue: inFull(slip.saidValue), statedValue: inFull(slip.statedValue) };
-    const problem = before > 0 ? "agents.check.scaleSlip.stays" : "agents.check.scaleSlip";
+    const problem = before > 0 ? "agents.scaleSlip.stays" : "agents.scaleSlip.again";
     held(n, t(problem, { said, stated, ...values }));
     return [];
   });

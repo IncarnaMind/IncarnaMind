@@ -7,46 +7,108 @@ import { mindName } from "../../shared/naming";
 import { matchingTerms } from "../answers/citing";
 import type { Mind } from "../api";
 import { keywordTerms } from "../documents/keywords";
-import type { AgentAccessDeps, AgentCheckSentence } from "./access";
+import type { AgentAccessDeps, AgentCheckFrame, AgentCheckSentence } from "./access";
+import { BEING_READ } from "./access/partPlan";
 import { byRank } from "./diversePassages";
 import { yieldTurnIfLong } from "./passagesWithPauses";
-import { answers, periodOfFile, periodsNamed, periodsOfText } from "./periodNames";
+import { answers, partFor, periodOfFile, periodsNamed, periodsOfText } from "./periodNames";
 import { FIGURE } from "./periodRowPassages";
-import { type Period, periodOfCell } from "./statedPeriods";
+import { type Period, periodOfCell, periodsIn } from "./statedPeriods";
+import { type YearOfText, yearOfText } from "./textYear";
 import { FIGURE_SEARCH_PARAMETERS } from "./workbookFigurePassages";
 import type { ResolveWorkbookPassagesDeps, WorkbookPassageCandidate } from "./workbookRowPassages";
+
+export const isSheetFile = (kind: string) => kind === "xlsx" || kind === "csv";
+
+/** A workbook, with the folder it is in. */
+export interface SheetFile {
+  readonly id: string;
+  readonly name: string;
+  readonly folder?: string;
+}
 
 /** What a check knows of the periods its text and its Documents are for. */
 export interface TextPeriods {
   readonly own: readonly Period[];
+  /** Null where the text counts by a financial year and doesn't say when that runs. */
+  readonly year: YearOfText | null;
   periodOf(documentId: string): Period | null;
+  /** The workbooks among `documentIds`. */
+  workbooks(documentIds: readonly string[]): SheetFile[];
+  /** The workbooks the check could read, did they hold anything to read. */
+  unread(): (SheetFile & { readonly reading: boolean })[];
 }
 
 export function textPeriods(
-  deps: Pick<AgentAccessDeps, "checkedDocumentOf" | "documentsNamed" | "placed" | "textEnds">,
+  deps: Pick<
+    AgentAccessDeps,
+    "checkedDocumentOf" | "documentsNamed" | "placed" | "textEnds" | "withoutPassages"
+  >,
   mind: Mind,
+  reach: () => readonly string[],
 ): TextPeriods {
   const foldersOf = (documentId: string) => deps.placed?.foldersOf(documentId) ?? [];
+  const alikeOf = (documentId: string) => deps.placed?.foldersOfAlike(documentId) ?? [];
   const checked = deps.checkedDocumentOf?.(mind.id);
-  const file = periodOfFile(mindName(mind), checked ? foldersOf(checked) : []);
+  const begins = deps.textEnds?.(mind.id)?.begins ?? "";
+  const workbooks = (documentIds: readonly string[]): SheetFile[] =>
+    deps.documentsNamed(documentIds).flatMap(({ id, name, kind }) => {
+      const [folder] = foldersOf(id);
+      return isSheetFile(kind) ? [{ id, name, ...(folder && { folder }) }] : [];
+    });
   return {
-    own: periodsOfText(file, deps.textEnds?.(mind.id)?.begins ?? ""),
+    own: periodsOfText(
+      mindName(mind),
+      checked ? foldersOf(checked) : [],
+      begins,
+      checked ? alikeOf(checked) : [],
+    ),
+    year: yearOfText(begins),
+    workbooks,
+    unread: () => {
+      const status = new Map(deps.withoutPassages?.(reach()).map((each) => [each.id, each.status]));
+      return workbooks([...status.keys()]).map((file) => {
+        const own = status.get(file.id);
+        return { ...file, reading: own !== undefined && BEING_READ.has(own) };
+      });
+    },
     periodOf: (documentId) => {
       const [document] = deps.documentsNamed([documentId]);
-      return document ? periodOfFile(document.name, foldersOf(documentId)) : null;
+      return document
+        ? periodOfFile(document.name, foldersOf(documentId), alikeOf(documentId))
+        : null;
     },
   };
 }
 
+/** The period a table is for, where its caption or its nearest heading gives one with a year. */
+function periodOfTable(frame: AgentCheckFrame | undefined): Period | undefined {
+  const above = [frame?.table ?? "", ...(frame?.heading?.split(" › ").reverse() ?? [])];
+  for (const text of above) {
+    const [stated, ...others] = periodsIn(text).periods;
+    if (stated?.year !== undefined) return others.length === 0 ? stated : undefined;
+  }
+  return undefined;
+}
+
 /** The periods a sentence's figure may be of: its text's own, and those it names. */
-function periodsAsked(sentence: AgentCheckSentence, own: readonly Period[]): Period[] {
-  const inCell = [sentence.column, sentence.row].flatMap((each) => {
-    const period = each && sentence.cell ? periodOfCell(each) : null;
-    return period?.part ? [{ ...own[0], ...period }] : [];
-  });
-  if (inCell.length > 0) return inCell;
+export function periodsAsked(
+  sentence: AgentCheckSentence,
+  own: readonly Period[],
+  frame: AgentCheckFrame | undefined,
+): Period[] {
   const named = periodsNamed(sentence.text, own[0]);
-  return FIGURE.test(sentence.text) || named.length > 0 ? [...own, ...named] : [];
+  const ofText = FIGURE.test(sentence.text) || named.length > 0 ? [...own, ...named] : [];
+  const byTable = periodOfTable(frame) ?? own[0];
+  const headed = (cells: readonly (string | undefined)[]) =>
+    cells.flatMap((cell) => {
+      const period = cell ? periodOfCell(cell) : null;
+      return period?.part ? [{ ...partFor(period.part, byTable), ...period }] : [];
+    });
+  const ofCell = headed([sentence.column, sentence.row]);
+  if (ofCell.length > 0) return ofCell;
+  // A file's table is asked by the row, so its figures are of every period the columns name.
+  return [...headed((frame?.headers ?? frame?.firstRow ?? "").split("|")), ...ofText];
 }
 
 /** Puts, among the Passages picked for sentence `at`, those of its periods over the weakest. */
@@ -60,7 +122,10 @@ export async function ownPeriodSwap<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
   found: readonly (readonly P[])[],
   queryOf: (sentence: AgentCheckSentence) => string,
-  deps: Pick<ResolveWorkbookPassagesDeps<P>, "periods" | "scope" | "search" | "sheets">,
+  deps: Pick<
+    ResolveWorkbookPassagesDeps<P>,
+    "frameById" | "periods" | "scope" | "search" | "sheets"
+  >,
 ): Promise<PeriodSwap<P>> {
   const { periods, scope } = deps;
   const unchanged: PeriodSwap<P> = (_at, _inScope, picked) => picked;
@@ -97,9 +162,17 @@ export async function ownPeriodSwap<P extends WorkbookPassageCandidate>(
     hitsOf.set(key, hits);
     return hits;
   };
-  const askedOf = sentences.map((sentence) => periodsAsked(sentence, periods.own));
+  const askedOf = sentences.map((sentence) =>
+    periodsAsked(sentence, periods.own, deps.frameById.get(sentence.frame ?? Number.NaN)),
+  );
   const best = new Map<number, readonly (readonly [asked: Period, passages: readonly P[]])[]>();
+  const sharesWith = (sentence: AgentCheckSentence) => {
+    const terms = keywordTerms(queryOf(sentence)).filter((term) => /\p{L}/u.test(term));
+    return (passage: P) => matchingTerms(terms, passage.text ?? "").length;
+  };
   for (const [at, sentence] of sentences.entries()) {
+    const shares = sharesWith(sentence);
+    const most = (passages: readonly P[]) => Math.max(0, ...passages.map(shares));
     const forEach: (readonly [Period, readonly P[]])[] = [];
     for (const asked of askedOf[at] ?? []) {
       const holding = scope.filter((id) => {
@@ -108,11 +181,13 @@ export async function ownPeriodSwap<P extends WorkbookPassageCandidate>(
       });
       if (holding.length === 0) continue;
       const known = (found[at] ?? []).filter((each) => answersBy(each, asked) === 2);
-      const hits = known.length > 0 ? known : await searched(queryOf(sentence), holding);
+      // Another month's copy of the sheet can be found where this month's isn't, only its others.
+      const enough = known.length > 0 && most(known) >= most(found[at] ?? []);
+      const hits = enough ? known : await searched(queryOf(sentence), holding);
       const ranked = byRank(hits)
-        .map((passage) => ({ passage, by: answersBy(passage, asked) }))
+        .map((passage) => ({ passage, by: answersBy(passage, asked), like: shares(passage) }))
         .filter(({ by }) => by > 0)
-        .sort((a, b) => b.by - a.by);
+        .sort((a, b) => b.by - a.by || b.like - a.like);
       if (ranked.length > 0) forEach.push([asked, ranked.map(({ passage }) => passage)]);
     }
     if (forEach.length > 0) best.set(at, forEach);
@@ -122,8 +197,7 @@ export async function ownPeriodSwap<P extends WorkbookPassageCandidate>(
     const sentence = sentences[at];
     const wanted = best.get(at);
     if (!sentence || !wanted) return picked;
-    const terms = keywordTerms(queryOf(sentence)).filter((term) => /\p{L}/u.test(term));
-    const shares = (passage: P) => matchingTerms(terms, passage.text ?? "").length;
+    const shares = sharesWith(sentence);
     const asked = askedOf[at] ?? [];
     const now = [...picked];
     for (const [period, passages] of wanted) {
