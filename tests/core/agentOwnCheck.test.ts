@@ -1570,6 +1570,13 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Margin in Q1 is 18%, Q2 is 12%, Q3 is 14%, and Q4 is 15%.",
       );
       const handled = new Set([1, b2.n, b5.n, e5.n]);
+      const q4Result = {
+        n: e5.n,
+        verdict: "contradicted",
+        cites: [marginCite],
+        explanation: "Q4 margin is 15%, not 18%.",
+        change: { replace: "18%", with: "15%" },
+      };
       const reported = structured<Reported>(
         await report(agent, mindId, given.task, [
           { n: 1, verdict: "nothing to check" },
@@ -1581,19 +1588,17 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
             change: { replace: "14000", with: "15000" },
           },
           { n: b5.n, verdict: "supported", cites: [marginCite] },
-          {
-            n: e5.n,
-            verdict: "contradicted",
-            cites: [marginCite],
-            explanation: "Q4 margin is 15%, not 18%.",
-            change: { replace: "18%", with: "15%" },
-          },
+          q4Result,
           ...given.sentences
             .filter((each) => !handled.has(each.n))
             .map((each) => ({ n: each.n, verdict: "nothing to check" })),
         ]),
       );
-      expect(reported).toMatchObject({ marked: 3, unreported: [], next: COUNTED });
+      expect(reported).toMatchObject({ marked: 2, unreported: [e5.n] });
+      // Its quote gives 18% too, for Q1, so it is asked again once, and says the same.
+      expect(
+        structured<Reported>(await report(agent, mindId, given.task, [q4Result])),
+      ).toMatchObject({ marked: 1, unreported: [], next: expect.stringContaining(COUNTED) });
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -2916,18 +2921,19 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         budgetC2.n,
         actualB2.n,
       ]);
+      const revenueResult = {
+        n: revAmount.n,
+        verdict: "contradicted",
+        cites: [finCite],
+        explanation: "At £k scale, £110m would be 110,000.",
+        change: { replace: "110", with: "110,000" },
+      };
       const batch1 = structured<Reported>(
         await report(agent, mindId, given.task, [
           ...given.sentences
             .filter((each) => !handled.has(each.n))
             .map((each) => ({ n: each.n, verdict: "nothing to check" })),
-          {
-            n: revAmount.n,
-            verdict: "contradicted",
-            cites: [finCite],
-            explanation: "At £k scale, £110m would be 110,000.",
-            change: { replace: "110", with: "110,000" },
-          },
+          revenueResult,
           {
             n: revUnit.n,
             verdict: "contradicted",
@@ -2944,7 +2950,10 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: actualB2.n, verdict: "supported", cites: [finCite] },
         ]),
       );
-      expect(batch1.unreported).toEqual([budgetC2.n]);
+      expect(batch1.unreported).toEqual([revAmount.n, budgetC2.n]);
+      // The quote gives 110 too, so it is asked again once, and says the same.
+      const again = structured<Reported>(await report(agent, mindId, given.task, [revenueResult]));
+      expect(again.unreported).toEqual([budgetC2.n]);
 
       // Two-phase land: all 5 landed marks MUST start standing (not needs-recheck).
       const client = await connectToMind(core, mindId);

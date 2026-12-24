@@ -1,5 +1,6 @@
 import { writtenLike } from "./figureSchedule";
 import { APPROXIMATE_BEFORE, type Figure, type Reading, readFigures } from "./figures";
+import { memoized } from "./memo";
 
 /** How a column's figures are read alike, where each alone could be read more than one way. */
 export interface FigureStyle {
@@ -14,12 +15,16 @@ export const FIGURE_STYLES: readonly FigureStyle[] = (["groups", "decimal"] as c
 const NOTHING = /^(?:[-–—‒―]{1,2}|nil|无)$/iu;
 export const YEAR = /^(?:19|20)\d{2}$/u;
 
+/** `read` of a cell's text, read once: a table's cells are read again for each of its columns. */
+export const perText = <Read>(read: (text: string) => Read): ((text: string) => Read) =>
+  memoized(20_000, (text) => text, read);
+
 /** The one figure a cell is, or null where it holds other words, or no figure or several. */
-export function figureOf(text: string): Figure | null {
+export const figureOf = perText((text): Readonly<Figure> | null => {
   const written = text.trim();
   const figure = figureAlone(written) ?? figureInBrackets(written) ?? aboutFigure(written);
   return figure && { ...figure, chars: written };
-}
+});
 
 function figureAlone(written: string): Figure | null {
   const read = NOTHING.test(written) ? "0" : written;

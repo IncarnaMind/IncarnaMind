@@ -6,6 +6,7 @@
 
 import { expect } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
+import type { GivenWorking, SumGap } from "../../src/core/answers/checks/tableTotals";
 import type { OwnAiCheckEnd, OwnAiCheckProgress } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { connectLegacyAgent, startAgentsCore } from "./agents";
@@ -31,6 +32,9 @@ export interface Given {
     row?: string;
     column?: string;
     takesOnly?: string[];
+    rowText?: string;
+    sums?: SumGap[];
+    workings?: GivenWorking[];
     links?: { on: string; document: string }[];
     clauses?: string[];
     passages?: string[];

@@ -45,6 +45,18 @@ export const checkSentence = z.object({
     )
     .optional()
     .describe("Totals it states, the rows above each and what those add to."),
+  workings: z
+    .array(
+      z.object({
+        id: z.number(),
+        figure: z.string(),
+        working: z.string(),
+        comesTo: z.string(),
+        agrees: z.boolean(),
+      }),
+    )
+    .optional()
+    .describe("Figures it states and what others of its file come to."),
   clauses: z
     .array(z.string())
     .optional()

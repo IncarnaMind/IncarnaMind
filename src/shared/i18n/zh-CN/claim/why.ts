@@ -3,7 +3,7 @@ import type { messages as english } from "../../en/claim/why";
 export const messages = {
   "claim.why.contradicted": "与文档矛盾",
   "claim.why.differsFromAnalysis": "与数据分析不符",
-  "claim.why.doesntAddUp": "合计对不上",
+  "claim.why.doesntAddUp": "计算有误",
   "claim.why.needs-recheck": "需重新核对",
   "claim.why.notFound": "未找到",
   "claim.why.overstated": "夸大",
