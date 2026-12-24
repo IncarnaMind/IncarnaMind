@@ -43,8 +43,7 @@ test("a reference list counts its entries without reading unrelated lines", () =
     "ref-2",
     "[2] Bhatia, B. (2004). Harbour Dredging Survey. Ocean Journal, 8(1), 10-22.",
   );
-  const key = sentencesOf(first)[0]?.key;
-  if (!key) throw new Error("Missing reference sentence");
+  const lines = sentencesOf(first).map(({ key }) => blockLineKey("ref-1", key));
   const segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
   try {
     for (const size of [1250, 5000]) {
@@ -55,12 +54,9 @@ test("a reference list counts its entries without reading unrelated lines", () =
         second,
       ]);
       segment.mockClear();
-      expect(
-        referencesLeftOutOf(root, [
-          blockTextKey("ref-1", first.textContent),
-          blockLineKey("ref-1", key),
-        ]),
-      ).toBe(1);
+      expect(referencesLeftOutOf(root, [blockTextKey("ref-1", first.textContent), ...lines])).toBe(
+        1,
+      );
       expect(segment.mock.calls.length).toBeLessThanOrEqual(4);
     }
   } finally {

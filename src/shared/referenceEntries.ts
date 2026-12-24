@@ -19,6 +19,8 @@ import {
 const LEAST_RUN = 2;
 /** How many characters of a Block the model is shown: enough to tell an entry from a sentence. */
 export const SHOWN_CHARACTERS = 200;
+/** A Block of more entries than this, a whole list in one paragraph, is asked about once. */
+const MOST_PIECES = 10;
 
 /** A Block's words as the model is shown them, its runs of space as one. */
 export const shownCharacters = (text: string): string[] => [...text.replace(/\s+/g, " ").trim()];
@@ -30,7 +32,31 @@ export interface ReferenceProposal {
   proposed: ReadonlySet<string>;
   /** Each Block's text, by id. */
   texts: ReadonlyMap<string, string>;
+  /** Each Block that holds several entries whole: their words, in order, each asked about alone. */
+  pieces: ReadonlyMap<string, readonly string[]>;
 }
+
+/** The words of the entries that each Block holding several of them whole says, by its id. */
+function piecesOf(entries: readonly ParsedReference[]): Map<string, string[]> {
+  const holders = new Map<string, ParsedReference[]>();
+  for (const entry of entries) {
+    for (const id of entry.blockIds) holders.set(id, [...(holders.get(id) ?? []), entry]);
+  }
+  return new Map(
+    [...holders]
+      .filter(
+        ([, held]) =>
+          held.length > 1 &&
+          held.length <= MOST_PIECES &&
+          held.every(({ blockIds }) => blockIds.length === 1),
+      )
+      .map(([id, held]) => [id, held.flatMap(({ texts }) => texts)]),
+  );
+}
+
+/** The key by which the model's naming of the entry at `at` in a Block of several is kept (#4244). */
+export const pieceKey = (blockId: string, text: string, at: number): string =>
+  `${blockTextKey(blockId, text)}#${at}`;
 
 /** An entry's first Block and each straight after it, up to one `ends` it: `blocks` by id or key. */
 function upTo(blocks: readonly string[], ends: (block: string) => boolean): readonly string[] {
@@ -50,7 +76,7 @@ const mayBeSent = ({ texts }: ParsedReference): boolean =>
  * its shape, holds nothing else and sits in a run of such entries, and each Block between it and
  * the next entry of the run that is no longer than the model is shown. A first Block longer than
  * that is proposed only when it holds one entry alone, and one two entries share only when neither
- * goes on into another. Anything else, before the first entry or after the last, is checked.
+ * goes on into another and the model is shown every word of each. Anything else, before the first entry or after the last, is checked.
  */
 export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProposal | null {
   const { entries, other } = parsedReferences(blocks);
@@ -62,6 +88,9 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
   const kept = new Set(blocks.flatMap((block) => (block.kept ? [block.id] : [])));
   const isWholeList = (id: string) => (texts.get(id) ?? "").trim().includes("\n");
   const shown = (id: string) => shownCharacters(texts.get(id) ?? "").length;
+  const pieces = piecesOf(entries);
+  const shownWhole = (id: string) =>
+    pieces.get(id)?.every((text) => shownCharacters(text).length <= SHOWN_CHARACTERS) ?? false;
   // One answer about a shared Block would leave out part of an entry that goes on past it.
   const sharedAcross = new Set(
     entries
@@ -75,7 +104,7 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
       first !== undefined &&
       mayBeSent(entry) &&
       !other.has(first) &&
-      (shown(first) <= SHOWN_CHARACTERS || holders.get(first) === 1) &&
+      (shown(first) <= SHOWN_CHARACTERS || holders.get(first) === 1 || shownWhole(first)) &&
       !entry.blockIds.some((id) => sharedAcross.has(id) || kept.has(id))
     );
   });
@@ -104,7 +133,7 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
   const lookedUp = entries.filter(
     (entry) => mayBeSent(entry) && !entry.blockIds.some((id) => kept.has(id) && isWholeList(id)),
   );
-  return lookedUp.length > 0 ? { entries: lookedUp, proposed, texts } : null;
+  return lookedUp.length > 0 ? { entries: lookedUp, proposed, texts, pieces } : null;
 }
 
 /**
@@ -138,17 +167,18 @@ export const standingBlocks = (
 };
 
 /**
- * How many entries a check left out, as the file is now (#4244): those with a line left
- * out by its Block, each once, so no line is left out that the count doesn't hold. `keysOf`: a
- * Block's lines, by `sentenceKey`.
+ * How many entries a check left out, as the file is now (#4244): those with a Block none of whose
+ * lines was judged, each once. `keysOf`: a Block's lines, by `sentenceKey`.
  */
 export function entriesLeftOut(
   proposal: ReferenceProposal | null,
   skipped: ReadonlySet<string>,
   keysOf: (blockId: string) => readonly string[],
 ): number {
-  const out = (id: string) =>
-    proposal?.proposed.has(id) && keysOf(id).some((key) => skipped.has(blockLineKey(id, key)));
+  const out = (id: string) => {
+    const lines = proposal?.proposed.has(id) ? keysOf(id) : [];
+    return lines.length > 0 && lines.every((key) => skipped.has(blockLineKey(id, key)));
+  };
   return (proposal?.entries ?? []).filter((entry) => entry.blockIds.some(out)).length;
 }
 
@@ -196,24 +226,30 @@ export function readReferenceAnswers(doc: Y.Doc | null | undefined): ReferenceAn
 /**
  * Keeps the model's answer about `asked`, Blocks by their id and the words it was shown, `named`
  * those it called entries, over any earlier answer about the same words; an answer about words a
- * Block no longer says (`now`, each Block's words by id) is dropped.
+ * Block no longer says (`now`, each Block's words by id) is dropped. `namedPieces`: the `pieceKey`
+ * of each entry it named in a Block of several it didn't name whole.
  */
 export function writeReferenceAnswers(
   settings: Y.Map<unknown>,
   asked: readonly { blockId: string; full: string }[],
   named: ReadonlySet<string>,
   now: ReadonlyMap<string, string>,
+  namedPieces: readonly string[] = [],
 ): void {
   const before = readReferenceAnswers(settings.doc);
   const standing = new Set([...now].map(([id, text]) => blockTextKey(id, text)));
   const answered = new Set([...before.answered].filter((key) => standing.has(key)));
-  const namedNow = new Set([...before.named].filter((key) => standing.has(key)));
+  const blockOf = (key: string) => key.replace(/#\d+$/, "");
+  const askedNow = new Set(asked.map(({ blockId, full }) => blockTextKey(blockId, full)));
+  const namedNow = new Set(
+    [...before.named].filter((key) => standing.has(blockOf(key)) && !askedNow.has(blockOf(key))),
+  );
   for (const { blockId, full } of asked) {
     const key = blockTextKey(blockId, full);
     answered.add(key);
     if (named.has(blockId)) namedNow.add(key);
-    else namedNow.delete(key);
   }
+  for (const key of namedPieces) namedNow.add(key);
   settings.set(REFERENCE_ANSWERS_KEY, { answered: [...answered], named: [...namedNow] });
 }
 
@@ -239,23 +275,32 @@ export interface ReferenceCandidate extends Pick<ParsedReference, "texts" | "sha
   blockId: string;
   /** Each of its Blocks' `blockTextKey` as it reads now. */
   keys: readonly string[];
+  /** Its own `pieceKey`, where its Block holds several entries whole. */
+  piece: string | null;
 }
 
 /** Every entry of `blocks`' reference lists the reference check may send, in order. */
 export function referenceCandidatesOf(blocks: readonly ListBlock[]): ReferenceCandidate[] {
   const words = new Map(blocks.map((block) => [block.id, block.text]));
-  return parsedReferences(blocks)
-    .entries.filter(mayBeSent)
-    .flatMap(({ blockIds, texts, shaped }) => {
-      const [blockId] = blockIds;
-      const keys = blockIds.map((id) => blockTextKey(id, words.get(id) ?? ""));
-      return blockId === undefined ? [] : [{ blockId, texts, shaped, keys }];
-    });
+  const { entries } = parsedReferences(blocks);
+  const pieces = piecesOf(entries);
+  const passed = new Map<string, number>();
+  return entries.flatMap((entry) => {
+    const { blockIds, texts, shaped } = entry;
+    const [blockId] = blockIds;
+    if (blockId === undefined) return [];
+    const at = passed.get(blockId) ?? 0;
+    passed.set(blockId, at + 1);
+    if (!mayBeSent(entry)) return [];
+    const keys = blockIds.map((id) => blockTextKey(id, words.get(id) ?? ""));
+    const piece = pieces.has(blockId) ? pieceKey(blockId, words.get(blockId) ?? "", at) : null;
+    return [{ blockId, texts, shaped, keys, piece }];
+  });
 }
 
 /**
- * The entries the reference check sends (#4382): each whose first Block the model named, with the
- * Blocks straight after it up to one it didn't, by the words it was shown; where the model has no
+ * The entries the reference check sends (#4382): each the model named in a Block of several, or
+ * whose first Block it named, with the Blocks straight after it up to one it didn't, by the words it was shown; where the model has no
  * answer about one of those as it reads, each whose shape is an entry's, so no line goes out by its
  * place alone. `withheld`: how many of those with no answer it doesn't send, any of which may be an
  * entry.
@@ -265,13 +310,14 @@ export function referencesToSend(
   { answered, named }: ReferenceAnswers,
 ): { references: ListedReference[]; withheld: number } {
   let withheld = 0;
-  const references = candidates.flatMap(({ blockId, keys, texts, shaped }) => {
+  const references = candidates.flatMap(({ blockId, keys, piece, texts, shaped }) => {
     const own = upTo(keys, (key) => answered.has(key) && !named.has(key));
     const text = wordsOf(texts, own.length);
     if (!isCheckable(text)) return [];
     const known = own.every((key) => answered.has(key));
     if (!known && !shaped) withheld += 1;
-    return (known ? own.every((key) => named.has(key)) : shaped) ? [{ blockId, text }] : [];
+    const isNamed = own.every((key) => named.has(key)) || (piece !== null && named.has(piece));
+    return (known ? isNamed : shaped) ? [{ blockId, text }] : [];
   });
   return { references, withheld };
 }

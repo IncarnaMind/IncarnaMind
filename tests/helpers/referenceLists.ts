@@ -91,7 +91,7 @@ const newSeen = (): Seen => ({ steps: [], asked: [], drawn: [] });
 /**
  * Answers a check's pages as a model does: each sentence "not found", each question about the list
  * with `answer`, and a page that gives no sentence, or a report that hands on none, while some are
- * left is followed by a call for the next. With `leave`, it walks away after its first page, its
+ * left is followed by a call for the next; `nothingToCheck` says which make no claim. With `leave`, it walks away after its first page, its
  * answer made but reporting nothing.
  */
 async function answerPages(
@@ -100,6 +100,7 @@ async function answerPages(
   answer: Answer,
   seen: Seen,
   leave = false,
+  nothingToCheck: (text: string) => boolean = () => false,
 ): Promise<void> {
   const take = async (name: string, args: Record<string, unknown>) => {
     const result = (await agent.callTool({ name, arguments: args })) as {
@@ -130,11 +131,11 @@ async function answerPages(
     page = await take("report_check", {
       mindId,
       task: page.task,
-      results: sentences.map(({ n }) => ({
-        n,
-        verdict: "not found",
-        explanation: "The Documents don't say.",
-      })),
+      results: sentences.map(({ n, text }) =>
+        nothingToCheck(text)
+          ? { n, verdict: "nothing to check" }
+          : { n, verdict: "not found", explanation: "The Documents don't say." },
+      ),
       ...(references !== undefined && { references }),
     });
   }
@@ -167,7 +168,9 @@ async function harbour(
     lookup,
     program = "claude-code",
     rulesOnPages,
+    nothingToCheck,
   }: {
+    nothingToCheck?: ((text: string) => boolean) | undefined;
     rulesOnPages?: boolean | undefined;
     program?: "claude-code" | "codex" | undefined;
     /** The base URL the reference check's services answer at: the local stand-in. */
@@ -188,7 +191,7 @@ async function harbour(
       const first = started++ === 0;
       if (!first && apart > 0) await new Promise((resolve) => setTimeout(resolve, apart));
       const end = first ? unanswered : undefined;
-      await answerPages(agent, mindIdIn(request), answer, seen, end !== undefined);
+      await answerPages(agent, mindIdIn(request), answer, seen, end !== undefined, nothingToCheck);
       if (end === "fail") return { kind: "failed", reason: "stalled" };
       if (end === "stop") {
         const stopped = new Promise((resolve) => {
@@ -278,7 +281,9 @@ export async function checkFile(
     lookUp = false,
     program,
     rulesOnPages,
+    nothingToCheck,
   }: {
+    nothingToCheck?: (text: string) => boolean;
     apart?: number;
     leave?: boolean;
     lookUp?: boolean;
@@ -293,6 +298,7 @@ export async function checkFile(
     lookup: services?.url,
     program,
     rulesOnPages,
+    nothingToCheck,
   });
   const [report] = await addAndProcess(core, [
     await writeSourceFile(sources, "Report.md", `${paragraphs.join("\n\n")}\n`),

@@ -8,6 +8,7 @@ import {
   forgetReferenceAnswers,
   leavesOut,
   leftOutKeys,
+  pieceKey,
   type ReferenceProposal,
   writeReferenceAnswers,
 } from "../../../shared/referenceEntries";
@@ -164,9 +165,14 @@ function keepAnswer(
   const seen = asks.filter(({ blockId, full }) => proposal.texts.get(blockId) === full);
   const shown = new Set(seen.map(({ blockId }) => blockId));
   const named = new Set([...namedOf(asks, answer)].filter((blockId) => shown.has(blockId)));
+  const pieces = seen.flatMap(({ b, blockId, full, piece }) =>
+    piece !== undefined && answer.includes(b) && !named.has(blockId)
+      ? [pieceKey(blockId, full, piece)]
+      : [],
+  );
   if (seen.length > 0) {
     content.editSettings(mindId, (settings) =>
-      writeReferenceAnswers(settings, seen, named, proposal.texts),
+      writeReferenceAnswers(settings, seen, named, proposal.texts, pieces),
     );
   }
   return named;
