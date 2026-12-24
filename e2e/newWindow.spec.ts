@@ -509,8 +509,8 @@ test("Quit and restart restores both windows with their tabs and sidebars; secon
   await restarted.app.close();
 });
 
-// protects=Zoom In, Zoom Out and Actual Size change the size of the window they are pressed in alone, and Close All closes every window, by their keys off macOS; fails_when=a key does nothing, zooms the other window too, or leaves a window open
-test("the menu's zoom keys resize the window in front alone, and Close All closes every window", async () => {
+// protects=Zoom In, Zoom Out, Actual Size and Close Window act on the window they are pressed in alone, on Windows Full Screen and Minimize too, and Close All closes every window, by their keys off macOS; fails_when=a key does nothing, acts on the other window too, or leaves a window open
+test("the menu's keys zoom, fill the screen with, minimize and close the window in front alone, and Close All closes every window", async () => {
   test.setTimeout(120_000);
   const { app, window: win1 } = await launchApp(dataDir);
   try {
@@ -528,6 +528,24 @@ test("the menu's zoom keys resize the window in front alone, and Close All close
     await expect.poll(() => ratio(win2)).toBeLessThan(second);
     await saveStill(win2, test.info(), "zoomed-out");
     expect(await ratio(win1)).toBe(first);
+    // Without a window manager, the Linux test machine has neither of these.
+    if (process.platform === "win32") {
+      const front = await app.browserWindow(win2);
+      const isFull = () => front.evaluate((window) => window.isFullScreen());
+      await pressMenuKeys(app, { role: "togglefullscreen" }, "F11", []);
+      await expect.poll(isFull).toBe(true);
+      await pressMenuKeys(app, { role: "togglefullscreen" }, "F11", []);
+      await expect.poll(isFull).toBe(false);
+      await pressMenuKeys(app, { role: "minimize" }, "m", ["control"]);
+      await expect.poll(() => front.evaluate((window) => window.isMinimized())).toBe(true);
+      await front.evaluate((window) => window.restore());
+      await focusNativeWindow(app, windowIdOf(win2));
+    }
+    await pressMenuKeys(app, { id: "window.close" }, "w", ["control", "shift"]);
+    await expect.poll(() => appPages(app).length).toBe(1);
+    expect(win1.isClosed()).toBe(false);
+    const win3 = await waitForAppWindow(app, () => runCommand(win1, "window.new", "New Window"));
+    await focusNativeWindow(app, windowIdOf(win3));
     await pressMenuKeys(app, { id: "window.closeAll" }, "w", ["control", "alt", "shift"]);
     await expect.poll(() => appPages(app).length).toBe(0);
   } finally {

@@ -18,7 +18,9 @@ import {
   openSettings,
   pointAndClick,
   removeDataFolder,
+  runCommandNamed,
   setWindowSize,
+  urlsOpened,
 } from "./app";
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
@@ -260,6 +262,15 @@ test("empty states and Settings › AI offer Install Claude Code, Cancel restore
     "Turn it off and install",
   );
   expect(standIn.installCalls).toBe(1);
+  await pointAndClick(window, failed.getByTestId("claude-code-install-local-mode-off"));
+  await expect(progress).toBeVisible();
+  expect(standIn.installCalls).toBe(2);
+  expect(
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.getEmbeddingSettings()).localOnly;
+    }),
+  ).toBe(false);
 });
 
 // protects=a file's card with no AI connected offers what the Note's does, installing Claude Code or connecting one, and downloads nothing before the press (#4956); fails_when=only Connect your AI is left, which takes someone with no AI at all to a page they can't use
@@ -315,7 +326,11 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
 
-  await openSettings(window, "ai");
+  // ⌘K has it too, and only opens its place: nothing is downloaded before the press there.
+  await runCommandNamed(window, "settings.installClaudeCode", "agents.install.action");
+  await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
+  await expect(window.getByTestId("claude-code-install-offer")).toBeVisible();
+  expect(standIn.installCalls).toBe(0);
 
   // Failure path: plain words, Try again, and Anthropic's setup guide link.
   await window.getByTestId("install-claude-code").click();
@@ -327,6 +342,10 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
     "href",
     "https://code.claude.com/docs/en/setup",
   );
+  await failed.getByTestId("claude-code-install-guide").click();
+  await expect
+    .poll(async () => (await urlsOpened(launched.app)).at(-1))
+    .toBe("https://code.claude.com/docs/en/setup");
   await shot(window, "failed-en-1440");
 
   await setLanguage(window, "zh-CN");
@@ -353,6 +372,11 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
     return flows.find((each) => each.flow.id === "agent-install")?.consent === "accepted";
   });
   expect(consentAllowed).toBe(true);
+
+  // The sign-in page opens again for a User who closed it.
+  const signIns = standIn.signInCalls;
+  await signIn.getByTestId("claude-code-install-reopen-signin").click();
+  await expect.poll(() => standIn?.signInCalls).toBe(signIns + 1);
 
   // Pressing "I've signed in" before sign-in finishes shows the calm "not yet" hint.
   await signIn.getByTestId("claude-code-install-check-auth").click();
@@ -393,4 +417,50 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
   await expect(connectDialog).toContainText("Claude Code");
   await expect(window.getByTestId("claude-code-install-offer")).toHaveCount(0);
   await shot(window, "connect-consent-en-1440");
+});
+
+// protects=once Claude Code is installed, Cancel at its sign-in puts the step away and connects nothing, and an account without a plan can go on with Claude's desktop app instead; fails_when=Cancel leaves the step or connects Claude Code anyway, or the desktop button opens nothing or another app's card
+test("Cancel at the sign-in connects nothing, and no plan goes on with the desktop app", async () => {
+  for (const language of ["en", "zh-CN"] as const) {
+    const plan = language === "zh-CN" ? "no-plan" : "hold";
+    standIn = await startInstallerStandIn({ signIn: plan });
+    const folder = await createDataFolder();
+    try {
+      const launched = await launchApp(folder, {
+        ...STAND_INS,
+        home,
+        claudeInstaller: standIn.origin,
+      });
+      app = launched.app;
+      const { window } = launched;
+      await dismissChatSetup(window);
+      await setWindowSize(app, window, 1024, 760);
+      const settings = await openSettings(window, "ai");
+      await setLanguage(window, language);
+      await pointAndClick(window, settings.getByTestId("install-claude-code"));
+      const dialog = window.getByTestId("connect-agent-dialog");
+      if (plan === "hold") {
+        const signIn = settings.getByTestId("claude-code-install-signin");
+        await pointAndClick(window, signIn.getByTestId("claude-code-install-cancel"));
+        await expect(signIn).toHaveCount(0);
+        await expect(settings.getByTestId("claude-code-install-failed")).toHaveCount(0);
+        await expect(dialog).toBeHidden();
+      } else {
+        const noPlan = settings.getByTestId("claude-code-install-no-plan");
+        await pointAndClick(window, noPlan.getByTestId("claude-code-no-plan-desktop"));
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByRole("heading").first()).toContainText("Claude");
+        await expect(dialog.getByRole("heading").first()).not.toContainText("Claude Code");
+        await shot(window, "no-plan-desktop-zh-1024");
+        await expect(noPlan).toHaveCount(0);
+      }
+      await expect(settings.getByTestId("agent-pairing")).toHaveCount(0);
+    } finally {
+      await app?.close();
+      app = null;
+      await standIn.close();
+      standIn = null;
+      await removeDataFolder(folder);
+    }
+  }
 });

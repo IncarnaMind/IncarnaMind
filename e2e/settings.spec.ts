@@ -2,8 +2,11 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { settingsPageLabels } from "../src/renderer/src/settingsPages";
+import { translate } from "../src/shared/i18n";
 import { createFakeOpenAI } from "../tests/helpers/fakeOpenAI";
 import {
+  closeSettings,
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
@@ -11,6 +14,8 @@ import {
   motionSettled,
   openSettings,
   removeDataFolder,
+  runCommandNamed,
+  runCommandWorded,
   setLanguage,
   setWindowSize,
   signInWithChatGpt,
@@ -99,6 +104,43 @@ test("Settings lists its pages, and each holds its settings", async () => {
         await expect(content.getByTestId(section), `${name}: ${section}`).toBeAttached();
       }
       await shot(window, `settings-${page}`);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=⌘K opens Settings at each part it names, by typing its words and pressing Enter, in English and Chinese; fails_when=a row opens another page, or opens the page with the part it names out of view
+test("⌘K opens Settings at the part it names", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1024, 720);
+    const settings = window.getByTestId("settings");
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      for (const page of ["meetings", "privacy"] as const) {
+        const label = translate(language, "command.settings.page", {
+          page: translate(language, settingsPageLabels[page]),
+        });
+        await runCommandWorded(window, `settings.${page}`, label);
+        await expect(settings).toHaveAttribute("data-page", page);
+        await closeSettings(window);
+      }
+      for (const { id, name, part } of [
+        {
+          id: "settings.outputLocation",
+          name: "outputLocation.linked.title",
+          part: "output-location-settings",
+        },
+        { id: "settings.background", name: "settings.background", part: "background-settings" },
+        { id: "settings.callOffers", name: "settings.callOffers", part: "call-offers" },
+      ] as const) {
+        await runCommandNamed(window, id, name);
+        await expect(settings).toHaveAttribute("data-page", "general");
+        await expect(settings.getByTestId(part), `${language}: ${id}`).toBeInViewport();
+        await closeSettings(window);
+      }
     }
   } finally {
     await app.close();

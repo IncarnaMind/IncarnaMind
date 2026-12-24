@@ -120,8 +120,8 @@ export function markHeldUnsent<T extends HeldEditable>(
   try {
     deps.db.run(
       `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
-       WHERE outcome = 'waiting' AND id IN (${ids.map(() => "?").join(", ")})`,
-      [deps.now(), ...ids],
+       WHERE outcome = 'waiting' AND id IN (SELECT value FROM json_each(?))`,
+      [deps.now(), JSON.stringify(ids)],
     );
   } catch (error) {
     deps.log.warn("agents.ownAiConversation.unsentNotKept", {

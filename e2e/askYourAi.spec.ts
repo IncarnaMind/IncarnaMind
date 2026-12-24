@@ -274,6 +274,10 @@ test("an agent-only User finds a bare page and a pill that asks their own AI; th
       `Fix the 2 sentences IncarnaMind flagged in “${TITLE}”.`,
     );
 
+    await runCommandNamed(window, "mind.askAgent", "agents.ask.noteCommand");
+    await expect.poll(() => urlsOpened(app)).toHaveLength(7);
+    expect(typedIn((await urlsOpened(app))[6])).toBe(noteNamed);
+
     // The pill's ⌄ holds the User's own AIs only, by the keyboard: no model is set up in
     // IncarnaMind from it (#3767).
     await window.getByTestId("own-ai-pill-others").focus();
@@ -297,8 +301,8 @@ test("an agent-only User finds a bare page and a pill that asks their own AI; th
       "已打开 Claude Code，请求已填好，在那里发送即可。",
     );
     await shot(window, "ask-opened-line-zh-CN");
-    await expect.poll(() => urlsOpened(app)).toHaveLength(7);
-    expect(typedIn((await urlsOpened(app))[6])).toBe(
+    await expect.poll(() => urlsOpened(app)).toHaveLength(8);
+    expect(typedIn((await urlsOpened(app))[7])).toBe(
       `把 IncarnaMind 在笔记“${TITLE}”里标出来的那句改好。`,
     );
     await pointAndClick(window, mark);
