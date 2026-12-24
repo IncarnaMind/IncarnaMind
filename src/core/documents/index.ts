@@ -126,6 +126,7 @@ import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
 import type { LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
+import { METADATA_CURRENT_SINCE, METADATA_VERSION } from "./metadataVersion";
 import {
   notReadLineOfPages,
   notReadLineOfParts,
@@ -144,7 +145,6 @@ import {
   CURRENT_SINCE,
   HAN_CURRENT_SINCE,
   type KeywordsJob,
-  METADATA_VERSION,
   MISNAMED_CURRENT_SINCE,
   OWN_INDEX_CURRENT_SINCE,
   PDF_PASSAGES_CURRENT_SINCE,
@@ -331,7 +331,7 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   embedding_model, embedding_model_b, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
-  file_created_ns, file_properties, speakers, text_encoding, vault_root, aliases, created_at,
+  file_created_ns, file_properties, saved_from, speakers, text_encoding, vault_root, aliases, created_at,
   updated_at`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
@@ -1391,7 +1391,8 @@ export function createDocuments(options: DocumentsOptions) {
            embedding_model_b = ?, embedding_dimensions_b = CASE WHEN ? THEN embedding_dimensions_b END,
            version_since = CASE WHEN content_hash = ? OR ? THEN version_since ELSE ? END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
-           title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
+           title = ?, file_properties = ?, saved_from = ?, metadata_version = ?, text_encoding = ?,
+           updated_at = ?
          WHERE id = ?`,
         [
           status,
@@ -1416,6 +1417,7 @@ export function createDocuments(options: DocumentsOptions) {
           result.creationDate,
           result.title,
           storedFileProperties(result.properties),
+          result.savedFrom ?? null,
           BigInt(METADATA_VERSION),
           textEncoding,
           at,
@@ -1783,7 +1785,7 @@ export function createDocuments(options: DocumentsOptions) {
         const written = db.transaction(() => {
           const at = now();
           const updated = db.get<{ id: string }>(
-            `UPDATE documents SET creation_date = ?, title = ?, file_properties = ?,
+            `UPDATE documents SET creation_date = ?, title = ?, file_properties = ?, saved_from = ?,
                metadata_version = ?, updated_at = ?
              WHERE id = ? AND content_hash = ? AND metadata_version < ? AND deleted_at IS NULL
              RETURNING id`,
@@ -1791,6 +1793,7 @@ export function createDocuments(options: DocumentsOptions) {
               result.creationDate,
               result.title,
               storedFileProperties(result.properties),
+              result.savedFrom ?? null,
               BigInt(METADATA_VERSION),
               at,
               job.documentId,
@@ -1960,13 +1963,17 @@ export function createDocuments(options: DocumentsOptions) {
     if (closed || metadataQueued) return;
     const row = db.get<Pick<DocumentRow, "id" | "kind" | "path" | "content_hash">>(
       `SELECT d.id, d.kind, d.path, d.content_hash FROM documents d
-       WHERE d.deleted_at IS NULL AND d.metadata_version < ?
+       WHERE d.deleted_at IS NULL AND d.metadata_version < CASE d.kind WHEN 'html' THEN ? ELSE ? END
          AND d.status NOT IN ('queued', 'extracting') AND d.file_status = 'available'
          AND d.id NOT IN (SELECT value FROM json_each(?))
          AND NOT EXISTS (SELECT 1 FROM linked_folders l
                          WHERE l.id = d.linked_folder_id AND l.paused = 1 AND l.deleted_at IS NULL)
        ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`,
-      [BigInt(METADATA_VERSION), JSON.stringify([...metadataSkipped])],
+      [
+        BigInt(METADATA_VERSION),
+        BigInt(METADATA_CURRENT_SINCE),
+        JSON.stringify([...metadataSkipped]),
+      ],
     );
     if (!row) return;
     const firstUnit = db.get<UnitRow>(

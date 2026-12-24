@@ -30,7 +30,10 @@ export function besideNowReader(
       ...sumNow(judgedWith, { element, text }),
       ...clausesNow(judgedWith, blocks, text, row),
       ...numbersNow(check, blocks, row),
-      ...linksNow(judgedWith, { element, from, to, text }, row),
+      // Only a file's rows are judged whole, and keep their results in the Note made from it (#5152).
+      ...linksNow(judgedWith, { element, from, to, text }, () =>
+        verification || judgedWith?.file !== undefined ? row() : null,
+      ),
     };
   };
 }
@@ -48,7 +51,7 @@ export const besideGiven = (
         ...questionGiven(sentence),
         ...linksGiven(
           sentence,
-          verification && wholeRowOf(sentence, verification, tableCache),
+          () => verification && wholeRowOf(sentence, verification, tableCache),
           savedPagesOf(versions),
         ),
       };

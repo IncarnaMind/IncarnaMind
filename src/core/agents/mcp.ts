@@ -678,7 +678,7 @@ export function createAgentServer(
       title: "Read a Note",
       description: filesMode
         ? FILES_MODE_TOOL_TEXT.readMind
-        : "Read a Note as Markdown (Citations inline as [cite:…]). With `named`: paragraphs prefixed ¶0 (title), ¶1… (tables/cells named), keeping [cite:…]/[kept:n]/[note:n]/[figure:n …], plus `version` for propose_changes; `(…)`=status, ✓ yours, ✗ removed. Pass `from`/`to` (¶ names) or `nextFrom` with `named`, else `offset`.",
+        : "Read a Note as Markdown (Citations inline as [cite:…]). With `named`: paragraphs prefixed ¶0 (title), ¶1… (tables/cells named), keeping [cite:…]/[kept:n]/[note:n]/[figure:n …], plus `version` for propose_changes; `(…)` after a name=status, not Note text, ✓ yours, ✗ removed. Pass `from`/`to` (¶ names) or `nextFrom` with `named`, else `offset`.",
       ...readMindSchemas,
       annotations: READ_ONLY,
     },

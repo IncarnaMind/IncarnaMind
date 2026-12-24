@@ -119,13 +119,23 @@ const linksIn = perNote((blocks) => {
   return { byElement, byBlock };
 });
 
-/** `row`: the whole row, for a sentence judged as one. */
-function pageLinks({ element, from, to, text }: Line, row: string | null): PageLink[] {
+/** Every link of the text `element` is in; null where it has none. */
+function linksAround(element: Y.XmlElement) {
   let root: unknown = element.parent;
   while (root instanceof Y.XmlElement) root = root.parent;
-  if (!(root instanceof Y.XmlFragment)) return [];
-  const { byElement, byBlock } = linksIn(root);
-  if (byBlock.size === 0) return [];
+  if (!(root instanceof Y.XmlFragment)) return null;
+  const links = linksIn(root);
+  return links.byBlock.size === 0 ? null : { root, ...links };
+}
+
+type WholeRow = () => string | null;
+
+/** `wholeRow`: the whole row, for a sentence judged as one. */
+function pageLinks({ element, from, to, text }: Line, wholeRow: WholeRow): PageLink[] {
+  const links = linksAround(element);
+  if (links === null) return [];
+  const { root, byElement, byBlock } = links;
+  const row = wholeRow();
   const around = row === null || inTextBox(element) ? null : cellAround(element)?.parent;
   const own =
     around instanceof Y.XmlElement
@@ -140,10 +150,10 @@ function pageLinks({ element, from, to, text }: Line, row: string | null): PageL
             .flatMap((id) => byBlock.get(id) ?? [])
             .map(({ page }) => ({ on: `[${number}]`, page })),
         );
-  const links = new Map(
+  const told = new Map(
     [...own, ...listed].map(({ on, page }) => [`${on}\n${page}`, { on, page }] as const),
   );
-  return [...links.values()];
+  return [...told.values()];
 }
 
 /** The Documents a sentence's links stand for, each link with its own. */
@@ -153,7 +163,7 @@ export function linkedDocuments(
   savedFrom: SavedFrom | undefined,
 ): { links?: LinkedDocument[] } {
   if (!savedFrom) return {};
-  const links = pageLinks(line, row).flatMap(({ on, page }) =>
+  const links = pageLinks(line, () => row).flatMap(({ on, page }) =>
     savedFrom(page).map((documentId) => ({ on, documentId })),
   );
   return links.length > 0 ? { links } : {};
@@ -197,30 +207,24 @@ function asMarked(line: Line): Line {
   return { ...line, from, to };
 }
 
-const pagesOf = (line: Line, row: string | null): string[] =>
-  [...new Set(pageLinks(asMarked(line), row).map(({ page }) => page))].sort();
-
-/** What a result was judged with of the pages its sentence links to: which Documents they were. */
-export function linksGiven(line: Line, row: string | null, savedFrom: SavedFrom): JudgedWith {
-  const pages = pagesOf(line, row);
-  return pages.length === 0
-    ? {}
-    : { links: writtenPages(pages.map((page) => [page, savedFrom(page)])) };
-}
+const pagesOf = (line: Line, row: WholeRow): string[] =>
+  linksAround(line.element) === null
+    ? []
+    : [...new Set(pageLinks(asMarked(line), row).map(({ page }) => page))].sort();
 
 /**
- * `linksGiven` as it is now, for a result that recorded one: another where the pages differ, both
- * from the sentence's own and from its row's, as a result doesn't say which it was judged as.
+ * What a result was judged with of the pages its sentence links to: which Documents they were. One
+ * that links to none keeps that too, so that a link added later asks for it again.
  */
-export function linksNow(
-  recorded: JudgedWith | undefined,
-  line: Line,
-  row: () => string | null,
-): JudgedWith {
+export const linksGiven = (line: Line, row: WholeRow, savedFrom: SavedFrom): JudgedWith => ({
+  links: writtenPages(pagesOf(line, row).map((page) => [page, savedFrom(page)])),
+});
+
+/** `linksGiven` as it is now, for a result that recorded one: another where the pages differ. */
+export function linksNow(recorded: JudgedWith | undefined, line: Line, row: WholeRow): JudgedWith {
   if (recorded?.links === undefined) return {};
-  const known = new Set(recordedPages(recorded.links).map(([page]) => page));
-  const isSame = (pages: readonly string[]) =>
-    pages.length === known.size && pages.every((page) => known.has(page));
-  const stands = isSame(pagesOf(line, null)) || isSame(pagesOf(line, row()));
+  const known = recordedPages(recorded.links).map(([page]) => page);
+  const now = pagesOf(line, row);
+  const stands = now.length === known.length && now.every((page) => known.includes(page));
   return { links: stands ? recorded.links : "other" };
 }
