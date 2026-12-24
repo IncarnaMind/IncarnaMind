@@ -941,6 +941,10 @@ export function createAgentAccess(
         done.fileId,
         done.fileVersion,
       );
+      if (done.nothingAsked && grant?.kind === "check" && grant.nothingAsked) {
+        grant.requestTrace?.()?.endTool?.(tool, { structuredContent: bounded });
+        await grant.nothingAsked();
+      }
       return bounded;
     } catch (error) {
       if (error instanceof StoppedCall) throw error;
@@ -7538,6 +7542,11 @@ export function createAgentAccess(
                     : marksTooLong !== undefined
                       ? reportOf(after)
                       : baseReport;
+          const nothingAsked =
+            share !== undefined &&
+            result === baseReport &&
+            result.next === null &&
+            rowsTold.length === 0;
           const reportDisclosed = [...changedDocIds, ...(next || shown ? checkNotReadIds : [])];
           return {
             result,
@@ -7569,6 +7578,7 @@ export function createAgentAccess(
               evidenceUnkept,
             }),
             usageMeta: { mindId: mind.id, askedCheckHolds },
+            ...(nothingAsked && { nothingAsked }),
           };
         },
       );

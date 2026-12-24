@@ -48,6 +48,7 @@ export const shape: LiveShape = {
       wireOut: ctx.wireOut,
       ...(ctx.mode && { mode: ctx.mode }),
       ...(ctx.model && { model: ctx.model }),
+      ...(ctx.programId === "custom-acp" && { customAcpCommand: ctx.tapShim }),
       timeoutMs: ctx.timeoutMs,
       checkAfter: Boolean(ctx.checkAfter),
       again: Boolean(ctx.again),

@@ -477,6 +477,14 @@ function endRefused(say) {
   });
 }
 
+const readsRows = () => process.env.INCARNAMIND_DRY_RUN_READS_ROWS === "1";
+
+/** What a table's cell is about: its table's heading, its row and its column. */
+const rowText = ({ frame, row, column }, frames) =>
+  row || column
+    ? [frames?.find(({ id }) => id === frame)?.heading, row, column].filter(Boolean).join(" ")
+    : "";
+
 /** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
 export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
   const mindId =
@@ -641,8 +649,11 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         continue;
       }
       const text = String(sentence.text ?? "");
-      const frameText =
-        typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";
+      const frameText = readsRows()
+        ? rowText(sentence, batch.frames)
+        : typeof sentence.frame === "number"
+          ? String(framesById.get(sentence.frame) ?? "")
+          : "";
       const rule = ruleFor(truth, text);
       const includeReplacedInCites = sentences.length > 1;
       let entries = linesWithHandles(batch.passages, sentence.passages);
@@ -667,7 +678,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         }
       }
       const result = judgeWithEntries(
-        sentence,
+        frameText && readsRows() ? { ...sentence, cell: text } : sentence,
         entries,
         rule,
         forceJudge,

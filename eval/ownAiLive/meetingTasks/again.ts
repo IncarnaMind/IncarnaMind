@@ -29,7 +29,7 @@ export interface AfterAgain {
 
 const textOf = (node: NodeJSON): string => node.text ?? (node.content ?? []).map(textOf).join("");
 const squeezed = (text: string) => text.replace(/\s+/g, " ").trim();
-const LISTS = new Set(["bulletList", "orderedList"]);
+const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 const WORDS = { en: " (ask Sam first)", zh: "（先问一下小吴）" };
 
 /** As the editor makes a list a checklist: every list and paragraph in it is a new Block. */
@@ -39,7 +39,7 @@ function asChecklist(list: NodeJSON, ticked: ReadonlySet<string>): NodeJSON {
     attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
     content: (list.content ?? []).map((item) => ({
       type: "taskItem",
-      attrs: { checked: ticked.has(squeezed(textOf(item))) },
+      attrs: { checked: item.attrs?.checked === true || ticked.has(squeezed(textOf(item))) },
       content: (item.content ?? []).map((each) => ({
         ...each,
         attrs: { ...each.attrs, [BLOCK_ID_ATTRIBUTE]: randomUUID() },

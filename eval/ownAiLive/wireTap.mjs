@@ -60,7 +60,17 @@ function createLineSniffer(onFrame) {
 
 const { config, forwardArgs } = parseConfigAndArgs(process.argv.slice(2));
 const mode = process.env.INCARNAMIND_LIVE_TAP_MODE ?? config.mode ?? "note";
-const targetArgs = [...(config.prefixArgs ?? []), ...forwardArgs];
+// Claude Code says a reply's whole output only at the end of its run or in these events, and a run
+// the app ends has no end of its own (#4036). The app didn't ask for them, so it doesn't get them.
+const asksForPartials =
+  config.partialMessages === true &&
+  forwardArgs.includes("stream-json") &&
+  !forwardArgs.includes("--include-partial-messages");
+const targetArgs = [
+  ...(config.prefixArgs ?? []),
+  ...forwardArgs,
+  ...(asksForPartials ? ["--include-partial-messages"] : []),
+];
 const childEnv = { ...process.env };
 if (childEnv.INCARNAMIND_LIVE_TAP_RESTORE_DIR_ENV) {
   try {
@@ -198,7 +208,20 @@ const extractErrorMessage = (err) => {
   return parts.length > 0 ? parts.join(": ") : null;
 };
 
+let streamedMessageId = null;
+
 const sniffFromAgent = createLineSniffer((frame) => {
+  if (frame.type === "stream_event") {
+    if (frame.event?.type === "message_start") streamedMessageId = frame.event.message?.id ?? null;
+    if (frame.event?.type === "message_delta")
+      logWire({
+        direction: "agent->client",
+        kind: "claude.messageDelta",
+        messageId: streamedMessageId,
+        usage: frame.event.usage ?? null,
+      });
+    return;
+  }
   const method = typeof frame.method === "string" ? frame.method : "";
   if (method === "session/request_permission") {
     if (frame.id !== undefined && frame.id !== null) pendingAskIds.add(String(frame.id));
@@ -315,6 +338,7 @@ const sniffFromAgent = createLineSniffer((frame) => {
       direction: "agent->client",
       kind: "claude.assistant",
       messageId: frame.message?.id ?? null,
+      model: frame.message?.model ?? null,
       usage: frame.message?.usage ?? null,
     });
     return;
@@ -492,9 +516,22 @@ process.stdin.on("end", () => {
   if (child.stdin && !child.stdin.destroyed) child.stdin.end();
 });
 
+let unfinishedLine = Buffer.alloc(0);
+const withoutPartials = (chunk) => {
+  const bytes = Buffer.concat([unfinishedLine, chunk]);
+  const end = bytes.lastIndexOf(10) + 1;
+  unfinishedLine = bytes.subarray(end);
+  return bytes
+    .subarray(0, end)
+    .toString("utf8")
+    .split("\n")
+    .filter((line) => !line.startsWith('{"type":"stream_event"'))
+    .join("\n");
+};
+
 child.stdout.on("data", (chunk) => {
   sniffFromAgent(chunk);
-  process.stdout.write(chunk);
+  process.stdout.write(asksForPartials ? withoutPartials(chunk) : chunk);
 });
 child.stderr.on("data", (chunk) => {
   process.stderr.write(chunk);
@@ -507,7 +544,7 @@ child.on("error", (error) => {
 child.on("close", (code, signal) => {
   logWire({ kind: "proc.close", code: code ?? null, signal: signal ?? null });
   // Exiting drops what a slow reader hasn't taken yet: a pipe holds 64 KB, a model catalog is 900.
-  process.stdout.write("", () => {
+  process.stdout.write(unfinishedLine, () => {
     process.stderr.write("", () => {
       if (signal) process.kill(process.pid, signal);
       else process.exit(code ?? 1);

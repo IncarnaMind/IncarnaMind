@@ -96,7 +96,7 @@ function datePattern(month: number, day: number): RegExp {
     [
       `(?<!\\d)${day}(?:st|nd|rd|th)?(?: of)? ${short}(?![a-z])`,
       `${short} (?:the )?0?${day}(?:st|nd|rd|th)?(?!\\d)`,
-      `(?<!\\d)${day}(?:st|nd|rd|th)\\b(?! (?:of )?[A-Z])`,
+      `(?<!\\d)${day}(?:st|nd|rd|th)\\b(?! (?:of )?(?:${MONTHS.map((each) => each.slice(0, 3)).join("|")}))`,
       ...(ORDINALS[day] ? [`\\b${ORDINALS[day]}\\b`] : []),
       `(?<!\\d)0?${month}[-/.]${two}(?!\\d)`,
       `(?<!\\d)0?${day}/0?${month}(?!\\d)`,

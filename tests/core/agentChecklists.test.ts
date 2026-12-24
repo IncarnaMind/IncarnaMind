@@ -112,6 +112,20 @@ describe("a checklist, as an AI reads and changes it (#3602)", () => {
     ]);
   });
 
+  // protects=an item ticked with a bullet Markdown has no list for, or with lines after it, keeps all its words; fails_when=the change takes the item out, or loses the lines after it
+  it("ticks an item however the AI writes it, with what it writes after it", () => {
+    const made = () => noteOf(tasks(task("Send the rota"), task("Book the room")));
+    expect(change(made(), [rewrite(0, "• [x] Send the rota")])).toEqual([
+      "[x] Send the rota",
+      "[ ] Book the room",
+    ]);
+    expect(change(made(), [rewrite(0, "- [x] Send the rota today\n\nPriya has it.")])).toEqual([
+      "[x] Send the rota today",
+      "  Priya has it.",
+      "[ ] Book the room",
+    ]);
+  });
+
   // protects=an AI can tick an item, alone or with new words, keeping what the item holds, and a decline leaves it as it was; fails_when=the tick stays, the User's words turn into the AI's, or a nested item is lost
   it("changes a tick the AI changes, and leaves it on a decline", () => {
     const made = () =>

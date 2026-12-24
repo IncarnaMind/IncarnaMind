@@ -30,6 +30,7 @@ import type {
   OwnAiRunner,
   OwnAiStatus,
 } from "../core/adapters";
+import { isSealedCheckClient } from "../core/agents/clients";
 import {
   createOwnAiPreflightCache,
   shouldRecheckOwnAiPreflight,
@@ -352,6 +353,7 @@ export function createOwnAiWhenPlaced(
           unplaced?.hasWarm?.(client, conversationKey, leaseKey),
       ),
     sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
+    endsWhileWaiting: isSealedCheckClient,
     setCustomAcpCommand: (nextCommand) => {
       customCommand = nextCommand;
       placed?.setCustomAcpCommand?.(nextCommand);
@@ -1677,6 +1679,8 @@ export function createOwnAi({
       }
       return handled && ok;
     },
+
+    endsWhileWaiting: isSealedCheckClient,
 
     async sealedCheckBlocked(client) {
       if (client === "qwen-code") {

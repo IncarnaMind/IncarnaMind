@@ -6508,7 +6508,7 @@
       min-width: 0;
     }
     /* Struck while it waits, an added done item would read as taken out (#3602). */
-    li[data-checked="true"]:not(.proposal-node--insert) > div {
+    li[data-checked="true"]:not(.proposal-node--insert, .proposal-node--insert *) > div {
       color: var(--color-ink-secondary);
       text-decoration: line-through;
     }
