@@ -138,6 +138,7 @@ const CLEARED_AT_START = [
   "Cited page slices",
   "Web pages/pictures",
   "Web pages/looks",
+  "skills",
 ];
 
 /** Gives every file in `from` a second name in `to`, or copies it where the disk can't. */

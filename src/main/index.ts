@@ -271,7 +271,7 @@ closeLateWindows(app, quitting, () => BrowserWindow.getAllWindows());
 const shownWindows = new WeakSet<BrowserWindow>();
 const served = Promise.withResolvers<void>();
 ipcMain.handle(SERVED_CHANNEL, () => served.promise);
-serveStoppingItems(app.getPath("userData"), logger, isFromOurRenderer);
+const stoppingItems = serveStoppingItems(app.getPath("userData"), logger, isFromOurRenderer);
 
 const DEFAULT_WINDOW_SIZE = { width: 1280, height: 800 };
 const MIN_WINDOW_SIZE = { width: 640, height: 460 };
@@ -643,6 +643,7 @@ app.whenReady().then(async () => {
       closingForUpdate = true;
     },
     isFromOurRenderer,
+    canvasDrawing: (page, id) => id && stoppingItems.drawing(page, { kind: "canvas", id }),
     appWindows,
     listeningWindows,
     windowIdOf,

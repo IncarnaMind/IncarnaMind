@@ -239,6 +239,8 @@ export interface DocumentsAddedSince {
   documentIds: string[];
   /** Those there before that have a newer version since, with none of it read by the check. */
   changed?: string[];
+  /** Those there before, with words of its sentence in a picture read since. */
+  pictures?: string[];
 }
 
 export interface CheckMindInput {

@@ -9,7 +9,13 @@ import { ViewerFrameContext, ViewerHeader } from "../../viewer/ViewerHeader";
 import { ViewerMessage } from "../../viewer/ViewerMessage";
 import type { ProblemAction } from "../ProblemLine";
 
-/** Draws a tab's item, unless drawing it stopped the window the last time: then the User is asked first. */
+const STOPPED = {
+  document: "viewer.stopped.file",
+  mind: "viewer.stopped.note",
+  canvas: "canvas.stopped.lastTime",
+} as const;
+
+/** Draws a tab's item, unless drawing it stopped its page the last time: then the User is asked first. */
 export function DrawnItemGate({ kind, id, children }: DrawnItem & { children: ReactNode }) {
   const stopped = useStoppedItems(
     ({ items }) => items && items.some((each) => sameItem(each, { kind, id })),
@@ -25,7 +31,8 @@ export function DrawnItemGate({ kind, id, children }: DrawnItem & { children: Re
 
 function Announced({ kind, id, children }: DrawnItem & { children: ReactNode }) {
   // Said before anything is drawn: a page that stops while it draws says nothing any more.
-  useState(() => files.drawing({ kind, id }));
+  // A Canvas draws in a page of its own, which the main process follows itself.
+  useState(() => kind !== "canvas" && files.drawing({ kind, id }));
   return children;
 }
 
@@ -54,7 +61,7 @@ function StoppedItem(item: DrawnItem) {
         {problem ? (
           <span title={problem.fullMessage}>{problem.message}</span>
         ) : (
-          t(item.kind === "mind" ? "viewer.stopped.note" : "viewer.stopped.file")
+          t(STOPPED[item.kind])
         )}
       </ViewerMessage>
     </>

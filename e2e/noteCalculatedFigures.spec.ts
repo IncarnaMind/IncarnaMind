@@ -435,7 +435,7 @@ for (const language of ["en", "zh-CN"] as const) {
       extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     try {
-      await setWindowSize(app, window, 1024, 700);
+      await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);
       await connectOwnAiStandIn(window);
       await addDocuments(window, [file]);
