@@ -338,6 +338,18 @@ function scanLine(page: string, claim: string): string {
   return found;
 }
 
+/**
+ * A picture in a Word file, `width` and `height` in EMU, with the shape its page isn't drawn without.
+ * Made here: this folder also runs with the helpers of the version it updates from.
+ */
+const wordPicture = (part: string, width: number, height: number) =>
+  inWord(part, "")
+    .replace(/cx="\d+" cy="\d+"/u, `cx="${width}" cy="${height}"`)
+    .replace(
+      "</pic:pic>",
+      `<pic:spPr><a:xfrm><a:ext cx="${width}" cy="${height}"/></a:xfrm></pic:spPr></pic:pic>`,
+    );
+
 export function sourceFiles(language: CheckedLanguage): Record<string, Uint8Array | string> {
   const w = WORDS[language];
   const list = language === "en" ? 1 : 2;
@@ -348,7 +360,7 @@ export function sourceFiles(language: CheckedLanguage): Record<string, Uint8Arra
         paragraph(head, { numId: list, ilvl: 0 }),
         ...under.map((text) => paragraph(text, { numId: list, ilvl: 1 })),
       ]),
-      `<w:p>${inWord("rId9", "").replace(/cx="\d+" cy="\d+"/u, 'cx="4876800" cy="2743200"')}</w:p>`,
+      `<w:p>${wordPicture("rId9", 4_876_800, 2_743_200)}</w:p>`,
     ].join(""),
     numbering: NUMBERING,
     media: { rId9: { name: "media/image1.jpg", data: picture("en-small") } },
