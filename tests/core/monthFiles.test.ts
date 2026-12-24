@@ -20,7 +20,7 @@ describe("the months of a longer period", () => {
     await buildAgentShim();
   }, 60_000);
 
-  // protects=a year's total is worked out from its twelve files, not judged by the budget and last year's report alone; fails_when=no month's sheet comes with it, or a month's file isn't named
+  // protects=a year's total is worked out from its twelve files, not judged by the budget and last year's report alone; fails_when=no month's sheet comes with it, a month's file isn't named, or January's folder makes it January's report
   it.each(["en", "zh-CN"] as const)(
     "names the twelve files of a year's total (%s)",
     async (language) => {
@@ -30,12 +30,17 @@ describe("the months of a longer period", () => {
         ? `Revenue in the North was ${total} euros in 2026.`
         : `2026年华北区全年收入为${total}元。`;
       const pages: GivenPage[] = [];
+      const files = {
+        ...yearFiles(language),
+        [yearNames[language].now]: wordOf([en ? "Annual report 2026" : "2026年年度报告", line]),
+      };
+      // The report is written in January, in January's folder.
+      const written = en ? "January" : "1月";
       const given = await givenFor(
-        {
-          ...yearFiles(language),
-          [yearNames[language].now]: wordOf([en ? "Annual report 2026" : "2026年年度报告", line]),
-        },
-        yearNames[language].now,
+        Object.fromEntries(
+          Object.entries(files).map(([name, content]) => [`${written}/${name}`, content]),
+        ),
+        `${written}/${yearNames[language].now}`,
         (page) => pages.push(page),
       );
       const months = given.get(line)?.filter(({ document }) => document === fileName(language, 12));
