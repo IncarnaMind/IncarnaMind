@@ -27,6 +27,7 @@ import type { CoreHostHooks } from "./coreHost";
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { notifyAnotherCopyInDev } from "./instanceNotice";
 import { updateRecoveryId } from "./instanceUpdate";
+import { LibraryGoneError } from "./libraryAside";
 import { startLogging } from "./logging";
 import { openedAtLogin, usesSystemLoginItems } from "./loginItemStart";
 import { whenPageLoaded } from "./pageLoaded";
@@ -570,7 +571,9 @@ app.whenReady().then(async () => {
     () => undefined,
     (error: unknown) => {
       logger.exception("storage.migrateOffThreadFailed", error);
-      return error instanceof DatabaseHeldError ? error : undefined;
+      return error instanceof DatabaseHeldError || error instanceof LibraryGoneError
+        ? error
+        : undefined;
     },
   );
   startAppearance(app.getPath("userData"));

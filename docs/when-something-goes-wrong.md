@@ -30,6 +30,7 @@ Setting up, files that couldn't be read, and an AI program that isn't found or s
 
 - **It freezes:** wait a minute. Then quit it (on macOS, **⌥⌘Esc**; on Windows, Task Manager) and open it again. What you wrote is saved as you type.
 - **It doesn't open after an update — what you see:** `IncarnaMind couldn’t start` with the reason. Click `Relaunch` once. With `Update IncarnaMind to open your data`, a newer version saved your data: click `Download the latest version`. Your data stays as it was.
+- **It says the file that holds your notes is missing, empty or damaged:** IncarnaMind stops there rather than open without your notes. With a backup of the data folder, click `Show the folder`, put the backup in its place and open IncarnaMind again. Without one, tell us as below before you do anything else. `Start empty` opens IncarnaMind with no notes and keeps the files that were there in a folder named `Old data` and the day.
 - **Nothing shows at all:** restart the computer, then tell us as below. Don't delete the data folder: your notes are in it.
 
 ## Word repairs an exported file

@@ -1,0 +1,119 @@
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
+import { HANDED_FOLDER } from "../../src/core/agentFiles/handOver";
+import { CITED_PAGE_SLICES_FOLDER, CITED_PAGES_FOLDER } from "../../src/core/citedPages";
+import { KEPT_DECKS_FOLDER } from "../../src/core/decks/kept";
+import { EXAMPLE_SETS } from "../../src/core/exampleSets";
+import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
+import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
+import { LIBRARY_ENTRIES, libraryLoss, moveLibraryAside } from "../../src/main/libraryAside";
+import { SECRETS_FILE } from "../../src/main/secretsFile";
+import { startupDialog } from "../../src/main/startupError";
+import { migrateOffThread } from "../../src/main/storageStart";
+import { createTempDataFolder, startCore } from "../helpers/core";
+
+const quiet = { info() {}, warn() {}, error() {} };
+const start = (dataDir: string) => migrateOffThread(dataDir, quiet, () => undefined);
+
+async function usedFolder(): Promise<string> {
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir);
+  await core.createMind({ title: "Harbour" });
+  await core.close();
+  return dataDir;
+}
+
+const titles = async (dataDir: string) => {
+  const core = startCore(dataDir);
+  try {
+    return (await core.listMinds()).map((mind) => mind.title);
+  } finally {
+    await core.close();
+  }
+};
+
+describe("a data folder whose database is gone", () => {
+  it.each(["missing", "empty"] as const)("is never opened as a new one (%s)", async (loss) => {
+    const dataDir = await usedFolder();
+    const file = join(dataDir, DATABASE_FILE);
+    await rename(file, `${file}.elsewhere`);
+    if (loss === "empty") await writeFile(file, "");
+    await writeFile(`${file}-wal`, "changes not yet in the database");
+    const before = (await readdir(dataDir)).sort();
+
+    const error = await start(dataDir).catch((each: unknown) => each);
+
+    expect(libraryLoss(error)).toBe(loss);
+    expect((await readdir(dataDir)).sort()).toEqual(before);
+    expect(await readFile(`${file}-wal`, "utf8")).toBe("changes not yet in the database");
+
+    await rm(`${file}-wal`);
+    await rename(`${file}.elsewhere`, file);
+    await expect(start(dataDir)).resolves.toBe("current");
+    expect(await titles(dataDir)).toEqual(["Harbour"]);
+  });
+
+  it("starts as new when nothing of the User's is there, also after a first start that was cut off", async () => {
+    const dataDir = await createTempDataFolder();
+    await writeFile(join(dataDir, DATABASE_FILE), "");
+    await writeFile(join(dataDir, "window.json"), "{}");
+    await mkdir(join(dataDir, "logs"));
+    await expect(start(dataDir)).resolves.toBe("migrated");
+  });
+
+  it("starts empty by moving every file of the Library aside, where they open again", async () => {
+    const dataDir = await usedFolder();
+    await mkdir(join(dataDir, "Kept decks"), { recursive: true });
+    await writeFile(join(dataDir, "Kept decks", "original.pptx"), "deck");
+    await mkdir(join(dataDir, "models"));
+    const day = new Date("2026-12-24T15:00:00.000Z");
+    await mkdir(join(dataDir, "Old data 2026-12-24"));
+
+    const aside = moveLibraryAside(dataDir, day);
+
+    expect(aside).toBe(join(dataDir, "Old data 2026-12-24 (2)"));
+    expect(await readFile(join(aside, "Kept decks", "original.pptx"), "utf8")).toBe("deck");
+    expect(await readdir(dataDir)).toContain("models");
+    await expect(start(dataDir)).resolves.toBe("migrated");
+    expect(await titles(dataDir)).toEqual([]);
+    expect(await titles(aside)).toEqual(["Harbour"]);
+  });
+
+  it("knows every folder the core names", () => {
+    const named = [
+      HANDED_FOLDER,
+      CITED_PAGES_FOLDER,
+      CITED_PAGE_SLICES_FOLDER,
+      KEPT_DECKS_FOLDER,
+      WORD_PACKAGES_FOLDER,
+      FORMER_CONVERSATIONS,
+      SECRETS_FILE,
+      ...Object.values(EXAMPLE_SETS).flatMap((set) =>
+        Object.values(set).map((each) => each.folder),
+      ),
+    ];
+    expect(named.filter((name) => !LIBRARY_ENTRIES.has(name))).toEqual([]);
+  });
+
+  it("says what was found and what to do, in both languages", async () => {
+    const dataDir = await usedFolder();
+    await writeFile(join(dataDir, DATABASE_FILE), "not a database at all ".repeat(500));
+    const damaged = await start(dataDir).catch((each: unknown) => each);
+    const english = startupDialog(damaged, "en", "/data");
+    expect(english.detail).toMatch(
+      /^The file that holds your notes, incarnamind\.db, is damaged\./,
+    );
+    expect(english.detail).not.toContain("database");
+    expect(english.buttons).toEqual([
+      "Show the folder",
+      "Quit",
+      "Save a problem report…",
+      "Start empty",
+    ]);
+    const chinese = startupDialog(damaged, "zh-CN", "/data");
+    expect(chinese.detail).toMatch(/^存放笔记的文件 incarnamind\.db 已损坏。/);
+    expect(chinese.buttons).toEqual(["显示文件夹", "退出", "保存问题报告…", "从空白开始"]);
+  });
+});
