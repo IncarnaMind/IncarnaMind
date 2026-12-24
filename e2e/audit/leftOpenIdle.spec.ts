@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -91,11 +91,13 @@ for (const [title, DOCUMENTS, IDLE_MS] of [
       [
         ...KEYCHAIN_ARGS,
         ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+        "-r",
+        join(__dirname, "leftOpenIdleHook.cjs"),
         ROOT,
         ...APP_ARGS,
       ],
       {
-        stdio: "ignore",
+        stdio: ["ignore", openSync(`${out}.log`, "a"), openSync(`${out}.log`, "a")],
         env: launchEnvironment({
           ...homeEnv(home),
           INCARNAMIND_DATA_DIR: data,
@@ -105,7 +107,6 @@ for (const [title, DOCUMENTS, IDLE_MS] of [
           INCARNAMIND_TEST_AGENT_APPS: "[]",
           ...standIns(),
           ...extraEnv,
-          NODE_OPTIONS: `--require "${join(__dirname, "leftOpenIdleHook.cjs").replaceAll("\\", "/")}"`,
           LEFT_OPEN_IDLE_OUT: out,
           LEFT_OPEN_SETTLE_MS: "120000",
           LEFT_OPEN_IDLE_MS: String(IDLE_MS),
@@ -116,6 +117,7 @@ for (const [title, DOCUMENTS, IDLE_MS] of [
     const lines = () =>
       existsSync(out) ? readFileSync(out, "utf8").split("\n").filter(Boolean) : [];
     const quiet = Date.now() + 160_000;
+    await expect.poll(() => lines().length, { timeout: 60_000 }).toBeGreaterThan(0);
     await expect
       .poll(() => lines().some((line) => /"title":"(done|failed)"/.test(line)), {
         timeout: 2 * IDLE_MS + 8 * 60_000,

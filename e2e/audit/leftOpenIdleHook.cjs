@@ -1,9 +1,10 @@
-// Loaded into the app's main process by leftOpenIdle.spec.ts (NODE_OPTIONS --require), with no
+// Loaded into the app's main process by leftOpenIdle.spec.ts (-r), with no
 // Playwright attached: its focus emulation would keep a hidden window awake.
 const { appendFileSync, readFileSync } = require("node:fs");
 
 const out = process.env.LEFT_OPEN_IDLE_OUT;
-if (out && process.type === "browser") {
+if (out) {
+  appendFileSync(out, `${JSON.stringify({ title: "loaded" })}\n`);
   const fires = new Map();
   let counting = false;
   const at = (stack) =>
@@ -163,7 +164,7 @@ if (out && process.type === "browser") {
     let window;
     while (!window) {
       window = BrowserWindow.getAllWindows().find((each) =>
-        /[?&]window=main/.test(each.webContents.getURL()),
+        /index\.html\?.*window=/.test(each.webContents.getURL()),
       );
       await wait(100);
     }
