@@ -10,7 +10,7 @@ import {
   readFigures,
 } from "../../shared/figures";
 import type { MessageKey } from "../../shared/i18n";
-import { shownCarries, writtenNumbers } from "../../shared/plainFigures";
+import { digitsOf, shownCarries, writtenNumbers } from "../../shared/plainFigures";
 import { rowsOf } from "../answers/checks/analysisWorking";
 import type { JudgedVerdict, Worked } from "../answers/checks/judgedOutside";
 import type { AnalysisRangeInput, AnswerAnalysis, Citation } from "../api";
@@ -120,6 +120,22 @@ export const restingOnMonths = (gives: RunGives): RunGives =>
       }
     : gives;
 
+/**
+ * Whether `value` is the figure itself, moved by a power of ten or as its report writes it: a
+ * working goes on calculating with it, so 4,000,000 isn't taken for 3,600,000.
+ */
+export const isFigure = (value: number, figure: RunFigure): boolean => {
+  const digits = digitsOf(value);
+  return (
+    digits === digitsOf(figure.value) ||
+    (shownCarries(String(value), figure.value) &&
+      (digits.length >= 6 ||
+        writtenNumbers(figureResultText("en", figure.value, figure.label)).some(
+          (each) => each.digits === digits,
+        )))
+  );
+};
+
 /** The names of a run's results a sentence rests on, one a line; what isn't a name is left out. */
 export const parseRunFigures = (value: unknown): string | undefined =>
   [value]
@@ -204,18 +220,24 @@ const wordsIn = (text: string): Set<string> =>
 /**
  * South's figure taken for a sentence about North: the figure's label names something the sentence
  * doesn't, and what another figure's names instead, the sentence does. Only words are compared, so
- * it is asked about once and never decides.
+ * it is asked about once and never decides. `named` are those of `rested` the report names itself:
+ * "North sold 980" that names North's 1,316 rests on South's 980 by its digits alone.
  */
 function takenForAnother(
   sentence: string,
   rested: readonly RunFigure[],
+  named: readonly RunFigure[],
   all: readonly RunFigure[],
+  states: (figure: RunFigure) => boolean,
 ): SentenceRun["mistaken"] {
   const said = wordsIn(sentence);
-  const named = all.map((figure) => ({ figure, words: wordsIn(figure.label || figure.name) }));
-  for (const given of named.filter(({ figure }) => rested.includes(figure))) {
-    const own = named.find(({ figure, words }) => {
-      if (figure.value === given.figure.value || rested.includes(figure)) return false;
+  const called = all.map((figure) => ({ figure, words: wordsIn(figure.label || figure.name) }));
+  for (const given of called.filter(({ figure }) => rested.includes(figure))) {
+    const own = called.find(({ figure, words }) => {
+      const itsNumberUnsaid =
+        named.includes(figure) && !named.includes(given.figure) && !states(figure);
+      if (figure.value === given.figure.value) return false;
+      if (rested.includes(figure) && !itsNumberUnsaid) return false;
       const itsOwn = [...words].filter((word) => !given.words.has(word));
       const givens = [...given.words].filter((word) => !words.has(word));
       return (
@@ -285,7 +307,9 @@ export function figuresFrom(
       (elsewhere.length === 0 || (any && elsewhere.length < figures.length))
         ? rested
         : null,
-    mistaken: takenForAnother(sentence, rested, gives.figures),
+    mistaken: takenForAnother(sentence, rested, named, gives.figures, ({ value }) =>
+      figures.some((chars) => shownCarries(chars, value)),
+    ),
   };
 }
 

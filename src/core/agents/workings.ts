@@ -7,7 +7,6 @@
  */
 
 import type { AnalysisLiteral } from "../../shared/analysis";
-import { shownCarries } from "../../shared/plainFigures";
 import type { AnalysisRuntime } from "../adapters";
 import { type AnalysisCodeRead, type AnalysisToolOptions, analysisTool } from "../analysis/tool";
 import { answerLanguage, givenList } from "../answers/calculations";
@@ -25,6 +24,7 @@ import { writtenByRun } from "./reportCheckInputs";
 import { isNoData, quoted, restingOn, withBackers, workedRun } from "./runBacking";
 import {
   figuresFrom,
+  isFigure,
   type RunGives,
   restingOnMonths,
   runGives,
@@ -398,13 +398,18 @@ export function createWorkOut(deps: WorkOutDeps) {
             `${id} gave no figure a working can use: work it out in a run again`,
         };
       }
-      const giving = working.gives.figures.filter((each) =>
-        shownCarries(String(value), each.value),
-      );
+      const { gives } = working;
+      const giving = gives.figures.filter((each) => isFigure(value, each));
       if (giving.length === 0) {
         return {
           ok: false,
           problem: `${id} doesn't give ${value}: give the figure as the run does`,
+        };
+      }
+      if (gives.sheets.length > 1 && !gives.months && !giving.every((each) => each.sheets)) {
+        return {
+          ok: false,
+          problem: `${id} read more than one sheet and doesn't say which ${value} comes from: run it again, and name the inputs of that result with of=`,
         };
       }
       const from = giving.every((each) => each.sheets) ? restingOn(whole, giving) : whole;

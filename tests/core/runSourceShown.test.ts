@@ -401,11 +401,44 @@ describe("a sentence that rests on a run (#5093)", () => {
     const wrong = await check.report([worked(3_700_000)]);
     expect(wrong).toMatchObject({ marked: 0 });
     expect(wrong.how).toContain(`${run} doesn't give 3700000`);
+    // Rounded, it would go on into the working as another number.
+    expect((await check.report([worked(4_000_000)])).how).toContain(`${run} doesn't give 4000000`);
     expect(await check.report([worked(total(lark))])).toMatchObject({ marked: 1, unconfirmed: [] });
     expect((await check.cards())[0]).toMatchObject({
       verdict: "supported",
       documents: ["Larkspur sales", "Larkspur policy"],
     });
+  });
+
+  // protects=a working takes a figure from a run over several clients' sheets only with the sheet it is of; fails_when=its card opens the first client's sheet, as a shared run's did (#5093)
+  it("takes a working's figure from a run over several sheets only where its own is named", async () => {
+    const check = await checking("en", (words, all) => all.slice(1, 2).map(words.dollars));
+    const [lark, bramble] = check.companies;
+    if (!lark || !bramble) throw new Error("No companies.");
+    const report = async (named?: "inputs") => {
+      const run = await check.run(
+        [lark, bramble],
+        ...[lark, bramble].map(
+          (each): Gives => ({ name: each.name, sum: [each.input], ...(named && { named }) }),
+        ),
+      );
+      return check.report([
+        {
+          n: 1,
+          verdict: "supported",
+          working: {
+            inputs: [{ name: "sold", value: total(bramble), cite: run }],
+            expression: "sold * 1",
+            figure: `$${grouped(total(bramble))}`,
+          },
+        },
+      ]);
+    };
+    const loose = await report();
+    expect(loose).toMatchObject({ marked: 0 });
+    expect(loose.how).toContain("read more than one sheet and doesn't say which");
+    expect(await report("inputs")).toMatchObject({ marked: 1 });
+    expect((await check.cards()).map((each) => each.documents)).toEqual([["Bramble sales"]]);
   });
 
   // protects=a rate the run's own code writes keeps its source on the card of a working that takes the run's figure; fails_when=the rate passes without a quote, or its Document isn't among the sources
@@ -587,6 +620,14 @@ describe("the figure a run gives, beside the sentence's (#5093)", () => {
     expect(rested(sentence, given.name, north, south, before, best, february).mistaken?.own).toBe(
       own,
     );
+  });
+
+  it.each([
+    ["In 2026 North sold 980.", north, "North 2026 = 1316"],
+    ["In 2026 North sold 1,316 and South 980.", north, undefined],
+    ["In 2026 North sold 1,316, after 1,200.", north, undefined],
+  ])("tells a figure named beside another's number: %s", (sentence, given, own) => {
+    expect(rested(sentence, given.name, north, south, before).mistaken?.own).toBe(own);
   });
 
   it("knows a sentence's sheets only where each of its figures names them", () => {
