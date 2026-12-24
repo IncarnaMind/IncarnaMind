@@ -33,6 +33,7 @@ export function CheckedByLine({
     shown === "unsupported" ||
     shown === "contradicted" ||
     shown === "own-view" ||
+    shown === "works-out" ||
     shown === "needs-recheck"
       ? checkedWith(check)
       : null;

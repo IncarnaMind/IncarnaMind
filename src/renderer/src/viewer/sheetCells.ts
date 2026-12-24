@@ -41,7 +41,8 @@ const RANK: Readonly<Record<FileMarkState, number>> = {
   recheck: 3,
   "not-checked": 4,
   "own-view": 5,
-  supported: 6,
+  "works-out": 6,
+  supported: 7,
 };
 
 /**

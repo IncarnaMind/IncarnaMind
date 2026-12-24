@@ -144,6 +144,8 @@ export interface OwnAiCheckConfig {
   readyFile?: string;
   logFile?: string;
   batchDelayMs?: number;
+  /** Says of every figure its table works out that it is meant to be exactly that (#5150). */
+  figuresMeant?: boolean;
   truth?: Array<{
     match: string;
     verdict: string;

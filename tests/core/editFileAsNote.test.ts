@@ -495,6 +495,30 @@ describe("Edit as a note", () => {
     expect(await count()).toBe(0);
   });
 
+  // protects=a sentence that names a clause keeps, in the Note made from its file, what the clause said when it was judged, so another wording there asks for a check (#5150); fails_when=it stays checked on a clause that now says something else, or asks for a check as soon as the Note opens
+  test.each([
+    ["5. Fees are due within 30 days.", "Clause 5 applies to every ferry."],
+    ["第五条 费用应在30天内支付。", "第五条适用于所有渡轮。"],
+  ])("a clause a sentence names is followed in the Note: %s", async (clause, naming) => {
+    const { core, files, coast, checked } = await checkedFilesCore(SOURCE, () => "supported");
+    const { document } = await checked(
+      await writeSourceFile(
+        files,
+        "Agreement.docx",
+        wordFile({ body: [clause, naming].map((line) => paragraph(line)).join("") }),
+      ),
+    );
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const client = await connectToMind(core, made.mind.id);
+    const count = async () =>
+      (await countsOf(core, client, made.mind.id, coast.id)).health.toCheck.length;
+    expect(await count()).toBe(0);
+    replaceIn(client, "30", "90");
+    expect(await count()).toBe(2);
+    await core.close();
+  });
+
   // protects=a table row kept as the User's own view speaks for its other cells as any checked row does, until one of them is edited: then they ask for a check, with Check too (#4956); fails_when=keeping a row turns its other cells into sentences not checked, or an edit beside a kept result is never checked
   test("a row kept as the User's view covers its cells until one is edited", async () => {
     const { core, files, coast, checked, press, asked } = await checkedFilesCore(

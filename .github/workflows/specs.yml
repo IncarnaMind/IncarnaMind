@@ -136,10 +136,11 @@ jobs:
             done
             export DISPLAY=:98 INCARNAMIND_DISPLAYS=:98,:99
             args+=("--workers=${WORKERS:-2}")
+            names=(node scripts/namesLookedUp.ts)
           fi
           mkdir -p "$CTL_DIR"
           if [ "$SPECS" = e2e/all.spec.ts ]; then SPECS=$(node scripts/smoke-shard.mjs ${{ matrix.shard }} 10); fi
-          npm run test:smoke -- $SPECS "${args[@]}"
+          "${names[@]}" npm run test:smoke -- $SPECS "${args[@]}"
       - name: Upload what was pressed
         if: always()
         uses: actions/upload-artifact@v7

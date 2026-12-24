@@ -599,9 +599,22 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
             ),
           });
           expect(repB.refused).toBe(false);
-          runBLanded = repB.given.marked ?? 0;
+          // Its quote gives 103 too, so it is asked again once, and says the same.
+          const stands = await callWorkbookTool(agent, "report_check", {
+            mindId,
+            task: runBTask,
+            results: [
+              {
+                n: b3.n,
+                verdict: "contradicted",
+                cites: [item3Cite],
+                explanation: "PL is in £ thousands (103k vs £103).",
+              },
+            ],
+          });
+          runBLanded = stands.given.marked ?? 0;
           probeDone.resolve();
-          await drainTask(agent, mindId, repB.given);
+          await drainTask(agent, mindId, stands.given);
           return { kind: "finished", reply: "" };
         }
 

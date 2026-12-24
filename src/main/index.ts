@@ -27,6 +27,7 @@ import type { CoreHostHooks } from "./coreHost";
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { notifyAnotherCopyInDev } from "./instanceNotice";
 import { updateRecoveryId } from "./instanceUpdate";
+import { LibraryGoneError } from "./libraryAside";
 import { startLogging } from "./logging";
 import { openedAtLogin, usesSystemLoginItems } from "./loginItemStart";
 import { whenPageLoaded } from "./pageLoaded";
@@ -34,6 +35,7 @@ import { closeLateWindows, quitUnderWay } from "./quitUnderWay";
 import { createQuitWait } from "./quitWait";
 import { ANALYSIS_SCHEME_PRIVILEGES, CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 import { acquireInstance } from "./singleInstance";
+import { keepSpellingOffline } from "./spelling";
 import {
   quitAfterStartupProblem,
   reopenAfterQuit,
@@ -83,6 +85,8 @@ const engineCheckReport = app.commandLine.getSwitchValue(CHECK_ENGINES_SWITCH);
 const dataDirOverride =
   process.env.INCARNAMIND_DATA_DIR || (engineCheckReport ? engineCheckDataFolder() : undefined);
 if (dataDirOverride !== undefined) app.setPath("userData", resolve(dataDirOverride));
+
+keepSpellingOffline(app);
 
 // The log in the data folder's `logs/`, from the start, so it has what goes wrong at startup too.
 const logger = startLogging(app.getPath("userData"));
@@ -570,7 +574,9 @@ app.whenReady().then(async () => {
     () => undefined,
     (error: unknown) => {
       logger.exception("storage.migrateOffThreadFailed", error);
-      return error instanceof DatabaseHeldError ? error : undefined;
+      return error instanceof DatabaseHeldError || error instanceof LibraryGoneError
+        ? error
+        : undefined;
     },
   );
   startAppearance(app.getPath("userData"));

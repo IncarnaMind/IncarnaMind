@@ -2,7 +2,7 @@ import type { PartVerdictWord } from "../../../shared/claimReason";
 import type { CitedNumber } from "../../answers/checks/citedNumbers";
 import type { OutsideCheck } from "../../answers/checks/mindCheck";
 import type { ReferenceAsked, ReferenceQuestions } from "../../answers/checks/referenceEntries";
-import type { SumGap } from "../../answers/checks/tableTotals";
+import type { GivenWorking, SumGap } from "../../answers/checks/tableTotals";
 import type { TextEnds } from "../../answers/checks/textEnds";
 import type { ClaimChange } from "../../api";
 import type { CheckRecord } from "../../checkRecord";
@@ -88,6 +88,8 @@ export interface AgentCheckCounts {
   canBeCited?: number;
   /** Writer's own views (#3322): none needs a look; omitted when 0. */
   ownViews?: number;
+  /** Figures no Document states that others in the file come to (#5150); omitted when 0. */
+  worksOut?: number;
 }
 
 /** A Note's results, counted as its page counts them. */
@@ -136,6 +138,8 @@ export interface AgentCheckSentence {
   column?: string;
   rowText?: string;
   sums?: SumGap[];
+  /** Its figures that others of its file work out (#5150). */
+  workings?: GivenWorking[];
   /** What stands in the text at each clause it names (#5090). */
   clauses?: string[];
   /** The Documents its links lead to, by name, with what each link stands on (#5152). */
@@ -222,6 +226,8 @@ export interface AgentReportInput {
     opening?: boolean;
     /** Of its `sums`, the ones whose total should be the plain sum of their rows (#2994). */
     doesntAddUp?: number[];
+    /** Of its `workings`, the figures meant to be what they come to (#5150). */
+    worksOut?: number[];
   }[];
   /**
    * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on

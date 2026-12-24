@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import { DATABASE_FILE } from "../core/core/types";
 import { heldByAnotherProcess, migrations } from "../core/storage";
+import { assertLibraryThere } from "./libraryAside";
 import type { MigrationMessage } from "./migrationWorker";
 import startMigrationWorker from "./migrationWorker?nodeWorker";
 
@@ -32,20 +33,22 @@ export class DatabaseHeldError extends Error {
  * `current` without starting a worker when the file's header already records every migration.
  * `progressed` hears that migrations are being applied. It settles only once the thread has
  * ended, so its connection is gone. It rejects with `DatabaseHeldError` when another process held
- * the file for the whole wait; with any other failure the core migrates on the main thread as
+ * the file for the whole wait, and with `LibraryGoneError`, touching nothing, when the User's
+ * database is missing or empty; with any other failure the core migrates on the main thread as
  * before, and reports a real problem there.
  */
-export function migrateOffThread(
+export async function migrateOffThread(
   dataDir: string,
   log: Logger,
   progressed: () => void,
   start: (options: { name: string; workerData: { file: string } }) => MigrationThread = (options) =>
     startMigrationWorker(options),
 ): Promise<"current" | "migrated"> {
+  assertLibraryThere(dataDir);
   const file = join(dataDir, DATABASE_FILE);
   if (recordsEveryMigration(file)) {
     log.info("storage.schemaCurrent");
-    return Promise.resolve("current");
+    return "current";
   }
   return new Promise((resolve, reject) => {
     const started = performance.now();

@@ -247,6 +247,7 @@ import { cantCheckScanPlaces, recordLandedCitations } from "./citedPlaces";
 import { findReportableInlineTags } from "./codeSpanReports";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
 import { allDocumentsOfGrant, cleanWrittenOf } from "./conversationFilesSession";
+import { figureAsksTold } from "./figureAsksTold";
 import { createGivenHandles } from "./handleRepair";
 import {
   findInlineQuoteTags,
@@ -6562,6 +6563,7 @@ export function createAgentAccess(
           const reported = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isNumbered(each)) return [];
             const doesntAddUp = parseSumIds(each.doesntAddUp);
+            const meantIds = parseSumIds(each.worksOut);
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             const resolvedCites = cites.get(each);
             if (verdict === undefined || !resolvedCites) return [];
@@ -6622,6 +6624,7 @@ export function createAgentAccess(
                 change,
                 ...(parseOpeningFlag(each.opening) === true && { opening: true }),
                 ...(doesntAddUp.length > 0 && { doesntAddUp }),
+                ...(meantIds.length > 0 && { worksOut: meantIds }),
                 ...(rowsApply && { rowsApply }),
               },
             ];
@@ -6851,6 +6854,7 @@ export function createAgentAccess(
             replacedOutsideScope = [],
             explainIn,
             explainToo,
+            figureAsks = [],
             evidenceUnkept,
             left,
             results,
@@ -6864,6 +6868,11 @@ export function createAgentAccess(
             const line = lineOf(n);
             if (itsCheck && line !== undefined) askedAgain.first(itsCheck, line);
           }
+          for (const { n } of figureAsks) {
+            const line = lineOf(n);
+            if (itsCheck && line !== undefined) askedAgain.first(itsCheck, line);
+          }
+          workings.push(...figureAsksTold(figureAsks, t));
           for (const n of explainToo?.sentences ?? []) {
             const working = workings.find((each) => each.n === n);
             if (working && explainToo) working.problem += ` ${t(EXPLAIN_TOO[explainToo.language])}`;
