@@ -356,7 +356,8 @@ function TurnNoteCard({
       !live &&
       (outputDeleted || (mindId === turnMindId && turnMindDeleted) || minds.length > 0),
   );
-  const title = (live && mindName(live)) || card.title || t("mind.untitled");
+  const title =
+    (live && mindName(live)) || card.title || t(deleted ? "mind.deleted" : "mind.untitled");
   const isFront = Boolean(mindId && mindId === activeMindId);
   const baseChanged = Math.max(0, card.changed - (card.accepted ?? 0));
   const hasBaseLanded =

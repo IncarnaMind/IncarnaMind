@@ -253,6 +253,8 @@ describe("the copies of the Library", () => {
       },
     });
     expect(await nextEvent(core, "library.damaged")).toEqual({ copyMadeAt: null });
+    // A window opened from now on asks for it.
+    expect(await core.libraryDamage()).toEqual({ copyMadeAt: null });
   });
 
   it("a damaged Library opened anyway makes none and loses none", async () => {
