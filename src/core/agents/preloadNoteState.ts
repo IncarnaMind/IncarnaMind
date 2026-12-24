@@ -204,10 +204,11 @@ export function createNoteFreshnessWatch() {
     title: string,
     own: boolean,
     kept: string | undefined,
+    chosen: object | undefined,
     inScope: Iterable<string>,
     live: readonly { readonly id: string }[],
   ) =>
-    `${mindId}\u0000${title}\u0000${own ? 1 : 0}\u0000${kept ?? ""}\u0000${[...inScope].join("\u0000")}\u0001${live.map((d) => d.id).join("\u0000")}`;
+    `${JSON.stringify(chosen)}\u0000${mindId}\u0000${title}\u0000${own ? 1 : 0}\u0000${kept ?? ""}\u0000${[...inScope].join("\u0000")}\u0001${live.map((d) => d.id).join("\u0000")}`;
   return {
     metaKey,
     track(mindId: string, doc: Y.Doc | null | undefined, meta: string): void {

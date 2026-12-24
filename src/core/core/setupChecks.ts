@@ -1,4 +1,5 @@
 import { translate } from "../../shared/i18n";
+import { mindName } from "../../shared/naming";
 import { silentLogger } from "../activityLog";
 import { replyTurnIdOf } from "../agents/askedChecks";
 import { createChecks } from "../answers/checks";
@@ -34,6 +35,7 @@ export function setupChecks(ctx: Stage10) {
     evidence,
     fileChecks,
     folderOfNote,
+    gatedAutoTitle,
     late,
     libraryListsOf,
     lifetime,
@@ -156,7 +158,12 @@ export function setupChecks(ctx: Stage10) {
     }),
     mindFolder: (mindId) =>
       fileCheckIdOf(mindId) === null ? minds.get(mindId).folderId : folderOfNote(mindId),
-    mindTitle: checkTargets.title,
+    mindTitle: (targetId) => {
+      if (replyTurnIdOf(targetId) !== null || fileCheckIdOf(targetId) !== null)
+        return checkTargets.title(targetId);
+      const mind = minds.get(targetId);
+      return mindName({ ...mind, autoTitle: gatedAutoTitle(mind) });
+    },
     walledFolder,
     walledDocument,
     walledFolderName,

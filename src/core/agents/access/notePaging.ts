@@ -1,5 +1,6 @@
 import { type Mind, NOT_IN_A_FOLDER_ID } from "../../api";
 import type { UserNameOptions } from "../../meetings/userName";
+import { type ChoosingFront, chosenFor } from "../leftOutNote";
 import type { AgentMindText } from "../mcpReadMind";
 import { safeInlineBreak } from "../namedNotePlaces";
 import { InvalidNoteWrite, invalidNoteWrite, refusedChangeProblem } from "../noteWriteRefusal";
@@ -54,7 +55,7 @@ export function createNotePaging(
   callFormatMod: ReturnType<typeof createCallFormat>,
   citationTokensMod: ReturnType<typeof createCitationTokens>,
 ) {
-  const { deps, fitWhile, grant, ownPending, resultFits, t } = base;
+  const { deps, fitWhile, grant, lastRead, ownPending, resultFits, t } = base;
   const { clipLabel } = callFormatMod;
   const { tokensIn } = citationTokensMod;
   /** A new Note's name as `create_mind` takes it: text, short enough, none of the call's markup. */
@@ -267,7 +268,18 @@ export function createNotePaging(
     own: boolean,
     mindId?: string,
     rev?: Parameters<typeof revise.withReviseTarget>[1],
-  ): NamedOptions => revise.namedOptionsFor(own, ownPending, grant, mindId, rev, t, deps);
+    front: ChoosingFront | null = grant?.kind === "conversation" ? grant.front : null,
+  ): NamedOptions =>
+    revise.namedOptionsFor(
+      own,
+      ownPending,
+      grant,
+      mindId,
+      rev,
+      t,
+      deps,
+      chosenFor(mindId, front, lastRead.request),
+    );
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
   const reportHookError = (
     hook: string,
