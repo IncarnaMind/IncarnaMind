@@ -39,6 +39,7 @@ import {
   writeOwnAiScenario,
 } from "../ownAiStandIn";
 import { grown, type Heap } from "./leftOpenHeap";
+import { runShort, whatTheWindowHolds } from "./leftOpenHolds";
 import {
   type Counts,
   mainHeap,
@@ -644,3 +645,55 @@ for (const [name, times] of [
     }
     expect(failed).toBe(0);
   });
+
+const DAY = Object.keys(STEPS).filter((name) => !/meeting|second window/.test(name));
+for (const [arm, names] of Object.entries({
+  "the whole day": Object.keys(STEPS),
+  "no questions": Object.keys(STEPS).filter((name) => !name.startsWith("ask")),
+  "no meetings": DAY,
+  "only questions": ["ask in a Note", "ask and stop", "open and close a PDF"],
+  "only files": ["open and close a PDF", "open and close a workbook", "open and close a deck"],
+}))
+  for (const [length, blocks, rounds] of [
+    ["briefly", 2, 2],
+    ["whole", 12, 20],
+  ] as const)
+    test(`what the window holds, ${length}: ${arm}`, async () => {
+      test.setTimeout(200 * 60_000);
+      const day = await start();
+      const held: Counts[] = [];
+      const steps: Counts[] = [];
+      const hold = async () => held.push(await whatTheWindowHolds(day.app));
+      try {
+        await hold();
+        for (let block = 0; block < blocks; block++) {
+          for (let round = 0; round < rounds; round++)
+            for (const name of names)
+              if (!/meeting|second window/.test(name) || round % 5 === 0) await run(day, name);
+          await day.window.waitForTimeout(3_000);
+          await read(day.app, day.window, { data: folders.data, home: folders.home });
+          await hold();
+          steps.push(
+            Object.fromEntries(
+              [...taken].map(([name, { ms, times }]) => [name, Math.round(ms / times)]),
+            ),
+          );
+          taken.clear();
+          say(`HOLDS ${block + 1}: ${held.at(-1)?.["= private"]} MB`);
+        }
+        await runShort(day.app, day.window);
+        await hold();
+      } finally {
+        const series = (title: string, of: Counts[], least: number) => {
+          for (const name of [...new Set(of.flatMap((each) => Object.keys(each)))].sort()) {
+            const values = of.map((each) => each[name] ?? 0);
+            if (Math.max(...values) - Math.min(...values) >= least)
+              say(`${title} ${name}: ${values.join(" ")}`);
+          }
+        };
+        series("HELD", held, 1);
+        series("STEP", steps, 0);
+        await day.app.close();
+      }
+      expect(failed).toBe(0);
+    });
