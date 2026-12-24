@@ -88,6 +88,29 @@ test("Export › More formats stays open while the pointer slides across the row
     savedLine("Tides.md", output),
   );
 
+  // A window held up part of the way hears no moves then: that is no rest on the row under it.
+  await pointAndClick(window, window.getByTestId("export-mind"));
+  await motionSettled(window);
+  await pointAt(window, menu.getByTestId("export-more"));
+  await expect(more).toBeVisible();
+  await motionSettled(window);
+  const [crossed, wanted] = await Promise.all([
+    menu.getByTestId("export-citation-style-menu").boundingBox(),
+    more.getByTestId("export-check-record").boundingBox(),
+  ]);
+  if (!crossed || !wanted) throw new Error("The menu isn't laid out.");
+  const reached = { x: wanted.x + wanted.width / 2, y: wanted.y + wanted.height / 2 };
+  await window.mouse.move(crossed.x + 20, crossed.y + 4);
+  await window.evaluate(() => {
+    const until = performance.now() + 450;
+    while (performance.now() < until);
+  });
+  await window.mouse.move(reached.x, reached.y, { steps: 4 });
+  await expect(more).toBeVisible();
+  await window.keyboard.press("Escape");
+  await window.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
   // Stopping on a row it crossed, it takes over: More formats closes.
   await pointAndClick(window, window.getByTestId("export-mind"));
   await expect(menu).toBeVisible();

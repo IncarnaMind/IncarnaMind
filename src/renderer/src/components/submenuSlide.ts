@@ -28,3 +28,22 @@ export function isSlidingTo(
   const signs = [side(point, from, top), side(point, top, bottom), side(point, bottom, from)];
   return !(signs.some((each) => each < 0) && signs.some((each) => each > 0));
 }
+
+/** A row crossed on the way to an open submenu takes over once the pointer has rested on it this long. */
+const SLIDE_REST_MS = 300;
+const SLIDE_REST_STEPS = 6;
+
+/**
+ * Calls `then` after that rest; returns what stops it. The rest is counted in steps: a window held
+ * up hears no moves of the pointer, so however long the hold, it counts as one step (#1741).
+ */
+export function onceRested(then: () => void): () => void {
+  let left = SLIDE_REST_STEPS;
+  const timer = window.setInterval(() => {
+    left -= 1;
+    if (left > 0) return;
+    window.clearInterval(timer);
+    then();
+  }, SLIDE_REST_MS / SLIDE_REST_STEPS);
+  return () => window.clearInterval(timer);
+}
