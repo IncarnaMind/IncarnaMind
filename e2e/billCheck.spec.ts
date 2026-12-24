@@ -6,12 +6,13 @@ import { paragraph, table, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
+  checkCard,
   createDataFolder,
   dismissChatSetup,
   frontMind,
   launchApp,
+  markShownFor,
   motionSettled,
-  noteCheck,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -46,7 +47,7 @@ const CASES = [
     head: ["名称", "数量", "单价", "金额"],
     totals: ["小计", "增值税 20%", "价税合计"],
     amount: "金额大写：人民币伍仟叁佰叁拾伍元贰角整。",
-    adds: "3 处计算无误",
+    adds: "3 句计算无误",
     line: "上面各行相加为 4,446.00",
   },
 ] as const;
@@ -113,8 +114,10 @@ for (const words of CASES) {
       await window.screenshot({ path: test.info().outputPath(`${shot}.png`) });
     };
     const claim = window.getByTestId("claim-card");
-    const opened = async (row: Locator) => {
-      await pointAndClick(window, row);
+    const addsUp = (marks: Locator) =>
+      marks.locator('[data-testid="claim-mark"][data-check="works-out"]');
+    const opened = async (mark: Locator) => {
+      await pointAndClick(window, mark);
       await expect(claim).toContainText(translate(language, "claim.state.works-out"));
       await expect(claim).toContainText(words.line);
     };
@@ -132,7 +135,12 @@ for (const words of CASES) {
       await expect(adds).toHaveText(words.adds, { timeout: 60_000 });
       await expect(card.getByTestId("file-health-look")).toHaveCount(0);
       await still("file-card");
-      await opened(adds);
+      await expect(addsUp(window.getByTestId("file-check-marks"))).toHaveCount(0);
+      await pointAndClick(window, card.getByTestId("file-every-result"));
+      await window.keyboard.press("Escape");
+      const inFile = addsUp(window.getByTestId("file-check-marks"));
+      await expect(inFile).toHaveCount(3);
+      await opened(inFile.first());
       await still("file-total");
 
       await window.keyboard.press("Escape");
@@ -140,22 +148,20 @@ for (const words of CASES) {
       await pointAndClick(window, window.getByTestId("file-check-edit-as-note"));
       const editor = frontMind(window).getByTestId("mind-editor");
       await expect(editor.getByText(subtotal, { exact: true })).toHaveCount(1);
-      await pointAndClick(window, noteCheck(window));
-      const inNote = window.getByTestId("check-card").getByTestId("health-worksOut");
+      const inNote = (await checkCard(window)).getByTestId("health-worksOut");
       await expect(inNote).toBeVisible();
-      await opened(inNote);
+      await window.keyboard.press("Escape");
+      const subtotalMark = addsUp(frontMind(window)).first();
+      await markShownFor(window, subtotalMark);
+      await opened(subtotalMark);
       await still("note-total");
 
       await window.keyboard.press("Escape");
       await editor.getByText("58.00", { exact: true }).dblclick();
       await window.keyboard.type("64.00");
-      await expect(inNote).toHaveCount(0);
-      await pointAndClick(window, noteCheck(window));
+      const corrected = await checkCard(window);
       // The line itself, the three figures under it and the amount in words.
-      await expect(window.getByTestId("check-card").getByTestId("health-toCheck")).toHaveAttribute(
-        "data-count",
-        "5",
-      );
+      await expect(corrected.getByTestId("health-toCheck")).toHaveAttribute("data-count", "5");
       await expect(inNote).toHaveCount(0);
       await still("price-corrected");
     } finally {
