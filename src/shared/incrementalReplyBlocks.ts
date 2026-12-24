@@ -5,6 +5,7 @@
  */
 
 import { markdownToBlocks, parseTableRow } from "../core/answers/markdown";
+import { PARTIAL_MARKER } from "../core/answers/markdownLines";
 import type { Citation, NoteCitation } from "../core/api";
 import type { NodeJSON } from "./blockJson";
 import { hasTablePipe, type TableAlign, tableCellRanges, tableStart } from "./markdownTables";
@@ -20,7 +21,6 @@ const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}>/;
 const PIPE_ROW = /^ {0,3}[|｜]/;
 const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
-const PARTIAL_MARKER = /^[ \t]*(?:[-*+_]{1,2}|\d{1,9}[.)]?|#{1,6}|>|[`~]{1,2}|\$|\\)$/;
 
 const isBlank = (line: string) => line.trim() === "";
 const hasFenceLine = (line: string): boolean => {

@@ -304,9 +304,9 @@ function framesOf(blocks: readonly NodeJSON[], raw: readonly NodeJSON[]) {
 function paragraph(node: NodeJSON | undefined, allowBullet: boolean): NodeJSON | null {
   if (!node) return null;
   let body = node;
-  if (allowBullet && body.type === "bulletList" && body.content?.length === 1) {
+  if (allowBullet && /^(?:bullet|task)List$/.test(body.type) && body.content?.length === 1) {
     const item = body.content[0];
-    if (item?.type !== "listItem" || item.content?.length !== 1) return null;
+    if (item?.content?.length !== 1) return null;
     const first = item.content[0];
     if (!first) return null;
     body = first;

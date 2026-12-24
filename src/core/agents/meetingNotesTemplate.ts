@@ -11,6 +11,8 @@ export interface MeetingNotesTemplateHost {
   listMeetings(): readonly Meeting[];
   isLive(meeting: Meeting): boolean;
   documentName(documentId: string): string | null;
+  /** Whether the Transcript has lines and none of them is the User's. */
+  hasNoMe(meetingId: string, documentId: string): boolean;
   listSkills(): readonly Skill[];
   skillDraft(skillId: string): Promise<{ steps: string }>;
   passagesOf(documentId: string): Promise<readonly { text: string }[]>;
@@ -43,6 +45,9 @@ export function createMeetingNotesContext(host: MeetingNotesTemplateHost) {
       transcript: documentId ? host.documentName(documentId) : null,
       ...(documentId && { documentId }),
       ...(meeting.status === "stopped" && { stopped: true }),
+      ...(meeting.status === "stopped" &&
+        documentId &&
+        host.hasNoMe(meeting.id, documentId) && { noMe: true as const }),
       ...(meeting.kind === "memo" && { kind: "memo" as const }),
       unconfirmed: meeting.status === "stopped" ? [] : (meeting.transcript?.partials ?? []),
     };
