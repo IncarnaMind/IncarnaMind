@@ -22,6 +22,7 @@ describe("the names looked up while the smoke specs run", () => {
     const names = [
       "results-receiver.actions.githubusercontent.com",
       "tides.example.us-west-2.compute.internal",
+      "listener-hears.invalid.ec2.internal",
       "api.snapcraft.io",
       "tides.example",
       "localhost",
