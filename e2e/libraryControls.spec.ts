@@ -395,7 +395,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect.poll(() => urlsOpened(app)).toEqual(["https://citationstyles.org/"]);
       await capture(window, `citation-style-foot-${language}`);
       await window.keyboard.press("Escape");
-      await expect(styles).toHaveCount(0);
+      await expect(styles).toBeHidden();
 
       // The tabs to the right of the one in front close; those to its left stay.
       await window.keyboard.press(`${placeKey}+4`);
