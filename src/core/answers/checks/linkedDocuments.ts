@@ -183,9 +183,26 @@ export function linksTold(
   };
 }
 
+/**
+ * `line` as its result's mark tells it, which stands on text alone: with the footnotes after it,
+ * and without one it opens with.
+ */
+function asMarked(line: Line): Line {
+  let { from, to } = line;
+  for (const { node, start, size } of layout(line.element)) {
+    if (node instanceof Y.XmlText) continue;
+    if (start === from) from += size;
+    if (start === to) to += size;
+  }
+  return { ...line, from, to };
+}
+
+const pagesOf = (line: Line, row: string | null): string[] =>
+  [...new Set(pageLinks(asMarked(line), row).map(({ page }) => page))].sort();
+
 /** What a result was judged with of the pages its sentence links to: which Documents they were. */
 export function linksGiven(line: Line, row: string | null, savedFrom: SavedFrom): JudgedWith {
-  const pages = [...new Set(pageLinks(line, row).map(({ page }) => page))].sort();
+  const pages = pagesOf(line, row);
   return pages.length === 0
     ? {}
     : { links: writtenPages(pages.map((page) => [page, savedFrom(page)])) };
@@ -202,10 +219,8 @@ export function linksNow(
 ): JudgedWith {
   if (recorded?.links === undefined) return {};
   const known = new Set(recordedPages(recorded.links).map(([page]) => page));
-  const isSame = (links: readonly PageLink[]) => {
-    const pages = new Set(links.map(({ page }) => page));
-    return pages.size === known.size && [...pages].every((page) => known.has(page));
-  };
-  const stands = isSame(pageLinks(line, null)) || isSame(pageLinks(line, row()));
+  const isSame = (pages: readonly string[]) =>
+    pages.length === known.size && pages.every((page) => known.has(page));
+  const stands = isSame(pagesOf(line, null)) || isSame(pagesOf(line, row()));
   return { links: stands ? recorded.links : "other" };
 }

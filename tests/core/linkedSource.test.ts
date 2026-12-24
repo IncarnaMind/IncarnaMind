@@ -169,8 +169,9 @@ async function setUp(language: SiteLanguage) {
   const press = () => started.press({ kind: "file", documentId: file.id });
   /** How each sentence shows, read with the Documents as they are now, as the window reads it. */
   const shown = async () => {
-    const { blocks } = await connectToFileCheck(core, file.id);
+    const { blocks, targetId } = await connectToFileCheck(core, file.id);
     const versions = versionsNow(await core.listDocuments());
+    const { lines } = await core.judgedWithNow(targetId);
     return new Map(
       checkedSentences(blocks).map(({ sentence, check }) => [
         sentence.replace("\uFFFC", "").trim(),
@@ -182,6 +183,7 @@ async function setUp(language: SiteLanguage) {
             versions,
             folderId: folder.id,
             scope: null,
+            judgedWith: () => lines[check.id] ?? null,
           }),
         },
       ]),
@@ -221,6 +223,8 @@ test.each(["en", "zh-CN"] as const)(
     // The minutes state the fare word for word; the page it links to says nothing of it.
     const fare = (await shown()).get(said.fare[0]);
     expect(fare?.check.evidence?.documentId).toBe(fares.id);
+    for (const [sentence, each] of await shown())
+      expect(each.shown.state, sentence).not.toBe("needs-recheck");
   },
   60_000,
 );
