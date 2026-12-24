@@ -66,7 +66,7 @@ export const messages = {
   "linkedFolders.state.unavailable.full":
     "Can’t reach this folder. Its saved text is still searched. If it moved, use Locate folder…",
   "linkedFolders.unlink.body":
-    "Your files aren’t touched. IncarnaMind forgets what it read. Highlights and check results are kept for 30 days, in case you link it again.",
+    "Your files aren’t touched. Link it again within 30 days for its highlights and check results.",
   "linkedFolders.unlink.cancel": "Cancel",
   "linkedFolders.unlink.citations": "What your Citations quote stays, so they stay checkable.",
   "linkedFolders.unlink.confirm": "Unlink",

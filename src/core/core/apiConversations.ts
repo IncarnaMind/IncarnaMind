@@ -136,7 +136,7 @@ export function apiConversations(
       });
     },
     searchClosest: async (query) => {
-      if (typeof query !== "string") throw new InvalidInputError("The search query must be text.");
+      if (typeof query !== "string") throw new InvalidInputError({ key: "error.search.query" });
       mindIndex.readChanged();
       const listed = new Set(
         listedMinds()
