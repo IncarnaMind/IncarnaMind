@@ -1,4 +1,11 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
@@ -345,11 +352,15 @@ const STEPS: Record<string, (day: Day) => Promise<void>> = {
   },
 };
 
+const taken = new Map<string, { ms: number; times: number }>();
 let failed = 0;
 async function run(day: Day, name: string) {
   day.round++;
+  const from = performance.now();
   try {
     await STEPS[name]?.(day);
+    const each = taken.get(name) ?? { ms: 0, times: 0 };
+    taken.set(name, { ms: each.ms + performance.now() - from, times: each.times + 1 });
   } catch (error) {
     failed++;
     say(`FAILED ${name}, round ${day.round}: ${String(error).slice(0, 600)}`);
@@ -495,16 +506,26 @@ test("the working day, repeated", async () => {
         ...flat(await read(day.app, day.window, { data: folders.data, home: folders.home })),
         ...Object.fromEntries(Object.entries(times).map(([key, value]) => [`time: ${key}`, value])),
         ...Object.fromEntries(
+          [...taken].map(([key, { ms, times: count }]) => [
+            `step ms: ${key}`,
+            Math.round(ms / count),
+          ]),
+        ),
+        ...Object.fromEntries(
           Object.entries(tables(folders.data)).map(([key, value]) => [`rows: ${key}`, value]),
         ),
       };
       readings.push(reading);
+      taken.clear();
       writeFileSync(join(OUT, "day.json"), JSON.stringify(readings, null, 1));
       say(
         `BLOCK ${block + 1} (${minutes} min) main ${reading["main: heap"]}/${reading["main: rss"]} MB, window ${reading["window main: heapMb"]} MB, nodes ${reading["window main: nodes"]}, listeners ${reading["window main: listeners"]}, handles ${reading["handles: all"]}, children ${reading["children: all"]}, times ${JSON.stringify(times)}`,
       );
       if (block === Math.min(3, BLOCKS - 2)) early = await heaps(day);
     }
+    say(
+      `CONFIG ${readdirSync(join(folders.home, ".config"), { recursive: true }).slice(-20).join(" | ")}`,
+    );
     if (early) tellGrown("the day", early, await heaps(day), ROUNDS);
     say(`WARNINGS ${JSON.stringify(await warnings(day.app))}`);
   } finally {

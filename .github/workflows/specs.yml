@@ -85,6 +85,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # Playwright keeps every response's body in the page's process otherwise.
+      - shell: bash
+        run: |
+          sed -i.bak 's/session2.send("Network.enable")/session2.send("Network.enable", { maxTotalBufferSize: 1, maxResourceBufferSize: 1 })/' node_modules/playwright-core/lib/coreBundle.js
+          grep -c "maxTotalBufferSize: 1" node_modules/playwright-core/lib/coreBundle.js
       # Downloads from GitHub's releases fail now and then (a 500), so a failed download is tried
       # again here rather than failing every spec.
       - name: Make sure Electron is installed
