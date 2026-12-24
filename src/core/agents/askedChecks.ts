@@ -113,6 +113,11 @@ export interface CheckRun {
    * the agent's other connections, which may check the same Note meanwhile (#3955).
    */
   called?(call: RunCall): void;
+  /**
+   * Heard once a report is recorded that leaves nothing to tell or ask this run (#4036). It is
+   * answered when this resolves, by when its program may have ended.
+   */
+  nothingAsked?(): Promise<void>;
   /** Called when this run hits a repeated whole-call refusal so only this run stops (#3961). */
   onRepeated?: (detail?: RepeatedRefusalDetail) => void;
   /**

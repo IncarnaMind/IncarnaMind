@@ -23,6 +23,7 @@ import { join, resolve } from "node:path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiProgress } from "../../src/core/agents/ownAiProgress";
+import { LAST_REPORT_IN } from "../../src/core/agents/ownRunLeave";
 import {
   createRequestTraceChannel,
   type RequestTraceChannel,
@@ -589,6 +590,40 @@ describe("a check run on the User's own Codex (#3639)", () => {
     },
     30_000,
   );
+
+  // protects=a Codex ended at its check's last report leaves no error in the check's record, and no count of requests it never said; fails_when=the end is recorded as an error, or its requests as 0 (#4036)
+  it("records no error, and no number of requests, when it is ended at its last report", async () => {
+    await mode("wait");
+    const events: string[] = [];
+    const info = vi.fn();
+    const trace = createRequestTraceChannel(
+      {
+        log: { info, warn: vi.fn(), error: vi.fn() },
+        store: {
+          open: () => (event) => events.push(event.event),
+          remove: async () => true,
+          removePairing: async () => undefined,
+        },
+        conversationId: "check",
+        mode: "check",
+        program: "codex",
+      },
+      "check",
+      new AbortController().signal,
+    );
+    const lastReport = new AbortController();
+    const job = run(lastReport.signal, undefined, {}, trace);
+    await vi.waitFor(async () => expect(existsSync(join(bin, "pids"))).toBe(true), {
+      timeout: 15_000,
+    });
+    lastReport.abort(LAST_REPORT_IN);
+    await expect(job).rejects.toThrow();
+    trace.close("landed");
+    expect(events).not.toContain("error");
+    expect(info.mock.calls.find(([event]) => event === "request.end")?.[1]).toMatchObject({
+      modelRequests: null,
+    });
+  }, 30_000);
 });
 
 describe("whether Codex can run a check", () => {

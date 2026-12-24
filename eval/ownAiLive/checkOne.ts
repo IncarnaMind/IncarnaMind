@@ -290,8 +290,11 @@ export interface CheckOneReport {
   steps: CheckOneStepReport[];
 }
 
-interface RawWireEntry {
+export interface RawWireEntry {
   tsMs?: number;
+  /** One program the app started, which is one session. */
+  pid?: number | null;
+  model?: string | null;
   kind?: string;
   method?: string;
   id?: string | number | null;
@@ -458,9 +461,18 @@ export function sumTokensFromWire(entries: readonly RawWireEntry[]): {
     }
   };
 
-  let sawResultUsage = false;
+  // A check's program is ended at its last report, before it says what it used in all (#4036):
+  // Claude Code's messages each said their input, and only the beginning of their output; Codex
+  // said nothing.
+  const saysAtEnd = (entry: RawWireEntry) => entry.kind === "claude.result" && !!entry.usage;
+  const saidAtEnd = new Set(entries.filter(saysAtEnd).map(({ pid }) => pid));
+  const cutShort = new Map<string, RawWireEntry>();
+  let codexRuns = 0;
   for (const entry of entries) {
-    if (isCheckRunSpawn(entry)) checkSpawns += 1;
+    if (isCheckRunSpawn(entry)) {
+      checkSpawns += 1;
+      if (entry.args?.includes("exec")) codexRuns += 1;
+    }
     if (entry.kind === "proc.systemPrompt" && typeof entry.text === "string" && !systemPrompt) {
       systemPrompt = entry.text;
     }
@@ -481,40 +493,37 @@ export function sumTokensFromWire(entries: readonly RawWireEntry[]): {
       } else {
         assistantAnon += 1;
       }
+      if (entry.usage && !saidAtEnd.has(entry.pid)) {
+        cutShort.set(`${entry.pid} ${entry.messageId ?? assistantAnon}`, entry);
+      }
     }
     if (entry.kind === "claude.result") {
       if (typeof entry.numTurns === "number") resultTurns += entry.numTurns;
-      if (entry.usage) {
-        sawResultUsage = true;
-        addUsage(entry.usage);
-      }
+      addUsage(entry.usage);
     }
     if (entry.kind === "codex.turn") {
       codexTurns += 1;
       addUsage(entry.usage);
     }
   }
-  if (!sawResultUsage) {
-    for (const entry of entries) {
-      if (entry.kind === "claude.assistant" && entry.usage) addUsage(entry.usage);
-    }
-  }
+  for (const { usage } of cutShort.values()) addUsage(usage);
+  const allSaid = hasTokens && codexTurns >= codexRuns;
 
   const aiRequests =
-    resultTurns > 0
+    resultTurns > 0 && cutShort.size === 0
       ? resultTurns
       : assistantIds.size + assistantAnon > 0
         ? assistantIds.size + assistantAnon
-        : codexTurns > 0
-          ? codexTurns
+        : codexTurns + codexRuns > 0
+          ? Math.max(codexTurns, codexRuns)
           : acpPrompts > 0
             ? acpPrompts
             : checkSpawns;
 
   return {
     aiRequests,
-    tokensIn: hasTokens ? tokensIn : null,
-    tokensOut: hasTokens ? tokensOut : null,
+    tokensIn: allSaid ? tokensIn : null,
+    tokensOut: allSaid && cutShort.size === 0 ? tokensOut : null,
     systemPrompt,
     userPrompt,
   };

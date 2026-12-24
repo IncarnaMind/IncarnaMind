@@ -28,6 +28,7 @@ import {
   missingAcpSession,
   NOOP_ACP_BACKGROUND,
 } from "./acpConfig";
+import { endingOf } from "./acpLastReport";
 import { acpAnswerOutcome, isSteeringAcpAction } from "./acpOfferedOptions";
 import {
   type AcpModeSelector,
@@ -1974,7 +1975,7 @@ export async function runAcpSealedCheck(
   const childGone = new AbortController();
   let sessionId: string | null = null;
   let sessionDeleted = false;
-  let deleteTimer: ReturnType<typeof setTimeout> | null = null;
+  let deleteTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     let toolsListedAt: number | null = null;
     const toolsReady = run.waitForToolsListed
@@ -2025,6 +2026,11 @@ export async function runAcpSealedCheck(
       }
       tree.end();
     };
+    const ending = endingOf(run.signal, lifecycle.signal, DELETE_ON_FAIL_MS, () => {
+      if (!turning || !prepared.deleteSessionAfterPrompt) return false;
+      rpc?.notify("session/cancel", { sessionId });
+      return true;
+    });
     const failAsync = (end: OwnAiEnd) => {
       if (failedAsync !== null) return;
       failedAsync = end;
@@ -2182,18 +2188,12 @@ export async function runAcpSealedCheck(
                   : { kind: "finished", reply };
             if (!prepared.deleteSessionAfterPrompt || !rpc) return result;
             deletingSession = true;
-            deleteTimer = setTimeout(() => {
-              deleteTimer = null;
-              if (deletingSession) failAsync(result);
-            }, DELETE_ON_FAIL_MS);
+            deleteTimer = setTimeout(() => failAsync(result), DELETE_ON_FAIL_MS);
             deleteTimer.unref?.();
             rpc.request("session/delete", { sessionId: openedId }, (del) => {
               deletingSession = false;
               if (del.error === undefined || isMissing(del.error)) sessionDeleted = true;
-              if (deleteTimer !== null) {
-                clearTimeout(deleteTimer);
-                deleteTimer = null;
-              }
+              clearTimeout(deleteTimer);
               return result;
             });
             return undefined;
@@ -2204,7 +2204,7 @@ export async function runAcpSealedCheck(
 
     return await readJsonLines<OwnAiEnd>(child, {
       agent,
-      signal: run.signal,
+      signal: ending,
       end: cancelAndEnd,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
@@ -2287,7 +2287,7 @@ export async function runAcpSealedCheck(
     });
   } finally {
     stopStderr?.();
-    if (deleteTimer !== null) clearTimeout(deleteTimer);
+    clearTimeout(deleteTimer);
     lifecycle.abort();
     if (
       prepared.deleteSessionAfterPrompt &&

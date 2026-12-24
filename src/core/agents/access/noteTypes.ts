@@ -242,6 +242,8 @@ export interface Done<T> {
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
   checkReport?: CheckReportUsage;
+  /** A report of a shared check that leaves nothing to tell or ask its program (#4036). */
+  nothingAsked?: boolean;
   usageMeta?: {
     mindId?: string | null;
     isContinuation?: boolean;
