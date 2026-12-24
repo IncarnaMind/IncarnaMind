@@ -169,6 +169,8 @@ interface Control {
   /** In the dialog or menu on top, or on the page when none is open. */
   field: boolean;
   tab: boolean;
+  /** In the dialog or menu on top. */
+  onTop: boolean;
 }
 
 interface Mark {
@@ -366,6 +368,7 @@ function installLook(strings: [string, string, string][]): void {
           'textarea, input:not([type]), input[type="text"], input[type="search"]',
         ),
         tab: role === "tab",
+        onTop: layers.at(-1)?.contains(element) ?? false,
       });
     }
 
@@ -533,9 +536,11 @@ function installLook(strings: [string, string, string][]): void {
   (globalThis as unknown as { walk: { look: () => Look } }).walk = { look };
 }
 
-/** A Transcript keeps the name it got when it was made, as a file does, in that day's language. */
+/** Names and requests the app wrote for the User: they stay in the language of the day. */
+const KEPT_AS_WRITTEN =
+  /^(?:meetings\.transcript\.name|folder\.untitled|meetings\.foot\.writeNotesR)/;
 const STRINGS = (Object.keys(en) as (keyof typeof en)[])
-  .filter((key) => !key.startsWith("meetings.transcript.name"))
+  .filter((key) => !KEPT_AS_WRITTEN.test(key))
   .map((key) => [en[key], zhCN[key], key]);
 
 const schema = getSchema(noteExtensions());
@@ -767,7 +772,7 @@ async function makeLibrary(places: Places, language: Language): Promise<void> {
         ),
       ),
     ),
-    mindNode("picture", { ...id(), src: PIXEL, alt: say.picture, width: "64", height: "64" }),
+    mindNode("picture", { ...id(), src: PIXEL, alt: say.picture, width: "240", height: "120" }),
     paragraph(say.parts.join(", ")),
   ]);
   const costsId = await window.evaluate(async () => {
@@ -1110,7 +1115,7 @@ class Walk {
     return page.evaluate((mindId) => {
       const dom = document.querySelector(`[data-mind-id="${mindId}"] [data-testid="mind-editor"]`);
       const doc = (dom as unknown as { editor?: Editor } | null)?.editor?.state.doc;
-      return doc?.textBetween(0, doc.content.size, "\n", "￼") ?? null;
+      return doc?.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ") ?? null;
     }, id);
   }
 
@@ -1192,8 +1197,9 @@ class Walk {
     }
     const out = before.controls.find(
       (each) =>
-        /^(?:Close|Cancel|Done|Not now|关闭|取消|完成|以后再说|暂不)\b/.test(each.name) ||
-        /(?:-close|-cancel|-done) button$/.test(each.key),
+        each.onTop &&
+        (/^(?:Close|Cancel|Done|Not now|关闭|取消|完成|以后再说|暂不)(?![a-z])/.test(each.name) ||
+          /(?:-close|-cancel|-done) button$/.test(each.key)),
     );
     if (!out) return;
     this.said.push(`   (${out.name || out.key})`);
