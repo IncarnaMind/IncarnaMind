@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import { DATABASE_FILE } from "../../src/core";
 import { checkKeywordSearch } from "../../src/core/documents/checkSearch";
-import { keywordQuery } from "../../src/core/documents/keywords";
+import { keywordQuery, keywordText } from "../../src/core/documents/keywords";
+import { OWN_INDEX_CURRENT_SINCE } from "../../src/core/documents/ownIndexVersion";
 import { DOCUMENT_NAME_WEIGHT } from "../../src/core/documents/search";
 import { documentDataStamp, passageCatalog } from "../../src/core/documents/searchCatalog";
 import { rankedPageCatalog } from "../../src/core/documents/searchRankedCatalog";
@@ -83,6 +84,49 @@ describe("Documents a search finds alike", () => {
         return bySql.hits.map((hit) => nameOf(hit.documentId));
       });
       expect(pages.flat()).toEqual(MONTHS);
+    } finally {
+      db.close();
+    }
+  });
+
+  // protects=the same first page however many Documents are alike; fails_when=more alike than a page looks at come in the order they were read
+  it("come in the order of their names when thousands are alike", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    await core.listDocuments();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const now = new Date().toISOString();
+      const text = "Harbour revenue of the month.";
+      db.exec("BEGIN");
+      for (let number = 3100; number > 0; number -= 1) {
+        const [id, name] = [`document-${number}`, `Sheet ${number}`];
+        db.run(
+          `INSERT INTO documents (id, content_hash, name, kind, size, status, path, source_kind,
+             file_status, keywords_version, created_at, updated_at)
+           VALUES (?, ?, ?, 'text', 1, 'ready', ?, 'data-folder', 'available', ?, ?, ?)`,
+          [id, id, name, `/${name}.txt`, OWN_INDEX_CURRENT_SINCE, now, now],
+        );
+        const passage = db.get<{ seq: number }>(
+          `INSERT INTO passages (id, document_id, content_hash, position, page_from, page_to,
+             window_from, window_to, text, created_at, updated_at)
+           VALUES (?, ?, ?, 0, 1, 1, 0, ?, ?, ?, ?) RETURNING seq`,
+          [`passage-${number}`, id, id, text.length, text, now, now],
+        );
+        db.run("INSERT INTO passages_own_fts (rowid, text) VALUES (?, ?)", [
+          passage?.seq ?? 0,
+          keywordText(text),
+        ]);
+      }
+      db.exec("COMMIT");
+      const pageAt = (offset: number) =>
+        rankedPageSql(db, keywordQuery("harbour") ?? "", DOCUMENT_NAME_WEIGHT, false, undefined, {
+          byDocument: false,
+          offset,
+          count: 3,
+        }).hits.map((hit) => hit.documentId);
+      expect(pageAt(0)).toEqual(["document-1", "document-2", "document-3"]);
+      expect(pageAt(3)).toEqual(["document-4", "document-5", "document-6"]);
     } finally {
       db.close();
     }

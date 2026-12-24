@@ -215,6 +215,9 @@ export function ownWordCounts(
       );
 }
 
+/** Looked at beyond a page's end for what is ranked alike there: past it, the search runs again. */
+const ROOM_FOR_ALIKE = 3000;
+
 /** Exact SQL implementation of `rankedPage`, also called directly by parity tests (#3989). */
 export function rankedPageSql(
   db: Database,
@@ -229,67 +232,67 @@ export function rankedPageSql(
     skip?: readonly (string | number)[];
   },
 ): RankedPage {
-  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count, ?7 own-index version.
+  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the page's end,
+  // ?6 how many to look at beyond it, ?7 own-index version.
   const scoped = (column: string) =>
     documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
   const textsCte = rankedTextsSql(legacy, scoped);
   const bestAndResults = rankedResultsSql(options.byDocument === true);
-  const params = [
-    match,
-    nameWeight,
-    JSON.stringify(documentIds ?? []),
-    JSON.stringify(options.skip ?? []),
-    options.offset,
-    options.count,
-    ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
-  ];
-  const rows = db.all<{
-    passages: number | null;
-    documents: number;
-    results: number;
-    seq: number | null;
-    documentId: string | null;
-    matched: number | null;
-    score: number;
-    position: number;
-    place: number;
-  }>(
-    `WITH
+  const end = options.offset + options.count;
+  const best = (room: number) =>
+    db.all<{
+      passages: number | null;
+      documents: number;
+      results: number;
+      seq: number | null;
+      documentId: string | null;
+      matched: number | null;
+      score: number;
+      position: number;
+    }>(
+      `WITH
      names AS MATERIALIZED (
        SELECT document_id, ?2 * bm25(document_names_fts) AS score
        FROM document_names_fts WHERE document_names_fts MATCH ?1 ${scoped("document_id")}
      ),
      ${textsCte},
      ${bestAndResults},
+     ranked AS MATERIALIZED (
+       SELECT seq, document_id, matched, score, position FROM results
+       ORDER BY score, position LIMIT ?5 + ?6
+     ),
+     edge AS MATERIALIZED (
+       SELECT score AS worst, position AS last FROM ranked
+       ORDER BY score, position LIMIT 1 OFFSET min(?5, (SELECT count(*) FROM ranked)) - 1
+     ),
      page AS (
-       SELECT * FROM (
-         SELECT seq, document_id, matched, score, position,
-           rank() OVER (ORDER BY score, position) AS place,
-           count(*) OVER (PARTITION BY score, position) AS alike
-         FROM results
-       ) WHERE place <= ?5 + ?6 AND place + alike > ?5 + 1
+       SELECT ranked.* FROM edge CROSS JOIN ranked
+       WHERE score < worst OR (score = worst AND position <= last)
      )
      SELECT t.passages, t.documents, (SELECT count(*) FROM results) AS results,
-       page.seq, page.document_id AS documentId, page.matched, page.score, page.position, page.place
+       page.seq, page.document_id AS documentId, page.matched, page.score, page.position
      FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
      LEFT JOIN page ON 1`,
-    params,
-  );
-  // The page comes with everything ranked alike at its two ends, for the names to order.
-  const reached = rows.flatMap(({ seq, documentId, matched, score, position, place }) =>
+      [
+        match,
+        nameWeight,
+        JSON.stringify(documentIds ?? []),
+        JSON.stringify(options.skip ?? []),
+        BigInt(end),
+        BigInt(room),
+        ...(legacy ? [BigInt(OWN_INDEX_CURRENT_SINCE)] : []),
+      ],
+    );
+  let rows = best(ROOM_FOR_ALIKE);
+  if (rows.length === end + ROOM_FOR_ALIKE) rows = best(rows[0]?.results ?? 0);
+  const ranked = rows.flatMap(({ seq, documentId, matched, score, position }) =>
     seq === null || documentId === null
       ? []
-      : [{ seq, documentId, matched: matched ?? 0, score, position, place }],
+      : [{ seq, documentId, matched: matched ?? 0, score, position }],
   );
-  const before = options.offset + 1 - Math.min(...reached.map((each) => each.place));
   return {
-    hits: bestInOrder(
-      db,
-      reached,
-      before + options.count,
-      (a, b) => a.score - b.score || a.position - b.position,
-    )
-      .slice(before)
+    hits: bestInOrder(db, ranked, end, (a, b) => a.score - b.score || a.position - b.position)
+      .slice(options.offset)
       .map(({ seq, documentId, matched }) => ({ seq, documentId, matched })),
     results: rows[0]?.results ?? 0,
     passages: rows[0]?.passages ?? 0,
