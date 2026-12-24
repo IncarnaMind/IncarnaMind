@@ -6960,7 +6960,7 @@ export function createAgentAccess(
           const evidenceLines = evidenceUnkept.flatMap((each) => {
             const { n, cite, ended, leftOut, text } = each;
             if (each.reason === OTHER_AMOUNT.reason) {
-              return [t("agents.scaleSlip.ended", { n: String(n) })];
+              return [t("agents.check.scaleSlip.ended", { n: String(n) })];
             }
             if (leftOut !== undefined) {
               const again = leftOut === "own-file" ? ".ownFile" : "";
