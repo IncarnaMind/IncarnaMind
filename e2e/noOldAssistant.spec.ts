@@ -374,6 +374,10 @@ test("with no model, a key for meetings and search is added from the transcripti
   await expect(
     settings.getByTestId("meetings-route").locator('option[value="openai"]'),
   ).toHaveCount(1);
+  // The key stays listed, where it can be opened and removed, though no model is set up.
+  const kept = settings.getByTestId("your-providers").getByTestId("provider-row");
+  await expect(kept).toHaveCount(1);
+  await expect(kept).toContainText("OpenAI");
   await window.keyboard.press("Escape");
   await expect(settings).toBeHidden();
 

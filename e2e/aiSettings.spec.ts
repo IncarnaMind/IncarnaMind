@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
+import { translate } from "../src/shared/i18n";
 import { createFakeOpenAI } from "../tests/helpers/fakeOpenAI";
 import {
   acceptPlainTextKeys,
@@ -409,6 +410,25 @@ test("with no model at all, there is no row to set one up, only the jobs that ru
   await expect(settings.getByTestId("your-providers")).toHaveCount(0);
   await expect(settings.getByTestId("ai-limits-privacy")).toContainText("No service allowed yet");
   await shot(window, "after-ai-empty-en-1440");
+
+  // Whether what the User's own AI writes is checked is chosen here, and kept.
+  const checksWrites = () =>
+    window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.getSettings()).user.checkAssistantWrites;
+    });
+  const writes = jobs.getByTestId("check-writes-switch");
+  await expect(writes).toBeChecked();
+  await pointAndClick(window, writes);
+  await expect(writes).not.toBeChecked();
+  await expect.poll(checksWrites).toBe(false);
+  await pointAndClick(window, writes);
+  await expect(writes).toBeChecked();
+  await expect.poll(checksWrites).toBe(true);
+
+  await pointAndClick(window, settings.getByTestId("ai-limits-privacy-link"));
+  await expect(settings).toHaveAttribute("data-page", "privacy");
+  await expect(settings.getByTestId("consent-settings")).toBeVisible();
 });
 
 // protects=where a plan and a key both serve the Answers model, the row not used says which one is; fails_when=both rows read as used, or neither says which; no_claim=the plan's own sign-in, tested in settings.spec.ts.
@@ -492,6 +512,13 @@ test("Esc closes the add sheet and leaves Settings open", async () => {
   await window.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(settings).toBeVisible();
+  await expect(settings.getByTestId("models-add-provider")).toBeFocused();
+
+  await window.keyboard.press("Enter");
+  await expect(sheet).toBeVisible();
+  await pointAndClick(window, sheet.getByTestId("ai-add-sheet-cancel"));
+  await expect(sheet).toBeHidden();
+  await expect(settings.getByTestId("provider-add")).toHaveCount(0);
   await expect(settings.getByTestId("models-add-provider")).toBeFocused();
 });
 
@@ -631,4 +658,114 @@ test("earlier alpha settings and web-search permission open Settings › AI and 
   await webFlow.getByTestId("data-flow-revoke").click();
   await expect(webFlow).toHaveCount(0);
   await expect(window.getByTestId("error-banner")).toHaveCount(0);
+});
+
+// protects=a key from another region is refused with the region named, goes to the other region only by the press that names it, and is refused there the same way, in English and Chinese; fails_when=the key is sent to a second host unasked, or the press doesn't choose the region it names; no_claim=the hosts themselves, which the scripted service stands in for.
+test("a key refused in one region is sent to the other by the button that names it", async () => {
+  const window = await launch({ fakeChat: true }, 1024);
+  const settings = await openSettings(window, "ai");
+  for (const language of ["zh-CN", "en"] as const) {
+    await setLanguage(window, language);
+    await settings.getByTestId("meetings-route").selectOption({
+      label: translate(language, "ai.accounts.add"),
+    });
+    await pointAndClick(
+      window,
+      settings.getByTestId("ai-add-sheet").locator('[data-catalog-id="qwen"]'),
+    );
+    const form = settings.getByTestId("provider-add");
+    const region = form.getByTestId("provider-region").getByRole("radio", { checked: true });
+    const first = await region.getAttribute("value");
+    await form.locator('input[type="password"]').fill("sk-refused-0123456789abcdef");
+    await pointAndClick(window, form.getByTestId("provider-use-key"));
+    const problem = form.getByTestId("connection-test");
+    const send = form.getByTestId("provider-send-other-region");
+    await expect(send).toBeVisible();
+    const said = await problem.innerText();
+    await expect(region).toHaveAttribute("value", first ?? "");
+    await shot(window, `refused-region-${language}-1024`);
+    await pointAndClick(window, send);
+    await expect(region).not.toHaveAttribute("value", first ?? "");
+    await expect(problem).toBeVisible();
+    await expect(problem).not.toHaveText(said);
+    await pointAndClick(window, settings.getByTestId("models-back"));
+    await expect(form).toHaveCount(0);
+  }
+  await expect(settings.getByTestId("your-providers")).toHaveCount(0);
+});
+
+// protects=with no model in IncarnaMind, a key kept for Document search is listed, says it was refused, and Try again and Change key both use what the User chose; fails_when=the key has no row to change it from, Cancel changes it, or the new key isn't the one sent
+test("a key kept for Document search alone is refused, tried again and changed with no model set up", async () => {
+  const window = await launch({ ollama: "http://127.0.0.1:9" }, 1024);
+  const launched = app as ElectronApplication;
+  await launched.evaluate(() => {
+    const original = globalThis.fetch;
+    const keys: string[] = [];
+    (globalThis as { searchKeys?: string[] }).searchKeys = keys;
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url !== "https://api.openai.com/v1/embeddings") return original(input, init);
+      const key = request.headers.get("authorization") ?? "";
+      keys.push(key);
+      if (!key.endsWith("new-key"))
+        return Response.json(
+          { error: { message: "Incorrect API key provided.", code: "invalid_api_key" } },
+          { status: 401 },
+        );
+      const { input: texts } = (await request.json()) as { input: string[] };
+      return Response.json({
+        object: "list",
+        model: "text-embedding-3-small",
+        data: texts.map((_, index) => ({
+          object: "embedding",
+          index,
+          embedding: Array.from({ length: 1536 }, (_each, at) => (at === index % 1536 ? 1 : 0)),
+        })),
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      });
+    };
+  });
+  const keysSent = () =>
+    launched.evaluate(() => (globalThis as { searchKeys?: string[] }).searchKeys ?? []);
+  const note = join(dataDir, "Tides.md");
+  await writeFile(note, "# Tides\n\nSpring tides come at new moon.\n");
+  await window.evaluate(async (path) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.saveEmbeddingProvider({
+      kind: "openai",
+      apiKey: "sk-proj-old-key",
+      modelId: "text-embedding-3-small",
+    });
+    await bridge.addDocuments([path]);
+  }, note);
+
+  const settings = await openSettings(window, "ai");
+  const key = settings.getByTestId("search-key-row");
+  await expect(key.getByTestId("account-state")).toHaveText("Key refused", { timeout: 30_000 });
+  const search = settings.getByTestId("ai-document-search");
+  const again = search.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  await shot(window, "search-key-refused-en-1024");
+  const before = (await keysSent()).length;
+  await pointAndClick(window, again);
+  await expect.poll(async () => (await keysSent()).length).toBeGreaterThan(before);
+
+  await pointAndClick(window, key.getByTestId("search-key-change"));
+  const form = key.getByTestId("search-key-form");
+  await form.locator("input").fill("sk-proj-not-this-one");
+  await pointAndClick(window, form.getByRole("button", { name: "Cancel" }));
+  await expect(form).toHaveCount(0);
+  await pointAndClick(window, key.getByTestId("search-key-change"));
+  await expect(form.locator("input")).toBeFocused();
+  await expect(form.locator("input")).toHaveValue("");
+  await window.keyboard.type("sk-proj-new-key");
+  await setLanguage(window, "zh-CN");
+  await shot(window, "search-key-change-zh-CN-1024");
+  await setLanguage(window, "en");
+  await pointAndClick(window, form.getByRole("button", { name: "Change key" }));
+  await expect(form).toHaveCount(0);
+  await expect.poll(async () => (await keysSent()).at(-1)).toBe("Bearer sk-proj-new-key");
+  expect((await keysSent()).join()).not.toContain("not-this-one");
+  await expect(again).toHaveCount(0);
+  await expect(key.getByTestId("account-state")).toHaveText("Key works");
 });
