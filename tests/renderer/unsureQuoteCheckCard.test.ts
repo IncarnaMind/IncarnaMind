@@ -251,15 +251,15 @@ describe("Check card scan and lookup reasons (#4346)", () => {
       language: "en" as const,
       word: "£2.4",
       unsureNamed:
-        "Can’t check this quote: the scan may have misread “£2.4”. Check it on the page.",
+        "Can’t check this quote: “£2.4” was read from a scan or picture. Compare it with the original.",
       unsureUnnamed:
-        "Can’t check this quote: the scan may have misread a word in it. Check it on the page.",
+        "Can’t check this quote: it was read from a scan or picture. Compare it with the original.",
     },
     {
       language: "zh-CN" as const,
       word: "61,200",
-      unsureNamed: "无法核对这段引文：扫描件中的“61,200”可能识别有误，请对照原页核对。",
-      unsureUnnamed: "无法核对这段引文：扫描件中有词可能识别有误，请对照原页核对。",
+      unsureNamed: "无法核对这段引文：“61,200”识别自扫描件或图片，请对照原件核对。",
+      unsureUnnamed: "无法核对这段引文：它识别自扫描件或图片，请对照原件核对。",
     },
   ])(
     "formats reasonText accurately ($language)",
@@ -285,7 +285,7 @@ describe("Check card scan and lookup reasons (#4346)", () => {
       docName: "Utility bill",
       quote: "Water charges for Q3 totalled £2.4 million across all depots.",
       expectedReason:
-        "Can’t check this quote: the scan may have misread “£2.4”. Check it on the page.",
+        "Can’t check this quote: “£2.4” was read from a scan or picture. Compare it with the original.",
       openLabel: "Open the page",
       checkAgainLabel: "Check again",
     },
@@ -294,7 +294,7 @@ describe("Check card scan and lookup reasons (#4346)", () => {
       word: "61,200",
       docName: "水电账单",
       quote: "第三季度水费合计 61,200 元，覆盖全部库区。",
-      expectedReason: "无法核对这段引文：扫描件中的“61,200”可能识别有误，请对照原页核对。",
+      expectedReason: "无法核对这段引文：“61,200”识别自扫描件或图片，请对照原件核对。",
       openLabel: translate("zh-CN", "citation.open.page"),
       checkAgainLabel: translate("zh-CN", "claim.checkAgain"),
     },
@@ -488,7 +488,7 @@ describe("Check card scan and lookup reasons (#4346)", () => {
     });
     const zhReason = container.querySelector('[data-testid="claim-reason"]')?.textContent ?? "";
     expect(zhReason).toBe(
-      "无法核对这段引文：扫描件中的\u201c八点六\u201d可能识别有误，请对照原页核对。",
+      "无法核对这段引文：\u201c八点六\u201d识别自扫描件或图片，请对照原件核对。",
     );
     expect(container.querySelector('[data-testid="citation-scan"]')?.textContent).toBe(
       translate("zh-CN", "citation.scan.unsure.other", { count: 3 }),
@@ -524,7 +524,7 @@ describe("Check card scan and lookup reasons (#4346)", () => {
       documents: [{ id: "doc-zh", name: "三月运营报告", contentHash: "hash-zh" }],
     });
     expect(container.querySelector('[data-testid="claim-reason"]')?.textContent).toBe(
-      "无法核对这段引文：扫描件中的\u201c十二、八点六\u201d可能识别有误，请对照原页核对。",
+      "无法核对这段引文：\u201c十二、八点六\u201d识别自扫描件或图片，请对照原件核对。",
     );
 
     // Adjacent English words read as one stretch ("£2.4 million"); separate ones join with ", " in EN and "、" in ZH.
@@ -537,13 +537,13 @@ describe("Check card scan and lookup reasons (#4346)", () => {
     const tZh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate("zh-CN", key, params);
     expect(reasonText(tEn, "en", "unsure-word", enAdjacentDetail)).toBe(
-      "Can’t check this quote: the scan may have misread “£2.4 million”. Check it on the page.",
+      "Can’t check this quote: “£2.4 million” was read from a scan or picture. Compare it with the original.",
     );
     expect(reasonText(tEn, "en", "unsure-word", enSeparateDetail)).toBe(
-      "Can’t check this quote: the scan may have misread “£2.4, 55”. Check it on the page.",
+      "Can’t check this quote: “£2.4, 55” was read from a scan or picture. Compare it with the original.",
     );
     expect(reasonText(tZh, "zh-CN", "unsure-word", enSeparateDetail)).toBe(
-      "无法核对这段引文：扫描件中的\u201c£2.4、55\u201d可能识别有误，请对照原页核对。",
+      "无法核对这段引文：\u201c£2.4、55\u201d识别自扫描件或图片，请对照原件核对。",
     );
 
     // Edge cases: repeated earlier character, line-break inside a stretch, and literal bracketed token.

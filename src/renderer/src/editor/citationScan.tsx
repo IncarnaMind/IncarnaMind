@@ -9,10 +9,10 @@ import type { DrawnPage } from "../../../shared/citedPage";
 import { quoteInUnits } from "../../../shared/locations";
 import { readableQuoteText } from "../../../shared/readableQuote";
 import { normaliseText } from "../../../shared/text";
-import type { Anchor } from "../../../shared/units";
 import { core } from "../core";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { lineBox, type PageBox } from "../viewer/scannedText";
 
 /** What the core says of the Citation's quote: null until it answers, or when it isn't a scan's. */
 export function useScannedQuote(attributes: CitationAttributes): ScannedQuote | null {
@@ -141,51 +141,6 @@ export function QuoteWithUnsureWords({
   return <>{parts}</>;
 }
 
-/** A box on a page, as fractions of its width and height. */
-interface PageBox {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-/** The box around the part of a scanned line `from` to `to` of it covers, from the line's quad. */
-function lineBox(anchor: Anchor, from: number, to: number): PageBox | null {
-  const quad = anchor.quad;
-  const length = anchor.end - anchor.start;
-  if (!quad || quad.length < 8 || length <= 0) return null;
-  const [topLeftX, topLeftY, topRightX, topRightY, , , bottomLeftX, bottomLeftY] = quad;
-  if (
-    topLeftX === undefined ||
-    topLeftY === undefined ||
-    topRightX === undefined ||
-    topRightY === undefined ||
-    bottomLeftX === undefined ||
-    bottomLeftY === undefined
-  )
-    return null;
-  const clamp = (fraction: number) => Math.max(0, Math.min(1, fraction));
-  const [start, end] = [clamp((from - anchor.start) / length), clamp((to - anchor.start) / length)];
-  if (end <= start) return null;
-  // The line's top and bottom edges run from its left corner to its right one.
-  const corners: [number, number][] = [];
-  for (const fraction of [start, end]) {
-    corners.push([
-      topLeftX + (topRightX - topLeftX) * fraction,
-      topLeftY + (topRightY - topLeftY) * fraction,
-    ]);
-    corners.push([
-      bottomLeftX + (topRightX - topLeftX) * fraction,
-      bottomLeftY + (topRightY - topLeftY) * fraction,
-    ]);
-  }
-  const xs = corners.map(([x]) => x);
-  const ys = corners.map(([, y]) => y);
-  const left = Math.min(...xs);
-  const top = Math.min(...ys);
-  return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
-}
-
 /** How a scanned page's picture is shown on a Citation's card: cropped around its quote. */
 interface ScanPicture {
   image: string;
@@ -213,7 +168,9 @@ const dataUrlOf = (page: DrawnPage): string => {
 function useScanPicture(attributes: CitationAttributes, scanned: ScannedText | null) {
   const { documentId, contentHash, pageFrom, pageTo, location, quote } = attributes;
   const [drawn, setDrawn] = useState<DrawnPage | null>(null);
-  const one = pageFrom !== null && pageTo !== null && pageFrom === pageTo;
+  // What is saved of a slide or a Word section is drawn with more than the page its lines are placed on.
+  const placed = location?.kind !== "slide" && location?.kind !== "section";
+  const one = placed && pageFrom !== null && pageTo !== null && pageFrom === pageTo;
   useEffect(() => {
     if (!documentId || !one || !quote || !scanned) return;
     if (scanned.contentHash !== (contentHash ?? scanned.contentHash)) return;

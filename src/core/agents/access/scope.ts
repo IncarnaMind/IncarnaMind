@@ -3,10 +3,10 @@ import { liveDocumentOf } from "../../../shared/citations";
 import { gap, unitsOf } from "../../../shared/i18n/join";
 import { shownSpeaker } from "../../../shared/speakers";
 import { saidBetween, withCueMarks } from "../../answers/cueMarks";
-import { sheetRowsGivenOut } from "../../answers/wideRows";
 import { NOT_IN_A_FOLDER_ID } from "../../api";
 import type { WindowedPassage } from "../../documents/search";
 import { CITATION_TOKEN } from "../citations";
+import { markedPassage } from "../markedPassage";
 import { defaultNoteSearchScope } from "../noteSearchScope";
 import type { PassagePlace } from "../passageCites";
 import type { PassageReading } from "../passageWindowFormat";
@@ -190,19 +190,11 @@ export function createAccessScope(
         passage.pageTo,
         passage.documentId,
       );
-      const { pageFrom, pageTo } = passage;
-      const sheet = passage.documentKind === "xlsx" || passage.documentKind === "csv";
-      if (!sheet || pageFrom === null || pageTo === null) return { location };
-      // A sheet's rows set aside or out of view are marked, and its wide rows labelled, as an agent reads them (#3963).
-      const sheetRows = (shown: string, start: number, focus?: number) =>
-        sheetRowsGivenOut(
-          shown,
-          passage.text,
-          deps.pageTexts(passage.documentId, passage.contentHash, pageFrom, pageTo),
-          start,
-          focus,
-        );
-      return { location, sheetRows };
+      const { documentId, contentHash } = passage;
+      const marked = markedPassage(passage, (from, to) =>
+        deps.pageTexts(documentId, contentHash, from, to),
+      );
+      return { location, marked };
     }
     if (passage.pageFrom === null || passage.pageTo === null) return { location: null };
     const units = deps.pageTexts(

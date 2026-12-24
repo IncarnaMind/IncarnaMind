@@ -80,7 +80,7 @@ export interface DrawnPicture {
 }
 
 /** Calls `picture` with each picture of the page, where it is drawn; returns how many shapes it draws. */
-async function eachPicture(
+export async function eachPicture(
   page: Pick<PDFPageProxy, "getOperatorList">,
   ops: PdfJs["OPS"],
   picture: (matrix: Matrix, args: readonly unknown[]) => void,

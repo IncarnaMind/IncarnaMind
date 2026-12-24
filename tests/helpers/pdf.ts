@@ -79,6 +79,8 @@ export interface PdfPage {
    * lines, as a scanner makes it.
    */
   scan?: Uint8Array;
+  /** Where `scan` stands instead, as [width, height, x, y] in points: a picture in a page of text. */
+  scanAt?: readonly [number, number, number, number];
   /** A landscape A4 scan, for a sideways source picture on an unrotated page. */
   landscape?: boolean;
   /** The page's /Rotate value in degrees, as a PDF viewer applies it. */
@@ -388,8 +390,10 @@ export function pdfAppearance(text: string): string {
 
 function contentStream(page: PdfPage, symbols: readonly PdfSymbol[]): string {
   // A scan's picture first: any lines are written over it, as a stamp is.
+  const [width, height, left, bottom] =
+    page.scanAt ?? (page.landscape ? [842, 595, 0, 0] : [595, 842, 0, 0]);
   const parts: string[] = page.scan
-    ? [`q ${page.landscape ? "842 0 0 595" : "595 0 0 842"} 0 0 cm /Scan Do Q`]
+    ? [`q ${width} 0 0 ${height} ${left} ${bottom} cm /Scan Do Q`]
     : [];
   for (const drawing of page.drawn ?? []) {
     if ("rule" in drawing) {

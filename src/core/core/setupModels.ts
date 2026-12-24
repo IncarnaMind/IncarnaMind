@@ -108,15 +108,15 @@ export function setupModels(ctx: Stage2) {
     status: () => model.status(),
     retry: () => model.retry(),
     onReady: (listener) => model.onReady(listener),
-    read: (picture, page) =>
+    read: (picture, page, quietly) =>
       timings.local(
         "ocr-page",
         model.reader,
-        () => model.read(picture, page),
+        () => model.read(picture, page, quietly),
         (lines) => lines.length,
       ),
-    readFile: (file, page) =>
-      timings.local("ocr-page", model.reader, () => model.readFile(file, page)),
+    readFile: (file, page, quietly) =>
+      timings.local("ocr-page", model.reader, () => model.readFile(file, page, quietly)),
     close: () => model.close(),
   });
   /** What `getTextRecognitionModel` says in a copy that has no recognizer: nothing to download. */

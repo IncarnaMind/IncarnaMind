@@ -39,6 +39,7 @@ export interface EmbeddingQueueOptions {
 export interface EmbeddingQueue {
   enqueue(documentId: string): boolean;
   isEmbedding(documentId: string): boolean;
+  isIdle(): boolean;
   hold(held: boolean): void;
   resumeWaiting(): void;
   restart(): void;
@@ -300,6 +301,8 @@ export function createEmbeddingQueue(options: EmbeddingQueueOptions): EmbeddingQ
     enqueue,
 
     isEmbedding: (documentId) => !switching() && current === documentId,
+
+    isIdle: () => !running && !held,
 
     resumeWaiting() {
       if (closed) return;

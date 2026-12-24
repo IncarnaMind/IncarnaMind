@@ -28,11 +28,11 @@ function figureAlone(written: string): Figure | null {
   return `${read.slice(0, only.start)}${read.slice(only.end)}`.trim() === "" ? only : null;
 }
 
-const IN_BRACKETS = /^[(（]\s*([^()（）]+?)\s*[)）]$/u;
+const IN_BRACKETS = /^[(（]([^()（）]+)[)）]$/u;
 
 /** "(20)" and "(¥9)", which the figure reader takes for a list's number, and "(2km)" (#2994). */
 function figureInBrackets(written: string): Figure | null {
-  const inner = IN_BRACKETS.exec(written)?.[1];
+  const inner = IN_BRACKETS.exec(written)?.[1]?.trim();
   const only = inner === undefined ? null : figureAlone(inner);
   if (!only || only.value < 0) return null;
   const minus = { ...only, value: -only.value };

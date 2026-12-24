@@ -1155,7 +1155,7 @@
     user-select: text;
   }
 
-  > :not(.markedContent),
+  > :not(.markedContent, .textLayer),
   .markedContent span:not(.markedContent) {
     z-index: 1;
     --font-height: 0;
@@ -1208,6 +1208,15 @@
     background: transparent;
   }
 
+  /* The lines read from a page's pictures lie over its own text, which stays under the pointer. */
+  &[data-picture-lines] {
+    pointer-events: none;
+
+    > span {
+      pointer-events: auto;
+    }
+  }
+
   .endOfContent {
     display: block;
     position: absolute;
@@ -1216,6 +1225,11 @@
     cursor: default;
     user-select: none;
   }
+}
+
+/* A picture in a Word file a quote was read from (#5038). */
+.docx-view [data-cited] {
+  outline: 2px solid var(--quote-edge);
 }
 
 /*

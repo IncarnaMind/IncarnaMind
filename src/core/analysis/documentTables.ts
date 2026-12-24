@@ -8,6 +8,7 @@
  */
 import type { AnalysisCell, AnalysisInput } from "../../shared/analysis";
 import { unitLocation } from "../../shared/locations";
+import { ownPart } from "../../shared/pictureText";
 import type { UnitText } from "../../shared/units";
 import type { AnalysisRangeInput, Citation, CitationLocation } from "../api";
 import type { CitationSource } from "../documents";
@@ -96,7 +97,7 @@ function placeRows(unit: UnitText, cursor: { at: number }, rows: readonly string
 export function documentTables(units: readonly UnitText[]): DocumentTable[] {
   const tables: DocumentTable[] = [];
   let lastUnit: number | null = null;
-  for (const unit of units) {
+  for (const unit of units.map(ownPart)) {
     const stored = unit.label?.tables ?? [];
     const page = unit.page;
     if (page === null || stored.length === 0) continue;

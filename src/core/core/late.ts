@@ -57,6 +57,7 @@ export interface CoreLate {
   checks: ReturnType<typeof createChecks>;
   claudeAccountChanged: () => void;
   claudeCodeInstallLocalModeChanged: () => void;
+  checkRunning: () => boolean;
   clearFilesOnLocalMode: (localOnly: boolean, toggled: boolean) => Promise<void>;
   clearMindsFiles: ((mindIds: readonly string[]) => Promise<void>) | undefined;
   content: ReturnType<typeof createMindContent>;

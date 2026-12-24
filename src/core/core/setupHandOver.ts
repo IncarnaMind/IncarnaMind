@@ -55,17 +55,17 @@ export function setupHandOver(ctx: Stage27) {
     return lastLanguage;
   };
   const log = adapters.log ?? silentLogger;
+  const runningChecks = () => [
+    ...checks.runningChecks(),
+    ...late.ownAiChecks.runningChecks(),
+    ...(late.acpNarrowChecks?.runningWhole() ?? []),
+  ];
   const keepResults = createKeptResults({
     fileChecks,
     checks,
     document: (documentId) => documents.get(documentId),
     lastReadAt: (documentId, contentHash) => lastReadAt(db, documentId, contentHash),
-    running: (targetId) =>
-      [
-        ...checks.runningChecks(),
-        ...late.ownAiChecks.runningChecks(),
-        ...(late.acpNarrowChecks?.runningWhole() ?? []),
-      ].some(({ mindId }) => mindId === targetId),
+    running: (targetId) => runningChecks().some(({ mindId }) => mindId === targetId),
     needLook: (targetId) =>
       late
         .handedMarks(targetId, null)

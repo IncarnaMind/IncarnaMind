@@ -5,6 +5,8 @@ import type {
   LeftOutDocument,
   SharedTextDocument,
 } from "../../api";
+import type { PageText } from "../../documents/passages";
+import { documentStart } from "./documentStart";
 
 const NAMED_EXCLUSIONS: ReadonlySet<EvidenceExclusion> = new Set([
   "checked-document",
@@ -79,7 +81,7 @@ export function withCourtDecisions(
       contentHash: string,
       from: number | null,
       to: number | null,
-    ): readonly { text: string }[];
+    ): readonly PageText[];
   },
 ): ClaimCheckResult {
   if (result.verdict === "not-checked") return result;
@@ -92,9 +94,7 @@ export function withCourtDecisions(
   const startOf = (doc: { id: string; contentHash: string }) => {
     const cached = starts.get(doc.id);
     if (cached !== undefined) return cached;
-    const [first] = documents.pageTexts(doc.id, doc.contentHash, 1, 1);
-    const start =
-      first?.text ?? documents.pageTexts(doc.id, doc.contentHash, null, null)[0]?.text ?? "";
+    const start = documentStart(documents, doc);
     starts.set(doc.id, start);
     return start;
   };
@@ -136,7 +136,7 @@ export function enrichOutsideResult(
       contentHash: string,
       from: number | null,
       to: number | null,
-    ): readonly { text: string }[];
+    ): readonly PageText[];
     othersHoldTerms(
       text: string,
       context: string,

@@ -84,9 +84,9 @@ export const messages = {
     "A figure here could be read more than one way, so it wasn’t checked.",
   "claim.reason.unread": "Verdict hidden: the model didn’t read your Documents.",
   "claim.reason.unsure-word":
-    "Can’t check this quote: the scan may have misread “{detail}”. Check it on the page.",
+    "Can’t check this quote: “{detail}” was read from a scan or picture. Compare it with the original.",
   "claim.reason.unsure-word.unnamed":
-    "Can’t check this quote: the scan may have misread a word in it. Check it on the page.",
+    "Can’t check this quote: it was read from a scan or picture. Compare it with the original.",
   "claim.reason.workbook-changed":
     "The workbook no longer gives this figure: ask again to work it out from it now.",
   "claim.reason.workbook-circular":

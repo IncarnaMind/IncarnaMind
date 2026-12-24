@@ -31,6 +31,7 @@ export function matchOnlyLines<
     readonly occurrence: number;
     readonly text: string;
     readonly said: string;
+    readonly asked?: string | undefined;
   },
 >(
   lines: readonly L[],
@@ -44,10 +45,8 @@ export function matchOnlyLines<
     ? lines.filter((line) => findNarrowTarget(line, grantNarrow) !== undefined)
     : lines;
   const normalizedLines = allowedLines.map((line) => {
-    const primary = normalizeOnlyText(perCellWorkbook ? line.text : line.said);
-    if (perCellWorkbook || line.said === line.text) return [primary];
-    const secondary = normalizeOnlyText(line.text);
-    return secondary === primary ? [primary] : [primary, secondary];
+    const wordings = perCellWorkbook ? [line.text] : [line.said, line.asked ?? "", line.text];
+    return [...new Set(wordings.map(normalizeOnlyText))].filter((each) => each !== "");
   });
   const matchedIndexes = new Set<number>();
   const unmatched: string[] = [];
@@ -113,6 +112,7 @@ export function createOnlyCheck<
     readonly occurrence: number;
     readonly text: string;
     readonly said: string;
+    readonly asked?: string | undefined;
   },
   N extends {
     readonly lines: readonly L[];

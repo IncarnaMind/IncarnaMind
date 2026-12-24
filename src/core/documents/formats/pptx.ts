@@ -21,6 +21,7 @@ import {
   placeholderType,
   textBoxesIn,
 } from "./drawingText";
+import type { ShownImage } from "./drawnPicture";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { chartText as readChartText } from "./officeChart";
 import {
@@ -30,7 +31,15 @@ import {
   type Relationships,
   relationshipOfType,
 } from "./officePackage";
-import { groupPlacing, numberAttr, type Placing, placeOf, type Rect, SLIDE } from "./pptxPlaces";
+import {
+  groupPlacing,
+  numberAttr,
+  type Placing,
+  placeOf,
+  type Rect,
+  SLIDE,
+  shownAs,
+} from "./pptxPlaces";
 import { child, descendants, elements, parseXml, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
 
@@ -76,7 +85,7 @@ export interface SlideOutline {
   /** Each chart's text: title, series and categories. */
   charts: string[];
   /** Images, as parts of the package, with their alt text and where each sits. */
-  images: { part: string; alt: string; place: SlidePlace | null }[];
+  images: (ShownImage & { place: SlidePlace | null })[];
   /** The speaker notes, as paragraphs. */
   notes: string[];
   /** Every box of the slide in the file's order (its z-order), each with where it sits. */
@@ -95,7 +104,7 @@ interface Collected {
   title: string | null;
   blocks: string[][];
   tables: DeckRow[][];
-  images: { part: string; alt: string; place: Rect | null }[];
+  images: (ShownImage & { place: Rect | null })[];
   charts: string[];
   /** SmartArt, each with the block its words go into once its parts are read. */
   diagrams: { relIds: XmlElement; block: string[] }[];
@@ -134,7 +143,8 @@ function collectPicture(
   const blip = descendants(picture, "a:blip")[0];
   const rel = blip && rels.get(blip.attrs["r:embed"] ?? "");
   const alt = descendants(picture, "p:cNvPr")[0]?.attrs.descr ?? "";
-  if (rel?.type.endsWith(REL_IMAGE)) into.images.push({ part: rel.target, alt, place });
+  if (rel?.type.endsWith(REL_IMAGE))
+    into.images.push({ part: rel.target, alt, place, ...shownAs(picture) });
 }
 
 /** Walks a shape tree in document order (z-order), into groups. */

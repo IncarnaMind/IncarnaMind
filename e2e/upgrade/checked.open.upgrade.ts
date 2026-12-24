@@ -36,6 +36,17 @@ const unread = (window: Page) =>
     null,
   );
 
+/** The names of the Documents whose Passages say these words. */
+const saying = (window: Page, words: string) =>
+  viaCore(
+    window,
+    async (core, said) =>
+      (await core.searchPassages(said))
+        .filter(({ text }) => text.includes(said))
+        .map(({ documentName }) => documentName),
+    words,
+  );
+
 const alike = (text: string) => drawnAlike(foldRadicals(text));
 
 /** The words the User left in a Note's box. */
@@ -128,6 +139,10 @@ for (const language of ["en", "zh-CN"] as const) {
         .poll(() => unread(window), { timeout: 5 * 60_000, intervals: [250] })
         .toEqual([]);
       const readMs = Date.now() - releasedAt;
+      // The pictures on pages of text are read after it (#5038), and what is below stands all the same.
+      await expect
+        .poll(() => saying(window, w.pictured), { timeout: 60_000, intervals: [250] })
+        .toEqual(expect.arrayContaining([w.contract.name, w.files.drawn]));
       await still("read");
       const items: ShownItem[] = [];
       for (const { name, kind, id } of before.items)

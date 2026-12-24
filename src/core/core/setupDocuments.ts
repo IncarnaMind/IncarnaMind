@@ -67,8 +67,11 @@ export function setupDocuments(ctx: Stage3) {
   let annotations: ReturnType<typeof createAnnotations>;
   /** Set once created, so a failure after it can close it. */
   let createdDocuments: ReturnType<typeof createDocuments> | undefined;
-  /** The Transcripts module's, once it is made: they are made after the Documents. */
-  bind({ readsTimedByWriter: (_path: string): boolean => false });
+  /** The Transcripts' and the checks', once they are made: they are made after the Documents. */
+  bind({
+    readsTimedByWriter: (_path: string): boolean => false,
+    checkRunning: (): boolean => false,
+  });
   try {
     documents = createdDocuments = createDocuments({
       db,
@@ -76,6 +79,7 @@ export function setupDocuments(ctx: Stage3) {
       ownFolders: () => adapters.paths.ownFolders ?? [],
       now,
       readsTimedByWriter: (path) => late.readsTimedByWriter(path),
+      checking: () => late.checkRunning(),
       log: adapters.log ?? silentLogger,
       model: embedding.model,
       textRecognition: textRecognitionModel && timedRecognition(textRecognitionModel),

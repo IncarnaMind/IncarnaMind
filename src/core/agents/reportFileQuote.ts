@@ -1,3 +1,4 @@
+import { hasPictureText, isOfPictures } from "../../shared/pictureText";
 import type { TextRange } from "../../shared/quoteMatch";
 import { runSteps } from "../../shared/quoteWindows";
 import type { Citation } from "../api";
@@ -9,15 +10,16 @@ import {
   type CachedDocumentText,
   coveredPagesOf,
   findQuoteOnceInWindows,
-  loadDocumentText,
   type PartitionedQuotePart,
   parseReportFileQuote,
   partitionUnitlessForRanges,
   partitionUnitsForRanges,
   type ReportFilePassage,
   type ReportFileQuoteRef,
+  unitSlicesForRange,
 } from "./reportFileQuoteMatch";
 import { onQuotedPage, placeOnQuotedPage, quotedPage } from "./reportFileQuotePage";
+import { loadDocumentText } from "./reportFileText";
 
 export type { CachedDocumentText, ReportFilePassage, ReportFileQuoteRef };
 export { parseReportFileQuote };
@@ -148,7 +150,11 @@ function resolveWithUnits(
                 (p.pageFrom <= lastPage && p.pageTo >= firstPage),
             )
       : deps.passagesOf(documentId);
-  const citable = covering.filter((p) => !deps.notCited(p.passageId));
+  const [slice] = ranges.flatMap((range) => unitSlicesForRange(docText, range));
+  const pictures = slice && hasPictureText(slice.unit) ? slice.unit : null;
+  const citable = covering.filter(
+    (p) => !deps.notCited(p.passageId) && (!pictures || isOfPictures(p, pictures)),
+  );
   if (citable.length === 0) return { outcome: null, allNotCited: covering.length > 0 };
 
   const whole = citable.filter(

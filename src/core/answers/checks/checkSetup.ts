@@ -25,6 +25,7 @@ import type { AnswerTools } from "../engine";
 import { createPlainCalculator } from "../plainCalculator";
 import type { CheckResults } from "./checkResults";
 import type { CheckedCitation, ClaimCheckDependencies, ClaimCheckRequest } from "./claimCheck";
+import { documentStart } from "./documentStart";
 import { CHECK_TAGS, citeReply, WHOLE_CLAIM_RULE } from "./prompt";
 
 /**
@@ -457,11 +458,6 @@ interface Opinions {
   missing: boolean;
 }
 
-function startOf(documents: AnswerDocuments, documentId: string, contentHash: string): string {
-  const [first] = documents.pageTexts(documentId, contentHash, 1, 1);
-  return first?.text ?? documents.pageTexts(documentId, contentHash, null, null)[0]?.text ?? "";
-}
-
 async function opinionsOf(
   decisions: readonly CaseCitation[],
   documents: AnswerDocuments,
@@ -477,7 +473,7 @@ async function opinionsOf(
       isOpinionOf(
         {
           name: each.documentName,
-          start: startOf(documents, each.documentId, each.contentHash),
+          start: documentStart(documents, { id: each.documentId, contentHash: each.contentHash }),
         },
         decision,
       ),

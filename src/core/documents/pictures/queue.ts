@@ -1,0 +1,176 @@
+/**
+ * Reads the words in the pictures of the Documents that are ready, one picture after another in the
+ * background (#5038). It gives way to everything else: a picture is read only while no file is
+ * read, nothing is embedded, no check runs and no Meeting is recorded (`busy`). Closing the app
+ * keeps the Units already read, and the next start goes on from there.
+ */
+import type { Logger, PictureRead } from "../../adapters";
+import { type TextRecognitionModel, TextRecognitionUnavailableError } from "../scan";
+import { type PictureFinder, startPictureFinder } from "./finder";
+import type { PictureToRead } from "./found";
+import { type PictureWords, wordsOf } from "./pictureWords";
+import type { PicturedDocument, PictureStore } from "./store";
+
+const LOOK_AGAIN_MS = 300;
+
+export interface PictureQueueOptions {
+  store: PictureStore;
+  textRecognition: TextRecognitionModel;
+  /** Whether something else is to have the computer now. */
+  busy(): boolean;
+  /** The Documents whose own text is still being read. */
+  stillReading(): string[];
+  password(documentId: string): Promise<string | undefined>;
+  onlineOnly(path: string): Promise<boolean>;
+  /** A Document has words of its pictures now, in Passages of their own. */
+  added(documentId: string): void;
+  log: Logger;
+  reportError(error: unknown): void;
+}
+
+/** `changed`: its file is another version. `gone`: it was removed, or is being read again. */
+type Outcome = "read" | "changed" | "gone" | "no-reader" | "closed";
+
+export function createPictureQueue(options: PictureQueueOptions) {
+  const { store, textRecognition, log } = options;
+  const skipped = new Set<string>();
+  let running = false;
+  let closed = false;
+  let current: PicturedDocument | null = null;
+  let finder: PictureFinder | null = null;
+
+  const dropFinder = () => {
+    finder?.close();
+    finder = null;
+  };
+
+  /** Waits until nothing else wants the computer. False once closed. */
+  async function quiet(): Promise<boolean> {
+    while (!closed && options.busy()) {
+      await new Promise<void>((resolve) => setTimeout(resolve, LOOK_AGAIN_MS).unref());
+    }
+    return !closed;
+  }
+
+  async function read(found: PictureToRead): Promise<PictureRead> {
+    if ("file" in found) return textRecognition.readFile(found.file, found.unit, true);
+    const { picture } = found;
+    const lines = await textRecognition.read(picture, found.unit, true);
+    return { lines, width: picture.width, height: picture.height };
+  }
+
+  async function readPictures(document: PicturedDocument): Promise<Outcome> {
+    const { reader } = textRecognition;
+    const { id, kind, path, content_hash: contentHash } = document;
+    const password = kind === "pdf" ? await options.password(id) : undefined;
+    if (closed) return "closed";
+    finder ??= startPictureFinder();
+    finder.open({
+      file: path,
+      kind,
+      contentHash,
+      ...(password !== undefined && { password }),
+      ...store.unitsLeft(document, reader),
+    });
+    const unit: { number: number; pictures: PictureWords[] } = { number: 0, pictures: [] };
+    let words = false;
+    const storeUnit = (): boolean => {
+      if (unit.pictures.length === 0) return true;
+      if (!store.store(document, unit.number, unit.pictures)) return false;
+      words ||= unit.pictures.some(({ text }) => text !== "");
+      return true;
+    };
+    const ended = (outcome: Outcome): Outcome => {
+      if (words) options.added(id);
+      return outcome;
+    };
+    while (await quiet()) {
+      const next = await finder.next();
+      if (closed) return "closed";
+      if ("looking" in next) continue;
+      if ("end" in next && next.end === "changed") return ended("changed");
+      if ("error" in next || "end" in next) {
+        if ("error" in next) log.warn("documents.picturesNotFound", { documentId: id });
+        return ended(storeUnit() ? "read" : "gone");
+      }
+      const { found } = next;
+      if (found.unit !== unit.number) {
+        if (!storeUnit()) return ended("gone");
+        unit.number = found.unit;
+        unit.pictures = [];
+      }
+      const beside = store.ownTextOf(document, found.unit);
+      if (beside === null) {
+        if (store.isCurrent(document)) continue;
+        return ended("gone");
+      }
+      try {
+        const lines = await read(found);
+        if (closed) return "closed";
+        unit.pictures.push(wordsOf(found, lines, reader, beside));
+      } catch (error) {
+        if (closed) return "closed";
+        if (error instanceof TextRecognitionUnavailableError) return ended("no-reader");
+        log.warn("documents.pictureNotRead", { documentId: id, unit: found.unit });
+      }
+    }
+    return "closed";
+  }
+
+  async function run(): Promise<void> {
+    while (await quiet()) {
+      const document = store.next(textRecognition.reader, [...skipped, ...options.stillReading()]);
+      if (!document) return;
+      if (await options.onlineOnly(document.path)) {
+        skipped.add(document.id);
+        continue;
+      }
+      if (closed) return;
+      current = document;
+      store.start(document);
+      let outcome: Outcome;
+      try {
+        outcome = await readPictures(document);
+      } catch (error) {
+        // Its mark stays: what stops the worker again, at the next start, isn't tried a third time.
+        if (closed) return;
+        options.reportError(error);
+        dropFinder();
+        skipped.add(document.id);
+        current = null;
+        continue;
+      }
+      if (outcome === "closed") return;
+      current = null;
+      if (outcome === "read") store.finish(document, textRecognition.reader);
+      else store.stop(document);
+      if (outcome === "changed") skipped.add(document.id);
+      if (outcome === "no-reader") return;
+    }
+  }
+
+  return {
+    /** Goes on with the Documents whose pictures weren't read, if it isn't at it. */
+    wake(): void {
+      if (running || closed) return;
+      running = true;
+      run()
+        .catch(options.reportError)
+        .finally(() => {
+          running = false;
+          dropFinder();
+        });
+    },
+    /** A Document's file was read again, so its pictures can be too. */
+    again(documentId: string): void {
+      skipped.delete(documentId);
+    },
+    close(): void {
+      closed = true;
+      if (current) store.stop(current);
+      dropFinder();
+    },
+  };
+}
+
+export type PictureQueue = ReturnType<typeof createPictureQueue>;

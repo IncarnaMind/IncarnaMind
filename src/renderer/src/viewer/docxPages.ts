@@ -152,3 +152,18 @@ export function placeComments(
     below = at + note.getBoundingClientRect().height / zoom + 8;
   }
 }
+
+/** Space around the pages, in CSS pixels. */
+export const PADDING = 24;
+
+/**
+ * The zoom that fits the drawn pages to the width there is beside the
+ * outline, if it is open, never larger than they are; with the comments'
+ * margin beside them, if they have comments, as Word shows it.
+ */
+export function fitZoom(outer: HTMLElement | null, body: HTMLElement, notes: boolean): number {
+  const page = body.querySelector<HTMLElement>(".docx-wrapper > section");
+  if (!outer || !page || page.offsetWidth === 0) return 1;
+  const width = page.offsetWidth + (notes ? NOTE_GAP + NOTE_WIDTH : 0);
+  return Math.min(1, Math.max(0.05, (outer.clientWidth - 2 * PADDING) / width));
+}

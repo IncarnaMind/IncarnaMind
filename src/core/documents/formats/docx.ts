@@ -36,6 +36,7 @@ import {
 import { cellTable, headingRowsOf, isFigure, shiftedDigits } from "../tableCells";
 import { drawnNumbers } from "./docxNumbers";
 import { type DocxStyles, docxStyles } from "./docxStyles";
+import { type WordPicture, wordPicturesIn } from "./drawnPicture";
 import { mainRootOf, OfficePackage, partOfType, type Relationships } from "./officePackage";
 import { readStyleTable } from "./wordStyleTable";
 import { child, elements, local, parseXml, type XmlElement } from "./xml";
@@ -44,14 +45,19 @@ import { openPackage, type ZipArchive } from "./zip";
 /** A section longer than this many characters is split into parts at paragraph ends. */
 export const MAX_SECTION_CHARS = 6000;
 
-/** The comments a paragraph refers to, by id, in order: by their reference marks, and where their ranges start. */
+/**
+ * The comments a paragraph refers to, by id, in order: by their reference marks, and where their
+ * ranges start; and what it draws.
+ */
 interface CommentMarks {
   references: string[];
   starts: string[];
+  /** The drawings and older pictures in it. */
+  drawings?: XmlElement[];
 }
 
 interface Paragraph extends CommentMarks {
-  /** Empty only for a paragraph read for the comments it refers to, or for the section it ends. */
+  /** Empty only for a paragraph read for its comments or drawings, or for the section it ends. */
   text: string;
   /** The number Word draws before it; not kept in a cell, whose figures are read by their column. */
   number?: string;
@@ -120,6 +126,11 @@ function runText(
       case "footnoteReference":
       case "endnoteReference":
         break;
+      case "drawing":
+      case "pict":
+        marks.drawings?.push(element);
+        text += runText(element, marks, raisedStyles);
+        break;
       default:
         // r, hyperlink, ins, smartTag, fldSimple, sdt, sdtContent, …
         text += runText(element, marks, raisedStyles);
@@ -131,8 +142,8 @@ function runText(
 /** The text of some of a document's XML, as it is read: without deleted text or field instructions. */
 export const textIn = (node: XmlElement): string => runText(node, { references: [], starts: [] });
 
-const refersToComments = (marks: CommentMarks) =>
-  marks.references.length > 0 || marks.starts.length > 0;
+const holdsMarks = ({ references, starts, drawings = [] }: CommentMarks) =>
+  references.length > 0 || starts.length > 0 || drawings.length > 0;
 
 /** The text of paragraphs read, without those read only for their comments, joined by `separator`. */
 const textOf = (paragraphs: readonly Paragraph[], separator: string) =>
@@ -168,7 +179,7 @@ function readBlocks(
       const pPr = child(element, "w:pPr");
       const styleId = pPr && child(pPr, "w:pStyle")?.attrs["w:val"];
       const outline = pPr && child(pPr, "w:outlineLvl")?.attrs["w:val"];
-      const marks: CommentMarks = { references: [], starts: [] };
+      const marks: CommentMarks = { references: [], starts: [], drawings: [] };
       const text = runText(element, marks, styles.raised).trim();
       const level =
         styleId !== undefined && styles.levels.has(styleId)
@@ -180,14 +191,14 @@ function readBlocks(
       const ends = sectionEnd ? { sectionEnd } : {};
       const number = styles.numbers?.get(element);
       if (text) out.push({ text, level, ...marks, ...ends, ...(number && { number }) });
-      else if (refersToComments(marks) || sectionEnd)
-        out.push({ text, level: null, ...marks, ...ends });
+      else if (holdsMarks(marks) || sectionEnd) out.push({ text, level: null, ...marks, ...ends });
     } else if (element.name === "w:tbl") {
       const table = tables.count++;
       const collected = elements(element)
         .filter((each) => each.name === "w:tr")
         .map((row) => {
-          const marks: CommentMarks = { references: [], starts: [] };
+          const drawings: XmlElement[] = [];
+          const marks: CommentMarks = { references: [], starts: [], drawings };
           const trPr = child(row, "w:trPr");
           const skipped = (name: string) =>
             Array.from({ length: gridCount(trPr && child(trPr, name), 0) }, () => "");
@@ -203,6 +214,7 @@ function readBlocks(
             for (const paragraph of inner) {
               marks.references.push(...paragraph.references);
               marks.starts.push(...paragraph.starts);
+              drawings.push(...(paragraph.drawings ?? []));
             }
             const vMerge = child(child(cell, "w:tcPr") ?? cell, "w:vMerge");
             const continues =
@@ -258,7 +270,7 @@ function readBlocks(
         const filled = cells.some((cell) => cell !== "");
         const text = filled ? cells.join("\t") : "";
         if (filled) out.push({ text, level: null, ...marks, row: { table, cells, covered } });
-        else if (refersToComments(marks)) out.push({ text, level: null, ...marks });
+        else if (holdsMarks(marks)) out.push({ text, level: null, ...marks });
       }
     } else if (element.name === "w:sdt") {
       const content = child(element, "w:sdtContent");
@@ -442,6 +454,8 @@ export interface DocxResult {
    * own workbook isn't one: its relationship is the chart's, not the text's.
    */
   embedded: string[];
+  /** The pictures its text shows, in order, each with the Unit it stands in. */
+  pictures: (WordPicture & { unit: number })[];
 }
 
 /** The relationship types an object embedded in the text is kept under: another package, or OLE. */
@@ -495,6 +509,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
   /** The Word sections the Unit being built is in. */
   let inSections = new Set<number>();
   let section = 0;
+  const pictures: DocxResult["pictures"] = [];
   const flush = () => {
     const added = addComments(builder, pending, comments);
     const unitTables = tablesIn(tableRows, tables);
@@ -560,9 +575,14 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
       inSections.add(section);
     }
     pending.push(...commentsAt(paragraph, index, anchors));
+    for (const drawing of paragraph.drawings ?? []) {
+      const unit = units.length + 1;
+      pictures.push(...wordPicturesIn(drawing).map((picture) => ({ ...picture, unit })));
+    }
     if (paragraph.sectionEnd) section++;
   });
   flush();
+  const sections = units.length;
 
   // Footnotes and endnotes: one Unit at the end, each note anchored, then the comments in them.
   const notes = new UnitBuilder();
@@ -605,6 +625,8 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     headings,
     headingStyles: [...styles.levels].filter(([, level]) => level > 0).map(([id]) => id),
     unreadable: pkg.unreadable,
+    // One after the last of the text stands in the last section.
+    pictures: pictures.map((each) => ({ ...each, unit: Math.min(each.unit, sections) })),
     embedded: [...rels.values()].flatMap((rel) =>
       !rel.external && EMBEDDED_TYPES.some((type) => rel.type.endsWith(type))
         ? [rel.target.slice(rel.target.lastIndexOf("/") + 1)]

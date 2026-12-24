@@ -22,17 +22,18 @@ import {
 import type { Language } from "../core/language";
 import { clockTime, parseClockTime } from "./clock";
 import { formatTime } from "./dates";
-import { asReadBefore } from "./drawnRadicals";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
 import { LIST_NUMBER_END } from "./listNumbers";
-import type { MatchOptions, TextRange } from "./quoteMatch";
-import { quoteInText } from "./quoteWindows";
+import type { TextRange } from "./quoteMatch";
 import { parseRowsLocation, rowsCited } from "./rowsCited";
 import { formatSectionHeading } from "./sectionLabels";
 import { sectionMatches, simplify } from "./sectionNames";
 import { partStartOf, shownSpeaker } from "./speakers";
+import { joinUnits } from "./unitQuotes";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
+
+export { joinUnits, numbersIn, quoteInUnits } from "./unitQuotes";
 
 /** "12" or "12–14". */
 const span = (from: number | string, to: number | string) =>
@@ -433,34 +434,6 @@ export function unitLocation(unit: UnitText): CitationLocation | null {
 }
 
 /**
- * Where a quote is in the text of Units (see `joinUnits`), matched as the
- * Citation check matches it, number formatting normalised in sheets' rows,
- * and in slides when the quote isn't found as it is (see `numbersIn`; and
- * lost f-ligatures forgiven with `lostLigatures`; `near`: see `quoteInText`); null if not there.
- */
-export function quoteInUnits(
-  units: readonly UnitText[],
-  quote: string,
-  options: Pick<MatchOptions, "lostLigatures" | "unique"> & { near?: TextRange } = {},
-): TextRange[] | null {
-  const { text } = joinUnits(units);
-  const matching = { ...options, numbers: numbersIn(units) };
-  const found = quoteInText(text, quote, matching);
-  const before = found ? null : asReadBefore(text, quote);
-  return before === null ? found : quoteInText(before, quote, matching);
-}
-
-/**
- * How number formatting is matched in Units: normalised in sheets' rows; in
- * slides, whose charts are stored as the values the file caches and drawn in
- * its number formats, only when a quote isn't found as it is (#76).
- */
-export function numbersIn(units: readonly Pick<UnitText, "kind">[]): MatchOptions["numbers"] {
-  if (units.some((unit) => unit.kind === "rows")) return true;
-  return units.some((unit) => unit.kind === "slide") ? "if-needed" : false;
-}
-
-/**
  * The anchors (cells, paragraphs…) a quote covers in Units, by Unit: where it
  * was found (`ranges`, in their joined text) mapped through each Unit's anchors.
  */
@@ -479,18 +452,6 @@ export function anchorsCovered(
     }
   }
   return covered;
-}
-
-/** The text of cited Units as the check reads it, joined by line breaks, with where each starts. */
-export function joinUnits(units: readonly UnitText[]): { text: string; starts: number[] } {
-  let text = "";
-  const starts: number[] = [];
-  units.forEach((unit, index) => {
-    if (index > 0) text += "\n";
-    starts.push(text.length);
-    text += unit.text;
-  });
-  return { text, starts };
 }
 
 /** A span of the joined text, cut into the part inside each Unit (offsets relative to it). */
@@ -556,8 +517,12 @@ function paragraphsCovered(
   return numbers.length > 0 ? { from: Math.min(...numbers), to: Math.max(...numbers) } : null;
 }
 
-/** The picture a quote starts in, as its anchor numbers it ("figure2", "figure2.line3"); null in text. */
+/**
+ * The picture of a web page a quote starts in, as its anchor numbers it ("figure2",
+ * "figure2.line3"); null in text, and in a file, which numbers its figures in its captions.
+ */
 function figureAt(where: UnitText, offset: number): number | null {
+  if (where.label?.picturesFrom !== undefined) return null;
   for (const anchor of anchorsOf(where)) {
     const number = /^figure(\d+)$/.exec(anchor.target)?.[1];
     if (number && anchor.start <= offset && offset < anchor.end) return Number(number);
