@@ -11,7 +11,7 @@ import { flushSync } from "react-dom";
 import type { LayoutGroup } from "../../../../core/api";
 import { pruneCardRooms } from "../../editor/cardRoom";
 import { useExportDialog } from "../../exportDialog";
-import { GROUP_MIN_WIDTH } from "../../groupWidths";
+import { GROUP_MIN_WIDTH, sharesWithLeast } from "../../groupWidths";
 import { useT } from "../../i18n";
 import { activeTabOf, currentTabOf, focusedGroupOf, useCardWidth } from "../../layoutSlice";
 import { useShareDialog } from "../../shareDialog";
@@ -66,6 +66,7 @@ export function TabGroups() {
   const [scrollbar] = useState(scrollbarRoom);
   const column = useWindowColumn(merged, scrollbar);
   const width = useWidth(container, column.value.drawn, column.width);
+  const leastOf = useLeastWidth();
 
   // A double-click on a divider makes the groups equal, as in VS Code.
   useEffect(() => {
@@ -92,7 +93,13 @@ export function TabGroups() {
         room,
         scrollbar,
       )
-    : kept;
+    : merged
+      ? kept
+      : sharesWithLeast(
+          kept,
+          kept.map((_, index) => leastOf(index, kept.length)),
+          room,
+        );
 
   return (
     <>
@@ -234,6 +241,14 @@ function useWindowColumn(merged: boolean, scrollbar: number) {
   };
 }
 
+/** A group's least width: the first keeps its lead as well, the last its trail. */
+function useLeastWidth() {
+  const lead = useCardWidth((state) => state.lead);
+  const trail = useCardWidth((state) => state.trail);
+  return (index: number, groups: number) =>
+    GROUP_MIN_WIDTH + (index === 0 ? lead : 0) + (index === groups - 1 ? trail : 0);
+}
+
 /** Whether an element holds anything, followed as it changes. */
 function useFilled(element: HTMLElement | null): boolean {
   const [filled, setFilled] = useState(false);
@@ -288,8 +303,7 @@ function GroupDivider({
   onCommit(shares: number[]): void;
 }) {
   const t = useT();
-  const lead = useCardWidth((state) => state.lead);
-  const trail = useCardWidth((state) => state.trail);
+  const leastOf = useLeastWidth();
   const before = shares[index - 1] ?? 0;
   const pair = before + (shares[index] ?? 0);
   const sharesWith = (px: number) => {
@@ -299,13 +313,9 @@ function GroupDivider({
     return next;
   };
   const pairPx = Math.round(pair * room);
-  // Two groups too narrow for their minimum each keep half; the first keeps its lead as well,
-  // the last its trail.
-  const min = Math.min(GROUP_MIN_WIDTH + (index === 1 ? lead : 0), Math.floor(pairPx / 2));
-  const minAfter = Math.min(
-    GROUP_MIN_WIDTH + (index === shares.length - 1 ? trail : 0),
-    Math.floor(pairPx / 2),
-  );
+  // Two groups too narrow for their minimum each keep half.
+  const min = Math.min(leastOf(index - 1, shares.length), Math.floor(pairPx / 2));
+  const minAfter = Math.min(leastOf(index, shares.length), Math.floor(pairPx / 2));
   return (
     <ResizeRod
       testId="group-divider"

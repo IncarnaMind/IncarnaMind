@@ -1649,6 +1649,12 @@
   .pdf-outline.note-outline {
     padding-top: 52px;
   }
+  /* Above the page of a narrow group, it starts beside the button. */
+  @container group (width < 480px) {
+    .mind-tab-row:not([data-review="true"]) .pdf-outline.note-outline {
+      padding: 14px 8px 8px 40px;
+    }
+  }
   /* Tabs in a Note (#3414): the page draws the open tab only, and never a tab's own Block. */
   .mind-editor .note-tab-hidden,
   .mind-editor div[data-type="noteTab"] {

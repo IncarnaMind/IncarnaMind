@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { GROUP_MIN_WIDTH, groupsMergedAt } from "../../src/renderer/src/groupWidths";
+import {
+  GROUP_MIN_WIDTH,
+  groupsMergedAt,
+  sharesWithLeast,
+} from "../../src/renderer/src/groupWidths";
 
 describe("the groups", () => {
   test("merge in a narrow window, or when the card is narrower than a 1,000px window gives it", () => {
@@ -22,5 +26,20 @@ describe("the groups", () => {
     expect(groupsMergedAt(1440, three + 134, 3, 42, 134)).toBe(false);
     // Two always fit a card that keeps them apart.
     expect(groupsMergedAt(1000, 736, 2, 110)).toBe(false);
+  });
+
+  test("are never drawn under their least width where the card holds them all, however the kept shares divide it (#5175)", () => {
+    const least = [GROUP_MIN_WIDTH + 42, GROUP_MIN_WIDTH, GROUP_MIN_WIDTH];
+    for (const kept of [
+      [0.5, 0.25, 0.25],
+      [0.76, 0.12, 0.12],
+      [0.1, 0.1, 0.8],
+    ]) {
+      const drawn = sharesWithLeast(kept, least, 1022);
+      expect(drawn.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 6);
+      for (const [index, share] of drawn.entries())
+        expect(Math.round(share * 1022)).toBeGreaterThanOrEqual(least[index] ?? 0);
+    }
+    expect(sharesWithLeast([0.5, 0.25, 0.25], least, 1600)).toEqual([0.5, 0.25, 0.25]);
   });
 });

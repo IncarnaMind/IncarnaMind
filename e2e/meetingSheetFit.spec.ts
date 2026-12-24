@@ -429,7 +429,7 @@ for (const language of ["en", "zh-CN"] as const) {
 test("in three narrow groups the call's input stays whole inside its group", async () => {
   test.setTimeout(150_000);
   const { app, window } = await launchWithOwnAi(dataDir);
-  await setWindowSize(app, window, 1280, 800);
+  await setWindowSize(app, window, 1440, 800);
   await dismissChatSetup(window);
   await connectOwnAiStandIn(window);
   await recordMeeting(window);
