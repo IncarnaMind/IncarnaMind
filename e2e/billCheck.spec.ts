@@ -158,8 +158,13 @@ for (const words of CASES) {
       await still("note-total");
 
       await window.keyboard.press("Escape");
-      await editor.getByText("58.00", { exact: true }).dblclick();
+      await expect(claim).toBeHidden();
+      const price = editor.getByText("58.00", { exact: true });
+      const { width = 0, height = 0 } = (await price.boundingBox()) ?? {};
+      await price.click({ position: { x: width - 1, y: height / 2 } });
+      for (const _ of "58.00") await window.keyboard.press("Backspace");
       await window.keyboard.type("64.00");
+      await expect(editor.getByText("64.00", { exact: true })).toHaveCount(1);
       const corrected = await checkCard(window);
       // The line itself, the three figures under it and the amount in words.
       await expect(corrected.getByTestId("health-toCheck")).toHaveAttribute("data-count", "5");
