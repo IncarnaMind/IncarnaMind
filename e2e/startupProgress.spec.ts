@@ -1,10 +1,11 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, writeSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "@playwright/test";
 import { isRecord } from "../src/core/errors";
 import { heldByAnotherCopy } from "../src/main/instanceLock";
@@ -572,3 +573,50 @@ for (const [language, loss] of [
     expect(existsSync(database)).toBe(false);
     expect(existsSync(join(data, "Kept decks"))).toBe(false);
   });
+
+// protects=Start empty moves a damaged database aside on every system, where it stays as it was; fails_when=the failed start keeps the file open, as Windows then refuses the move, or the file is changed; no_claim=the new start after the relaunch, which Electron handles after exit.
+test("a database whose damage shows only after its migrations can be moved aside", async () => {
+  test.setTimeout(90_000);
+  const first = start();
+  await inCopyWindow(await ownerWindow(first), async (window) => {
+    await (await coreOf(window)).evaluate((api) => api.createMind({ title: "Harbour" }));
+  });
+  const exited = once(first, "exit");
+  first.kill("SIGKILL");
+  await exited;
+  await waitForHelpersToEnd(data);
+  const database = join(data, "incarnamind.db");
+  damageTable(database, "minds");
+  const damaged = await readFile(database);
+
+  await done(start("ready", [], "en", "start-empty"));
+
+  const recorded = await events();
+  expect(recorded.filter((event) => event.kind === "problem")).toMatchObject([
+    {
+      content: expect.stringContaining(
+        "The file that holds your notes, incarnamind.db, is damaged",
+      ),
+    },
+  ]);
+  expect(await readFile(join(data, "logs/incarnamind.log"), "utf8")).toMatch(
+    /core\.startup\.storageReady[\s\S]*core\.startup\.storageReady/,
+  );
+  expect(recorded.filter((event) => event.kind === "relaunch")).toHaveLength(1);
+  expect(existsSync(database)).toBe(false);
+  const aside = (await readdir(data)).filter((name) => name.startsWith("Old data "));
+  expect(aside).toHaveLength(1);
+  expect(damaged.equals(await readFile(join(data, aside[0] ?? "", "incarnamind.db")))).toBe(true);
+});
+
+function damageTable(file: string, table: string): void {
+  const db = new DatabaseSync(file);
+  const { rootpage } = db
+    .prepare("SELECT rootpage FROM sqlite_schema WHERE name = ?")
+    .get(table) as { rootpage: number };
+  const { page_size: size } = db.prepare("PRAGMA page_size").get() as { page_size: number };
+  db.close();
+  const handle = openSync(file, "r+");
+  writeSync(handle, Buffer.alloc(size), 0, size, (rootpage - 1) * size);
+  closeSync(handle);
+}
