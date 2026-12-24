@@ -380,7 +380,8 @@ def _traced(data, what):
         raise ValueError(
             f"{what} needs rows that still carry their row number from one input, the index named "
             "'row'. Filter or select the input's rows and columns for it, before a merge, a "
-            "group-by, a concat or reset_index()."
+            "group-by, a concat or reset_index(). A result() of several inputs names them: "
+            "of=['jan', 'feb']."
         )
     rows = data.index.tolist()
     known = _read[name]["rows"]
