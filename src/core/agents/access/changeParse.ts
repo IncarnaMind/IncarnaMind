@@ -13,6 +13,7 @@ import type { ChangeNotKept } from "../../answers/checks/judgedOutside";
 import { unescapeNames, unescapeOpening } from "../../edits/prompt";
 import { isRecord } from "../../errors";
 import type { Language } from "../../language";
+import { readBlockMarker } from "../../proposals/blockKinds";
 import { callMarkupIn } from "../../tools/callMarkup";
 import type { SelectedInBlock } from "../askedChecks";
 import { CITATION_TOKEN } from "../citations";
@@ -36,6 +37,8 @@ export const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] =
   ["takes-none", "agents.check.changeTakesNone"],
   ["same", "agents.check.changeSame"],
   ["not-once", "agents.check.changeNotOnce"],
+  ["not-one-cell", "agents.result.changeNotOneCell"],
+  ["box", "agents.result.changeBox"],
   ["citation", "agents.check.changeCitation"],
   ["line-break", "agents.check.changeLineBreak"],
   ["object", "agents.check.changeObject"],
@@ -102,6 +105,7 @@ export function takenOutLine(taken: TakenOut, waits: boolean, t: Say): string | 
 /** Reasons a change wasn't kept that ask the agent to re-report that sentence (#3973). */
 export const ACTIONABLE_CHANGE_NOT_KEPT: ReadonlySet<ChangeNotKept> = new Set([
   "not-once",
+  "not-one-cell",
   "citation",
   "line-break",
   "object",
@@ -191,6 +195,12 @@ export function parseChanges(
   });
 }
 
+/** The marker of a checklist item with its box, which is no words of it; null for any other text. */
+const boxOf = (markdown: string) => {
+  const marker = readBlockMarker(markdown);
+  return marker?.kind === "task" || marker?.kind === "task:done" ? marker : null;
+};
+
 /**
  * A paragraph's words as plain text, as the window reads a Block for a selection
  * (src/renderer/src/noteAskSelection.ts): no Markdown, a line break as a space, and each Citation
@@ -198,7 +208,7 @@ export function parseChanges(
  */
 const plainWords = (markdown: string) =>
   plainText(
-    unescapeNames(unescapeOpening(markdown))
+    unescapeNames(unescapeOpening(markdown.slice(boxOf(markdown)?.length ?? 0)))
       .replace(/\\\n/g, "\n")
       .replace(CITATION_TOKEN, NODE_CHARACTER)
       .replace(HANDLE, NODE_CHARACTER),
@@ -236,6 +246,8 @@ function insideSelection(
     const was = plainWords(paragraph.text);
     if (!was.startsWith(before) || !was.endsWith(after)) return false;
     if (change.kind === "remove") return before === "" && after === "";
+    const box = boxOf(change.text);
+    if (box && box.kind !== boxOf(paragraph.text)?.kind) return false;
     const now = plainWords(inTable.has(change.at) ? unescapeTableCell(change.text) : change.text);
     const words = { before: before.trimEnd(), after: after.trimStart() };
     return (

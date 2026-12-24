@@ -587,7 +587,7 @@ function* judgedEach(
       Object.assign(now, fileOf(mark, check.judgedWith));
     }
     Object.assign(now, framingNowFor(check.judgedWith, mark.element, framing));
-    Object.assign(now, besideNowFor(check, mark.element));
+    Object.assign(now, besideNowFor(check, mark));
     if (Object.keys(now).length > 0) {
       seen.add(check.id);
       yield { id: check.id, recorded: check.judgedWith, now };
@@ -674,7 +674,7 @@ export function readingOf(
           ...(check.judgedWith &&
             fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
           ...framingNowFor(check.judgedWith, sentence.element, framing),
-          ...besideNowFor(check, sentence.element),
+          ...besideNowFor(check, sentence),
         }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */

@@ -140,6 +140,14 @@ describe("Meeting fact protocol (#2306)", () => {
     );
   });
 
+  test("reads a fact written with a checklist's box as its words (#3602)", () => {
+    const parsed = parseFactReply(
+      answer(`${fact("F1", "- [ ] Alex will send it. [^1]")}\n${overview}`),
+    );
+    expect(parsed.omitted).toBe(0);
+    expect(textOf(parsed.facts[0]?.body ?? { type: "paragraph" })).toBe("Alex will send it.");
+  });
+
   test("accepts category-only facts and optional supersedes", () => {
     const markdown = fact("F1", undefined, { lines: [] }).replace(',"supersedes":[]', "");
     expect(parseFactReply(answer(`${markdown}\n${overview}`)).facts[0]).toMatchObject({

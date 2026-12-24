@@ -34,6 +34,7 @@ const KINDS: [string, string, string][] = [
   ["a third-level heading", "### Ferry delays", "heading:3"],
   ["a bullet list", "- Late on Mondays\n- Full café", "bulletList"],
   ["a numbered list", "1. Late on Mondays\n2. Full café", "orderedList"],
+  ["a checklist", "- [ ] Call the harbour\n- [x] Print the timetable", "taskList"],
   ["a quote", "> The ramp is the bottleneck.", "blockquote"],
   ["a code block", "```\nferry --late\n```", "codeBlock"],
   ["a table", "| Day | Late |\n| --- | --- |\n| Monday | 12 |", "table"],

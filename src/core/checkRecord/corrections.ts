@@ -5,14 +5,26 @@
  * its name, its words nor the change (#4050).
  */
 import * as Y from "yjs";
+import { changedSentence } from "../../shared/checkChange";
 import { formulaResults } from "../../shared/formulaResults";
 import { quotedName } from "../../shared/naming";
+import { changedCells } from "../../shared/rowChange";
 import { unreadPictureParts, unreadPlacesParts } from "../../shared/unreadWords";
 import { verificationOf } from "../../shared/verification";
 import { type FilePlace, filePlacesOf } from "../answers/checks/filePlaces";
 import { workbookCellsOf } from "../answers/checks/standing";
-import { createTableCache, tableClaim, workbookCellHeadings } from "../answers/checks/verifyTables";
-import { BLOCK_ID_ATTRIBUTE, type DocumentKind, type FileCorrections } from "../api";
+import {
+  createTableCache,
+  judgedRow,
+  tableClaim,
+  workbookCellHeadings,
+} from "../answers/checks/verifyTables";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type ClaimChange,
+  type DocumentKind,
+  type FileCorrections,
+} from "../api";
 import { changeText, oneLine } from "./changeWords";
 import type { CheckRecord } from "./index";
 import { resultText, type Translator, translatorFor } from "./labels";
@@ -153,6 +165,27 @@ export async function fileCorrections(
       const row = element && tableClaim({ element, text }, workbook, tables);
       return oneLine(row && row !== "not-a-claim" ? row.claim : text);
     };
+    /** A row or a cell with the change made in the cell it is of, its question or label as it was. */
+    const correctedRow = ({ blockId, text }: SentenceItem, change: ClaimChange): string | null => {
+      const element = lines.get(blockId ?? "")?.element;
+      if (!element) return null;
+      const row = judgedRow({ element, text }, workbook, tables);
+      if (row) {
+        const cells = changedCells(row.cells, change);
+        return cells && row.said(cells);
+      }
+      const cell = tableClaim({ element, text }, workbook, tables);
+      const changed = changedSentence(text, change);
+      return cell && cell !== "not-a-claim" && changed !== null && cell.claim.endsWith(text)
+        ? cell.claim.slice(0, -text.length) + changed
+        : null;
+    };
+    const changeLine = (item: SentenceItem, sentence: string, change: ClaimChange): string => {
+      const row = correctedRow(item, change);
+      return row === null
+        ? changeText(sentence, change, t)
+        : t("corrections.write", { sentence: oneLine(row) });
+    };
     const formulaCells = [
       ...(verification?.workbook?.differs ?? []),
       ...(verification?.workbook?.leftOut ?? []),
@@ -174,7 +207,7 @@ export async function fileCorrections(
           ...(item.verdictWord === "doesnt-add-up"
             ? []
             : [
-                ...(item.change ? [changeText(sentence, item.change, t)] : wrongLines(item, t)),
+                ...(item.change ? [changeLine(item, sentence, item.change)] : wrongLines(item, t)),
                 ...sourceLines(item, t),
               ]),
         ]);

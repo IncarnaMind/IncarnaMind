@@ -5,12 +5,15 @@
  */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { FOOTNOTE_NODE } from "../../../core/api";
+import { type ClaimChange, FOOTNOTE_NODE } from "../../../core/api";
+import { type ChangeView, changeView } from "../../../shared/checkChange";
+import { cellChange } from "../../../shared/rowChange";
 import { isRowSkipKey, rowResultStands, rowSkipKey } from "../../../shared/rowResults";
 import type { ShownClaim } from "./claimChecks";
 import { claimOverlapping, claimsWithin } from "./claimLookup";
 import type { KeptPlace } from "./keptMarks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
+import { saidOf } from "./saidWords";
 import { cellText, saidCell } from "./workbookCells";
 
 /** A result a file's check gave, that still stands. */
@@ -34,13 +37,13 @@ export const isTextBox = (table: ProseMirrorNode): boolean =>
 function rowNodeAt(
   doc: ProseMirrorNode,
   at: number,
-): { row: ProseMirrorNode; cell: ProseMirrorNode } | null {
+): { row: ProseMirrorNode; cell: ProseMirrorNode; start: number } | null {
   const place = doc.resolve(Math.min(at, doc.content.size));
   if (place.parent.type.name === FOOTNOTE_NODE) return null;
   for (let depth = place.depth - 1; depth > 0; depth--) {
     if (place.node(depth).type.name === "tableRow") {
       if (isTextBox(place.node(depth - 1))) return null;
-      return { row: place.node(depth), cell: place.node(depth + 1) };
+      return { row: place.node(depth), cell: place.node(depth + 1), start: place.start(depth) };
     }
   }
   return null;
@@ -114,6 +117,45 @@ export function checkedRowWords(editor: Pick<Editor, "state">, claim: ShownClaim
   if (claim.check.judgedWith?.file === undefined) return null;
   const found = rowNodeAt(editor.state.doc, claim.sentence.from);
   return found && firstCellOf(found.row) === found.cell ? wordsOf(found.row) : null;
+}
+
+export interface PlacedCell {
+  pos: number;
+  node: ProseMirrorNode;
+  cell: string;
+  change: ClaimChange;
+}
+
+/**
+ * Where the change of a row's check is made, for a result that stands for a file's whole row: the
+ * cell's place, its words and the change of them. Null for a result on its own sentence or cell,
+ * "nowhere" where the words aren't one cell's.
+ */
+export function changeInRow(
+  doc: ProseMirrorNode,
+  { check, sentence }: Pick<ShownClaim, "check" | "sentence">,
+  change: ClaimChange,
+): PlacedCell | "nowhere" | null {
+  if (check.judgedWith?.table === undefined) return null;
+  const found = rowNodeAt(doc, sentence.from);
+  if (!found || firstCellOf(found.row) !== found.cell) return null;
+  const placed = cellChange(found.row.children.map(saidCell), change);
+  const node = placed && found.row.child(placed.at);
+  if (!placed || !node) return "nowhere";
+  const before = found.row.children.slice(0, placed.at);
+  const pos = found.start + before.reduce((size, each) => size + each.nodeSize, 0);
+  return { pos, node, cell: placed.cell, change: placed.change };
+}
+
+/** How the card shows a change, in the cell it is made in where the result is a row's. */
+export function changeOnCard(
+  doc: ProseMirrorNode,
+  claim: ShownClaim,
+  change: ClaimChange,
+): ChangeView | null {
+  const inRow = changeInRow(doc, claim, change);
+  if (inRow === "nowhere") return null;
+  return inRow ? changeView(inRow.cell, inRow.change) : changeView(saidOf(claim), change);
 }
 
 /** Whether the last check read the row and found nothing to check in it, as it reads now. */
