@@ -21,7 +21,7 @@
 // "long" reads the ferry interviews step by step, each step waiting until the number in the mode
 // file's ".step" file reaches it, then answers with Citations; "page" streams its thinking, a read,
 // a quote and a change as partial messages do, held the same way, and writes the change; "lost" finds no conversation to resume, then changes as "change" does; "make" writes
-// a new Note, proposes a change to the Note the mode file's ".other" file names, and makes a page.
+// a new Note, proposes a change to the Note the mode file's ".other" file names, and makes a page; "make-quiet" does it with no words.
 // The init event names the model `--model` asked for, as Claude Code's does, and an `initialize`
 // control request is answered with the models it offers, only in a run started with a Note
 // conversation's own flags: asked anywhere else, it answers with an error, so a spec sees no list.
@@ -1126,23 +1126,23 @@ async function run(message) {
     );
     return;
   }
-  if (inNote && mode === "make") {
+  if (inNote && (mode === "make" || mode === "make-quiet")) {
     // Writes a new Note, proposes a change to another Note the spec names, and makes a page.
     const other = readOr(`${modeFile}.other`, "");
-    sayText("Writing up the delays as a new note.");
+    if (mode === "make") sayText("Writing up the delays as a new note.");
     await use("create_mind", {
       title: "Ferry delays: what the interviews say",
       markdown:
         "# Ferry delays: what the interviews say\n\nThe 07:40 crossing from Kestrel Bay leaves late most weekdays, because the freight vans load first.\n",
     });
-    sayText("Fixing the departure time in the timetable note.");
+    if (mode === "make") sayText("Fixing the departure time in the timetable note.");
     const read = await use("read_mind", { mindId: other, named: true });
     await use("propose_changes", {
       mindId: other,
       version: read?.version,
       changes: [{ paragraph: "¶1", text: "The 07:40 crossing leaves at about 07:55 on weekdays." }],
     });
-    sayText("Making a page for the harbour board.");
+    if (mode === "make") sayText("Making a page for the harbour board.");
     await use("publish_canvas", {
       title: "Kestrel Bay ferry delays",
       html: "<!doctype html><html><body><h1>Kestrel Bay ferry delays</h1><p>The 07:40 crossing leaves late most weekdays.</p></body></html>",
@@ -1153,7 +1153,9 @@ async function run(message) {
       subtype: "success",
       is_error: false,
       result:
-        "I wrote a new note on the delays, proposed one change to “Ferry timetable”, and made a page for the harbour board.",
+        mode === "make-quiet"
+          ? ""
+          : "I wrote a new note on the delays, proposed one change to “Ferry timetable”, and made a page for the harbour board.",
     });
     return;
   }

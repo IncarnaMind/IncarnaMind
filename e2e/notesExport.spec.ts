@@ -168,11 +168,20 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.getByTestId("export-all-notes").click();
       await expect(dialog.getByRole("heading")).toContainText("153");
       await dialog.getByTestId("notes-export-start").click();
+      const written = async () => {
+        const inside = { recursive: true, withFileTypes: true } as const;
+        const all = await readdir(join(out, `${named} 2`), inside).catch(() => []);
+        return all.filter((each) => each.isFile()).length;
+      };
+      await expect.poll(written, { intervals: [20] }).toBeGreaterThan(0);
       await dialog.getByTestId("notes-export-stop").click();
-      await expect(dialog.getByTestId("notes-exported")).toContainText("153");
-      await screenshot(window, `notes-export-stopped-${language}`);
-      const kept = (await readdir(join(out, `${named} 2`))).length;
+      await expect(dialog.getByTestId("notes-exported")).toBeVisible();
+      const kept = await written();
       expect(kept).toBeLessThan(153);
+      await expect(dialog.getByTestId("notes-exported")).toContainText(
+        translate(language, "export.notes.stopped", { done: `${kept}`, count: "153" }),
+      );
+      await screenshot(window, `notes-export-stopped-${language}`);
     } finally {
       await app.close();
     }

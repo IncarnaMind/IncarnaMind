@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -195,8 +196,8 @@ cp "${copies}/\${name%.*}.docx" "$out/\${name%.*}.docx"
 // protects=Convert with LibreOffice from a file skipped as it was added, from a Document whose name hides an older format, whose copy then opens, and from Import a Word file… (#332); fails_when=a press adds no copy, the viewer stays on the file that can't be read, or the import stays refused; no_claim=what the real LibreOffice makes of a file.
 test("an older Word file is converted from each place that offers it", async () => {
   test.skip(
-    process.platform !== "linux",
-    "Only there is LibreOffice looked for on the PATH alone.",
+    process.platform !== "linux" || existsSync("/usr/bin/soffice"),
+    "The stand-in is found on the PATH, which only Linux without LibreOffice gets to.",
   );
   const bin = await createDataFolder();
   const copies = await createDataFolder();

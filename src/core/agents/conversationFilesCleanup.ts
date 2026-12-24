@@ -88,7 +88,7 @@ export async function clearMindsConversationFiles(
   if (!files || aborted || uniqueMinds.length === 0) {
     return { failedPairings: [], failedPathsByPairing: new Map(), unverifiedPaths: [], errors: [] };
   }
-  const placeholders = uniqueMinds.map(() => "?").join(", ");
+  const mindList = JSON.stringify(uniqueMinds);
   const minds = new Set(uniqueMinds);
   const rows = withOwned(
     files?.owned?.(),
@@ -96,13 +96,13 @@ export async function clearMindsConversationFiles(
       `SELECT DISTINCT c.id, c.pairing_id FROM own_ai_conversations c
      WHERE c.deleted_at IS NULL
        AND (
-         c.mind_id IN (${placeholders})
+         c.mind_id IN (SELECT value FROM json_each(?))
          OR EXISTS (
            SELECT 1 FROM own_ai_conversation_notes n
-           WHERE n.conversation_id = c.id AND n.deleted_at IS NULL AND n.mind_id IN (${placeholders})
+           WHERE n.conversation_id = c.id AND n.deleted_at IS NULL AND n.mind_id IN (SELECT value FROM json_each(?))
          )
        )`,
-      [...uniqueMinds, ...uniqueMinds],
+      [mindList, mindList],
     ),
     (each) => minds.has(each.mindId),
   );

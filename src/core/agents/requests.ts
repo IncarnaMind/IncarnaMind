@@ -320,8 +320,8 @@ export function createAgentRequests(db: Database, now: () => string, newId: () =
       if (ids.length === 0) return new Map();
       const rows = db.all<{ id: string; text: string }>(
         `SELECT id, text FROM agent_requests
-         WHERE deleted_at IS NULL AND id IN (${ids.map(() => "?").join(", ")})`,
-        ids,
+         WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`,
+        [JSON.stringify(ids)],
       );
       return new Map(rows.map((row) => [row.id, row.text]));
     },

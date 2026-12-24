@@ -229,6 +229,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const sheet = await openMeetingSheet(window);
       const speakers = sheet.getByTestId("transcript-speaker");
       const them = speakers.getByText(t("transcript.speaker.them"), { exact: true }).first();
+      await expect(them).toBeVisible();
       const before = await speakers.allInnerTexts();
       await pointAndClick(window, them);
       const menu = window.locator('[data-testid="speaker-menu"]:popover-open');

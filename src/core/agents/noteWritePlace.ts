@@ -51,7 +51,7 @@ export function createChangePlacer(note: NamedNote, t: Say): (change: AskedChang
     }
     const paragraph = note.paragraphs[at];
     if (change.kind !== "add" && paragraph?.leftOut && !paragraph.chosen) {
-      throw invalidNoteWrite(t, "paragraph", "agents.propose.leftOut", {
+      throw invalidNoteWrite(t, "left-out", "agents.propose.leftOut", {
         name: paragraph.name,
         command: t("question.context.include"),
       });
