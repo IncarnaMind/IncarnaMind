@@ -56,28 +56,49 @@ function periodOfName(name: string): Period | null {
   return year === undefined ? null : { year };
 }
 
+/** How far up a month without its year still says what a file is for, not when someone worked. */
+const FOLDERS_NEAR = 2;
+
 /** The period of the folders a file is in, nearest first: "2026-11", or "11月" inside "2026". */
 function periodOfFolders(folders: readonly string[]): Period | null {
   const periods = folders.map(periodOfName);
   const yearFrom = (at: number) => yearOf(periods.slice(at).find((each) => each?.year) ?? null);
   for (const [at, own] of periods.entries()) {
-    if (own?.part) return { ...yearFrom(at + 1), ...own };
+    if (own?.part) {
+      const dated = { ...yearFrom(at + 1), ...own };
+      if (at < FOLDERS_NEAR || dated.year !== undefined) return dated;
+    }
     const month = /^(1[0-2]|0?[1-9])$/.exec(folders[at]?.trim() ?? "")?.[1];
     const outer = periods[at + 1];
     if (month && outer?.year !== undefined && !outer.part) {
       return { year: outer.year, part: `m${Number(month)}` };
     }
   }
-  return periods.find(Boolean) ?? null;
+  return periods.find((each) => each && !each.part) ?? null;
 }
 
-/** The period a file is for, by its name, or by its folder where the name leaves it out. */
-export function periodOfFile(name: string, folders: readonly string[]): Period | null {
+const FOR_A_YEAR =
+  /(?<!\p{L})(?:annual|yearly|full[ -]year|year[ -]end|budget)(?!\p{L})|年度|全年|年报|年终|预算/iu;
+
+/**
+ * The period a file is for, by its name, or by its folder where the name leaves it out. A month's
+ * folder says nothing of a name with only a year, as an annual report is written in "January",
+ * unless `alike`, the folders of the files that share the name, hold another month's.
+ */
+export function periodOfFile(
+  name: string,
+  folders: readonly string[],
+  alike: readonly (readonly string[])[] = [],
+): Period | null {
   const named = periodOfName(name);
   const around = periodOfFolders(folders);
+  if (named?.part) return named.year === undefined ? { ...named, ...yearOf(around) } : named;
+  if (!around?.part) return named ?? around;
+  if (FOR_A_YEAR.test(name)) return named;
   if (!named) return around;
-  if (named.part) return named.year === undefined ? { ...named, ...yearOf(around) } : named;
-  return around?.part && (around.year ?? named.year) === named.year
+  const others = alike.map((each) => periodOfFolders(each)?.part);
+  return (around.year ?? named.year) === named.year &&
+    others.some((part) => part !== undefined && part !== around.part)
     ? { ...around, ...yearOf(named) }
     : named;
 }
@@ -195,22 +216,37 @@ const distinct = (periods: readonly Period[]): Period[] =>
 const yearsIn = (title: string): Period[] =>
   periodsIn(title).periods.flatMap(({ year, part }) => (year && !part ? [{ year }] : []));
 
-/**
- * The periods a text is for: what its file's name and folder say, and the first of its opening
- * lines that gives one. The two differ where a copy still carries last month's name or title.
- * Below the title a month without its year is mostly one the text compares with.
- */
-export function periodsOfText(file: Period | null, begins: string): Period[] {
+/** The period the first of a text's opening lines gives that names one. */
+function periodStated(begins: string, by: Period | undefined): Period | undefined {
   for (const [at, line] of begins.split("\n").entries()) {
     const [stated] =
       at === 0
-        ? [...periodsNamed(line, file ?? undefined), ...(file ? [] : yearsIn(line))]
+        ? [...periodsNamed(line, by), ...yearsIn(line)]
         : periodsIn(line).periods.filter(isMonthly);
-    if (!stated) continue;
-    if (!file) return [stated];
-    return distinct([{ ...file, ...(same(file, stated) && yearOf(stated)) }, stated]);
+    if (stated) return stated;
   }
-  return file ? [file] : [];
+  return undefined;
+}
+
+/**
+ * The periods a text is for, the likeliest first: what its file's name says, what its opening lines
+ * say, and its folder. Two months differ where a copy still carries last month's name or title.
+ * Below the title a month without its year is mostly one the text compares with.
+ */
+export function periodsOfText(
+  name: string,
+  folders: readonly string[],
+  begins: string,
+  alike: readonly (readonly string[])[] = [],
+): Period[] {
+  const file = periodOfFile(name, folders, alike);
+  const named = periodOfName(name);
+  const stated = periodStated(begins, file ?? undefined);
+  if (!stated) return file ? [file] : [];
+  if (!file) return [stated];
+  if (!stated.part) return [named?.part ? { ...yearOf(stated), ...file } : (named ?? stated)];
+  const dated = { ...file, ...(same(file, stated) && yearOf(stated)) };
+  return distinct(named ? [dated, stated] : [stated, dated]);
 }
 
 const QUARTER_OF = (month: number) => `q${Math.ceil(month / 3)}`;

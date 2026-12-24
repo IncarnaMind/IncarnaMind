@@ -34,11 +34,16 @@ export function textPeriods(
   mind: Mind,
 ): TextPeriods {
   const foldersOf = (documentId: string) => deps.placed?.foldersOf(documentId) ?? [];
+  const alikeOf = (documentId: string) => deps.placed?.foldersOfAlike(documentId) ?? [];
   const checked = deps.checkedDocumentOf?.(mind.id);
-  const file = periodOfFile(mindName(mind), checked ? foldersOf(checked) : []);
   const begins = deps.textEnds?.(mind.id)?.begins ?? "";
   return {
-    own: periodsOfText(file, begins),
+    own: periodsOfText(
+      mindName(mind),
+      checked ? foldersOf(checked) : [],
+      begins,
+      checked ? alikeOf(checked) : [],
+    ),
     year: yearOfText(begins),
     workbooks: (documentIds) =>
       deps.documentsNamed(documentIds).flatMap(({ id, name, kind }) => {
@@ -47,7 +52,9 @@ export function textPeriods(
       }),
     periodOf: (documentId) => {
       const [document] = deps.documentsNamed([documentId]);
-      return document ? periodOfFile(document.name, foldersOf(documentId)) : null;
+      return document
+        ? periodOfFile(document.name, foldersOf(documentId), alikeOf(documentId))
+        : null;
     },
   };
 }

@@ -15,6 +15,8 @@ export interface PlacedDocument {
 export interface PlacedDocuments {
   /** The folders a file is in, nearest first; none for one IncarnaMind keeps itself. */
   foldersOf(documentId: string): readonly string[];
+  /** The folders of each other Document of the same name, as `foldersOf` gives them. */
+  foldersOfAlike(documentId: string): readonly (readonly string[])[];
   /** The folders, among `reached`, that tell the Document from those of the same name (#1507). */
   folderAmongAlike(documentId: string, reached: () => ReadonlySet<string>): string | undefined;
 }
@@ -52,6 +54,12 @@ export function createPlacedDocuments(db: Database, dataDir: string): PlacedDocu
   };
   return {
     foldersOf: (documentId) => foldersIn(placed().byId.get(documentId)?.path ?? ""),
+    foldersOfAlike(documentId) {
+      const { byId, alike } = placed();
+      const document = byId.get(documentId);
+      const named = document ? (alike.get(shownNameKey(document)) ?? []) : [];
+      return named.filter(({ id }) => id !== documentId).map(({ path }) => foldersIn(path));
+    },
     folderAmongAlike(documentId, reached) {
       const { byId, alike } = placed();
       const document = byId.get(documentId);

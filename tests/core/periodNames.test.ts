@@ -24,12 +24,35 @@ describe("the period a file is for", () => {
     ["Sales", ["11", "2026"], { year: 2026, part: "m11" }],
     ["Sales", ["11月", "2026年"], { year: 2026, part: "m11" }],
     ["Sales", ["sources", "2026-11"], { year: 2026, part: "m11" }],
-    ["Sales 2026", ["2026-11"], { year: 2026, part: "m11" }],
     ["Sales", ["final", "exports", "2026-11"], { year: 2026, part: "m11" }],
     ["销售数据", ["定稿", "导出", "11月", "财务", "2026年"], { year: 2026, part: "m11" }],
     ["Budget 2026", ["Plans"], { year: 2026 }],
+    ["Sales", ["en", "2026-11", "January"], { year: 2026, part: "m11" }],
   ])("reads %s in %j", (name, folders, period) => {
     expect(periodOfFile(name, folders)).toEqual(period);
+  });
+
+  // protects=an annual report written in January is the year's, whatever folder it is in; fails_when=the folder's month takes the place of the name's year, or a month someone worked in, far up, is read as a file's
+  it.each([
+    ["Annual report 2026", ["year", "en", "january"], { year: 2026 }],
+    ["Annual report 2026", ["01", "2026"], { year: 2026 }],
+    ["2026年年度报告", ["1月"], { year: 2026 }],
+    ["Full year 2026", ["2026-01"], { year: 2026 }],
+    ["Revenue overview 2026", ["January"], { year: 2026 }],
+    ["销售全年", ["1月"], null],
+    ["Sales", ["final", "exports", "January"], null],
+    ["Sales", ["final", "exports", "January", "2026"], { year: 2026, part: "m1" }],
+  ])("reads %s in %j as no month's", (name, folders, period) => {
+    expect(periodOfFile(name, folders)).toEqual(period);
+  });
+
+  // protects=one file name kept for every month, with only the year in it, is still each month's own; fails_when=the folder no longer tells "Sales 2026" in November from October's, or tells a budget copied each month from itself
+  it("reads the month's folder of a name with only a year where another month has that name", () => {
+    const november = { year: 2026, part: "m11" };
+    expect(periodOfFile("Sales 2026", ["November"], [["October"]])).toEqual(november);
+    expect(periodOfFile("Sales 2026", ["2026-11"], [["2026-10"]])).toEqual(november);
+    expect(periodOfFile("Sales 2026", ["2026-11"], [["Archive"]])).toEqual({ year: 2026 });
+    expect(periodOfFile("Budget 2026", ["2026-11"], [["2026-10"]])).toEqual({ year: 2026 });
   });
 
   // protects=a file that names no period is never taken for one; fails_when=a word that holds a month's letters, or a span of months, is read as a month
@@ -50,16 +73,26 @@ describe("the periods a text and its sentences are for", () => {
 
   // protects=a report still named or titled as last month's is asked about both months; fails_when=its name alone decides, or its title doesn't give the name its year
   it("reads the name and the first line that states a period", () => {
-    expect(periodsOfText({ part: "m11" }, "Monthly sales report, November 2026\nMore")).toEqual([
+    const read = (name: string, begins: string) => periodsOfText(name, [], begins);
+    expect(read("Report November", "Monthly sales report, November 2026\nMore")).toEqual([own]);
+    expect(read("Report November", "Sales report 2026\nMore")).toEqual([own]);
+    expect(read("2026-11 月报", "2026年10月销售月报")).toEqual([own, { year: 2026, part: "m10" }]);
+    expect(read("Report", "To the team\nReport for Q4 2026")).toEqual([{ year: 2026, part: "q4" }]);
+    expect(read("2026-11 Report", "Monthly report\nThe West was up on October.")).toEqual([own]);
+    expect(read("Report", "Annual report 2026\nMore")).toEqual([{ year: 2026 }]);
+    expect(read("Report", "Supply agreement\nSigned on 3 March 2026")).toEqual([]);
+  });
+
+  // protects=what a text says it is for goes before the folder it lies in; fails_when=an annual report in January's folder is January's, or a copy whose title still says October is no longer asked about November
+  it("takes the text's own period before its folder's", () => {
+    const annual = [{ year: 2026 }];
+    expect(periodsOfText("Report", ["January"], "Annual report 2026")).toEqual(annual);
+    expect(periodsOfText("报告", ["2027-01"], "2026年年度报告")).toEqual(annual);
+    expect(periodsOfText("Annual report 2026", ["January"], "Annual report 2026")).toEqual(annual);
+    expect(periodsOfText("Report", ["2026-11"], "Sales report, October 2026")).toEqual([
+      { year: 2026, part: "m10" },
       own,
     ]);
-    expect(periodsOfText(own, "2026年10月销售月报")).toEqual([own, { year: 2026, part: "m10" }]);
-    expect(periodsOfText(null, "To the team\nReport for Q4 2026")).toEqual([
-      { year: 2026, part: "q4" },
-    ]);
-    expect(periodsOfText(own, "Monthly report\nThe West was up on October.")).toEqual([own]);
-    expect(periodsOfText(null, "Annual report 2026\nMore")).toEqual([{ year: 2026 }]);
-    expect(periodsOfText(null, "Supply agreement\nSigned on 3 March 2026")).toEqual([]);
   });
 
   // protects=a comparison is given the month it names, in the year that month was in; fails_when=the month is missed, a month after the report's own is put in its year, or an ordinary word is taken for a month
