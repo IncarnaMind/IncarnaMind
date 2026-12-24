@@ -26,8 +26,10 @@ export interface Given {
   sentences?: {
     n: number;
     text: string;
+    frame?: number;
     cell?: string;
     row?: string;
+    column?: string;
     clauses?: string[];
     passages?: string[];
     cited?: string[];
@@ -40,6 +42,7 @@ export interface Given {
     location?: string | null;
     text: string;
   }[];
+  frames?: { id: number; above?: string; headers?: string; rowLine?: string }[];
   left?: number;
   next?: string | null;
   marked?: number;

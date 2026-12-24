@@ -98,6 +98,7 @@ export function readWordAtom(attributes: Record<string, unknown>): WordAtomAttri
       ...(typeof info.field === "string" && { field: info.field }),
       ...(info.display === true && { display: true }),
       ...(info.prompt === true && { prompt: true }),
+      ...(info.choice === true && { choice: true }),
       ...(typeof info.name === "string" && { name: info.name }),
       ...(looks.length > 0 && { looks }),
     },
@@ -138,8 +139,23 @@ export function wordAtomInSentence(attributes: Record<string, unknown>): string 
   // Word keeps an insertion someone else then deleted as an insertion with no words left.
   if (atom.kind === "insertion") return words;
   if (words.trim() === "") return null;
+  if (wordBoxSign(attributes) !== null) return null;
   return atom.kind === "control" && !/[\p{L}\p{N}]/u.test(words) ? null : words;
 }
+
+const BOX_SIGN = /[\u2610-\u2612\u25a0\u25a1\u2713\u2714]/u;
+
+/** The sign a form's box to tick shows, a control's or a legacy field's; null for any other atom. */
+export function wordBoxSign(attributes: Record<string, unknown>): string | null {
+  const atom = readWordAtom(attributes);
+  const shown = wordAtomText(atom).trim();
+  const holds = atom.kind === "control" || atom.kind === "field";
+  return holds && shown.length === 1 && BOX_SIGN.test(shown) ? shown : null;
+}
+
+/** Whether an atom is a drop-down, a control's or a legacy field's. */
+export const isDropDown = ({ info }: Pick<WordAtomAttributes, "info">): boolean =>
+  info?.choice === true || info?.field === "FORMDROPDOWN";
 
 const wordMap = (doc: Y.Doc) => doc.getMap<unknown>(MIND_WORD_FIELD);
 const sourcesMap = (doc: Y.Doc) => doc.getMap<unknown>(MIND_WORD_SOURCES_FIELD);

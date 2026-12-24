@@ -53,6 +53,7 @@ import {
   workbookCellClaim,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
+import { blankAnswersOf } from "./blankAnswers";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { chartClaimAt, claimOverlapping, claimsDisjoint, claimsWithin } from "./claimLookup";
 import { footnotePlaces } from "./footnotePlaces";
@@ -71,7 +72,7 @@ import {
   rowsLeftOutIn,
   tablesIn,
 } from "./rowResults";
-import { inValueCell, noFigureCells } from "./tableGrids";
+import { formLabelCells, inValueCell, noFigureCells } from "./tableGrids";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
@@ -227,8 +228,14 @@ function eachSentence(
   >();
   let tableHeadings: string[] = [];
   let tableAt: { node: ProseMirrorNode; pos: number } | null = null;
-  const inNoFigureCell = (cellPos: number | null) =>
-    tableAt !== null && cellPos !== null && noFigureCells(tableAt.node).has(cellPos - tableAt.pos);
+  const saysNothing = (cellPos: number | null, words: string) => {
+    if (tableAt === null || cellPos === null) return false;
+    const at = cellPos - tableAt.pos;
+    return (
+      (perCellWorkbook && isDash(words) && noFigureCells(tableAt.node).has(at)) ||
+      ((perCellWorkbook || inNote) && formLabelCells(tableAt.node).has(at))
+    );
+  };
   const walk = (
     node: ProseMirrorNode,
     pos: number,
@@ -450,7 +457,7 @@ function eachSentence(
       const { hasFigures } = sentence;
       const claim = claimOverlapping(input.claims, disjointClaims, from, to);
       if (claim === null && isLeftOut(leftOut, sentence.from - 1)) continue;
-      if (claim === null && perCellWorkbook && isDash(words) && inNoFigureCell(cellPos)) continue;
+      if (claim === null && saysNothing(cellPos, words)) continue;
       if (
         perCellWorkbook &&
         cellInfo &&
@@ -547,6 +554,7 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
   );
   health.lookClaims.sort((a, b) => a - b);
   health.unreadPlaces = unreadPlacesOf(doc);
+  health.blankAnswers = blankAnswersOf(doc);
   return health;
 }
 

@@ -150,7 +150,15 @@ export function periodsAsked(
   const itsYear = headed([sentence.column, sentence.row]).find((each) => !each.part);
   const ofCell = headed([sentence.column, sentence.row], itsYear);
   const months = ofCell.filter((each) => each.part);
-  if (ofCell.length > 0) return months.length > 0 ? months : ofCell;
+  if (ofCell.length > 0) {
+    const its = months.length > 0 ? months : ofCell;
+    // "up 5% on the year before" under "2026" is of 2025 too.
+    const says = [sentence.column, sentence.row].reduce<string>(
+      (text, heading) => (heading ? text.replace(heading, " ") : text),
+      sentence.text,
+    );
+    return [...its, ...its.flatMap((each) => periodsNamed(says, each))];
+  }
   // A file's table is asked by the row, so its figures are of every period the columns name.
   return [...headed((frame?.headers ?? frame?.firstRow ?? "").split("|")), ...ofText];
 }

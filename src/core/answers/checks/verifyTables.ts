@@ -254,24 +254,30 @@ export function tableRowFrame(element: Y.XmlElement, tableCache?: TableCache) {
 
 type TableSentence = Pick<SelectedSentence, "element" | "text">;
 
-function rowClaim(
+/** A table row judged whole: its cells' words, and those of any such cells as its claim says them. */
+export interface JudgedRow {
+  cells: string[];
+  said(cells: readonly string[]): string;
+}
+
+function rowRead(
   sentence: TableSentence,
   workbook?: WorkbookCells,
   tableCache?: TableCache,
-): TableClaim | "not-a-claim" | null {
+): (JudgedRow & { found: FoundTable; asked: string }) | "not-a-claim" | null {
   const found = tableOf(sentence.element, workbook, tableCache);
   if (!found || inTextBox(sentence.element)) return null;
-  const { cell, row, table, column, cellColumns, rows, headings, cached } = found;
+  const { cell, row, column, cellColumns, rows, headings, cached } = found;
   const rowCells = cached ? cachedRowOf(cached, row, workbook).rowCells : rowCellsOf(row, workbook);
   if (workbook?.typed && isOnlyWorkedOutRow(rowCells)) return "not-a-claim";
-  const texts = rowCells.map((each) => each.text);
-  const anchor = texts.findIndex((text) => text !== "");
+  const cells = rowCells.map((each) => each.text);
+  const anchor = cells.findIndex((text) => text !== "");
   if (cell.nodeName === "tableHeader" || column !== anchor) {
     return "not-a-claim";
   }
-  if (isWorkbookSectionRow(texts) || isLabelAlone(texts)) return "not-a-claim";
-  const label = anchor === 0 ? (texts[0] ?? "") : "";
-  const said = (under: readonly string[]) => {
+  if (isWorkbookSectionRow(cells) || isLabelAlone(cells)) return "not-a-claim";
+  const saidUnder = (under: readonly string[]) => (texts: readonly string[]) => {
+    const label = anchor === 0 ? (texts[0] ?? "") : "";
     const values = texts.flatMap((text, col) => {
       if (text === "" || (label && col === 0)) return [];
       const heading = under[cellColumns[col] ?? col] ?? "";
@@ -279,12 +285,27 @@ function rowClaim(
     });
     return values.length > 0 ? `${label ? `${label} — ` : ""}${values.join("; ")}` : label;
   };
+  const said = saidUnder(headings);
+  return { cells, said, found, asked: (mayHead(rows) ? saidUnder([]) : said)(cells) };
+}
+
+function rowClaim(
+  sentence: TableSentence,
+  workbook?: WorkbookCells,
+  tableCache?: TableCache,
+): TableClaim | "not-a-claim" | null {
+  const read = rowRead(sentence, workbook, tableCache);
+  if (read === null || read === "not-a-claim") return read;
+  const { cached, rows, row, table } = read.found;
   const section = cached ? cached.sections.get(row) : sectionAbove(rows, row, workbook);
   const caption = cached ? cached.caption : captionOf(table);
-  const claim = said(headings);
+  const claim = read.said(read.cells);
   const context = [caption, section].filter((each) => each).join("\n");
-  const asked = mayHead(rows) ? said([]) : claim;
-  return { claim, context: context || claim, ...(asked !== claim && { asked }) };
+  return {
+    claim,
+    context: context || claim,
+    ...(read.asked !== claim && { asked: read.asked }),
+  };
 }
 
 /**
@@ -321,6 +342,17 @@ export interface TableClaim {
   frame?: string;
   /** Workbook cell address (`"Actual!B2"`), when recorded in `WorkbookCheck.cells` (#3920). */
   cell?: string;
+}
+
+/** The row a line of a file stands for, judged whole; null for any other line, and a workbook's cell. */
+export function judgedRow(
+  sentence: TableSentence,
+  workbook?: WorkbookCells,
+  tableCache?: TableCache,
+): JudgedRow | null {
+  if (workbook?.cells !== undefined && workbook.typed !== null) return null;
+  const read = rowRead(sentence, workbook, tableCache);
+  return read === "not-a-claim" ? null : read;
 }
 
 /**

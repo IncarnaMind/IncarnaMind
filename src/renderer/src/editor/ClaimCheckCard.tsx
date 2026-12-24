@@ -17,12 +17,10 @@ import type * as Y from "yjs";
 import type {
   AgentPairing,
   CitationAttributes,
-  ClaimChange,
   ClaimCheckPart,
   ClaimPartSpan,
   QuotedWords,
 } from "../../../core/api";
-import { changeView } from "../../../shared/checkChange";
 import {
   citedSpeakers,
   type QuotedWordsOnPage,
@@ -185,7 +183,7 @@ import {
   keepFocusInside,
   returnAtEnds,
 } from "./cardFocus";
-import { placeChange } from "./changePlacement";
+import { type PlacedChange, placeChange } from "./changePlacement";
 import { useRecordCheckMarkDwell } from "./checkMarkDwell";
 import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
@@ -233,7 +231,7 @@ import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
 import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
-import { checkedRowWords, rowAt } from "./rowResults";
+import { changeOnCard, checkedRowWords, rowAt } from "./rowResults";
 import { signOffWords } from "./SignOff";
 import { saidOf } from "./saidWords";
 import {
@@ -557,8 +555,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
   const corrections =
     readOnly || running || editing || fixable || fileOnly ? [] : correctionsFor(editor, claim);
   // The one test ⌘K and Accept ask too, so Accept is offered only where it works (#3715).
-  const placed = readOnly ? { ok: false as const } : changeToMake(editor, mindId, claim);
-  const ownChange = placed.ok ? placed.change : null;
+  const placed = readOnly ? null : changeToMake(editor, mindId, claim);
   const agents = useAgentsToAsk(mindId);
   // With the Note's own input, its fix goes into the Note's conversation, on the AI that runs it (#3896).
   const noteAgent = useBackgroundAgent(mindId);
@@ -837,7 +834,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             onCorrect={(span) =>
               decided(() => applyCorrection(editor, mindId, doc, currentClaim(), span), true)
             }
-            change={ownChange}
+            placed={placed}
             beside={beside}
             onAccept={() =>
               decided(() => acceptChange(editor, mindId, doc, currentClaim(), !noModel), true)
@@ -1472,7 +1469,7 @@ export function ClaimCard({
   onCutSentence,
   onKeep,
   onCorrect,
-  change = null,
+  placed = null,
   beside = null,
   onAccept,
   use,
@@ -1524,8 +1521,8 @@ export function ClaimCard({
   onCutSentence(): void;
   onKeep(): void;
   onCorrect(span: ClaimPartSpan | null): void;
-  /** The change the User's own AI gave with the check, where it can be made now (#3715). */
-  change?: ClaimChange | null;
+  /** The change the User's own AI gave with the check, or why it can't be made now (#3715). */
+  placed?: PlacedChange | null;
   /** The places needing a look before and after it, on a Note; a file's come with its actions. */
   beside?: PlacesBeside | null;
   /** Makes it. */
@@ -1862,9 +1859,11 @@ export function ClaimCard({
   const fileCard = useContext(FileCardContext);
   const filePlace = fileCard?.placeOf(check.id) ?? null;
   const fileChange = fileCard && fileCardChange(fileCard, claim);
+  const change = placed?.change ?? null;
   const given = change ?? fileChange;
-  const changeShown = given && !checking ? changeView(saidOf(claim), given) : null;
-  const accept = change && changeShown ? onAccept : null;
+  const changeShown = given && !checking ? changeOnCard(editor.state.doc, claim, given) : null;
+  const accept = placed?.ok && changeShown ? onAccept : null;
+  const chosenInWord = placed?.ok === false && placed.why === "choice" && changeShown !== null;
 
   // One "Checked by me" for every Citation of the sentence the card shows (#2869).
   const signable = [
@@ -2888,6 +2887,11 @@ export function ClaimCard({
       </div>
       <div className="claim-card-end">
         {changeShown && <CheckChangeView view={changeShown} titled={!foldedLine} />}
+        {chosenInWord && (
+          <p className="citation-card-note" data-testid="claim-change-choice">
+            {t("claim.change.dropDown")}
+          </p>
+        )}
         {added > 0 && (
           <div className="citation-card-note">
             <MetaLine
