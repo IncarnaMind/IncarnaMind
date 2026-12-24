@@ -16,7 +16,7 @@ import type { FileCheckMark, FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
 import { countsAsLook, showClaim } from "./fileClaims";
 import { lookOrder, rememberLooked } from "./lookOrder";
-import { marksBesideText, opensInPlace } from "./opensInPlace";
+import { marksBesideText, opensInPlace, useNotDrawn } from "./opensInPlace";
 import { usePrintedPages } from "./usePrintedPages";
 
 export const MARK_ICON = {
@@ -64,6 +64,7 @@ export function FileCheckList({
   const { verification } = file;
   const printed = usePrintedPages(kind === "pdf" ? file.checkDoc.of : null);
   const tab = useCardPlace(file.checkDoc.targetId);
+  const notDrawn = useNotDrawn(tab);
   const press = (row: { checkId: string; page: number | null }, words: string) => {
     if (!opensInPlace(kind, file)) {
       const place = lookOrder(file, t, language).find((each) => each.checkId === row.checkId);
@@ -115,6 +116,7 @@ export function FileCheckList({
                   type="button"
                   data-testid="file-check-item"
                   data-state={mark.state}
+                  disabled={notDrawn}
                   className="check-row"
                   onClick={() => press(mark, mark.text)}
                 >
@@ -136,7 +138,7 @@ export function FileCheckList({
           results={formulas}
           workbook={verification.workbook}
           headingOf={headingOfSheet}
-          onPress={(result) => press(result, result.quote)}
+          onPress={notDrawn ? null : (result) => press(result, result.quote)}
         />
       )}
     </div>
@@ -161,7 +163,7 @@ function FileFormulas({
   results: readonly FormulaResult[];
   workbook: WorkbookCheck;
   headingOf(result: FormulaResult): string | null;
-  onPress(result: FormulaResult): void;
+  onPress: ((result: FormulaResult) => void) | null;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -206,9 +208,10 @@ function FileFormulas({
               type="button"
               data-testid="file-check-formula"
               data-cell={result.address.slice(result.address.lastIndexOf("!") + 1)}
+              disabled={onPress === null}
               className="check-row"
               aria-label={t("verify.formulas.next", { cell: result.name })}
-              onClick={() => onPress(result)}
+              onClick={() => onPress?.(result)}
             >
               <span className="check-row-mark">
                 <ClaimMarkIcon state={MARK_ICON[result.state]} className="mind-health-icon" />

@@ -10,6 +10,7 @@ import { createReplyContent } from "../answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "../answers/checks/runCheck";
 import { AFTER_NEW_VERSION_MS } from "../answers/checks/watch";
 import { recheckCitation } from "../answers/citations";
+import { picturesReadSince } from "../documents/pictures/readSince";
 import { NotFoundError } from "../errors";
 import { callOfTranscript } from "../meetings";
 import { hasPendingMindChanges } from "../mindContent";
@@ -196,6 +197,11 @@ export function setupChecks(ctx: Stage10) {
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
       joinedAfter: (documentIds, since, folderIds) =>
         documents.searchableJoinedAfter(documentIds ?? undefined, since, folderIds),
+      picturesReadSince: (documentIds, since) => {
+        const read = picturesReadSince(db, documentIds, since);
+        const ids = new Set(documents.searchableIds(read.map(({ documentId }) => documentId)));
+        return read.filter(({ documentId }) => ids.has(documentId));
+      },
       sharingAmong: documents.textCopies.sharingAmong,
       sharingAmongInSlices: documents.textCopies.sharingAmongInSlices,
       names: () => documents.names(),

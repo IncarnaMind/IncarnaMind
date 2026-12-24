@@ -70,7 +70,10 @@ export function useCheckEditor(file: FileCheckView | null, place: CheckPlace, ed
       editable,
       shouldRerenderOnTransaction: false,
       content: { type: "doc", content: [{ type: "paragraph" }] },
-      extensions: [...noteExtensions({ citationView, checklistLabel }), ClaimChecks],
+      extensions: [
+        ...noteExtensions({ citationView, checklistLabel, uniqueIds: false }),
+        ClaimChecks,
+      ],
     },
     [],
   );

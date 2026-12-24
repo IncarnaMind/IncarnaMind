@@ -72,7 +72,7 @@ import {
 } from "../../api";
 import { emuToPixels } from "../../pageDefaults";
 import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
-import { textIn } from "./docx";
+import { gridCount, textIn } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
 import { controlInfo, holdsUnfilled, legacyBoxIn, rowsOf, symbolBoxOf } from "./docxControls";
@@ -1399,10 +1399,10 @@ class Reader {
     }
     const placed: Placed[][] = rows.map((row) => {
       const trPr = child(row.element, "w:trPr");
-      let column = Number(trPr && child(trPr, "w:gridBefore")?.attrs["w:val"]) || 0;
+      let column = gridCount(trPr && child(trPr, "w:gridBefore"), 0);
       return row.cells.map((cell) => {
         const tcPr = child(cell, "w:tcPr");
-        const span = Math.max(1, Number(tcPr && child(tcPr, "w:gridSpan")?.attrs["w:val"]) || 1);
+        const span = Math.max(1, gridCount(tcPr && child(tcPr, "w:gridSpan"), 1));
         const vMerge = tcPr && child(tcPr, "w:vMerge");
         const merge = vMerge
           ? vMerge.attrs["w:val"] === "restart"

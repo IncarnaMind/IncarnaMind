@@ -34,7 +34,9 @@ export function TabContent({ tab, groupId }: { tab: LayoutTab; groupId: string }
         ) : tab.item.kind === "home" ? (
           <HomePane />
         ) : tab.item.kind === "canvas" ? (
-          <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
+          <DrawnItemGate kind="canvas" id={tab.item.canvasId}>
+            <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
+          </DrawnItemGate>
         ) : (
           <DocumentTab key={tab.id} tab={tab} />
         )}

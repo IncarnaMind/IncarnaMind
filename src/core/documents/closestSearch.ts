@@ -14,6 +14,7 @@ import {
   isKeywordHitClose,
   loadClosestPassages,
 } from "./closestCloseness";
+import { bestInOrder } from "./documentOrder";
 import type { EmbeddingSlot } from "./embeddingSlots";
 import { keywordQueryFromTerms, keywordTerms } from "./keywords";
 import {
@@ -79,7 +80,7 @@ function scopedKeywordCandidates(
      JOIN documents d ON d.id = p.document_id
      WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL
        AND d.processing_version != 0 AND d.file_status <> 'missing' ${passageClause}
-     ORDER BY score, p.position, p.seq
+     ORDER BY score, p.position, d.name, d.path, p.seq
      LIMIT ?`,
     [match, ...scopeParam, BigInt(KEYWORD_CANDIDATE_POOL)],
   )) {
@@ -95,10 +96,12 @@ function scopedKeywordCandidates(
   }
 
   if (nameScores.size > 0) {
-    const nameIds = [...nameScores.entries()]
-      .sort((a, b) => a[1] - b[1])
-      .slice(0, HYBRID_CANDIDATES)
-      .map(([id]) => id);
+    const nameIds = bestInOrder(
+      db,
+      [...nameScores.entries()].map(([documentId, score]) => ({ documentId, score })),
+      HYBRID_CANDIDATES,
+      (a, b) => a.score - b.score,
+    ).map(({ documentId }) => documentId);
     for (const row of db.all<{ seq: number; documentId: string; position: number }>(
       `SELECT p.seq, p.document_id AS documentId, p.position
        FROM passages p
@@ -122,10 +125,12 @@ function scopedKeywordCandidates(
     }
   }
 
-  return [...best.entries()]
-    .map(([seq, hit]) => ({ seq, ...hit }))
-    .sort((a, b) => a.score - b.score || a.position - b.position || a.seq - b.seq)
-    .slice(0, HYBRID_CANDIDATES);
+  return bestInOrder(
+    db,
+    [...best.entries()].map(([seq, hit]) => ({ seq, ...hit })),
+    HYBRID_CANDIDATES,
+    (a, b) => a.score - b.score || a.position - b.position,
+  );
 }
 
 /** Which of `documentIds` have Passages to search. */

@@ -1,4 +1,5 @@
 import type { Database } from "../storage";
+import type { NamedDocument } from "./documentOrder";
 import { indexedTextKey } from "./indexedText";
 import { hasLegacyOwn } from "./searchSql";
 
@@ -9,6 +10,7 @@ import { hasLegacyOwn } from "./searchSql";
  */
 export interface PassageCatalog {
   readonly docIds: readonly string[];
+  readonly documents: readonly NamedDocument[];
   readonly docIndex: ReadonlyMap<string, number>;
   readonly canonicalOfDoc: Int32Array;
   readonly hasDuplicates: boolean;
@@ -166,17 +168,20 @@ export function hasLegacyOwnCached(db: Database, knownStamp?: string): boolean {
 function buildCatalog(db: Database): PassageCatalog {
   const docRows = db.all<{
     id: string;
+    name: string;
+    path: string | null;
     content_hash: string | null;
     read_hidden_sheets: number;
     text_encoding: string | null;
     processing_version: number;
   }>(
-    `SELECT id, content_hash, read_hidden_sheets, text_encoding, processing_version FROM documents
+    `SELECT id, name, path, content_hash, read_hidden_sheets, text_encoding, processing_version FROM documents
      WHERE deleted_at IS NULL
      ORDER BY file_status <> 'available', created_at, rowid`,
   );
   const docCount = docRows.length;
   const docIds: string[] = new Array(docCount);
+  const documents: NamedDocument[] = new Array(docCount);
   const docIndex = new Map<string, number>();
   const stagedDoc = new Uint8Array(docCount);
   const canonicalOfDoc = new Int32Array(docCount);
@@ -186,6 +191,7 @@ function buildCatalog(db: Database): PassageCatalog {
     const row = docRows[i];
     if (!row) continue;
     docIds[i] = row.id;
+    documents[i] = { id: row.id, name: row.name, path: row.path };
     docIndex.set(row.id, i);
     const staging = row.processing_version === 0;
     if (staging) stagedDoc[i] = 1;
@@ -294,6 +300,7 @@ function buildCatalog(db: Database): PassageCatalog {
 
   return {
     docIds,
+    documents,
     docIndex,
     canonicalOfDoc,
     hasDuplicates,
