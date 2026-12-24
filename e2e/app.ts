@@ -1348,7 +1348,7 @@ export async function openSettings(window: Page, page: SettingsPage): Promise<Lo
   }
   await window
     .getByTestId("sidebar-footer")
-    .getByRole("button", { name: "Settings", exact: true })
+    .getByRole("button", { name: /^(Settings|设置)$/ })
     .click();
   return showSettingsPage(window, page);
 }
