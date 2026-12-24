@@ -48,7 +48,7 @@ export function createDraftTarget(
         const note = namedNote(
           blocks,
           namedWords(pairing, inScope, []),
-          namingOf(own, mind.id, reviseTarget),
+          namingOf(own, mind.id, reviseTarget, front),
         );
         if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) return null;
         const versionState = inspectNoteVersion({

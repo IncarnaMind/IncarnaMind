@@ -49,6 +49,13 @@ export function createChangePlacer(note: NamedNote, t: Say): (change: AskedChang
         "paragraph",
       );
     }
+    const paragraph = note.paragraphs[at];
+    if (change.kind !== "add" && paragraph?.leftOut && !paragraph.chosen) {
+      throw invalidNoteWrite(t, "paragraph", "agents.propose.leftOut", {
+        name: paragraph.name,
+        command: t("question.context.include"),
+      });
+    }
     if (change.kind !== "add" && named.has(at)) {
       throw invalidNoteWrite(t, "paragraph", "agents.propose.twice", { name: change.name });
     }

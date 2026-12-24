@@ -144,6 +144,7 @@ import {
 } from "./api";
 import { detectOwnLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
 import { isRecord } from "./errors";
+import { leftOut } from "./leftOut";
 import { type TableDimensions, tableBlock, withWordLook } from "./tableDimensions";
 
 const endnoteNumbering = (element: Y.XmlElement): WordNoteNumbering["endnote"] =>
@@ -464,6 +465,8 @@ export type Block = (
 
 export interface ReadOptions {
   includeQuestions: boolean;
+  /** For an AI: what stands in place of a Block the User left out of what it is given, or of several in a row. */
+  leftOutText?(several: boolean): string;
   /**
    * For a file that leaves the app: an outside agent's inert brackets read as written (#352), and a
    * link to a Note, which opens nothing elsewhere, as its words (#5062).
@@ -671,6 +674,8 @@ export function readBlock(element: Y.XmlElement, options: ReadOptions): Block[] 
 }
 
 export interface PlainTextOptions {
+  /** For an AI: without the Blocks the User left out of what it is given. */
+  forAi?: true;
   /** Optional wall-gated text for a `CALCULATED_FIGURE_NODE` (#4059). */
   figureText?(element: Y.XmlElement): string;
   /** Wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s name; null shows the name (#4936). */
@@ -706,6 +711,7 @@ export function firstLineOf(blocks: Y.XmlFragment, options?: PlainTextOptions): 
   for (const block of blocks.toArray()) {
     if (
       !(block instanceof Y.XmlElement) ||
+      (options?.forAi && leftOut(block)) ||
       block.nodeName === ANSWER_BLOCK ||
       block.nodeName === COMPARISON_TABLE_NODE
     ) {
@@ -726,6 +732,27 @@ export function countQuestions(blocks: Y.XmlFragment): number {
     .filter((child) => child instanceof Y.XmlElement && child.nodeName === QUESTION_BLOCK).length;
 }
 
+/** What a Block left out reads as: a line for all in a row where the first is, none for an empty one. */
+function leftOutLine(
+  children: readonly unknown[],
+  index: number,
+  textOf: (several: boolean) => string,
+): Block[] | undefined {
+  const holds = (at: number) => {
+    const child = children[at];
+    if (!(child instanceof Y.XmlElement) || !leftOut(child)) return undefined;
+    return child.nodeName !== "paragraph" || child.length > 0;
+  };
+  if (holds(index) === undefined) return undefined;
+  let before = index - 1;
+  while (holds(before) === false) before -= 1;
+  if (!holds(index) || holds(before)) return [];
+  let after = index + 1;
+  while (holds(after) === false) after += 1;
+  const text = textOf(holds(after) === true);
+  return [{ kind: "paragraph", content: [{ kind: "text", text, marks: NO_MARKS }] }];
+}
+
 function readChildren(
   children: readonly (Y.XmlElement | Y.XmlText | Y.XmlHook)[],
   options: ReadOptions,
@@ -733,8 +760,10 @@ function readChildren(
 ): Block[] {
   const childOptions = withBlockIds ? { ...options, blockIds: false } : options;
   const blocks: Block[] = [];
-  for (const child of children) {
-    if (child instanceof Y.XmlElement) {
+  for (const [index, child] of children.entries()) {
+    const said = options.leftOutText && leftOutLine(children, index, options.leftOutText);
+    if (said !== undefined) blocks.push(...said);
+    else if (child instanceof Y.XmlElement) {
       const change = changeOf(child, childOptions);
       if (!change) continue;
       const read = withChange(readBlockElement(child, childOptions), change);

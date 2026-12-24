@@ -676,7 +676,7 @@ describe("The check record as CSV", () => {
       "Claude Haiku 5.5 (Anthropic), 1 sentence check; local-model (On this computer), 3 sentence checks",
     );
     expect(summary.get("Sentences")).toBe(
-      "Supported 1; Not found 1; Not checked 1; Unsupported 1; Contradicted 1",
+      "Supported 1; Not found 1; Unsupported 1; Contradicted 1; Not checked 3",
     );
     expect(summary.get("Citations")).toBe("Quote found 2; Quote not found 1");
 

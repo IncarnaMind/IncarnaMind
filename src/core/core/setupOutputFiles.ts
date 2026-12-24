@@ -69,7 +69,7 @@ export function setupOutputFiles(ctx: Stage13) {
   const renderAgentMarkdown = (
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
-    withRanges: boolean,
+    { withRanges = false, whole = false } = {},
   ) => {
     const mind = checkTargets.mind(mindId) ?? minds.get(mindId);
     const { language } = settings.get();
@@ -96,18 +96,23 @@ export function setupOutputFiles(ctx: Stage13) {
       const resolvedTitle = isTitled
         ? ""
         : mind.title ||
-          (wallWriting
-            ? mind.autoTitle !== ""
-              ? firstLineOf(fragment, {
+          (mind.autoTitle !== "" && (wallWriting || !whole)
+            ? firstLineOf(fragment, {
+                ...(!whole && { forAi: true }),
+                ...(wallWriting && {
                   figureText: (element) => gatedFigureText(element, wallWriting, true),
                   withheldDocumentChip: (element) =>
                     withheldChipText(element, wallWriting.gate, wallWriting),
-                })
-              : ""
+                }),
+              })
             : mind.autoTitle);
       return {
         blocks: readBlocks(fragment, {
           includeQuestions: true,
+          ...(!whole && {
+            leftOutText: (several) =>
+              t(several ? "agents.mind.leftOutMany" : "agents.mind.leftOut"),
+          }),
           footnote,
           ...(wallWriting && {
             withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
@@ -141,12 +146,12 @@ export function setupOutputFiles(ctx: Stage13) {
   const agentMarkdown = (
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
-  ): string => renderAgentMarkdown(mindId, footnote, false).text;
+  ): string => renderAgentMarkdown(mindId, footnote).text;
   const agentMarkdownCopy = (
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
   ) => {
-    const rendered = renderAgentMarkdown(mindId, footnote, true);
+    const rendered = renderAgentMarkdown(mindId, footnote, { withRanges: true });
     return {
       text: rendered.text,
       blockRanges: rendered.blockRanges ?? new Map(),
@@ -159,10 +164,14 @@ export function setupOutputFiles(ctx: Stage13) {
       content.read(mindId, (blocks) => (blocks.doc ? Y.encodeStateAsUpdate(blocks.doc) : null)),
     wordPackage: (mindId) => late.wordImports.packageOf(mindId),
     given: (mindId) =>
-      agentMarkdown(mindId, (attributes) => ({
-        source: typeof attributes.documentName === "string" ? attributes.documentName : "",
-        unverified: false,
-      })),
+      renderAgentMarkdown(
+        mindId,
+        (attributes) => ({
+          source: typeof attributes.documentName === "string" ? attributes.documentName : "",
+          unverified: false,
+        }),
+        { whole: true },
+      ).text,
     wordOf: async (notes, mindId, options, at) => {
       const named = new Set<string>();
       const dependencies = exportDependenciesOf(notes);

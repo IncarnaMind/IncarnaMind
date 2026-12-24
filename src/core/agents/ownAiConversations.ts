@@ -1864,6 +1864,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       folder: null,
       userName: userName.active,
       ...(turn.fixAsk && { fixAsk: true as const }),
+      toFix: turn.fix?.sentences.map((each) => each.sentence),
       ...(turn.purpose && { purpose: turn.purpose }),
       ...(noteAskPurpose.isMeetingNotesPurpose(turn.purpose) && { meetingNotes: true as const }),
       ...(liveInitialRevise && { reviseProposal: liveInitialRevise }),
@@ -2431,6 +2432,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (taken) {
         front.selection = null;
         front.words = taken.words;
+        front.toFix = taken.fix?.sentences.map((each) => each.sentence);
         if (taken.fixAsk) front.fixAsk = true;
         else delete front.fixAsk;
         if (taken.purpose) front.purpose = taken.purpose;

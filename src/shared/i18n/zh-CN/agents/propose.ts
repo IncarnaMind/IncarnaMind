@@ -126,6 +126,8 @@ export const messages = {
   "agents.propose.namesNoRecordFrom":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取此处（from: {from}，to: {to}）。",
   "agents.propose.noParagraphs": "笔记中没有 {name}：这篇笔记没有可命名的段落。请用 ¶0+ 写入。",
+  "agents.propose.leftOut":
+    "用户没有把 {name} 给 AI 看，所以这里不能改它，请让它留在原处。用户若想改，可以在该段的菜单里打开“{command}”，或选中文字再提问。",
   "agents.propose.outOfRange": "笔记中没有 {name}：段落为 ¶1 到 ¶{count}。",
   "agents.propose.outOfRange.titleOnly":
     "笔记中没有 {name}：¶0 是标题（最后一段），还没有正文段落。请用 ¶0+ 写在标题之后。",

@@ -18,6 +18,7 @@ import { blockLineKey } from "../../../shared/mindCheck";
 import { INLINE_NODE } from "../../../shared/sentences";
 import { wordBoxSign } from "../../../shared/wordFiles";
 import { BLOCK_ID_ATTRIBUTE, type JudgedWith, WORD_ATOM_NODE } from "../../api";
+import { isLeftOut } from "../../leftOut";
 import { layout, textBlocks, textBlocksOf } from "../../proposals/write";
 import { textOf } from "./readText";
 import type { SelectedSentence } from "./sentences";
@@ -46,29 +47,35 @@ function lineOf(element: Y.XmlElement): string {
 
 const linesIn = perNote((blocks) => {
   const lines: FormLine[] = [];
+  /** `lines` as a model may read them: a question the User left out stands before no answer. */
+  const given: FormLine[] = [];
   const places = new Map<Y.XmlElement, number>();
   for (const { element } of textBlocks(blocks)) {
     places.set(element, lines.length);
-    lines.push({
+    const line = {
       id: String(element.getAttribute(BLOCK_ID_ATTRIBUTE) ?? ""),
       text: lineOf(element),
       apart:
         element.nodeName === "heading" || (cellAround(element) !== null && !inTextBox(element)),
       numbered: opensNumbered(element),
-    });
+    };
+    lines.push(line);
+    given.push(isLeftOut(element) ? { ...line, apart: true } : line);
   }
-  return { lines, places };
+  return { lines, given, places };
 });
 
 export const formLinesOf = (blocks: Y.XmlFragment): readonly FormLine[] => linesIn(blocks).lines;
 
-function placeOf(element: Y.XmlElement): { lines: readonly FormLine[]; at: number } | null {
+function placeOf(
+  element: Y.XmlElement,
+): { lines: readonly FormLine[]; given: readonly FormLine[]; at: number } | null {
   let root: unknown = element.parent;
   while (root instanceof Y.XmlElement) root = root.parent;
   if (!(root instanceof Y.XmlFragment)) return null;
-  const { lines, places } = linesIn(root);
+  const { lines, given, places } = linesIn(root);
   const at = places.get(element);
-  return at === undefined ? null : { lines, at };
+  return at === undefined ? null : { lines, given, at };
 }
 
 type Answer = Pick<SelectedSentence, "element" | "from" | "text">;
@@ -81,7 +88,8 @@ function askedOf({ element, from, text }: Answer): string {
   if (!place || !line || line.apart || line.text.length > LONGEST_LINE) return "";
   const before = line.text.slice(0, from);
   if (SAYS.test(before)) return asks(before) ? plain(before) : "";
-  return askedBefore(place.lines, place.at).slice(-LONGEST_LINE);
+  const given = isLeftOut(element) ? place.given.with(place.at, line) : place.given;
+  return askedBefore(given, place.at).slice(-LONGEST_LINE);
 }
 
 /** The lines of a sentence's Block, or of its table row's cells, each with its boxes to tick. */

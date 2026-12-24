@@ -21,7 +21,6 @@ import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   type ConversationMessage,
-  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   MIND_TEXT_ORIGINS_FIELD,
   type MindFocus,
   PICTURE_NODE,
@@ -30,10 +29,11 @@ import {
   type ThirdPartySource,
 } from "../api";
 import { keywordTerms, keywordText } from "../documents/keywords";
+import { leftOut } from "../leftOut";
 import { type ReviewReading, reviewReading } from "../mindText";
 import { asData } from "../promptData";
 import type { RunPicture } from "../runs/engine";
-import { attribute, contentMarkdown, textAttribute, toMarkdown } from "./blocks";
+import { contentMarkdown, textAttribute, toMarkdown } from "./blocks";
 import type { ContextCitations } from "./contextCitations";
 import { answerMarkdown } from "./contextText";
 import type { AnswerMessage } from "./engine";
@@ -192,7 +192,7 @@ function pieceOf(
     return text ? { role: "assistant", text } : null;
   }
   // A Note.
-  if (attribute(block, INCLUDE_IN_CONTEXT_ATTRIBUTE) === false) return null;
+  if (leftOut(block)) return null;
   const text = toMarkdown(block, documents, review, ids, missingNumber);
   return text ? { role: "user", text } : null;
 }
@@ -366,7 +366,7 @@ export function readMind(
     if (id) {
       byId.set(id, {
         index: piece ? read.length : read.length - 1,
-        excluded: attribute(block, INCLUDE_IN_CONTEXT_ATTRIBUTE) === false,
+        excluded: leftOut(block),
       });
       if (block.nodeName === PICTURE_NODE) picturesById.set(id, block);
     }

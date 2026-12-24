@@ -87,6 +87,7 @@ import {
 import { notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
 import { isRecord, MindReadOnlyError } from "../errors";
+import { isLeftOut } from "../leftOut";
 import type { CheckReportUsage, CheckVerdictEntry } from "../ownAiUsage";
 import { createAccessAnalysis } from "./access/analysis";
 import type { AccessStage1, AccessStage2, AccessStage3, AccessStage4 } from "./access/base";
@@ -258,6 +259,7 @@ import {
 import type { AgentMindText, AgentReadMindInput } from "./mcpReadMind";
 import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
 import { howBeside } from "./monthFiles";
+import { takenOutBeyond } from "./movedNames";
 import { changeEndOf, nextKnownNames, resolveChangeEnd } from "./namedNotePlaces";
 import {
   buildCheckReportUsage,
@@ -321,7 +323,6 @@ import {
   namedNote,
   proposeNamed,
   settledOf,
-  takenOutBeyond,
   writtenByChange,
 } from "./proposals";
 import {
@@ -576,12 +577,18 @@ export function createAgentAccess(
    * (ADR-0034): the Note reads with them in, so the agent never sees its change as not landed.
    */
   const ownPending = new Set<string>();
+  const lastRead: AccessStage1["lastRead"] = { request: null };
 
   /** A reply's tokens as last read in their Document, by the content they were read in (#3677). */
   const rechecked = new Map<string, { hash: string | null; now: CitationRecheck }>();
 
   /** This connection read a request the User made from IncarnaMind: what it makes then opens in front. */
   let askedFromIncarnaMind = false;
+  const requestRead = ({ mindId, sentences }: KeptRequest, selected: string) => {
+    askedFromIncarnaMind = true;
+    const words = [...sentences.map((each) => each.sentence), ...selected.split("\n")];
+    lastRead.request = mindId === null ? null : { mindId, words };
+  };
 
   const opened = (item: AgentOpened["item"]) => deps.opened({ item, front: askedFromIncarnaMind });
 
@@ -687,6 +694,7 @@ export function createAgentAccess(
     opened,
     otherLanguages,
     ownPending,
+    lastRead,
     pairingId,
     passageCites,
     pictureLimit,
@@ -3904,7 +3912,7 @@ export function createAgentAccess(
               for (const child of container.toArray()) {
                 if (!(child instanceof Y.XmlElement)) continue;
                 if (child.nodeName === CITATION_NODE) attrsList.push(child.getAttributes());
-                else walk(child);
+                else if (!isLeftOut(child)) walk(child);
               }
             };
             deps.mindBlocks(mind.id, (blocks) => {
@@ -5228,7 +5236,7 @@ export function createAgentAccess(
         const fromFixAsk =
           (activeFront?.fixAsk === true && activeFront.mindId === mind.id) ||
           (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
-        const naming = namingOf(own, mind.id, reviseTarget);
+        const naming = namingOf(own, mind.id, reviseTarget, activeFront);
         const key = versionKey(pairing, mind.id);
         const request = deps.newId();
         const mine = (ref: { request: string }) => ref.request === request;
@@ -5298,6 +5306,7 @@ export function createAgentAccess(
           notFound: t("agents.answer.notFound"),
           visuals,
           newId: deps.newId,
+          ...(naming.chosen && { chosen: naming.chosen }),
           updateCitation: withNamedWords(madeFor?.purpose, input?.changes),
           cannotCite: conversationFiles,
           ...(userName !== null && {
@@ -7995,7 +8004,7 @@ export function createAgentAccess(
             fixRedacted !== null ? baseNamed : undefined,
           );
           if (!read) return none;
-          askedFromIncarnaMind = true;
+          requestRead(chosen, selBody);
           return {
             result: wholeResult,
             count: 1,
@@ -8354,7 +8363,7 @@ export function createAgentAccess(
             : baseNamed;
         const read = deps.requests.markRead(chosen.id, fullRequest, updatedNamed);
         if (!read) return none;
-        askedFromIncarnaMind = true;
+        requestRead(chosen, selBody);
         return {
           result,
           count: 1,

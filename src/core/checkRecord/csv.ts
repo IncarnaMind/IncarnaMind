@@ -15,6 +15,7 @@ import {
   type Translator,
   translatorFor,
 } from "./labels";
+import { type ResultCount, resultCounts, sentenceCounts } from "./linesNotChecked";
 import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } from "./read";
 import { type RecordCiteTranslator, recordCiteTranslatorFor } from "./strings";
 import { unreadRows } from "./unread";
@@ -38,14 +39,8 @@ const COLUMNS: readonly MessageKey[] = [
   "checkRecord.column.sentenceNumber",
 ];
 
-function counts(items: readonly RecordItem[], t: Translator): string {
-  const byResult = new Map<string, number>();
-  for (const item of items) {
-    const label = resultText(item, t);
-    byResult.set(label, (byResult.get(label) ?? 0) + 1);
-  }
-  return [...byResult].map(([label, number]) => `${label} ${number}`).join("; ");
-}
+const counts = (results: readonly ResultCount[]): string =>
+  results.map(([label, number]) => `${label} ${number}`).join("; ");
 
 function recordCiteCounts(
   items: readonly RecordCiteItem[],
@@ -250,8 +245,8 @@ export function renderCsv(record: CheckRecord): string {
     ],
     [t("checkRecord.summary.models"), record.models.join("; ") || none],
     ...unreadRows(record, t).map(([label, values]) => [label, values.join("; ")]),
-    [t("checkRecord.summary.sentences"), counts(record.sentences, t) || none],
-    [t("checkRecord.summary.citations"), counts(record.citations, t) || none],
+    [t("checkRecord.summary.sentences"), counts(sentenceCounts(record, t)) || none],
+    [t("checkRecord.summary.citations"), counts(resultCounts(record.citations, t)) || none],
     ...(record.recordCites.length === 0
       ? []
       : [[rt("summary.recordCites"), recordCiteCounts(record.recordCites, record.language, t)]]),

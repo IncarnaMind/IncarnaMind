@@ -172,15 +172,15 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     recheck: (input) => recheckCitation(documents, input),
     keptCitationTexts: () => documents.keptCitationTexts(),
     citationsMade: (citations) => citedPages.citationsMade(citations),
-    minds: () => {
-      const listed = listedMinds().filter((mind) => isKnownKind(mind.kind));
-      if (!wall.hasAnyWall()) return listed;
-      return listed.map((mind) =>
-        mind.title === "" && mind.autoTitle !== ""
-          ? { ...mind, autoTitle: gatedAutoTitle(mind) }
-          : mind,
-      );
-    },
+    minds: () =>
+      listedMinds().flatMap((mind) => {
+        if (!isKnownKind(mind.kind)) return [];
+        return [
+          mind.title === "" && mind.autoTitle !== ""
+            ? { ...mind, autoTitle: gatedAutoTitle(mind) }
+            : mind,
+        ];
+      }),
     fileCheckTarget: checkTargets.mind,
     savedAgain: (check, stop) => late.checkedFileNow.outside(check, stop),
     checkedDocumentOf: (targetId) => checkTargets.documentOf(targetId)?.id ?? null,

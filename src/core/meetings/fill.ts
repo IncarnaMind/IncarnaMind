@@ -11,8 +11,7 @@ import { meetingFillCause } from "../../shared/meetingFill";
 import type { Logger } from "../adapters";
 import type { CellAnswer } from "../answers";
 import { createElement } from "../answers/blocks";
-import type { QuestionContext } from "../answers/context";
-import { estimateTokens } from "../answers/context";
+import { estimateTokens, type QuestionContext } from "../answers/context";
 import {
   BLOCK_ID_ATTRIBUTE,
   type ChatModelChoice,
@@ -28,6 +27,7 @@ import {
 import type { WindowedPassage } from "../documents/search";
 import { ChatNotReadyError, ConsentDeclinedError, ConsentNeededError } from "../errors";
 import type { Language } from "../language";
+import { leftOut } from "../leftOut";
 import type { MindContent } from "../mindContent";
 import { inFlow } from "../timing/flows";
 import type { StoredFill } from ".";
@@ -314,8 +314,8 @@ function linesIn(
 ): Y.XmlElement[] {
   for (const child of parent.toArray()) {
     if (!(child instanceof Y.XmlElement) || NOT_NOTES.has(child.nodeName)) continue;
-    const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (typeof id === "string" && replaced?.has(id)) continue;
+    if (leftOut(child)) continue;
+    if (replaced?.has(String(child.getAttribute(BLOCK_ID_ATTRIBUTE)))) continue;
     if (LINE_TYPES.has(child.nodeName)) {
       const { text, generated } = readLine(child);
       if ((allHeadings && child.nodeName === "heading") || (text !== "" && !generated))

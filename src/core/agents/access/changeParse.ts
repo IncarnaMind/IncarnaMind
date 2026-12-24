@@ -17,16 +17,11 @@ import { readBlockMarker } from "../../proposals/blockKinds";
 import { callMarkupIn } from "../../tools/callMarkup";
 import type { SelectedInBlock } from "../askedChecks";
 import { CITATION_TOKEN } from "../citations";
+import type { TakenOut } from "../movedNames";
 import { type AskedChange, PARAGRAPH_NAME, type Say } from "../noteWritePlace";
 import { InvalidNoteWrite, invalidNoteWrite } from "../noteWriteRefusal";
 import { inlinePictureChars } from "../pictures";
-import {
-  HANDLE,
-  type NamedChange,
-  type NamedNote,
-  type TakenOut,
-  tableChangesIn,
-} from "../proposals";
+import { HANDLE, type NamedChange, type NamedNote, tableChangesIn } from "../proposals";
 import type { OwnProposals } from "../reviseProposal";
 import { MAX_CHANGE_CHARS, MAX_CHANGES } from "./constants";
 import type { ChangeCounts } from "./noteTypes";
@@ -241,8 +236,10 @@ function insideSelection(
     const paragraph = note.paragraphs[change.at];
     const kept = paragraph && selected.get(paragraph.blockId);
     if (!paragraph || !kept) return false;
-    const before = kept.before.replace(/\s+/g, " ").trimStart();
-    const after = kept.after.replace(/\s+/g, " ").trimEnd();
+    // Of a paragraph the User left out, only the words they selected are read and replaced.
+    const around = paragraph.chosen ? { before: "", after: "" } : kept;
+    const before = around.before.replace(/\s+/g, " ").trimStart();
+    const after = around.after.replace(/\s+/g, " ").trimEnd();
     const was = plainWords(paragraph.text);
     if (!was.startsWith(before) || !was.endsWith(after)) return false;
     if (change.kind === "remove") return before === "" && after === "";
