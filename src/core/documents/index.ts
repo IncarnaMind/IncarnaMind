@@ -188,7 +188,6 @@ import {
   phraseDocuments,
   rankedPage,
   type SearchPage,
-  textSearch,
   type WindowedPassage,
   windowedPassagesBySeq,
   wordsHeld,
@@ -205,6 +204,7 @@ import { storeChanges } from "./storeChanges";
 import { createStoredText } from "./storedText";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
+import { textSearch } from "./textSearch";
 import { withTitle } from "./title";
 import {
   readUnitsInPages,

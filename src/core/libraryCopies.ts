@@ -186,7 +186,7 @@ export function createLibraryCopies(options: {
       settings.writeDeviceValue(REPLACE_ALL, true);
       restUntil = 0;
     },
-    damage: () => damage,
+    damage: () => damage ?? (damageKnown ? { copyMadeAt: null } : null),
     found,
     close(): void {
       closed = true;

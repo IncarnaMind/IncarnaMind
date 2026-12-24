@@ -8,6 +8,7 @@ import { useAppStore } from "../store";
 import { HeldText } from "./HeldText";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 import { viewerOpenLimitMs } from "./openLimit";
+import { useSaysNotDrawn } from "./opensInPlace";
 import { ViewerFrameContext } from "./ViewerHeader";
 
 /**
@@ -114,7 +115,8 @@ export function OpeningDocument({
 /** Said in place of a file whose pages aren't drawn: there is too much of it for the window. */
 export function TooLargeToDraw() {
   const t = useT();
-  const { document } = useContext(ViewerFrameContext);
+  const { document, tabId } = useContext(ViewerFrameContext);
+  useSaysNotDrawn(tabId);
   const external = useOpenExternally(document);
   const open: ProblemAction | undefined =
     document && canOpenExternally(document)

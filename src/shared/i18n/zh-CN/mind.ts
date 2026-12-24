@@ -5,6 +5,7 @@ export const messages = {
   "mind.count": "笔记（{count}）",
   "mind.delete": "删除笔记",
   "mind.deleteAction": "删除",
+  "mind.deleted": "已删除的笔记",
   "mind.duplicate": "创建副本",
   "mind.duplicated": "已创建“{name}”的副本",
   "mind.editor.label": "笔记内容",
