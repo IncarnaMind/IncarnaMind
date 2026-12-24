@@ -1005,10 +1005,23 @@ test("a refused edit and a refused Undo leave the slide and its sitting as they 
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
     const slide = viewer.getByTestId("viewer-slide-editor").first();
     const box = slide.locator('[data-shape-id="4"]');
+    // Where the box is on its slide, which is drawn at another size when a line shows above it.
+    const place = () =>
+      box.evaluate((shape) => {
+        const own = shape.getBoundingClientRect();
+        const around = shape
+          .closest('[data-testid="viewer-slide-editor"]')
+          ?.getBoundingClientRect();
+        if (!around) throw new Error("The box isn't on a slide.");
+        return {
+          x: (own.x - around.x) / around.width,
+          y: (own.y - around.y) / around.height,
+        };
+      });
     await box.click();
     await window.keyboard.press("Shift+ArrowLeft");
     await expect.poll(async () => Buffer.compare(await readFile(path), ANIMATED)).not.toBe(0);
-    const moved = await box.boundingBox();
+    const moved = await place();
     // A new paragraph in a box its slide animates paragraph by paragraph: refused.
     const words = await centre(slide.getByText("First point"));
     await window.mouse.dblclick(words.x, words.y);
@@ -1018,18 +1031,19 @@ test("a refused edit and a refused Undo leave the slide and its sitting as they 
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("error-notice")).toBeVisible();
     await expect(slide.getByText("Second point")).toHaveCount(0);
-    expect((await box.boundingBox())?.x).toBeCloseTo(moved?.x ?? 0, 0);
+    expect((await place()).x).toBeCloseTo(moved.x, 3);
     // A gesture that waits, then an Undo it refuses: the slide keeps showing the change that waits.
     await chmod(path, 0o444);
     await box.click();
     await window.keyboard.press("Shift+ArrowDown");
     const problem = window.getByTestId("viewer-deck-unwritable");
     await expect(problem).toBeVisible();
-    const waiting = await box.boundingBox();
+    const waiting = await place();
+    expect(waiting.y).toBeGreaterThan(moved.y + 0.005);
     await slide.focus();
     await window.keyboard.press("ControlOrMeta+z");
     await expect(undoLine(window)).toContainText("Not undone: the file can’t be written now.");
-    expect((await box.boundingBox())?.y).toBeCloseTo(waiting?.y ?? 0, 0);
+    expect((await place()).y).toBeCloseTo(waiting.y, 3);
     // The sitting goes on: the copy holds both gestures, and one state was kept, before the first.
     await problem.getByTestId("viewer-deck-save-copy").click();
     await expect(undoLine(window)).toContainText("Made a copy with your change");

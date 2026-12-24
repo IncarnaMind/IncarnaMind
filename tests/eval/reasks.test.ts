@@ -5,17 +5,12 @@
  */
 import { describe, expect, test } from "vitest";
 import { ASKED_AGAIN, watchReasks } from "../../eval/everyday/reasks";
-import { coverageNudge } from "../../src/core/answers/coverage";
 import { streamingModel } from "../helpers/models";
 
 const LAST_STEP =
   "You can make no more calls, and none can record a Citation now. Write the Answer now from what has been read, without Citation markers, and say plainly what you didn't check.";
-const LEFT_OUT = { id: "d8", name: "Report 9", size: 1 };
-const NUDGE = coverageNudge(
-  { kind: "largest", used: [], rest: [LEFT_OUT.id] },
-  [LEFT_OUT],
-  "Done.",
-);
+const NUDGE =
+  "Write the reply again, and don't mention an earlier reply: the User reads only this one. Say in the User's language that “Report 9” is left for the next summary, say why, and offer to go on.";
 
 const said = (text: string) => ({
   role: "user" as const,
@@ -37,10 +32,10 @@ describe("The evaluation's watcher for the app's asks", () => {
     const chat = chatOf(watch);
     watch.begin(null);
     await chat.doStream({
-      prompt: [said("Summarise these documents"), said(NUDGE ?? ""), said(LAST_STEP)],
+      prompt: [said("Summarise these documents"), said(NUDGE), said(LAST_STEP)],
     });
     await chat.doStream({
-      prompt: [said("Summarise these documents"), said(NUDGE ?? ""), said(LAST_STEP)],
+      prompt: [said("Summarise these documents"), said(NUDGE), said(LAST_STEP)],
     });
 
     expect(watch.end().coverage).toBe(1);

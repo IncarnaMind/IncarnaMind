@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useMemo } from "react";
+import type { KeyboardEvent } from "react";
 import { create } from "zustand";
 import { neighbour } from "./peekPlace";
 import { useSelection } from "./selection";
@@ -11,7 +11,7 @@ export type PeekSurface = Extract<SelectSurface, "sidebar" | "library">;
 /*
  * Peek: Space on a Document's row shows a quick look at it beside the list
  * (see `Peek`), without opening the viewer. A row asks for it with
- * `usePeekKey`; `Peek`, mounted once, draws it and takes the keys while it is open.
+ * `peekRowProps`; `Peek`, mounted once, draws it and takes the keys while it is open.
  */
 
 /** A row's own button, which takes the keys: its name. */
@@ -85,15 +85,6 @@ export function peekRowProps(documentId: string, surface: PeekSurface) {
       if (!event.repeat) togglePeek({ documentId, surface, row: event.currentTarget });
     },
   };
-}
-
-/**
- * For a Document's row: Space on its name peeks at it, and doesn't open the
- * viewer as a button would. `rowProps` go on the row's own element, the one
- * with `useSelectable`'s props; the other buttons in the row keep Space.
- */
-export function usePeekKey(documentId: string, surface: PeekSurface) {
-  return useMemo(() => ({ rowProps: peekRowProps(documentId, surface) }), [documentId, surface]);
 }
 
 /**

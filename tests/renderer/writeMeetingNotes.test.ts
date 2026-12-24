@@ -7,7 +7,7 @@ import {
   type WindowLayout,
 } from "../../src/core/api";
 import type { askAgent, askFirstAgent } from "../../src/renderer/src/askYourAi";
-import type { checkFromAssistant } from "../../src/renderer/src/mindCheck";
+import type { startCheckAsking } from "../../src/renderer/src/mindCheck";
 import type { askInNote, NoteAsk, turnApplied } from "../../src/renderer/src/ownAiInNote";
 import { translate } from "../../src/shared/i18n";
 
@@ -48,7 +48,7 @@ const listAgentsToAsk = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>())
 const listNoteAgents = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>());
 const followMeetingFillUndo = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const fillMeetingNotes = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-const check = vi.hoisted(() => vi.fn<typeof checkFromAssistant>());
+const check = vi.hoisted(() => vi.fn<typeof startCheckAsking>());
 const applied = vi.hoisted(() => vi.fn<typeof turnApplied>());
 const selectPairing = vi.hoisted(() => vi.fn());
 const reportError = vi.hoisted(() => vi.fn());
@@ -82,14 +82,7 @@ vi.mock("../../src/renderer/src/askYourAi", () => ({
 vi.mock("../../src/renderer/src/askScopeReach", () => ({
   showNoAskableAgentNotice: noneNotice,
 }));
-vi.mock("../../src/renderer/src/mindCheck", () => ({ checkFromAssistant: check }));
-vi.mock("../../src/renderer/src/askedChanges", () => ({
-  followedOf: () => null,
-  useAskedChanges: {
-    getState: () => ({ outcomes: {} }),
-    subscribe: () => () => undefined,
-  },
-}));
+vi.mock("../../src/renderer/src/mindCheck", () => ({ startCheckAsking: check }));
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: { getState: () => ({ reportError, ...storeState }) },
 }));
@@ -166,7 +159,7 @@ beforeEach(() => {
   storeState.layout = null;
   asks.setState({ byConversation: {}, lastByMind: {}, endedByTurn: {} });
   asks.listeners.clear();
-  check.mockResolvedValue(undefined);
+  check.mockResolvedValue(null);
   applied.mockResolvedValue(undefined);
   link.mockResolvedValue("asked");
   askByPairing.mockResolvedValue(true);

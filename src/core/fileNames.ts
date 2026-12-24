@@ -160,7 +160,16 @@ export async function freeFileName(
   name: string,
   taken: ReadonlySet<string> = new Set(),
 ): Promise<string> {
-  for (const candidate of nameCandidates(name)) {
+  return firstFree(folder, name, nameCandidates(name), taken);
+}
+
+async function firstFree(
+  folder: string,
+  name: string,
+  candidates: Iterable<string>,
+  taken: ReadonlySet<string> = new Set(),
+): Promise<string> {
+  for (const candidate of candidates) {
     if (taken.has(candidate)) continue;
     try {
       await lstat(join(folder, candidate));
@@ -173,17 +182,8 @@ export async function freeFileName(
 }
 
 /** The name a new folder called `name` would take in `folder`: itself, or the next free "Tides 2". */
-export async function freeFolderName(folder: string, name: string): Promise<string> {
-  for (const candidate of nameCandidates(name, "")) {
-    try {
-      await lstat(join(folder, candidate));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return candidate;
-      throw error;
-    }
-  }
-  throw new Error(`Every name like "${name}" is taken in that folder.`);
-}
+export const freeFolderName = (folder: string, name: string): Promise<string> =>
+  firstFree(folder, name, nameCandidates(name, ""));
 
 /** Makes a new folder in `folder` under `name`, or the next free name, and returns the name used. */
 export async function makeNewFolder(folder: string, name: string): Promise<string> {

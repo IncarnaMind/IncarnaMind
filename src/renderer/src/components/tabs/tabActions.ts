@@ -2,7 +2,7 @@ import { type LayoutGroup, type LayoutTab, MAX_TAB_GROUPS } from "../../../../co
 import { shortcutLabel } from "../../commands/keymap";
 import { activeTabOf, focusedGroupOf, groupOfTab, groupsMerged } from "../../layoutSlice";
 import { useAppStore } from "../../store";
-import { focusShownContent, focusTab, forgetContentFocus } from "../../tabFocus";
+import { focusShownContent, focusTab } from "../../tabFocus";
 import { tabTitle } from "../../tabs";
 import { makeInTurn, type Undoable, UndoRefused } from "../../undo";
 
@@ -147,10 +147,10 @@ async function moveOnePlace(tabId: string, step: -1 | 1): Promise<Undoable | und
 }
 
 /**
- * Shows the next or previous tab of the focused group (Ctrl+Tab, Ctrl+Shift+Tab). `focus`: the
- * User asked for it, so the focus goes into what the tab shows; not when the assistant did.
+ * Shows the next or previous tab of the focused group (Ctrl+Tab, Ctrl+Shift+Tab), with
+ * the focus in what it shows.
  */
-export function cycleTabs(step: 1 | -1, { focus = true }: { focus?: boolean } = {}): void {
+export function cycleTabs(step: 1 | -1): void {
   const store = useAppStore.getState();
   if (!store.layout) return;
   const group = focusedGroupOf(store.layout);
@@ -158,8 +158,7 @@ export function cycleTabs(step: 1 | -1, { focus = true }: { focus?: boolean } = 
   const index = group.tabs.findIndex((tab) => tab.id === group.activeTabId);
   const next = group.tabs[(index + step + group.tabs.length) % group.tabs.length];
   if (!next) return;
-  if (focus) focusShownContent(next.id, next.item.kind);
-  else forgetContentFocus();
+  focusShownContent(next.id, next.item.kind);
   void store.changeLayout({ type: "show", tabId: next.id });
 }
 
@@ -177,13 +176,9 @@ export function tabByNumber(number: number): LayoutTab | null {
 }
 
 /** ⌃1–⌃9: shows a tab by its place, with the focus as `cycleTabs` moves it. */
-export async function showTabByNumber(
-  number: number,
-  { focus = true }: { focus?: boolean } = {},
-): Promise<void> {
+export async function showTabByNumber(number: number): Promise<void> {
   const tab = tabByNumber(number);
   if (!tab) return;
-  if (focus) focusShownContent(tab.id, tab.item.kind);
-  else forgetContentFocus();
+  focusShownContent(tab.id, tab.item.kind);
   await useAppStore.getState().changeLayout({ type: "show", tabId: tab.id });
 }

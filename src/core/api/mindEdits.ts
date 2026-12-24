@@ -136,21 +136,6 @@ export interface FiguresLeftOut {
 }
 
 /**
- * How far the check of what the assistant wrote into a Mind is (#2830), as its marks land and
- * once more as it ends: `done` of `total` sentences have their mark (a verdict or Not checked);
- * `total` leaves out those found to state only an opinion, which take none. `waiting` while it
- * waits for another write's check to end: one runs at a time.
- */
-export interface WrittenCheckProgress {
-  mindId: string;
-  request: string;
-  done: number;
-  total: number;
-  running: boolean;
-  waiting: boolean;
-}
-
-/**
  * Something the User started waits on its model's rate limit until `resumesAt` (ISO 8601 UTC), or
  * no longer does (null) (#2944), its line saying so: an Answer being written, or whose sentences
  * are checked (`id` is the Answer's), a Note's check, or the check of what the assistant wrote

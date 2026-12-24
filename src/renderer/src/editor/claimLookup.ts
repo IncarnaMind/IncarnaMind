@@ -10,6 +10,19 @@ export function claimsDisjoint(claims: readonly ShownClaim[]): boolean {
   return true;
 }
 
+/** Where sorted claims stop being `before`. */
+function firstNot(claims: readonly ShownClaim[], before: (claim: ShownClaim) => boolean): number {
+  let low = 0;
+  let high = claims.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const each = claims[mid];
+    if (each && before(each)) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 export function claimOverlapping(
   claims: readonly ShownClaim[],
   disjoint: boolean,
@@ -18,14 +31,7 @@ export function claimOverlapping(
 ): ShownClaim | null {
   if (claims.length === 0) return null;
   if (!disjoint) return claims.find((each) => each.from < to && each.to > from) ?? null;
-  let low = 0;
-  let high = claims.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    const each = claims[mid];
-    if (each && each.to <= from) low = mid + 1;
-    else high = mid;
-  }
+  const low = firstNot(claims, (each) => each.to <= from);
   const hit = claims[low];
   return hit && hit.from < to && hit.to > from ? hit : null;
 }
@@ -38,14 +44,7 @@ export function claimsWithin(
 ): ShownClaim[] {
   if (claims.length === 0) return [];
   if (!disjoint) return claims.filter((claim) => claim.from >= from && claim.to <= to);
-  let low = 0;
-  let high = claims.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    const each = claims[mid];
-    if (each && each.from < from) low = mid + 1;
-    else high = mid;
-  }
+  const low = firstNot(claims, (each) => each.from < from);
   const found: ShownClaim[] = [];
   for (let i = low; i < claims.length; i++) {
     const each = claims[i];
@@ -62,14 +61,7 @@ export function chartClaimAt(
 ): ShownClaim | null {
   if (!disjoint)
     return claims.find((claim) => claim.kind === "chart" && claim.from === from) ?? null;
-  let low = 0;
-  let high = claims.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    const each = claims[mid];
-    if (each && each.from < from) low = mid + 1;
-    else high = mid;
-  }
+  const low = firstNot(claims, (each) => each.from < from);
   for (let i = low; i < claims.length; i++) {
     const each = claims[i];
     if (!each || each.from > from) break;

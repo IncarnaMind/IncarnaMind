@@ -68,7 +68,7 @@ interface PeriodQuestion {
   readonly subjects: readonly ReadonlySet<string>[];
 }
 
-const FIGURE = /\d|[〇零一二两三四五六七八九十百千万亿]{2,}/;
+export const FIGURE = /\d|[〇零一二两三四五六七八九十百千万亿]{2,}/;
 
 /** What to ask the sheets for a sentence under `heading`; null for one without a figure and a period. */
 function periodQuestionOf(text: string, heading = ""): PeriodQuestion | null {

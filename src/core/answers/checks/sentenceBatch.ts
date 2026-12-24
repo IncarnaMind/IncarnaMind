@@ -7,7 +7,7 @@
 
 import { formatFullDateTime } from "../../../shared/dates";
 import { isRecord } from "../../../shared/record";
-import { LANGUAGE_NAMES, LANGUAGES, type Language } from "../../language";
+import { LANGUAGE_NAMES, type Language } from "../../language";
 import type { PromptTag } from "../../promptData";
 import {
   byKey,
@@ -142,16 +142,6 @@ export const sentenceBatchInstructions = (
       ? '{"sentences":[{"number":1,"kind":"fact","verdict":"supported","roles":"same","time":"same","quoted":"states","says":"…"},{"number":2,"kind":"fact","verdict":"supported","roles":"same","time":"same","quoted":"states","says":"…","passage":1,"quote":"…"}]}'
       : '{"sentences":[{"number":1,"kind":"fact","verdict":"supported","roles":"same","time":"same","quoted":"states","says":"…"}]}',
   ].join("\n");
-
-/** Whether a request's instructions are a batch's, in any interface language, with the marks of calls or without. */
-export const isSentenceBatch = (instructions: unknown): boolean =>
-  LANGUAGES.some((language) =>
-    [false, true].some(
-      (calls) =>
-        instructions === sentenceBatchInstructions(language, calls) ||
-        instructions === sentenceBatchInstructions(language, calls, true),
-    ),
-  );
 
 /** Whether a batch holds a sentence its model cited nothing in: its instructions then say how to read one. */
 export const holdsUncited = (sentences: readonly BatchSentence[]): boolean =>

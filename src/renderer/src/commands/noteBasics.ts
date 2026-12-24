@@ -37,7 +37,6 @@ function afterPaint(): Promise<void> {
 export const noteBasicsCommands: readonly Command[] = [
   {
     id: "mind.print",
-    assistant: false,
     label: "menu.print",
     keywords: ["print.keywords"],
     shortcut: { keys: "CmdOrCtrl+P" },

@@ -135,7 +135,7 @@ export function createReadOnePassage(tools: PassageReadTools) {
         timedShown = formatCitedTimedText(timedShown, indexed);
       }
     }
-    if (reading.sheetRows) textShown = reading.sheetRows(textShown, 0);
+    if (reading.marked) textShown = reading.marked(textShown, 0);
     return {
       passageId: each.passageId,
       location: reading.location,

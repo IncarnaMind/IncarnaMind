@@ -87,6 +87,7 @@ import {
   type RunGrant,
   replyTargetId,
 } from "./askedChecks";
+import { sessionRules } from "./checkSessionRules";
 import { createAgentCitations } from "./citations";
 import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
 import {
@@ -99,8 +100,9 @@ import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { oversizedResultLogger } from "./mcpResults";
 import { createOneOffUses } from "./oneOffUses";
+import type { JudgingRules } from "./ownCheck";
 import { createPassageCiteRegistry } from "./passageCites";
-import { prepareCheckTaskOn, prepareMeetingTranscriptOn } from "./preloadMeetingTranscript";
+import { prepareCheckTaskOn } from "./preloadCheckTask";
 import { createAgentRequests, type KeptRequest } from "./requests";
 import { partBoundFor, resultBoundFor, transcriptPreloadBytesFor } from "./resultBound";
 import {
@@ -990,8 +992,7 @@ export function createAgents(options: AgentsOptions) {
         ...conversationLeaseFileOptions(),
         acceptsDiscover: clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
         prepareCheckTask: prepareCheckFor,
-        prepareMeetingTranscript: (access, docId) =>
-          prepareMeetingTranscriptOn(access, docId, options.log),
+        log: options.log,
       },
       pairingId,
       scope,
@@ -999,9 +1000,26 @@ export function createAgents(options: AgentsOptions) {
 
   const checkGrantFor = (pairingId: string, run: Omit<CheckRun, "reportedModel">) => {
     let model: string | null = null;
-    const issued = grantFor(pairingId, { ...run, reportedModel: () => model });
+    let held: JudgingRules | undefined;
+    const issued = grantFor(pairingId, {
+      ...run,
+      reportedModel: () => model,
+      sessionRules: () => held,
+    });
+    const target =
+      options.access.fileCheckTarget?.(run.mindId) ??
+      options.access.minds().find((each) => each.id === run.mindId);
+    const rules = target && sessionRules(run.allDocuments ? null : target.folderId);
     return {
       ...issued,
+      ...(rules && {
+        rules: {
+          text: rules.text,
+          held: () => {
+            held = rules.held;
+          },
+        },
+      }),
       setModel(reported: string | null) {
         model = reported;
       },

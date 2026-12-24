@@ -128,7 +128,7 @@ const readPassageOut = z.object({ passageId: z.string(), location, text: z.strin
 const passageOut = z.object({
   passageId: z.string(),
   documentId: z.string(),
-  document: z.string(),
+  ...{ document: z.string(), folder: z.string().optional() },
   location,
   text: z.string(),
   timedText,

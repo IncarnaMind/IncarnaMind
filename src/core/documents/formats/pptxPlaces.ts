@@ -1,4 +1,5 @@
 /** Where a slide's shapes sit, their groups' transforms applied (./pptx). */
+import { cropOf, type ShownImage } from "./drawnPicture";
 import { child, type XmlElement } from "./xml";
 
 /** A rectangle in a slide's own units (EMU), as the slide's shape tree places it. */
@@ -35,6 +36,16 @@ export function placeOf(shape: XmlElement, placing: Placing): Rect | null {
   const xfrm = properties ? child(properties, "a:xfrm") : child(shape, "p:xfrm");
   const rect = rectOf(xfrm);
   return rect ? placing(rect) : null;
+}
+
+/** How a slide shows a picture in its rectangle: what it cuts off, and whether it is turned or mirrored. */
+export function shownAs(picture: XmlElement): Pick<ShownImage, "crop" | "turned"> {
+  const crop = cropOf(picture);
+  const xfrm = child(child(picture, "p:spPr") ?? picture, "a:xfrm");
+  const turned =
+    (numberAttr(xfrm, "rot") ?? 0) !== 0 ||
+    [xfrm?.attrs.flipH, xfrm?.attrs.flipV].some((flip) => flip === "1" || flip === "true");
+  return { ...(crop && { crop }), ...(turned && { turned }) };
 }
 
 /** How a group places its children: their rectangles mapped from its child space to its own. */

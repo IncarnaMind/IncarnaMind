@@ -1,5 +1,7 @@
 import { clockTime } from "../../shared/clock";
+import { ownPart, picturePart } from "../../shared/pictureText";
 import type { UnitText } from "../../shared/units";
+import { READ_FROM_PICTURE } from "../answers/readFromPicture";
 import { sheetOutOfViewAt } from "../answers/sheetRows";
 import { sheetWorkedAt } from "../answers/workedCells";
 import type { TranscriptSpeakers } from "../api";
@@ -99,11 +101,16 @@ export function formatDocumentUnitBlocks(
     const unit = units[index];
     if (!unit) continue;
     const label = labelForUnit(unit, index);
-    const prefix = `${sheetWorkedAt(units, index)}${sheetOutOfViewAt(units, index)}`;
-    const body = formatUnitBodyText(unit, speakers);
-    const bodyStartLine = line + 1 + countNewlines(prefix);
-    blocks.push({ label, prefix, body, bodyStartLine, unit });
-    line = bodyStartLine + countNewlines(body) + 2;
+    const add = (prefix: string, body: string, part: UnitText) => {
+      const bodyStartLine = line + 1 + countNewlines(prefix);
+      blocks.push({ label, prefix, body, bodyStartLine, unit: part });
+      line = bodyStartLine + countNewlines(body) + 2;
+    };
+    const own = ownPart(unit);
+    const marks = `${sheetWorkedAt(units, index)}${sheetOutOfViewAt(units, index)}`;
+    add(marks, formatUnitBodyText(own, speakers), own);
+    const pictures = picturePart(unit)?.unit;
+    if (pictures) add(`${READ_FROM_PICTURE}\n`, pictures.text, pictures);
   }
   return blocks;
 }

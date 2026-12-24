@@ -1,15 +1,16 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
-import {
-  type CheckHolds,
-  holdsAsMuch,
-  type JudgingRules,
-  RULES_GIVEN,
-  rulesText,
-  sameSources,
-} from "./ownCheck";
+import { sessionPageRules } from "./checkSessionRules";
+import { holdsAsMuch, type JudgingRules, RULES_GIVEN, rulesText, sameSources } from "./ownCheck";
 import { type ResultBound, resultFits } from "./resultBound";
 
-export type RulesWay = "call" | "afterAlone" | "handed";
+/** `again`: a call with the task of a page it was given, which asks for that page's rules again. */
+export type RulesWay = "call" | "again" | "afterAlone" | "handed";
+
+/** A page's rules: `how` in full, by which the page is cut, and `short` where it needs only that. */
+export interface PageRules {
+  readonly how: string;
+  readonly short?: string;
+}
 
 /** How long an abandoned rules-part or rules-alone task entry stays live before expiring (#4339). */
 export const RULES_TASK_TTL_MS = 30 * 60 * 1_000;
@@ -138,7 +139,11 @@ export function deliverRulesAlone<T extends { task: string }, R>(params: {
 }
 
 export interface CheckRulesTracker {
-  howFor(mindId: string, need: JudgingRules, way: RulesWay): { how: string; sent?: JudgingRules };
+  howFor(
+    mindId: string,
+    need: JudgingRules,
+    way: RulesWay,
+  ): PageRules & { readonly sent?: JudgingRules };
   /** Whether the rules currently delivered for this Note include given Passages (#4036, #4213). */
   givenPassages(mindId: string): boolean;
   /** Whether this call gets the page the rules came alone before, `task` the one it carries. */
@@ -155,50 +160,6 @@ export interface CheckRulesTracker {
     call: string;
     prefixes?: readonly (string | undefined)[];
   }): { result: T; rules: RulesDeliveryOutcome<JudgingRules> };
-}
-
-/**
- * Builds the plain `howOf` and optional Passage-attached `givenHow` callbacks for a shared draw
- * so preloaded offers and their handed-on conversation pages share the same rules wiring (#4036).
- */
-export function checkRulesCallbacks(
-  rulesTracker: CheckRulesTracker,
-  params: {
-    readonly mindId: string;
-    readonly folderId: string | null;
-    readonly offerFolderId?: string | null;
-    readonly notRead: boolean;
-    readonly way: RulesWay;
-    readonly isConversation: boolean;
-    readonly withPassages: boolean;
-    readonly onSent: (sent: JudgingRules | undefined) => void;
-  },
-): {
-  howOf: (holds: CheckHolds) => string;
-  givenHow?: (holds: CheckHolds) => { how: string; commit: () => void };
-} {
-  const build = (given: boolean, holds: CheckHolds, folderId: string | null) =>
-    rulesTracker.howFor(
-      params.mindId,
-      { given, folderId, ...holds, notRead: params.notRead },
-      params.way,
-    );
-  return {
-    howOf: (holds) => {
-      const rules = build(!params.isConversation, holds, params.folderId);
-      params.onSent(rules.sent);
-      return rules.how;
-    },
-    ...(params.withPassages && {
-      givenHow: (holds) => {
-        const rules = build(true, holds, params.offerFolderId ?? params.folderId);
-        return {
-          how: rules.how,
-          commit: () => params.onSent(rules.sent),
-        };
-      },
-    }),
-  };
 }
 
 /**
@@ -220,6 +181,8 @@ export function createCheckRulesTracker(deps: {
   libraryDir?: () => string | null;
   /** The languages of the Documents a check in this Folder reads, when more than one (#5036). */
   languages?: (folderId: string | null) => string | undefined;
+  /** The rules the session's own instructions hold, once its agent has them there (#4036). */
+  sessionRules?: () => JudgingRules | undefined;
 }): CheckRulesTracker {
   const rulesGiven = new Map<string, JudgingRules>();
   const pending = new Map<string, PendingRulesDelivery<JudgingRules> & { readonly at: number }>();
@@ -279,7 +242,9 @@ export function createCheckRulesTracker(deps: {
       ) {
         return { how: RULES_GIVEN };
       }
+      const short = way === "again" ? undefined : sessionPageRules(deps.sessionRules?.(), need);
       return {
+        ...(short !== undefined && { short }),
         how: covers && way === "handed" ? `${deps.t("agents.check.rulesRepeated")}\n${how}` : how,
         sent,
       };

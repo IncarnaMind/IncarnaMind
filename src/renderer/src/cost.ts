@@ -88,14 +88,6 @@ export function runStopParts(
     : [line];
 }
 
-/** For a place that doesn't wrap: "Plan limit reached · Try again after 14:30". */
-export const runStopText = (
-  stop: RunStop,
-  t: Translate,
-  language: Language,
-  now = new Date(),
-): string => joinMeta(runStopParts(stop, t, language, now));
-
 /** Parts of a meta line on one line, joined by middle dots; `MetaLine` is for lines that can wrap. */
 export const joinMeta = (parts: readonly string[]): string => parts.filter(Boolean).join(" · ");
 

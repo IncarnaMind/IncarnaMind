@@ -371,7 +371,6 @@ describe("shortcuts", () => {
   test("New Window is in ⌘K with ⌥⌘N on macOS only and no shortcut elsewhere (#3937)", () => {
     const newWin = commands.get("window.new");
     expect(newWin).toBeDefined();
-    expect(newWin?.assistant).toBe(false);
     expect(newWin && labelOf(newWin, NOWHERE, translator("en"))).toBe("New Window");
     expect(newWin && labelOf(newWin, NOWHERE, translator("zh-CN"))).toBe("新建窗口");
     expect(newWin?.shortcut?.macOnly).toBe(true);

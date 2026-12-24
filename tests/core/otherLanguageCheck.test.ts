@@ -16,8 +16,8 @@ import {
   citeOf,
   type Given,
   mindIdOf,
+  pagedRulesRunner,
   reportPage,
-  runner,
 } from "../helpers/ownRunShared";
 
 beforeAll(async () => {
@@ -122,7 +122,7 @@ test("a report held back until a workbook's sheets are read doesn't use up the a
   depots.text("A2", "Langthorne").number("B2", 77);
 
   const answers: string[][] = [];
-  const { adapter: ownAi } = runner(async (agent, request) => {
+  const { adapter: ownAi } = pagedRulesRunner(async (agent, request) => {
     const mindId = mindIdOf(request);
     const page = (await called(agent, "check_mind_yourself", { mindId })).given;
     const results = await notFound(agent, page);

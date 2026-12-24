@@ -54,7 +54,7 @@ export interface CoreHostParams {
   systemLoginItems: boolean;
   initialKeepsRunning: () => boolean;
   closingForUpdate: () => boolean;
-  setClosingForUpdate(value: boolean): void;
+  setClosingForUpdate(): void;
   isFromOurRenderer(event: IpcMainInvokeEvent | IpcMainEvent): boolean;
   appWindows(): BrowserWindow[];
   listeningWindows(): BrowserWindow[];

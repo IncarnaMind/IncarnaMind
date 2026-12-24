@@ -41,6 +41,7 @@ vi.mock("../../src/renderer/src/store", async () => {
         ({
           minds: [],
           documents: [],
+          linkedFolders: [],
           skills: [],
           layout: null,
           status: { kind: "ready" },

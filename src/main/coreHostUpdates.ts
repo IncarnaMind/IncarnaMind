@@ -39,7 +39,7 @@ export interface CoreUpdateParams {
   quitWait: ReturnType<typeof createQuitWait>;
   appWindows(): BrowserWindow[];
   settleQuit(): Promise<boolean>;
-  setClosingForUpdate(value: boolean): void;
+  setClosingForUpdate(): void;
   offers: ReturnType<typeof serveUpdateOffers>;
   testHooks: boolean;
 }
@@ -67,7 +67,7 @@ export async function runReadyUpdates(params: CoreUpdateParams): Promise<void> {
       return true;
     },
     (error, language, reopens) => {
-      params.setClosingForUpdate(true);
+      params.setClosingForUpdate();
       windowStore.markQuitting();
       logger.exception("app.updateInstallFailed", error);
       let recoveryId: string | undefined;
@@ -117,7 +117,7 @@ export async function runReadyUpdates(params: CoreUpdateParams): Promise<void> {
         .catch((exitError: unknown) => logger.exception("app.updateExitFailed", exitError));
     },
     (reopens) => {
-      params.setClosingForUpdate(true);
+      params.setClosingForUpdate();
       windowStore.markQuitting();
       appEnd?.asking("update");
       if (instance.kind === "owner") instance.owner.installing(reopens);
@@ -131,7 +131,7 @@ export async function runReadyUpdates(params: CoreUpdateParams): Promise<void> {
         version,
         reopens,
       );
-      params.setClosingForUpdate(true);
+      params.setClosingForUpdate();
       windowStore.markQuitting();
       instance.owner.quitting();
       for (const window of BrowserWindow.getAllWindows()) window.hide();

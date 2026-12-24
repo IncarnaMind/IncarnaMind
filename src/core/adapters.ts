@@ -452,7 +452,7 @@ export interface ExecRequest {
   environment?: "minimal" | "own-python";
   /**
    * What it may read, write and reach. Enforced from "os" up; at "none" it is
-   * only declared, for approvals (see `declaredAccess` in ./execution).
+   * only declared.
    */
   allow: ExecAllow;
   /** How long it may run before it is stopped, with every process it started. */

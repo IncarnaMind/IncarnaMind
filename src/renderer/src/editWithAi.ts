@@ -25,7 +25,7 @@ import { type Applying, appliedMessage, finishApplying, startApplying } from "./
 import { core } from "./core";
 import { filterNonBusyProposalIds } from "./editor/changeCardFollowUp";
 import { offerEditorUndo } from "./editor/editorUndo";
-import { type EditSelection, quoteOf, selectionForEdit } from "./editor/editSelection";
+import { type EditSelection, selectionForEdit } from "./editor/editSelection";
 import {
   editorDoc,
   outsideAgentOf,
@@ -48,18 +48,6 @@ import { refuseLongSelection, selectionEditRequest } from "./noteAskSelection";
 import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
 import { ownAiNotReady } from "./ownAiPanel";
 import { useAppStore } from "./store";
-
-/** The languages Translate… offers: each in its own name, and as the model is told it. */
-export const TRANSLATE_LANGUAGES: readonly { id: string; name: string; prompt: string }[] = [
-  { id: "en", name: "English", prompt: "English" },
-  { id: "zh-Hans", name: "简体中文", prompt: "Simplified Chinese (简体中文)" },
-  { id: "zh-Hant", name: "繁體中文", prompt: "Traditional Chinese (繁體中文)" },
-  { id: "ja", name: "日本語", prompt: "Japanese (日本語)" },
-  { id: "ko", name: "한국어", prompt: "Korean (한국어)" },
-  { id: "fr", name: "Français", prompt: "French (Français)" },
-  { id: "de", name: "Deutsch", prompt: "German (Deutsch)" },
-  { id: "es", name: "Español", prompt: "Spanish (Español)" },
-];
 
 /** Why an Edit with AI request gave no Proposals, for the line in the composer. */
 export type EditProblem = (
@@ -527,20 +515,6 @@ export function stopEdit(mindId: string): void {
   if (!pending || pending.stopped) return;
   set("pending", mindId, { ...pending, stopped: true });
   void core.cancelEdit(pending.requestId).catch(useAppStore.getState().reportError);
-}
-
-/**
- * "Edit with AI…" (⌘J with a selection): the composer says what to change in
- * the selected text, which stays marked while the User types. False when the
- * selection can't be edited.
- */
-export function startEditing(editor: Editor, mindId: string): boolean {
-  const selection = selectionForEdit(editor.state);
-  if (!selection) return false;
-  set("problems", mindId, null);
-  setEditTarget(editor, selection.range);
-  set("editing", mindId, { quote: quoteOf(selection.text) });
-  return true;
 }
 
 /** The composer goes back to asking: the selection is no longer being edited. */

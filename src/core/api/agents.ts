@@ -363,12 +363,12 @@ export interface AskAgentInput {
   mindId: string | null;
   ask: AgentAsk;
   /**
-   * With a question: the Documents open on screen, by id, the focused group's first, as
-   * `AskInConversationInput.onScreen`: what "this document" means. Only those the agent can read
+   * With a question: the Documents open on screen, by id, the focused group's first:
+   * what "this document" means. Only those the agent can read
    * are named or kept (#3533).
    */
   onScreen?: string[] | null;
-  /** With a question: the chat box's Search scope, as `AskInConversationInput.scope`; only the Folders and Documents of it that the agent can read are named or kept. */
+  /** With a question: the chat box's Search scope; only the Folders and Documents of it that the agent can read are named or kept. */
   scope?: SearchScope | null;
   /**
    * Continue in the chat the User has open (#3588): the request is kept as an Ask keeps it, the

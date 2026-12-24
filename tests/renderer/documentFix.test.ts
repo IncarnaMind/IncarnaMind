@@ -185,8 +185,8 @@ describe("An odd file's fix says what it is and what to do (#4032)", () => {
     expect(zh("library.fix.noText")).toBe("里面没有文字");
     expect(en("library.fix.emptySheets")).toBe("Its sheets have no cells with anything in them");
     expect(zh("library.fix.emptySheets")).toBe("工作表中没有任何内容");
-    expect(en("library.fix.emptyPictures")).toBe("No text in it; text inside pictures isn’t read");
-    expect(zh("library.fix.emptyPictures")).toBe("里面没有文字；图片中的文字不会读取");
+    expect(en("library.fix.emptyPictures")).toBe("No text in it; pictures alone aren’t read");
+    expect(zh("library.fix.emptyPictures")).toBe("里面没有文字；只有图片的文件不会识别");
   });
 
   test("a file of another kind under its name says which kind and the name to give it", () => {

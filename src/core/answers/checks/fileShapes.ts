@@ -11,7 +11,7 @@ import { readWordDocument, type WordStructure } from "../../documents/formats/do
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
 import { wordHeadingNumbers } from "../../documents/formats/wordHeadingNumbers";
-import { wordPictures } from "../../documents/formats/wordPictures";
+import { type UnreadWordPicture, wordPictures } from "../../documents/formats/wordPictures";
 import { type SheetLeftOut, sheetsLeftOut } from "../../documents/formats/xlsxLeftOut";
 import { type DrawnPage, pdfDrawnPages } from "../../documents/largePictures";
 
@@ -19,7 +19,7 @@ import { type DrawnPage, pdfDrawnPages } from "../../documents/largePictures";
 export interface WordCheckSource {
   structure: WordStructure;
   /** Its large pictures, each by the words nearest it (#4992). */
-  pictures: string[];
+  pictures: UnreadWordPicture[];
   /** The number Word draws before each heading, by Block id. */
   headingNumbers: Record<string, string>;
   part: string;

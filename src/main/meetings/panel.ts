@@ -47,9 +47,7 @@ import {
 } from "../../shared/meetingPanel";
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
-import { isPanelWindow, markWindowRole } from "../windowRoles";
-
-export { isPanelWindow };
+import { markWindowRole } from "../windowRoles";
 
 /** The panel's width before its page says its size, and its distance from the screen's top right corner. */
 const FIRST_WIDTH = 408;

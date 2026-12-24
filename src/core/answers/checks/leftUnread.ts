@@ -148,7 +148,7 @@ export async function leftUnreadOf(
   },
 ): Promise<FileUnread> {
   if (slides) return unreadOfSlides(slides);
-  if (word) return unreadOfWord(word.pictures);
+  if (word) return unreadOfWord(word.pictures.map(({ words }) => words));
   if (document.kind === "xlsx" || document.kind === "csv")
     return unreadOfSheets(options, document, units);
   const readFromPictures = units.flatMap(({ page, label, text }) =>

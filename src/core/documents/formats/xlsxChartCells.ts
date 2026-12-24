@@ -4,11 +4,11 @@
  * Precomputes O(1) name maps and sorted hidden-row arrays once per workbook so large files stay
  * linear. Pure.
  */
-import { parseCellRef, type TextUnit } from "../../../shared/units";
+import type { TextUnit } from "../../../shared/units";
 import { cellName } from "../../workbooks/parse";
 import type { Cell, Sheet, Workbook } from "./grid";
 import { isDateFormat, isoDateToSerial } from "./numbers";
-import { cellIndex } from "./sheetLayout";
+import { cellIndex, placeWorked } from "./sheetLayout";
 import { buildDefinedNameIndex, type DefinedNameIndex, type ParsedArea } from "./xlsxChartRef";
 
 export interface WorkedSheetCells {
@@ -54,18 +54,7 @@ export function workedCellMapFromUnits(units: readonly Pick<TextUnit, "label">[]
   for (const { label } of units) {
     if (!label?.worked && !label?.workedNumbers && !label?.notWorked) continue;
     const entry = ensure(label.sheet ?? "");
-    for (const [ref, text] of Object.entries(label.worked ?? {})) {
-      const at = parseCellRef(ref);
-      if (at) entry.cells.set(cellIndex(at.row, at.column), text);
-    }
-    for (const [ref, num] of Object.entries(label.workedNumbers ?? {})) {
-      const at = parseCellRef(ref);
-      if (at) entry.numbers.set(cellIndex(at.row, at.column), num);
-    }
-    for (const ref of label.notWorked ?? []) {
-      const at = parseCellRef(ref);
-      if (at) entry.notWorked.add(cellIndex(at.row, at.column));
-    }
+    placeWorked(label, entry.cells, entry.numbers, entry.notWorked);
   }
   return bySheet;
 }

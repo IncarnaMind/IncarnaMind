@@ -7,8 +7,10 @@ import { openDocumentPicture } from "../../pictureViewer";
 import { HighlightedText } from "../highlightedText";
 import { CitationMark, markTopFor, type QuoteMark } from "../quoteMark";
 import { CURRENT_QUOTE, type QuoteRange, QuoteStepContext } from "../quoteSteps";
+import type { ScannedRun } from "../scannedText";
 import type { SelectedDeckShape } from "./DeckAskBox";
 import type { DeckEditing } from "./deckEditing";
+import { PictureLines, PictureWords } from "./PictureLines";
 import { notesKey } from "./pieces";
 import { SlideCanvas } from "./SlideCanvas";
 import { SlideEditor } from "./SlideEditor";
@@ -38,6 +40,7 @@ export function SlideFrame({
   scale,
   images,
   found,
+  pictureRuns,
   mark,
   markRoom,
   notesOpen,
@@ -62,6 +65,8 @@ export function SlideFrame({
   scale: number;
   images: ReadonlyMap<string, string | null>;
   found: Found | null;
+  /** The lines read from the pictures on it (#5038). */
+  pictureRuns?: readonly ScannedRun[];
   mark: QuoteMark | null;
   markRoom: number;
   notesOpen: boolean;
@@ -174,6 +179,12 @@ export function SlideFrame({
             />
           )}
         </div>
+        {pictureRuns && (
+          <PictureWords runs={pictureRuns} width={width * scale} height={height * scale} />
+        )}
+        {pictureRuns && found?.where === "slide" && (
+          <PictureLines runs={pictureRuns} ranges={found.ranges} />
+        )}
         {onAsk && (
           <button
             type="button"

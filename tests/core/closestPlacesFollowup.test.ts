@@ -802,12 +802,9 @@ describe("closest places follow-up (#4915)", { timeout: 60_000 }, () => {
         candidates: [
           {
             kind: "note",
-            rank: 0,
             hit: {
               mindId: "other-note",
               blockId: "h-first",
-              kind: "heading",
-              position: 0,
               text: "Harbour Dredging Permit",
               heading: "Harbour Dredging Permit",
               keywordScore: -5,
@@ -815,12 +812,9 @@ describe("closest places follow-up (#4915)", { timeout: 60_000 }, () => {
           },
           {
             kind: "note",
-            rank: 1,
             hit: {
               mindId: "other-note",
               blockId: "h-second",
-              kind: "heading",
-              position: 2,
               text: "Drydock Crane Schedule",
               heading: "Drydock Crane Schedule",
               keywordScore: -4,

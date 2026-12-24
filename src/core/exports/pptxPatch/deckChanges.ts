@@ -6,12 +6,13 @@
  */
 import type { DeckChange, DeckCitationRecord } from "../../decks/proposalTypes";
 import { child, elements, local, walk, type XmlElement } from "../../documents/formats/xml";
-import { openPackage, type ZipArchive } from "../../documents/formats/zip";
+import { openPackage } from "../../documents/formats/zip";
 import { PackagePartError } from "../packagePatch/package";
 import { chartPartOfShape, setChartSeriesValues, workbookPart } from "./charts";
 import { Deck, PRESENTATION_RELATIONSHIPS } from "./deck";
 import { setCellRuns, setShapeBox, setShapeRuns } from "./edits";
 import { setNotes } from "./notes";
+import { sameStored } from "./sameStored";
 import type { EditedParagraph, EditedRun } from "./shapeEdit";
 import { readShapeTags, setShapeTags, shapesById } from "./shapes";
 
@@ -311,18 +312,6 @@ async function existingCellParagraphs(
   const tc = tr && elements(tr).filter((each) => local(each.name) === "tc")[column];
   return paragraphsOfTxBody(tc && child(tc, "txBody"));
 }
-
-const sameStored = (a: ZipArchive, b: ZipArchive, name: string) => {
-  const x = a.raw(name);
-  const y = b.raw(name);
-  return (
-    x !== undefined &&
-    y !== undefined &&
-    x.crc32 === y.crc32 &&
-    x.size === y.size &&
-    Buffer.from(x.data).equals(Buffer.from(y.data))
-  );
-};
 
 /**
  * Counts slides whose stored bytes (slide XML, notes slide, or charts it references) changed

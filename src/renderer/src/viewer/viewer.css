@@ -750,6 +750,16 @@
     mix-blend-mode: multiply;
   }
 
+  .slide-picture-words {
+    @apply pointer-events-none absolute inset-0 overflow-clip leading-none text-transparent select-none;
+    mix-blend-mode: multiply;
+    > span {
+      @apply absolute whitespace-pre;
+      font-family: sans-serif;
+      transform-origin: 0 0;
+    }
+  }
+
   /* The Citation's check mark, in the page's margin beside its quote: the Mind's 18px mark. */
   .quote-mark {
     @apply pointer-events-auto absolute z-[1] flex h-[18px] items-center gap-0.5 rounded-sm pr-[5px] pl-[3px] font-sans text-small leading-[18px] tabular-nums select-none;
@@ -1155,7 +1165,7 @@
     user-select: text;
   }
 
-  > :not(.markedContent),
+  > :not(.markedContent, .textLayer),
   .markedContent span:not(.markedContent) {
     z-index: 1;
     --font-height: 0;
@@ -1208,6 +1218,15 @@
     background: transparent;
   }
 
+  /* The lines read from a page's pictures lie over its own text, which stays under the pointer. */
+  &[data-picture-lines] {
+    pointer-events: none;
+
+    > span {
+      pointer-events: auto;
+    }
+  }
+
   .endOfContent {
     display: block;
     position: absolute;
@@ -1216,6 +1235,11 @@
     cursor: default;
     user-select: none;
   }
+}
+
+/* A picture in a Word file a quote was read from (#5038). */
+.docx-view [data-cited] {
+  outline: 2px solid var(--quote-edge);
 }
 
 /*

@@ -7,14 +7,13 @@ import { useAppStore, type ViewerTarget } from "./store";
 
 /**
  * The sheet's own state beside the tab's view (the Transcript is the view the sheet shows): the
- * first tip seen, the place a Citation asked it to open at, and `refocus`, which counts each fold
+ * place a Citation asked it to open at, and `refocus`, which counts each fold
  * that gives the focus back to the control's chevron, by tab.
  */
 export const useSheet = create<{
-  tipSeen: boolean;
   cited: ViewerTarget | null;
   refocus: Record<string, number>;
-}>(() => ({ tipSeen: false, cited: null, refocus: {} }));
+}>(() => ({ cited: null, refocus: {} }));
 
 /** The Transcript is the tab's view the sheet shows over the Note: ⌘K and ⌥⌘← ⌥⌘→ raise it too. */
 export const useSheetOpen = (tabId: string | undefined, mindId: string) =>
@@ -29,7 +28,7 @@ function clearSheetOfConversation(): void {
 
 export function setSheet(tabId: string, mindId: string, open: boolean): void {
   if (open) clearSheetOfConversation();
-  useSheet.setState((state) => ({ tipSeen: true, cited: open ? state.cited : null }));
+  useSheet.setState((state) => ({ cited: open ? state.cited : null }));
   showMeetingNoteView(tabId, mindId, open ? "transcript" : "notes");
 }
 
@@ -63,7 +62,6 @@ export function showCitedInTranscript(cited: ViewerTarget): boolean {
   if (!tab) return false;
   clearSheetOfConversation();
   useSheet.setState((state) => ({
-    tipSeen: true,
     cited: { ...cited, request: (state.cited?.request ?? 0) + 1 },
   }));
   showMeetingNoteView(tab.id, meeting.mindId, "transcript");

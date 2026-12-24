@@ -302,7 +302,7 @@ export function createMindIndex(options: {
     /** Scoped closest-Block search over `mindIds` for pre-seeding Note requests (#4854). */
     searchScoped(query: string, mindIds: readonly string[], limit = 10): ClosestMindBlocksResult {
       if (mindIds.length === 0 || query.trim() === "" || limit <= 0) {
-        return { hits: [], unsearchedMinds: 0, searchedMindIds: [] };
+        return { hits: [], searchedMindIds: [] };
       }
       readChanged();
       const missing = db
@@ -316,20 +316,12 @@ export function createMindIndex(options: {
           [JSON.stringify([...new Set(mindIds)])],
         )
         .map((row) => row.id);
-      const unsearched = new Set<string>();
-      for (let i = 0; i < missing.length; i += 1) {
-        const id = missing[i];
-        if (!id) continue;
-        if (i < MAX_SYNC_READ_SCOPED) {
-          let ok = false;
-          safely(() => {
-            read(id);
-            ok = true;
-          });
-          if (!ok) unsearched.add(id);
-        } else {
-          unsearched.add(id);
-        }
+      const unsearched = new Set(missing);
+      for (const id of missing.slice(0, MAX_SYNC_READ_SCOPED)) {
+        safely(() => {
+          read(id);
+          unsearched.delete(id);
+        });
       }
       return searchScopedMindBlocks(db, query, mindIds, limit, unsearched);
     },

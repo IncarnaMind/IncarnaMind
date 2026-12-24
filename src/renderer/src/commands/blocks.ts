@@ -58,8 +58,6 @@ export const blockCommands: readonly Command[] = [
     group: "danger",
     destructive: true,
     appliesTo: ["block", "answer", "chart", "mind"],
-    // From ⌘K it deletes where the cursor is, which an Answer can't see.
-    assistant: false,
     // The note's own undo (⌘Z) brings it back.
     reversible: true,
     when: (ctx) => ctx.here?.["block.delete"] !== undefined || blockIn(ctx) !== null,
@@ -75,8 +73,6 @@ export const blockCommands: readonly Command[] = [
     label: "question.context.include",
     group: "main",
     appliesTo: ["block", "mind"],
-    // It acts where the cursor is, which an Answer can't see.
-    assistant: false,
     // The note's own undo (⌘Z) takes it back.
     reversible: true,
     when: (ctx) => {

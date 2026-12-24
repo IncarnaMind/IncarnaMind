@@ -17,16 +17,14 @@ import { type FormulaResult, formulaResults } from "../../../shared/formulaResul
 import { columnName } from "../../../shared/units";
 import { setClaimFocus, setOpenClaim, useChecks } from "../checks";
 import { ClaimMarkIcon } from "../components/icons";
-import { ClaimMark } from "../editor/ClaimCheckCard";
 import { useCardPlace } from "../editor/checkPlace";
 import { type ShownClaim, shownClaims } from "../editor/claimChecks";
-import { FileCardContext } from "../editor/fileCardContext";
-import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
 import { type FileCheckView, useFileCheck } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
-import { itemKey } from "../itemCheck";
+import { fileItem, itemKey } from "../itemOutcomes";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
+import { FileCheckCards, FileClaimMark } from "./FileCheckCards";
 import { MARK_ICON } from "./FileCheckList";
 import { FormulaCellCard } from "./FormulaCellCard";
 import { placeShown, useAskedPlaces, useFileCard } from "./fileClaims";
@@ -50,13 +48,7 @@ export function useSheetCheck(
   const version = useVersionContentHash();
   const file = useFileCheck(document.id, version);
   const tab = useCardPlace(file?.checkDoc.targetId ?? document.id);
-  const everyResult = useEveryCheckResult(
-    itemKey({
-      kind: "file",
-      documentId: document.id,
-      ...(version !== null && { contentHash: version }),
-    }),
-  );
+  const everyResult = useEveryCheckResult(itemKey(fileItem(document.id, version)));
   const shown = shownHash === undefined || shownHash === (version ?? document.contentHash);
   return useMemo(() => {
     if (!file?.verification?.workbook?.cells || !shown) return null;
@@ -144,11 +136,7 @@ export function SheetClaim({
   const formula = formulas.find((each) => each.checkId === checkId);
   const version = useVersionContentHash();
   const { editor, doc, blocks, targetId, everyResult } = useCheckEditor(file, {
-    item: {
-      kind: "file",
-      documentId: document.id,
-      ...(version !== null && { contentHash: version }),
-    },
+    item: fileItem(document.id, version),
     folderId: useDocumentFolder(document.id),
   });
   const [claim, setClaim] = useState<ShownClaim | null>(null);
@@ -182,45 +170,38 @@ export function SheetClaim({
     [cells, file, hidden, t],
   );
   const card = useFileCard(document, tab, file, results, placeOf);
+  const outline = box && (
+    <div
+      data-testid="viewer-cell-open"
+      className="claim-outline"
+      style={{ ...box, borderRadius: 0 }}
+    />
+  );
   return (
-    <FileCardContext.Provider value={card}>
-      <InReplyContext.Provider value={true}>
-        <MindIdContext.Provider value={targetId ?? document.id}>
-          <div hidden>
-            <EditorContent editor={editor} />
-          </div>
-          {box && formula && (
-            <div className="viewer-cell-claim">
-              <div
-                data-testid="viewer-cell-open"
-                className="claim-outline"
-                style={{ ...box, borderRadius: 0 }}
-              />
-              <FormulaCellCard key={checkId} tab={tab} result={formula} box={box} />
-            </div>
-          )}
-          {box && doc && targetId && claim && claim.check.id === checkId && (
-            <div className="viewer-cell-claim">
-              <div
-                data-testid="viewer-cell-open"
-                className="claim-outline"
-                style={{ ...box, borderRadius: 0 }}
-              />
-              <ClaimMark
-                key={checkId}
-                claim={claim}
-                editor={editor}
-                mindId={targetId}
-                doc={doc}
-                shown={false}
-                reveal={false}
-                onRevealed={() => undefined}
-                style={box}
-              />
-            </div>
-          )}
-        </MindIdContext.Provider>
-      </InReplyContext.Provider>
-    </FileCardContext.Provider>
+    <FileCheckCards card={card} targetId={targetId ?? document.id}>
+      <div hidden>
+        <EditorContent editor={editor} />
+      </div>
+      {box && formula && (
+        <div className="viewer-cell-claim">
+          {outline}
+          <FormulaCellCard key={checkId} tab={tab} result={formula} box={box} />
+        </div>
+      )}
+      {box && doc && targetId && claim && claim.check.id === checkId && (
+        <div className="viewer-cell-claim">
+          {outline}
+          <FileClaimMark
+            key={checkId}
+            claim={claim}
+            editor={editor}
+            mindId={targetId}
+            doc={doc}
+            shown={false}
+            style={box}
+          />
+        </div>
+      )}
+    </FileCheckCards>
   );
 }

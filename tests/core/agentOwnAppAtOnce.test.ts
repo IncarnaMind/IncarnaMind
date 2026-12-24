@@ -593,17 +593,12 @@ describe("outside-app changes to any Note apply at once (#3839)", () => {
         tables: 1,
         tablesRemoved: true,
       });
-      const rendered = changeFact(
-        (key, params) => translate(language, key, params),
-        {
-          created: false,
-          changed: summary.changed,
-          wrote: summary.added,
-          tables: summary.tables,
-          ...(summary.tablesRemoved && { tablesRemoved: true }),
-        },
-        null,
-      );
+      const rendered = changeFact((key, params) => translate(language, key, params), {
+        changed: summary.changed,
+        wrote: summary.added,
+        tables: summary.tables,
+        ...(summary.tablesRemoved && { tablesRemoved: true }),
+      });
       expect(rendered).toBe(expectedLine);
     } finally {
       doc.destroy();

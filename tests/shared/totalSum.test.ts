@@ -430,3 +430,10 @@ describe("cells that aren't one row and one column", () => {
     expect(said(totalSums(rows))).toEqual(["400 ≠ 430", "(50) = (50)"]);
   });
 });
+
+// protects=a cell of any shape is read in the time its length takes; fails_when=an open bracket before a long run of spaces holds the check for minutes
+test("a bracket left open before a long run of spaces is read at once", () => {
+  const blank = `(${" ".repeat(50_000)}x`;
+  const rows = [EN, ["North", "120"], ["South", "280"], [blank, "( 0 )"], ["Total", "400"]];
+  expect(said(totalSums(tableOf(rows, true)))).toEqual(["400 = 400"]);
+});

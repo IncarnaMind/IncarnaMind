@@ -2,9 +2,7 @@ import { create } from "zustand";
 import type {
   AskedQuote,
   Conversation,
-  ConversationAnswer,
   ConversationMessage,
-  ConversationQuestion,
   Money,
   RunEstimate,
   SearchScope,
@@ -19,7 +17,6 @@ import { translateNow } from "./i18n";
 import { WINDOW_ID } from "./layoutSlice";
 import { openOldConversation } from "./oldConversationSheet";
 import { useAppStore } from "./store";
-import { useUndo } from "./undo";
 
 /**
  * The assistant's conversations (ADR-0017), in this window: every one that
@@ -116,37 +113,6 @@ export const useOpenConversation = (): Conversation | undefined =>
 export const conversationLabel = (conversation: Conversation | undefined): string =>
   (conversation && conversationName(conversation)) || translateNow("conversation.untitled");
 
-/** The Question an Answer answers, in the open conversation. */
-export function questionOf(answer: ConversationAnswer): ConversationQuestion | undefined {
-  const found = useConversations
-    .getState()
-    .messages.find((each) => each.kind === "question" && each.id === answer.questionId);
-  return found?.kind === "question" ? found : undefined;
-}
-
-/** The open conversation's newest Answer that has finished, if any. */
-export function lastAnswer(): ConversationAnswer | undefined {
-  const found = useConversations
-    .getState()
-    .messages.findLast((each) => each.kind === "answer" && each.status !== "streaming");
-  return found?.kind === "answer" ? found : undefined;
-}
-
-/**
- * Counts each time the User moves the assistant to a conversation or a new chat: a reply, or a
- * read, that comes after a later move no longer decides what the assistant shows (#2302, #2310).
- */
-let moves = 0;
-
-/**
- * For a reply that would change what the assistant shows: whether the User hasn't moved it since
- * this was called.
- */
-export function noMoveSince(): () => boolean {
-  const move = moves;
-  return () => move === moves;
-}
-
 /** Keeps the conversation the assistant shows with the window's layout, so it comes back (#258). */
 const keepShown = (conversationId: string | null) =>
   void core.changeLayout(WINDOW_ID, { type: "conversation", conversationId }).catch(report);
@@ -156,12 +122,11 @@ const keepShown = (conversationId: string | null) =>
  * brings it back: the one it showed, or a New chat when there was none, or it is gone.
  */
 export async function showKeptConversation(conversationId: string): Promise<void> {
-  const stayed = noMoveSince();
   try {
     const { messages } = await core.getConversation(conversationId);
     const { openId } = useConversations.getState();
-    // Not over a conversation the User opened, or a New chat they chose, while this was read.
-    if (!stayed() || openId !== null) {
+    // Not over a conversation the User opened while this was read.
+    if (openId !== null) {
       keepShown(openId);
       return;
     }
@@ -173,8 +138,7 @@ export async function showKeptConversation(conversationId: string): Promise<void
       return;
     }
     // Gone since: a New chat, unless the User opened another conversation while this was read.
-    const { openId } = useConversations.getState();
-    keepShown(stayed() && openId === null ? null : openId);
+    keepShown(useConversations.getState().openId);
   }
 }
 
@@ -182,19 +146,6 @@ export async function showKeptConversation(conversationId: string): Promise<void
 export function followShownConversation(): void {
   useConversations.subscribe((state, previous) => {
     if (state.openId !== previous.openId) keepShown(state.openId);
-  });
-}
-
-/** A new chat: the assistant shows an empty conversation, which its first Question makes. */
-export function startNewChat(): void {
-  moves += 1;
-  forgetConversationPick();
-  useConversations.setState({
-    openId: null,
-    messages: [],
-    asking: null,
-    askingReads: null,
-    sought: null,
   });
 }
 
@@ -259,33 +210,8 @@ function writingIn(state: ConversationsState, writing: ReadonlySet<string>): str
   return answerOnItsWay(state) ? "" : null;
 }
 
-/** What the composer waits on now (see `writingIn`). */
-export const answerBeingWritten = (): string | null =>
-  writingIn(useConversations.getState(), useAnswers.getState().writing);
-
 /** What the composer waits on, as it changes (see `writingIn`). */
 export function useAnswerBeingWritten(): string | null {
   const writing = useAnswers((state) => state.writing);
   return useConversations((state) => writingIn(state, writing));
-}
-
-/**
- * "Clear this conversation": it goes to Recently deleted, and the assistant
- * starts a new chat; Undo (on the line, or ⌘Z) brings it back and shows it.
- */
-export async function clearConversation(): Promise<void> {
-  const { openId } = useConversations.getState();
-  if (!openId) return;
-  const conversation = conversationById(openId);
-  const name = (conversation && conversationName(conversation)) || "";
-  const stayed = noMoveSince();
-  await core.deleteConversation(openId);
-  if (stayed()) startNewChat();
-  useUndo.getState().push({
-    said: (t) => t("assistant.cleared", { title: name || t("conversation.untitled") }),
-    undo: async () => {
-      await core.restore([{ kind: "conversation", id: openId }]);
-      await openConversation(openId);
-    },
-  });
 }

@@ -39,11 +39,11 @@ import {
 } from "./commands/registry";
 import { paletteFocusOf } from "./commands/targets";
 import { conversationLabel, openConversation } from "./conversations";
+import { nameWithPlace } from "./documentPlaces";
 import { figureHandle } from "./editor/figureHandle";
 import { noteShowing } from "./editor/noteKeymap";
 import { cursorAtBlock } from "./editor/notePlace";
 import { type FindableKind, type FoundObject, findable } from "./finding";
-import { currentTabOf } from "./layoutSlice";
 import { matchItem, matchName, type NameMatch, queryWords } from "./matcher";
 import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript";
 import type { ObjectRef, Translate } from "./objects";
@@ -63,9 +63,6 @@ function objectShown(item: TabItem | undefined): ObjectRef | null {
   if (item?.kind === "canvas") return { kind: "canvas", id: item.canvasId };
   return null;
 }
-
-/** What the tab in front shows, as an object. */
-export const objectInFront = () => objectShown(currentTabOf(useAppStore.getState().layout)?.item);
 
 /** Whether words are selected in the Note last written in; a picture or a Block is not text. */
 function textSelected(): boolean {
@@ -463,11 +460,15 @@ export function atPassage(
   };
 }
 
+/** The folder of each Document that shares its name with another (`foldersAmongAlike`). */
+const NO_FOLDERS: ReadonlyMap<string, string> = new Map();
+
 /** "In your Documents": the Documents of the User's the core found the words in, with the Passage that holds them. */
 export function documentTextGroup(
   found: readonly DocumentTextMatch[],
   documents: readonly NamedDocument[],
   t: Translate,
+  folders: ReadonlyMap<string, string> = NO_FOLDERS,
 ): PaletteGroup[] {
   const byId = new Map(documents.map((document) => [document.id, document]));
   const items = found.flatMap((match): PaletteItem[] => {
@@ -480,7 +481,7 @@ export function documentTextGroup(
         documentId: match.documentId,
         documentKind: document.kind,
         mindId: null,
-        name: displayName(document),
+        name: nameWithPlace(displayName(document), folders.get(document.id) ?? null),
         meta: passagePlace(document.kind, match, t),
         pageFrom: match.pageFrom,
         pageTo: match.pageTo,
@@ -497,6 +498,7 @@ export function annotationTextGroup(
   found: readonly AnnotationMatch[],
   documents: readonly NamedDocument[],
   t: Translate,
+  folders: ReadonlyMap<string, string> = NO_FOLDERS,
 ): PaletteGroup[] {
   const byId = new Map(documents.map((document) => [document.id, document]));
   const items = found.flatMap((match): PaletteItem[] => {
@@ -509,7 +511,7 @@ export function annotationTextGroup(
         annotationId: match.annotationId,
         documentId: match.documentId,
         documentKind: document.kind,
-        name: displayName(document),
+        name: nameWithPlace(displayName(document), folders.get(document.id) ?? null),
         meta: t("annotations.title"),
         excerpt: match.excerpt,
         highlights: match.highlights,

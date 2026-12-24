@@ -21,7 +21,8 @@ import {
 } from "../core/api";
 import { isRecord } from "./record";
 
-const KEY = "contradictionWatch";
+export const CONTRADICTION_WATCH_KEY = "contradictionWatch";
+const KEY = CONTRADICTION_WATCH_KEY;
 
 const count = (value: unknown) =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;

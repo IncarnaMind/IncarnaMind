@@ -83,7 +83,6 @@ export const fileCommands: readonly Command[] = [
     group: "main",
     when: () => checkedWordFile() !== null,
     reversible: true,
-    assistant: false,
     run: () => checkedWordFile()?.run(),
   },
   {
@@ -92,7 +91,6 @@ export const fileCommands: readonly Command[] = [
     group: "main",
     when: () => fileToCheckAsNote() !== null,
     reversible: true,
-    assistant: false,
     run: () => fileToCheckAsNote()?.run(),
   },
 ];

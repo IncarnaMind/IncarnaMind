@@ -226,7 +226,7 @@ interface TableStructure {
 }
 
 /** A top-level table's own grid and row metadata, built once until the table changes (#2512, #2523). */
-const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
+export const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
   const grid = gridOfTable(nodeOf(table), WORD_CHANGE_ID);
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
   const columns = grid.reduce((most, slots) => Math.max(most, slots.length), 0);

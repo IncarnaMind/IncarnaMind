@@ -216,7 +216,6 @@ test("after an AI's change the Note's menu has no Review changes", async () => {
   const { editor, doc } = noteWithAppliedEdit();
   expect(
     applyArrived(editor, MIND, new Set(["request"]), {
-      created: false,
       changed: 1,
       wrote: 0,
       tables: 0,

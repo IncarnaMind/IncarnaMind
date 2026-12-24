@@ -5,14 +5,9 @@ import {
   wayBackLabel,
 } from "../../../../core/providers/signInRoutes";
 import { signInAgain } from "../../chatGptSignIn";
-import { useClaudeCodeInstallAvailability } from "../../claudeCodeInstall";
 import { useLanguage, useT } from "../../i18n";
-import { turnOffLocalMode } from "../../localMode";
 import { wayBackRun } from "../../routeSignIn";
-import { useLocalModelSaved } from "../../savedProviders";
 import type { SettingsPage, SettingsTarget } from "../../settingsPages";
-import { useAppStore } from "../../store";
-import { ProblemLine } from "../ProblemLine";
 import { readinessKey, serviceName } from "./shared";
 
 /** Where to fix it: a declined data flow is allowed again on the Privacy page, the rest under Models. */
@@ -112,89 +107,4 @@ export function ReadinessExplanation({
   const words = t(readinessKey(readiness), { service });
   if (inLine) return <>{words.replace(/[.。]$/, "")}</>;
   return <>{/[.。]$/.test(words) ? words : `${words}${language === "zh-CN" ? "。" : "."}`}</>;
-}
-
-/**
- * Why Questions can't be asked, as one line with the one thing that fixes it.
- * Local mode refusing a cloud model is fixed by turning it off (which can be
- * undone), or by a model on this computer already saved, as none is set up here (#3767).
- */
-export function ReadinessLine({
-  readiness,
-  testId,
-  className,
-  setUpLabel,
-}: {
-  readiness: Extract<ChatReadiness, { ready: false }>;
-  testId: string;
-  className?: string;
-  setUpLabel: string;
-}) {
-  const t = useT();
-  const openSettings = useAppStore((state) => state.openSettings);
-  const installAvailability = useClaudeCodeInstallAvailability();
-  const localModel = useLocalModelSaved();
-  if (readiness.reason === "no-provider") {
-    const offerInstall =
-      installAvailability?.supported === true && !installAvailability.cliAgentPresent;
-    const connectAi = {
-      label: t("agents.install.connectYourAi"),
-      testId: `${testId}-connect-ai`,
-      onClick: () => openSettings("ai"),
-    };
-    const installAi = offerInstall
-      ? {
-          label: t("agents.install.action"),
-          title: t("agents.install.disclosure"),
-          testId: "readiness-install-claude-code",
-          onClick: () => openSettings("ai"),
-        }
-      : undefined;
-    return (
-      <ProblemLine
-        role="status"
-        testId={testId}
-        {...(className && { className })}
-        action={connectAi}
-        also={installAi}
-      >
-        <ReadinessExplanation readiness={readiness} inLine />
-      </ProblemLine>
-    );
-  }
-  if (readiness.reason === "local-mode") {
-    return (
-      <ProblemLine
-        role="status"
-        testId={testId}
-        {...(className && { className })}
-        action={{
-          label: t("localMode.turnOff"),
-          testId: "local-mode-turn-off",
-          onClick: () =>
-            turnOffLocalMode().catch((error: unknown) => useAppStore.getState().reportError(error)),
-        }}
-        {...(localModel && {
-          also: {
-            label: t("answer.error.chooseModel"),
-            testId: "local-mode-choose-model",
-            onClick: () => openSettings("ai", "chat-model"),
-          },
-        })}
-      >
-        <ReadinessExplanation readiness={readiness} inLine />
-      </ProblemLine>
-    );
-  }
-  return (
-    <ProblemLine
-      role="status"
-      testId={testId}
-      {...(className && { className })}
-      action={readinessAction(readiness, t, openSettings, setUpLabel)}
-      also={readinessAlso(readiness, t, openSettings)}
-    >
-      <ReadinessExplanation readiness={readiness} inLine />
-    </ProblemLine>
-  );
 }

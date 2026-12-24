@@ -1,17 +1,6 @@
-import { openPackage, type ZipArchive } from "../documents/formats/zip";
+import { openPackage } from "../documents/formats/zip";
 import { Deck } from "../exports/pptxPatch/deck";
-
-const sameStored = (a: ZipArchive, b: ZipArchive, name: string) => {
-  const x = a.raw(name);
-  const y = b.raw(name);
-  return (
-    x !== undefined &&
-    y !== undefined &&
-    x.crc32 === y.crc32 &&
-    x.size === y.size &&
-    Buffer.from(x.data).equals(Buffer.from(y.data))
-  );
-};
+import { sameStored } from "../exports/pptxPatch/sameStored";
 
 /** How many slides differ from the deck the sitting read, and how many are kept exactly. */
 export async function slideCounts(base: Uint8Array, now: Uint8Array) {

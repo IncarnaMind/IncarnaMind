@@ -3,6 +3,7 @@
  * worker and in tests.
  */
 import { graphemeBoundary } from "../../shared/graphemes";
+import { ownPart } from "../../shared/pictureText";
 import { CJK, isCjk } from "../../shared/text";
 import { asPicture, type UnitText } from "../../shared/units";
 
@@ -65,13 +66,10 @@ const PAGE_BREAK = "\n\n";
 
 /**
  * The text of the Units (pages, slides, sections, rows, lines) laid out as one
- * text, as Passages are built from it.
+ * text, as Passages are built from it: without the words read from their pictures.
  */
 export function laidOut(units: readonly PageText[]): string {
-  return units
-    .map((unit) => unit.text.trim())
-    .filter((text) => text !== "")
-    .join(PAGE_BREAK);
+  return units.flatMap((unit) => ownPart(unit).text.trim() || []).join(PAGE_BREAK);
 }
 
 /**

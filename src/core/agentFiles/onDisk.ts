@@ -58,8 +58,6 @@ const isWhole = (kind: HandedFile["kind"], bytes: Uint8Array): boolean => {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export type HandedOnDisk = ReturnType<typeof createHandedOnDisk>;
-
 export function createHandedOnDisk(deps: OnDiskDeps) {
   const { store, files } = deps;
   /** What each item's file held when it was last read, by the item's id. */

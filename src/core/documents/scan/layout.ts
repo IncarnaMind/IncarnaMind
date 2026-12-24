@@ -77,8 +77,8 @@ export function mixedNumberWord(text: string): boolean {
 }
 
 /**
- * The words of a scanned Unit that may have been misread: those stored when it
- * was read, and those a number's shape shows (#535), so a page read before
+ * The words of a scanned Unit, or of the pictures in a Unit, that may have been misread: those
+ * stored when it was read, and those a number's shape shows (#535), so a page read before
  * that rule is covered without reading it again. Spans are into the Unit's
  * text, in order, each once.
  */
@@ -86,11 +86,16 @@ export function unsureSpansIn(unit: {
   text: string;
   label?: TextUnit["label"];
 }): [number, number][] {
-  if (!unit.label?.scan) return [];
-  const spans: [number, number][] = (unit.label.scan.unsure ?? []).map(([from, to]) => [from, to]);
-  for (const match of unit.text.matchAll(NUMBER_RUN)) {
+  const { scan, figures = [], picturesFrom } = unit.label ?? {};
+  const read = scan ? 0 : picturesFrom;
+  if (read === undefined) return [];
+  const stored = scan ? [scan] : figures;
+  const spans = stored.flatMap(({ unsure = [] }) =>
+    unsure.map(([from, to]): [number, number] => [from, to]),
+  );
+  for (const match of unit.text.slice(read).matchAll(NUMBER_RUN)) {
     if (!mixedNumberWord(match[0])) continue;
-    const start = match.index ?? 0;
+    const start = read + (match.index ?? 0);
     spans.push([start, start + match[0].length]);
   }
   spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);

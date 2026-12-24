@@ -155,7 +155,8 @@ export interface ReadVersionTextInput {
  * The scanned pages of a Document's current version (#397): the text read
  * from each page's picture, and where each of its lines is on the page
  * (`Anchor.quad`), so the viewer can lay the text over the picture and wash
- * a quote there.
+ * a quote there. For a page or slide with text of its own, only the words
+ * read from the pictures on it (`UnitLabel.picturesFrom`, #5038).
  */
 export interface ScannedText {
   documentId: string;

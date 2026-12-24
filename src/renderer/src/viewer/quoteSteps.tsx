@@ -31,12 +31,24 @@ export const OTHER_QUOTE = "quote-highlight--other";
 /** The highlights of the quote the viewer is on, or of its only quote. */
 export const CURRENT_QUOTE = `[data-quote-highlight]:not(.${OTHER_QUOTE})`;
 
+/** The quotes a highlight is of: a picture outlined whole may be that of several (#5038). */
+const quotesOn = ({ dataset }: HTMLElement): number[] =>
+  dataset.quoteIndex === undefined ? [] : dataset.quoteIndex.split(" ").map(Number);
+
+/** The highlights of the quote at a place among those opened together. */
+export const quoteSelector = (quote: number) => `[data-quote-index~="${quote}"]`;
+
+/** Says that a highlight is of the quote at `quote`, beside any other it is of. */
+export function addQuote(element: HTMLElement, quote: number): void {
+  element.dataset.quoteIndex = [...quotesOn(element), quote].join(" ");
+}
+
 /** The quote a viewer is on, for its parts that place the Citation's mark beside it. */
 export const QuoteStepContext = createContext(0);
 
 /** Whether a quote's highlight is of the quote the viewer is on, or of its only quote. */
 export const isCurrentQuote = (element: HTMLElement, step: number) =>
-  element.dataset.quoteIndex === undefined || Number(element.dataset.quoteIndex) === step;
+  element.dataset.quoteIndex === undefined || quotesOn(element).includes(step);
 
 /** What a quote's highlight carries, drawn by React. */
 export const quoteIndexProps = (quote: number | undefined) =>
@@ -82,6 +94,7 @@ export function markEachQuote(
  * Which quote the viewer is on, and its stepper (`QuoteStepper`) when it marks more than one.
  * `drawn` changes whenever the highlights are drawn again. Call it after the effects that mark
  * the quotes and before those that read `CURRENT_QUOTE`, which run again when `step` changes.
+ * `stepped` once the User chose a quote, so nothing drawn later moves the view off it.
  */
 export function useQuoteSteps({
   target,
@@ -101,7 +114,7 @@ export function useQuoteSteps({
   found?: readonly number[];
   /** Brings a quote found but not drawn yet into view: on a PDF page or sheet rows not drawn. */
   reach?: (quote: number) => void;
-}): { step: number; stepper: ReactNode } {
+}): { step: number; stepper: ReactNode; stepped: boolean } {
   const [chosen, setChosen] = useState<{ request: number; step: number } | null>(null);
   const [present, setPresent] = useState<readonly number[]>([]);
   const asked = chosen && chosen.request === target.request ? chosen.step : startOf(target);
@@ -114,17 +127,12 @@ export function useQuoteSteps({
     const element = root.current;
     const marked =
       element && several ? [...element.querySelectorAll<HTMLElement>("[data-quote-index]")] : [];
-    const found =
-      known ??
-      [...new Set(marked.map((each) => Number(each.dataset.quoteIndex)))].sort((a, b) => a - b);
+    const found = known ?? [...new Set(marked.flatMap(quotesOn))].sort((a, b) => a - b);
     setPresent((was) =>
       was.length === found.length && was.every((each, at) => each === found[at]) ? was : found,
     );
     for (const each of marked) {
-      each.classList.toggle(
-        OTHER_QUOTE,
-        found.length > 1 && Number(each.dataset.quoteIndex) !== step,
-      );
+      each.classList.toggle(OTHER_QUOTE, found.length > 1 && !quotesOn(each).includes(step));
     }
   }, [drawn, step, several]);
 
@@ -134,7 +142,7 @@ export function useQuoteSteps({
       const next = present[Math.min(Math.max(at + by, 0), present.length - 1)];
       if (next === undefined || next === step) return;
       setChosen({ request: target.request, step: next });
-      const drawnHighlight = root.current?.querySelector(`[data-quote-index="${next}"]`);
+      const drawnHighlight = root.current?.querySelector(quoteSelector(next));
       if (drawnHighlight) drawnHighlight.scrollIntoView({ block: "center", inline: "nearest" });
       else reach?.(next);
     },
@@ -150,7 +158,7 @@ export function useQuoteSteps({
         onStep={onStep}
       />
     ) : null;
-  return { step, stepper };
+  return { step, stepper, stepped: chosen?.request === target.request };
 }
 
 /** The stepper on a line of its own above the viewer's page, so it never covers the page's first line. */

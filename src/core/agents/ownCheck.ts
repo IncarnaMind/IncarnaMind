@@ -103,7 +103,7 @@ const givenFirst = (folderId: string | null) =>
 
 // Asked again beside the task, in the sentence that lists what a report holds: a model that builds
 // its report from this sentence alone left `rows` out though the line above `sheets` asked (#3986).
-const ROWS_ASKED =
+export const ROWS_ASKED =
   ', `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to)';
 const reportEach = (rows: boolean) =>
   `Then call \`report_check\` with the task given here${rows ? ROWS_ASKED : ""} and a result for every one of its sentences: `;
@@ -179,25 +179,28 @@ export const frameHolds = (page: {
   ...(page.firstRow && { firstRow: true }),
 });
 
-const languagesLine = (languages: string, files: boolean) =>
+export const languagesLine = (languages: string, files: boolean) =>
   `The Documents are in ${languages}, and ${files ? "words match only text in their own language" : "a search finds only the language it is in"}: before you mark a sentence \`not found\`, ${files ? "look once more in the files with its words in each of these it wasn't looked for in" : "search once more in each of these it wasn't looked for in, with `query` and several words for the same thing, not with `phrases`, which finds only those exact words"}.`;
 
-const SHEETS_LINE =
+export const SHEETS_LINE =
   "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, cover or notes sheets, section headings and notes) as context for the numbered items to judge: an item with `cell` is one cell of its sheet (with `row` and `column` when present; when a numeric cell carries `grouped`, that is the same figure with thousands commas — copy `change.replace` from `text`) — read its row and sheet in `sheets` to tell its units (applying a sheet's own unit line first, or a whole-workbook unit line on a cover or notes sheet when that sheet has none), whether the cell states a factual claim against the Documents or only labels its row or notes the file itself (`nothing to check`), whether its row sits in a Sources or assumptions section, and whether a plain numeric cell displays an approximate Document outlook (never mark a plain numeric cell overstated solely for displaying \"about 5%\" as 5.0%); judge only the numbered items.";
 
 const TEXT_ENDS_LINE =
   'When `textEnds` is included, it holds how the text you are checking begins and ends. Read it only for the text\'s own date (the day its "last month", "so far" or "by now" counts from) and for who its "we" is. It is never a source for a sentence, and when it gives no date, don\'t assume one.';
 
-const CLAUSES_LINE = `An item's \`clauses\` are what stands, in the text you are checking, at each clause, section, annex or table the item names. ${READ_CLAUSES}`;
+export const OPENING_LINE =
+  "When an item's frame has `opening`, those are the lines that open the Note or an outer section. Add `opening: true` to that item's result only if it cannot be read without them, because they supply its unit, scale, currency, period, or what its figures cover; leave it out when they are only an introduction or background.";
 
-const FIRST_ROW_LINE =
+export const CLAUSES_LINE = `An item's \`clauses\` are what stands, in the text you are checking, at each clause, section, annex or table the item names. ${READ_CLAUSES}`;
+
+export const FIRST_ROW_LINE =
   "A frame's `firstRow` is the first row of the item's table in a file that doesn't say whether it names the columns; tell by the rows below it. Where it names them (`Item | Amount`, `Name | Role | 2024`), it gives the other rows their columns' names, units and periods, and the item that is that row itself is `nothing to check`. Where it states a fact as the rows below do (`Client | Fernway Ltd` above `Fee | £4,000`), judge the item that is that row like any other, also when it holds no figure; it then says nothing of the rows below it.";
 
-const SUMS_LINE =
+export const SUMS_LINE =
   "An item with `sums` states a table's total, so it is never `nothing to check`. Each entry gives that `total`, the `rows` above it that IncarnaMind added and what they add to (`addsTo`), which is not what the total says; `column` is the column's heading. First judge the item against the Documents as any other. Then, apart from its verdict, put an entry's `id` in the item's `doesntAddUp` only when you are sure the total is meant to be the plain sum of exactly those rows, so the file's own arithmetic is wrong. Leave it out when the total is or may be an average, a rate, a price, a balance, a latest or highest value, or a count that leaves out repeats (such as unique customers); when a row is or may be part of another row (a country under its region, an \"of which\" or memo line), a heading's year, a subtotal, a figure to take away, in another currency or unit, or not a part of the total; when the total may cover rows this table does not show; when rounding could explain the difference; or when you have any doubt. A total wrongly said not to add up is worse than one nothing is said about.";
 
 // A run's report can name sheets outside the run in any check, so that half is always given.
-const wholeLine = (notRead: boolean) =>
+export const wholeLine = (notRead: boolean) =>
   `When ${notRead ? "`notRead` is included or " : ""}a run's report names sheets outside the run, a sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over every part the claim speaks of with \`run_analysis\`, and never mark it supported while parts it speaks of stay ${notRead ? "unread or " : ""}outside the run.`;
 
 const RUN_LINE =
@@ -260,11 +263,7 @@ export const howToJudge = (
           "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, table caption, header row, or full row; table cells may also carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
         ]
       : []),
-    ...(framed && holds.opening
-      ? [
-          "When an item's frame has `opening`, those are the lines that open the Note or an outer section. Add `opening: true` to that item's result only if it cannot be read without them, because they supply its unit, scale, currency, period, or what its figures cover; leave it out when they are only an introduction or background.",
-        ]
-      : []),
+    ...(framed && holds.opening ? [OPENING_LINE] : []),
     ...(holds.sums ? [SUMS_LINE] : []),
     ...(holds.clauses ? [CLAUSES_LINE] : []),
     ...(holds.firstRow ? [FIRST_ROW_LINE] : []),

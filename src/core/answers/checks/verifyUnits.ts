@@ -1,3 +1,4 @@
+import { ownPart } from "../../../shared/pictureText";
 import type { UnitText } from "../../../shared/units";
 import type { Document, DocumentStatus, FileCheckMade, ScannedText } from "../../api";
 import { unsureSpansIn } from "../../documents/scan/layout";
@@ -171,7 +172,8 @@ export async function readUnitsInParts(
     options.document(documentId);
     return null;
   }
-  return read.contentHash === expectedHash ? read : null;
+  // A file under check is asked about in its own words, not those read from its pictures (#5038).
+  return read.contentHash === expectedHash ? { ...read, units: read.units.map(ownPart) } : null;
 }
 
 /** Checks `document`'s readiness and version before reading its Units; null when ready. */

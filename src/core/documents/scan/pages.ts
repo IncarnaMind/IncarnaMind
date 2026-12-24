@@ -70,17 +70,15 @@ const placements = (scale: number[], positions: unknown): number[][] => {
 
 /** A picture as a page draws it. */
 export interface DrawnPicture {
-  /** What pdf.js calls it, "" for one that stands in the page's own instructions. */
-  name: string;
-  /** Its own size, "640x480"; "" when not given. */
-  pixels: string;
+  /** What tells it from the file's others (see `pictureObjects`). */
+  object: string;
   /** Its sides as it shows on the page, as shares of the page's. */
   width: number;
   height: number;
 }
 
 /** Calls `picture` with each picture of the page, where it is drawn; returns how many shapes it draws. */
-async function eachPicture(
+export async function eachPicture(
   page: Pick<PDFPageProxy, "getOperatorList">,
   ops: PdfJs["OPS"],
   picture: (matrix: Matrix, args: readonly unknown[]) => void,
@@ -154,26 +152,55 @@ export async function pictureShare(
   return Math.min(1, covered / (width * height));
 }
 
+/**
+ * The object of the file each of a page's pictures is, by what pdf.js calls it there: one picture
+ * on several pages is one object, whatever pdf.js calls it on each. "" for a picture that stands in
+ * the page's own instructions.
+ */
+export async function pictureObjects(
+  page: Pick<PDFPageProxy, "objs" | "commonObjs">,
+  names: Iterable<string>,
+): Promise<(name: string) => string> {
+  const objects = new Map<string, string>();
+  for (const name of new Set(names)) {
+    if (name === "") continue;
+    // pdf.js keeps one it has met on several pages with the document, by one name from there on.
+    const shared = name.startsWith("g_");
+    const picture = await new Promise<{ ref?: unknown } | null>((resolve) => {
+      (shared ? page.commonObjs : page.objs).get(name, resolve);
+    });
+    const ref = picture?.ref;
+    objects.set(name, typeof ref === "string" ? ref : shared ? name : "");
+  }
+  return (name) => objects.get(name) ?? "";
+}
+
 /** The page's pictures, each by what of it stands on the page, and how many shapes the page draws. */
 export async function drawnOn(
-  page: Pick<PDFPageProxy, "view" | "getOperatorList">,
+  page: Pick<PDFPageProxy, "view" | "getOperatorList" | "objs" | "commonObjs">,
   ops: PdfJs["OPS"],
 ): Promise<{ pictures: DrawnPicture[]; shapes: number }> {
   const sheet = sidesOf(page);
-  const pictures: DrawnPicture[] = [];
+  const pictures: (Omit<DrawnPicture, "object"> & { name: string })[] = [];
   const within = (corners: readonly number[], from: number, size: number) => {
     const inside = corners.map((each) => Math.min(Math.max(each - from, 0), size));
     return size === 0 ? 0 : (Math.max(...inside) - Math.min(...inside)) / size;
   };
-  const shapes = await eachPicture(page, ops, ([a, b, c, d, e, f], [name, width, height]) => {
+  const shapes = await eachPicture(page, ops, ([a, b, c, d, e, f], [name]) => {
     pictures.push({
       name: typeof name === "string" ? name : "",
-      pixels: typeof width === "number" && typeof height === "number" ? `${width}x${height}` : "",
       width: within([e, e + a, e + c, e + a + c], sheet.left, sheet.width),
       height: within([f, f + b, f + d, f + b + d], sheet.bottom, sheet.height),
     });
   });
-  return { pictures, shapes };
+  const objectOf = await pictureObjects(
+    page,
+    pictures.map(({ name }) => name),
+  );
+  return {
+    pictures: pictures.map(({ name, ...at }) => ({ ...at, object: objectOf(name) })),
+    shapes,
+  };
 }
 
 /** How many characters of text a page has, spaces aside. */

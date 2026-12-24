@@ -16,6 +16,7 @@ import {
   type Given,
   LOG,
   mindIdOf,
+  pagedRulesRunner,
   type RunRequest,
   runner,
   supportedFrom,
@@ -156,7 +157,7 @@ async function fileCheck(
 ) {
   const parts: { bytes: number; asked: string[] }[] = [];
   const judged: string[] = [];
-  const run = runner(async (agent, request) => {
+  const run = pagedRulesRunner(async (agent, request) => {
     const mindId = mindIdOf(request);
     let call = await called(agent, "check_mind_yourself", { mindId });
     for (let left = reports(); ; left -= 1) {

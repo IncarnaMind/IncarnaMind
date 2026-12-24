@@ -19,7 +19,7 @@ import {
 } from "./api";
 import { NotFoundError } from "./errors";
 import { resolveSearchScope, type ScopeSources } from "./scope";
-import { createUnsupportedFileWalls, type WorkWallOptions } from "./workWallFiles";
+import type { WorkWallOptions } from "./workWallFiles";
 
 export type { WorkWallOptions };
 
@@ -90,13 +90,6 @@ export function createWorkWall(options: WorkWallOptions) {
     if (folderId === null || folderId === NOT_IN_A_FOLDER_ID) return null;
     return library().wallOf(folderId);
   };
-  /** Snapshot lookup for the wall each unsupported file on disk sits behind (#4853). */
-  const unsupportedFileWalls = () =>
-    createUnsupportedFileWalls(
-      library().folders(),
-      () => linkedFolders.list?.(),
-      () => library().wallsOf(),
-    );
   // Behind a wall: filed in it or in a Folder inside it, or a file IncarnaMind wrote from one of
   // its Notes, wherever in its tree that Note is, and wherever the file was indexed again (a
   // Linked folder holding the Output location).
@@ -338,7 +331,6 @@ export function createWorkWall(options: WorkWallOptions) {
     resolveScope,
     folderIdsInScope,
     walledFolderId,
-    unsupportedFileWalls,
     walledDocument,
     walledDocuments,
     walledByDocument,

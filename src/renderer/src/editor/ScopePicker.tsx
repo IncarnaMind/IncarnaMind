@@ -19,6 +19,7 @@ import {
   LockLineIcon,
   MindLineIcon,
 } from "../components/icons";
+import { foldersAmongAlike } from "../documentPlaces";
 import { folderWallOf } from "../folders";
 import { useT } from "../i18n";
 import { useTextSearch } from "../libraryTextSearch";
@@ -216,6 +217,7 @@ export function ScopeChoiceList({
       : null;
   const tags = useAppStore((state) => state.tags);
   const documents = useAppStore((state) => state.documents);
+  const alike = useAppStore((state) => foldersAmongAlike(state.documents, state.linkedFolders));
   const assignments = useAppStore((state) => state.library?.assignments);
   const documentWalls = useAppStore((state) => state.library?.documentWalls);
   const minds = useAppStore((state) => state.minds);
@@ -380,6 +382,9 @@ export function ScopeChoiceList({
                   <ChoiceIcon choice={item} />
                 </span>
                 <span className="truncate">{item.name}</span>
+                {alike.has(item.id) && (
+                  <span className="scope-picker-path">{alike.get(item.id)}</span>
+                )}
                 {item.count !== undefined && (
                   <span data-testid="scope-choice-count" className="scope-picker-path">
                     {item.count === 0 ? t("scope.picker.empty.hint") : item.count}

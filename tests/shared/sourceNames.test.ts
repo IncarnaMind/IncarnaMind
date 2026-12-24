@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { citedSentences } from "../../src/shared/citedSentences";
-import { namesOneOf } from "../../src/shared/namedSources";
+import { citesSource } from "../../src/shared/namedSources";
 import { INLINE_NODE } from "../../src/shared/sentences";
 import { citedNameStretches, isNameNumber, onlyNamesItsSource } from "../../src/shared/sourceNames";
 
@@ -194,13 +194,13 @@ describe("an Answer's sentence that only names its source (#3093)", () => {
 describe("one rule for a file's extension (#3093)", () => {
   // protects=a Document's name keeps a number after a dot, a version or a date, and loses only an extension that starts with a letter, alike where a bracketed source is matched to a Document and where a sentence only names one; fails_when=a version or date is taken for an extension, or another Document's name is taken for this one; no_claim=which Citation the write then links.
   test.each([
-    ["Lease 2.1", ["Lease 2.pdf"], false],
-    ["Lease 2.1", ["Lease 2.1.pdf"], true],
-    ["Lease 2", ["Lease 2.pdf"], true],
-    ["Lease 2", ["Lease 2.1.pdf"], false],
-    ["附件2.1", ["附件2.pdf"], false],
-    ["附件2.1", ["附件2.1.pdf"], true],
-  ])("%s names one of %j: %s", (name, names, named) => {
-    expect(namesOneOf(name, names)).toBe(named);
+    ["Lease 2.1", "Lease 2.pdf", false],
+    ["Lease 2.1", "Lease 2.1.pdf", true],
+    ["Lease 2", "Lease 2.pdf", true],
+    ["Lease 2", "Lease 2.1.pdf", false],
+    ["附件2.1", "附件2.pdf", false],
+    ["附件2.1", "附件2.1.pdf", true],
+  ])("%s names %s: %s", (name, documentName, named) => {
+    expect(citesSource({ documentName }, { name, location: null })).toBe(named);
   });
 });

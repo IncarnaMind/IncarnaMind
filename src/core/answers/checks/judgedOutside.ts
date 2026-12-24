@@ -152,6 +152,7 @@ import {
 } from "./standing";
 import type { SumGap } from "./tableTotals";
 import { foundNoClaimIn } from "./textBox";
+import { takeUnkept, type UnkeptRuns } from "./unkeptRuns";
 import type { MindCheckScope } from "./verify";
 import { createTableCache, type TableCache, type TableClaim } from "./verifyTables";
 import { cellAround } from "./workbookCellTree";
@@ -1242,10 +1243,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         stands(check),
     );
   /** The sentences each run ended with no result kept, and whether it was the evidence's keeping. */
-  const unkeptByRun = new Map<
-    string,
-    { mindId: string; ids: Map<string, EndedUnkept["reason"]> }
-  >();
+  const unkeptByRun: UnkeptRuns<PendingUnkept>["unkept"] = new Map();
   const openingTies = createOpeningTies();
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
@@ -2867,44 +2865,24 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     /**
      * Marks any sentences still awaiting repair from unretainable evidence as not checked when a
      * check ends, and returns how many sentences ended with unkept evidence in this check (#3961).
+     * A check of only some sentences ends for those `within` it: the rest wait for their own.
      */
-    finalizeUnkept(mindId: string, share?: CheckShare, runKey?: string): number {
-      const isPrefix = runKey?.endsWith(":") ?? false;
-      const allRunKeys = () => [
-        ...new Set([...unrepairedByRun.keys(), ...unkeptByRun.keys(), ...prevInvalidByRun.keys()]),
-      ];
-      const keys =
-        runKey === undefined
-          ? allRunKeys()
-          : isPrefix
-            ? allRunKeys().filter((key) => key.startsWith(runKey))
-            : [runKey];
-      const pendingEntries: PendingUnkept[] = [];
-      const seenIds = new Set<string>();
-      for (const key of keys) {
-        const entries = unrepairedByRun.get(key);
-        let touched = false;
-        if (entries) {
-          for (const [id, entry] of entries) {
-            if (entry.mindId !== mindId) continue;
-            touched = true;
-            entries.delete(id);
-            if (!seenIds.has(id) && !share?.landed.has(id)) {
-              seenIds.add(id);
-              pendingEntries.push(entry);
-            }
-          }
-          if (entries.size === 0) unrepairedByRun.delete(key);
-        }
-        if (touched || runKey !== undefined) prevInvalidByRun.delete(key);
-      }
-      const partyUnkept = new Set<string>();
-      for (const key of keys) {
-        const ended = unkeptByRun.get(key);
-        if (!ended || ended.mindId !== mindId) continue;
-        for (const [id, reason] of ended.ids) if (reason === "evidence-unkept") partyUnkept.add(id);
-        unkeptByRun.delete(key);
-      }
+    finalizeUnkept(
+      mindId: string,
+      share?: CheckShare,
+      runKey?: string,
+      within?: SingleSentenceCheckScope,
+    ): number {
+      const inside =
+        within &&
+        content.read(
+          mindId,
+          (blocks) => new Set(narrowLinesOf(noteReadOf(blocks).lines, within).map(lineId)),
+        );
+      const { waiting: pendingEntries, ended: partyUnkept } = takeUnkept(
+        { unrepaired: unrepairedByRun, unkept: unkeptByRun, prevInvalid: prevInvalidByRun },
+        { mindId, runKey, landed: share?.landed, inside },
+      );
       if (pendingEntries.length === 0) return partyUnkept.size;
       const at = options.now().toISOString();
       const request = randomUUID();

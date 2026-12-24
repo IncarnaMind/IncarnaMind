@@ -4,11 +4,30 @@
  * (`readWorkbook(…, { layout })`); indexing never asks for it, so what is
  * stored and quoted doesn't depend on it.
  */
+import { parseCellRef, type UnitLabel } from "../../../shared/units";
 import type { DisplayValue } from "./numberDisplay";
 import type { CellStyle, FontStyle } from "./xlsxStyles";
 
 /** A cell's place as one number, row (from 1) by column (from 0): Excel has 16,384 columns. */
 export const cellIndex = (row: number, column: number): number => row * 16_384 + column;
+
+/** Adds what was worked out of a sheet's formulas, as a Unit's label holds it, by `cellIndex`. */
+export function placeWorked(
+  label: Pick<UnitLabel, "worked" | "workedNumbers" | "notWorked">,
+  cells: Map<number, string>,
+  numbers: Map<number, number>,
+  notWorked: Set<number>,
+): void {
+  const place = (ref: string, put: (index: number) => void) => {
+    const at = parseCellRef(ref);
+    if (at) put(cellIndex(at.row, at.column));
+  };
+  for (const [ref, text] of Object.entries(label.worked ?? {}))
+    place(ref, (at) => cells.set(at, text));
+  for (const [ref, number] of Object.entries(label.workedNumbers ?? {}))
+    place(ref, (at) => numbers.set(at, number));
+  for (const ref of label.notWorked ?? []) place(ref, (at) => notWorked.add(at));
+}
 
 /** A run of a cell's rich text, in its own font. */
 export interface TextRun {

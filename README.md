@@ -79,7 +79,7 @@ npm install && npm run dev
 | **Folders** | Link your folders, or file Documents in Folders of your own. |
 | **Meet** | A live transcript made on your computer, help during the call, and notes that cite who said what. Your AI can find and cite a meeting too. |
 | **Write and analyse** | Ask at the foot of a Note: your AI drafts there, charts your spreadsheets and works out figures from them, with its sources cited. With no AI connected you can still read, search, write and record. |
-| **Word** | Edit a Word file and export it as Word again: the parts you didn't touch stay exactly as they were, and your edits can go in as tracked changes. Or export a Note to Word with footnotes in eight citation styles. |
+| **Word** | Edit a Word file and export it as Word again: the parts you didn't touch stay exactly as they were, and your edits can go in as tracked changes. Or export a Note to Word with footnotes. |
 
 <details>
 <summary><b>More</b></summary>
@@ -126,10 +126,10 @@ You don't need an account. IncarnaMind reads your files where they are and chang
 | Your own AI in a note's conversation | It reads text copies of what you shared, in a folder on this computer. It can also act on this computer with its own tools (commands, files, the web), by your settings for it. IncarnaMind shows each step and what it asks you; it can't see or undo what those tools do |
 | Meeting audio | Transcribed on your computer, unless you choose a cloud service |
 | Finding papers, cloud transcription, cloud search | Only after you say yes |
-| Usage data and crash reports | Only if you turn them on, never with your files |
+| Usage data and crash reports | Test builds send usage data until you turn it off; release builds don't unless you turn it on. Crash reports only if you turn them on. Never with your files |
 | API keys | Your system's secure storage |
 
-Where a provider offers the choice, IncarnaMind asks it not to keep your requests. It can't make a provider comply. What each one sends, and how to turn it off, is in [docs/privacy.md](docs/privacy.md) and **Settings → Privacy**. For client work, read the [client data statement](docs/client-data-statement.md).
+What your AI's service keeps depends on your plan and settings there; IncarnaMind can't control it. Only for a model set up in an earlier version does IncarnaMind ask the provider, where it offers the choice, not to keep your requests. What each one sends, and how to turn it off, is in [docs/privacy.md](docs/privacy.md) and **Settings → Privacy**. For client work, read the [client data statement](docs/client-data-statement.md).
 
 <details>
 <summary><b>Questions</b></summary>

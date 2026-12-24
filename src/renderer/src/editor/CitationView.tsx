@@ -45,7 +45,7 @@ import {
 } from "../../../shared/locations";
 import { checkedByMe } from "../../../shared/signOffs";
 import { useAnswers } from "../answers";
-import { CallStartsContext, OtherCallsContext, useTranscriptStart } from "../callStarts";
+import { CallStartsContext, useTranscriptStart } from "../callStarts";
 import { useMindFormatting } from "../citationFormatting";
 import * as citationUpdate from "../citationUpdate";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
@@ -220,10 +220,7 @@ export function CitationView({
   const screens = useKeptScreens();
   const state = citationState(attributes, documents, kept, keptInside, screens);
   // A help reply's check never reads another call's Transcript, so Check again can't change it.
-  const otherCalls = useContext(OtherCallsContext);
-  const otherCall =
-    state.check === "not-checked" &&
-    (state.reason === "other-call" || otherCalls.has(state.documentId ?? ""));
+  const otherCall = state.check === "not-checked" && state.reason === "other-call";
   const liveVersion = useAppStore(
     (store) => store.documents.find((each) => each.id === state.documentId)?.contentHash,
   );

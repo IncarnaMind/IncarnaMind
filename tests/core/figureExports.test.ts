@@ -9,7 +9,7 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import type { Core, Document, MindExport, ReferencePatch } from "../../src/core";
 import { createElement, type NodeJSON } from "../../src/core/answers/blocks";
-import { questionContextOf } from "../../src/core/answers/context";
+import { readMind } from "../../src/core/answers/context";
 import { createContextCitations } from "../../src/core/answers/contextCitations";
 import type {
   CalculatedFigure,
@@ -385,7 +385,7 @@ describe("in a citation style", () => {
   });
 });
 
-describe("in Question context", () => {
+describe("in the Note as the AI reads it", () => {
   test("a figure reads as its shown text and (calculated), with its Analysis gone too; its inputs take no Citation ids", () => {
     const doc = new Y.Doc();
     const blocks = doc.getXmlFragment("blocks");
@@ -414,9 +414,9 @@ describe("in Question context", () => {
       }),
       createElement({ type: "question", content: [{ type: "text", text: "Why?" }] }),
     ]);
-    const { context } = questionContextOf(blocks, 1, undefined, null, createContextCitations());
-    expect(context.messages.at(-1)?.content).toBe(
-      "Revenue grew 20.4% (calculated) in 2025 [Acme Annual Report 2025, p. 5 · C1], to 1,482.6 (calculated) million.\n\nWhy?",
+    const { text } = readMind(blocks, "Margins", null, null, createContextCitations()).section();
+    expect(text).toContain(
+      "Revenue grew 20.4% (calculated) in 2025 [Acme Annual Report 2025, p. 5 · C1], to 1,482.6 (calculated) million.",
     );
   });
 });

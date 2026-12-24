@@ -18,7 +18,7 @@ export interface PictureShares {
 const MIN_AREA = 1 / 20;
 const MIN_SIDE = 1 / 10;
 /** A PDF's picture that fills its page is the page's background, or a scan under its own text. */
-const FILLS = 0.9;
+export const FILLS = 0.9;
 /** A page with no text and this many lines or shapes is drawn, not blank. */
 const DRAWN_SHAPES = 20;
 
@@ -85,19 +85,13 @@ export async function pdfDrawnPages(
   }
 }
 
-/**
- * Whether a picture stands on more than one page. pdf.js names a picture anew on each page until
- * it has met it a few times, and only then keeps one name for it ("g_…"), so the pages before are
- * told by the picture's own size in pixels.
- */
-function repeatedPictures(
-  pages: readonly (readonly DrawnPicture[])[],
-): (picture: DrawnPicture) => boolean {
-  const shared = new Set(
-    pages
-      .flat()
-      .filter(({ name }) => name.startsWith("g_"))
-      .map(({ pixels }) => pixels),
-  );
-  return ({ name, pixels }) => name.startsWith("g_") || (pixels !== "" && shared.has(pixels));
+/** Whether a picture stands on more than one page. */
+export function repeatedPictures(
+  pages: readonly (readonly Pick<DrawnPicture, "object">[])[],
+): (picture: Pick<DrawnPicture, "object">) => boolean {
+  const on = new Map<string, number>();
+  for (const page of pages)
+    for (const object of new Set(page.map((picture) => picture.object)))
+      on.set(object, (on.get(object) ?? 0) + 1);
+  return ({ object }) => object !== "" && (on.get(object) ?? 0) > 1;
 }

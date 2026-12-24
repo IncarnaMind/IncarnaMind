@@ -1,6 +1,5 @@
-import { joinUnits, numbersIn } from "../../shared/locations";
 import { cleanQuote } from "../../shared/quotedSpans";
-import { lostLigatures, type MatchOptions, type TextRange } from "../../shared/quoteMatch";
+import type { MatchOptions, TextRange } from "../../shared/quoteMatch";
 import { findQuoteInWindows, foundOnce, runSteps } from "../../shared/quoteWindows";
 import { sameRun } from "../../shared/units";
 import { withoutCellLabels } from "../answers/wideRows";
@@ -53,6 +52,8 @@ export interface CachedDocumentText {
   readonly units: readonly PageText[];
   readonly joinedText: string;
   readonly starts: readonly number[];
+  /** Where in its stored Unit each of `units` starts: one of a picture's words is a part of its own. */
+  readonly unitOffsets?: readonly number[];
   readonly matchOptions: Pick<MatchOptions, "lostLigatures" | "numbers">;
   readonly passages?: readonly ReportFilePassage[];
   readonly passageStarts?: readonly number[];
@@ -67,61 +68,6 @@ export interface PartitionedQuotePart {
     readonly at: { readonly start: number; readonly end: number };
   };
 }
-
-export function loadDocumentText(
-  documentId: string,
-  contentHash: string,
-  deps: {
-    pageTexts(
-      documentId: string,
-      contentHash: string,
-      from: number | null,
-      to: number | null,
-    ): readonly PageText[];
-    passagesOf(documentId: string): readonly ReportFilePassage[];
-    docCache?: Map<string, CachedDocumentText>;
-  },
-): CachedDocumentText {
-  const cacheKey = `${documentId}\n${contentHash}`;
-  const cached = deps.docCache?.get(cacheKey);
-  if (cached) return cached;
-  const text = joinedTextOf(deps.pageTexts(documentId, contentHash, null, null), () =>
-    deps.passagesOf(documentId),
-  );
-  const entry = judged(text, lostLigatures(text.joinedText));
-  deps.docCache?.set(cacheKey, entry);
-  return entry;
-}
-
-/** A Document's text as quotes are looked for in it, before whether it lost its f-ligatures is known. */
-export type JoinedText = Omit<CachedDocumentText, "matchOptions"> & {
-  readonly numbers: MatchOptions["numbers"];
-};
-
-/** Its Units' text joined, or, with no Units, its Passages' (#4392). */
-export function joinedTextOf(
-  units: readonly PageText[],
-  passagesOf: () => readonly ReportFilePassage[],
-): JoinedText {
-  if (units.length > 0) {
-    const joined = joinUnits(units);
-    return { units, joinedText: joined.text, starts: joined.starts, numbers: numbersIn(units) };
-  }
-  const passages = passagesOf();
-  let joinedText = "";
-  const passageStarts: number[] = [];
-  for (const passage of passages) {
-    if (joinedText.length > 0) joinedText += "\n\n";
-    passageStarts.push(joinedText.length);
-    joinedText += passage.text;
-  }
-  return { units: [], joinedText, starts: passageStarts, numbers: false, passages, passageStarts };
-}
-
-export const judged = (
-  { numbers, ...text }: JoinedText,
-  lostLigatures: boolean,
-): CachedDocumentText => ({ ...text, matchOptions: { lostLigatures, numbers } });
 
 export function findQuoteOnce(
   text: string,
@@ -207,7 +153,7 @@ export function unitSlicesForRange(docText: CachedDocumentText, range: TextRange
     const trimmed = raw.trim();
     if (trimmed === "") continue;
     const lead = raw.length - raw.trimStart().length;
-    const relStart = s - segStart + lead;
+    const relStart = (docText.unitOffsets?.[i] ?? 0) + s - segStart + lead;
     out.push({
       unit,
       page: unit.page,

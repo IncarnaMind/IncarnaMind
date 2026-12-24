@@ -15,7 +15,7 @@ import {
   namesOfMoving,
   undoMoves,
 } from "../../src/renderer/src/moves";
-import { scopeChips, scopeCounts } from "../../src/renderer/src/scope";
+import { scopeCounts } from "../../src/renderer/src/scope";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import {
   chosenScope,
@@ -120,41 +120,6 @@ describe("the composer's Search scope", () => {
     expect(filingFolder({ ...NO_SCOPE, tagIds: ["urgent"] }, "contracts")).toBe("contracts");
     expect(filingFolder(folder("board"), "contracts")).toBe("board");
     expect(filingFolder(NO_SCOPE, null)).toBeNull();
-  });
-});
-
-describe("a Search scope's chips", () => {
-  const library = {
-    folders: [],
-    groups: [group("live", "Vendor selection")],
-    deletedGroups: [group("gone", "Finance")],
-    tags: [],
-    documents: [],
-  };
-
-  test("a deleted Folder keeps its name, struck through; one never known says so", () => {
-    expect(
-      scopeChips(library, { folderIds: ["live", "gone", "unknown"], tagIds: [], documentIds: [] }),
-    ).toEqual([
-      {
-        kind: "folder",
-        id: "live",
-        name: "Vendor selection",
-        path: ["Vendor selection"],
-        deleted: false,
-        documentKind: null,
-        count: 0,
-      },
-      {
-        kind: "folder",
-        id: "gone",
-        name: "Finance",
-        path: [],
-        deleted: true,
-        documentKind: null,
-      },
-      { kind: "folder", id: "unknown", name: null, path: [], deleted: true, documentKind: null },
-    ]);
   });
 });
 

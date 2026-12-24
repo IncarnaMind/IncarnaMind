@@ -3,12 +3,10 @@ import type { ComponentType } from "react";
 import type { EditMenuState } from "../../../shared/bridge";
 import {
   type CommandId,
-  type CommandRecording,
   type Keys,
   MENU_COMMANDS,
   type MenuCommandId,
   type ShortcutKeys,
-  type Yours,
 } from "../../../shared/commands";
 import type { MessageKey } from "../../../shared/i18n";
 import type { ObjectKind, ObjectRef, Translate, Undoable } from "../objects";
@@ -82,10 +80,6 @@ export interface CommandContext {
    * one is offered only where the menu was given it (`needsHere`).
    */
   here?: Partial<Record<CommandId, () => void>>;
-  /** The assistant asked for it, whose reply says how it ended rather than a toast. */
-  assistant?: true;
-  /** The page of the Document in `focus` that the assistant was told is the source (#1554). */
-  page?: number;
   /** Text was selected in the Note last written in: what `appliesToText` commands act on. */
   textSelected?: true;
   /** The User picked the rows in `selection`; without it they are only the current row. */
@@ -142,17 +136,6 @@ export interface Command {
   enabled?(ctx: CommandContext): true | { reason: MessageKey };
   /** Undone with ⌘Z, or asked about first, naming what will be lost (rule 4). */
   reversible: true | { confirm: MessageKey };
-  /**
-   * Whether the assistant may run it (#1421). Left out, it may, as ⌘K runs it, on what it acts on
-   * (`appliesTo`): it asks first when it deletes (`destructive`) or can't be taken back
-   * (`reversible`). `false`: it acts on the assistant itself, on where the keyboard is or on how
-   * the User arranges their tabs, which an Answer can't, it waits for the User's choice in a
-   * file picker, or the core does it for the assistant under another command (Export as… is
-   * `mind.export`). `{ never }`: it is the User's alone; the assistant says where they change it.
-   */
-  assistant?: false | { never: Yours };
-  /** What it does to a recording, which decides whether the assistant asks first (#1421). */
-  recording?: CommandRecording;
   run(ctx: CommandContext): void | Undoable | Promise<Undoable | void>;
 }
 
@@ -233,26 +216,5 @@ export const commands = {
     const change = changeOf(await command.run(ctx));
     if (change) useUndo.getState().push(change);
     return change;
-  },
-
-  /**
-   * Starts a command as `run` does, but hands back what it changed, once it ends, rather than
-   * putting it on the undo stack, for the caller to put with other changes; or why it didn't
-   * start. A command that goes on, as a Check does, has started once this returns.
-   */
-  start(
-    id: CommandId,
-    given: Partial<CommandContext> = {},
-  ):
-    | { ran: true; change: Promise<Undoable | undefined> }
-    | { ran: false; why: "not-offered" | MessageKey } {
-    const command = registered.get(id);
-    if (!command) throw new Error(`There is no command ${id}.`);
-    const ctx = { ...NO_CONTEXT, ...given };
-    if (!offered(command, ctx)) return { ran: false, why: "not-offered" };
-    const enabled = command.enabled?.(ctx) ?? true;
-    if (enabled !== true) return { ran: false, why: enabled.reason };
-    const ran = new Promise<ReturnType<Command["run"]>>((resolve) => resolve(command.run(ctx)));
-    return { ran: true, change: ran.then(changeOf) };
   },
 };

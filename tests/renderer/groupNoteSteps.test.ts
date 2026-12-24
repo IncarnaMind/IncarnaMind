@@ -6,7 +6,6 @@
 import { describe, expect, test } from "vitest";
 import { AGENT_TOOLS, type NoteStep } from "../../src/core/api";
 import {
-  failedStepsOf,
   groupNoteSteps,
   isFailedStep,
   liveReadRun,
@@ -136,7 +135,7 @@ describe("groupNoteSteps (#3940)", () => {
     }
   });
 
-  // protects=failed Document reads and failed own steps are never swallowed into a read count and are returned by failedStepsOf; fails_when=a failed read merges into successful reads or vanishes
+  // protects=failed Document reads and failed own steps are never swallowed into a read count; fails_when=a failed read merges into successful reads or vanishes
   test("keeps failed reads and failed own steps visible outside grouped read runs", () => {
     const unreadable = failedRead("Corrupt scan.pdf");
     const retriedUnreadable = failedRead("Corrupt scan.pdf");
@@ -171,7 +170,6 @@ describe("groupNoteSteps (#3940)", () => {
       { kind: "step", step: failedOwn },
       { kind: "step", step: deniedOwn },
     ]);
-    expect(failedStepsOf(steps)).toEqual([unreadable, failedOwn]);
   });
 });
 

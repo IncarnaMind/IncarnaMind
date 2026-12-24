@@ -368,8 +368,8 @@ describe.each(["en", "zh-CN"] as const)("a part's reason (%s)", (language) => {
     const { documents } = useAppStore.getState();
     useAppStore.setState({
       documents: [
-        { id: "own", name: "Call", meetingMindId: "note" },
-        { id: "other", name: "Call", meetingMindId: "another" },
+        { id: "own", name: "Call", path: "/own/Call.vtt", meetingMindId: "note" },
+        { id: "other", name: "Call", path: "/other/Call.vtt", meetingMindId: "another" },
       ],
     } as never);
     try {

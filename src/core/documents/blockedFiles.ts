@@ -34,7 +34,7 @@ export async function openRefusal(path: string): Promise<BlockedWhy | null> {
  * The files the Library couldn't read. One another program holds is tried again every two
  * seconds, and `letGo` is told once it can be read; the rest wait for the Library's own retry.
  */
-export function createBlockedFiles(letGo: (path: string) => void, refusal = openRefusal) {
+export function createBlockedFiles(letGo: (path: string) => void) {
   const files = new Map<string, BlockedFile>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
@@ -43,7 +43,7 @@ export function createBlockedFiles(letGo: (path: string) => void, refusal = open
 
   const tryHeld = async () => {
     for (const path of held()) {
-      const why = await refusal(path);
+      const why = await openRefusal(path);
       if (closed) return;
       if (why === "held" || files.get(path)?.why !== "held") continue;
       files.delete(path);

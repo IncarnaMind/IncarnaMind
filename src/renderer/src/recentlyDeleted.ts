@@ -13,10 +13,11 @@ import {
   mutationProblem,
   onReadAgain,
   reapplyPendingOverlays,
-  withOverlay,
 } from "./mutate";
+import { changeStep } from "./mutationSteps";
+import { putBackInOrder } from "./putBack";
 import { useAppStore } from "./store";
-import { sayWhileSlow, type Undoable, useUndo } from "./undo";
+import { sayWhileSlow, useUndo } from "./undo";
 import { dropUnsentOfGoneNotes } from "./unsentWords";
 import { wallLines } from "./walls";
 
@@ -134,19 +135,14 @@ export async function restoreItems(items: readonly DeletedItem[]): Promise<void>
   if (items.length === 0) return;
   const before = useDeleted.getState().items ?? [];
   const restoringIds = new Set(items.map((item) => item.id));
-  const at = new Map(before.map((each, index) => [each.id, index]));
-  const placeOf = (item: DeletedItem) => at.get(item.id) ?? before.length;
   const takeOut = () =>
     useDeleted.setState((state) => ({
       items: state.items ? state.items.filter((each) => !restoringIds.has(each.id)) : state.items,
     }));
   const putBack = () =>
-    useDeleted.setState((state) => {
-      if (!state.items) return state;
-      const here = new Set(state.items.map((each) => each.id));
-      const back = [...state.items, ...items.filter((each) => !here.has(each.id))];
-      return { items: back.sort((a, b) => placeOf(a) - placeOf(b)) };
-    });
+    useDeleted.setState((state) =>
+      state.items ? { items: putBackInOrder(state.items, items, before) } : state,
+    );
 
   // A Folder restored to the top level, its parent still in Recently deleted, may leave a wall.
   const wallsBefore = new Map(
@@ -178,49 +174,25 @@ export async function restoreItems(items: readonly DeletedItem[]): Promise<void>
     );
 
   const control = createMutationControl();
-  const step: Undoable = {
+  const step = changeStep(control, {
     said: (t, cut) => {
       const message = restoredMessage(items, () => audio)(t, cut);
       const suffix = wallLines(t, null, leftWalls(audio));
       return suffix ? `${message}${t("text.sentenceBreak")}${suffix}` : message;
     },
     name: (t) => t("undo.name.restore"),
-    undo: async () => {
-      control.undone = true;
-      control.stopOverlay();
-      putBack();
-      await withOverlay(putBack, async () => {
-        if (!(await control.settled)) {
-          useUndo.getState().withdraw(step);
-          return;
-        }
-        try {
-          await slow(
-            (t) => t("object.deleting.count", { count: count() }),
-            async () => {
-              await deleteAgain(items);
-              await refresh();
-            },
-          );
-        } catch (error) {
-          takeOut();
-          throw error;
-        }
-      });
-      reapplyPendingOverlays();
-    },
-    redo: async () => {
-      takeOut();
-      try {
-        await withOverlay(takeOut, restore);
-      } catch (error) {
-        putBack();
-        reapplyPendingOverlays();
-        throw error;
-      }
-    },
-  };
-  control.onRefused = () => useUndo.getState().withdraw(step);
+    showBefore: putBack,
+    showAfter: takeOut,
+    sendBefore: () =>
+      slow(
+        (t) => t("object.deleting.count", { count: count() }),
+        async () => {
+          await deleteAgain(items);
+          await refresh();
+        },
+      ),
+    sendAfter: restore,
+  });
 
   await mutate({
     place: "deleted",

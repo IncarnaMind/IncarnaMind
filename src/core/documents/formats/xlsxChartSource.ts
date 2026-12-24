@@ -39,6 +39,15 @@ export {
 /** Maximum uncompressed XML bytes read for one chart part. */
 export const MAX_CHART_PART_BYTES = 8 * 1024 * 1024;
 
+type Bounds = Pick<ParsedArea, "top" | "bottom" | "left" | "right">;
+
+const spanning = (a: Bounds, b: Bounds): Bounds => ({
+  top: Math.min(a.top, b.top),
+  bottom: Math.max(a.bottom, b.bottom),
+  left: Math.min(a.left, b.left),
+  right: Math.max(a.right, b.right),
+});
+
 /** Builds a `ColourContext` for a workbook's DrawingML theme XML (falling back to Office defaults). */
 export function workbookColourContext(themeXml?: string): ColourContext {
   return { theme: readTheme(themeXml), map: DEFAULT_COLOUR_MAP };
@@ -132,19 +141,9 @@ export function createWorkbookChartResolver(
   const orientationOf = (areas: readonly ParsedArea[]): "rows" | "columns" | undefined => {
     const first = areas[0];
     if (!first) return undefined;
-    let minTop = first.top;
-    let maxBottom = first.bottom;
-    let minLeft = first.left;
-    let maxRight = first.right;
-    for (let i = 1; i < areas.length; i++) {
-      const area = areas[i] as ParsedArea;
-      if (area.top < minTop) minTop = area.top;
-      if (area.bottom > maxBottom) maxBottom = area.bottom;
-      if (area.left < minLeft) minLeft = area.left;
-      if (area.right > maxRight) maxRight = area.right;
-    }
-    const rowSpan = maxBottom - minTop;
-    const colSpan = maxRight - minLeft;
+    const span = areas.reduce<Bounds>(spanning, first);
+    const rowSpan = span.bottom - span.top;
+    const colSpan = span.right - span.left;
     if (rowSpan > 0 && colSpan === 0) return "rows";
     if (colSpan > 0 && rowSpan === 0) return "columns";
     return undefined;
@@ -155,18 +154,9 @@ export function createWorkbookChartResolver(
     if (!first) return null;
     const sheet = sheetOf(first.sheet);
     if (!sheet) return null;
-    let top = first.top;
-    let bottom = first.bottom;
-    let left = first.left;
-    let right = first.right;
-    for (let i = 1; i < areas.length; i++) {
-      const area = areas[i] as ParsedArea;
-      if (sheetOf(area.sheet) !== sheet) continue;
-      if (area.top < top) top = area.top;
-      if (area.bottom > bottom) bottom = area.bottom;
-      if (area.left < left) left = area.left;
-      if (area.right > right) right = area.right;
-    }
+    const { top, bottom, left, right } = areas
+      .filter((area) => sheetOf(area.sheet) === sheet)
+      .reduce<Bounds>(spanning, first);
     return { sheet: sheet.name, top, bottom, left, right };
   };
 

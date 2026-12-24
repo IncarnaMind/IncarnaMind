@@ -40,7 +40,8 @@ export {
   MAX_PLACE_EXCERPT_CHARS,
   trimPlaceExcerpt,
 };
-export const MAX_CLOSEST_PLACES = 5;
+
+const MAX_CLOSEST_PLACES = 5;
 
 const CANDIDATE_FETCH_LIMIT = 15;
 
@@ -55,20 +56,11 @@ export interface ClosestPlacesResult {
   readonly places: readonly ClosestPlace[];
   /** Number of Documents/Notes in reach that were not indexed yet or could not be read. */
   readonly unsearchedCount: number;
-  readonly durationMs: number;
 }
 
 export type ClosestCandidate =
-  | {
-      readonly kind: "document";
-      readonly hit: ClosestPassageHit;
-      readonly rank: number;
-    }
-  | {
-      readonly kind: "note";
-      readonly hit: ClosestMindBlockHit;
-      readonly rank: number;
-    };
+  | { readonly kind: "document"; readonly hit: ClosestPassageHit }
+  | { readonly kind: "note"; readonly hit: ClosestMindBlockHit };
 
 export interface NoteMarkdownCopy {
   readonly text: string;
@@ -92,7 +84,6 @@ export interface ClosestPlacesSearchDeps {
     limit: number,
   ): Promise<ClosestPassagesResult>;
   searchNotes?(query: string, mindIds: readonly string[], limit: number): ClosestMindBlocksResult;
-  nowMs?: () => number;
 }
 
 export interface ClosestPlacesResolveDeps {
@@ -104,39 +95,36 @@ export interface ClosestPlacesResolveDeps {
   readNoteCopy(mindId: string, inScopeDocumentIds: ReadonlySet<string>): NoteMarkdownCopy;
 }
 
+type DocumentEntry = Extract<ConversationFileEntry, { kind: "document" }>;
+type NoteEntry = Extract<ConversationFileEntry, { kind: "note" }>;
+
+const readOnce = <K, V extends object | null>(read: (key: K) => V) => {
+  const kept = new Map<K, V>();
+  return (key: K): V => {
+    const was = kept.get(key);
+    if (was !== undefined) return was;
+    const now = read(key);
+    kept.set(key, now);
+    return now;
+  };
+};
+
 /** Merges Document and Note hits, keeping Documents in fused order and interleaving stronger Notes by BM25. */
 function mergeCandidates(
   docHits: readonly ClosestPassageHit[],
   noteHits: readonly ClosestMindBlockHit[],
 ): ClosestCandidate[] {
-  if (noteHits.length === 0) {
-    return docHits.map((hit, rank) => ({ kind: "document", hit, rank }));
-  }
-  if (docHits.length === 0) {
-    return noteHits.map((hit, rank) => ({ kind: "note", hit, rank }));
-  }
   const merged: ClosestCandidate[] = [];
   let d = 0;
   let n = 0;
   while (d < docHits.length || n < noteHits.length) {
     const doc = docHits[d];
     const note = noteHits[n];
-    if (!note) {
-      if (doc) merged.push({ kind: "document", hit: doc, rank: merged.length });
-      d += 1;
-      continue;
-    }
-    if (!doc) {
-      merged.push({ kind: "note", hit: note, rank: merged.length });
+    if (note && (!doc || (doc.keywordScore !== null && note.keywordScore < doc.keywordScore))) {
+      merged.push({ kind: "note", hit: note });
       n += 1;
-      continue;
-    }
-    const noteWins = doc.keywordScore !== null && note.keywordScore < doc.keywordScore;
-    if (noteWins) {
-      merged.push({ kind: "note", hit: note, rank: merged.length });
-      n += 1;
-    } else {
-      merged.push({ kind: "document", hit: doc, rank: merged.length });
+    } else if (doc) {
+      merged.push({ kind: "document", hit: doc });
       d += 1;
     }
   }
@@ -155,47 +143,25 @@ export async function searchClosestCandidates(
   },
   deps: ClosestPlacesSearchDeps,
 ): Promise<ClosestSearchSnapshot> {
-  const now = deps.nowMs ?? (() => performance.now());
-  const startedAt = now();
-  const query = input.query.trim();
+  const startedAt = performance.now();
+  const query = boundClosestQuery(input.query.trim());
   const documentIds = [...input.reach.documentIds];
   const noteIds = [...input.reach.mindIds].filter((id) => id !== input.mindId);
-  if (query === "" || (documentIds.length === 0 && noteIds.length === 0)) {
-    return {
-      mindId: input.mindId,
-      candidates: [],
-      searchedDocumentIds: new Set(),
-      searchedMindIds: new Set(),
-      durationMs: Math.max(0, now() - startedAt),
-    };
-  }
-
-  const searchQuery = boundClosestQuery(query);
-  const queryTerms = keywordTerms(searchQuery);
-  const [docResult, noteResult] = await Promise.all([
-    documentIds.length > 0
-      ? deps.searchDocuments(searchQuery, documentIds, CANDIDATE_FETCH_LIMIT)
-      : Promise.resolve<ClosestPassagesResult>({
-          hits: [],
-          unsearchedDocuments: 0,
-          searchedDocumentIds: [],
-        }),
-    noteIds.length > 0 && deps.searchNotes
-      ? Promise.resolve(deps.searchNotes(searchQuery, noteIds, CANDIDATE_FETCH_LIMIT))
-      : Promise.resolve<ClosestMindBlocksResult>({
-          hits: [],
-          unsearchedMinds: 0,
-          searchedMindIds: [],
-        }),
+  const [documents, notes] = await Promise.all([
+    query !== "" && documentIds.length > 0
+      ? deps.searchDocuments(query, documentIds, CANDIDATE_FETCH_LIMIT)
+      : null,
+    query !== "" && noteIds.length > 0
+      ? deps.searchNotes?.(query, noteIds, CANDIDATE_FETCH_LIMIT)
+      : null,
   ]);
-
   return {
     mindId: input.mindId,
-    candidates: mergeCandidates(docResult.hits, noteResult.hits),
-    searchedDocumentIds: new Set(docResult.searchedDocumentIds),
-    searchedMindIds: new Set(noteResult.searchedMindIds),
-    durationMs: Math.max(0, now() - startedAt),
-    queryTerms,
+    candidates: mergeCandidates(documents?.hits ?? [], notes?.hits ?? []),
+    searchedDocumentIds: new Set(documents?.searchedDocumentIds),
+    searchedMindIds: new Set(notes?.searchedMindIds),
+    durationMs: Math.max(0, performance.now() - startedAt),
+    queryTerms: keywordTerms(query),
   };
 }
 
@@ -209,120 +175,75 @@ export function resolveClosestPlaces(
   savedLayout: HeldLayout | undefined,
   reach: ConversationReachSnapshot,
   deps: ClosestPlacesResolveDeps,
-  limit = MAX_CLOSEST_PLACES,
 ): ClosestPlacesResult {
-  const docEntries = new Map<string, Extract<ConversationFileEntry, { kind: "document" }>>();
-  const noteEntries = new Map<string, Extract<ConversationFileEntry, { kind: "note" }>>();
-  if (savedLayout) {
-    for (const entry of savedLayout.plan.entries) {
-      if (entry.kind === "document") docEntries.set(entry.documentId, entry);
-      else noteEntries.set(entry.mindId, entry);
-    }
+  const docEntries = new Map<string, DocumentEntry>();
+  const noteEntries = new Map<string, NoteEntry>();
+  for (const entry of savedLayout?.plan.entries ?? []) {
+    if (entry.kind === "document") docEntries.set(entry.documentId, entry);
+    else noteEntries.set(entry.mindId, entry);
   }
   const unsearchedCount = countUnsearchedAtDelivery(snapshot, docEntries, reach);
-  if (!savedLayout || snapshot.candidates.length === 0 || limit <= 0) {
-    return {
-      places: [],
-      unsearchedCount,
-      durationMs: snapshot.durationMs,
-    };
-  }
 
-  const blockCache = new Map<string, readonly LaidOutCopyBlock[] | null>();
-  const blocksFor = (entry: Extract<ConversationFileEntry, { kind: "document" }>) => {
-    if (blockCache.has(entry.documentId)) return blockCache.get(entry.documentId) ?? null;
-    const liveHash = deps.currentDocumentHash?.(entry.documentId);
-    if (liveHash !== undefined && liveHash !== null && liveHash !== entry.contentHash) {
-      blockCache.set(entry.documentId, null);
-      return null;
-    }
-    const units = deps.readUnits(entry.documentId);
+  const blocksOf = readOnce((entry: DocumentEntry): readonly LaidOutCopyBlock[] | null => {
+    const { documentId, contentHash, notRead } = entry;
+    if ((deps.currentDocumentHash?.(documentId) ?? contentHash) !== contentHash) return null;
+    const units = deps.readUnits(documentId);
     if (units.length > 0) {
-      const blocks = formatDocumentUnitBlocks(
-        units,
-        deps.speakersOf?.(entry.documentId),
-        entry.notRead,
-      );
-      blockCache.set(entry.documentId, blocks);
-      return blocks;
+      return formatDocumentUnitBlocks(units, deps.speakersOf?.(documentId), notRead);
     }
-    const fallback = deps.readFallbackPassages?.(entry.documentId) ?? [];
-    if (fallback.some((each) => each.contentHash && each.contentHash !== entry.contentHash)) {
-      blockCache.set(entry.documentId, null);
-      return null;
-    }
-    const blocks = formatFallbackPassageBlocks(fallback, entry.notRead);
-    blockCache.set(entry.documentId, blocks);
-    return blocks;
+    const fallback = deps.readFallbackPassages?.(documentId) ?? [];
+    return fallback.some((each) => each.contentHash && each.contentHash !== contentHash)
+      ? null
+      : formatFallbackPassageBlocks(fallback, notRead);
+  });
+  const copyOf = readOnce((mindId: string) => {
+    const copy = deps.readNoteCopy(mindId, reach.documentIds);
+    return { ...copy, lines: copy.text.split("\n") };
+  });
+  const onDisk = <E extends ConversationFileEntry>(entry: E | undefined): E | null =>
+    entry && !savedLayout?.earlier?.has(foldFileKey(entry.fullRelPath)) ? entry : null;
+
+  const placeInDocument = (hit: ClosestPassageHit): ClosestPlace | null => {
+    const entry = onDisk(docEntries.get(hit.documentId));
+    if (!entry || !reach.documentIds.has(hit.documentId)) return null;
+    if (readTranscriptKey(entry.contentKey) !== null) return null;
+    if (entry.contentHash !== hit.contentHash) return null;
+    const blocks = blocksOf(entry);
+    const located = blocks && locatePassageInBlocks(blocks, hit, snapshot.queryTerms);
+    if (!located) return null;
+    const { line, location, excerptText } = located;
+    return {
+      path: entry.fullRelPath,
+      line,
+      ...(location && { location }),
+      text: trimPlaceExcerpt(excerptText ?? hit.text),
+    };
+  };
+  const placeInNote = (hit: ClosestMindBlockHit): ClosestPlace | null => {
+    const entry = onDisk(noteEntries.get(hit.mindId));
+    if (!entry || !reach.mindIds.has(hit.mindId)) return null;
+    const { text, lines, blockRanges, headings } = copyOf(hit.mindId);
+    if (!noteTextMatchesKey(entry.contentKey, text)) return null;
+    const range = blockRanges.get(hit.blockId);
+    const excerpt = excerptForBlockRange(lines, range);
+    if (!range || excerpt === null) return null;
+    const location = formatSectionLocation(
+      headings ? headingAboveLine(headings, range.startLine) : hit.heading,
+    );
+    return {
+      path: entry.fullRelPath,
+      line: range.startLine,
+      ...(location && { location }),
+      text: excerpt,
+    };
   };
 
-  const noteCopyCache = new Map<
-    string,
-    { readonly copy: NoteMarkdownCopy; readonly lines: string[] }
-  >();
-  const earlier = savedLayout.earlier;
-  const places: ClosestPlace[] = [];
-  const seenKey = new Set<string>();
-
-  for (const candidate of snapshot.candidates) {
-    if (places.length >= limit) break;
-    if (candidate.kind === "document") {
-      const { hit } = candidate;
-      if (!reach.documentIds.has(hit.documentId)) continue;
-      const entry = docEntries.get(hit.documentId);
-      if (!entry) continue;
-      if (earlier?.has(foldFileKey(entry.fullRelPath))) continue;
-      if (readTranscriptKey(entry.contentKey) !== null) continue;
-      if (entry.contentHash !== hit.contentHash) continue;
-      const blocks = blocksFor(entry);
-      if (!blocks) continue;
-      const located = locatePassageInBlocks(blocks, hit, snapshot.queryTerms);
-      if (!located) continue;
-      const dedupe = `${entry.fullRelPath}:${located.line}`;
-      if (seenKey.has(dedupe)) continue;
-      seenKey.add(dedupe);
-      places.push({
-        path: entry.fullRelPath,
-        line: located.line,
-        ...(located.location && { location: located.location }),
-        text: trimPlaceExcerpt(located.excerptText ?? hit.text),
-      });
-    } else {
-      const { hit } = candidate;
-      if (!reach.mindIds.has(hit.mindId)) continue;
-      const entry = noteEntries.get(hit.mindId);
-      if (!entry) continue;
-      if (earlier?.has(foldFileKey(entry.fullRelPath))) continue;
-      let cached = noteCopyCache.get(hit.mindId);
-      if (cached === undefined) {
-        const copy = deps.readNoteCopy(hit.mindId, reach.documentIds);
-        cached = { copy, lines: copy.text.split("\n") };
-        noteCopyCache.set(hit.mindId, cached);
-      }
-      if (!noteTextMatchesKey(entry.contentKey, cached.copy.text)) continue;
-      const range = cached.copy.blockRanges.get(hit.blockId);
-      const excerpt = excerptForBlockRange(cached.lines, range);
-      if (!range || excerpt === null) continue;
-      const dedupe = `${entry.fullRelPath}:${range.startLine}`;
-      if (seenKey.has(dedupe)) continue;
-      seenKey.add(dedupe);
-      const heading =
-        cached.copy.headings !== undefined
-          ? headingAboveLine(cached.copy.headings, range.startLine)
-          : hit.heading;
-      const location = formatSectionLocation(heading);
-      places.push({
-        path: entry.fullRelPath,
-        line: range.startLine,
-        ...(location && { location }),
-        text: excerpt,
-      });
-    }
+  const places = new Map<string, ClosestPlace>();
+  for (const { kind, hit } of snapshot.candidates) {
+    if (places.size >= MAX_CLOSEST_PLACES) break;
+    const place = kind === "document" ? placeInDocument(hit) : placeInNote(hit);
+    const key = place && `${place.path}:${place.line}`;
+    if (key && !places.has(key)) places.set(key, place);
   }
-
-  return {
-    places,
-    unsearchedCount,
-    durationMs: snapshot.durationMs,
-  };
+  return { places: [...places.values()], unsearchedCount };
 }

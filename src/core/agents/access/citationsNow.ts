@@ -1,6 +1,11 @@
 import { liveDocumentOf, withShownName } from "../../../shared/citations";
 import type { Citation, CitationRecheck, NoteCitation } from "../../api";
-import { type AgentCitation, citeTag, unlinkedReplyCitationEntry } from "../citations";
+import {
+  type AgentCitation,
+  citeTag,
+  uncheckedCitation,
+  unlinkedReplyCitationEntry,
+} from "../citations";
 import { parseSentenceHandle, sentenceRefTag } from "../inlineCitations";
 import type { AccessStage4 } from "./base";
 import type { createCallFormat } from "./callFormat";
@@ -9,16 +14,26 @@ import type { createCitationTokens } from "./citationTokens";
 import type { AgentCheckedCitation } from "./readTypes";
 import type { createAccessScope } from "./scope";
 
-const unknownEntry = (token: string): { report: AgentCheckedCitation; citation: null } => ({
-  report: {
-    cite: citeTag(token),
-    check: "unknown",
-    document: null,
-    location: null,
-    quote: null,
-    changed: false,
-  },
+type CitationNow = { report: AgentCheckedCitation; citation: Citation | null };
+
+const unknownEntry = (token: string): CitationNow => ({
+  report: uncheckedCitation(citeTag(token)),
   citation: null,
+});
+
+/** Anything but found or can't be checked is not found, in the terms a report uses. */
+const shownCheck = (check: string): "found" | "cant-check" | "not-found" =>
+  check === "found" || check === "cant-check" ? check : "not-found";
+
+const asCited = (kept: AgentCitation): Omit<Citation, "check" | "checkReason"> => ({
+  passageId: kept.passageId,
+  documentId: kept.documentId,
+  documentName: kept.documentName,
+  contentHash: kept.contentHash,
+  pageFrom: kept.pageFrom,
+  pageTo: kept.pageTo,
+  location: kept.location,
+  quote: kept.quote,
 });
 
 const recheckCitationEntry = (
@@ -30,7 +45,7 @@ const recheckCitationEntry = (
   base: Citation,
   quote: string,
   shownQuote: string,
-): { report: AgentCheckedCitation; citation: Citation } => {
+): CitationNow => {
   const now = deps.recheck({
     documentId: targetDocumentId,
     quote,
@@ -38,7 +53,7 @@ const recheckCitationEntry = (
     pageTo: base.pageTo,
     location: base.location,
   });
-  const check = now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
+  const check = shownCheck(now.check);
   const liveCitation: Citation =
     check === "found" && now.contentHash !== null
       ? {
@@ -96,7 +111,7 @@ export function createCitationsNow(
   return function citationsNow(
     tokens: readonly string[],
     stored?: ReadonlyMap<string, NoteCitation>,
-  ): { report: AgentCheckedCitation; citation: Citation | null }[] {
+  ): CitationNow[] {
     const pairing = deps.reachOf(pairingId);
     const inScope = new Set(scopeOf(pairing, undefined));
     const live = deps.liveDocuments();
@@ -116,53 +131,30 @@ export function createCitationsNow(
       if (sentence) {
         const resolved = resolveLiveSentenceHandle(pairing, inScope, sentence);
         const cite = sentenceRefTag(sentence);
-        if (resolved.citation && resolved.passage) {
-          const check =
-            resolved.status === "found" || resolved.status === "cant-check"
-              ? resolved.status
-              : "not-found";
+        const { citation, passage } = resolved;
+        if (citation && passage) {
+          const { location, pageFrom, pageTo, quote } = citation;
           return {
             report: {
               cite,
-              check,
-              document: resolved.citation.documentName,
-              location: label(
-                resolved.citation.location,
-                resolved.citation.pageFrom,
-                resolved.citation.pageTo,
-                resolved.passage.documentId,
-                resolved.citation.quote,
-              ),
-              quote: resolved.citation.quote,
+              check: shownCheck(resolved.status),
+              document: citation.documentName,
+              location: label(location, pageFrom, pageTo, passage.documentId, quote),
+              quote,
               changed: resolved.changed,
             },
-            citation: resolved.citation,
+            citation,
           };
         }
-        if (resolved.status === "changed") {
-          return {
-            report: {
-              cite,
-              check: "not-found",
-              document: resolved.document,
-              location: null,
-              quote: null,
-              changed: true,
-            },
-            citation: null,
-          };
-        }
-        return {
-          report: {
-            cite,
-            check: "unknown",
-            document: null,
-            location: null,
-            quote: null,
-            changed: false,
-          },
-          citation: null,
-        };
+        const report =
+          resolved.status === "changed"
+            ? uncheckedCitation(cite, {
+                check: "not-found",
+                document: resolved.document,
+                changed: true,
+              })
+            : uncheckedCitation(cite);
+        return { report, citation: null };
       }
       const kept = deps.citations.find(pairing.id, token);
       if (kept) {
@@ -176,18 +168,7 @@ export function createCitationsNow(
             token,
             replacement.id,
             documentName,
-            {
-              passageId: kept.passageId,
-              documentId: replacement.id,
-              documentName,
-              contentHash: kept.contentHash,
-              pageFrom: kept.pageFrom,
-              pageTo: kept.pageTo,
-              location: kept.location,
-              quote: kept.quote,
-              check: "not-found",
-              checkReason: null,
-            },
+            { ...asCited(kept), check: "not-found", checkReason: null },
             kept.quote,
             kept.quote,
           );
@@ -196,19 +177,12 @@ export function createCitationsNow(
           const { report, found } = checkToken(pairing, inScope, live, token, recheck);
           if (found) return { report, citation: found };
           const now = recheck(kept);
-          const check = now.check === "cant-check" ? "cant-check" : "not-found";
           return {
             report,
             citation: {
-              passageId: kept.passageId,
-              documentId: kept.documentId,
+              ...asCited(kept),
               documentName: withShownName(kept, live).documentName,
-              contentHash: kept.contentHash,
-              pageFrom: kept.pageFrom,
-              pageTo: kept.pageTo,
-              location: kept.location,
-              quote: kept.quote,
-              check,
+              check: now.check === "cant-check" ? "cant-check" : "not-found",
               checkReason: now.checkReason,
             },
           };
@@ -230,14 +204,7 @@ export function createCitationsNow(
         if (!citation.documentId) {
           const check = citation.check === "cant-check" ? "cant-check" : "not-found";
           return {
-            report: {
-              cite: citeTag(token),
-              check,
-              document: null,
-              location: null,
-              quote: saved.quote || null,
-              changed: false,
-            },
+            report: uncheckedCitation(citeTag(token), { check, quote: saved.quote || null }),
             citation,
           };
         }
@@ -256,14 +223,11 @@ export function createCitationsNow(
             const check = citation.check === "cant-check" ? "cant-check" : "not-found";
             const liveHash = liveById.get(targetDocumentId)?.contentHash ?? null;
             return {
-              report: {
-                cite: citeTag(token),
+              report: uncheckedCitation(citeTag(token), {
                 check,
                 document: documentName,
-                location: null,
-                quote: null,
                 changed: liveHash !== null && liveHash !== citation.contentHash,
-              },
+              }),
               citation: {
                 ...citation,
                 documentId: targetDocumentId,

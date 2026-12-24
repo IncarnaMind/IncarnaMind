@@ -19,25 +19,17 @@ import {
   CHART_NODE,
   type CitationAttributes,
   type CitationCheck,
-  WORD_CHANGE_ID,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
 import { isAppRecordLine } from "../../../shared/appRecordLines";
-import {
-  chartCheckText,
-  chartPoints,
-  fromAnalysisOnly,
-  givesValue,
-  gridOfTable,
-  readChart,
-  type SourceGrid,
-} from "../../../shared/charts";
+import { chartCheckText, chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import {
   type CheckedSentence,
   checkedSentence,
   type KeptMark,
   keptOn,
 } from "../../../shared/claimChecks";
+import { isDash } from "../../../shared/dashCells";
 import { emptyHealth } from "../../../shared/emptyHealth";
 import { readTableBinding } from "../../../shared/figureRuns";
 import { isLeftOut } from "../../../shared/mailThread";
@@ -79,19 +71,10 @@ import {
   rowsLeftOutIn,
   tablesIn,
 } from "./rowResults";
+import { inValueCell, noFigureCells } from "./tableGrids";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
-
-export const HEALTH_PARTS = [
-  "found",
-  "notFound",
-  "unsupported",
-  "contradicted",
-  "toCheck",
-  "noCitation",
-] as const;
-export type HealthPart = (typeof HEALTH_PARTS)[number];
 
 /**
  * Blocks whose text isn't counted: a table's header cell among them, which names its column or
@@ -184,22 +167,6 @@ const inBlocks = (
   return false;
 };
 
-/** Each table's grid, read once while the table stays the same. */
-const grids = new WeakMap<ProseMirrorNode, SourceGrid>();
-
-/** Whether the paragraph at `pos` is in a table's value cell (`givesValue`), as the core reads it. */
-function inValueCell(doc: ProseMirrorNode, pos: number): boolean {
-  const $pos = doc.resolve(pos);
-  for (let depth = $pos.depth - 2; depth > 0; depth--) {
-    const table = $pos.node(depth);
-    if (table.type.name !== "table") continue;
-    const grid = grids.get(table) ?? gridOfTable(table.toJSON(), WORD_CHANGE_ID);
-    grids.set(table, grid);
-    return givesValue(grid, $pos.index(depth), $pos.index(depth + 1));
-  }
-  return false;
-}
-
 const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   let holds = false;
   paragraph.forEach((child) => {
@@ -259,6 +226,9 @@ function eachSentence(
     { colHeading: string; column: number; rowCells: WorkbookRowCell[] }
   >();
   let tableHeadings: string[] = [];
+  let tableAt: { node: ProseMirrorNode; pos: number } | null = null;
+  const inNoFigureCell = (cellPos: number | null) =>
+    tableAt !== null && cellPos !== null && noFigureCells(tableAt.node).has(cellPos - tableAt.pos);
   const walk = (
     node: ProseMirrorNode,
     pos: number,
@@ -269,9 +239,12 @@ function eachSentence(
     const descend = () => {
       const nextTable = table || node.type.name === "table";
       const nextCellPos = node.type.name === "tableCell" ? pos : cellPos;
+      const outer = tableAt;
+      if (node.type.name === "table") tableAt = { node, pos };
       node.forEach((child, offset) => {
         walk(child, pos + 1 + offset, blockId, nextTable, nextCellPos);
       });
+      tableAt = outer;
     };
     const descendToTables = () => {
       for (const [inner, at] of tablesIn(node, pos)) walk(inner, at, blockId, true, null);
@@ -477,6 +450,7 @@ function eachSentence(
       const { hasFigures } = sentence;
       const claim = claimOverlapping(input.claims, disjointClaims, from, to);
       if (claim === null && isLeftOut(leftOut, sentence.from - 1)) continue;
+      if (claim === null && perCellWorkbook && isDash(words) && inNoFigureCell(cellPos)) continue;
       if (
         perCellWorkbook &&
         cellInfo &&
@@ -581,8 +555,8 @@ export interface HealthSummary {
   /** The covered claims a check found supported. */
   supported: number;
   /**
-   * What needs a look: the claims, counted once each however many things are wrong with one
-   * (D276), and the Citations not found on them, which the reason names separately (#1941).
+   * What needs a look: the claims, counted once each however many things are wrong with one,
+   * and the Citations not found on them, which the reason names separately (#1941).
    */
   look: { claims: number; contradicted: number; unsupported: number; notFound: number };
   /** The claims nothing has checked yet. */

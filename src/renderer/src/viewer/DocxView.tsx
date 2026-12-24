@@ -12,9 +12,10 @@ import type { ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
 import { markAnnotationsInDom, unmarkAnnotationsInDom } from "./annotationMarks";
 import { useCitedArea, useCitedAreaFailure } from "./citedArea";
-import { renderWord } from "./docxDraw";
+import { type DrawnWord, renderWord } from "./docxDraw";
 import { readEarlierCheck, useDocxNotes } from "./docxEarlierNotes";
-import { type DocxComment, fixSymbols, NOTE_GAP, NOTE_WIDTH, takeComments } from "./docxPages";
+import { type DocxComment, fitZoom, fixSymbols, PADDING, takeComments } from "./docxPages";
+import { useQuotedPictures } from "./docxPictureQuote";
 import {
   markQuote,
   quoteNodesIn,
@@ -45,8 +46,7 @@ const CLASS_NAME = "docx";
 const styleClass = (id: string) =>
   `${CLASS_NAME}_${id.replace(/[ .]+/g, "-").replace(/[&]+/g, "and").toLowerCase()}`;
 
-/** Space around the pages, and between a quote's line and its mark, in CSS pixels. */
-const PADDING = 24;
+/** Space between a quote's line and its mark, in CSS pixels. */
 const MARK_GAP = 12;
 /** Room the mark, without its label, keeps from the page's right edge. */
 const MARK_ROOM = 40;
@@ -58,18 +58,6 @@ interface Loaded {
   docx: DocxResult;
   /** The `w:id`s of the comments an earlier check's export left in it. */
   earlierCheck: ReadonlySet<string>;
-}
-
-/**
- * The zoom that fits the drawn pages to the width there is beside the
- * outline, if it is open, never larger than they are; with the comments'
- * margin beside them, if they have comments, as Word shows it.
- */
-function fitZoom(outer: HTMLElement | null, body: HTMLElement, notes: boolean): number {
-  const page = body.querySelector<HTMLElement>(`section.${CLASS_NAME}`);
-  if (!outer || !page || page.offsetWidth === 0) return 1;
-  const width = page.offsetWidth + (notes ? NOTE_GAP + NOTE_WIDTH : 0);
-  return Math.min(1, Math.max(0.05, (outer.clientWidth - 2 * PADDING) / width));
 }
 
 const read = async (bytes: Uint8Array): Promise<Loaded> => ({
@@ -139,6 +127,7 @@ function DocxPages({
   const [current, setCurrent] = useState<number | null>(null);
   /** The quotes' highlights, drawn again at each open. */
   const [drawn, setDrawn] = useState<HTMLElement[]>([]);
+  const [word, setWord] = useState<DrawnWord | null>(null);
   const [place, setPlace] = useState<MarkPlace | null>(null);
   const mark = useMemo(() => quoteMarkOf(target.citation), [target.citation]);
   const comments = useRef<DocxComment[]>([]);
@@ -196,7 +185,7 @@ function DocxPages({
       renderAltChunks: false,
       trimXmlDeclaration: true,
     }).then(
-      () => {
+      (file) => {
         if (cancelled) return;
         // Links open in the User's browser (the main process sends new windows there).
         for (const link of body.querySelectorAll<HTMLAnchorElement>("a[href]")) {
@@ -214,6 +203,7 @@ function DocxPages({
         takeNotes(takeComments(body, CLASS_NAME, (author) => t("viewer.docx.comment", { author })));
         // Fitted before anything is placed or scrolled to.
         setZoom(fitZoom(scroller.current, body, comments.current.length > 0));
+        setWord(file);
         setRendered("yes");
       },
       (error: unknown) => {
@@ -340,21 +330,20 @@ function DocxPages({
     if (section?.heading) setCurrent(headingElements().indexOf(section.heading));
     // Go to the quote, or else to the cited section, or the paragraph a Mind's caret is in
     // (#736), or the top.
-    const container = scroller.current;
-    if (!container) return;
     const at =
       placed && placed.place === target.wordPlace && placed.target
         ? drawnAt(body, `section.${CLASS_NAME}`, placed.place, placed.target)
         : null;
     const anchor = found?.[0] ?? section?.heading ?? at;
-    if (anchor) {
-      const top =
-        anchor.getBoundingClientRect().top -
-        container.getBoundingClientRect().top +
-        container.scrollTop;
-      const above = found || anchor === at ? container.clientHeight / 3 : PADDING;
-      container.scrollTop = Math.max(0, top - above);
-    } else container.scrollTop = 0;
+    const container = scroller.current;
+    if (!container) return;
+    if (!anchor) container.scrollTop = 0;
+    else
+      scrollToElement(
+        container,
+        anchor,
+        found || anchor === at ? container.clientHeight / 3 : PADDING,
+      );
   }, [
     rendered,
     citedSection,
@@ -364,6 +353,16 @@ function DocxPages({
     target.wordPlace,
     placed,
   ]);
+
+  useQuotedPictures({
+    document: useVersionContentHash() === null ? document : null,
+    word,
+    body: host,
+    scroller,
+    target,
+    section: citedSection,
+    outlined: setDrawn,
+  });
 
   const { step, stepper } = useQuoteSteps({ target, root: host, drawn });
   // The mark sits beside the quote the viewer is on, whose highlights are washed in full.

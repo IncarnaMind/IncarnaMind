@@ -43,6 +43,7 @@ import {
   resolveRequested,
   unitLocation,
 } from "../../shared/locations";
+import { ownPart, partsOfPassage } from "../../shared/pictureText";
 import { cleanQuote } from "../../shared/quotedSpans";
 import {
   findQuote,
@@ -113,6 +114,7 @@ import {
   titleRowsOf,
 } from "./quotedWords";
 import { readDocumentPages } from "./readDocumentPages";
+import { toldOfPicture } from "./readFromPicture";
 import { notOnPages, type RecheckDocuments } from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
@@ -154,9 +156,9 @@ const commentMark = (author: string | null) =>
 /** How a Document's text is matched: whether it lost its f-ligatures; `near`: where to look first. */
 export type Matching = Pick<MatchOptions, "lostLigatures"> & { near?: TextRange };
 
-/** How quotes are matched in a Document's text, from all of it (its Units, as stored). */
+/** How quotes are matched in a Document's text, from all of it but its pictures' words (its Units, as stored). */
 export const matchingOf = (units: readonly PageText[]): Matching => ({
-  lostLigatures: lostLigatures(units.map((unit) => unit.text).join("\n")),
+  lostLigatures: lostLigatures(units.map((unit) => ownPart(unit).text).join("\n")),
 });
 
 /** The Units a Citation names, by number: both null for a whole TXT or Markdown file stored before Units. */
@@ -2842,15 +2844,13 @@ export function createCitationSession(
     };
     const formatted = found.map((passage): ShownPassage => {
       const range = { pageFrom: passage.pageFrom, pageTo: passage.pageTo };
-      const units =
-        passage.pageFrom !== null && passage.pageTo !== null
-          ? documents.pageTexts(
-              passage.documentId,
-              passage.contentHash,
-              passage.pageFrom,
-              passage.pageTo,
-            )
-          : [];
+      const { documentId, contentHash, pageFrom, pageTo } = passage;
+      const units = partsOfPassage(
+        passage,
+        pageFrom !== null && pageTo !== null
+          ? documents.pageTexts(documentId, contentHash, pageFrom, pageTo)
+          : [],
+      );
       const severalSections =
         units.every((unit) => unit.kind === "section") &&
         new Set(units.map((unit) => JSON.stringify([unit.label?.path ?? [], unitLocation(unit)])))
@@ -2876,7 +2876,7 @@ export function createCitationSession(
               speakers,
             ),
       );
-      const text = withUnsureMarks(plain, units);
+      const text = toldOfPicture(withUnsureMarks(plain, units), units);
       const notCited = documents.citationSource(passage.passageId)?.notCited ?? false;
       // What later requests offer for citing is what was shown here: never a Passage no record may name.
       if (!notCited && !measuring) {

@@ -259,7 +259,6 @@ export const proposalCommands: readonly Command[] = [
   {
     id: "edit.markAsMine",
     label: "editor.ai.markAsMine",
-    assistant: { never: "authorship" },
     group: "main",
     appliesToText: true,
     // ⌘Z, or Undo on its line, takes it back.

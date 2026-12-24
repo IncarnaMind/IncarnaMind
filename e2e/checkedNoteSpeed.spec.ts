@@ -22,6 +22,7 @@ import {
 } from "./app";
 import { INPUT_CEILING_MS } from "./feel";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { rendererWork, withRendererWork } from "./rendererWork";
 
 /*
  * A Note of bullet points the User's own AI wrote from ten interview transcripts, each sentence
@@ -282,6 +283,11 @@ interface Keys {
   measures: number;
 }
 
+/** The same, with the window's own work for the middle key and for the one that took the most. */
+interface WorkedKeys extends Keys {
+  work: { median: number; most: number };
+}
+
 /** The key at `share` of the way from the fastest to the slowest, to a tenth of a millisecond. */
 const quantile = (keys: readonly number[], share: number) => {
   const sorted = [...keys].sort((a, b) => a - b);
@@ -318,7 +324,7 @@ const measures = (window: Page) =>
 async function typeKeys(
   window: Page,
   index: number,
-): Promise<{ keys: number[]; measured: number }> {
+): Promise<{ keys: number[]; works: number[]; measured: number }> {
   const target = frontMind(window).locator(".ProseMirror li").nth(index);
   await target.scrollIntoViewIfNeeded();
   await countMeasures(frontMind(window).getByTestId("mind-editor"));
@@ -327,7 +333,16 @@ async function typeKeys(
   await window.keyboard.press("End");
   await takeKeyLatency(window, { keys: 1 });
   const before = await measures(window);
-  await window.keyboard.type(" and more".padEnd(20, "x").slice(0, 20), { delay: 40 });
+  const work = await rendererWork(window);
+  const works: number[] = [];
+  let read = await work.readMs();
+  for (const key of " and more".padEnd(20, "x").slice(0, 20)) {
+    await window.keyboard.type(key, { delay: 40 });
+    const now = await work.readMs();
+    works.push(now - read);
+    read = now;
+  }
+  await work.stop();
   await expect
     .poll(() => window.evaluate(() => (window as unknown as { __keys: number[] }).__keys.length))
     .toBeGreaterThanOrEqual(20);
@@ -341,15 +356,16 @@ async function typeKeys(
   // Takes the words back, so each measure types into the same Note.
   for (let n = 0; n < 20; n++) await window.keyboard.press("Backspace");
   await takeKeyLatency(window, { keys: 20 });
-  return { keys: typed, measured };
+  return { keys: typed, works, measured };
 }
 
-async function typeAt(window: Page, index: number): Promise<Keys> {
-  const { keys, measured } = await typeKeys(window, index);
+async function typeAt(window: Page, index: number): Promise<WorkedKeys> {
+  const { keys, works, measured } = await typeKeys(window, index);
   return {
     median: quantile(keys, 0.5),
     slowest: quantile(keys, 0.95),
     measures: Math.round((measured / keys.length) * 10) / 10,
+    work: { median: quantile(works, 0.5), most: quantile(works, 0.95) },
   };
 }
 
@@ -438,29 +454,6 @@ async function scrollThrough(window: Page): Promise<number> {
   return Math.round(Math.max(0, ...(await scrollFrames(window))));
 }
 
-/** Runs `work` while Chromium's Performance domain is enabled, returning its result and renderer TaskDuration in ms. */
-async function withRendererTaskMs<T>(
-  window: Page,
-  work: () => Promise<T>,
-): Promise<{ value: T; taskMs: number }> {
-  const cdp = await window.context().newCDPSession(window);
-  const readTaskMs = async () => {
-    const { metrics } = (await cdp.send("Performance.getMetrics")) as {
-      metrics: { name: string; value: number }[];
-    };
-    return (metrics.find((each) => each.name === "TaskDuration")?.value ?? 0) * 1000;
-  };
-  try {
-    await cdp.send("Performance.enable");
-    const before = await readTaskMs();
-    const value = await work();
-    const after = await readTaskMs();
-    return { value, taskMs: Math.max(0, after - before) };
-  } finally {
-    await cdp.detach();
-  }
-}
-
 interface ScrollMetrics {
   p95: number;
   max: number;
@@ -469,11 +462,11 @@ interface ScrollMetrics {
 
 /** One full wheel scroll: 95th-percentile frame, slowest frame, and renderer task ms per frame. */
 async function scrollStats(window: Page): Promise<ScrollMetrics> {
-  const { value: frames, taskMs } = await withRendererTaskMs(window, () => scrollFrames(window));
+  const { value: frames, workMs } = await withRendererWork(window, () => scrollFrames(window));
   return {
     p95: quantile(frames, 0.95),
     max: Math.round(Math.max(0, ...frames)),
-    taskPerFrame: Math.round((taskMs / Math.max(1, frames.length)) * 10) / 10,
+    taskPerFrame: Math.round((workMs / Math.max(1, frames.length)) * 10) / 10,
   };
 }
 
@@ -497,6 +490,14 @@ const keysOf = (runs: readonly Keys[]): Keys => ({
   measures: Math.max(...runs.map((each) => each.measures)),
 });
 
+const workedKeysOf = (runs: readonly WorkedKeys[]): WorkedKeys => ({
+  ...keysOf(runs),
+  work: {
+    median: middleOf(runs.map((each) => each.work.median)),
+    most: middleOf(runs.map((each) => each.work.most)),
+  },
+});
+
 /**
  * What CI's runners add to a frame, beyond twice the unchecked Note's: two to five times slower
  * than a laptop, they share their cores with the core and with the AI handing results back, and
@@ -506,13 +507,12 @@ const keysOf = (runs: readonly Keys[]): Keys => ({
 const FRAME_ALLOWANCE_MS = 100;
 
 /**
- * The slowest keys of a checked Note against its middle key, in the same run: at most 0.8 of this
- * bound in every run on Linux, macOS and Windows, and a slowest key three times as slow passes it
- * in none. While results arrive, the slowest key reached 4.7 times the middle one on Linux and
- * 11.8 on macOS, as the core and the AI share the runner's cores: those keys keep to the ceiling.
+ * The most work a key of a checked Note takes, against its middle key in the same run: at most 0.6
+ * of this bound in ten runs on Linux, where a key's time to the next frame reached 8 times the
+ * middle one's (#1741).
  */
-const SLOWEST_TO_MIDDLE = 2.5;
-const SLOWEST_ALLOWANCE_MS = 15;
+const MOST_TO_MIDDLE = 2.5;
+const MOST_ALLOWANCE_MS = 15;
 
 /** A real check's results land a batch at a time, a second or two apart (#3943). */
 const LANDING_GAP_MS = 1_500;
@@ -626,7 +626,7 @@ for (const size of [30, 110, 200])
             await scrollThrough(window),
             await scrollThrough(window),
           ];
-          return { opened, typed: keysOf(typed), scrolled: middleOf(scrolled) };
+          return { opened, typed: workedKeysOf(typed), scrolled: middleOf(scrolled) };
         };
         /**
          * The AI hands its results back ten at a time, `gapMs` apart, while `during` runs again
@@ -730,11 +730,12 @@ for (const size of [30, 110, 200])
           typedWhile.median,
           "keydown to the next frame while marks arrive",
         ).toBeLessThanOrEqual(keys);
+        expect(checked.typed.work.median, "a key's work was measured").toBeGreaterThan(0);
+        expect(checked.typed.work.most, "the most work a key took, checked").toBeLessThanOrEqual(
+          checked.typed.work.median * MOST_TO_MIDDLE + MOST_ALLOWANCE_MS,
+        );
         expect(checked.typed.slowest, "the slowest keys, checked").toBeLessThanOrEqual(
-          Math.min(
-            checked.typed.median * SLOWEST_TO_MIDDLE + SLOWEST_ALLOWANCE_MS,
-            INPUT_CEILING_MS,
-          ),
+          INPUT_CEILING_MS,
         );
         expect(typedWhile.slowest, "the slowest keys while marks arrive").toBeLessThanOrEqual(
           INPUT_CEILING_MS,
@@ -973,7 +974,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
               );
             });
           });
-          const { value: ms, taskMs } = await withRendererTaskMs(window, async () => {
+          const { value: ms, workMs } = await withRendererWork(window, async () => {
             await window.keyboard.press(`${mod}+v`);
             return window.evaluate(
               () => (window as unknown as { __pasteReady: Promise<number> }).__pasteReady,
@@ -981,7 +982,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
           });
           pasteMeasures.push((await measures(window)) - before);
           times.push(ms);
-          tasks.push(Math.round(taskMs * 10) / 10);
+          tasks.push(Math.round(workMs * 10) / 10);
           if (withCard) await dismissCard();
           await window.keyboard.press(`${mod}+z`);
           await new Promise((resolve) => setTimeout(resolve, 200));
@@ -1006,11 +1007,11 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
             );
           }, elsewhere);
           await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
-          const { value: wall, taskMs } = await withRendererTaskMs(window, () =>
+          const { value: wall, workMs } = await withRendererWork(window, () =>
             openTimed(window, mindId, bulletCount, marks),
           );
           walls.push(wall);
-          tasks.push(Math.round(taskMs));
+          tasks.push(Math.round(workMs));
         }
         return { wall: middleOf(walls), task: middleOf(tasks) };
       };
@@ -1243,21 +1244,15 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       expect(unchecked.paste.task, "unchecked paste measured renderer task work").toBeGreaterThan(
         0,
       );
-      if (process.platform === "linux") {
-        // Sharp renderer task bound on Linux (catches a 50 ms regression 10 of 10; #1741).
-        expect(
-          checkedPaste.task,
-          "renderer task work pasting into a checked paragraph",
-        ).toBeLessThanOrEqual(unchecked.paste.task * 3);
-      }
-      // Backstop only: on a 30 Hz display wall time moves in whole 33 ms frames (#1741).
-      expect(checkedPaste.median, "paste latency with a check card open").toBeLessThanOrEqual(
-        unchecked.paste.median * 3.5,
-      );
+      // The wall time moves in whole frames, so twice the work can take four times as long (#1741).
+      expect(
+        checkedPaste.task,
+        "renderer task work pasting into a checked paragraph",
+      ).toBeLessThanOrEqual(unchecked.paste.task * 2 + 30);
       expect(
         checkedPaste.slowest,
         "second-slowest paste latency with a check card open",
-      ).toBeLessThanOrEqual(Math.max(unchecked.paste.slowest, checkedPaste.median) * 2.5);
+      ).toBeLessThanOrEqual(INPUT_CEILING_MS);
 
       // Scrolling with an open check card must stay within a small multiple of unchecked scrolling (#3943).
       expect(

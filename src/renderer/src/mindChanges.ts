@@ -9,7 +9,6 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type * as Y from "yjs";
 import { MIND_CONTENT_FIELD, type ProposalRef } from "../../core/api";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
-import { type ArrivingInMind, arrivingNow } from "./arrivingChanges";
 import { readMindHandle } from "./commands/handles";
 import { appliedIn, type PendingProposal, pendingIn } from "./editor/proposalReview";
 import { blockAt } from "./editor/writingPlace";
@@ -76,55 +75,33 @@ function release(mindId: string): void {
 const belongsTo = (requests: readonly string[]) => (proposal: ProposalRef) =>
   requests.includes(proposal.request);
 
-/** Changes in a Mind: those of `requests`, or, for null, every change waiting there. */
+/** Changes in a Note: those of `requests`. */
 interface WaitingIn {
   mindId: string;
-  requests: readonly string[] | null;
-  /** Leave out the changes this window is applying at once, which its copy holds only on the way in (#1325). */
-  besidesApplied?: true;
-  /** What this window still has on its way in the Mind: the only changes it leaves out. */
-  arriving?: ArrivingInMind;
+  requests: readonly string[];
 }
 
 /**
- * How many of a row's changes wait in its Mind, counted as the Mind's bar and its change card
- * count them (what Accept and Reject act on), or every change from anyone; null until its copy
- * has arrived. `applying`: how many of the row's changes this window is applying at once.
+ * How many of a row's changes wait in its Note, counted as the Note's bar and its change card
+ * count them (what Accept and Reject act on); null until its copy has arrived.
  */
-function waiting(
-  row: WaitingIn,
-): { count: number; ids: readonly string[]; applying: number; accepted: number } | null {
+function waiting(row: WaitingIn): { count: number; accepted: number } | null {
   const doc = held.get(row.mindId)?.doc;
   if (!doc) return null;
-  const belongs = row.requests ? belongsTo(row.requests) : () => true;
-  const own = pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).filter(belongs);
-  const applying = new Set(
-    own.filter((each) => arrivingNow(doc, each.request, row.arriving)).map((each) => each.id),
-  );
-  const pending = row.besidesApplied ? own.filter((each) => !applying.has(each.id)) : own;
-  const accepted =
-    row.requests && row.requests.length > 0
-      ? row.requests.reduce((sum, req) => sum + decisionsOn(doc, req).accepted, 0)
-      : 0;
   return {
-    count: pending.length,
-    ids: pending.map((each) => each.id),
-    applying: applying.size,
-    accepted,
+    count: pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).filter(belongsTo(row.requests))
+      .length,
+    accepted: row.requests.reduce((sum, request) => sum + decisionsOn(doc, request).accepted, 0),
   };
 }
 
-/** How many of a row's changes wait in its Mind, and which: a count, "gone" for a Mind deleted, null until its copy arrives. */
+/** How many of a row's changes wait in its Mind: a count, "gone" for a Mind deleted, null until its copy arrives. */
 export type Waiting = number | "gone" | null;
 
 export interface WaitingRow {
   count: Waiting;
-  /** How many of the row's changes this window is applying at once, which its copy holds only while they come in. */
-  applying: number;
   /** How many of the row's proposals the User accepted in that Mind. */
   accepted: number;
-  /** The changes still waiting there, so a card can tell its copy has taken the ones an apply took. */
-  pending: readonly string[];
 }
 
 /**
@@ -159,21 +136,17 @@ export function useWaitingChanges(rows: readonly WaitingIn[]): WaitingRow[] {
   const snapshot = useSyncExternalStore(subscribe, () =>
     rows
       .map((row) => {
-        if (!live.includes(row)) return "gone|||";
+        if (!live.includes(row)) return "gone|";
         const counted = waiting(row);
-        return counted
-          ? `${counted.count}|${counted.applying}|${counted.accepted}|${counted.ids.join(" ")}`
-          : "|||";
+        return counted ? `${counted.count}|${counted.accepted}` : "|";
       })
       .join(";"),
   );
   return snapshot.split(";").map((each) => {
-    const [count = "", applying = "", accepted = "", ids = ""] = each.split("|");
+    const [count = "", accepted = ""] = each.split("|");
     return {
       count: count === "gone" ? "gone" : count === "" ? null : Number(count),
-      applying: Number(applying) || 0,
       accepted: Number(accepted) || 0,
-      pending: ids === "" ? [] : ids.split(" "),
     };
   });
 }

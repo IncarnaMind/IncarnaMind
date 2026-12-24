@@ -18,6 +18,8 @@
  * compare). A check compares samples to find the few Documents that may hold
  * the checked text, then decides each by the exact share, from both stored texts.
  */
+import { ownPart } from "../../shared/pictureText";
+import type { UnitText } from "../../shared/units";
 import type { Database } from "../storage";
 import { earliestReadAlike } from "./readAlike";
 import { heldShare, sampleBytes, sampleFrom, sampleOf, shinglesOf } from "./textShingles";
@@ -115,12 +117,15 @@ export function createTextCopies(db: Database, now: () => string) {
   };
 
   const unitsOf = (version: TextVersion) =>
-    db.all<{ text: string }>(
-      `SELECT p.text FROM document_pages p JOIN documents d ON d.id = p.document_id
-       WHERE p.document_id = ? AND p.content_hash = ? AND p.deleted_at IS NULL AND d.processing_version != 0
-       ORDER BY p.page`,
-      [version.documentId, version.contentHash],
-    );
+    db
+      .all<{ text: string; own: number | null }>(
+        `SELECT p.text, json_extract(p.label, '$.picturesFrom') AS own
+         FROM document_pages p JOIN documents d ON d.id = p.document_id
+         WHERE p.document_id = ? AND p.content_hash = ? AND p.deleted_at IS NULL AND d.processing_version != 0
+         ORDER BY p.page`,
+        [version.documentId, version.contentHash],
+      )
+      .map(({ text, own }) => ({ text: own === null ? text : text.slice(0, own) }));
   const isStaged = (id: string) =>
     db.get("SELECT 1 FROM documents WHERE id = ? AND processing_version = 0", [id]) !== undefined;
   const wholeText = (v: TextVersion) =>
@@ -146,12 +151,12 @@ export function createTextCopies(db: Database, now: () => string) {
 
   function record(
     version: TextVersion,
-    units: readonly { text: string }[],
+    units: readonly Pick<UnitText, "text" | "label">[],
     precomputed?: Uint32Array,
     digest: string | null = null,
   ): Fingerprint {
     answers.clear();
-    const shingles = keep(version, precomputed ?? shinglesOf(units));
+    const shingles = keep(version, precomputed ?? shinglesOf(units.map(ownPart)));
     const sample = sampleOf(shingles);
     const at = now();
     db.run(

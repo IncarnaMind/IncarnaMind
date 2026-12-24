@@ -43,6 +43,7 @@ import { gateCitation, type WallGate } from "../checkRecord/wallGate";
 import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import { looksLikeHeader } from "../documents/formats/grid";
 import type { Language } from "../language";
+import { readFrom } from "./readFrom";
 
 export interface CardRun {
   text: string;
@@ -242,13 +243,10 @@ function contentOf(
   const first = units[0];
   if (!first) return kept ? { kind: "quote", text: quote, from: null } : { kind: "missing", quote };
   const kind = first.kind ?? "page";
-  const read = units.flatMap((unit) => (unit.label?.scan ? [unit.label.scan] : []));
-  const asText: CardContent = {
-    kind: "quote",
-    text: quote,
-    from: read.some((scan) => !scan.picture) ? "scan" : read.length > 0 ? "picture" : null,
-  };
-  if (kind === "page" || kind === "slide" || quote === "") return asText;
+  const from = readFrom(units, quote);
+  const asText: CardContent = { kind: "quote", text: quote, from };
+  if (kind === "page" || kind === "slide" || quote === "" || (from && kind === "section"))
+    return asText;
   const ranges = quoteInUnits(units, quote);
   if (!ranges) return asText;
   switch (kind) {

@@ -1855,12 +1855,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(translate("zh-CN", "noteAsk.done.changed.other", { count: 3 })).toBe(
         "在这篇笔记中修改了 3 个段落。",
       );
-      expect(translate("zh-CN", "mindChanges.applied.changed.one", { mind: "摘要" })).toBe(
-        "已修改“摘要”中的 1 个段落",
-      );
-      expect(translate("zh-CN", "mindChanges.applied.changed", { mind: "摘要", count: 2 })).toBe(
-        "已修改“摘要”中的 2 个段落",
-      );
       await act(async () => setLanguage("en"));
       await act(async () => {
         useAppStore.setState({

@@ -3,7 +3,7 @@ import type { ClaimReadDocument, EmbeddingProvider } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { embeddingProviderLabel } from "../../src/renderer/src/components/providers/shared";
 import { readDocumentsText } from "../../src/renderer/src/editor/readDocumentsText";
-import { withKeys, withShortcut } from "../../src/renderer/src/editor/withShortcut";
+import { withKeys } from "../../src/renderer/src/editor/withShortcut";
 import { savedOutsideLine } from "../../src/renderer/src/fileNoticeLines";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
@@ -71,18 +71,6 @@ describe("A button's name with its shortcut", () => {
 
   test("a button with no shortcut is just its name", () => {
     expect(withKeys(zh, "关闭标签页", undefined)).toBe("关闭标签页");
-    expect(withShortcut(zh, "关闭标签页", undefined)).toEqual({});
-  });
-
-  test("its tooltip and accessible name say the same", () => {
-    expect(withShortcut(en, "Allow once", "⌘↵")).toEqual({
-      title: "Allow once (⌘↵)",
-      "aria-label": "Allow once (⌘↵)",
-    });
-    expect(withShortcut(zh, "允许一次", "⌘↵")).toEqual({
-      title: "允许一次（⌘↵）",
-      "aria-label": "允许一次（⌘↵）",
-    });
   });
 });
 
@@ -165,5 +153,62 @@ describe("The place a Document shows when another has its name and its folder", 
     expect(placesOf(documents, []).get("b")).toBe("合同（2）");
     useAppStore.setState({ settings: { language: "en", user: {} } } as never);
     expect(placesOf(documents, []).get("b")).toBe("合同 (2)");
+  });
+
+  // Two files of one name in open tabs, as a folder per month gives, read the same without it.
+  test.each([
+    { language: "en", name: "Report", months: ["2026-10", "2026-11"] },
+    { language: "zh-CN", name: "月报", months: ["10月", "11月"] },
+  ] as const)("a tab names the folder of a file that shares its name ($language)", async (each) => {
+    const { tabTitle } = await import("../../src/renderer/src/tabs");
+    const documents = [
+      ...each.months.map((month) => ({ id: month, name: each.name, path: `/f/${month}/r.docx` })),
+      {
+        id: "alone",
+        name: "Budget",
+        path: `/f/${each.months[0]}/Budget.xlsx`,
+        linkedFolderId: "f",
+      },
+    ];
+    useAppStore.setState({
+      settings: { language: each.language, user: {} },
+      documents,
+      linkedFolders: [{ id: "f", path: "/f" }],
+    } as never);
+    const titles = documents.map(({ id }) =>
+      tabTitle(useAppStore.getState(), { kind: "document", documentId: id }, sayIn(each.language)),
+    );
+    expect(titles).toEqual([...each.months.map((month) => `${each.name} · ${month}`), "Budget"]);
+  });
+
+  test("the words found in files of one name, and their cards, name each one's folder", async () => {
+    const { documentTextGroup } = await import("../../src/renderer/src/palette");
+    const { foldersAmongAlike } = await import("../../src/renderer/src/documentPlaces");
+    const { metaParts } = await import("../../src/renderer/src/components/all/itemWords");
+    const documents = ["2026-10", "2026-11"].map((month) => ({
+      id: month,
+      name: "Sales",
+      kind: "xlsx",
+      path: `/f/${month}/Sales.xlsx`,
+    })) as never;
+    const hit = (documentId: string) => ({ documentId, passageId: documentId, highlights: [] });
+    const [found] = documentTextGroup(
+      [hit("2026-10"), hit("2026-11")] as never,
+      documents,
+      en,
+      foldersAmongAlike(documents, []),
+    );
+    expect(found?.items.map((item) => "name" in item && item.name)).toEqual([
+      "Sales · 2026-10",
+      "Sales · 2026-11",
+    ]);
+
+    const item = { kind: "xlsx", madeBy: null, meetingMs: null, added: true } as never;
+    const at = "2026-12-01T00:00:00.000Z";
+    const said = (folder: string | null) =>
+      metaParts(item, at, new Date(at), "zh-CN", zh, folder).identity;
+    expect(said("2026-11")).toContain(" · 2026-11");
+    expect(said("2026-11")).not.toContain("你添加的");
+    expect(said(null)).toContain("你添加的");
   });
 });

@@ -1,4 +1,3 @@
-import type { OfferedCommand } from "../../shared/commands";
 import type { ChatModelChoice, ChatReadiness, SignInRouteProblem } from "./accounts";
 import type { AnswerSteps } from "./answerEvents";
 import type { AskedQuote } from "./citations";
@@ -178,79 +177,10 @@ export interface ListConversationsOptions {
   folderId?: string | null;
 }
 
-/** Asking a Question in the assistant. */
-export interface AskInConversationInput {
-  /** The conversation to ask in; none or null starts one, which exists once it has this Question. */
-  conversationId?: string | null;
-  /** What the User asked. */
-  text: string;
-  /**
-   * The Mind in focus, which the Question records and its Answer reads; none
-   * or null: none (Home). A new conversation belongs to its Folder.
-   */
-  mindId?: string | null;
-  /** Where the User is in that Mind; ignored with no Mind. */
-  focus?: MindFocus | null;
-  /**
-   * The Documents open on screen, by id, the focused group's first: what "this document"
-   * means (#1334). Read for this Answer only, never kept with the Question; those outside
-   * its Search scope are left out.
-   */
-  onScreen?: string[] | null;
-  /**
-   * Words the User selected in Documents to ask about, which the Answer cites. Each is
-   * checked again where it was selected first: one not found there is neither kept nor
-   * sent (`leftOut`).
-   */
-  quotes?: AskedQuote[] | null;
-  /** Its Search scope; none or null: every Document. */
-  scope?: SearchScope | null;
-  /**
-   * The Folder the Library is open on, when the Question comes from the Library with no Note:
-   * what "this folder" means there (#2529). Checked against the walls as a Note's Folder is,
-   * and not kept with the Question.
-   */
-  folderInFrontId?: string | null;
-  /** The model to answer with; none or null: the default. */
-  model?: ChatModelChoice | null;
-  /** A Skill to load up front, by name. */
-  forcedSkill?: string | null;
-  /** "Analyse data…" was chosen (#447): its Answer may run an Analysis whatever its Search scope holds. */
-  analyse?: boolean;
-  /**
-   * The commands of the asking window's list the assistant may run there, as ⌘K offers them now
-   * (#1421). None or null, or no `clientId`: only the core's own.
-   */
-  commands?: OfferedCommand[] | null;
-  /** The asking window, which runs those commands: its id for as long as it is open. */
-  clientId?: string | null;
-}
-
-/** An Answer in a conversation, for regenerating or stopping it. */
+/** An Answer in a conversation, for stopping it or checking it again. */
 export interface ConversationAnswerInput {
   conversationId: string;
   answerId: string;
-  /**
-   * Regenerating: first clears the Question's Search scope, so the Answer
-   * is written from every Document ("Search all Documents", #748).
-   */
-  clearScope?: boolean;
-  /** Regenerating: the Documents open on screen now, as `AskInConversationInput.onScreen`. */
-  onScreen?: string[] | null;
-  /**
-   * Regenerating: the Folder the Library is open on, as `AskInConversationInput.folderInFrontId`,
-   * so Try again means the same Folder as the first Answer did (#2529).
-   */
-  folderInFrontId?: string | null;
-  /**
-   * Regenerating: write it with this model, and keep the Question on it, as when the model it was
-   * asked with failed and the User chose another (#1848). Absent: the Question's own.
-   */
-  model?: ChatModelChoice;
-  /** Regenerating: the window's commands, as `AskInConversationInput.commands`. */
-  commands?: OfferedCommand[] | null;
-  /** Regenerating: the asking window, as `AskInConversationInput.clientId`. */
-  clientId?: string | null;
 }
 
 /** What asking in a conversation (or regenerating an Answer there) did. */
@@ -371,7 +301,7 @@ export interface CellFigurePlace {
   to: number;
 }
 
-/** A Mind's whole Yjs document, as stored (`CoreApi.readMindContents`), for Home's state line (D266). */
+/** A Mind's whole Yjs document, as stored (`CoreApi.readMindContents`), for Home's state line. */
 export interface MindContentSnapshot {
   mindId: string;
   state: Uint8Array;
