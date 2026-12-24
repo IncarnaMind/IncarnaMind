@@ -1,5 +1,4 @@
 /** The results of a file's check, copied onto the lines of a later version's that read the same. */
-
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";

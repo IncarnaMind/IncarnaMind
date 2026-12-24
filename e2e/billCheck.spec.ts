@@ -135,11 +135,12 @@ for (const words of CASES) {
       await expect(adds).toHaveText(words.adds, { timeout: 60_000 });
       await expect(card.getByTestId("file-health-look")).toHaveCount(0);
       await still("file-card");
-      await expect(addsUp(window.getByTestId("file-check-marks"))).toHaveCount(0);
-      await pointAndClick(window, card.getByTestId("file-every-result"));
-      await window.keyboard.press("Escape");
       const inFile = addsUp(window.getByTestId("file-check-marks"));
       await expect(inFile).toHaveCount(3);
+      await expect(inFile.first()).toHaveAttribute("data-quiet");
+      await pointAndClick(window, card.getByTestId("file-every-result"));
+      await expect(inFile.first()).not.toHaveAttribute("data-quiet");
+      await window.keyboard.press("Escape");
       await opened(inFile.first());
       await still("file-total");
 

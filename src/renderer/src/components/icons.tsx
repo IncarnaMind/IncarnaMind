@@ -594,8 +594,8 @@ const Again = (props: MarkProps) => (
 /** "=": the file's other figures come to it (#5150). */
 const Equals = (props: MarkProps) => (
   <Stroke weight={2.5} {...props}>
-    <path d="M6 9.5h12" />
-    <path d="M6 14.5h12" />
+    <path d="M6 8h12" />
+    <path d="M6 16h12" />
   </Stroke>
 );
 
