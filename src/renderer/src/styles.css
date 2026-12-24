@@ -3021,7 +3021,8 @@
     align-items: flex-start;
     gap: 8px;
     width: max-content;
-    max-width: min(480px, 100vw - 32px);
+    /* The text's width: past it, a narrow group cut the line and hid its action (#5175). */
+    max-width: min(480px, 100cqi - 80px);
     .meeting-foot-card {
       padding: 6px 8px;
       border-radius: 10px;

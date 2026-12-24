@@ -6,6 +6,18 @@
 export const drawnNoteAskBox = (page: ParentNode): HTMLElement | null =>
   page.querySelector<HTMLElement>(".note-ask > .note-ask-box");
 
+/**
+ * Where the Note's foot starts on `page` when the input isn't shown there: the pill or the line in
+ * its place, or a meeting's control. `page`'s own bottom with none.
+ */
+export function noteFootTop(page: Element): number {
+  const { bottom } = page.getBoundingClientRect();
+  const foot = page
+    .querySelector(".note-ask-foot > .note-foot-ask, .note-ask-foot .meeting-foot-stack")
+    ?.getBoundingClientRect();
+  return foot && foot.height > 0 ? Math.min(bottom, foot.top) : bottom;
+}
+
 /** The Note's own scroller on the page `element` is on, which the box grows over upward. */
 export const noteScrollerOf = (element: Element): HTMLElement | null =>
   element.closest(".mind-tab-page")?.querySelector<HTMLElement>(".mind-scroller") ?? null;

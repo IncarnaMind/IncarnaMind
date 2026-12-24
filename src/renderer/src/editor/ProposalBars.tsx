@@ -16,7 +16,11 @@ import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
 import { canUndoAppliedRecord } from "../appliedChangePersist";
 import { actOnAppliedEdit, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { ChevronLeftLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../components/icons";
-import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
+import {
+  drawnNoteAskBox,
+  noteFootTop,
+  watchDrawnNoteAskBox,
+} from "../components/noteAsk/noteAskBox";
 import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { afterMotion } from "../motion";
@@ -337,17 +341,11 @@ function useFootBarPlace(
     const place = () => {
       if (editor.isDestroyed) return;
       const pageOf = editor.view.dom.closest(".mind-tab-page");
-      const page = pageOf?.getBoundingClientRect();
-      if (!page) return;
-      // Where the input can't show, the foot holds the pill or a line in its place: the bar stands
-      // above all of it.
-      const footAsk = pageOf
-        ?.querySelector(".note-ask-foot > .note-foot-ask")
-        ?.getBoundingClientRect();
-      const bottom =
-        footAsk && footAsk.height > 0 ? Math.min(page.bottom, footAsk.top) : page.bottom;
-      const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
+      if (!pageOf) return;
+      const page = pageOf.getBoundingClientRect();
+      const inputRect = drawnNoteAskBox(pageOf)?.getBoundingClientRect();
       const inputBox: ChangeBarBox | null = inputRect ? boxOf(inputRect) : null;
+      const bottom = noteFootTop(pageOf);
       const columnRect = pageOf
         ?.querySelector(".note-ask-foot > .mind-measure")
         ?.getBoundingClientRect();
