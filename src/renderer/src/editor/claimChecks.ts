@@ -63,6 +63,7 @@ import { sentenceSpansWith } from "../../../shared/sentenceCuts";
 import { numbersItsLine, wordsAt } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
+import { onWrongRow, withWorkNow } from "../../../shared/workedFigures";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
 import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
@@ -508,7 +509,8 @@ export interface ShownClaim extends ClaimSpan {
   shown: Exclude<ClaimCheckShown, { state: "kept" }>;
   /**
    * The check as the sentence's Citations read it now (`asCitedNow`, #3019): what its mark and card
-   * show. `check` is what the mark stores, which every change to the mark starts from.
+   * show. `check` is what the mark stores, its sums as they add up now (#5150), which every change
+   * to the mark starts from.
    */
   reads: ClaimCheckAttributes;
   /** The sentence's Citations as `claimsOf` read the check with them: the same array while they are the same. */
@@ -518,7 +520,14 @@ export interface ShownClaim extends ClaimSpan {
    * checked on: what an edit leaves to check only if nothing else moved since (#2313).
    */
   holdsWithItsText?: boolean;
+  /** A figure its check confirmed rests on a row marked wrong (#5150). */
+  onWrongRow?: true;
 }
+
+type ReadNow = Pick<
+  ShownClaim,
+  "check" | "shown" | "reads" | "citations" | "holdsWithItsText" | "onWrongRow"
+>;
 
 interface ClaimDecoration {
   from: number;
@@ -593,7 +602,7 @@ interface Reading {
   /** Whether it read the rest of the Note, as an `Id.` or `supra` does: any change may move that. */
   readNote: boolean;
   /** Null for a sentence that only names its source, which no check reads (#3093). */
-  shown: Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown | null;
+  shown: ReadNow | KeptShown | null;
 }
 
 /**
@@ -696,7 +705,7 @@ function shownClaim(
   context: ClaimContext,
   note: ReturnType<typeof noteOf>,
   onRead: () => void,
-): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | KeptShown {
+): ReadNow | KeptShown {
   let shown = shownNow(span.check, {
     ...context,
     ...wordsNow(span.sentence),
@@ -727,16 +736,21 @@ function shownClaim(
       shown = { state: "not-checked", reason: "unread" };
   }
   if (shown.state === "kept") return keptShown(span.check, shown);
+  const now = context.judgedNow?.get(span.check.id) ?? null;
+  const check = withWorkNow(span.check, now);
   return {
+    check,
     shown,
-    reads: asCitedNow(withPageConfirmed(span.check), citations, span.sentence.text),
+    reads: asCitedNow(withPageConfirmed(check), citations, span.sentence.text),
     citations,
+    ...(onWrongRow(span.check, now) && { onWrongRow: true as const }),
     ...(holdsWithItsText !== null && {
       holdsWithItsText:
         holdsWithItsText.state === "supported" ||
         holdsWithItsText.state === "unsupported" ||
         holdsWithItsText.state === "contradicted" ||
         holdsWithItsText.state === "own-view" ||
+        holdsWithItsText.state === "works-out" ||
         holdsWithItsText.state === "kept",
     }),
   };
@@ -781,6 +795,8 @@ function readingOf(
     shown &&
     !isKept(shown) &&
     sameClaimShown(prevShown.shown, shown.shown) &&
+    prevShown.check === shown.check &&
+    prevShown.onWrongRow === shown.onWrongRow &&
     prevShown.reads === shown.reads &&
     prevShown.citations === shown.citations &&
     prevShown.holdsWithItsText === shown.holdsWithItsText
@@ -1145,17 +1161,23 @@ export { canBeCited, foundElsewhere } from "../../../shared/claimChecks";
 /** What a check's margin glyph shows (`claimMarkState`). */
 export const markOf = (claim: ShownClaim) => claimMarkState(claim.shown.state, claim.check);
 
+const QUIET: ReadonlySet<ClaimCheckShown["state"]> = new Set([
+  "supported",
+  "own-view",
+  "works-out",
+]);
+
 /**
  * Whether a check's mark shows on the page (#3358): what needs a look, what wasn't checked, a check
  * still running and a first reading always do, so a sentence with no mark beside it is one a check
- * found Supported. A Supported sentence, its writer's own view and one that can be cited show their
+ * found Supported. A Supported sentence, its writer's own view, a figure that adds up and one that can be cited show their
  * marks only with every result shown, as each did before.
  */
 export function markShown(claim: ShownClaim, everyResult: boolean): boolean {
   if (firstReadingShown(claim)) return true;
   const mark = markOf(claim);
   if (mark === "not-checked") return everyResult || !foundElsewhere(claim);
-  return everyResult || (mark !== "supported" && mark !== "own-view");
+  return everyResult || !QUIET.has(mark);
 }
 
 /**
@@ -1250,6 +1272,7 @@ export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolea
     a.shown === b.shown &&
     a.citations === b.citations &&
     a.holdsWithItsText === b.holdsWithItsText &&
+    a.onWrongRow === b.onWrongRow &&
     saidOf(a) === saidOf(b));
 
 /** The table row a position is in, as the Note's check reads a row's figures together; null outside a table. */

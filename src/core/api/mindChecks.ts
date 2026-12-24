@@ -142,7 +142,8 @@ export interface ClaimCheckScope {
  * form asks above a short answer, which its words alone don't say. "numbers": the entries of the
  * text's own reference list that the numbers the sentence cites stood for (#5143). "links": the
  * web pages the sentence links to and the Documents saved from each, readable (`recordedPages`),
- * so that a page added since asks for a new check (#5152).
+ * so that a page added since asks for a new check (#5152). "work": the figures worked out from
+ * others that the check confirmed, which stands while they still work out (`WorkedFigures`).
  */
 export type JudgedWithKind =
   | "file"
@@ -156,7 +157,8 @@ export type JudgedWithKind =
   | "clauses"
   | "question"
   | "numbers"
-  | "links";
+  | "links"
+  | "work";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;

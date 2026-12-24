@@ -104,15 +104,19 @@ export function checkedRowCells(
 }
 
 /**
- * The table row the text at `at` is in, its cells as the agent is told them: "Fuel | 4,215 | 3,900";
+ * The table row the text at `at` is in, its filled cells as a card shows them: "Fuel | 4,215 | 3,900";
  * null outside a table and in a box.
  */
 export function rowAt(editor: Pick<Editor, "state">, at: number): string | null {
   const found = rowNodeAt(editor.state.doc, at);
-  return found && wordsOf(found.row);
+  const words = found?.row.children.map(saidCell).filter((each) => each !== "");
+  return words?.join(" | ") ?? null;
 }
 
-/** The whole row a file's check gave this result to, which stands on its first cell; null for any other. */
+/**
+ * The whole row a file's check gave this result to, which stands on its first cell, its cells as an
+ * agent is told them; null for any other.
+ */
 export function checkedRowWords(editor: Pick<Editor, "state">, claim: ShownClaim): string | null {
   if (claim.check.judgedWith?.file === undefined) return null;
   const found = rowNodeAt(editor.state.doc, claim.sentence.from);

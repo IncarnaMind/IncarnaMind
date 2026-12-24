@@ -54,16 +54,28 @@ import { setupReferences } from "./core/setupReferences";
 import { setupScope } from "./core/setupScope";
 import { setupSources } from "./core/setupSources";
 import { setupStartup } from "./core/setupStartup";
-import { setupStorage } from "./core/setupStorage";
+import { openStorage, setupStorage } from "./core/setupStorage";
 import { setupTranscriptionModels } from "./core/setupTranscriptionModels";
 import { setupTranscripts } from "./core/setupTranscripts";
 import type { Core } from "./core/types";
+import type { Database } from "./storage";
 
 export { type Core, DATABASE_FILE } from "./core/types";
 
 export function createCore(adapters: CoreAdapters): Core {
+  const db = openStorage(adapters);
+  try {
+    return assembleCore(adapters, db);
+  } catch (error) {
+    // Windows doesn't let the User move a damaged database aside while it is open.
+    db.close();
+    throw error;
+  }
+}
+
+function assembleCore(adapters: CoreAdapters, db: Database): Core {
   const { late, bind } = createCoreLate();
-  const s0: Stage0 = { adapters, late, bind };
+  const s0: Stage0 & { db: Database } = { adapters, late, bind, db };
   const s1 = { ...s0, ...setupStorage(s0) };
   const s2 = { ...s1, ...setupContent(s1) };
   const s3 = { ...s2, ...setupModels(s2) };
