@@ -1,9 +1,14 @@
 import { useState } from "react";
 import { type AgentSetupPreview, ALL_SHARED_ID, NOT_IN_A_FOLDER_ID } from "../../../../core/api";
-import { createAgentConnectors } from "../../agentConnection";
+import {
+  type ConnectAgent,
+  type ConnectManyAgents,
+  createAgentConnectors,
+} from "../../agentConnection";
 import { leftOutOfAll, onlyNotInAFolder } from "../../agentFolders";
 import { core } from "../../core";
 import { useT } from "../../i18n";
+import { readAskedOnNow } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { InlinePath } from "../PathText";
 import { SecretStorageNotice } from "../providers/ProviderForm";
@@ -13,13 +18,26 @@ import { SecretStorageProblem, type useSecretStorage } from "../useSecretStorage
 import { useAgentFolderRows } from "./AgentFolderList";
 
 /** Shared one-app and many-app connectors so their in-flight enable/rollback counter is one (#3644). */
-export const { connectOne: connectAgent, connectMany: connectManyAgents } = createAgentConnectors(
-  core,
-  (error) => {
-    console.error("Couldn't turn connecting agents off again after a failed setup", error);
-    useAppStore.getState().reportError(error);
-  },
-);
+const { connectOne, connectMany } = createAgentConnectors(core, (error) => {
+  console.error("Couldn't turn connecting agents off again after a failed setup", error);
+  useAppStore.getState().reportError(error);
+});
+
+/**
+ * Done only once the window knows the app can be asked: ⌘J pressed as the setup closes asks it,
+ * where it would otherwise still lead to connecting one (#1741).
+ */
+export const connectAgent: ConnectAgent = async (...given) => {
+  const setUp = await connectOne(...given);
+  await readAskedOnNow();
+  return setUp;
+};
+
+export const connectManyAgents: ConnectManyAgents = async (...given) => {
+  const outcomes = await connectMany(...given);
+  await readAskedOnNow();
+  return outcomes;
+};
 
 const ALL_UNFILED: ReadonlySet<string> = new Set([NOT_IN_A_FOLDER_ID]);
 const NOTHING: ReadonlySet<string> = new Set();

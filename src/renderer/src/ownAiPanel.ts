@@ -5,7 +5,9 @@
 import type { AgentPairing, ChatReadiness, Meeting } from "../../core/api";
 import {
   agentsToAsk,
+  loadConnectedAgents,
   noteAgentsNow,
+  preloadAgentsToAsk,
   useAgentsToAsk,
   useConnectedAgentsRead,
   useNoModel,
@@ -123,6 +125,15 @@ function useAskedOn(): AskedOn {
 function useReadAskedOn(): void {
   const on = useAskedOn();
   useReadAgentsToAsk(on.mindId, on.documentId ?? undefined);
+}
+
+/** Reads now who can be asked, and about what ⌘J asks about. */
+export async function readAskedOnNow(): Promise<void> {
+  const { mindId, documentId } = askedOnOf(groupsMerged());
+  await Promise.all([
+    loadConnectedAgents(),
+    (mindId ?? documentId) !== null && preloadAgentsToAsk(mindId, documentId ?? undefined),
+  ]);
 }
 
 /**
