@@ -19,8 +19,8 @@ export function stoodStill(ours: Gap[], theirs: Gap[], { from, to }: Gap): Gap |
   let longest: Gap | undefined;
   for (const a of ours)
     for (const b of theirs) {
-      const both = { from: Math.max(a.from, b.from), to: Math.min(a.to, b.to) };
-      if (both.to - both.from < STILL || both.from > to || both.to < from) continue;
+      const both = { from: Math.max(from, a.from, b.from), to: Math.min(to, a.to, b.to) };
+      if (both.to - both.from < STILL) continue;
       if (!longest || both.to - both.from > longest.to - longest.from) longest = both;
     }
   return longest;

@@ -19,7 +19,7 @@ describe("a failed test on a machine that stood still (#4184)", () => {
     expect(
       stoodStill([{ from: 12_000, to: 13_500 }], [{ from: 13_000, to: 15_000 }], ran),
     ).toBeUndefined();
-    const before = [{ from: 5_000, to: 9_000 }];
+    const before = [{ from: 5_000, to: 10_100 }];
     expect(stoodStill(before, before, ran)).toBeUndefined();
   });
 });

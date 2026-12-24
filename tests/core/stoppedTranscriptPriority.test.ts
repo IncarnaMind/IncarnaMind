@@ -117,6 +117,40 @@ function expectFourNamedTurns(prompt: string) {
   return transcript;
 }
 
+/** A picture whose reading waits until it is released: what is queued behind it stays queued. */
+function heldReading() {
+  let entered = () => {};
+  let hold = Promise.resolve();
+  let release = () => {};
+  return {
+    adapters: {
+      textRecognizer: pictureRecognizer(["Blocker picture"]),
+      textRecognitionModelSource: NO_MODEL_FILES,
+      decodePicture: async () => {
+        entered();
+        await hold;
+        return null;
+      },
+    },
+    async start(core: Core, name: string) {
+      const reading = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { documents } = await core.addDocuments([
+        await writeSourceFile(await createSourceFolder(), `${name}.heic`, heifBytes()),
+      ]);
+      const [blocker] = documents;
+      if (!blocker) throw new Error(`No ${name}`);
+      await reading;
+      return blocker;
+    },
+    release: () => release(),
+  };
+}
+
 const POLL_GUARD_MS = 15_000;
 const LINKED_QUEUE_COUNT = 300;
 
@@ -125,13 +159,9 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
     const calls: ModelCall[] = [];
     let summaryCall: ModelCall | null = null;
     let linkedReadyAtSummaryStart = -1;
-    let linkedReadyAtSave = 0;
     const linkedReady = new Set<string>();
-    // How many files were read between each save of the Transcript and its own read. Counted from
-    // the save, not from Stop: what Stop writes first takes as long as the machine needs (#4184).
-    let transcriptId: string | null = null;
-    let readSinceSave: number | null = null;
-    const readBeforeTranscript: number[] = [];
+    const extractingOrder: string[] = [];
+    const held = heldReading();
 
     const models = scriptedModels(
       recordingModel(calls, (call) => {
@@ -145,20 +175,13 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
     const { core, record } = await transcribingCore(await createTempDataFolder(), {
       createChatModel: models.createChatModel,
       engine: { lines: [TURN_0, TURN_2], theirLines: [TURN_1, TURN_3] },
+      adapters: held.adapters,
     });
     const scanFolder = await populateFolder(LINKED_QUEUE_COUNT);
 
     const stopEvents = core.on("document.status", (doc) => {
       if (doc.linkedFolderId !== null && doc.status === "ready") linkedReady.add(doc.id);
-      if (doc.id === transcriptId && doc.status === "queued" && readSinceSave === null) {
-        readSinceSave = 0;
-        linkedReadyAtSave = linkedReady.size;
-      }
-      if (doc.status !== "extracting" || readSinceSave === null) return;
-      if (doc.id === transcriptId) {
-        readBeforeTranscript.push(readSinceSave);
-        readSinceSave = null;
-      } else readSinceSave += 1;
+      if (doc.status === "extracting") extractingOrder.push(doc.id);
     });
     try {
       await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
@@ -167,9 +190,13 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
       record(3 * SECOND, ["microphone"]);
       const first = await until(core, meeting.id, (t) => t.lines >= 1 && t.documentId !== null);
-      transcriptId = first.documentId as string;
+      const transcriptId = first.documentId as string;
       await waitForProcessing(core, [transcriptId]);
 
+      // Nothing is read until the Transcript is saved, however long a machine takes to save it
+      // (#4184): every Linked file still waits then.
+      await core.pauseMeeting(meeting.id);
+      await held.start(core, "Blocker");
       await core.addLinkedFolder(scanFolder);
       await expect
         .poll(
@@ -180,17 +207,23 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
         )
         .toBe(LINKED_QUEUE_COUNT);
 
+      await core.resumeMeeting(meeting.id);
       record(5 * SECOND, ["system", "microphone"]);
       await until(core, meeting.id, (t) => t.lines >= 4);
 
-      readBeforeTranscript.length = 0;
-      await core.stopMeeting(meeting.id);
+      const stopped = core.stopMeeting(meeting.id);
+      await until(core, meeting.id, (t) => t.state === "saved");
+      expect(linkedReady.size).toBe(0);
 
+      extractingOrder.length = 0;
+      held.release();
+      await stopped;
       await expect.poll(() => summaryCall, { timeout: 60_000 }).not.toBeNull();
 
-      expect(readBeforeTranscript).not.toEqual([]);
-      expect(Math.max(...readBeforeTranscript)).toBeLessThanOrEqual(5);
-      expect(linkedReadyAtSummaryStart - linkedReadyAtSave).toBeLessThan(50);
+      const transcriptIndex = extractingOrder.indexOf(transcriptId);
+      expect(transcriptIndex).toBeGreaterThanOrEqual(0);
+      expect(transcriptIndex).toBeLessThanOrEqual(5);
+      expect(linkedReadyAtSummaryStart).toBeLessThan(50);
 
       const prompt = (summaryCall as unknown as ModelCall).prompt;
       for (const line of [TURN_0, TURN_1, TURN_2, TURN_3]) {
@@ -198,6 +231,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       }
     } finally {
       stopEvents();
+      held.release();
       core.close();
     }
   }, 60_000);
@@ -206,31 +240,14 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
     const calls: ModelCall[] = [];
     const models = scriptedModels(recordingModel(calls));
     const manualWatch = createManualWatcher();
-    let enteredDecode = () => {};
-    let decodeHold = Promise.resolve();
-    let releaseDecode = () => {};
-    const armBlocker = () => {
-      const entered = new Promise<void>((resolve) => {
-        enteredDecode = resolve;
-      });
-      decodeHold = new Promise<void>((resolve) => {
-        releaseDecode = resolve;
-      });
-      return entered;
-    };
+    const held = heldReading();
 
     const { core, record } = await transcribingCore(await createTempDataFolder(), {
       createChatModel: models.createChatModel,
       engine: { lines: [TURN_0, TURN_2], theirLines: [TURN_1] },
       adapters: {
         linkedFolders: { watch: manualWatch.watch },
-        textRecognizer: pictureRecognizer(["Blocker picture"]),
-        textRecognitionModelSource: NO_MODEL_FILES,
-        decodePicture: async () => {
-          enteredDecode();
-          await decodeHold;
-          return null;
-        },
+        ...held.adapters,
       },
     });
     const extractingOrder: string[] = [];
@@ -255,12 +272,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       if (!transcriptDoc) throw new Error("No transcript doc");
 
       // Block the worker and queue 20 Linked files (this pass also registers the single watcher).
-      const blocker1Entered = armBlocker();
-      const [blocker1] = (
-        await core.addDocuments([await writeSourceFile(sources, "Blocker1.heic", heifBytes())])
-      ).documents;
-      if (!blocker1) throw new Error("No blocker1");
-      await blocker1Entered;
+      await held.start(core, "Blocker1");
 
       await core.addLinkedFolder(linkedDir);
       await expect
@@ -294,7 +306,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
         .toBe("queued");
 
       extractingOrder.length = 0;
-      releaseDecode();
+      held.release();
       await waitForProcessing(core, [transcriptId]);
       expect(extractingOrder[0]).toBe(transcriptId);
 
@@ -313,12 +325,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
         )
         .toBe("binary");
 
-      const blocker2Entered = armBlocker();
-      const [blocker2] = (
-        await core.addDocuments([await writeSourceFile(sources, "Blocker2.heic", heifBytes())])
-      ).documents;
-      if (!blocker2) throw new Error("No blocker2");
-      await blocker2Entered;
+      const blocker2 = await held.start(core, "Blocker2");
 
       const [beforeRetry] = (
         await core.addDocuments([
@@ -335,7 +342,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
         .toBe("queued");
 
       extractingOrder.length = 0;
-      releaseDecode();
+      held.release();
       await waitForProcessing(core, [blocker2.id, beforeRetry.id, transcriptId]);
       expect(extractingOrder.filter((id) => [beforeRetry.id, transcriptId].includes(id))).toEqual([
         beforeRetry.id,
@@ -343,7 +350,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       ]);
     } finally {
       stopOrder();
-      releaseDecode();
+      held.release();
       core.close();
     }
   });
@@ -351,18 +358,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
   test("two meetings stopped one after the other are both read before queued Linked files, in the order saved", async () => {
     const calls: ModelCall[] = [];
     const models = scriptedModels(recordingModel(calls));
-    let enteredDecode = () => {};
-    let decodeHold = Promise.resolve();
-    let releaseDecode = () => {};
-    const armBlocker = () => {
-      const entered = new Promise<void>((resolve) => {
-        enteredDecode = resolve;
-      });
-      decodeHold = new Promise<void>((resolve) => {
-        releaseDecode = resolve;
-      });
-      return entered;
-    };
+    const held = heldReading();
 
     const { core, record } = await transcribingCore(await createTempDataFolder(), {
       createChatModel: models.createChatModel,
@@ -370,22 +366,13 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
         lines: [TURN_0, TURN_2, "Second meeting opening line.", "Second meeting closing line."],
         theirLines: [TURN_1, TURN_3],
       },
-      adapters: {
-        textRecognizer: pictureRecognizer(["Blocker picture"]),
-        textRecognitionModelSource: NO_MODEL_FILES,
-        decodePicture: async () => {
-          enteredDecode();
-          await decodeHold;
-          return null;
-        },
-      },
+      adapters: held.adapters,
     });
     const extractingOrder: string[] = [];
     const stopOrder = core.on("document.status", (doc) => {
       if (doc.status === "extracting") extractingOrder.push(doc.id);
     });
     try {
-      const sources = await createSourceFolder();
       const linkedDir = await populateFolder(30);
 
       // Meeting 1 records turn 1, pauses, and finishes indexing its flushed lines before the blocker.
@@ -425,12 +412,7 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
       await waitForProcessing(core, [doc2Id]);
 
       // Hold the worker with a blocker and queue 30 Linked files.
-      const blockerEntered = armBlocker();
-      const [blocker] = (
-        await core.addDocuments([await writeSourceFile(sources, "Blocker.heic", heifBytes())])
-      ).documents;
-      if (!blocker) throw new Error("No blocker");
-      await blockerEntered;
+      await held.start(core, "Blocker");
 
       await core.addLinkedFolder(linkedDir);
       await expect
@@ -464,14 +446,14 @@ describe("stopped and edited meeting Transcript priority and mid-call missing fi
         .toBe("queued");
 
       extractingOrder.length = 0;
-      releaseDecode();
+      held.release();
       await Promise.all([stop1, stop2]);
       await waitForProcessing(core, [doc1Id, doc2Id]);
 
       expect(extractingOrder.slice(0, 2)).toEqual([doc1Id, doc2Id]);
     } finally {
       stopOrder();
-      releaseDecode();
+      held.release();
       core.close();
     }
   });
