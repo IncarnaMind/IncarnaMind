@@ -783,8 +783,8 @@ export async function readMetadata(job: MetadataJob, password?: string): Promise
   };
 }
 
-const hasMetadata = (kind: DocumentKind) =>
-  kind === "pdf" || kind === "docx" || kind === "pptx" || kind === "xlsx" || kind === "web";
+const WITH_METADATA: readonly DocumentKind[] = ["pdf", "docx", "pptx", "xlsx", "web", "html"];
+const hasMetadata = (kind: DocumentKind) => WITH_METADATA.includes(kind);
 
 /** The local calendar year now: no later creation date is plausible. */
 const thisYear = () => new Date().getFullYear();

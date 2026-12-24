@@ -1,6 +1,13 @@
 /** The address a page saved as a file names as its own (#5152). */
-import { expect, test } from "vitest";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import { DATABASE_FILE } from "../../src/core/core/types";
 import { savedAddress } from "../../src/core/documents/formats/savedAddress";
+import { METADATA_CURRENT_SINCE } from "../../src/core/documents/metadataVersion";
+import { openDatabase } from "../../src/core/storage";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder } from "../helpers/documents";
 
 const PAGE = "https://www.kestrelbay.example/fares?year=2025&zone=1";
 const saved = (head: string, before = "", body = "") =>
@@ -48,4 +55,32 @@ test("a page of tags left open is given up on at once", () => {
     expect(savedAddress(`<html><head>${open.repeat(200_000)}`)).toBeNull();
     expect(performance.now() - before).toBeLessThan(2000);
   }
+});
+
+// protects=a saved page added before its address was kept is known by it after an update, and no other file is read again for it; fails_when=only pages added from now on are recognised, or every Document's file is read again
+test("a page added earlier has its address read once, in the background", async () => {
+  const dataDir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  await writeFile(join(folder, "Fares.html"), saved(canonical));
+  await writeFile(join(folder, "Minutes.md"), "The fare is £4.20.");
+  const first = startCore(dataDir);
+  await addAndProcess(first, [join(folder, "Fares.html"), join(folder, "Minutes.md")]);
+  first.close();
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  db.run("UPDATE documents SET saved_from = NULL, metadata_version = ?", [
+    BigInt(METADATA_CURRENT_SINCE),
+  ]);
+  db.close();
+
+  const core = startCore(dataDir);
+  const read: string[] = [];
+  core.on("document.status", ({ kind }) => read.push(kind));
+  await vi.waitFor(async () => {
+    const page = (await core.listDocuments()).find(({ kind }) => kind === "html");
+    expect(page).toMatchObject({
+      savedFrom: "https://www.kestrelbay.example/tickets",
+      title: "Fares",
+    });
+  });
+  expect(read).toEqual(["html"]);
 });
