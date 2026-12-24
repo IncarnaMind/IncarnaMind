@@ -1376,6 +1376,14 @@ class Walk {
 
   private async perform(step: Step): Promise<void> {
     const page = this.windowOf(step);
+    // A window behind another draws nothing, so what stands at a place there stays where it was.
+    if (page !== this.lastPage && this.windows().length > 1) {
+      const own = await this.app.browserWindow(page);
+      await own.evaluate((win) => {
+        win.moveTop();
+        win.focus();
+      });
+    }
     switch (step.kind) {
       case "press":
       case "menu": {
