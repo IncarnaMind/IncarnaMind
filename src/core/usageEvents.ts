@@ -204,8 +204,6 @@ export const CHECK_OUTCOMES = ["done", "stopped", "failed"] as const;
 export type CheckOutcome = (typeof CHECK_OUTCOMES)[number];
 
 export const CHECK_FIX_WAYS = ["in_app", "check_change", "asked_ai"] as const;
-export type CheckFixWay = (typeof CHECK_FIX_WAYS)[number];
-
 export const HANDED_FILE_KINDS = [
   "pptx",
   "xlsx",

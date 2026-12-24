@@ -421,6 +421,62 @@ function judgeWithEntries(
   };
 }
 
+/** Ends a run whose AI service can't be reached as Claude Code 2.1.348 does, once `retrying` is over. */
+async function endUnreached({ status, says }, say, retrying) {
+  for (let attempt = 1; attempt === 1 || retrying(); attempt += 1) {
+    say({
+      type: "system",
+      subtype: "api_retry",
+      attempt,
+      max_retries: 10,
+      retry_delay_ms: 200,
+      error_status: status,
+      error: status === null ? "unknown" : "server_error",
+    });
+    await sleep(200);
+  }
+  say({
+    type: "assistant",
+    error: status === null ? "server_error" : "unknown",
+    message: { content: [{ type: "text", text: says }] },
+  });
+  say({
+    type: "result",
+    subtype: "success",
+    is_error: true,
+    terminal_reason: "api_error",
+    api_error_status: status,
+    result: says,
+  });
+}
+
+/** Ends a run its model's safety rules refused, as Claude Code 2.1.348 does. */
+function endRefused(say) {
+  const says =
+    "API Error: Haiku 5.5 can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup\n\nMessage ID: msg_1";
+  say({ type: "system", subtype: "model_refusal_no_fallback" });
+  say({
+    type: "assistant",
+    error: "invalid_request",
+    is_api_error_message: true,
+    message: {
+      model: "<synthetic>",
+      stop_reason: "refusal",
+      content: [{ type: "text", text: says }],
+    },
+  });
+  say({
+    type: "result",
+    subtype: "success",
+    is_error: true,
+    terminal_reason: "api_error",
+    api_error_status: null,
+    stop_reason: "refusal",
+    safety_stops: 2,
+    result: says,
+  });
+}
+
 /** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
 export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
   const mindId =
@@ -548,6 +604,23 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       finish("You've hit your limit · resets 2am", true);
       return;
     }
+    if (cfg.failAfter && round >= cfg.failAfter.parts) {
+      say({
+        type: "assistant",
+        error: "unknown",
+        message: { content: [{ type: "text", text: cfg.failAfter.says }] },
+      });
+      finish(cfg.failAfter.says, true);
+      return;
+    }
+    if (cfg.refuses && sentences.some(({ text }) => text.includes(cfg.refuses))) {
+      endRefused(say);
+      return;
+    }
+    if (cfg.unreachableAfter && round >= cfg.unreachableAfter.parts) {
+      await endUnreached(cfg.unreachableAfter, say, () => readCfg().unreachableAfter?.retrying);
+      return;
+    }
     if (typeof cfg.batchDelayMs === "number" && cfg.batchDelayMs > 0) {
       await sleep(cfg.batchDelayMs);
     }
@@ -616,6 +689,10 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
             ? `${frameText} ${text}`.slice(0, 120)
             : text.slice(0, 120);
         await callTool("search", { query, cited: true });
+        // In each language of the Documents, as the rules say when there are more than one (#5036).
+        if (String(batch?.how).includes("The Documents are in"))
+          for (const words of ["quarter results", "季度 业绩"])
+            await callTool("search", { query: words });
       }
       const { missingQuery: _missingQuery, ...reportResult } = result;
       const gaps = (sentence.sums ?? []).filter((gap) => cfg.wrongTotals?.includes(gap.total));

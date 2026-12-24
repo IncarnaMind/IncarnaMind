@@ -226,7 +226,7 @@ interface TableStructure {
 }
 
 /** A top-level table's own grid and row metadata, built once until the table changes (#2512, #2523). */
-const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
+export const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
   const grid = gridOfTable(nodeOf(table), WORD_CHANGE_ID);
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
   const columns = grid.reduce((most, slots) => Math.max(most, slots.length), 0);
@@ -596,9 +596,6 @@ function inSentence(
   }
   return found.sort((a, b) => a.reading.start - b.reading.start);
 }
-
-/** How much of a run's code the claim judge reads as its rule: a long run's first lines hold its inputs. */
-const JUDGED_CODE = 3000;
 
 function topBlockOf(node: Y.XmlElement): Y.XmlElement {
   let block: Y.XmlElement = node;
@@ -1027,7 +1024,6 @@ function recordOf(node: Y.XmlElement): CheckFigure["analysisRecord"] {
         ...(value.of ? [value.of.input, ...value.of.columns] : []),
         ...(value.unit ? [value.unit] : []),
       ],
-      code: run.code.slice(0, JUDGED_CODE),
       unit: value.unit ?? null,
       ...headingAbove(topBlockOf(node)),
     };
@@ -1098,6 +1094,8 @@ export interface SentenceFrame {
   above?: string;
   table?: string;
   headers?: string;
+  /** Of a file's table that marks no headings: its first row, which may be them (#3318). */
+  firstRow?: string;
   rowLine?: string;
 }
 

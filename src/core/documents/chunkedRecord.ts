@@ -118,6 +118,9 @@ export function createChunkedRecorder(deps: {
   };
 
   return {
+    /** The version being recorded in parts, if one is. */
+    recording: (documentId: string): string | undefined => active.get(documentId)?.contentHash,
+
     cancel(documentId: string): string | undefined {
       const current = active.get(documentId);
       active.delete(documentId);

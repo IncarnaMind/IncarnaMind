@@ -1,8 +1,10 @@
+import type { Logger } from "../adapters";
 import type { AgentLaunch, AgentToolName } from "../api";
 import { type AgentAccess, AgentRefusedError } from "./access";
 import { type AgentToolsListOutcome, createGrantReadiness } from "./agentTransport";
 import type { ConversationHears, ConversationRun } from "./askedChecks";
 import type { ServedConnection } from "./mcp";
+import { createConversationPreloadHooks } from "./preloadMeetingTranscript";
 import type { ResultBound } from "./resultBound";
 import { createTurnGatedAccess } from "./turnGatedAccess";
 
@@ -141,7 +143,7 @@ export interface ConversationLeaseDeps {
     mindId: string,
     again?: boolean,
   ): Promise<string | null>;
-  prepareMeetingTranscript?(access: AgentAccess, documentId: string): Promise<string | null>;
+  log: Logger;
 }
 
 /**
@@ -239,21 +241,15 @@ export function createConversationLease(
         setPartDelivery: (verified: boolean) => {
           partDelivery = verified;
         },
-        prepareCheckTask: (again?: boolean) =>
-          deps.prepareCheckTask(turnAccess, pairingId, front.mindId, again),
-        deliverPreloadedCheckTask: (drawn: string, record?: boolean) =>
-          turnAccess.deliverPreloadedCheckTask?.(drawn, record) ?? null,
-        prepareMeetingTranscript: (documentId: string) =>
-          deps.prepareMeetingTranscript?.(turnAccess, documentId) ?? Promise.resolve(null),
-        deliverPreloadedMeetingTranscript: (record?: boolean) =>
-          turnAccess.deliverPreloadedMeetingTranscript?.(record) ?? null,
-        prepareNoteText: (focus?: import("./preloadNoteState").PreloadNoteFocus) =>
-          turnAccess.preloadNoteText?.(front.mindId, focus) ?? null,
-        deliverPreloadedNote: (record?: boolean, turnId?: string) =>
-          turnAccess.deliverPreloadedNote?.(record, turnId) ?? null,
-        settlePreloadedNote: (succeeded: boolean, turnId?: string) => {
-          turnAccess.settlePreloadedNote?.(succeeded, turnId);
-        },
+        ...createConversationPreloadHooks({
+          getAccess: () => turnAccess,
+          createAccess: () => turnAccess,
+          setAccess: () => undefined,
+          mindId: front.mindId,
+          prepareCheck: (access, again) =>
+            deps.prepareCheckTask(access, pairingId, front.mindId, again),
+          log: deps.log,
+        }),
         landReplyWriting: (
           targetMindId: string,
           paragraph: "¶0+" | "¶end+",

@@ -9,14 +9,16 @@ import { useFixFirst } from "../fixFirst";
 import { useT } from "../i18n";
 import { dismissItemOutcome, type FileCheckOutcome, itemKey } from "../itemCheck";
 import { useOtherCheckers } from "../otherCheckers";
-import { anotherCanCheck } from "../ownCheckWords";
+import { anotherCanCheck, mendedElsewhere } from "../ownCheckWords";
 import { useAppStore } from "../store";
 import type { fileCheckProblem } from "./fileCheckProblem";
-import { forgetFileChanged } from "./useEditAsNote";
+import { forgetFileChanged, useEditAsNote } from "./useEditAsNote";
 
 /** Why a file's or a Canvas's check gave nothing or stopped, and what helps, as its card says it. */
 export function useItemCardProblem({
   item,
+  version,
+  wordFile,
   targetId,
   outcome,
   problem,
@@ -28,6 +30,10 @@ export function useItemCardProblem({
   onClose,
 }: {
   item: CheckedItem;
+  /** The version of the file its tab shows. */
+  version: string | undefined;
+  /** A Word file's name. */
+  wordFile: string | null;
   targetId: string | null;
   outcome: FileCheckOutcome | undefined;
   /** What `outcome`, or a check that couldn't be read, says. */
@@ -52,6 +58,11 @@ export function useItemCardProblem({
   const other = checkers.length > 0 && (
     <CheckWithOther checkers={checkers} rest={rest} onPress={onCheckWith} testId="file-check" />
   );
+  const asNote = useEditAsNote(item, problem?.next === "as-note" ? (version ?? null) : null, {
+    name: wordFile ?? "",
+    onOpened: onClose,
+    check: true,
+  });
   const tryAgain = {
     label: t("checks.tryAgain"),
     testId: "file-check-try-again",
@@ -93,6 +104,18 @@ export function useItemCardProblem({
         onClose: dismiss,
       };
     }
+    if (asNote) {
+      return {
+        text: problem.words,
+        action: {
+          label: t("checks.file.checkAsNote"),
+          testId: "file-check-as-note",
+          onClick: asNote.run,
+          disabled: asNote.working,
+        },
+        onClose: dismiss,
+      };
+    }
     return {
       text: words ?? problem.words,
       ...(before && { before }),
@@ -113,15 +136,15 @@ export function useItemCardProblem({
   }
   if (asked) {
     // Nothing here helps until the User changed it in the program: Close brings Check back.
-    const orgOff = why === "org-plan-off";
+    const elsewhere = mendedElsewhere(why);
     return {
       text: words ?? asked.words,
       ...(asked.said !== null && { said: asked.said }),
       ...(before && { before }),
-      ...(!orgOff && { action: next }),
+      ...(!elsewhere && { action: next }),
       other,
       onClose: () => {
-        if (orgOff && targetId) forgetAsked({ kind: "check", mindId: targetId });
+        if (elsewhere && targetId) forgetAsked({ kind: "check", mindId: targetId });
         onClose();
       },
     };

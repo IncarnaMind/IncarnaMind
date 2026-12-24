@@ -1,6 +1,6 @@
 /**
  * The smaller long-note follow-ups (#4936): what a kept-inside Document may show in a Note's name,
- * the line of a wide row, a quote that stands twice, a question late in a long request, and
+ * the line of a wide row, a request that keeps only its quote, a question late in a long request, and
  * taking back a request before its AI took it.
  */
 import { randomUUID } from "node:crypto";
@@ -202,57 +202,29 @@ describe("a Note named by its first line (#4936)", { timeout: 60_000 }, () => {
 });
 
 describe("a stored request about words in a long list (#4936)", { timeout: 60_000 }, () => {
-  const REPEATED = "Read the tide table again before the crane moves.";
-  const items = Array.from({ length: 200 }, (_, at) =>
-    at === 19 || at === 149
-      ? REPEATED
-      : `Item ${at + 1}: Routine berth maintenance entry with inspection remarks and harbour tide observations.`,
-  );
-  const list: JSONContent[] = [
-    {
-      type: "bulletList",
-      attrs: { id: "tides" },
-      content: items.map((words) => ({ type: "listItem", content: [paragraph(text(words))] })),
-    },
-  ];
-  const sentNote = (prompt: string): string => {
-    const open = `<${NOTE_DATA_TAG}>\n`;
-    const start = prompt.indexOf(open);
-    return start < 0 ? "" : prompt.slice(start, prompt.indexOf(`</${NOTE_DATA_TAG}>`, start));
-  };
-  const around = (at: number, before = items) => ({
-    before: before.slice(0, at).join(" "),
-    after: items.slice(at + 1).join(" "),
-  });
-  const edited = items.with(4, "Item 5: This entry read otherwise when the request was written.");
-
-  it("centres on the copy of a repeated quote that the words before and after it reach, and on the quote alone without them", async () => {
+  it("centres on the quote alone, which is all the stored request keeps", async () => {
     const { core, writeNote, ask } = await readingCore();
     try {
-      const mind = await writeNote("Tides", list);
-      const sent = async (quote: string, context: { before: string; after: string }) =>
-        sentNote(
-          (
-            await ask({
-              mindId: mind.id,
-              words: "Tighten this item",
-              quote,
-              selection: [{ blockId: "tides", ...context }],
-            })
-          ).prompt,
-        );
-      const later = await sent(REPEATED, around(149));
-      expect(later).toContain("Item 151:");
-      expect(later).not.toContain("Item 21:");
-      const earlier = await sent(REPEATED, around(19));
-      expect(earlier).toContain("Item 21:");
-      expect(earlier).not.toContain("Item 151:");
-      const afterAnEdit = await sent(REPEATED, around(149, edited));
-      expect(afterAnEdit).toContain("Item 151:");
-      expect(afterAnEdit).not.toContain("Item 21:");
-      const quoteAlone = await sent("Item 180:", { before: "", after: "" });
-      expect(quoteAlone).toContain("Item 180:");
-      expect(quoteAlone).not.toContain("Item 21:");
+      const items = Array.from(
+        { length: 200 },
+        (_, at) =>
+          `Item ${at + 1}: Routine berth maintenance entry with inspection remarks and harbour tide observations.`,
+      );
+      const mind = await writeNote("Tides", [
+        {
+          type: "bulletList",
+          attrs: { id: "tides" },
+          content: items.map((words) => ({ type: "listItem", content: [paragraph(text(words))] })),
+        },
+      ]);
+      const { prompt } = await ask({
+        mindId: mind.id,
+        words: "Tighten this item",
+        quote: "Item 180:",
+      });
+      const sent = prompt.slice(prompt.indexOf(`<${NOTE_DATA_TAG}>`));
+      expect(sent).toContain("Item 180:");
+      expect(sent).not.toContain("Item 21:");
     } finally {
       core.close();
     }

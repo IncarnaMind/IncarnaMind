@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { createDeckCorrections } from "../../src/core/decks/corrections";
 import { createNodeDeckFiles } from "../../src/core/decks/places";
 import { createDeckProposals } from "../../src/core/decks/proposals";
 import { readDeckStructure } from "../../src/core/decks/readDeck";
@@ -1758,6 +1759,7 @@ describe("targeted AI edits on existing PowerPoint decks (#149 part 2)", () => {
     const initial = multiSlideDeck();
     let writeDeckCalled = false;
     const proposals = createDeckProposals({
+      corrections: createDeckCorrections(),
       read: async () => initial,
       writeDeck: async (documentId) => {
         writeDeckCalled = true;

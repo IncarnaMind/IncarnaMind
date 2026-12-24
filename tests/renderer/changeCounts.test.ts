@@ -3,7 +3,7 @@ import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD, MIND_PROPOSAL_REQUESTS_FIELD } from "../../src/core/api";
-import { changeFact, ownWaiting } from "../../src/renderer/src/changeFacts";
+import { changeFact } from "../../src/renderer/src/changeFacts";
 import { appliedText } from "../../src/renderer/src/editor/appliedEditLine";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { proposalsIn } from "../../src/renderer/src/editor/proposalReview";
@@ -210,18 +210,6 @@ describe("Accepting, rejecting and undoing one change moves waiting count", () =
   });
 });
 
-describe("The count an applied row draws (#1358)", () => {
-  test("a row's own waiting leaves out what the Mind applies at once", () => {
-    expect(ownWaiting(undefined)).toBeNull();
-    expect(ownWaiting({ count: null, applying: 0 })).toBeNull();
-    expect(ownWaiting({ count: "gone", applying: 0 })).toBe("gone");
-    // The Mind's copy still holds the changes it applies at once: none of them wait.
-    expect(ownWaiting({ count: 3, applying: 3 })).toBe(0);
-    // Those it holds back, and the ones applied at once, in one count.
-    expect(ownWaiting({ count: 4, applying: 1 })).toBe(3);
-  });
-});
-
 describe("A change that only adds paragraphs or tables says it added them (#2356)", () => {
   const onlyAdds = (content: JSONContent[]) => addsOnly(changeKinds(mind(content).blocks, ours));
 
@@ -350,20 +338,13 @@ describe("A change to one paragraph says which paragraph, in one short line", ()
 
   test("the Undo notice and the line from an Answer's counts name it too, and more than one is counted", () => {
     const row = {
-      created: false,
       changed: 1,
       wrote: 0,
       tables: 0,
       named: { start: "Parking", added: false },
     };
-    expect(changeFact(en, row, null)).toBe("Changed the paragraph “Parking”");
-    expect(changeFact(zh, row, null)).toBe("修改了“Parking”一段");
-    expect(changeFact(en, { ...row, changed: 3, named: undefined }, null)).toBe(
-      "Changed 3 paragraphs",
-    );
-    // A whole Note written is counted, not named.
-    expect(changeFact(en, { ...row, changed: 0, wrote: 1, created: true }, null)).toBe(
-      "Wrote 1 paragraph",
-    );
+    expect(changeFact(en, row)).toBe("Changed the paragraph “Parking”");
+    expect(changeFact(zh, row)).toBe("修改了“Parking”一段");
+    expect(changeFact(en, { ...row, changed: 3, named: undefined })).toBe("Changed 3 paragraphs");
   });
 });

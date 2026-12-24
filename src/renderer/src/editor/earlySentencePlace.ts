@@ -11,6 +11,13 @@ export interface EarlySentenceRange {
   readonly footnote?: number;
 }
 
+function isInTable(doc: ProseMirrorNode, pos: number): boolean {
+  const $pos = doc.resolve(pos);
+  for (let depth = $pos.depth; depth > 0; depth -= 1)
+    if ($pos.node(depth).type.name === "table") return true;
+  return false;
+}
+
 /**
  * Locates an early-checking sentence in the editor as it stands now (#4036). When `text` is
  * carried, the sentence is matched inside its Block by exact text and occurrence so the checking
@@ -32,7 +39,7 @@ export function resolveEarlySentence(
   doc.descendants((node, pos) => {
     if (found !== null) return false;
     if (!node.inlineContent || node.attrs.id !== blockId) return !node.isLeaf;
-    const match = sentencesOf(node).find(
+    const match = sentencesOf(node, isInTable(doc, pos) ? "tableCell" : "text").find(
       (each) => each.text === sentence.text && each.occurrence === wantOccurrence,
     );
     if (match) {

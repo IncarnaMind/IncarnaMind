@@ -7,13 +7,16 @@ import type { CheckDecisionStatus } from "./citationRecords";
 import type { PageSetup } from "./consent";
 import type {
   ExportMindOptions,
+  FileCorrections,
   FileWriteRequest,
   FormattedCitations,
   MindCitationStyle,
   MindExportPreview,
+  NotesExportRequest,
   OutputSettings,
   SavedCheckRecord,
   SavedExport,
+  SavedNotesExport,
   SetMindCitationStyleOptions,
   SharePagePreview,
 } from "./exports";
@@ -185,6 +188,16 @@ export interface SettingsCoreApi {
    */
   saveMindExport(mindId: string, options: ExportMindOptions): Promise<SavedMindExport>;
   /**
+   * Exports several Notes, one file for each, into a new folder in the Output location (as
+   * `saveMindExport`, with the choices saved for the format), their Folders as folders in it.
+   * A Note that fails is named in the answer and the others are written.
+   */
+  exportNotes(request: NotesExportRequest): Promise<SavedNotesExport>;
+  /** Stops an export of several Notes after the one being written; what is written stays. */
+  stopNotesExport(exportId: string): Promise<void>;
+  /** The name of the new folder `exportNotes` would make now in the Output location. */
+  notesExportFolderName(folderId: string | null): Promise<string>;
+  /**
    * Writes a Mind's export again into the file this Mind's `saveMindExport` saved at `path`
    * since the app opened, in place, as it would be written now: for a choice changed under its
    * Saved line, so no second copy sits beside the first (#110). `checkComments`, for someone
@@ -231,9 +244,10 @@ export interface SettingsCoreApi {
   /**
    * A checked file's corrections as plain text (#4992), in the file's order: each line that needs a
    * look, where it stands, and what to write instead or what is wrong with it. A Document kept
-   * inside its Folder gives neither its name, its words nor the change.
+   * inside its Folder gives neither its name, its words nor the change. `withoutSources` leaves out
+   * every quote and name of the User's Documents, and the AI's reason.
    */
-  fileCorrections(targetId: string): Promise<string>;
+  fileCorrections(targetId: string, withoutSources?: boolean): Promise<FileCorrections>;
   /**
    * Saves a comparison table as an Excel workbook (#132) into the Output location, as
    * `saveMindExport` does. A Document a row, a Question a column: each cell its Answer's text,
@@ -415,6 +429,9 @@ export const settingsCoreApiMethods: Record<keyof SettingsCoreApi, true> = {
   previewSharePage: true,
   setSharePageTextOnly: true,
   saveMindExport: true,
+  exportNotes: true,
+  stopNotesExport: true,
+  notesExportFolderName: true,
   rewriteMindExport: true,
   restoreMindExport: true,
   setCheckComments: true,

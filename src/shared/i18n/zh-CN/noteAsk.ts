@@ -146,7 +146,7 @@ export const messages = {
   "noteAsk.done.waiting.one": "“{title}”中有 1 处修改等你确认。",
   "noteAsk.done.waiting.other": "“{title}”中有 {count} 处修改等你确认。",
   "noteAsk.done.wrote": "写了“{title}”。",
-  "noteAsk.fresh": "已开始新的对话：之前的对话已清除。",
+  "noteAsk.laterOnly": "{agent} 只拿到了这个对话较近的消息。",
   "noteAsk.hideConversation": "隐藏对话",
   "noteAsk.kept": "{why}在此之前完成的内容都已保留。",
   "noteAsk.mode.acceptEdits": "自行修改文件",
@@ -203,7 +203,10 @@ export const messages = {
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
   "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
-  "noteAsk.problem.offline": "{agent} 无法连接。请检查网络连接。",
+  "noteAsk.problem.offline": "{agent} 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络。",
+  "noteAsk.problem.safety": "{agent} 的安全规则不允许它回答这个问题。请换个说法，或换一个 AI。",
+  "noteAsk.problem.certificate":
+    "你所在的网络会检查加密连接，而 {agent} 不接受它的证书。请联系公司的 IT 部门。",
   "noteAsk.problem.outside": "{agent} 要做这次请求以外的事，已停止。",
   "noteAsk.problem.plan-limit": "{agent} 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.org-plan-off":
@@ -247,7 +250,6 @@ export const messages = {
   "noteAsk.problem.writing-in-reply": "未能将文字放入笔记，已保留在回复中。",
   "noteAsk.queuedStub": "{count} 条排队中",
   "noteAsk.readOnly": "{agent} 只能读取。允许它新建和修改笔记吗？",
-  "noteAsk.renewed": "已开始新的对话：{agent} 在更新后重新开始。",
   "noteAsk.seconds": "{count} 秒",
   "noteAsk.send": "发送",
   "noteAsk.showConversation": "显示对话",

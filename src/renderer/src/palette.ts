@@ -43,10 +43,10 @@ import { figureHandle } from "./editor/figureHandle";
 import { noteShowing } from "./editor/noteKeymap";
 import { cursorAtBlock } from "./editor/notePlace";
 import { type FindableKind, type FoundObject, findable } from "./finding";
-import { currentTabOf } from "./layoutSlice";
 import { matchItem, matchName, type NameMatch, queryWords } from "./matcher";
 import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript";
 import type { ObjectRef, Translate } from "./objects";
+import type { MoreItem } from "./paletteShortened";
 import { useSelection } from "./selection";
 import { refKey } from "./selectionModel";
 import { moveFromPalette } from "./sidebarMoves";
@@ -62,9 +62,6 @@ function objectShown(item: TabItem | undefined): ObjectRef | null {
   if (item?.kind === "canvas") return { kind: "canvas", id: item.canvasId };
   return null;
 }
-
-/** What the tab in front shows, as an object. */
-export const objectInFront = () => objectShown(currentTabOf(useAppStore.getState().layout)?.item);
 
 /** Whether words are selected in the Note last written in; a picture or a Block is not text. */
 function textSelected(): boolean {
@@ -202,7 +199,8 @@ export type PaletteItem =
       meta: string;
       excerpt: string;
       highlights: TextRange[];
-    };
+    }
+  | MoreItem;
 
 export interface PaletteGroup {
   /** A registered kind's group, or the palette's own: recent, actions, notes, documentText, conversationText, ask. */
@@ -228,8 +226,7 @@ export function findings(t: Translate): Findings {
   return { kinds, names };
 }
 
-/** How many of each group show; the rest is a word or two more away. */
-const SHOWN = { names: 5, actions: 6, recent: 5, words: 5 } as const;
+const SHOWN = { actions: 6, recent: 5 } as const;
 
 /** What is typed: the words, and whether ">" asks for actions only, as in VS Code. */
 export function readQuery(query: string): {
@@ -245,9 +242,6 @@ export function readQuery(query: string): {
 
 /** The words inside are searched for once the User has typed this much. */
 export const searchesWords = (text: string) => text.length >= 2 || /\p{Script=Han}/u.test(text);
-
-const best = <T extends { match: NameMatch }>(found: T[], count: number) =>
-  found.sort((a, b) => b.match.score - a.match.score).slice(0, count);
 
 /** A Mind's name, or "Untitled". */
 const nameOfMind = (mind: Mind, t: Translate) => mindName(mind) || t("mind.untitled");
@@ -274,7 +268,7 @@ export function nameGroups(words: readonly string[], found: Findings): PaletteGr
     }
   }
   return [...groups.values()].flatMap(({ id, title, matched }) => {
-    const items = best(matched, SHOWN.names).map(({ item }) => item);
+    const items = matched.sort((a, b) => b.match.score - a.match.score).map(({ item }) => item);
     return items.length > 0 ? [{ id, title, items }] : [];
   });
 }
@@ -426,12 +420,12 @@ export function noteGroup(
       },
     ];
   });
-  return items.length > 0 ? [{ id: "notes", items: items.slice(0, SHOWN.words) }] : [];
+  return items.length > 0 ? [{ id: "notes", items }] : [];
 }
 
 /** "Said in meetings": the meetings whose Transcripts hold the words, as their Notes' hits (#2579). */
 export function meetingTextGroup(meetings: readonly PaletteItem[]): PaletteGroup[] {
-  return meetings.length > 0 ? [{ id: "meetingText", items: meetings.slice(0, SHOWN.words) }] : [];
+  return meetings.length > 0 ? [{ id: "meetingText", items: [...meetings] }] : [];
 }
 
 /** A Document as the palette reads it. */
@@ -491,7 +485,7 @@ export function documentTextGroup(
       },
     ];
   });
-  return items.length > 0 ? [{ id: "documentText", items: items.slice(0, SHOWN.words) }] : [];
+  return items.length > 0 ? [{ id: "documentText", items }] : [];
 }
 
 /** "In your highlights and notes": the annotations whose quote or note holds the words (#327). */
@@ -521,7 +515,7 @@ export function annotationTextGroup(
       },
     ];
   });
-  return items.length > 0 ? [{ id: "annotations", items: items.slice(0, SHOWN.words) }] : [];
+  return items.length > 0 ? [{ id: "annotations", items }] : [];
 }
 
 /**
@@ -575,7 +569,7 @@ export function conversationTextGroup(found: readonly ConversationMatch[]): Pale
       },
     ];
   });
-  return items.length > 0 ? [{ id: "conversationText", items: items.slice(0, SHOWN.words) }] : [];
+  return items.length > 0 ? [{ id: "conversationText", items }] : [];
 }
 
 /**
@@ -590,16 +584,6 @@ export function activeOf(
 ): PaletteItem | undefined {
   const fresh = (item: PaletteItem) => !isStale?.(item);
   return items.find((item) => item.key === chosen && fresh(item)) ?? items.find(fresh);
-}
-
-/** Whether Enter opens this item in a preview tab that the next Document replaces. */
-export function opensInPreview(item: PaletteItem | undefined): boolean {
-  if (!item) return false;
-  return (
-    (item.kind === "object" && item.ref.kind === "document") ||
-    (item.kind === "passage" && item.mindId === null) ||
-    item.kind === "annotation"
-  );
 }
 
 /**
@@ -652,6 +636,8 @@ export async function runItem(
       return;
     case "said":
       await openConversation(item.conversationId, item.answerId ?? undefined);
+      return;
+    case "more":
       return;
   }
 }

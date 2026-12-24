@@ -130,6 +130,12 @@ export interface ExportMindOptions {
    */
   checkComments?: boolean;
   /**
+   * Word only: the check comments quote and name none of the User's Documents and leave out the
+   * AI's reason, which often does. Refused for a Note with Citations, which name them all the
+   * same. Absent: off.
+   */
+  withoutSources?: boolean;
+  /**
    * Word only (#328): whether the User's own comments go into the file. The file's own imported
    * comments always do, and in the User's own Note so do their replies to them. Absent: as the
    * Note has it (`setMyComments`), off until chosen.
@@ -186,7 +192,7 @@ export interface MindExportPreview {
    * for a Numbered Mind with Citations that Word or PDF writes. Null when nothing placed them.
    */
   citationPlace: CitationPlace | null;
-  /** Whether a Word file marks the text IncarnaMind wrote (#107), for the Saved line (#1945); null for a format that can't mark it. */
+  /** Whether a Word file marks the text IncarnaMind wrote (#107), for the Saved line (#1945); null for a format that can't mark it, and for somebody else's file. */
   markAiText: boolean | null;
   /** The Mind was made by Verify from someone else's file (#110): its Word file is named after the original, and its comments are its own choice. */
   othersFile: boolean;
@@ -216,6 +222,17 @@ export interface UnnamedSources {
   count: number;
   /** Those Folders' names, which are in no file. */
   folders: string[];
+}
+
+/** That something sent on says what is in the User's Documents, with the names it gives, each once. */
+export interface SourcesTold {
+  names: string[];
+}
+
+/** A checked file's corrections (`fileCorrections`), and what they tell of the User's Documents. */
+export interface FileCorrections {
+  text: string;
+  tells?: SourcesTold;
 }
 
 /** The sentences an export holds whose check isn't good, by result (`MindExport.sentenceChecks`). */
@@ -431,4 +448,41 @@ export type SavedCheckRecord =
       failures: CheckRecordFailure[];
       unnamedSources?: UnnamedSources;
     }
+  | Exclude<SavedExport, { status: "saved" }>;
+
+/** Several Notes to export, one file for each (`exportNotes`). */
+export interface NotesExportRequest {
+  /** Names this export in its progress and for `stopNotesExport`. */
+  exportId: string;
+  mindIds: string[];
+  format: "docx" | "markdown";
+  /** The Folder they are all in, whose name the new folder takes; null for a selection or all Notes. */
+  folderId: string | null;
+}
+
+/** A Note `exportNotes` couldn't write, and why. */
+export interface NoteNotExported {
+  mindId: string;
+  message: string;
+  wording: ErrorWording | null;
+}
+
+/** What the files of several Notes say to whoever gets them, summed; each part absent for nothing (#5062). */
+export interface NotesExportTold {
+  tells?: SourcesTold;
+  unnamedSources?: UnnamedSources;
+  /** Old figures still in the files, and each such file as the folders it is in, then its name. */
+  leftFigures?: { figures: string[]; files: string[][] };
+}
+
+/** What `exportNotes` did. Saved: `file` is the new folder, not there when `written` is 0. */
+export type SavedNotesExport =
+  | ({
+      status: "saved";
+      file: SavedFile;
+      written: number;
+      failures: NoteNotExported[];
+      /** The User stopped it: the Notes after those written weren't tried. */
+      stopped: boolean;
+    } & NotesExportTold)
   | Exclude<SavedExport, { status: "saved" }>;

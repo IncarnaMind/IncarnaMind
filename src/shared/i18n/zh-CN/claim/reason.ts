@@ -14,6 +14,7 @@ export const messages = {
     "{detail} 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
   "claim.reason.beyond-reach.unnamed":
     "你的 AI 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
+  "claim.reason.cites-itself": "你的 AI 把正在核对的文字当成了它自己的依据。请重新核对。",
   "claim.reason.consent-revoked": "未核对：你关闭了向此服务发送内容。",
   "claim.reason.consent-widened": "核对现在发送的内容比你当初允许的更多",
   "claim.reason.cost-cap": "核对这句话可能超出你设置的每月上限。",
@@ -69,10 +70,8 @@ export const messages = {
   "claim.reason.two-readings": "“{shown}”可能是 {first}，也可能是 {second}，所以未核对。",
   "claim.reason.two-readings.unknown": "这里的数字有多种读法，所以未核对。",
   "claim.reason.unread": "不显示结论：模型没有读取你的文档。",
-  "claim.reason.unsure-word":
-    "无法核对这段引文：扫描件中的“{detail}”可能识别有误，请对照原页核对。",
-  "claim.reason.unsure-word.unnamed":
-    "无法核对这段引文：扫描件中有词可能识别有误，请对照原页核对。",
+  "claim.reason.unsure-word": "无法核对这段引文：“{detail}”识别自扫描件或图片，请对照原件核对。",
+  "claim.reason.unsure-word.unnamed": "无法核对这段引文：它识别自扫描件或图片，请对照原件核对。",
   "claim.reason.workbook-changed": "工作簿现在已得不出这个数：请重新提问，按现在的内容再算一次。",
   "claim.reason.workbook-circular": "它的公式相互引用，因此无法核对这个数。",
   "claim.reason.workbook-differs":

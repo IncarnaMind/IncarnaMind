@@ -28,6 +28,19 @@ import {
   W14_NAMESPACE,
 } from "../wordml";
 
+/** The part `type` relates the document to and its name, or a free name for a new one. */
+async function relatedPart(
+  pkg: PackageWriter,
+  relationships: PartRelationships,
+  type: string,
+  base: string,
+): Promise<{ name: string; part: PartText | null }> {
+  const known = relationships.ofType(type)?.target;
+  if (known) return { name: known, part: await pkg.part(known) };
+  const plain = `${base}.xml`;
+  return { name: pkg.has(plain) ? pkg.freeName(base, "xml") : plain, part: null };
+}
+
 const relativeTo = (owner: string, part: string) => {
   const folder = owner.slice(0, owner.lastIndexOf("/") + 1);
   return part.startsWith(folder) ? part.slice(folder.length) : `/${part}`;
@@ -48,11 +61,12 @@ export class DocumentComments {
     document: string,
     relationships: PartRelationships,
   ): Promise<DocumentComments> {
-    const known = relationships.ofType(COMMENTS_RELATIONSHIP)?.target ?? null;
-    const part = known ? await pkg.part(known) : null;
-    const name =
-      known ??
-      (pkg.has("word/comments.xml") ? pkg.freeName("word/comments", "xml") : "word/comments.xml");
+    const { name, part } = await relatedPart(
+      pkg,
+      relationships,
+      COMMENTS_RELATIONSHIP,
+      "word/comments",
+    );
     return new DocumentComments(pkg, document, relationships, name, part);
   }
 
@@ -131,13 +145,12 @@ export class DocumentCommentsExtended {
     document: string,
     relationships: PartRelationships,
   ): Promise<DocumentCommentsExtended> {
-    const known = relationships.ofType(COMMENTS_EXTENDED_RELATIONSHIP)?.target ?? null;
-    const part = known ? await pkg.part(known) : null;
-    const name =
-      known ??
-      (pkg.has("word/commentsExtended.xml")
-        ? pkg.freeName("word/commentsExtended", "xml")
-        : "word/commentsExtended.xml");
+    const { name, part } = await relatedPart(
+      pkg,
+      relationships,
+      COMMENTS_EXTENDED_RELATIONSHIP,
+      "word/commentsExtended",
+    );
     return new DocumentCommentsExtended(pkg, document, relationships, name, part);
   }
 

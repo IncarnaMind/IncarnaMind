@@ -8,6 +8,7 @@ import { holdsFigures } from "./figures";
 import { memoized } from "./memo";
 import { targetHash } from "./proposals";
 import { isClaim } from "./sentences";
+import { isUnitLine } from "./unitLines";
 import {
   MAX_ROW_UTF8_BYTES,
   selectCanonicalClass2Prefix,
@@ -219,7 +220,8 @@ export const onlyLabelsItsRow = (
  * - Mixed rows emit every non-empty cell including formulas.
  * - `WORKBOOK_WORDS` is tested on the formatted claim so symbol cells (`✓`, `✗`, `—`, `×`) with a
  *   row label or column heading are emitted.
- * - A cell that only labels its row (`onlyLabelsItsRow`) is no item (#3506).
+ * - A cell that only labels its row (`onlyLabelsItsRow`) is no item (#3506), nor one that only
+ *   gives the sheet's unit (`isUnitLine`), which its row still gives the figures (#5023).
  */
 export const isWorkbookClaimCell = (
   cells: readonly WorkbookRowCell[],
@@ -228,7 +230,8 @@ export const isWorkbookClaimCell = (
   colHeading = "",
 ): boolean =>
   isWorkbookCell(cells, column, text, colHeading) &&
-  !onlyLabelsItsRow(cells, column, (text ?? cells[column]?.text ?? "").trim());
+  !onlyLabelsItsRow(cells, column, (text ?? cells[column]?.text ?? "").trim()) &&
+  !isUnitLine(text ?? cells[column]?.text ?? "", true);
 
 function rowLabelColumn(cells: readonly WorkbookRowCell[], column: number): number {
   for (let j = 0; j < column; j++) {

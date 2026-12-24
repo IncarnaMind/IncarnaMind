@@ -225,7 +225,7 @@ export type Instance =
   | { kind: "forwarded" }
   | { kind: "installing" }
   | { kind: "update"; currentVersion: string; targetVersion?: string }
-  | { kind: "busy"; phase: InstancePhase | null };
+  | { kind: "busy"; phase: InstancePhase | null; failure?: unknown };
 
 /** SQLite owns the folder until process exit; PID/start-time-bound requests never take Electron's lock. */
 export function acquireInstance(
@@ -325,16 +325,16 @@ export function acquireInstance(
         same(reply.owner, sentTo)
       )
         return { kind: "forwarded" };
-      let failed = false;
+      let failed: { failure: unknown } | null = null;
       const lock = lockInstance(
         folder,
         (what, error) => {
-          failed = true;
+          failed = { failure: error };
           report(what, error);
         },
         { giveUpAfterMs: 0 },
       );
-      if (failed) return { kind: "busy", phase };
+      if (failed) return { kind: "busy", phase, ...(failed as { failure: unknown }) };
       if (lock.held) {
         // The installer can publish its target after our first read, before its owner exits (#2022).
         let confirmed: ReturnType<typeof updateAccess>;
@@ -376,7 +376,7 @@ export function acquireInstance(
     }
   } catch (error) {
     report("app.instanceLockFailed", error);
-    return { kind: "busy", phase };
+    return { kind: "busy", phase, failure: error };
   } finally {
     for (const file of [requestFile, replyFile]) {
       try {

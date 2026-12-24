@@ -89,7 +89,7 @@ export type AppliedLine = (
       blockId: string | null;
       /** What it changed, added or removed. */
       blocks: ChangedBlocks;
-      /** What the assistant was asked for, as its Answer counts it (#880): "Wrote 3 paragraphs". */
+      /** What it came to, as its turn counts it (#880): "Added 3 paragraphs". */
       facts?: ChangeCounts;
       reason: string | null;
       kept: KeptLine | null;
@@ -511,7 +511,7 @@ const changesIn = (t: Translate, { paragraphs, tables }: ChangedBlocks): string 
 export function appliedText(t: Translate, blocks: ChangedBlocks): string {
   if (blocks.named) return namedFact(t, blocks.named);
   if (blocks.added) return addedText(t, blocks);
-  if (blocks.removed) return removedFact(t, blocks.removed, null);
+  if (blocks.removed) return removedFact(t, blocks.removed);
   if (blocks.tables > 0) return t("edit.applied.changes", { changes: changesIn(t, blocks) });
   return blocks.paragraphs === 1
     ? t("edit.applied.one")
@@ -611,7 +611,7 @@ function mainLine(line: AppliedLine, options: Options): HTMLElement {
   if (line.kind === "applied") {
     const what = text(
       "applied-count min-w-0",
-      line.facts ? changeFact(t, line.facts, null) : appliedText(t, line.blocks),
+      line.facts ? changeFact(t, line.facts) : appliedText(t, line.blocks),
       "applied-count",
     );
     const parts: (Node | string)[] = [sparkle(), what];

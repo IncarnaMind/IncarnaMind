@@ -110,10 +110,26 @@ export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
         frame.opening ?? "",
         frame.above ?? "",
         frame.table ?? "",
-        frame.headers ?? "",
+        frame.headers ?? frame.firstRow ?? "",
         frame.rowLine ?? "",
       ])
     : "";
+
+export interface BesideHolds {
+  /** A line is a total its rows don't add up to (#2994). */
+  sums?: boolean;
+  /** A line names a clause of its own text (#5090). */
+  clauses?: boolean;
+  /** A line is of a table whose first row may be its headings (#3318). */
+  firstRow?: boolean;
+}
+
+/** What any of these lines are given beside their words, which a check's rules then speak of. */
+export const besideHolds = (lines: readonly LineContext[]): BesideHolds => ({
+  ...(lines.some(({ sums }) => sums?.gaps) && { sums: true }),
+  ...(lines.some(({ clauses }) => clauses) && { clauses: true }),
+  ...(lines.some(({ frame }) => frame?.firstRow) && { firstRow: true }),
+});
 
 export const contextKeyOf = (ctx: LineContext): string => {
   const structural = ctx.frame
@@ -121,7 +137,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.frame.heading ?? "",
         ctx.frame.above ?? "",
         ctx.frame.table ?? "",
-        ctx.frame.headers ?? "",
+        ctx.frame.headers ?? ctx.frame.firstRow ?? "",
         ctx.frame.rowLine ?? "",
       ])
     : "";
@@ -131,7 +147,8 @@ export const contextKeyOf = (ctx: LineContext): string => {
     ctx.cell !== undefined ||
     ctx.row !== undefined ||
     ctx.column !== undefined ||
-    ctx.sums?.gaps !== undefined;
+    ctx.sums?.gaps !== undefined ||
+    ctx.clauses !== undefined;
   if (!hasStructural && opening === "") return "";
   const structuralKey = hasStructural
     ? JSON.stringify([
@@ -140,6 +157,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.row ?? "",
         ctx.column ?? "",
         ...(ctx.sums?.gaps ?? []),
+        ...(ctx.clauses ?? []),
       ])
     : "";
   return JSON.stringify([structuralKey, opening]);

@@ -37,11 +37,13 @@ export interface TextRecognitionModel {
   /**
    * The lines of text on a page's picture. Downloads the model first if it
    * must, and waits for it. Rejects with `TextRecognitionUnavailableError`
-   * if it can't be downloaded or started, or with the model's error.
+   * if it can't be downloaded or started, or with the model's error. `quietly`:
+   * for a picture in a file that is ready without it, so a failed download
+   * isn't shown as a problem for this alone (#5038).
    */
-  read(picture: PagePicture, page: number): Promise<RecognizedLine[]>;
+  read(picture: PagePicture, page: number, quietly?: boolean): Promise<RecognizedLine[]>;
   /** As `read`, for a picture file (`TextRecognizer.readFile`). */
-  readFile(file: Uint8Array, page: number): Promise<PictureRead>;
+  readFile(file: Uint8Array, page: number, quietly?: boolean): Promise<PictureRead>;
   /** Stops a download (keeping what it got) and the model. */
   close(): void;
 }
@@ -63,6 +65,11 @@ export function createTextRecognitionModel(
 ): TextRecognitionModel {
   const { definition, recognizer } = options;
   const waiting = new Set<{ resolve(): void; reject(error: Error): void }>();
+  let asked = false;
+  const shown = (status: EmbeddingModelStatus): EmbeddingModelStatus =>
+    status.state === "failed" && !asked
+      ? { ...status, state: "not-downloaded", downloadedBytes: 0, error: null }
+      : status;
   const files = createDownloadableModel<TextRecognitionFiles>({
     name: definition.name,
     folder: definition.folder,
@@ -88,12 +95,13 @@ export function createTextRecognitionModel(
         }
         waiting.clear();
       }
-      options.emitStatus(status);
+      options.emitStatus(shown(status));
     },
     reportError: options.reportError,
   });
 
-  async function started(): Promise<void> {
+  async function started(quietly = false): Promise<void> {
+    if (!quietly) asked = true;
     await downloaded();
     if (!(await files.load())) {
       throw new TextRecognitionUnavailableError(
@@ -113,15 +121,18 @@ export function createTextRecognitionModel(
 
   return {
     reader: definition.reader,
-    status: files.status,
-    retry: files.retry,
+    status: () => shown(files.status()),
+    retry() {
+      asked = true;
+      return files.retry();
+    },
     onReady: files.onReady,
-    async read(picture, page) {
-      await started();
+    async read(picture, page, quietly) {
+      await started(quietly);
       return recognizer.read(picture, page);
     },
-    async readFile(file, page) {
-      await started();
+    async readFile(file, page, quietly) {
+      await started(quietly);
       return recognizer.readFile(file, page);
     },
     close() {

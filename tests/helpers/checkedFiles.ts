@@ -9,7 +9,7 @@ import { checkingModel } from "./checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "./documents";
 import { connectToFileCheck, type FileCheckClient } from "./fileChecks";
 import type { MindClient } from "./mindClient";
-import { type Agent, called, mindIdOf, type RunRequest, runner } from "./ownRunShared";
+import { type Agent, called, type Given, mindIdOf, type RunRequest, runner } from "./ownRunShared";
 
 /** A verdict, and for one with corrected words, those. */
 export type Verdict = (
@@ -19,6 +19,12 @@ export type Verdict = (
 interface Asked {
   sentences: string[];
   passages: string[];
+  /** How each part of a check said its text begins and ends. */
+  textEnds: Given["textEnds"][];
+  /** What each sentence was given of the clauses it names. */
+  clauses: Record<string, string[] | undefined>;
+  /** What each page said of how to judge. */
+  how: string[];
 }
 
 /**
@@ -29,14 +35,21 @@ const checkingBy =
   (verdict: Verdict, asked: Asked) => async (agent: Agent, request: RunRequest) => {
     const mindId = mindIdOf(request);
     let { given } = await called(agent, "check_mind_yourself", { mindId });
+    const inBoth = (given.how ?? "").includes("The Documents are in");
     while (given.task && (given.sentences ?? []).length > 0) {
       asked.sentences.push(...(given.sentences ?? []).map(({ text }) => text));
+      asked.textEnds.push(given.textEnds);
+      for (const { text, clauses } of given.sentences ?? []) asked.clauses[text] = clauses;
+      asked.how.push(given.how ?? "");
       asked.passages.push(...(given.passages ?? []).map(({ text }) => text));
       const handleFor = (refs: readonly string[] = []) =>
         (given.passages ?? [])
           .filter(({ ref }) => refs.includes(ref))
           .flatMap(({ text }) => text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]\s]+\]/gu) ?? [])
           .slice(0, 1);
+      // A "not found" waits for a search in each language of the Documents (#5036).
+      for (const query of inBoth ? ["harbour ferry", "港口 渡轮"] : [])
+        await called(agent, "search", { query });
       const reported = await called(agent, "report_check", {
         mindId,
         task: given.task,
@@ -63,7 +76,7 @@ const checkingBy =
 
 /** A core whose Claude Code answers each line by `verdict`, on the data an earlier one left. */
 export async function checkingCore(verdict: Verdict, dataDir?: string) {
-  const asked: Asked = { sentences: [], passages: [] };
+  const asked: Asked = { sentences: [], passages: [], textEnds: [], clauses: {}, how: [] };
   const own = runner(checkingBy(verdict, asked));
   const started = await startAgentsCore(
     checkingModel({}, []),

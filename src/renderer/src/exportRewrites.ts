@@ -167,3 +167,17 @@ export async function includeMyComments(mindId: string): Promise<void> {
       t(count === 1 ? "undo.includedMyComments.one" : "undo.includedMyComments", { count }),
   });
 }
+
+/** Writes the check comments again with nothing of the User's Documents in them (#110). */
+export async function saveWithoutSources(mindId: string): Promise<void> {
+  const result = savedWord(mindId);
+  if (!result?.commentsTell) return;
+  await rewrite(result, {
+    write: () =>
+      core.rewriteMindExport(mindId, { ...optionsNow(mindId), withoutSources: true }, result.path),
+    said: (t, { file: { name }, changedFile }) =>
+      changedFile
+        ? t("export.rewritten.withoutSources.copy", { name, changed: changedFile })
+        : t("export.rewritten.withoutSources", { name }),
+  });
+}

@@ -14,9 +14,8 @@ import type * as Y from "yjs";
 import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../core/api";
 import { readPartPlans } from "./claimParts";
 
-import { isRecord } from "./record";
-import { isPrintedName } from "./units";
-import type { UnreadPlace } from "./unreadPlaces";
+import { copyOfUnread, type FileUnread, unreadFrom } from "./fileUnread";
+import { count, isRecord, textsOf } from "./record";
 import { wordSourceOf } from "./wordFiles";
 
 export const VERIFICATION_KEY = "verification";
@@ -84,22 +83,7 @@ export interface WorkbookCheck {
   leftOut?: readonly FormulaLeftOut[];
 }
 
-/** A picture of a file large enough to hold a chart (#4992). */
-export interface UnreadPicture {
-  /** The page or the slide it is on; null in a Word file, which has none. */
-  page: number | null;
-  /** The words nearest it, to find it by; "" where its page is known. */
-  words: string;
-}
-
-/** What of a file no check reads, as found when its check was made. */
-export interface FileUnread {
-  /** A PDF's pages with no text to read. */
-  pages: readonly number[];
-  /** The names the PDF gives those of them it doesn't name by their number, by page (#5040). */
-  printed?: Readonly<Record<string, string>>;
-  pictures: readonly UnreadPicture[];
-}
+export type { FilePlaces, FileUnread, UnreadPicture } from "./fileUnread";
 
 export interface Verification {
   documentId: string;
@@ -133,6 +117,11 @@ export interface Verification {
    * words there read otherwise now, and when it was read again.
    */
   readOtherwise?: { count: number; at: string };
+  /**
+   * The number Word draws before each heading of a Word file, by Block id (#5090), which the Block
+   * itself doesn't hold; absent in a check made before.
+   */
+  headingNumbers?: Readonly<Record<string, string>>;
   /** A deck's slides as the file holds them, by slide number, for what its lines are read with (#3455). */
   slides?: Readonly<Record<string, string>>;
   /** A workbook's sheets as the file holds them, by sheet page number, for what its rows are read with (#3506). */
@@ -185,44 +174,8 @@ function pagesOf(value: unknown): Record<string, number> {
   );
 }
 
-function unreadFrom(value: unknown): FileUnread | null {
-  if (!isRecord(value)) return null;
-  const pages = Array.isArray(value.pages)
-    ? value.pages.filter((each): each is number => count(each) > 0)
-    : [];
-  const pictures = Array.isArray(value.pictures)
-    ? value.pictures.flatMap((each: unknown): UnreadPicture[] =>
-        isRecord(each)
-          ? [
-              {
-                page: count(each.page) || null,
-                words: typeof each.words === "string" ? each.words : "",
-              },
-            ]
-          : [],
-      )
-    : [];
-  if (pages.length + pictures.length === 0) return null;
-  const printed = isRecord(value.printed)
-    ? Object.fromEntries(
-        Object.entries(textsOf(value.printed)).filter(([, name]) => isPrintedName(name)),
-      )
-    : {};
-  return { pages, ...(Object.keys(printed).length > 0 && { printed }), pictures };
-}
-
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : [];
-
-const textsOf = (value: Record<string, unknown>): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(value).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string",
-    ),
-  );
-
-const count = (value: unknown): number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
 
 function leftOutFrom(value: unknown): FormulaLeftOut[] {
   if (
@@ -268,13 +221,6 @@ function readWorkbook(value: unknown): WorkbookCheck | undefined {
     ...(Array.isArray(value.leftOut) && { leftOut: value.leftOut.flatMap(leftOutFrom) }),
   };
 }
-
-/** Its unread pages as places a check doesn't read, the way a card names them. */
-export const unreadPages = (unread: FileUnread | undefined): UnreadPlace[] =>
-  (unread?.pages ?? []).map((page) => {
-    const printed = unread?.printed?.[page];
-    return { kind: "page", at: 0, words: "", page, ...(printed !== undefined && { printed }) };
-  });
 
 /** What a Mind's settings say it verifies; null for a Mind that verifies nothing. */
 export function readVerification(settings: Y.Map<unknown>): Verification | null {
@@ -337,6 +283,7 @@ function verificationFrom(
           at: value.readOtherwise.at,
         },
       }),
+    ...(isRecord(value.headingNumbers) && { headingNumbers: textsOf(value.headingNumbers) }),
     ...(isRecord(value.slides) && { slides: textsOf(value.slides) }),
     ...(isRecord(value.sheets) && { sheets: textsOf(value.sheets) }),
     ...(isRecord(value.canvas) && { canvas: { charts: count(value.canvas.charts) } }),
@@ -386,16 +333,11 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
         }),
       },
     }),
-    ...(verification.unread && {
-      unread: {
-        pages: [...verification.unread.pages],
-        ...(verification.unread.printed && { printed: { ...verification.unread.printed } }),
-        pictures: verification.unread.pictures.map((each) => ({ ...each })),
-      },
-    }),
+    ...(verification.unread && { unread: copyOfUnread(verification.unread) }),
     ...(verification.overPages && { overPages: { ...verification.overPages } }),
     ...(verification.kept !== undefined && { kept: verification.kept }),
     ...(verification.readOtherwise && { readOtherwise: { ...verification.readOtherwise } }),
+    ...(verification.headingNumbers && { headingNumbers: { ...verification.headingNumbers } }),
     ...(verification.slides !== undefined && { slides: { ...verification.slides } }),
     ...(verification.sheets !== undefined && { sheets: { ...verification.sheets } }),
     ...(verification.canvas && { canvas: { ...verification.canvas } }),

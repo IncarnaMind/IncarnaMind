@@ -163,7 +163,7 @@ import {
   attachDeliveredMeetingTranscript,
   prepareMeetingTranscriptForTurn,
 } from "./preloadMeetingTranscript";
-import { deliverNoteForTurn, prepareNoteForTurn } from "./preloadNoteState";
+import { prepareNoteForTurn } from "./preloadNoteState";
 import { createLiveCaret } from "./preloadNoteWindow";
 import {
   createReplyWritingController,
@@ -177,6 +177,7 @@ import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPrelo
 import { type createRequestTraceChannel, traceError, traceQuestion } from "./requestTrace";
 import { parseReviseProposal } from "./reviseProposal";
 import { type RunStop, USER_STOP } from "./runStop";
+import { saidEarlierOf } from "./saidEarlier";
 import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
@@ -1785,7 +1786,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         selection: null,
         quote: "",
         caret: entryCaret,
-        prepare: (focus) => grant.prepareNoteText?.(focus) ?? null,
+        prepare: grant.prepareNoteText,
       });
       notePromptDisclosures(conversation.id, meeting);
       return {
@@ -1941,7 +1942,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         });
       }
     };
-    let fresh = false;
+    let laterOnly = false;
     let sessionStartTurnId: string | null = unbegun ? turnId : null;
     const safeFinalizeReading = (of: Taken, writingNow = false) =>
       convFiles.safeFinalizeTurnReading(options, pairing.id, mindId, {
@@ -2009,9 +2010,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         waiting: [...of.waiting.values()],
         made: of.made,
         noteChanges: noteChangesOf(of, mindId, (id, fallback) => options.titleOf(id) || fallback),
-        fresh: false,
-        // Said once, at the run's first request: the later ones continue the conversation it began.
-        renewed: renewed && of.turnId === turnId,
+        laterOnly: laterOnly && of.turnId === turnId,
         quiet,
         model: answeredOn,
         steps: shownSteps(of.steps, rest.state !== "landed"),
@@ -2079,7 +2078,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let heardAt = awake();
     let calls = 0;
     let compacting = false;
-    let quiet = false;
+    let quiet: NoteTurnEvent["quiet"] = false;
     const startLimit = createStartLimit(START_MS, signal, () => {
       lost ??= "no-answer";
       stop.abort();
@@ -2087,7 +2086,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const heard = () => {
       startLimit.alive();
       heardAt = awake();
-      if (!quiet) return;
+      if (quiet !== true) return;
       quiet = false;
       tellWorking();
     };
@@ -2308,7 +2307,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         reply: finalReply,
         steps: [...runRecord.steps],
         doing: null,
-        fresh: fresh && of.turnId === turnId,
         quiet: false,
         questions: [],
         workedMs: Math.max(0, Math.round(runRecord.workedMs)),
@@ -2626,8 +2624,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (!current || signal.aborted || over) return;
         replyWriting.onOwnProgress(current, step);
         if (mirroredSteps.handleOwn(current, step)) {
-          tellWorking();
-          return;
+          return tellWorking();
         }
         if (step.state === "dropped") {
           const entry = ownSteps.get(step.id);
@@ -2641,8 +2638,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ownStep(current, step.id, enrichAction(mirroredSteps.actionFor(step.action))).step,
           step,
         );
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (!isAllowedProgressStep(step) && !mirroredSteps.isMirroredRead(step)) {
         sessions.markUnknown(conversation.id);
@@ -2653,6 +2649,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (over || (signal.aborted && !takenInStop)) return;
       heard();
       if (step.kind === "heard" || step.kind === "outside") return;
+      if (step.kind === "unreached") {
+        quiet = step.now && "unreached";
+        return tellWorking();
+      }
       if (step.kind === "taken") {
         take(step.id);
         return;
@@ -2713,8 +2713,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           current.doing = compacting ? { kind: "compacting" } : remainingDoing(current);
         }
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (step.kind === "models") {
         modelsChecked.add(client);
@@ -2763,8 +2762,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         refusedModes.set(conversation.id, step.reason);
         modeAnswers.get(conversation.id)?.();
         options.moded(conversation.id, mindId);
-        tellWorking();
-        return;
+        return tellWorking();
       }
       if (step.kind === "mode") {
         const recordOwnMode = (next: string) => {
@@ -3676,7 +3674,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const closest = createTurnClosestPlaces(filesHooks, conversation.id, pairing.id, mindId);
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
-    const promptForTurn = (_resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
+    const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
       const isCardFollowUp =
         turn.reviseProposal !== undefined || turn.composed?.kind === "card-followup";
       const promptQuote = isCardFollowUp ? "" : turn.quote;
@@ -3707,6 +3705,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         resolvedMeetingTemplate,
       );
       const s = resolvePromptScope(options, pairing.id, mindId);
+      const said = resume ? null : saidEarlierOf(db, options.log, conversation.id, turnId, mindId);
+      laterOnly = said?.cut === true;
       const placesReady = closest.ready();
       const requestWith = (preloads: RequestPreloads, record?: boolean) => {
         const meeting = attachDeliveredMeetingTranscript(
@@ -3739,11 +3739,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
-          { ...promptOpts, ...(tellsUserName && { hasUserName: true }) },
+          {
+            ...promptOpts,
+            ...(tellsUserName && { hasUserName: true }),
+            ...(said && { saidEarlier: said.lines }),
+          },
           turn.purpose?.kind === "check",
-          preloads.note
-            ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record, turnId)
-            : undefined,
+          preloads.note ? (grant.deliverPreloadedNote?.(record, turnId) ?? undefined) : undefined,
           closest.lines(preloads.places, record, promptOpts.libraryDir),
         );
         return { meeting, prompt, placesUsed: Boolean(preloads.places) };
@@ -3830,7 +3832,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         selection: isCardFollowUp ? null : turn.selection,
         quote: noteQuote,
         caret: liveCaretOf(mindId, turn.caret, turn.caretBlockId),
-        prepare: (focus) => grant.prepareNoteText?.(focus) ?? null,
+        prepare: grant.prepareNoteText,
       });
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
@@ -4028,7 +4030,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           grant.settlePreloadedNote?.(false);
           replyWriting.discardAll();
           drafts.clearConversation(conversation.id);
-          fresh = true;
           sessionStartTurnId = turnId;
           if (current) {
             current.compacted = true;

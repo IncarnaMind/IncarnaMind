@@ -7,16 +7,18 @@
 import * as Y from "yjs";
 import { formulaResults } from "../../shared/formulaResults";
 import { quotedName } from "../../shared/naming";
-import { INLINE_NODE } from "../../shared/sentences";
 import { unreadPictureParts, unreadPlacesParts } from "../../shared/unreadWords";
 import { verificationOf } from "../../shared/verification";
 import { type FilePlace, filePlacesOf } from "../answers/checks/filePlaces";
 import { workbookCellsOf } from "../answers/checks/standing";
 import { createTableCache, tableClaim, workbookCellHeadings } from "../answers/checks/verifyTables";
-import { BLOCK_ID_ATTRIBUTE, type ClaimChange, type DocumentKind } from "../api";
+import { BLOCK_ID_ATTRIBUTE, type DocumentKind, type FileCorrections } from "../api";
+import { changeText, oneLine } from "./changeWords";
 import type { CheckRecord } from "./index";
 import { resultText, type Translator, translatorFor } from "./labels";
+import { linesNotChecked } from "./linesNotChecked";
 import type { RecordDocument, SentenceItem } from "./read";
+import { withheldDocumentLabel } from "./withheldLabel";
 
 export interface CorrectionsDependencies {
   build(targetId: string): Promise<CheckRecord>;
@@ -33,38 +35,26 @@ interface Entry {
   lines: string[];
 }
 
-/** On one line, without the places a footnote's number or a picture holds in it. */
-const oneLine = (text: string): string =>
-  text.replaceAll(INLINE_NODE, "").replace(/\s+/gu, " ").trim();
-
 function placeText(place: FilePlace, printed: ReadonlyMap<number, string>, t: Translator): string {
   switch (place.kind) {
     case "page":
       return t("corrections.place.page", { page: printed.get(place.page) ?? place.page });
     case "slide":
-      return t("corrections.place.slide", { slide: place.slide });
+      return t(place.notes ? "corrections.place.slideNotes" : "corrections.place.slide", {
+        slide: place.slide,
+      });
     case "heading":
       return t("corrections.place.heading", { heading: place.heading });
+    case "footnote":
+    case "endnote":
+      return place.heading === null
+        ? t(`corrections.place.${place.kind}`)
+        : t(`corrections.place.${place.kind}.under`, { heading: place.heading });
     case "cell":
       return place.cell === null
         ? t("corrections.place.sheet", { sheet: place.sheet })
         : t("corrections.place.cell", { sheet: place.sheet, cell: place.cell });
   }
-}
-
-/** The whole sentence as it should read; the change alone where its words don't stand in it once. */
-function changeText(sentence: string, change: ClaimChange, t: Translator): string {
-  const at = sentence.indexOf(change.replace);
-  if (at >= 0 && at === sentence.lastIndexOf(change.replace)) {
-    const corrected = oneLine(
-      sentence.slice(0, at) + change.with + sentence.slice(at + change.replace.length),
-    );
-    if (corrected !== "") return t("corrections.write", { sentence: corrected });
-  }
-  const old = oneLine(change.replace);
-  return change.with.trim() === ""
-    ? t("corrections.takeOut", { old })
-    : t("corrections.replace", { old, new: oneLine(change.with) });
 }
 
 function wrongText(
@@ -78,7 +68,10 @@ function wrongText(
 
 function wrongLines(item: SentenceItem, t: Translator): string[] {
   const wrong = item.parts?.filter((part) => !part.supported) ?? [];
-  if (wrong.length === 0) return [wrongText(resultText(item, t), item, t)];
+  if (wrong.length === 0) {
+    const notFound = item.result === "notFound" && !item.verdictWord;
+    return [wrongText(notFound ? t("corrections.notFound") : resultText(item, t), item, t)];
+  }
   return wrong.map((part) =>
     wrongText(
       t("corrections.part", { result: t(part.resultKey), part: oneLine(part.text) }),
@@ -88,12 +81,29 @@ function wrongLines(item: SentenceItem, t: Translator): string[] {
   );
 }
 
-function sourceLines(item: SentenceItem, t: Translator): string[] {
-  const wrong = item.parts?.filter((part) => !part.supported) ?? [];
-  const read = [item, ...wrong].flatMap(({ evidence, moreEvidence = [] }): RecordDocument[] =>
+/** What a line's result rests on: its own, and its wrong parts'. */
+const judgedIn = (item: SentenceItem) => [
+  item,
+  ...(item.parts?.filter((part) => !part.supported) ?? []),
+];
+
+const documentsRead = (item: SentenceItem): RecordDocument[] =>
+  judgedIn(item).flatMap(({ evidence, moreEvidence = [] }) =>
     evidence ? [evidence, ...moreEvidence] : moreEvidence,
   );
-  const named = read.map(({ name, location }) =>
+
+/** The same line with nothing of the User's Documents in it, and without the AI's reason. */
+const withoutSources = (item: SentenceItem): SentenceItem => {
+  const bare = { says: null, evidence: null, moreEvidence: [] };
+  return {
+    ...item,
+    ...bare,
+    ...(item.parts && { parts: item.parts.map((part) => ({ ...part, ...bare })) }),
+  };
+};
+
+function sourceLines(item: SentenceItem, t: Translator): string[] {
+  const named = documentsRead(item).map(({ name, location }) =>
     [name, location].filter(Boolean).join(t("export.citation.separator")),
   );
   return [...new Set(named)].map((source) => t("corrections.source", { source }));
@@ -102,11 +112,25 @@ function sourceLines(item: SentenceItem, t: Translator): string[] {
 export async function fileCorrections(
   { build, read, kindOf, printedPagesOf }: CorrectionsDependencies,
   targetId: string,
-): Promise<string> {
+  bare = false,
+): Promise<FileCorrections> {
   const record = await build(targetId);
   const { language } = record;
   const t = translatorFor(language);
-  const wrong = record.sentences.filter(({ row }) => row === "look");
+  const looked = record.sentences.filter(({ row }) => row === "look");
+  const wrong = bare ? looked.map(withoutSources) : looked;
+  const sourced = wrong.filter(({ verdictWord }) => verdictWord !== "doesnt-add-up");
+  const told = sourced.some((item) =>
+    judgedIn(item).some(({ says, evidence }) => says !== null || evidence?.quote),
+  );
+  const names = [
+    ...new Set(
+      sourced
+        .flatMap(documentsRead)
+        .map(({ name }) => name)
+        .filter((name) => name !== withheldDocumentLabel(t)),
+    ),
+  ];
   const printed = printedPagesOf(targetId);
   const entries = read(targetId, (blocks): Entry[] => {
     const verification = blocks.doc ? verificationOf(blocks.doc) : null;
@@ -160,7 +184,7 @@ export async function fileCorrections(
       ),
     ].sort((a, b) => a.at - b.at);
   });
-  return [
+  const text = [
     t("corrections.title", { name: record.mind }),
     ...entries.map(({ place, lines }, index) => {
       const [first = "", ...rest] = place ? [placeText(place, printed, t), ...lines] : lines;
@@ -168,14 +192,13 @@ export async function fileCorrections(
     }),
     ...uncheckedLine(record, t),
   ].join("\n\n");
+  return { text, ...((told || names.length > 0) && { tells: { names } }) };
 }
 
 /** What the check didn't look at, as its card names it. */
 function uncheckedLine(record: CheckRecord, t: Translator): string[] {
   const { language, unreadPlaces, unreadPictures = 0 } = record;
-  const waiting =
-    record.notChecked +
-    record.sentences.filter(({ row }) => row === "toCheck" || row === "cantCheck").length;
+  const waiting = linesNotChecked(record);
   const said = [
     ...unreadPlacesParts({ ...(unreadPlaces && { unreadPlaces }) }, t, language),
     ...unreadPictureParts(unreadPictures, t, language),

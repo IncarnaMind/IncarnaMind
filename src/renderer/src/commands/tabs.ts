@@ -92,11 +92,11 @@ const showTabCommands = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
     group: "open",
     reversible: true,
     when: () => tabByNumber(number) !== null,
-    run: (ctx) => showTabByNumber(number, { focus: !ctx.assistant }),
+    run: () => showTabByNumber(number),
   }),
 );
 
-const tabList: readonly Command[] = [
+export const tabCommands: readonly Command[] = [
   {
     ...fromMenu("tab.close"),
     menuLabel: "tabs.menu.close",
@@ -133,7 +133,7 @@ const tabList: readonly Command[] = [
     shortcut: { keys: KEYS_FROM_CANVASES["tab.next"] },
     group: "open",
     reversible: true,
-    run: (ctx) => cycleTabs(1, { focus: !ctx.assistant }),
+    run: () => cycleTabs(1),
   },
   {
     id: "tab.previous",
@@ -141,7 +141,7 @@ const tabList: readonly Command[] = [
     shortcut: { keys: KEYS_FROM_CANVASES["tab.previous"] },
     group: "open",
     reversible: true,
-    run: (ctx) => cycleTabs(-1, { focus: !ctx.assistant }),
+    run: () => cycleTabs(-1),
   },
   ...showTabCommands,
   ...focusGroupCommands,
@@ -280,10 +280,3 @@ const tabList: readonly Command[] = [
     },
   },
 ];
-
-// Tabs are how the User arranges the window: the assistant opens things, but never moves, renames,
-// pins or closes tabs (#1421).
-export const tabCommands: readonly Command[] = tabList.map((command) => ({
-  ...command,
-  assistant: false,
-}));

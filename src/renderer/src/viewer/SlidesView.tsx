@@ -48,6 +48,7 @@ import {
   quotesIn,
   useQuoteSteps,
 } from "./quoteSteps";
+import { useScannedPages } from "./scannedText";
 import { domSelection, useSelectionReader } from "./selectedText";
 import { putQuoteInComposer } from "./selectionActions";
 import {
@@ -60,7 +61,13 @@ import { DeckLines } from "./slides/DeckLines";
 import { useDeckProposals } from "./slides/DeckProposalBar";
 import { type DeckEditing, useDeckEditing } from "./slides/deckEditing";
 import { clearDeckReceipt } from "./slides/deckReceipts";
-import { findInDrawing, notesKey, pictureParts, rangesByKey } from "./slides/pieces";
+import {
+  findInDrawing,
+  findInPictures,
+  notesKey,
+  pictureParts,
+  rangesByKey,
+} from "./slides/pieces";
 import { type Found, MARK_GAP, SlideFrame } from "./slides/SlideFrame";
 import { findInOutline, SlideSheet } from "./slides/SlideSheet";
 import {
@@ -438,6 +445,7 @@ function Slides({
   useCardClearOfTyping(deckCheck.check, typingOn !== null);
   useCardSlide(deckCheck.check, setCurrent);
 
+  const scanned = useScannedPages(readOnly ? null : document);
   const highlight = useMemo((): Found | null => {
     const quotes = quotesOf({ quote: target.quote, quotes: target.quotes });
     if (quotes.length === 0) return null;
@@ -459,6 +467,11 @@ function Slides({
           const ranges = findInOutline(slide, quote);
           if (ranges) return { slide: slide.number, where: "outline", ranges, notes: new Map() };
         }
+      }
+      for (const { number } of cited) {
+        const ranges =
+          drawingOf(number) && findInPictures(scanned.get(number)?.pieces ?? [], quote);
+        if (ranges) return { slide: number, where: "slide", ranges, notes: new Map() };
       }
       return null;
     };
@@ -491,7 +504,16 @@ function Slides({
     return citedSlide !== undefined && slides.some((slide) => slide.number === citedSlide)
       ? { slide: citedSlide, where: "none" }
       : null;
-  }, [slides, drawn, target.quote, target.quotes, target.pageFrom, target.pageTo]);
+  }, [
+    slides,
+    drawn,
+    drawingOf,
+    scanned,
+    target.quote,
+    target.quotes,
+    target.pageFrom,
+    target.pageTo,
+  ]);
   // The quote isn't in this version, which changed after it was cited: its check isn't of these words.
   const cited = target.citation?.contentHash;
   const quoteChanged = highlight?.where === "none" && !!cited && cited !== document.contentHash;
@@ -795,6 +817,7 @@ function Slides({
                       scale={scale}
                       images={images}
                       found={found}
+                      pictureRuns={scanned.get(slide.number)?.runs}
                       mark={found ? mark : null}
                       markRoom={gutter - MARK_GAP - 8}
                       notesOpen={notesOpen}

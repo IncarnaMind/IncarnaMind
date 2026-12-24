@@ -1,9 +1,12 @@
 export const messages = {
   "linkedFolders.downloadOnlineOnly.one": "Download and read 1 online-only file",
   "linkedFolders.downloadOnlineOnly.other": "Download and read {count} online-only files",
+  "linkedFolders.emptied.confirm": "It’s really empty",
+  "linkedFolders.emptied.notice": "“{folder}” has nothing in it now. Is its drive connected?",
   "linkedFolders.locate.pickButton": "Choose",
   "linkedFolders.locate.pickTitle": "Locate “{name}”",
   "linkedFolders.locateAction": "Locate folder…",
+  "linkedFolders.locateAction.confirm": "Locate folder",
   "linkedFolders.more": "More actions for {name}",
   "linkedFolders.noAccess.notice": "IncarnaMind isn’t allowed to read “{folder}”.",
   "linkedFolders.nothingToRead.notice":
@@ -27,6 +30,8 @@ export const messages = {
     "“{names}”, already linked, merges into this folder and keeps its Tags and Citations.",
   "linkedFolders.preview.merge.other":
     "{names}, already linked, merge into this folder and keep their Tags and Citations.",
+  "linkedFolders.preview.moved": "Its Citations, highlights and notes stay with its files.",
+  "linkedFolders.preview.moved.title": "This is your Linked folder “{name}”",
   "linkedFolders.preview.noFiles": "No supported files yet. Files added later are read.",
   "linkedFolders.preview.onlineOnly.one": "1 online-only file is skipped for now.",
   "linkedFolders.preview.onlineOnly.other": "{count} online-only files are skipped for now.",

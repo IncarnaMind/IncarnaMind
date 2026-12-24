@@ -38,6 +38,7 @@ import {
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
+import { besideNowReader } from "./besideNow";
 import { askedIn } from "./checkingMark";
 import { WORDS } from "./earlierCuts";
 import { framesAbove } from "./figureOccurrences";
@@ -66,7 +67,6 @@ import {
   createWorkbookBasisCache,
 } from "./standingCache";
 import { fingerprintOf } from "./standingDigest";
-import { sumNowReader } from "./tableTotals";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
 import { cellBlockIdOf, cellTree } from "./workbookCellTree";
 
@@ -427,14 +427,15 @@ export function framingReader(title: string): (element: Y.XmlElement) => string 
 
 /**
  * The lines a file's check sorts into claims, in the Note's order, each with the claim it is judged
- * as: a table row whole with its headings (or per cell for a #3920 workbook), else the sentence.
+ * as: a table row whole with its headings (or per cell for a #3920 workbook), else the sentence;
+ * and the words the User's AI is `asked` with where they are others (`TableClaim`).
  */
 export function fileCheckLines(
   blocks: Y.XmlFragment,
   verification: Verification,
   tableCache: TableCache = createTableCache(),
   sentences?: readonly SelectedSentence[],
-): (SelectedSentence & { said: string })[] {
+): (SelectedSentence & { said: string; asked?: string | undefined })[] {
   const doc = blocks.doc;
   if (!doc) return [];
   const workbook = workbookCellsOf(verification);
@@ -446,7 +447,7 @@ export function fileCheckLines(
     if (row === "not-a-claim") return [];
     const said = row ? row.claim : claimTextOf(sentence);
     // The model decides which lines state a claim, a short one with a figure too (#3412).
-    return WORDS.test(said) ? [{ ...sentence, said }] : [];
+    return WORDS.test(said) ? [{ ...sentence, said, asked: row?.asked }] : [];
   });
 }
 
@@ -552,7 +553,7 @@ function* judgedEach(
   if (marks.length === 0) return;
   const framing = framingPartsReader(title);
   let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
-  const sumNowFor = sumNowReader(verificationIn(blocks));
+  const besideNowFor = besideNowReader(blocks, verificationIn(blocks));
   const fileReader = () => {
     const verification = verificationIn(blocks);
     const skipped = skippedOverride ?? skippedIn(blocks);
@@ -586,7 +587,7 @@ function* judgedEach(
       Object.assign(now, fileOf(mark, check.judgedWith));
     }
     Object.assign(now, framingNowFor(check.judgedWith, mark.element, framing));
-    Object.assign(now, sumNowFor(check.judgedWith, mark.element));
+    Object.assign(now, besideNowFor(check, mark.element));
     if (Object.keys(now).length > 0) {
       seen.add(check.id);
       yield { id: check.id, recorded: check.judgedWith, now };
@@ -651,7 +652,7 @@ export function readingOf(
   };
   let judged: Map<string, JudgedWith> | undefined;
   const framing = framingPartsReader(reader.title);
-  const sumNowFor = sumNowReader(verification);
+  const besideNowFor = besideNowReader(blocks, verification);
   const now = {
     footing: reader.footing ?? NO_FOOTING,
     versions: reader.versions,
@@ -673,7 +674,7 @@ export function readingOf(
           ...(check.judgedWith &&
             fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
           ...framingNowFor(check.judgedWith, sentence.element, framing),
-          ...sumNowFor(check.judgedWith, sentence.element),
+          ...besideNowFor(check, sentence.element),
         }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */

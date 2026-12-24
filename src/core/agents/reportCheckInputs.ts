@@ -1,8 +1,13 @@
 import { z } from "zod";
+import type { Worked } from "../answers/checks/judgedOutside";
 import type { Citation } from "../api";
+import { isRecord } from "../errors";
+import { EXPLANATION_CHARS } from "./access/constants";
+import { clip } from "./access/text";
 import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import { parseSentenceHandle } from "./inlineCitations";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
+import { reasonWithoutHandles } from "./reasonHandles";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
 export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
@@ -16,6 +21,19 @@ export const parseOpeningFlag = (value: unknown): boolean | undefined => {
   }
   return undefined;
 };
+
+/** Whether a report's result names a sentence by its number. */
+export const isNumbered = (each: unknown): each is Record<string, unknown> & { n: number } =>
+  isRecord(each) && Number.isInteger(each.n);
+
+/** The reason a result gives, as the check's card shows it. */
+export const givenReason = (
+  value: unknown,
+  documentOf: (tag: string) => string | null,
+): string | null =>
+  typeof value === "string"
+    ? clip(reasonWithoutHandles(value.trim(), documentOf), EXPLANATION_CHARS) || null
+    : null;
 
 /** Reads the `sums` a result says don't add up, permissively too (#2994). */
 export const parseSumIds = (value: unknown): number[] =>
@@ -193,3 +211,26 @@ export function resolveReportResultCites(
     workingOutcomes,
   };
 }
+
+/** Each result's cites, with those of every result on its run, its own among them (#5093). */
+export function citesOfReport(
+  results: readonly unknown[],
+  resolveCite: (given: ReportCiteInput) => ReportCiteOutcome,
+): Map<unknown, ResolvedReportCites & { alongside: Citation[] }> {
+  const onRun = new Map<unknown, Citation[]>();
+  return new Map(
+    results.filter(isNumbered).map((each) => {
+      const cites = resolveReportResultCites(each, resolveCite);
+      const alongside = onRun.get(each.run) ?? [];
+      if (typeof each.run === "string") onRun.set(each.run, alongside);
+      alongside.push(...cites.cited);
+      return [each, { ...cites, alongside }];
+    }),
+  );
+}
+
+/** Told beside the sentence, so the agent can cite the quote of a number its run's code writes. */
+export const writtenByRun = (run: Worked | null | undefined): string | null =>
+  run && !run.ok && run.reason === "number-not-worked-out" && run.detail
+    ? `the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`
+    : null;

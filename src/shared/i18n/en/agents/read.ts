@@ -21,6 +21,8 @@ export const messages = {
     "Not the whole Document: its last passage of {total} is still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
+  "agents.read.leftOutOfCheck":
+    "“{document}” is left out of this check: it is the file being checked, a copy or an earlier draft of it, or a file IncarnaMind wrote. Read another Document.",
   "agents.read.moreCandidates.one": "{candidates}, and 1 more (call list_minds to browse)",
   "agents.read.moreCandidates.other": "{candidates}, and {count} more (call list_minds to browse)",
   "agents.read.morePart.one":

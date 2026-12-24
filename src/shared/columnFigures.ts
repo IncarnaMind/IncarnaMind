@@ -1,5 +1,5 @@
 import { writtenLike } from "./figureSchedule";
-import { type Figure, type Reading, readFigures } from "./figures";
+import { APPROXIMATE_BEFORE, type Figure, type Reading, readFigures } from "./figures";
 
 /** How a column's figures are read alike, where each alone could be read more than one way. */
 export interface FigureStyle {
@@ -14,20 +14,42 @@ export const FIGURE_STYLES: readonly FigureStyle[] = (["groups", "decimal"] as c
 const NOTHING = /^(?:[-–—‒―]{1,2}|nil|无)$/iu;
 export const YEAR = /^(?:19|20)\d{2}$/u;
 
-/** "(20)" alone, which the figure reader takes for a list's number. */
-const SMALL_IN_BRACKETS = /^[(（]\s*(\d{1,2})\s*[)）]$/u;
-
 /** The one figure a cell is, or null where it holds other words, or no figure or several. */
 export function figureOf(text: string): Figure | null {
   const written = text.trim();
-  const small = SMALL_IN_BRACKETS.exec(written)?.[1];
-  const read = NOTHING.test(written) ? "0" : (small ?? written);
+  const figure = figureAlone(written) ?? figureInBrackets(written) ?? aboutFigure(written);
+  return figure && { ...figure, chars: written };
+}
+
+function figureAlone(written: string): Figure | null {
+  const read = NOTHING.test(written) ? "0" : written;
   const [only, ...others] = readFigures(read, { dates: YEAR.test(read) });
   if (!only || others.length > 0) return null;
-  if (`${read.slice(0, only.start)}${read.slice(only.end)}`.trim() !== "") return null;
-  if (small === undefined) return { ...only, chars: written };
+  return `${read.slice(0, only.start)}${read.slice(only.end)}`.trim() === "" ? only : null;
+}
+
+const IN_BRACKETS = /^[(（]([^()（）]+)[)）]$/u;
+
+/** "(20)" and "(¥9)", which the figure reader takes for a list's number, and "(2km)" (#2994). */
+function figureInBrackets(written: string): Figure | null {
+  const inner = IN_BRACKETS.exec(written)?.[1]?.trim();
+  const only = inner === undefined ? null : figureAlone(inner);
+  if (!only || only.value < 0) return null;
   const minus = { ...only, value: -only.value };
-  return { ...minus, chars: written, ambiguous: [{ kind: "sign", readings: [only, minus] }] };
+  return {
+    ...minus,
+    ambiguous: [...only.ambiguous, { kind: "sign", readings: [only, minus] }],
+  };
+}
+
+/** "about 2000" and "2000左右", which the figure reader takes for a year (#2994). */
+function aboutFigure(written: string): Figure | null {
+  const from = written.search(/[\p{Sc}\d]/u);
+  const before = written.slice(0, Math.max(from, 0));
+  if (before !== "" && APPROXIMATE_BEFORE.exec(before)?.[0] !== before) return null;
+  const amount = written.slice(before.length).replace(/(?:左右|上下| or so)$/u, "");
+  const only = amount === written ? null : figureAlone(amount);
+  return only && { ...only, approximate: true };
 }
 
 export function readAlike(figure: Figure, { comma, bracket }: FigureStyle): Figure | null {

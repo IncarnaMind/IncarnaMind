@@ -1,4 +1,5 @@
 import type { Database } from "../storage";
+import { unsavedReason } from "../unsavedChanges";
 
 function stagedHashesOf(db: Database, documentId: string, contentHash?: string): string[] {
   if (contentHash !== undefined) return [contentHash];
@@ -94,14 +95,27 @@ export function handleStagedFailure(
     forget: (version: { documentId: string; contentHash: string }) => void;
     announce: (documentId: string) => void;
     reportError: (error: unknown) => void;
+    refuse: (documentId: string, error: unknown) => void;
   },
   documentId: string,
   contentHash: string,
   error: unknown,
 ): void {
-  const { owned, markedFailed } = failStaged(deps.db, deps.now, documentId, contentHash);
+  let failed: ReturnType<typeof failStaged>;
+  try {
+    failed = failStaged(deps.db, deps.now, documentId, contentHash);
+  } catch (again) {
+    if (unsavedReason(again) === "other") deps.reportError(again);
+    deps.refuse(documentId, error);
+    return;
+  }
+  const { owned, markedFailed } = failed;
   if (owned) {
     deps.forget({ documentId, contentHash });
+    if (markedFailed && unsavedReason(error) !== "other") {
+      deps.refuse(documentId, error);
+      return;
+    }
     if (markedFailed) deps.announce(documentId);
   } else {
     console.error(

@@ -103,7 +103,7 @@ export function useMindSnippets(): ReadonlyMap<string, string> {
 }
 
 /**
- * Each Mind's own health and state, for Home's next step and Recent rows (D266): one reader
+ * Each Mind's own health and state, for Home's next step and Recent rows: one reader
  * of the note's health (`readNoteState`), so a row, the note's badge and Home's next step say
  * the same. A Mind open beside Home is followed as it is saved, at most every `SAVED_MS`.
  */

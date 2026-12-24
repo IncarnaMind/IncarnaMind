@@ -142,9 +142,9 @@ describe("Check a deck", () => {
     );
     expect(cells).toEqual([
       [
-        ["tableHeader", "Berth"],
-        ["tableHeader", "Boats"],
-        ["tableHeader", "Fee (£)"],
+        ["tableCell", "Berth"],
+        ["tableCell", "Boats"],
+        ["tableCell", "Fee (£)"],
       ],
       [
         ["tableCell", "North quay"],
@@ -347,6 +347,7 @@ describe("Check a deck", () => {
     expect(verificationOf(client.doc)?.unread).toEqual({
       pages: [],
       pictures: [{ page: 1, words: "" }],
+      places: [],
     });
 
     const versions = new Map(

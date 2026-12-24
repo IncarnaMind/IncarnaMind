@@ -584,7 +584,7 @@ describe("The check record as CSV", () => {
         Kind: "Sentence",
         Sentence: "Spring tides come at new moon.",
         Result: "Supported",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...tidesVersion,
         ...local,
         Checked: CHECKED,
@@ -593,7 +593,7 @@ describe("The check record as CSV", () => {
         Kind: "Sentence",
         Sentence: "Penguins nest on the harbour cliffs.",
         Result: "Not found",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...none,
         ...local,
         Checked: CHECKED,
@@ -602,7 +602,7 @@ describe("The check record as CSV", () => {
         Kind: "Sentence",
         Sentence: "Nobody would say.",
         Result: "Not checked",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...none,
         Model: "",
         Service: "",
@@ -612,7 +612,7 @@ describe("The check record as CSV", () => {
         Kind: "Sentence",
         Sentence: "Fog rolls in from the sea.",
         Result: "Unsupported",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...none,
         ...local,
         Checked: CHECKED,
@@ -648,7 +648,7 @@ describe("The check record as CSV", () => {
         Kind: "Citation",
         Sentence: "I read it in the harbour office.",
         Result: "Quote found",
-        Text: "Your text",
+        Text: "The author’s own text",
         ...tidesVersion,
         ...incarnaMind,
         Checked: "",
@@ -661,7 +661,7 @@ describe("The check record as CSV", () => {
     expect(rows[4]?.["What it says"]).toBe("Tides says spring tides happen at new moon.");
   });
 
-  test("starts with the summary: the Mind, the date, the Folder, Local mode, the models and the counts", async () => {
+  test("starts with the summary: the Mind, the date, what was searched, Local mode, the models and the counts", async () => {
     const setup = await setUp();
     await writeNotes(setup);
 
@@ -670,7 +670,7 @@ describe("The check record as CSV", () => {
     const summary = summaryOf(csv);
     expect(parseCsv(csv)[0]).toEqual(["Check record: Harbour notes"]);
     expect(summary.get("Exported (UTC)")).toBe(NOW);
-    expect(summary.get("Documents searched")).toBe("Harbours; All Documents");
+    expect(summary.get("Documents searched")).toBe("Some of the Documents; All Documents");
     expect(summary.get("“Keep everything on this computer” when exported")).toBe("Off");
     expect(summary.get("Models")).toBe(
       "Claude Haiku 5.5 (Anthropic), 1 sentence check; local-model (On this computer), 3 sentence checks",
@@ -829,8 +829,8 @@ describe("The check record as CSV", () => {
     await client.settled();
 
     for (const [language, result] of [
-      ["en", "Contradicted, kept by you"],
-      ["zh-CN", "与文档矛盾（你保留了原句）"],
+      ["en", "Contradicted, kept by the author"],
+      ["zh-CN", "与文档矛盾（作者保留了原句）"],
     ] as const) {
       await core.updateSettings({ user: { language } });
       const rows = parseCsv(readFileSync((await saveRecord(setup, "csv")).path, "utf8"));
@@ -858,7 +858,7 @@ describe("The check record as CSV", () => {
     expect(parseCsv(csv)[0]).toEqual(["核对记录：Harbour notes"]);
     const summary = summaryOf(csv);
     expect(summary.get("导出时间（UTC）")).toBe(NOW);
-    expect(summary.get("搜索范围")).toBe("Harbours; 全部文档");
+    expect(summary.get("搜索范围")).toBe("部分文档; 全部文档");
     expect(summary.get("AI 模型")).toBe(
       "Claude Haiku 5.5（Anthropic），1 次句子核对; local-model（在这台电脑上），3 次句子核对",
     );
@@ -874,7 +874,7 @@ describe("The check record as CSV", () => {
     expect(first).toMatchObject({
       类型: "句子",
       核对结果: "有依据",
-      文字来源: "你写的文字",
+      文字来源: "作者自己的文字",
       文档: "Tides",
       位置: "第 1 页",
       服务: "在这台电脑上",
@@ -914,7 +914,7 @@ describe("The check record as CSV", () => {
     for (const row of rows) {
       expect(row).toMatchObject({
         Sentence: RECORD_SENTENCE,
-        Text: "Your text",
+        Text: "The author’s own text",
         Document: "Tides",
         File: basename(setup.file),
         "SHA-256": setup.tides.contentHash,
@@ -1191,7 +1191,8 @@ describe("What the check record can't know", () => {
     expect(rows.some((row) => row.Document === "Copy" || row.File === "Copy.txt")).toBe(false);
   });
 
-  test("the Documents searched are the ones the checks searched: a Folder, everything, a Folder since deleted, or the Mind's chosen scope, a Linked folder's included", async () => {
+  // protects=whoever gets the record isn't told what the User calls their Folders; fails_when=a Folder's name, a Linked folder's or a deleted one's is under Documents searched
+  test("the Documents searched are named, and the User's Folders aren't", async () => {
     const setup = await setUp();
     const own = { folderId: setup.folderId, widened: false };
     const gone = await setup.core.createLibraryGroup({ name: "Old harbours", description: "" });
@@ -1230,7 +1231,7 @@ describe("What the check record can't know", () => {
     const csv = readFileSync((await saveRecord(setup, "csv")).path, "utf8");
 
     expect(summaryOf(csv).get("Documents searched")).toBe(
-      "Harbours; All Documents; A deleted Folder; Tides; Notes",
+      "Some of the Documents; All Documents; Tides",
     );
   });
 
@@ -1270,7 +1271,7 @@ describe("The check record as PDF", () => {
     const sha256 = createHash("sha256").update(readFileSync(setup.file)).digest("hex");
     expect(body).toContain("Check record: Harbour notes");
     expect(body).toContain("16 Oct 2026, 09:00 UTC");
-    expect(body).toContain("<div>Harbours</div><div>All Documents</div>");
+    expect(body).toContain("<div>Some of the Documents</div><div>All Documents</div>");
     expect(body).toContain(
       '<th scope="row">“Keep everything on this computer” when exported</th><td><div>On</div></td>',
     );
@@ -1338,9 +1339,9 @@ describe("The check record as PDF", () => {
     expect(body).toContain(
       "Supported &lt;img src=x onerror=alert(1)&gt; &amp; &quot;quoted&quot; text.",
     );
-    expect(body).toContain("Partly</b> · Record cite · Your text");
-    expect(body).toContain("Choose a Document</b> · Record cite · Your text");
-    expect(body).toContain("Not found</b> · Record cite · Your text");
+    expect(body).toContain("Partly</b> · Record cite · The author’s own text");
+    expect(body).toContain("Choose a Document</b> · Record cite · The author’s own text");
+    expect(body).toContain("Not found</b> · Record cite · The author’s own text");
     expect(body).toContain("Covered</span> The first part");
     expect(body).toContain("Uncovered</span> The second part");
     expect(body).toContain("Documents to choose from</span> Tides, &lt;Candidate &amp; Co&gt;");
@@ -1366,9 +1367,9 @@ describe("The check record as PDF", () => {
     const body = printed[0]?.body ?? "";
     expect(body).toContain("记录引用（4）");
     expect(body).toContain("有依据 1 · 部分有依据 1 · 选择文档 1 · 未找到 1");
-    expect(body).toContain("部分有依据</b> · 记录引用 · 你写的文字");
-    expect(body).toContain("选择文档</b> · 记录引用 · 你写的文字");
-    expect(body).toContain("未找到</b> · 记录引用 · 你写的文字");
+    expect(body).toContain("部分有依据</b> · 记录引用 · 作者自己的文字");
+    expect(body).toContain("选择文档</b> · 记录引用 · 作者自己的文字");
+    expect(body).toContain("未找到</b> · 记录引用 · 作者自己的文字");
     expect(body).toContain("第 45 页 · 第 3–12 行");
     expect(body).toContain("附近位置</span> 第 47 页 · 第 5–9 行");
     expect(body).toContain("有依据的部分</span> The first part");
@@ -10558,7 +10559,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           documents: () => docsNow,
           keptCitationTexts: () => [],
           readableQuote: (attrs) => attrs.quote ?? null,
-          scopeItemName: () => null,
+          documentName: () => null,
           localMode: () => false,
           language: () => "en",
           printer: null,
@@ -10876,7 +10877,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
             documents: () => docs,
             keptCitationTexts: () => [],
             readableQuote: (attrs) => attrs.quote ?? null,
-            scopeItemName: () => null,
+            documentName: () => null,
             localMode: () => false,
             language: () => "en",
             printer: null,
@@ -11270,8 +11271,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           documents: () => docsNow,
           keptCitationTexts: () => [],
           readableQuote: (attrs) => attrs.quote ?? null,
-          scopeItemName: (kind, id) =>
-            kind === "document" ? (docsNow.find((d) => d.id === id)?.name ?? null) : null,
+          documentName: (id) => docsNow.find((d) => d.id === id)?.name ?? null,
           localMode: () => false,
           language: () => "en",
           printer: null,

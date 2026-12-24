@@ -24,7 +24,7 @@ export const messages = {
   "agents.install.failed.title": "Couldn’t install Claude Code",
   "agents.install.failed.unsupported":
     "Anthropic’s installer doesn’t support this computer. Follow Anthropic’s own instructions.",
-  "agents.install.jobs.detail": "Needs Claude Code or Codex on this computer.",
+  "agents.install.jobs.detail": "Needs an AI program, such as Claude Code or Codex.",
   "agents.install.jobs.title": "Background note checks",
   "agents.install.noPlan.keepAsking.desktop": "Keep asking through your desktop app",
   "agents.install.noPlan.keepAsking.named": "Keep asking through {agent}",

@@ -28,9 +28,9 @@ export function NoTabOpen() {
   const page = useRef<HTMLDivElement>(null);
   usePasteStartsNote(page);
   const [creating, setCreating] = useState(false);
-  const added = useJustAdded((state) => state.ids);
-  const draft = useAddedDraft(added);
-  const pick = usePickAdded(added, buttonStyle("primary"));
+  const { ids: added, adds } = useJustAdded();
+  const draft = useAddedDraft(added, adds);
+  const pick = usePickAdded(added, buttonStyle("primary"), adds);
   // A double-click's second press comes while the first Note is still being made: it makes
   // none (#2771).
   const newNote = async () => {

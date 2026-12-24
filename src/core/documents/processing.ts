@@ -125,8 +125,11 @@ import type { PictureProblem } from "./web/pictures";
  * line set apart from the next by more than from its other lines keeps its break). 41: #5038 (a
  * scanned page or a picture with red ink on it is read once more without it, and a PDF page whose
  * fonts don't say what they draw is read from its picture; see `SCAN_CURRENT_SINCE`).
+ * 42: #5038 (a row of a Chinese PDF's table or contents list keeps a line of its own).
+ * 43: #5099 (a deck's text boxes keep the equations in them, one holding an equation was left out
+ * whole, and SmartArt's words and an embedded object's alt text are read).
  */
-export const PROCESSING_VERSION = 41;
+export const PROCESSING_VERSION = 43;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -206,13 +209,16 @@ export const PROCESSING_VERSION = 41;
  * Version 40 Word files' with numbered paragraphs, which gain the numbers, their Units and the
  * quotes in them where they were, and PDFs' whose Mac font writes a radical for an ideograph or
  * whose lines are set apart (#3702); the others' text, Passages and embeddings come out as they were (#5023).
+ * Version 42 only PDFs' with rows beside CJK text, which keep their breaks (#5038).
+ * Version 43 only decks', which gain the lines of their equations and SmartArt; one with neither
+ * comes out as it was, embeddings too (#5099).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 40,
+  pdf: 42,
   text: 34,
   markdown: 34,
   docx: 40,
-  pptx: 38,
+  pptx: 43,
   xlsx: 37,
   csv: 34,
   image: 22,
@@ -277,7 +283,7 @@ export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
  * since version 12 a quarter-turned page is normalized first (#1819), and
  * since version 29 a page larger than A4 with its own text keeps that text
  * (#3289): the pages still read from pictures are kept as they were read, and
- * since version 41 the lines under a red stamp are read, on pictures too, and a
+ * since version 41 the lines under a red or blue stamp are read, on pictures too, and a
  * page whose fonts don't say what they draw is read from its picture (#5038).
  * Such a PDF processed by an older version is processed again at startup;
  * its pages of text come out as they were. When how pages are read changes

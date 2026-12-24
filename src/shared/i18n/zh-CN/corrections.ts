@@ -1,14 +1,21 @@
 import type { messages as english } from "../en/corrections";
 
 export const messages = {
+  "corrections.copied": "复制的更正{tells}",
   "corrections.copy": "复制更正",
+  "corrections.notFound": "未在核对的文档中找到",
   "corrections.now": "原文：{sentence}",
   "corrections.part": "{result}（“{part}”）",
   "corrections.place.cell": "工作表“{sheet}”，{cell} 单元格",
+  "corrections.place.endnote": "尾注",
+  "corrections.place.endnote.under": "“{heading}”部分的尾注",
+  "corrections.place.footnote": "脚注",
+  "corrections.place.footnote.under": "“{heading}”部分的脚注",
   "corrections.place.heading": "“{heading}”部分",
   "corrections.place.page": "第 {page} 页",
   "corrections.place.sheet": "工作表“{sheet}”",
   "corrections.place.slide": "第 {slide} 张幻灯片",
+  "corrections.place.slideNotes": "第 {slide} 张幻灯片的演讲者备注",
   "corrections.replace": "改为：“{old}”改成“{new}”",
   "corrections.says": "{result}：{says}",
   "corrections.source": "来源：{source}",

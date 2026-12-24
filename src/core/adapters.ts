@@ -452,7 +452,7 @@ export interface ExecRequest {
   environment?: "minimal" | "own-python";
   /**
    * What it may read, write and reach. Enforced from "os" up; at "none" it is
-   * only declared, for approvals (see `declaredAccess` in ./execution).
+   * only declared.
    */
   allow: ExecAllow;
   /** How long it may run before it is stopped, with every process it started. */
@@ -1813,6 +1813,10 @@ export type OwnAiFailure =
   | "service"
   /** The agent said it couldn't connect to its service: no answer came back at all. */
   | "offline"
+  /** Its service's certificate is one the agent doesn't trust, as where a company reads secure traffic. */
+  | "certificate"
+  /** The model's safety rules stopped it from answering: the same words asked again end the same way. */
+  | "safety"
   /**
    * Before anything was sent, the agent didn't take what a Note's conversation needs of it (#3653):
    * Claude Code didn't register the hook that makes a write to its own instructions ask. An update

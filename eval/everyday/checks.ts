@@ -58,11 +58,20 @@ import type {
   MarkedFigure,
 } from "../../src/core/api";
 import { SOURCE_TOOLS, WEB_TOOLS } from "../../src/core/tools";
-import { markersWithoutCitation } from "../../src/shared/answerBlocks";
+import { markersIn } from "../../src/shared/answerBlocks";
 import { displayName } from "../../src/shared/documentNames";
 import { declines } from "../lib/declines";
 import { datesNotInText } from "./dates";
 import type { ClaimVerdict } from "./judge";
+
+/** The markers an Answer's text shows that no Citation of it has, each once. */
+function markersWithoutCitation(answer: {
+  text: string;
+  citations: readonly Pick<MarkedCitation, "marker">[];
+}): number[] {
+  const cited = new Set(answer.citations.map(({ marker }) => marker));
+  return [...new Set(markersIn(answer.text))].filter((marker) => !cited.has(marker));
+}
 
 /** What a request expects of its Answer. */
 export interface Expected {

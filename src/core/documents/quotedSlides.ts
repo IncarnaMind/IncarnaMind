@@ -1,10 +1,14 @@
+import { quoteInUnits } from "../../shared/locations";
+import { onlyGainedLines } from "../../shared/text";
 import type { CitedUnits } from "../answers/citedVersions";
 import type { Database } from "../storage";
 import type { ProcessingResult } from "./processing";
 
 /**
  * Whether a slide a Citation quotes comes out with another text when the same deck is read again:
- * its words were the slide's when the User took them, so the earlier reading stays (#4908).
+ * its words were the slide's when the User took them, so the earlier reading stays (#4908). A slide
+ * that only gains lines, with the quote still in one place on it, is read anew: its check would
+ * otherwise never ask about them (#5099).
  */
 export function quotedSlideChanges(
   db: Database,
@@ -21,13 +25,20 @@ export function quotedSlideChanges(
       [document.id, read.contentHash],
     )
     .filter((slide) => slide.text !== now.get(slide.page))
-    .map((slide) => slide.page ?? 0);
+    .map(({ page, text }) => ({
+      page: page ?? 0,
+      gained: onlyGainedLines(text, now.get(page) ?? ""),
+    }));
   if (changed.length === 0) return false;
-  return (citedUnits?.([document.id]) ?? []).some(
-    (cited) =>
-      (cited.contentHash ?? read.contentHash) === read.contentHash &&
-      changed.some((page) => page >= (cited.pageFrom ?? 0) && page <= (cited.pageTo ?? page)),
-  );
+  return (citedUnits?.([document.id]) ?? []).some(({ contentHash, pageFrom, pageTo, quote }) => {
+    if ((contentHash ?? read.contentHash) !== read.contentHash) return false;
+    const isCited = (page: number) => page >= (pageFrom ?? 0) && page <= (pageTo ?? page);
+    const quoted = changed.filter(({ page }) => isCited(page));
+    if (quoted.length === 0) return false;
+    if (quoted.some(({ gained }) => !gained)) return true;
+    const slides = read.pages.filter(({ page }) => isCited(page ?? 0));
+    return quote !== undefined && quoteInUnits(slides, quote, { unique: true }) === null;
+  });
 }
 
 /**

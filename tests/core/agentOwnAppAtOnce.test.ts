@@ -181,8 +181,16 @@ describe("outside-app changes to any Note apply at once (#3839)", () => {
       expect(linesOf(client)).toEqual([rewrittenP1, p2]);
       expect(pendingProposals(client.blocks)).toEqual([]);
 
-      const { checkpoints } = await core.listCheckpoints(mind.id);
-      expect(checkpoints.filter((each) => each.reason === "accept")).toHaveLength(3);
+      // The Note as the User left it, then a version of the agent's for each change (#5078).
+      const { versions } = await core.listVersions({ kind: "mind", id: mind.id });
+      expect(
+        versions.map(({ actor }) => [actor.kind, actor.kind === "ai" ? actor.agent : null]),
+      ).toEqual([
+        ["ai", "Claude Code"],
+        ["ai", "Claude Code"],
+        ["ai", "Claude Code"],
+        ["user", null],
+      ]);
 
       expect(told).toHaveLength(3);
       expect(told[0]).toMatchObject({
@@ -585,17 +593,12 @@ describe("outside-app changes to any Note apply at once (#3839)", () => {
         tables: 1,
         tablesRemoved: true,
       });
-      const rendered = changeFact(
-        (key, params) => translate(language, key, params),
-        {
-          created: false,
-          changed: summary.changed,
-          wrote: summary.added,
-          tables: summary.tables,
-          ...(summary.tablesRemoved && { tablesRemoved: true }),
-        },
-        null,
-      );
+      const rendered = changeFact((key, params) => translate(language, key, params), {
+        changed: summary.changed,
+        wrote: summary.added,
+        tables: summary.tables,
+        ...(summary.tablesRemoved && { tablesRemoved: true }),
+      });
       expect(rendered).toBe(expectedLine);
     } finally {
       doc.destroy();

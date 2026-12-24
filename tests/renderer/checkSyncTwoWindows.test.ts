@@ -77,7 +77,7 @@ import { installWrittenChecks } from "../../src/renderer/src/writtenChecks";
 describe("running check sync across windows (#3937)", () => {
   afterEach(() => {
     resetCheckSync();
-    useChecks.setState({ running: {}, background: {}, problems: {} });
+    useChecks.setState({ running: {}, problems: {} });
     useAgentAsked.setState({ byKey: {} });
     useEarlyChecks.setState({ byMind: {} });
     cancelCheck.mockClear();

@@ -28,6 +28,13 @@ const NAMED_VALUE =
 
 const startsAnItem = (line: string): boolean => LIST_ITEM.test(line) || NAMED_VALUE.test(line);
 
+/** An item's next line, set in under its words; not a setting of its own ("  run: build"). */
+const SET_IN = /^\s+(?![\w.-]+:)[\p{Ll}\p{Script=Han}]/u;
+
+/** Whether `next`, with the space it starts with, is one more line of the list item `item`. */
+export const goesOnInItem = (item: string, next: string): boolean =>
+  SET_IN.test(next) && !NAMED_VALUE.test(next.trimStart()) && LIST_ITEM.test(item.trimStart());
+
 const COLUMNS_APART = /\S(?:\s{3,}|\s*[\t|｜]\s*)\S/u;
 /** Two spaces set columns apart too, but not after a stop. */
 const TWO_SPACES_APART = /[^\s.!?:;"”)\]]\s{2}\S/u;
@@ -43,11 +50,20 @@ function isRow(line: string): boolean {
   return words.length > ENDS_IN_FIGURES && figures.slice(-ENDS_IN_FIGURES).every(Boolean);
 }
 
-const ENDS = /[.!?。！？…:：;；][*_"”’'）)\]】」』]*$/u;
+/** Whether a line ends a sentence, or names what follows. */
+export const ENDS = /[.!?。！？…:：;；][*_"”’'）)\]】」』]*$/u;
 const NOTE_MARKS = /[¹²³⁰⁴-⁹①-⑳]+$/u;
 const ONLY_A_LINK = /^(?:https?:\/\/|www\.)\S+$/iu;
 const STARTS_WITH_A_TAG = /^<\/?[a-z!]/iu;
 const GOES_ON = /^[\p{Ll}(,\p{Script=Han}]/u;
+
+/**
+ * Whether a Chinese line holds a sentence's end and stops inside the next one, which ends in
+ * `next`: no title or address does, however narrow its lines (#5028).
+ */
+export const stopsInSentence = (line: string, next: string): boolean =>
+  /[。！？][^。！？]*[\p{Script=Han}\p{N}]$/u.test(line) &&
+  /^[\p{Script=Han}\p{N}].*[。！？]/u.test(next);
 
 /** The narrowest paragraph read as wrapped at a column. */
 const WRAPPED_WIDTH = 60;
@@ -72,6 +88,7 @@ export function goesOnIn(line: string, next: string, width: number): boolean {
   if (standsAlone(line) || standsAlone(next) || startsAnItem(next)) return false;
   if (ENDS.test(line.replace(NOTE_MARKS, ""))) return false;
   if (width >= WRAPPED_WIDTH && isFullLine(line, next, width)) return true;
+  if (stopsInSentence(line, next)) return true;
   return MID_SENTENCE.test(line) && GOES_ON.test(next);
 }
 

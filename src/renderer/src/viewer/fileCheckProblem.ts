@@ -6,12 +6,19 @@ import type { UnreadPlace } from "../../../shared/unreadPlaces";
 import { unreadPlacesParts } from "../../../shared/unreadWords";
 import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
+import type { CardStage } from "../editor/checkCardStage";
 import type { FileCheckOutcome } from "../itemCheck";
 import type { NoteState } from "../noteState";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
-export type FileCheckNext = "again" | "settings" | "connect" | "add-documents" | "count-it";
+export type FileCheckNext =
+  | "again"
+  | "settings"
+  | "connect"
+  | "add-documents"
+  | "count-it"
+  | "as-note";
 
 /** What a file's check that gave nothing says, and what helps: null when its results say it all. */
 export function fileCheckProblem(
@@ -93,6 +100,9 @@ export function fileCheckProblem(
         case "no-documents":
           return { words: t("verify.noDocuments.all"), next: "add-documents" };
         case "conversation-only": {
+          if (outcome.asNote) {
+            return { words: t("checks.file.asNote", { agent: outcome.agent }), next: "as-note" };
+          }
           const names = listOf(outcome.can, language, "disjunction");
           const key = outcome.installed
             ? "checks.file.conversationOnly"
@@ -123,6 +133,8 @@ export function itemCheckButtonView(
     wholeCheck: boolean;
     /** Its last check ran to its end: what it found shows beside lines changed since (#4972). */
     ranToEnd?: boolean;
+    /** What its card's head says. */
+    stage?: CardStage | null;
     hasCheckDoc: boolean;
     referenceCount: number;
     /** The entries of its reference list its check left out, none when not given. */
@@ -178,6 +190,7 @@ export function itemCheckButtonView(
         justChecked: false,
         wholeCheck: input.wholeCheck,
         ranToEnd: input.ranToEnd,
+        stage: input.stage,
       },
       t,
       language,

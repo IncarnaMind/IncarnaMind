@@ -1,6 +1,7 @@
 export const messages = {
   "error.export.checkComments": "That isn’t a choice of check comments IncarnaMind can read.",
   "error.export.choice": "{name} must be true or false.",
+  "error.export.notes": "That isn’t a list of notes IncarnaMind can export.",
   "error.export.citationPlace": "citationPlace must be “footnotes” or “list”.",
   "error.export.cleanCopy.someoneElses":
     "This note came from someone else’s Word file. Export as Word, which shows your changes.",
@@ -22,4 +23,6 @@ export const messages = {
     "This note is still being imported from its Word file. Try again when the import finishes.",
   "error.export.wordPackageMissing":
     "The Word file this note came from is missing from IncarnaMind’s data. Export another format.",
+  "error.export.withoutSources":
+    "This note’s Citations name your Documents, so it can’t be saved without quotes and names.",
 } as const satisfies Record<string, string>;

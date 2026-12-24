@@ -39,7 +39,8 @@ export interface SnapshotRefreshDeps {
   stat: StatIdentity;
   find: (id: string) => SnapshotRow | undefined;
   hasJob: (id: string) => boolean;
-  scheduleObserved: (id: string, contentHash: string, priority: boolean) => void;
+  /** As the tracker's `toRead`, below. */
+  toReadObserved: (id: string, contentHash: string, priority: boolean) => () => void;
   noteInFlight: (id: string, contentHash: string, priority: boolean) => void;
   noteHashed?: (id: string, atMs: number) => void;
   announce: (id: string) => void;
@@ -48,8 +49,9 @@ export interface SnapshotRefreshDeps {
 export interface ObservedVersionDeps {
   stateOf: (id: string) => "idle" | "queued" | "running";
   prioritize: (id: string) => boolean;
-  markQueuedIfNeeded: (id: string) => void;
-  process: (id: string, priority: boolean, keepObserved?: boolean) => void;
+  /** Both write now, and return what to do once that is saved (#4961). */
+  toQueued: (id: string) => () => void;
+  toProcess: (id: string, priority: boolean, keepObserved?: boolean) => () => void;
 }
 
 /**
@@ -75,18 +77,22 @@ export function createObservedVersionTracker(deps: ObservedVersionDeps) {
       observed.delete(documentId);
       started.delete(documentId);
     },
-    schedule(documentId: string, contentHash: string, priority: boolean): void {
-      const prev = observed.get(documentId);
-      const nextPriority = priority || prev?.priority === true;
-      observed.set(documentId, { hash: contentHash, priority: nextPriority, seq: ++nextSeq });
+    /** Writes that the version is to be read; what it returns queues the reading, once that is saved. */
+    toRead(documentId: string, contentHash: string, priority: boolean): () => void {
+      const nextPriority = priority || observed.get(documentId)?.priority === true;
+      const observe = () =>
+        observed.set(documentId, { hash: contentHash, priority: nextPriority, seq: ++nextSeq });
       const state = deps.stateOf(documentId);
-      if (state === "queued") {
-        if (nextPriority) deps.prioritize(documentId);
-        deps.markQueuedIfNeeded(documentId);
-        return;
-      }
-      if (state === "running" && started.get(documentId)?.hash === contentHash) return;
-      deps.process(documentId, nextPriority, true);
+      if (state === "running" && started.get(documentId)?.hash === contentHash) return observe;
+      const queue =
+        state === "queued"
+          ? deps.toQueued(documentId)
+          : deps.toProcess(documentId, nextPriority, true);
+      return () => {
+        observe();
+        if (state === "queued" && nextPriority) deps.prioritize(documentId);
+        queue();
+      };
     },
     noteInFlight(documentId: string, contentHash: string, priority: boolean): void {
       const state = deps.stateOf(documentId);
@@ -95,7 +101,7 @@ export function createObservedVersionTracker(deps: ObservedVersionDeps) {
       const nextPriority = priority || prev?.priority === true;
       observed.set(documentId, { hash: contentHash, priority: nextPriority, seq: ++nextSeq });
       if (state === "running" && started.get(documentId)?.hash !== contentHash) {
-        deps.process(documentId, nextPriority, true);
+        deps.toProcess(documentId, nextPriority, true)();
       }
     },
     rereadPriority(
@@ -207,7 +213,7 @@ export async function refreshDocumentSnapshot(
   const fileStatusChanged = current.file_status !== "available";
   const sameVersion = read.contentHash === current.content_hash;
   // One write, as in the library's `checkKnown` (#4952).
-  deps.db.transaction(() => {
+  const queue = deps.db.transaction(() => {
     if (
       current.size !== read.size ||
       current.file_mtime_ms !== read.mtimeMs ||
@@ -223,8 +229,9 @@ export async function refreshDocumentSnapshot(
         [read.size, read.mtimeMs, ...identityValues(read.identity), deps.now(), id],
       );
     }
-    if (!sameVersion) deps.scheduleObserved(id, read.contentHash, true);
+    return sameVersion ? undefined : deps.toReadObserved(id, read.contentHash, true);
   });
+  queue?.();
   const willAnnounce = current.status !== "queued" || current.failure_reason !== null;
   if (!sameVersion) {
     if (fileStatusChanged && !willAnnounce) deps.announce(id);
@@ -234,7 +241,7 @@ export async function refreshDocumentSnapshot(
     deps.noteInFlight(id, read.contentHash, true);
     if (fileStatusChanged) deps.announce(id);
   } else if (current.status === "queued" && !deps.hasJob(id)) {
-    deps.scheduleObserved(id, read.contentHash, true);
+    deps.toReadObserved(id, read.contentHash, true)();
     if (fileStatusChanged && !willAnnounce) deps.announce(id);
   } else if (fileStatusChanged) {
     deps.announce(id);

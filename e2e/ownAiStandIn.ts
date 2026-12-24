@@ -130,6 +130,15 @@ export interface OwnAiCheckConfig {
   /** Reaches the plan's limit after this many parts of the check, resetting at `resetsAt`. */
   limitAfter?: number;
   resetsAt?: string;
+  /** Ends with an error of the program's, in the words `says`, after this many parts of the check. */
+  failAfter?: { parts: number; says: string };
+  /**
+   * Its service can't be reached after this many parts of the check: tries again while `retrying`,
+   * then ends as Claude Code 2.1.348 does, with `status` and `says` as it gives them.
+   */
+  unreachableAfter?: { parts: number; status: number | null; says: string; retrying?: boolean };
+  /** Its model's safety rules refuse any part of the check with this text in it. */
+  refuses?: string;
   holdFile?: string;
   stepFile?: string;
   readyFile?: string;

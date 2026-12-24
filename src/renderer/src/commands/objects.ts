@@ -222,7 +222,6 @@ export const documentCommands: readonly Command[] = [
   },
   {
     id: "document.ask",
-    assistant: false,
     label: (ctx, t) =>
       many(ctx) ? t("library.ask.documents", { count: countNow(many(ctx)) }) : t("documents.ask"),
     group: "main",
@@ -290,7 +289,6 @@ export const documentCommands: readonly Command[] = [
     label: "documents.readHiddenSheets",
     group: "main",
     appliesTo: ["document"],
-    assistant: { never: "privacy" },
     when: (ctx) =>
       onlyOne(ctx) &&
       everyDocument(
@@ -406,8 +404,6 @@ export const folderCommands: readonly Command[] = [
     group: "main",
     appliesTo: ["folder"],
     when: onlyOne,
-    // It waits for the User's choice in a file picker.
-    assistant: false,
     reversible: true,
     run: async (ctx) => {
       const id = idsOf(ctx, "folder")[0];
@@ -439,7 +435,6 @@ export const folderCommands: readonly Command[] = [
   },
   {
     id: "folder.ask",
-    assistant: false,
     label: "library.ask.folder",
     group: "main",
     appliesTo: ["folder"],
@@ -466,7 +461,6 @@ export const folderCommands: readonly Command[] = [
   },
   {
     id: WALL_SWITCH,
-    assistant: { never: "wall" },
     label: "folder.keepInside",
     hint: "folder.keepInside.hint",
     purpose: "folder.keepInside.hint",
@@ -516,11 +510,10 @@ const kindsIn = (ctx: CommandContext) => new Set(ctx.selection.map((each) => eac
 const rowMoveTo = (ctx: CommandContext) =>
   ctx.here?.["mind.moveTo"] ?? ctx.here?.["document.moveTo"];
 
-/** A selection of several kinds: only what applies to all of it, as `registerMixedMenu` lists. */
+/** A selection of several kinds, or Notes to delete together: only what applies to all of it. */
 export const mixedSelectionCommands: readonly Command[] = [
   {
     id: "selection.moveTo",
-    assistant: false,
     label: (ctx, t) => t("selection.moveTo", { count: countNow(ctx.selection.length) }),
     rowKeys: "CmdOrCtrl+Shift+M",
     group: "move",
@@ -532,13 +525,12 @@ export const mixedSelectionCommands: readonly Command[] = [
   },
   {
     id: "selection.delete",
-    assistant: false,
     label: (ctx, t) => t("selection.delete", { count: countNow(ctx.selection.length) }),
     rowKeys: "CmdOrCtrl+Backspace",
     group: "danger",
     destructive: true,
     appliesTo: ["mind", "canvas", "document", "folder"],
-    when: (ctx) => kindsIn(ctx) > 1,
+    when: (ctx) => kindsIn(ctx) > 1 || idsOf(ctx, "mind").length > 1,
     reversible: true,
     run: (ctx) => store().deleteSelection(ctx.selection),
   },
@@ -653,7 +645,6 @@ export const linkedFolderCommands: readonly Command[] = [
   },
   {
     id: "linkedFolder.unlink",
-    assistant: { never: "permanent" },
     label: "linkedFolders.unlinkAction",
     group: "danger",
     destructive: true,
@@ -703,7 +694,6 @@ export const citationCommands: readonly Command[] = [
     (action): Command => ({
       id: `citation.${action}`,
       label: "signOff.action",
-      assistant: { never: "signOff" },
       keywords: ["signOff.keywords"],
       group: "edit",
       reversible: true,

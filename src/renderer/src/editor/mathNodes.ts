@@ -1,20 +1,21 @@
 /// <reference path="./katexStyle.d.ts" />
-import { InputRule, mergeAttributes, Node } from "@tiptap/core";
+import {
+  type Attributes,
+  type Editor,
+  InputRule,
+  mergeAttributes,
+  Node,
+  type NodeViewRenderer,
+} from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { KatexOptions } from "katex";
 
 type KatexModule = typeof import("katex")["default"];
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
-    blockMath: {
-      insertBlockMath: (options: { latex: string; pos?: number }) => ReturnType;
-      deleteBlockMath: (options?: { pos?: number }) => ReturnType;
-      updateBlockMath: (options?: { latex?: string; pos?: number }) => ReturnType;
-    };
     inlineMath: {
-      insertInlineMath: (options: { latex: string; pos?: number }) => ReturnType;
-      deleteInlineMath: (options?: { pos?: number }) => ReturnType;
-      updateInlineMath: (options?: { latex: string; pos?: number }) => ReturnType;
+      deleteInlineMath: (options: { pos: number }) => ReturnType;
     };
   }
 }
@@ -75,59 +76,76 @@ function renderFormula(
   }
 }
 
+const noOptions = (): MathNodeOptions => ({ onClick: undefined, katexOptions: undefined });
+
+const latexAttribute = (): Attributes => ({
+  latex: {
+    default: "",
+    parseHTML: (element) => element.getAttribute("data-latex"),
+    renderHTML: (attributes) => ({ "data-latex": attributes.latex }),
+  },
+});
+
+const latexText = ({ node }: { node: ProseMirrorNode }) => `$${node.attrs.latex}$`;
+
+/** Draws a formula: a block's in a box of its own inside the node, an inline one's in the node. */
+function formulaView(
+  { options, editor }: { options: MathNodeOptions; editor: Editor },
+  tag: "div" | "span",
+): NodeViewRenderer {
+  const { katexOptions, onClick } = options;
+  const kind = tag === "div" ? "block-math" : "inline-math";
+  return ({ node, getPos }) => {
+    const wrapper: HTMLElement = document.createElement(tag);
+    const latex = String(node.attrs.latex ?? "");
+    wrapper.className = "tiptap-mathematics-render";
+    if (editor.isEditable) wrapper.classList.add("tiptap-mathematics-render--editable");
+    wrapper.dataset.type = kind;
+    wrapper.setAttribute("data-latex", latex);
+    let target: HTMLElement = wrapper;
+    if (tag === "div") {
+      target = document.createElement("div");
+      target.className = "block-math-inner";
+      wrapper.appendChild(target);
+    }
+
+    let destroyed = false;
+    const draw = (katex: KatexModule) =>
+      renderFormula(katex, latex, target, wrapper, `${kind}-error`, katexOptions);
+    if (cachedKatex) {
+      draw(cachedKatex);
+    } else {
+      target.textContent = latex;
+      void loadKatex().then((katex) => {
+        if (!destroyed) draw(katex);
+      });
+    }
+
+    const handleClick = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const pos = getPos();
+      if (pos == null) return;
+      onClick?.(node, pos);
+    };
+    if (onClick) wrapper.addEventListener("click", handleClick);
+    return {
+      dom: wrapper,
+      destroy() {
+        destroyed = true;
+        wrapper.removeEventListener("click", handleClick);
+      },
+    };
+  };
+}
+
 export const BlockMath = Node.create<MathNodeOptions>({
   name: "blockMath",
   group: "block",
   atom: true,
 
-  addOptions() {
-    return { onClick: undefined, katexOptions: undefined };
-  },
-
-  addAttributes() {
-    return {
-      latex: {
-        default: "",
-        parseHTML: (element) => element.getAttribute("data-latex"),
-        renderHTML: (attributes) => ({ "data-latex": attributes.latex }),
-      },
-    };
-  },
-
-  addCommands() {
-    return {
-      insertBlockMath:
-        ({ latex, pos }) =>
-        ({ commands, editor }) => {
-          if (!latex) return false;
-          return commands.insertContentAt(pos ?? editor.state.selection.from, {
-            type: this.name,
-            attrs: { latex },
-          });
-        },
-      deleteBlockMath:
-        (options) =>
-        ({ editor, tr }) => {
-          const pos = options?.pos ?? editor.state.selection.$from.pos;
-          const node = editor.state.doc.nodeAt(pos);
-          if (!node || node.type.name !== this.name) return false;
-          tr.delete(pos, pos + node.nodeSize);
-          return true;
-        },
-      updateBlockMath:
-        (options) =>
-        ({ editor, tr }) => {
-          const pos = options?.pos ?? editor.state.selection.$from.pos;
-          const node = editor.state.doc.nodeAt(pos);
-          if (!node || node.type.name !== this.name) return false;
-          tr.setNodeMarkup(pos, this.type, {
-            ...node.attrs,
-            latex: options?.latex ?? node.attrs.latex,
-          });
-          return true;
-        },
-    };
-  },
+  addOptions: noOptions,
+  addAttributes: latexAttribute,
 
   parseHTML() {
     return [{ tag: 'div[data-type="block-math"]' }];
@@ -137,9 +155,7 @@ export const BlockMath = Node.create<MathNodeOptions>({
     return ["div", mergeAttributes(HTMLAttributes, { "data-type": "block-math" })];
   },
 
-  renderText({ node }) {
-    return `$${node.attrs.latex}$`;
-  },
+  renderText: latexText,
 
   addInputRules() {
     return [
@@ -165,45 +181,7 @@ export const BlockMath = Node.create<MathNodeOptions>({
   },
 
   addNodeView() {
-    const { katexOptions, onClick } = this.options;
-    return ({ node, getPos }) => {
-      const wrapper = document.createElement("div");
-      const inner = document.createElement("div");
-      const latex = String(node.attrs.latex ?? "");
-      wrapper.className = "tiptap-mathematics-render";
-      if (this.editor.isEditable) wrapper.classList.add("tiptap-mathematics-render--editable");
-      inner.className = "block-math-inner";
-      wrapper.dataset.type = "block-math";
-      wrapper.setAttribute("data-latex", latex);
-      wrapper.appendChild(inner);
-
-      let destroyed = false;
-      if (cachedKatex) {
-        renderFormula(cachedKatex, latex, inner, wrapper, "block-math-error", katexOptions);
-      } else {
-        inner.textContent = latex;
-        void loadKatex().then((katex) => {
-          if (!destroyed)
-            renderFormula(katex, latex, inner, wrapper, "block-math-error", katexOptions);
-        });
-      }
-
-      const handleClick = (event: MouseEvent) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const pos = getPos();
-        if (pos == null) return;
-        onClick?.(node, pos);
-      };
-      if (onClick) wrapper.addEventListener("click", handleClick);
-      return {
-        dom: wrapper,
-        destroy() {
-          destroyed = true;
-          wrapper.removeEventListener("click", handleClick);
-        },
-      };
-    };
+    return formulaView(this, "div");
   },
 });
 
@@ -213,49 +191,17 @@ export const InlineMath = Node.create<MathNodeOptions>({
   inline: true,
   atom: true,
 
-  addOptions() {
-    return { onClick: undefined, katexOptions: undefined };
-  },
-
-  addAttributes() {
-    return {
-      latex: {
-        default: "",
-        parseHTML: (element) => element.getAttribute("data-latex"),
-        renderHTML: (attributes) => ({ "data-latex": attributes.latex }),
-      },
-    };
-  },
+  addOptions: noOptions,
+  addAttributes: latexAttribute,
 
   addCommands() {
     return {
-      insertInlineMath:
-        ({ latex, pos }) =>
-        ({ editor, tr }) => {
-          if (!latex) return false;
-          const from = pos ?? editor.state.selection.from;
-          tr.replaceWith(from, from, this.type.create({ latex }));
-          return true;
-        },
       deleteInlineMath:
-        (options) =>
+        ({ pos }) =>
         ({ editor, tr }) => {
-          const pos = options?.pos ?? editor.state.selection.$from.pos;
           const node = editor.state.doc.nodeAt(pos);
           if (!node || node.type.name !== this.name) return false;
           tr.delete(pos, pos + node.nodeSize);
-          return true;
-        },
-      updateInlineMath:
-        (options) =>
-        ({ editor, tr }) => {
-          const pos = options?.pos ?? editor.state.selection.$from.pos;
-          const node = editor.state.doc.nodeAt(pos);
-          if (!node || node.type.name !== this.name) return false;
-          tr.setNodeMarkup(pos, this.type, {
-            ...node.attrs,
-            latex: options?.latex ?? node.attrs.latex,
-          });
           return true;
         },
     };
@@ -269,9 +215,7 @@ export const InlineMath = Node.create<MathNodeOptions>({
     return ["span", mergeAttributes(HTMLAttributes, { "data-type": "inline-math" })];
   },
 
-  renderText({ node }) {
-    return `$${node.attrs.latex}$`;
-  },
+  renderText: latexText,
 
   addInputRules() {
     return [
@@ -287,41 +231,6 @@ export const InlineMath = Node.create<MathNodeOptions>({
   },
 
   addNodeView() {
-    const { katexOptions, onClick } = this.options;
-    return ({ node, getPos }) => {
-      const wrapper = document.createElement("span");
-      const latex = String(node.attrs.latex ?? "");
-      wrapper.className = "tiptap-mathematics-render";
-      if (this.editor.isEditable) wrapper.classList.add("tiptap-mathematics-render--editable");
-      wrapper.dataset.type = "inline-math";
-      wrapper.setAttribute("data-latex", latex);
-
-      let destroyed = false;
-      if (cachedKatex) {
-        renderFormula(cachedKatex, latex, wrapper, wrapper, "inline-math-error", katexOptions);
-      } else {
-        wrapper.textContent = latex;
-        void loadKatex().then((katex) => {
-          if (!destroyed)
-            renderFormula(katex, latex, wrapper, wrapper, "inline-math-error", katexOptions);
-        });
-      }
-
-      const handleClick = (event: MouseEvent) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const pos = getPos();
-        if (pos == null) return;
-        onClick?.(node, pos);
-      };
-      if (onClick) wrapper.addEventListener("click", handleClick);
-      return {
-        dom: wrapper,
-        destroy() {
-          destroyed = true;
-          wrapper.removeEventListener("click", handleClick);
-        },
-      };
-    };
+    return formulaView(this, "span");
   },
 });

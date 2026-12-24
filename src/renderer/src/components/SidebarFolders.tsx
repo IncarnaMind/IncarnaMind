@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import type { LibraryGroup } from "../../../core/api";
 import { useUnboundLinked } from "../allLinked";
 import { onlyFolderOf, showAllOf, useAllView } from "../allView";
@@ -24,6 +24,7 @@ import {
   rowClass,
   rowIconClass,
 } from "./sidebarRows";
+import { useScrollFade } from "./useScrollFade";
 
 const FOLDER_MENU = [
   "folder.rename",
@@ -32,6 +33,8 @@ const FOLDER_MENU = [
   "linkedFolder.unlink",
 ] as const;
 const LINKED_MENU = ["linkedFolder.reveal", "linkedFolder.unlink"] as const;
+/** The way back for a Linked folder that moved. */
+const LOCATE = "linkedFolder.locate";
 
 const NO_GROUPS: readonly LibraryGroup[] = [];
 const NO_ASSIGNMENTS: Sources["assignments"] = [];
@@ -78,6 +81,12 @@ function FolderRow({ folder, shown }: { folder: SidebarFolder; shown: boolean })
     folderTarget(folder.kind === "folder" ? folder.id : null),
   );
   const droppable = folder.kind === "folder";
+  const lost = useAppStore((state) =>
+    state.linkedFolders.some(
+      (each) => each.path === folder.path && each.status === "unavailable" && !each.noAccess,
+    ),
+  );
+  const menu = folder.kind === "folder" ? FOLDER_MENU : LINKED_MENU;
   return (
     <div
       data-testid="sidebar-folder"
@@ -126,7 +135,7 @@ function FolderRow({ folder, shown }: { folder: SidebarFolder; shown: boolean })
                 : t("linkedFolders.more", { name: folder.name })
             }
             tabIndex={-1}
-            only={folder.kind === "folder" ? FOLDER_MENU : LINKED_MENU}
+            only={lost ? [...menu, LOCATE] : menu}
             here={{ "folder.rename": rename.start }}
           />
         </div>
@@ -144,6 +153,8 @@ export function SidebarFolders() {
   const t = useT();
   const folders = useSidebarFolders();
   const shown = useFolderShown();
+  const list = useRef<HTMLDivElement>(null);
+  useScrollFade(list);
   return (
     <section
       data-testid="sidebar-folders"
@@ -151,7 +162,10 @@ export function SidebarFolders() {
       className="flex max-h-[40%] min-h-0 shrink-0 flex-col"
     >
       <h2 className="mt-3.5 mb-1 px-2 text-small text-ink-meta">{t("sidebar.folders")}</h2>
-      <div className="thin-scrollbar flex min-h-0 flex-col overflow-y-auto">
+      <div
+        ref={list}
+        className="scroll-fade thin-scrollbar flex min-h-0 flex-col overflow-y-auto [--fade-over:var(--color-frame)]"
+      >
         {folders.map((folder) => (
           <FolderRow key={folder.id} folder={folder} shown={shown === folder.id} />
         ))}

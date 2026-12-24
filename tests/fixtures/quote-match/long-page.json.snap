@@ -92,7 +92,10 @@
         }
       ],
       "left": 3,
-      "how": "#788e1e9b199754d1 (16673)"
+      "how": "#5857297c56086212 (17503)",
+      "textEnds": {
+        "begins": "Harbour notes\nThe survey began on the first of May.\nThe longest day had calm seas.\nBuoy 7 went quiet.\nThe survey closed with the last buoy.\nThe survey found a wreck."
+      }
     }
   },
   {
@@ -106,7 +109,7 @@
       "unreported": [],
       "next": "#c673560a7698e971 (715)",
       "task": "<task2>",
-      "how": "#902fc9bbd9c8b62d (16752)",
+      "how": "#7fe52b5ad83bd400 (17582)",
       "sentences": [
         {
           "n": 4,
@@ -195,7 +198,10 @@
           "text": "#58651bf18eb0cb74 (1419)"
         }
       ],
-      "left": 0
+      "left": 0,
+      "textEnds": {
+        "begins": "Harbour notes\nThe survey began on the first of May.\nThe longest day had calm seas.\nBuoy 7 went quiet.\nThe survey closed with the last buoy.\nThe survey found a wreck."
+      }
     }
   },
   {

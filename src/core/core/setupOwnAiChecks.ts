@@ -172,6 +172,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     readAgain: ctx.checkedFileNow.readAgain,
     makeCheck: (input) => checks.makeCheck(input),
     keepResults,
+    refreshUnread: checks.refreshUnread,
     canvas: (canvasId) => canvases.get(canvasId),
     checkTarget: holdWhileChecked(fileChecks, events.on, (request, signal, keep) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal, keep })),
@@ -217,7 +218,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
         (fragment) => fragment.doc !== null && verificationOf(fragment.doc) !== null,
       ),
   });
-  bind({ checkItems });
+  bind({ checkItems, checkRunning: () => checkItems.anyRunning() });
   const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable } = createNoteQuoteGate({
     liveDocuments: () => documents.names(),
     readableDocumentIds: (pairingId, mindId, documentIds) =>

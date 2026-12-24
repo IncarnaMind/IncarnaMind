@@ -24,7 +24,8 @@ export function footnotePlaces(
   const disjoint = claimsDisjoint(claims);
   const visit = (node: ProseMirrorNode, pos: number, blockId: unknown, inTable: boolean) => {
     const id: unknown = node.attrs[BLOCK_ID_ATTRIBUTE];
-    for (const { from: start, to: end, text, hasFigures, cited, key } of sentencesOf(node)) {
+    const sentences = sentencesOf(node, inTable ? "tableCell" : "text");
+    for (const { from: start, to: end, text, hasFigures, cited, key } of sentences) {
       const [from, to] = [pos + start, pos + end];
       const claim = claimOverlapping(claims, disjoint, from, to);
       const left = isSkippedLine(skipped, typeof id === "string" ? id : "", key);

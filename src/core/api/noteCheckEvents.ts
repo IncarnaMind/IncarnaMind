@@ -25,11 +25,14 @@ export interface OwnAiCheckProgress {
   total: number;
 }
 
+/** Whether a program says nothing for a while, or that it can't reach its AI service and tries again. */
+export type ProgramQuiet = boolean | "unreached";
+
 /** Whether nothing has come for a minute from the program checking `mindId` (#4995). */
 export interface OwnAiCheckQuiet {
   mindId: string;
   pairingId: string;
-  quiet: boolean;
+  quiet: ProgramQuiet;
 }
 
 /** Built-in Check actions whose running state is shared across open windows (#3937). */
@@ -71,9 +74,9 @@ export interface ReplyCheckEnd {
 }
 
 /**
- * The words selected in one top-level Block of a Note, for a request typed at its foot (#3627):
- * the Block's plain text before the selection and after it, which a change inside leaves as they
- * were.
+ * The words selected in one named Block of a Note (a list's item, not the list), for a request
+ * typed at its foot (#3627): the Block's plain text before the selection and after it, which a
+ * change inside leaves as they were.
  */
 export interface NoteSelectionBlock {
   blockId: string;
@@ -105,6 +108,7 @@ export type NoteTurnProblem =
       | "partly-checked"
       | "changed"
       | "evidence-unkept"
+      | "disk-full"
       | "check-unsupported"
       | "managed-settings"
     >

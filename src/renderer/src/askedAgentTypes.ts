@@ -23,7 +23,7 @@ export interface AgentAsked extends AskedInConversation {
   /** How many of the sentences that background check judges have a result so far (#3946). */
   progress?: { done: number; total: number };
   /** Nothing has come from its program for a minute (#4995). */
-  silent?: true;
+  silent?: true | "unreached";
   /**
    * Why the run didn't finish whole, with versions for one too old or unkept count (#3961);
    * `marked`, some of its marks landed before it stopped (#3955).

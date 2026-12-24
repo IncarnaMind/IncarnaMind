@@ -15,8 +15,8 @@ import { isPictureFile } from "../exports/markdown";
 import { setTextOnlyDocuments } from "../exports/sharedPictures";
 import { writeXlsx } from "../exports/xlsx";
 import { freeFileName, safeFileName } from "../fileNames";
-import { fingerprintOf } from "../outputFiles";
 import { apiExportRewrites } from "./apiExportRewrites";
+import { apiNoteExports, createNoteFile } from "./apiNoteExports";
 import type { Stage36 } from "./setupFinalWiring";
 import type { Core } from "./types";
 
@@ -34,6 +34,9 @@ export function apiExports(
   | "setCheckComments"
   | "setMyComments"
   | "saveMindExport"
+  | "exportNotes"
+  | "stopNotesExport"
+  | "notesExportFolderName"
   | "saveCheckRecord"
   | "fileCorrections"
   | "saveFigureScheduleExport"
@@ -51,7 +54,6 @@ export function apiExports(
     exportLedger,
     folderOfNote,
     hasWallOutside,
-    keepSent,
     mayRecheckIn,
     mindExports,
     now,
@@ -61,12 +63,12 @@ export function apiExports(
     recordOwnFile,
     rememberExportChoices,
     saveExport,
-    saveExportFiles,
     settings,
     skills,
     walledFolderName,
     writableMind,
   } = ctx;
+  const writeNote = createNoteFile(ctx);
   return {
     previewMindExport: async (mindId, options, folder) => {
       // The same saved choices the export itself uses: a plan the card shows must be the plan it writes.
@@ -106,7 +108,11 @@ export function apiExports(
     printMind: async (mindId) =>
       mindExports.print(mindId, optionsFor("pdf", settings.get().user.exportOptions)),
     exportMind: async (mindId, options) => {
-      const exported = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
+      const { unnamedDocuments: _walled, ...exported } = await mindExports.export(
+        mindId,
+        options,
+        exportCheckCommentsOf(options),
+      );
       // The host saves these bytes as a file: IncarnaMind's, wherever it goes. Noting so is
       // never needed for the file itself: a copy saved while storage refuses every write (#1119)
       // still goes out.
@@ -119,36 +125,20 @@ export function apiExports(
       return exported;
     },
     ...apiExportRewrites(ctx),
+    ...apiNoteExports(ctx),
     saveMindExport: async (mindId, options) => {
-      // The export reads the Note before its first await, so this is the text the file holds,
-      // whatever the User writes while it is made.
-      const read = checkTargets.noteStateOf(mindId, content.storedState);
-      const {
-        fileName,
-        fromWord: _,
-        theirChanges: _waiting,
-        data,
-        word,
-        files,
-        ...counts
-      } = await mindExports.export(mindId, options, exportCheckCommentsOf(options));
-      const saved = await saveExport(
-        fileName,
-        data,
-        typeof mindId === "string" ? mindId : null,
-        () => recordExport(options),
-        ownFileOf(options),
+      const made = await writeNote(mindId, options, (name, data) =>
+        saveExport(
+          name,
+          data,
+          typeof mindId === "string" ? mindId : null,
+          () => recordExport(options),
+          ownFileOf(options),
+        ),
       );
-      if (saved.status !== "saved") return saved;
-      try {
-        await saveExportFiles(files, saved.file.folder, typeof mindId === "string" ? mindId : null);
-      } catch (error) {
-        // A file that would link pictures none can see is taken back: the export didn't happen.
-        await outputs.remove(saved.file.path, fingerprintOf(data)).catch(() => undefined);
-        throw error;
-      }
+      if (made.status !== "written") return made;
+      const { saved, data, counts, word, sentKept } = made;
       exportLedger.saved({ mindId, path: saved.file.path, format: options.format }, data);
-      const sentKept = read === null || keepSent(mindId, options, saved.file.name, read);
       // A clean copy is one file's look, so what other exports do stays as it was.
       if (!options.cleanCopy) {
         await rememberExportChoices(
@@ -160,7 +150,7 @@ export function apiExports(
       }
       return { ...saved, ...counts, word, sentKept };
     },
-    fileCorrections: (targetId) =>
+    fileCorrections: (targetId, withoutSources) =>
       fileCorrections(
         {
           build: (id) => checkRecord.build(id, null, null, { sent: true }),
@@ -180,6 +170,7 @@ export function apiExports(
           },
         },
         targetId,
+        withoutSources === true,
       ),
     saveCheckRecord: async (mindId) => {
       const saved: { format: CheckRecordFormat; file: SavedFile }[] = [];

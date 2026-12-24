@@ -91,6 +91,8 @@ export interface StoredResultMeta {
   made?: { mindId: string; title: string }[];
   waiting?: { mindId: string; title: string; count: number }[];
   newest?: string;
+  /** Its AI held none of the conversation, and was given only the later messages (#5092). */
+  laterOnly?: true;
 }
 
 export function parseResultMeta(raw: string | null, log?: Logger): StoredResultMeta {
@@ -115,6 +117,7 @@ export function parseResultMeta(raw: string | null, log?: Logger): StoredResultM
       );
     }
     if (typeof parsed.newest === "string" && parsed.newest !== "") meta.newest = parsed.newest;
+    if (parsed.laterOnly === true) meta.laterOnly = true;
     return meta;
   } catch (error) {
     log?.warn("agents.ownAiConversation.resultMetaMalformed", {

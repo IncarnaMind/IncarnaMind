@@ -107,26 +107,6 @@ export interface ScopeChoice {
   meeting?: boolean;
 }
 
-/** A Search scope item as a chip on its Question. */
-export interface ScopeChip {
-  /** The same count as its choice's; undefined for a Document, or once it is deleted. */
-  count?: number;
-  kind: ScopeKind;
-  id: string;
-  /**
-   * Its name, or null once it is deleted and its name is gone with it. An
-   * in-app Folder deleted keeps its name here.
-   */
-  name: string | null;
-  /** Its place, a Folder's own name last: "Thesis › Chapter 2"; empty for a Tag or Document. */
-  path: string[];
-  /** Deleted since: the search ignores it. */
-  deleted: boolean;
-  documentKind: DocumentKind | null;
-  /** A meeting's Transcript, drawn as its Note is (#2528). */
-  meeting?: boolean;
-}
-
 /** The most choices of one kind the picker lists at once; typing narrows them. */
 const MAX_CHOICES_PER_KIND = 50;
 
@@ -340,55 +320,6 @@ export function meetingChoices(
       return [{ ...choice, name: transcriptInNote(note, match.atMs, t) }];
     })
     .slice(0, MAX_CHOICES_PER_KIND);
-}
-
-/** A Question's Search scope as chips, Folders first, then Tags, then Documents, each in the order chosen. */
-export function scopeChips(library: ScopeLibrary, scope: SearchScope): ScopeChip[] {
-  const counts = scopeCounts(library);
-  const folders = new Map(
-    [...library.folders, ...(library.groups ?? [])].map((folder) => [folder.id, folder]),
-  );
-  const deletedFolders = new Map((library.deletedGroups ?? []).map((group) => [group.id, group]));
-  const tags = new Map(library.tags.map((tag) => [tag.id, tag]));
-  const documents = new Map(library.documents.map((document) => [document.id, document]));
-  return [
-    ...scope.folderIds.map((id): ScopeChip => {
-      const live = folders.get(id);
-      return {
-        kind: "folder",
-        id,
-        name: live?.name ?? deletedFolders.get(id)?.name ?? null,
-        path: folderPath(library.groups ?? [], id),
-        deleted: !live,
-        documentKind: null,
-        ...(live && { count: counts.get(id) ?? 0 }),
-      };
-    }),
-    ...scope.tagIds.map((id): ScopeChip => {
-      const tag = tags.get(id);
-      return {
-        kind: "tag",
-        id,
-        name: tag?.name ?? null,
-        path: [],
-        deleted: !tag,
-        documentKind: null,
-        ...(tag && { count: counts.get(id) ?? 0 }),
-      };
-    }),
-    ...scope.documentIds.map((id): ScopeChip => {
-      const document = documents.get(id);
-      return {
-        kind: "document",
-        id,
-        name: document ? (transcriptName(library, document) ?? document.name) : null,
-        path: [],
-        deleted: !document,
-        documentKind: document?.kind ?? null,
-        ...(document && !isListedDocument(document) && { meeting: true }),
-      };
-    }),
-  ];
 }
 
 /** What the composer searches: its wall's Folder alone behind a wall (`useTurnWall`), else `otherwise`. */

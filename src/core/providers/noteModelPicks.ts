@@ -10,7 +10,7 @@ import {
 } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
 import { isKnownKind } from "../mindAccess";
-import { contentVersionOf, type MindContent, MindDamagedError } from "../mindContent";
+import { contentVersionOf, holdsBytes, type MindContent, MindDamagedError } from "../mindContent";
 import { isChatModelChoice, type SettingsStore } from "../settings";
 import type { Database } from "../storage";
 import { createYjsUpdateStore, docFromUpdatesAsync } from "../storage/yjsUpdates";
@@ -25,14 +25,6 @@ const PROVIDER_ID_BYTES = new TextEncoder().encode("providerId");
 
 /** Keep each synchronous slice short so the main process never stalls past 50 ms on 5,000 Notes. */
 const SLICE_MS = 4;
-
-function holdsBytes(bytes: Uint8Array, part: Uint8Array): boolean {
-  const [first = 0] = part;
-  for (let at = bytes.indexOf(first); at !== -1; at = bytes.indexOf(first, at + 1)) {
-    if (part.every((byte, each) => bytes[at + each] === byte)) return true;
-  }
-  return false;
-}
 
 const yieldTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 

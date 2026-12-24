@@ -12,7 +12,14 @@ import { type MessageKey, type MessageParams, translate } from "../../src/shared
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-type PageId = "check" | "data" | "quickStart" | "connectAi" | "troubleshooting" | "shortcuts";
+type PageId =
+  | "check"
+  | "data"
+  | "quickStart"
+  | "connectAi"
+  | "troubleshooting"
+  | "newComputer"
+  | "shortcuts";
 
 const PAGE_FILES: Readonly<Record<PageId, string>> = {
   check: "how-the-check-works",
@@ -20,6 +27,7 @@ const PAGE_FILES: Readonly<Record<PageId, string>> = {
   quickStart: "quick-start",
   connectAi: "connect-your-ai",
   troubleshooting: "troubleshooting",
+  newComputer: "new-computer",
   shortcuts: "keyboard-shortcuts",
 };
 
@@ -43,6 +51,10 @@ const PAGES: Readonly<Record<PageId, Readonly<Record<Language, string>>>> = {
   troubleshooting: {
     en: read("docs/troubleshooting.md"),
     "zh-CN": read("docs/troubleshooting.zh-CN.md"),
+  },
+  newComputer: {
+    en: read("docs/new-computer.md"),
+    "zh-CN": read("docs/new-computer.zh-CN.md"),
   },
   shortcuts: {
     en: read("docs/keyboard-shortcuts.md"),
@@ -82,7 +94,18 @@ const QUOTES: readonly DocQuote[] = [
   { page: "check", key: "citation.badge.checkPage" },
   { page: "check", key: "citation.quotedName" },
   { page: "check", key: "citation.meaning" },
-  { page: "check", key: "aiStatement.citations.notFound" },
+  { page: "check", key: "claim.why.unitsMayDiffer" },
+  { page: "check", key: "claim.why.doesntAddUp" },
+  { page: "check", key: "checks.head.partly" },
+  {
+    page: "check",
+    key: "agents.ownCheck.checkRestWith",
+    params: { en: { agent: "Claude Code" }, "zh-CN": { agent: "Claude Code" } },
+  },
+  { page: "check", key: "unreadPlaces.heading" },
+  { page: "check", key: "checks.file.editAsNote" },
+  { page: "check", key: "checks.file.exportWord" },
+  { page: "check", key: "export.tells.saveWithout" },
   { page: "check", key: "ai.jobs.checks" },
   { page: "check", key: "editor.ai.checkAgainstDocuments" },
   { page: "check", key: "mindCheck.command" },
@@ -235,6 +258,17 @@ const QUOTES: readonly DocQuote[] = [
   },
   { page: "troubleshooting", key: "noteAsk.signIn" },
   { page: "troubleshooting", key: "noteAsk.tryAgain" },
+  { page: "newComputer", key: "settings.title" },
+  { page: "newComputer", key: "privacy.tabs.general" },
+  { page: "newComputer", key: "export.dataFolder.open" },
+  { page: "newComputer", key: "linkedFolders.locateAction" },
+  { page: "newComputer", key: "sidebar.plus.linkFolder" },
+  { page: "newComputer", key: "viewer.file.locate" },
+  {
+    page: "newComputer",
+    key: "linkedFolders.preview.moved.title",
+    params: { en: { name: "Contracts" }, "zh-CN": { name: "合同" } },
+  },
   { page: "shortcuts", key: "command.palette.open" },
   { page: "shortcuts", key: "settings.title" },
   { page: "shortcuts", key: "settings.pages.meetings" },
@@ -291,7 +325,8 @@ describe("help docs quote the interface", () => {
   test("a release and Troubleshooting say the same about the first opening", () => {
     const release = read(".github/release-intro.md");
     for (const steps of [
-      "open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too.",
+      "open it once and click **Done**, not **Move to Trash**. Then open **System Settings › Privacy & Security**, scroll down, click **Open Anyway** there and again in the next warning, and enter your Mac's password.",
+      "click **…** beside the file, then **Keep**. Click the arrow on **Delete**, then **Keep anyway**.",
       "click **More info**, then **Run anyway**.",
     ]) {
       expect(release).toContain(steps);
@@ -299,7 +334,8 @@ describe("help docs quote the interface", () => {
       expect(read("README.md")).toContain(steps);
     }
     for (const steps of [
-      "先打开一次并点击**完成**，然后前往**系统设置 › 隐私与安全性**，点击**仍要打开**。再次出现提示时同样确认打开。",
+      "先打开一次并点击**完成**，不要点**移到废纸篓**。然后前往**系统设置 › 隐私与安全性**，向下找到**仍要打开**并点击，在接着出现的提示里再点一次**仍要打开**，最后输入这台 Mac 的密码。",
+      "点击文件旁的 **…**，选择**保留**，再点击**删除**上的箭头，选择**仍然保留**。",
       "点击**更多信息**，再点击**仍要运行**。",
     ]) {
       expect(release).toContain(steps);
@@ -315,13 +351,17 @@ describe("help docs quote the interface", () => {
     }
   });
 
-  test.each(["check", "quickStart", "connectAi", "troubleshooting", "shortcuts"] as const)(
-    "the %s page stays under 800 words",
-    (page) => {
-      const words = PAGES[page].en.trim().split(/\s+/).length;
-      expect(words, `${page} has ${words} words`).toBeLessThan(800);
-    },
-  );
+  test.each([
+    "check",
+    "quickStart",
+    "connectAi",
+    "troubleshooting",
+    "newComputer",
+    "shortcuts",
+  ] as const)("the %s page stays under 800 words", (page) => {
+    const words = PAGES[page].en.trim().split(/\s+/).length;
+    expect(words, `${page} has ${words} words`).toBeLessThan(800);
+  });
 });
 
 describe("keyboard shortcuts pages stay in sync with the command list", () => {

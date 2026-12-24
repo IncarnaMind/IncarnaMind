@@ -71,8 +71,6 @@ export const pictureCommands: readonly Command[] = [
     group: "main",
     // From the note's keymap, the Block at the cursor; from ⌘K or the Note's own menu, the Note.
     appliesTo: ["block", "mind"],
-    // It opens the system's file picker, which the assistant can't answer: the User does.
-    assistant: false,
     reversible: true,
     when: (ctx) => noteOf(ctx) !== null,
     run(ctx) {
@@ -87,7 +85,6 @@ export const pictureCommands: readonly Command[] = [
     group: "open",
     // From ⌘K the focus is the Note in front or the Answer whose picture is selected.
     appliesTo: ["block", "mind", "answer"],
-    assistant: false,
     reversible: true,
     when(ctx) {
       const editor = noteOf(ctx);
@@ -105,7 +102,6 @@ export const pictureCommands: readonly Command[] = [
     keywords: ["editor.picture.resizeKeywords"],
     group: "edit",
     appliesTo: ["block", "mind"],
-    assistant: false,
     reversible: true,
     when(ctx) {
       const editor = noteOf(ctx);
@@ -122,7 +118,6 @@ export const pictureCommands: readonly Command[] = [
     keywords: ["editor.picture.resizeKeywords"],
     group: "edit",
     appliesTo: ["block", "mind"],
-    assistant: false,
     reversible: true,
     when(ctx) {
       const editor = noteOf(ctx);
@@ -141,7 +136,6 @@ export const pictureCommands: readonly Command[] = [
     keywords: ["editor.picture.resizeKeywords"],
     group: "edit",
     appliesTo: ["block", "mind"],
-    assistant: false,
     reversible: true,
     when(ctx) {
       const editor = noteOf(ctx);
@@ -158,7 +152,6 @@ export const pictureCommands: readonly Command[] = [
     keywords: ["editor.picture.resizeKeywords"],
     group: "edit",
     appliesTo: ["block", "mind"],
-    assistant: false,
     reversible: true,
     when(ctx) {
       const editor = noteOf(ctx);
@@ -182,7 +175,6 @@ export const pictureCommands: readonly Command[] = [
     keywords: ["editor.picture.resizeKeywords"],
     group: "edit",
     appliesTo: ["block", "mind"],
-    assistant: false,
     reversible: true,
     when(ctx) {
       const editor = noteOf(ctx);
@@ -199,7 +191,6 @@ export const pictureCommands: readonly Command[] = [
     shortcut: { keys: "CmdOrCtrl+C", outsideText: true },
     palette: false,
     group: "main",
-    assistant: false,
     reversible: true,
     when: () => usePictureViewer.getState().target !== null,
     run: () => viewerActions.copy(),

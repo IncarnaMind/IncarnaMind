@@ -5,7 +5,7 @@
 import { countMatchedTerms, isKeywordHitClose } from "./documents/closestSearch";
 import { keywordQueryFromTerms, keywordTerms } from "./documents/keywords";
 import type { Database } from "./storage";
-import { termQuery } from "./wordSearch";
+import { phraseTerm, termQuery } from "./wordSearch";
 
 const IN = "IN (SELECT value FROM json_each(?))";
 
@@ -19,8 +19,6 @@ export interface MindBlockRow {
 export interface ClosestMindBlockHit {
   readonly mindId: string;
   readonly blockId: string;
-  readonly kind: string;
-  readonly position: number;
   readonly text: string;
   readonly heading: string;
   readonly keywordScore: number;
@@ -28,7 +26,6 @@ export interface ClosestMindBlockHit {
 
 export interface ClosestMindBlocksResult {
   readonly hits: readonly ClosestMindBlockHit[];
-  readonly unsearchedMinds: number;
   readonly searchedMindIds: readonly string[];
 }
 
@@ -79,6 +76,41 @@ export function mindsWithEveryTerm(db: Database, terms: readonly (readonly strin
   return common;
 }
 
+/**
+ * Each Mind's best Block for the words typed, with the words to mark in it: first the Minds where
+ * they stand one after another as typed, then those with a Block that holds them all, then those
+ * that hold them in different Blocks.
+ */
+export function mindBlocksWith(
+  db: Database,
+  query: string,
+  terms: string[][],
+  limit: number,
+): { row: MindBlockRow; words: string[][] }[] {
+  const found: { row: MindBlockRow; words: string[][] }[] = [];
+  const held = new Set<string>();
+  const add = (rows: readonly MindBlockRow[], words: string[][]) => {
+    for (const row of rows) {
+      if (found.length === limit || held.has(row.mind_id)) continue;
+      held.add(row.mind_id);
+      found.push({ row, words });
+    }
+  };
+  const phrase = phraseTerm(query);
+  if (phrase) add(bestMindBlocks(db, termQuery(phrase), null, limit), [phrase]);
+  if (found.length < limit) {
+    add(bestMindBlocks(db, terms.map(termQuery).join(" AND "), null, limit), terms);
+  }
+  if (terms.length > 1 && found.length < limit) {
+    const others = mindsWithEveryTerm(db, terms).filter((id) => !held.has(id));
+    if (others.length > 0) {
+      const any = terms.map(termQuery).join(" OR ");
+      add(bestMindBlocks(db, any, others, limit - found.length), terms);
+    }
+  }
+  return found;
+}
+
 export function headingAboveBlock(db: Database, mindId: string, position: number): string {
   return (
     db
@@ -103,9 +135,8 @@ export function searchScopedMindBlocks(
   limit: number,
   unsearchedMindIds: ReadonlySet<string> = new Set(),
 ): ClosestMindBlocksResult {
-  const unsearchedMinds = unsearchedMindIds.size;
   if (mindIds.length === 0 || limit <= 0) {
-    return { hits: [], unsearchedMinds, searchedMindIds: [] };
+    return { hits: [], searchedMindIds: [] };
   }
   const scopedIds = [...new Set(mindIds)];
   const searchedMindIds = db
@@ -119,7 +150,7 @@ export function searchScopedMindBlocks(
   const terms = keywordTerms(query);
   const match = keywordQueryFromTerms(terms);
   if (!match || terms.length === 0 || searchedMindIds.length === 0) {
-    return { hits: [], unsearchedMinds, searchedMindIds };
+    return { hits: [], searchedMindIds };
   }
 
   const rows = db.all<{
@@ -143,7 +174,7 @@ export function searchScopedMindBlocks(
      LIMIT ?`,
     [match, JSON.stringify(searchedMindIds), BigInt(Math.max(limit * 4, 20))],
   );
-  if (rows.length === 0) return { hits: [], unsearchedMinds, searchedMindIds };
+  if (rows.length === 0) return { hits: [], searchedMindIds };
 
   const totalBlocks = Number(
     db.get<{ c: number }>("SELECT count(*) AS c FROM mind_blocks WHERE deleted_at IS NULL")?.c ?? 0,
@@ -165,8 +196,6 @@ export function searchScopedMindBlocks(
     hits.push({
       mindId: row.mind_id,
       blockId: row.block_id,
-      kind: row.kind,
-      position: row.position,
       text: row.text,
       heading:
         row.kind === "heading"
@@ -176,5 +205,5 @@ export function searchScopedMindBlocks(
     });
     if (hits.length >= limit) break;
   }
-  return { hits, unsearchedMinds, searchedMindIds };
+  return { hits, searchedMindIds };
 }

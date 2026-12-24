@@ -24,9 +24,9 @@ import {
 } from "../../src/core/agents/conversationFilesPlan";
 import {
   CONVERSATION_FILES_OMITTED_TOOLS,
-  CONVERSATION_FILES_SERVER_INSTRUCTIONS,
   conversationFilesInstructionsOf,
   conversationFilesPromptOf,
+  conversationFilesServerInstructions,
   stripRawHandlesFromReply,
   withheldConversationToolLine,
 } from "../../src/core/agents/conversationFilesPrompt";
@@ -38,7 +38,7 @@ import {
   type ManifestData,
   parseManifest,
   readOwnerFile,
-  runBatched,
+  runBatchedAll,
 } from "../../src/main/conversationFilesIo";
 import { manifestReadLimit, writeOwnerFileAtomic } from "../../src/main/conversationFilesState";
 import type { UnitText } from "../../src/shared/units";
@@ -368,7 +368,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
     const texts = [
       enAfter,
       zhAfter,
-      CONVERSATION_FILES_SERVER_INSTRUCTIONS,
+      conversationFilesServerInstructions(),
       promptEnAfter,
       promptZhAfter,
     ];
@@ -395,7 +395,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
     );
 
     const bytes = (s: string) => Buffer.byteLength(s, "utf8");
-    expect(bytes(CONVERSATION_FILES_SERVER_INSTRUCTIONS)).toBeLessThan(bytes(SERVER_INSTRUCTIONS));
+    expect(bytes(conversationFilesServerInstructions())).toBeLessThan(bytes(SERVER_INSTRUCTIONS));
     expect(bytes(`${enAfter}\n${promptEnAfter}`)).toBeLessThan(1_200);
     expect(bytes(`${zhAfter}\n${promptZhAfter}`)).toBeLessThan(1_200);
   });
@@ -839,13 +839,13 @@ describe("conversationFilesPlan & store (#4392)", () => {
     const convsDir = join(root, "convs");
     const stateFile = join(dataDir, "conversation-files-dirs.json");
     try {
-      // Box 16: runBatched waits for all concurrent writers in the batch to finish before rethrowing.
+      // Box 16: runBatchedAll waits for all concurrent writers in the batch to finish before saying what failed.
       let slowFinished = false;
       let releaseSlow = () => {};
       const slowGate = new Promise<void>((resolve) => {
         releaseSlow = resolve;
       });
-      const batchPromise = runBatched([1, 2], async (item) => {
+      const batchPromise = runBatchedAll([1, 2], async (item) => {
         if (item === 1) throw new Error("writer-1-boom");
         await slowGate;
         slowFinished = true;
@@ -853,7 +853,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(slowFinished).toBe(false);
       releaseSlow();
-      await expect(batchPromise).rejects.toThrow("writer-1-boom");
+      expect(await batchPromise).toEqual([new Error("writer-1-boom")]);
       expect(slowFinished).toBe(true);
 
       // Box 10: User creates `library/` between resolveTarget and sync -> exclusive create moves to fallback, never touches User's folder.

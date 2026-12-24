@@ -9,7 +9,6 @@ import {
   perHundredAnswers,
   reasonText,
   runStopParts,
-  runStopText,
   setAsideText,
 } from "../../src/renderer/src/cost";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -192,29 +191,28 @@ describe("Cost in words", () => {
   test("a stopped run says why, with when to try again when the provider said", () => {
     const now = new Date(2026, 9, 12, 9, 0);
     const later = new Date(2026, 9, 12, 14, 30).toISOString();
-    expect(runStopText({ reason: "cost-cap" }, t("en"), "en", now)).toBe(
-      "Could pass your monthly cap",
-    );
-    expect(runStopText({ reason: "plan-limit", resetsAt: null }, t("en"), "en", now)).toBe(
+    expect(runStopParts({ reason: "plan-limit", resetsAt: null }, t("en"), "en", now)).toEqual([
       "Plan limit reached",
-    );
-    expect(runStopText({ reason: "plan-limit", resetsAt: later }, t("en"), "en", now)).toMatch(
-      /^Plan limit reached · Try again after (14:30|2:30 pm)$/,
-    );
-    expect(
-      runStopText({ reason: "plan-limit", resetsAt: later }, t("zh-CN"), "zh-CN", now),
-    ).toMatch(/^已达到订阅用量上限 · (14:30|下午2:30) 后可重试$/);
+    ]);
     const parts = runStopParts({ reason: "plan-limit", resetsAt: later }, t("en"), "en", now);
     expect(parts[0]).toBe("Plan limit reached");
     expect(parts[1]).toMatch(/^Try again after (14:30|2:30 pm)$/);
     expect(parts).toHaveLength(2);
+    const chinese = runStopParts(
+      { reason: "plan-limit", resetsAt: later },
+      t("zh-CN"),
+      "zh-CN",
+      now,
+    );
+    expect(chinese[0]).toBe("已达到订阅用量上限");
+    expect(chinese[1]).toMatch(/^(14:30|下午2:30) 后可重试$/);
     expect(runStopParts({ reason: "cost-cap" }, t("en"), "en", now)).toEqual([
       "Could pass your monthly cap",
     ]);
     const tomorrow = new Date(2026, 9, 13, 14, 30).toISOString();
-    expect(runStopText({ reason: "plan-limit", resetsAt: tomorrow }, t("en"), "en", now)).toMatch(
-      /^Plan limit reached · Try again after 13 Oct, (14:30|2:30 pm)$/,
-    );
+    expect(
+      runStopParts({ reason: "plan-limit", resetsAt: tomorrow }, t("en"), "en", now)[1],
+    ).toMatch(/^Try again after 13 Oct, (14:30|2:30 pm)$/);
   });
 
   test("the estimate shows above a dollar or under a cap, with tokens and the month so far, never model calls; a plan or this computer shows none", () => {

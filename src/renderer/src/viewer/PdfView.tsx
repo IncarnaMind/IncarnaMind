@@ -42,7 +42,6 @@ import {
   findInPageText,
   findRunsByPage,
   firstMatchFromPage,
-  type PageTextSource,
   type PdfFindMatch,
   type PdfFindRun,
 } from "./pdfFind";
@@ -56,6 +55,13 @@ import {
   type PdfJs,
 } from "./pdfjs";
 import { pageIndexAt, usePdfPageJump } from "./pdfPageJump";
+import {
+  ownThenAll,
+  type PagePieces,
+  pagePieces,
+  type TextRuns,
+  withPictureLines,
+} from "./pdfPageText";
 import { PlaceMemoryContext } from "./place";
 import { CitationMark, type QuoteMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import {
@@ -73,35 +79,6 @@ import { stepMatch, useFindSteps } from "./useFindBar";
 import { HeaderDivider, ViewerHeader } from "./ViewerHeader";
 import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
 import { createWheelZoom, MAX_ZOOM, MIN_ZOOM, stepZoom } from "./zoom";
-
-const pageTextCache = new WeakMap<PDFDocumentProxy, Map<number, PageTextSource>>();
-
-async function getPageTextSource(
-  pdf: PDFDocumentProxy,
-  page: number,
-  scanned: ScannedPage | undefined,
-  signatures: Awaited<ReturnType<PDFDocumentProxy["getSignatures"]>>,
-): Promise<PageTextSource> {
-  if (scanned) {
-    return {
-      items: scanned.pieces.map((piece) => ({ str: piece.text, hasEOL: piece.breakAfter })),
-    };
-  }
-  let cache = pageTextCache.get(pdf);
-  if (!cache) {
-    cache = new Map();
-    pageTextCache.set(pdf, cache);
-  }
-  const hit = cache.get(page);
-  if (hit) return hit;
-  const { content } = await readPdfPageText(await pdf.getPage(page), signatures);
-  const items = content.items.flatMap((entry) =>
-    "str" in entry ? [{ str: entry.str, hasEOL: entry.hasEOL }] : [],
-  );
-  const source: PageTextSource = { items };
-  cache.set(page, source);
-  return source;
-}
 
 /** On macOS ⌘ with the wheel zooms too, as Ctrl does. */
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -384,44 +361,28 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     void (async () => {
       try {
         const signatures = await pdf.getSignatures();
-        const cache = new Map<number, TextPiece[]>();
-        const piecesOf = async (page: number): Promise<TextPiece[]> => {
-          const cached = cache.get(page);
-          if (cached) return cached;
-          const read = scanned.get(page);
-          let pieces: TextPiece[];
-          if (read) {
-            pieces = read.pieces;
-          } else {
-            const { content } = await readPdfPageText(await pdf.getPage(page), signatures);
-            pieces = [];
-            for (const entry of content.items) {
-              if (!("str" in entry)) continue;
-              pieces.push({ text: entry.str, breakAfter: entry.hasEOL });
-            }
-            const last = pieces.at(-1);
-            if (last) last.breakAfter = true;
-          }
-          cache.set(page, pieces);
-          return pieces;
-        };
         const byPage = new Map<number, AnnotationRun[]>();
         for (const annotation of storedHighlights) {
           const from = Math.max(1, annotation.pageFrom ?? 1);
           const to = Math.min(pageCount, annotation.pageTo ?? from);
-          const pages: TextPiece[][] = [];
-          for (let page = from; page <= to; page++) pages.push(await piecesOf(page));
+          const read: PagePieces[] = [];
+          for (let page = from; page <= to; page++)
+            read.push(await pagePieces(pdf, page, scanned.get(page), signatures));
           // The place its surroundings fit, out of the places its words are (#327): not the first.
-          const text = pages
-            .map((pieces) =>
-              pieces.map((piece) => piece.text + (piece.breakAfter ? "\n" : "")).join(""),
-            )
-            .join("");
-          const range = placedRange(text, annotation);
+          let pages: TextPiece[][] = [];
+          let range: ReturnType<typeof placedRange> = null;
+          for (pages of ownThenAll(read)) {
+            const text = pages
+              .flat()
+              .map((piece) => piece.text + (piece.breakAfter ? "\n" : ""))
+              .join("");
+            range = placedRange(text, annotation);
+            if (range) break;
+          }
           if (!range) continue;
           let offset = 0;
-          for (const [pageIndex, pagePieces] of pages.entries()) {
-            for (const [pieceIndex, piece] of pagePieces.entries()) {
+          for (const [pageIndex, pieces] of pages.entries()) {
+            for (const [pieceIndex, piece] of pieces.entries()) {
               const start = Math.max(range.start, offset) - offset;
               const end = Math.min(range.end, offset + piece.text.length) - offset;
               if (start < end) {
@@ -767,34 +728,23 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     const to = clamp(target.pageTo ?? from, from, Math.min(pageCount, from + MAX_QUOTE_PAGES - 1));
     void (async () => {
       // Each page's text runs, counted as its text layer counts them.
-      const pages: TextPiece[][] = [];
+      const read: PagePieces[] = [];
       const signatures = await pdf.getSignatures();
-      for (let page = from; page <= to; page++) {
-        const read = scanned.get(page);
-        if (read) {
-          pages.push(read.pieces);
-          continue;
-        }
-        const { content } = await readPdfPageText(await pdf.getPage(page), signatures);
-        const pieces: TextPiece[] = [];
-        for (const entry of content.items) {
-          if (!("str" in entry)) continue;
-          pieces.push({ text: entry.str, breakAfter: entry.hasEOL });
-        }
-        const last = pieces.at(-1);
-        if (last) last.breakAfter = true;
-        pages.push(pieces);
-      }
+      for (let page = from; page <= to; page++)
+        read.push(await pagePieces(pdf, page, scanned.get(page), signatures));
       if (cancelled) return;
       const byPage = new Map<number, RunHighlight[]>();
       for (const [index, quote] of quotes.entries()) {
         // Across a page break, running headers and footers may sit inside the quote. A PDF whose
         // text lost its f-ligatures is matched as the check matched it, only when needed.
-        const found =
-          findQuoteInPages(pages, quote) ??
-          ((await lostLigaturesOf(pdf))
-            ? findQuoteInPages(pages, quote, undefined, { lostLigatures: true })
-            : null);
+        let found: ReturnType<typeof findQuoteInPages> = null;
+        for (const pages of ownThenAll(read)) {
+          found ??=
+            findQuoteInPages(pages, quote) ??
+            ((await lostLigaturesOf(pdf))
+              ? findQuoteInPages(pages, quote, undefined, { lostLigatures: true })
+              : null);
+        }
         if (cancelled) return;
         for (const part of found ?? []) {
           const page = from + part.page;
@@ -1038,9 +988,10 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
         const found: PdfFindMatch[] = [];
         for (let page = 1; page <= pageCount; page++) {
           if (cancelled) return;
-          const source = await getPageTextSource(pdf, page, scanned.get(page), signatures);
+          const { all } = await pagePieces(pdf, page, scanned.get(page), signatures);
           if (cancelled) return;
-          const pageMatches = findInPageText(page, source, findQuery, found.length);
+          const items = all.map((piece) => ({ str: piece.text, hasEOL: piece.breakAfter }));
+          const pageMatches = findInPageText(page, { items }, findQuery, found.length);
           for (const match of pageMatches) found.push(match);
         }
         if (cancelled) return;
@@ -1486,7 +1437,7 @@ interface PdfPageProps {
   zoomScale: number;
   /** Near the visible area: drawn. Otherwise blank, with its resources released. */
   nearby: boolean;
-  /** A scanned page's text, read from its picture: its text layer instead of the PDF's. */
+  /** A scanned page's text, laid instead of the PDF's, or that of its pictures, laid over it. */
   scanned: ScannedPage | undefined;
   highlights: readonly RunHighlight[] | undefined;
   /** The Document's highlights' parts on this page (#327). */
@@ -1566,9 +1517,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
   const textHost = useRef<HTMLDivElement>(null);
   const noteHost = useRef<HTMLDivElement>(null);
   /** The page's text layer's runs, and each one's text: pdf.js's, or a scanned page's (#397). */
-  const textRuns = useRef<{ divs: readonly HTMLElement[]; strings: readonly string[] } | null>(
-    null,
-  );
+  const textRuns = useRef<TextRuns | null>(null);
   /** The quote's first highlighted part on this page, once marked. */
   const firstHighlight = useRef<HTMLElement | null>(null);
   const step = useContext(QuoteStepContext);
@@ -1637,7 +1586,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
       painted = true;
       onDrawn(page, true);
 
-      if (scanned) {
+      if (scanned && !scanned.beside) {
         const read = scannedTextLayer(scanned, natural.width, natural.height);
         textDiv.replaceChildren(read.container);
         textRuns.current = read;
@@ -1649,8 +1598,10 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
         layer = new pdfjs.TextLayer({ textContentSource: content, container, viewport });
         await layer.render();
         if (cancelled || !isCurrentScale(zoomScale)) return;
-        textDiv.replaceChildren(container);
-        textRuns.current = { divs: layer.textDivs, strings: layer.textContentItemsStr };
+        const own = { divs: layer.textDivs, strings: layer.textContentItemsStr };
+        const both = withPictureLines(container, own, scanned, natural);
+        textDiv.replaceChildren(both.container);
+        textRuns.current = both.runs;
       }
       setLayerScale(scale);
       setTextLayerVersion((version) => version + 1);

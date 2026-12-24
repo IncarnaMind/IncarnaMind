@@ -33,6 +33,7 @@ function infoOf(ctx: CommandContext): ObjectRef | undefined {
 }
 
 const checkedWordFile = () => viewerHandleInUse("editAsNote", useAppStore.getState().layout);
+const fileToCheckAsNote = () => viewerHandleInUse("checkAsNote", useAppStore.getState().layout);
 
 /** What had the focus, or else the object's row, so the panel opens beside it and closing it returns there. */
 function anchorOf(ref: ObjectRef): HTMLElement | null {
@@ -82,7 +83,14 @@ export const fileCommands: readonly Command[] = [
     group: "main",
     when: () => checkedWordFile() !== null,
     reversible: true,
-    assistant: false,
     run: () => checkedWordFile()?.run(),
+  },
+  {
+    id: "check.asNote",
+    label: "checks.file.checkAsNote",
+    group: "main",
+    when: () => fileToCheckAsNote() !== null,
+    reversible: true,
+    run: () => fileToCheckAsNote()?.run(),
   },
 ];

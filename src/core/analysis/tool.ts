@@ -71,6 +71,8 @@ export interface AnalysisToolOptions {
   ran(toolCallId: string, analysis: AnswerAnalysis): void;
   /** Numbers its runs and their results, shared with `run_code` in the same Answer. */
   recorder?: AnalysisRecorder;
+  /** What a run's report says of the numbers its code writes, where none can be an input. */
+  numbersWritten?: string;
   /** Whether run_code can take a range cut here, at this call: then it is run again there. */
   codeOffered?: () => boolean;
   /**
@@ -783,12 +785,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       });
       return lists.length > 0
         ? libraryRunReport(analysis, lists, workbookNotes)
-        : analysisReport(
-            analysis,
-            options.language,
-            options.codeOffered?.() === true,
-            workbookNotes,
-          );
+        : analysisReport(analysis, options, workbookNotes);
     },
   };
 }

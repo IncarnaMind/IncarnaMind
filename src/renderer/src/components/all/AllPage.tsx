@@ -24,6 +24,7 @@ import { useMindSnippets } from "../../home";
 import { useLanguage, useT } from "../../i18n";
 import { folderName } from "../../linkedFolders";
 import { useOpened } from "../../openedItems";
+import { useSelectionWithin } from "../../selection";
 import { useAppStore } from "../../store";
 import { useUnreadFiles } from "../../unreadFiles";
 import { useAllItems } from "../../useAllItems";
@@ -42,7 +43,11 @@ import { AllItems } from "./AllItems";
 import { AllLinkedLine } from "./AllLinkedLine";
 import { AllSelectionBar } from "./AllSelectionBar";
 import { kindWords } from "./itemWords";
-import { LinkedFolderNoAccess, UnreadableFoldersLine } from "./LinkedFolderAccess";
+import {
+  LinkedFolderEmptied,
+  LinkedFolderNoAccess,
+  UnreadableFoldersLine,
+} from "./LinkedFolderAccess";
 import { LinkedFolderEmptyNotice, useLinkedFolderEmptyState } from "./LinkedFolderState";
 import { useFocusKept } from "./useFocusKept";
 
@@ -220,8 +225,16 @@ export function AllPage() {
         ? { linked: refused, name: folderName(refused.path) }
         : null;
   const extraFilter = view.filter !== "all" || view.search.trim() !== "" || view.kinds.size > 0;
+  const folderIsEmpty = onlyFolder !== undefined && !extraFilter && view.batchIds === null;
   useForgetGoneFolders(folders);
   useFocusKept(shown, scroller);
+  useSelectionWithin("library", shown, [
+    view.batchIds,
+    view.filter,
+    view.folderIds,
+    view.kinds,
+    view.search,
+  ]);
   const narrowed =
     view.batchIds !== null ||
     view.filter !== "all" ||
@@ -258,6 +271,12 @@ export function AllPage() {
         {folder && <AllFolderLine folder={folder} />}
         {linkedShown && <AllLinkedLine linked={linkedShown} />}
         {noAccess && <LinkedFolderNoAccess linked={noAccess.linked} name={noAccess.name} />}
+        {shownLinked?.status === "unavailable" && shownLinked.emptied && (
+          <LinkedFolderEmptied
+            linked={shownLinked}
+            name={linkedShown?.name ?? folder?.name ?? folderName(shownLinked.path)}
+          />
+        )}
         {shownLinked && <UnreadableFoldersLine linked={shownLinked} />}
         <UnreadFilesLine
           key={String(onlyUnread)}
@@ -283,8 +302,12 @@ export function AllPage() {
           <AllEmpty />
         ) : shown.length === 0 ? (
           <div data-testid="all-no-matches" className="flex flex-col items-center gap-2 py-16">
-            <SearchLineIcon aria-hidden="true" data-size="18" className="text-ink-meta" />
-            <p className="text-ui text-ink">{t("all.noMatches")}</p>
+            {!folderIsEmpty && (
+              <SearchLineIcon aria-hidden="true" data-size="18" className="text-ink-meta" />
+            )}
+            <p className="text-ui text-ink">
+              {t(folderIsEmpty ? "all.folderEmpty" : "all.noMatches")}
+            </p>
             {narrowed && (
               <button
                 type="button"

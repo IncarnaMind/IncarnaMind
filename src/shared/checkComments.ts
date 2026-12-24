@@ -31,6 +31,8 @@ const RESULTS: readonly MessageKey[] = [
   "unreadPlaces.word",
   "unreadPlaces.word.pictures",
   "unreadPlaces.word.pictures.one",
+  "unreadPlaces.word.sentences",
+  "unreadPlaces.word.sentences.one",
 ];
 
 const RECORD_CITE_RESULTS: readonly MessageKey[] = [

@@ -11,11 +11,14 @@ import {
   FORMAT_LABELS,
   useExports,
 } from "../exports";
+import { languageNow } from "../i18n";
 import { focusedGroupOf, groupOfTab } from "../layoutSlice";
+import { formatCount } from "../linkedFolders";
+import { notesOf, useNotesExport } from "../notesExport";
 import { useShareDialog } from "../shareDialog";
 import { useAppStore } from "../store";
 import type { Command } from "./registry";
-import { mindOf, onlyOne } from "./targets";
+import { idsOf, mindOf, onlyOne, targetsOf } from "./targets";
 
 /**
  * Exporting a Mind (#100): ⇧⌘E exports in the last format, as the tab strip's Export does; each
@@ -56,6 +59,27 @@ export const exportCommands: readonly Command[] = [
     },
   },
   {
+    // Several Notes, a selection with other things in it, or a Folder's: one file for each (#5078).
+    id: "notes.export",
+    label: (ctx, t) => {
+      const count = notesOf(targetsOf(ctx)).length;
+      return t(count === 1 ? "export.notes.menu.one" : "export.notes.menu.other", {
+        count: formatCount(count, languageNow()),
+      });
+    },
+    keywords: ["export.keywords"],
+    group: "main",
+    appliesTo: ["mind", "document", "folder", "canvas"],
+    reversible: true,
+    when: (ctx) =>
+      (!onlyOne(ctx) || idsOf(ctx, "folder").length > 0) && notesOf(targetsOf(ctx)).length > 0,
+    run: (ctx) => {
+      const targets = targetsOf(ctx);
+      const [folder] = onlyOne(ctx) ? idsOf(ctx, "folder") : [];
+      useNotesExport.getState().open(notesOf(targets), folder);
+    },
+  },
+  {
     id: "mind.export",
     label: (_ctx, t) => t("export.as", { format: t(FORMAT_LABELS[exportPreferences().format]) }),
     keywords: ["export.keywords"],
@@ -76,9 +100,6 @@ export const exportCommands: readonly Command[] = [
       keywords: ["export.keywords"],
       group: "main",
       reversible: true,
-      // The assistant exports with the core's "mind.export", which takes every format and a
-      // folder and asks before saving outside the Output location; this one saves only there.
-      assistant: false,
       // The last format is "mind.export", with its keys.
       when: (ctx) => onlyOne(ctx) && mindOf(ctx) !== null && exportPreferences().format !== format,
       run: (ctx) => {
@@ -94,7 +115,6 @@ export const exportCommands: readonly Command[] = [
     keywords: ["export.keywords", "export.clean.keywords"],
     group: "main",
     reversible: true,
-    assistant: false,
     when: (ctx) => onlyOne(ctx) && mindOf(ctx) !== null,
     run: (ctx) => {
       const mindId = mindOf(ctx);
@@ -109,7 +129,6 @@ export const exportCommands: readonly Command[] = [
     group: "main",
     // Only opens the sheet; nothing is saved until Save.
     reversible: true,
-    assistant: false,
     when: (ctx) => onlyOne(ctx) && mindOf(ctx) !== null,
     run: (ctx) => {
       const mindId = mindOf(ctx);

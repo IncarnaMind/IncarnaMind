@@ -40,6 +40,7 @@ import { messages as menuMessages } from "./menu";
 import { messages as moreMessages } from "./more";
 import { messages as myCommentsMessages } from "./myComments";
 import { messages as needsDetailsMessages } from "./needsDetails";
+import { messages as notesMessages } from "./notes";
 import { messages as notLaidOutMessages } from "./notLaidOut";
 import { messages as openMessages } from "./open";
 import { messages as optionsMessages } from "./options";
@@ -58,6 +59,7 @@ import { messages as sentNotKeptMessages } from "./sentNotKept";
 import { messages as shareMessages } from "./share";
 import { messages as showMessages } from "./show";
 import { messages as tableMessages } from "./table";
+import { messages as tellsMessages } from "./tells";
 import { messages as theirChangesMessages } from "./theirChanges";
 import { messages as trackChangesMessages } from "./trackChanges";
 import { messages as trackedMessages } from "./tracked";
@@ -112,6 +114,7 @@ export const messages = {
   ...moreMessages,
   ...myCommentsMessages,
   ...needsDetailsMessages,
+  ...notesMessages,
   ...notLaidOutMessages,
   ...openMessages,
   ...optionsMessages,
@@ -130,6 +133,7 @@ export const messages = {
   ...shareMessages,
   ...showMessages,
   ...tableMessages,
+  ...tellsMessages,
   ...theirChangesMessages,
   ...trackChangesMessages,
   ...trackedMessages,

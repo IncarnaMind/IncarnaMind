@@ -26,9 +26,9 @@ export type PdfDrawing =
   | { rule: readonly [number, number, number, number]; width?: number; gray?: number }
   | { rectangle: readonly [number, number, number, number]; gray?: number };
 
-/** A highlight or sticky note saved in the page's file, as a reader writes it (#327). */
+/** A highlight, a sticky note, a text box or a stamp saved in the page's file, as a reader writes it (#327). */
 export interface PdfMark {
-  subtype: "Highlight" | "Underline" | "Squiggly" | "StrikeOut" | "Text";
+  subtype: "Highlight" | "Underline" | "Squiggly" | "StrikeOut" | "Text" | "FreeText" | "Stamp";
   /** In the page's own coordinates, as /Rect. */
   rect: readonly [number, number, number, number];
   /** The words' own rectangles, eight numbers each, as /QuadPoints. */
@@ -37,6 +37,8 @@ export interface PdfMark {
   title?: string;
   /** As /C: each from 0 to 1. */
   color?: readonly [number, number, number];
+  /** How it is drawn, as a form field's appearance is. */
+  appearance?: string;
 }
 
 export interface PdfPage {
@@ -77,6 +79,8 @@ export interface PdfPage {
    * lines, as a scanner makes it.
    */
   scan?: Uint8Array;
+  /** Where `scan` stands instead, as [width, height, x, y] in points: a picture in a page of text. */
+  scanAt?: readonly [number, number, number, number];
   /** A landscape A4 scan, for a sideways source picture on an unrotated page. */
   landscape?: boolean;
   /** The page's /Rotate value in degrees, as a PDF viewer applies it. */
@@ -386,8 +390,10 @@ export function pdfAppearance(text: string): string {
 
 function contentStream(page: PdfPage, symbols: readonly PdfSymbol[]): string {
   // A scan's picture first: any lines are written over it, as a stamp is.
+  const [width, height, left, bottom] =
+    page.scanAt ?? (page.landscape ? [842, 595, 0, 0] : [595, 842, 0, 0]);
   const parts: string[] = page.scan
-    ? [`q ${page.landscape ? "842 0 0 595" : "595 0 0 842"} 0 0 cm /Scan Do Q`]
+    ? [`q ${width} 0 0 ${height} ${left} ${bottom} cm /Scan Do Q`]
     : [];
   for (const drawing of page.drawn ?? []) {
     if ("rule" in drawing) {
@@ -590,15 +596,15 @@ export function buildPdf(pages: readonly PdfPage[], options: PdfOptions = {}): U
           ? "842 595"
           : "595 842"
         : "612 792";
+    const appearance = (value: string) => {
+      const appearanceId = nextId++;
+      objects[appearanceId] =
+        `<< /Type /XObject /Subtype /Form /BBox [0 0 300 24] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Length ${value.length} >>\nstream\n${value}\nendstream`;
+      return `${appearanceId} 0 R`;
+    };
     const annotations = [
       ...(page.fields ?? []).map((field) => {
         const id = nextId++;
-        const appearance = (value: string) => {
-          const appearanceId = nextId++;
-          objects[appearanceId] =
-            `<< /Type /XObject /Subtype /Form /BBox [0 0 300 24] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Length ${value.length} >>\nstream\n${value}\nendstream`;
-          return `${appearanceId} 0 R`;
-        };
         const normal =
           field.appearance === null
             ? null
@@ -627,6 +633,7 @@ export function buildPdf(pages: readonly PdfPage[], options: PdfOptions = {}): U
           (mark.contents ? ` /Contents (${escapeLatin(mark.contents)})` : "") +
           (mark.title ? ` /T (${escapeLatin(mark.title)})` : "") +
           (mark.color ? ` /C [${mark.color.join(" ")}]` : "") +
+          (mark.appearance ? ` /AP << /N ${appearance(mark.appearance)} >>` : "") +
           " >>";
         return `${id} 0 R`;
       }),

@@ -421,13 +421,13 @@ const SCAN_CHECK = {
     checked: "Checked on the page by you",
     done: "Checked",
     reason:
-      "Can’t check this quote: the scan may have misread “74,450, 61,200”. Check it on the page.",
+      "Can’t check this quote: “74,450, 61,200” was read from a scan or picture. Compare it with the original.",
   },
   "zh-CN": {
     matches: "原页无误",
     checked: "已由你对照原页核对",
     done: "已核对",
-    reason: "无法核对这段引文：扫描件中的“74,450、61,200”可能识别有误，请对照原页核对。",
+    reason: "无法核对这段引文：“74,450、61,200”识别自扫描件或图片，请对照原件核对。",
   },
 } as const;
 

@@ -57,7 +57,7 @@ export function createNoteReadWrite(
   const { namedWords, reachesIn, told, toldGiven } = noteToldMod;
   const { checkTargetInScope, libraryVersionOf } = checkTargetsMod;
 
-  const renderNamedNote = (pairing: AdmittedPairing, mindId: string, consumeKept = true) => {
+  const renderNamedNote = (pairing: AdmittedPairing, mindId: string) => {
     const mind = checkTargetInScope(pairing, mindId);
     const inScope = new Set(scopeOf(pairing, undefined));
     const live = deps.liveDocuments();
@@ -69,7 +69,7 @@ export function createNoteReadWrite(
       settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
       doc: blocks.doc,
     }));
-    const kept = consumeKept ? keptLine(mind.id) : peekKeptLine(mind.id);
+    const kept = peekKeptLine(mind.id);
     return {
       mind,
       inScope,
@@ -92,7 +92,7 @@ export function createNoteReadWrite(
     pipeTableAt: namedPagingHost.pipeTableAt,
     renderNamed: (mindId) => {
       const pairing = deps.admit(pairingId);
-      const rendered = renderNamedNote(pairing, mindId, false);
+      const rendered = renderNamedNote(pairing, mindId);
       freshness.track(
         rendered.mind.id,
         rendered.doc,
@@ -167,7 +167,7 @@ export function createNoteReadWrite(
           throw new AgentRefusedError("invalid", t("agents.mind.fromOrOffset"));
         }
         if (input?.named === true) {
-          const rendered = renderNamedNote(pairing, id, false);
+          const rendered = renderNamedNote(pairing, id);
           const { mind, inScope, own, cited, note, settled, kept } = rendered;
           // Read in a later chat, its words alone don't say that none of them is checked (#3432).
           const left =

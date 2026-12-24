@@ -17,6 +17,8 @@ export interface SentencePassages {
   sentence: AgentCheckSentence;
   passages: AgentPassage[];
   cites: { token: string; passage: AgentPassage }[];
+  /** Those of `passages` a page goes without before it goes without any: its last ones (#5038). */
+  ifRoom?: ReadonlySet<AgentPassage>;
 }
 
 export interface CitedPassageResolver<P> {
@@ -35,7 +37,8 @@ export const searchTextForSentence = (
   const frame = sentence.frame !== undefined ? frameById.get(sentence.frame) : undefined;
   const above = [opening && frame?.opening, frame?.above].filter(Boolean).join("\n");
   const lead = above ? (above.length > 200 ? above.slice(-200) : above) : undefined;
-  return [frame?.heading, lead, frame?.table, sentence.row, sentence.column, sentence.text]
+  const { heading, table, firstRow } = frame ?? {};
+  return [heading, lead, table, firstRow, sentence.row, sentence.column, sentence.text]
     .filter(Boolean)
     .join(" ");
 };
@@ -224,12 +227,19 @@ export function tryAttachOfferPassages(params: {
   ) => object;
   resultFits: (value: object) => boolean;
 }): { sentences: AgentCheckSentence[]; passages: AgentCheckPassage[]; how: string } | null {
-  const packed = packOfferPassages(params.entries);
-  if (packed.passages.length === 0) return null;
   const { how, commit } = params.givenHow();
-  if (!params.resultFits(params.buildCandidate(packed.sentences, packed.passages, how))) {
-    return null;
+  const fits = ({ sentences, passages }: ReturnType<typeof packOfferPassages>) =>
+    params.resultFits(params.buildCandidate(sentences, passages, how));
+  let packed = packOfferPassages(params.entries);
+  if (!fits(packed) && params.entries.some(({ ifRoom }) => ifRoom?.size)) {
+    packed = packOfferPassages(
+      params.entries.map((entry) => ({
+        ...entry,
+        passages: entry.passages.filter((passage) => !entry.ifRoom?.has(passage)),
+      })),
+    );
   }
+  if (packed.passages.length === 0 || !fits(packed)) return null;
   commit();
   return { sentences: packed.sentences, passages: packed.passages, how };
 }

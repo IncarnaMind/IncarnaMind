@@ -17,7 +17,7 @@ import {
   writeOwnAiScenario,
 } from "../ownAiStandIn";
 import { openNote } from "./agents";
-import { betterScanScript, CHECKED_PROFILES, truthOf, WORDS } from "./checkedLibrary";
+import { betterScanScript, CHECKED_PROFILES, drawnLines, truthOf, WORDS } from "./checkedLibrary";
 import { manifestPath, profileDirs, SNAPSHOTS, UPGRADE_ROOT, viaCore } from "./layout";
 import { type Manifest, takeManifest } from "./manifest";
 import { copyTree, restore } from "./restore";
@@ -34,6 +34,17 @@ const unread = (window: Page) =>
         .filter((each) => !["ready", "failed", "no-text", "unreadable"].includes(each.status))
         .map((each) => `${each.name}: ${each.status}`),
     null,
+  );
+
+/** The names of the Documents whose Passages say these words. */
+const saying = (window: Page, words: string) =>
+  viaCore(
+    window,
+    async (core, said) =>
+      (await core.searchPassages(said))
+        .filter(({ text }) => text.includes(said))
+        .map(({ documentName }) => documentName),
+    words,
   );
 
 const alike = (text: string) => drawnAlike(foldRadicals(text));
@@ -128,6 +139,10 @@ for (const language of ["en", "zh-CN"] as const) {
         .poll(() => unread(window), { timeout: 5 * 60_000, intervals: [250] })
         .toEqual([]);
       const readMs = Date.now() - releasedAt;
+      // The pictures on pages of text are read after it (#5038), and what is below stands all the same.
+      await expect
+        .poll(() => saying(window, w.pictured), { timeout: 60_000, intervals: [250] })
+        .toEqual(expect.arrayContaining([w.contract.name, w.files.drawn]));
       await still("read");
       const items: ShownItem[] = [];
       for (const { name, kind, id } of before.items)
@@ -159,6 +174,24 @@ for (const language of ["en", "zh-CN"] as const) {
       const mac = items.find(({ name }) => name === w.files.pdf);
       expect(mac?.state).toMatchObject({ kind: "checked" });
       expect(mac?.state?.partly ?? false).toBe(false);
+
+      // What an update reads of a deck for the first time waits; the rest stands as it was (#5099).
+      const drawn = items.find(({ name }) => name === w.files.drawn);
+      const said = drawn?.read?.text ?? "";
+      const added = [w.drawn.equation.join("2^22"), w.drawn.diagram];
+      for (const line of [...drawnLines(language, true), ...added]) expect(said).toContain(line);
+      const judged = drawn?.read?.marks.map((mark) => String(mark.on)) ?? [];
+      for (const line of added) expect(judged.join("\n")).not.toContain(line);
+      expect(drawn?.state).toMatchObject({ partly: true });
+      await openNote(window, w.notes.cited);
+      await window
+        .getByTestId("mind-pane")
+        .locator(`[data-testid="citation-chip"][aria-label*="${w.files.drawn}"]`)
+        .click();
+      await expect(
+        window.getByTestId("viewer").locator('[data-slide="1"] [data-quote-highlight]').first(),
+      ).toHaveText(w.drawn.cited);
+      await still("drawn-cited");
 
       // What is typed and not sent is there after the next start (#5047).
       await openNote(window, w.notes.late);

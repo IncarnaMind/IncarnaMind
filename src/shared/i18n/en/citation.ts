@@ -75,8 +75,8 @@ export const messages = {
   "citation.pageChecked.done": "Checked on the page by you",
   "citation.pageChecked.undo": "Checked on the page",
   "citation.picture": "Read from a picture",
-  "citation.picture.unsure.one": "Read from a picture · 1 word may be misread",
-  "citation.picture.unsure.other": "Read from a picture · {count} words may be misread",
+  "citation.picture.unsure.one": "Read from a picture · compare 1 word with it",
+  "citation.picture.unsure.other": "Read from a picture · compare {count} words with it",
   "citation.placeGone": "The cited place ({location}) is no longer in this Document.",
   "citation.placeGone.named":
     "The cited place ({location}) is no longer where it was in this Document.",

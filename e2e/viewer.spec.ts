@@ -804,6 +804,8 @@ test("the open viewer follows its file on disk: the new version once indexed, an
   const gone = window.getByTestId("viewer-removed");
   await expect(gone).toContainText("The file for Notes is missing from its folder");
   await expect(gone).not.toContainText("deleted");
+  // ...and what was read of it is still there to read...
+  await expect(gone.getByTestId("viewer-held-text")).toContainText("The second draft, rewritten.");
   await screenshot(viewer, "viewer-missing");
   // ...until the file comes back: then the viewer shows it, by itself.
   await writeFile(notes, SECOND_DRAFT);

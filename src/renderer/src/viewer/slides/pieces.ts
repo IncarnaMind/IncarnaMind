@@ -25,6 +25,9 @@ export const childPath = (path: string, index: number): string => `${path}.${ind
 /** Where a line of a slide's speaker notes is drawn. */
 export const notesKey = (index: number): string => `notes${index}`;
 
+/** Where a line read from a picture on a slide is drawn (#5038). */
+export const pictureLineKey = (index: number): string => `picture${index}`;
+
 interface KeyedPiece extends TextPiece {
   key: string;
 }
@@ -105,6 +108,17 @@ export function rangesByKey(
     byKey.set(key, [...(byKey.get(key) ?? []), { start: part.start, end: part.end }]);
   }
   return byKey;
+}
+
+/** Where a quote is in the lines read from a slide's pictures, by `pictureLineKey`. */
+export function findInPictures(
+  pieces: readonly TextPiece[],
+  quote: string,
+): Map<string, TextRange[]> | null {
+  return rangesByKey(
+    pieces.map((piece, index) => ({ ...piece, key: pictureLineKey(index) })),
+    quote,
+  );
 }
 
 /** The package parts of every picture a drawing shows, its backgrounds' and fills' too. */

@@ -16,6 +16,7 @@ import type {
   NoteTurnChange,
   NoteTurnProblem,
   NoteTurnReading,
+  ProgramQuiet,
 } from "./noteCheckEvents";
 import type { AgentToolName } from "./noteTurns";
 
@@ -214,6 +215,8 @@ export interface NoteTurn {
   noteChanges?: NoteTurnChange[];
   /** Its AI ended it at a question it was told no to: what it asked didn't run (#3653). */
   endedAtAsk?: true;
+  /** Its AI held none of the conversation, and was given only the later messages (#5092). */
+  laterOnly?: true;
   /** Persisted steps of the run, in order, so closing or restarting keeps them (#3977). */
   steps?: NoteStep[];
   /** Active working time in milliseconds (excluding time waiting on User questions), or null before #3977. */
@@ -275,7 +278,7 @@ export interface NoteUnseenTurn {
  * A request at a Note's foot, as it goes: what the agent is doing (`doing`, from IncarnaMind's
  * record of its Tool calls), then how it ended. `applied`: the changes in the Note asked from that
  * apply at once, for the window that asked to apply with Undo; `waiting`: changes elsewhere that
- * wait; `made`: Notes it wrote; `fresh`: the Note's earlier conversation was gone and this one is new.
+ * wait; `made`: Notes it wrote.
  */
 export interface NoteTurnEvent {
   conversationId: string;
@@ -305,14 +308,10 @@ export interface NoteTurnEvent {
   made: { mindId: string; title: string }[];
   /** Every Note created or changed by this turn so far, deduplicated one per Note. */
   noteChanges?: NoteTurnChange[];
-  fresh: boolean;
-  /**
-   * The Note's conversation began before its AI kept its own abilities, so this request began a
-   * new one, which can use them (#3653).
-   */
-  renewed: boolean;
+  /** Its AI held none of the conversation, and was given only the later messages (#5092). */
+  laterOnly: boolean;
   /** While it works: the AI has sent nothing for a while, and no call of it runs here. */
-  quiet: boolean;
+  quiet: ProgramQuiet;
   /** The model the run answers on, as its start names it ("claude-haiku-5-5"); null until it starts. */
   model: string | null;
   /** Each step so far, in order: the AI's own lines and each Tool call, as they happened. */

@@ -15,9 +15,11 @@ export const messages = {
     "无法修改“{name}”：可能是只读的，或在其他应用中打开。请关闭它，或重新导出。",
   "error.export.rewrite.notSaved": "无法重写“{name}”：请重新导出这篇笔记。",
   "error.export.rewrite.notThisNote": "这个文件不是从这篇笔记导出的，这篇笔记无法重写它。",
+  "error.export.notes": "IncarnaMind 无法识别要导出哪些笔记。",
   "error.export.textOnly": "保留为文字的文档必须以文档 ID 列表的形式给出。",
   "error.export.theirChanges": "theirChanges 只能是“shown”或“accepted”。",
   "error.export.wordImporting": "这个笔记还在从 Word 文件导入。等导入完成后再导出。",
   "error.export.wordPackageMissing":
     "导入这个笔记时用的 Word 文件已不在 IncarnaMind 的数据文件夹里。请改为导出其他格式。",
+  "error.export.withoutSources": "这篇笔记的引用写有你的文档名，无法保存为不含引文和文档名的版本。",
 } satisfies Record<keyof typeof english, string>;

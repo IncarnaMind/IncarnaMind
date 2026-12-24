@@ -7,6 +7,7 @@ import {
   fileCommentsHint,
   fileCommentsPart,
   hasCheckComments,
+  leftInFilesLine,
   myCommentsPart,
   rewrittenLine,
   stillTracked,
@@ -251,4 +252,23 @@ describe("The changes a clean copy leaves tracked", () => {
       ["2 suggested changes weren’t included", "有 2 处建议的修订未包含"],
     ]);
   });
+});
+
+// protects=an old figure still in the files of several Notes is said with every file to open (#5062); fails_when=a file or its folder goes unnamed, or several figures are said to be in each file
+test.each([
+  [
+    "en",
+    "4.2 million is still in “Clients › Lease.docx” and “Plan.docx”. Change it in Word.",
+    "Old figures are still in “Clients › Lease.docx” and “Plan.docx”. Change them in Word.",
+  ],
+  [
+    "zh-CN",
+    "“Clients › Lease.docx”和“Plan.docx”里仍是 4.2 million，请在 Word 中修改。",
+    "“Clients › Lease.docx”和“Plan.docx”里仍有改正前的数字，请在 Word 中修改。",
+  ],
+] as const)("old figures in the files of several Notes (%s)", (language, one, several) => {
+  const files = [["Clients", "Lease.docx"], ["Plan.docx"]];
+  const said = (figures: string[]) => leftInFilesLine({ figures, files }, t(language), language);
+  expect(said(["4.2 million"])).toBe(one);
+  expect(said(["4.2 million", "6%"])).toBe(several);
 });

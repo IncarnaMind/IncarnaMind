@@ -94,7 +94,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       });
       if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
-    }
+    } else await options.refreshUnread(targetId, hash);
     fileChecks.used(targetId);
     const start = await checkWhole(targetId, input, pairingId, stop);
     return hash === shownHash ? start : { ...start, contentHash: hash };
@@ -210,6 +210,16 @@ export function createCheckItems(options: CheckItemsOptions) {
     };
   };
 
+  /** The checks going on, by target, each with how far it is where its AI says so. */
+  const runningNow = () =>
+    new Map<string, RunProgress | undefined>([
+      ...goingOn.targetsOnApp().map((targetId) => [targetId, undefined] as const),
+      ...[
+        ...options.ownAi.runningChecks(),
+        ...(options.inConversation()?.runningWhole() ?? []),
+      ].map(({ mindId, progress }) => [mindId, progress] as const),
+    ]);
+
   return {
     /** The check of a file's version, to make something of; null when it was never checked. */
     useCheckOf(given: unknown): string | null {
@@ -294,16 +304,13 @@ export function createCheckItems(options: CheckItemsOptions) {
       return targetId === null ? [] : options.checkers(targetId);
     },
 
+    /** Whether any check goes on, on the app or on an AI of the User's. */
+    anyRunning: (): boolean => runningNow().size > 0,
+
     /** Where each item's check stands, the one count every list shows. */
     checkStates(given: unknown): CheckItemState[] {
       if (!Array.isArray(given)) throw new InvalidInputError({ key: "error.check.item" });
-      const running = new Map<string, RunProgress | undefined>([
-        ...goingOn.targetsOnApp().map((targetId) => [targetId, undefined] as const),
-        ...[
-          ...options.ownAi.runningChecks(),
-          ...(options.inConversation()?.runningWhole() ?? []),
-        ].map(({ mindId, progress }) => [mindId, progress] as const),
-      ]);
+      const running = runningNow();
       return given.map((each) => stateOf(parseItem(each), running));
     },
 

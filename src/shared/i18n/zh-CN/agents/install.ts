@@ -21,7 +21,7 @@ export const messages = {
   "agents.install.failed.title": "无法安装 Claude Code",
   "agents.install.failed.unsupported":
     "Anthropic 安装程序不支持此电脑。请按 Anthropic 官方说明安装。",
-  "agents.install.jobs.detail": "需要这台电脑上的 Claude Code 或 Codex。",
+  "agents.install.jobs.detail": "需要一个 AI 程序，例如 Claude Code 或 Codex。",
   "agents.install.jobs.title": "后台核对笔记",
   "agents.install.noPlan.keepAsking.desktop": "继续通过桌面应用提问",
   "agents.install.noPlan.keepAsking.named": "继续通过 {agent} 提问",

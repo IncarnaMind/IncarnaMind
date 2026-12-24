@@ -41,7 +41,7 @@ const SETTLE_MS = 100;
 
 /**
  * Peek: a quick look at a Document beside the list (Space on its row, in the
- * sidebar or the Library; see `usePeekKey`). Its name and facts show at once,
+ * sidebar or the Library; see `peekRowProps`). Its name and facts show at once,
  * its first page follows; its Folder can be changed here. While it is
  * open the focus stays on the list: ↑ and ↓ move it to the next or previous
  * Document, Space or Esc puts it away, Enter opens the Document in the viewer.

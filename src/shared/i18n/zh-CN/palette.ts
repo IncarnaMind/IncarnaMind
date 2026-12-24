@@ -30,4 +30,6 @@ export const messages = {
   "palette.placeholder": "搜索笔记、对话、文档、文件夹和操作…",
   "palette.results": "搜索结果",
   "palette.searching": "正在搜索你写的内容和文档…",
+  "palette.showAll": "显示全部 {count} 个",
+  "palette.showFirst": "显示前 {count} 个",
 } satisfies Record<keyof typeof english, string>;

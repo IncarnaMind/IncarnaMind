@@ -79,9 +79,6 @@ export const messages = {
 
   "answer.label": "回答",
   "answer.more": "这条回答的更多操作",
-  "answer.notAllDone": "这条回答说的事，助手没有全部完成",
-  "answer.notWritten": "未写入任何内容：{reason}",
-  "answer.notWritten.noCall": "助手没有执行写入",
   "answer.offline.line": "你已离线，模型暂时无法回答。",
   "answer.offline.none": "文档中没有匹配的内容。",
   "answer.phase.checking-claims": "正在核对回答与实际改动…",

@@ -199,7 +199,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const agent = await openMcp(launch);
       try {
-        // 1. Front tab: applies immediately, inline line shown, NO sidebar notice, Checkpoint saved (+1), 1-step Undo.
+        // 1. Front tab: applies immediately, inline line shown, NO sidebar notice, Checkpoints saved (+2), 1-step Undo.
         const checkpointsBefore1 = await window.evaluate(
           async (id) =>
             (
@@ -238,7 +238,8 @@ for (const language of ["en", "zh-CN"] as const) {
             ).checkpoints.length,
           mindId,
         );
-        expect(checkpointsAfter1).toBe(checkpointsBefore1 + 1);
+        // The Note as it was, and the AI's own version (#5078).
+        expect(checkpointsAfter1).toBe(checkpointsBefore1 + 2);
 
         await pointAndClick(window, inlineLine.getByTestId("applied-undo"));
         await expect(paragraphsOf(window)).toHaveText([copy.p1, copy.p2]);

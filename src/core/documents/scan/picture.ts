@@ -1,7 +1,7 @@
 import type { PagePicture, PictureRead, RecognizedLine } from "../../adapters";
 import { CANVAS } from "../../engineModules";
+import { throughColouredInk } from "./colouredInk";
 import { type ReadingPicture, readingPicture } from "./pages";
-import { throughRedInk } from "./redInk";
 
 // A chart's small print reads better a little larger, and a large photo needs no more than this.
 const SMALLEST_SIDE = 1000;
@@ -28,8 +28,8 @@ export async function readDrawn(
   file: Uint8Array,
   read: (picture: PagePicture) => Promise<RecognizedLine[]>,
 ): Promise<PictureRead> {
-  const { picture, redInk } = await figurePicture(file);
+  const { picture, colouredInk } = await figurePicture(file);
   const { width, height } = picture;
-  const lines = await throughRedInk(await read(picture), redInk, read);
+  const lines = await throughColouredInk(await read(picture), colouredInk, read);
   return { lines, width, height };
 }

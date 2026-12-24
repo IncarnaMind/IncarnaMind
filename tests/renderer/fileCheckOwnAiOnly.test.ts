@@ -169,8 +169,8 @@ describe("a file's Check with only a conversation program ticked (#4371)", () =>
     await buildAgentShim();
   }, 60_000);
 
-  // protects=#4371: with only Antigravity ticked, a spreadsheet's, a Word file's and a Canvas's Check say Antigravity can't check files and name the programs that can, in English and Chinese, asking and running nothing; fails_when=the card says Checking needs your AI though an AI is ticked, a request is sent or run, or the programs that can aren't named
-  test("names Antigravity and the programs that check files, for a spreadsheet, a Word file and a Canvas", async () => {
+  // protects=#4371: with only Antigravity ticked, a spreadsheet's and a Canvas's Check say Antigravity can't check files and name the programs that can, and a Word file's offers to check it as a Note, in English and Chinese, asking and running nothing; fails_when=the card says Checking needs your AI though an AI is ticked, a request is sent or run, or the programs that can aren't named
+  test("names Antigravity and the programs that check files, for a spreadsheet and a Canvas, and offers a Word file as a Note", async () => {
     const { core, run, items } = await harbourCore(true);
     for (const [what, item] of items) {
       expect(
@@ -185,6 +185,17 @@ describe("a file's Check with only a conversation program ticked (#4371)", () =>
         },
       });
       const shown = await pressedInWindow(item);
+      if (what === "Word file") {
+        expect(shown("en"), what).toEqual({
+          card: { words: "Antigravity checks this file in a note made from it.", next: "as-note" },
+          button: "check",
+        });
+        expect(shown("zh-CN"), what).toEqual({
+          card: { words: "把这个文件的内容放进笔记，再由 Antigravity 核对。", next: "as-note" },
+          button: "check",
+        });
+        continue;
+      }
       expect(shown("en"), what).toEqual({
         card: {
           words:

@@ -27,6 +27,7 @@ import type {
   NoteTurnProblem,
   NoteTurnReading,
   NoteUnseenTurn,
+  ProgramQuiet,
 } from "../../core/api";
 import { isFileCheckTarget } from "../../shared/fileCheckTarget";
 import { quoteCheckAfterEdit } from "../../shared/fixRequest";
@@ -143,9 +144,8 @@ export interface NoteAsk {
   changed: number;
   waiting: NoteTurnEvent["waiting"];
   made: NoteTurnEvent["made"];
-  fresh: boolean;
   /** While it works, the AI has sent nothing for a while. */
-  quiet: boolean;
+  quiet: ProgramQuiet;
   documentsFound: number;
   /** What its AI asks now and waits on, oldest first (#3653). */
   questions: NoteQuestion[];
@@ -221,9 +221,7 @@ export interface NoteTrail {
   model: string | null;
   startedAt: string;
   endedAt: string | null;
-  fresh: boolean;
-  /** This request began a new conversation after an update changed its instructions (#3653, #3847). */
-  renewed: boolean;
+  laterOnly: boolean;
   documentsFound: number;
   /** The AI's own mode, as it named it (#3653). */
   mode: string | null;
@@ -314,8 +312,7 @@ function keepTrail(event: NoteTurnEvent): void {
           startedAt: was?.startedAt ?? event.startedAt,
           // An end told again, as a request sent meanwhile waits, ended when it was first told.
           endedAt: ended ? (was?.endedAt ?? new Date().toISOString()) : null,
-          fresh: event.fresh || (was?.fresh ?? false),
-          renewed: event.renewed || (was?.renewed ?? false),
+          laterOnly: event.laterOnly || (was?.laterOnly ?? false),
           documentsFound: Math.max(event.documentsFound, was?.documentsFound ?? 0),
           mode: event.mode ?? was?.mode ?? null,
           askingSince: asking ? (since ?? now) : null,
@@ -722,7 +719,6 @@ function heard(event: NoteTurnEvent): void {
     changed: changedHere,
     waiting: event.waiting,
     made: event.made,
-    fresh: event.fresh,
     quiet: event.state === "working" && event.quiet,
     documentsFound: event.documentsFound,
     questions: event.state === "working" ? event.questions : [],
@@ -786,7 +782,6 @@ function applyEnded(event: NoteTurnEvent): void {
   const askedTabId = askedTab.get(event.turnId);
   askedTab.delete(event.turnId);
   sentHere.delete(event.turnId);
-  if (event.fresh) useNotices.getState().confirm("noteAsk.fresh");
   applyTurnChanges(event, askedTabId);
 }
 
@@ -997,7 +992,6 @@ export async function askInNote(
     changed: 0,
     waiting: [],
     made: [],
-    fresh: false,
     quiet: false,
     documentsFound: 0,
     questions: [],
@@ -1330,7 +1324,6 @@ export function askFromStoredTurn(
     changed: turn.changedCount,
     waiting: [],
     made: [],
-    fresh: false,
     quiet: false,
     documentsFound: 0,
     questions: [],
@@ -1369,7 +1362,6 @@ export function askFromUnseenTurn(notice: NoteUnseenTurn): NoteAsk {
     changed: notice.changed,
     waiting: notice.waiting,
     made: notice.made,
-    fresh: false,
     quiet: false,
     documentsFound: 0,
     questions: [],

@@ -299,11 +299,11 @@ export function createConversationFilesAgentHelpers<
         ...createConversationPreloadHooks({
           getAccess: () => sharedAccess,
           createAccess: () => deps.createAccess(pairingId, runGrant),
-          setAccess: (access: AgentAccess) => {
+          setAccess: (access) => {
             sharedAccess = access;
           },
           mindId: front.mindId,
-          prepareCheck: (access: AgentAccess, again?: boolean) =>
+          prepareCheck: (access, again) =>
             deps.prepareCheckFor(access, pairingId, front.mindId, again),
           log: deps.log,
         }),

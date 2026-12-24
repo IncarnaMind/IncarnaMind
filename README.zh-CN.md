@@ -13,7 +13,7 @@
 
 <p align="center"><b>给任何 AI 用的文档层：它写，这里对着你的文件核对。</b></p>
 
-<p align="center">免费开源的桌面应用，支持 macOS、Windows 和 Linux。<br>你自己的 AI 在这里生成笔记、页面、演示文稿、工作簿和 Word 文件。它们和你的文档、会议集中在一处。<br>逐句逐数对照原文核对，并保留每一个版本。</p>
+<p align="center">免费开源的桌面应用，支持 macOS、Windows 和 Linux。<br>你自己的 AI 在这里生成笔记、页面、演示文稿、工作簿和 Word 文件。它们和你的文档、会议集中在一处。<br>逐句逐数对照原文核对，并保留之前的版本。</p>
 
 <p align="center">不用注册 IncarnaMind 账号。连接 Claude Code 或<a href="docs/agents.zh-CN.md">你已经在用的其他 AI</a>。</p>
 
@@ -45,13 +45,14 @@
 
 不支持 Intel 处理器的 Mac。测试版更新频繁，暂未签名，第一次打开时系统会提示风险。Windows 版将通过 SignPath Foundation 签名（[代码签名政策](docs/code-signing-policy.md)）。
 
-第一次使用 IncarnaMind？可以先看[快速上手](docs/quick-start.zh-CN.md)、[连接你的 AI](docs/connect-your-ai.zh-CN.md)、[快捷键](docs/keyboard-shortcuts.zh-CN.md)和[常见问题排查](docs/troubleshooting.zh-CN.md)。
+第一次使用 IncarnaMind？可以先看[快速上手](docs/quick-start.zh-CN.md)、[连接你的 AI](docs/connect-your-ai.zh-CN.md)、[快捷键](docs/keyboard-shortcuts.zh-CN.md)、[换到新电脑](docs/new-computer.zh-CN.md)和[常见问题排查](docs/troubleshooting.zh-CN.md)。
 
 <details>
 <summary>系统不让打开时</summary>
 
+- **Edge** 提示“很少有人下载”：点击文件旁的 **…**，选择**保留**，再点击**删除**上的箭头，选择**仍然保留**。
 - **Windows** 提示“Windows 已保护你的电脑”：点击**更多信息**，再点击**仍要运行**。
-- **macOS** 提示无法验证 IncarnaMind：先打开一次并点击**完成**，然后前往**系统设置 › 隐私与安全性**，点击**仍要打开**。再次出现提示时同样确认打开。完成公证之前，应用无法自动更新，有新版本时会提醒你。
+- **macOS** 提示无法验证 IncarnaMind：先打开一次并点击**完成**，不要点**移到废纸篓**。然后前往**系统设置 › 隐私与安全性**，向下找到**仍要打开**并点击，在接着出现的提示里再点一次**仍要打开**，最后输入这台 Mac 的密码。完成公证之前，应用无法自动更新，有新版本时会提醒你。
 - **Linux**：AppImage 需要先运行 `chmod +x IncarnaMind-*.AppImage`。Ubuntu 22.04 及以上还要运行 `sudo apt install libfuse2`（24.04 及以上是 `libfuse2t64`）。在 24.04 及以上，AppImage 不启用应用的沙盒。
 
 </details>
@@ -75,8 +76,8 @@ npm install && npm run dev
 | **你的 AI 在这里生成** | 把你的全部文档，或你选的文件夹，交给 [Claude Code](docs/claude-code.md#简体中文)、[Codex](docs/codex.md#简体中文)、OpenCode、Antigravity 或[你已经在用的其他 AI](docs/agents.zh-CN.md)。它生成的笔记、页面、演示文稿、工作簿和 Word 文件都会落在这里。一篇笔记就是为一个主题准备的笔记本。你让 AI 做的修改会直接写入笔记，⌘Z 就能撤销。 |
 | **全部集中在一张列表** | 你电脑上的文件（PDF、Word、PowerPoint、Excel 等，在原处直接读取）、AI 生成的内容和会议都在**全部**里，随时搜索，也能按你添加的、AI 生成的、会议、文件夹或格式筛选。 |
 | **点开就是标签页** | 无论是笔记、页面、演示文稿、工作簿、Word 文件、PDF 还是会议，点一下就在你文件旁的标签页打开，随时阅读、用 ⌘F 查找或核对；笔记和演示文稿还能直接在标签页里编辑。 |
-| **一键核对每一种内容** | 笔记、页面、演示文稿、工作簿、Word 文件、PDF、保存的网页和 AI 回复，用同一个“核对”按钮对照你的文件逐句逐数检查。只标出需要留意的地方并附上原文页，结果跟着当前内容和版本保留。在笔记里，点一下就能把句子交回给你的 AI 修改。 |
-| **统一的版本列表** | 每项内容的标题旁都有一个版本列表，记着谁改的、什么时候改的，文字类内容还能逐词对比。需要时一步恢复任意旧版本，⌘Z 可以撤销；演示文稿以外的外部文件保留只读的旧版本记录。 |
+| **一键核对每一种内容** | 笔记、页面、演示文稿、工作簿、Word 文件、PDF、保存的网页和 AI 回复，用同一个“核对”按钮对照你的文件逐句逐数检查。只标出需要留意的地方并附上原文页，结果跟着当前内容和版本保留。在笔记里，点一下就能把句子交回给你的 AI 修改。[哪些 AI 程序能核对文件](docs/agents.zh-CN.md#checking-files)。 |
+| **统一的版本列表** | 每项内容的标题旁都有一个版本列表，记着谁改的、什么时候改的，文字类内容还能逐词对比。需要时一步恢复之前的版本，⌘Z 可以撤销；演示文稿以外的外部文件保留只读的旧版本记录。你自己的演示文稿保留最初的一份和最近的几份，最多 10 份。 |
 | **会议** | 在你的电脑上录制通话并实时转写，会后笔记的每一条都引用发言人原话。你的 AI 也能和文件一起读取、引用会议。 |
 | **Word 进出** | 把 Word 文件导入为笔记，改完再导出为 Word：没动过的部分原样保留，你的修改可写成修订。也可以导出核对完的 Word 文件，只把需要留意的句子加为 Word 批注，或把笔记导出为带脚注的 Word。 |
 

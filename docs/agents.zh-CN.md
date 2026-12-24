@@ -43,6 +43,13 @@
 
 **它做出来的内容会打开。** 智能体写的笔记、它提交的文件所在的笔记，以及它发布的页面，会在 IncarnaMind 中打开一个标签页：你正在 IncarnaMind 里操作时，它排在当前标签页的后面；你在别的应用里时，它排在最前面，回来就能看到。如果这是你在 IncarnaMind 中向它提出的请求，并且它在这次连接里读取了请求，内容就会在前面打开，IncarnaMind 也会回到最前面；你自己单独使用的智能体，不会自己把 IncarnaMind 带到最前面。之后想再找到它，请智能体再次打开：它会像打开引文那样，在 IncarnaMind 中把这个笔记、文件或页面显示在最前面。
 
+<a id="checking-files"></a>
+## 哪些程序能核对文件
+
+凡是能在笔记里提问的程序，都能核对那篇笔记。Claude Code、ChatGPT（含 Codex）、OpenCode 和 Qwen Code 还能直接核对文件。
+
+只连接了其他程序（例如 Antigravity、Gemini CLI、Kimi Code 或 Goose）时，在 Word 文件上点击“核对”，再点击“作为笔记核对”。文件的内容会放进同一文件夹里的一篇新笔记，在那里核对，原文件不变。PDF、演示文稿和工作簿需要用这四个程序之一核对。如果核对由早先版本的 IncarnaMind 中设置的 AI 模型完成，它也能核对文件。
+
 ## 各智能体的设置步骤
 
 各应用不同版本的菜单名称可能略有差异。
@@ -89,14 +96,14 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 
 Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：IncarnaMind 会把自己添加到 Antigravity 的 MCP 设置 `~/.gemini/config/mcp_config.json` 中（路径见 Google 的 [MCP 说明页](https://www.antigravity.google/docs/mcp/)），并先让你看到要添加的内容。在 Antigravity 中打开智能体面板的 MCP Servers 菜单，确认 IncarnaMind 已列出，然后新开一个对话。
 
-如果这台电脑上安装了 Antigravity 命令行程序（`agy` 1.5.20 或更高版本），你也可以直接在笔记底部向 Antigravity 提问。IncarnaMind 会在对话自己的文件夹里运行 `agy acp`，只附加本次会话的服务（运行期间会停用常驻的 `incarnamind` 条目），并在它在笔记和资料库之外操作前先向你询问。只安装了 Antigravity IDE 桌面应用、没有 `agy` 命令行时，只能在它自己的窗口中使用，不会在笔记中提供。Antigravity 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。
+如果这台电脑上安装了 Antigravity 命令行程序（`agy` 1.5.20 或更高版本），你也可以直接在笔记底部向 Antigravity 提问。IncarnaMind 会在对话自己的文件夹里运行 `agy acp`，只附加本次会话的服务（运行期间会停用常驻的 `incarnamind` 条目），并在它在笔记和资料库之外操作前先向你询问。只安装了 Antigravity IDE 桌面应用、没有 `agy` 命令行时，只能在它自己的窗口中使用，不会在笔记中提供。Antigravity 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。Word 文件可以在卡片上点击“作为笔记核对”，用同样的方式核对。
 
 <a id="gemini-cli"></a>
 ### Gemini CLI
 
 适用于 Gemini Code Assist 标准版和企业版；Google AI Pro 和 Ultra 订阅用户请用上面的 Antigravity。点击“连接”：IncarnaMind 会复制一行命令 `gemini mcp add -s user …`（[文档](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)）。把它粘贴到终端中运行，然后重新启动 Gemini CLI；输入 `/mcp` 即可看到 IncarnaMind。
 
-安装了 Gemini CLI `0.71.1` 或更高版本时，你也可以直接在笔记底部向 Gemini CLI 提问。IncarnaMind 会在对话自己的文件夹里运行 `gemini --acp`，通过 `--allowed-mcp-server-names incarnamind_note`（以及 `INCARNAMIND_HOSTED_RUN=1`）只启动本次会话的服务而不写入工作区 `.gemini/settings.json`，附加本次会话的服务（`incarnamind_note`），并在它在笔记和资料库之外操作前先向你询问。Gemini CLI 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。
+安装了 Gemini CLI `0.71.1` 或更高版本时，你也可以直接在笔记底部向 Gemini CLI 提问。IncarnaMind 会在对话自己的文件夹里运行 `gemini --acp`，通过 `--allowed-mcp-server-names incarnamind_note`（以及 `INCARNAMIND_HOSTED_RUN=1`）只启动本次会话的服务而不写入工作区 `.gemini/settings.json`，附加本次会话的服务（`incarnamind_note`），并在它在笔记和资料库之外操作前先向你询问。Gemini CLI 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。Word 文件可以在卡片上点击“作为笔记核对”，用同样的方式核对。
 
 <a id="devin"></a>
 ### Devin Desktop（原 Windsurf）

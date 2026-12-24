@@ -21,7 +21,6 @@ import { createFileChecks, routeCheckContent } from "../../src/core/answers/chec
 import { createJudgedOutside, newCheckShare } from "../../src/core/answers/checks/judgedOutside";
 import {
   carriedMarkSignature,
-  createBasisCache,
   createShareStandingCache,
   skippedSignature,
 } from "../../src/core/answers/checks/outsideCache";
@@ -31,6 +30,7 @@ import {
   unmarkSentence,
 } from "../../src/core/answers/checks/sentences";
 import * as standing from "../../src/core/answers/checks/standing";
+import { createWorkbookBasisCache } from "../../src/core/answers/checks/standingCache";
 import { migrate } from "../../src/core/storage/migrate";
 import { migrations } from "../../src/core/storage/migrations";
 import { openNodeSqlite } from "../../src/core/storage/node-sqlite";
@@ -796,6 +796,7 @@ describe("report_check cache invalidation (#4232)", () => {
     let retainCalls = 0;
     let shouldFailFlush = true;
     const judged = createJudgedOutside({
+      leftOutOf: () => new Map(),
       content: {
         read: (_id, fn) => fn(blocks),
         edit: (_id, fn) => inDoc(() => fn(blocks)),
@@ -1093,6 +1094,7 @@ describe("report_check cache invalidation (#4232)", () => {
       };
 
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         content: {
           read: (_id, fn) => fn(blocks),
           edit: (_id, fn) => inDoc(() => fn(blocks)),
@@ -1550,6 +1552,7 @@ describe("report_check cache invalidation (#4232)", () => {
       };
       inDoc(() => blocks.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]));
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         content: {
           read: (_i, fn) => fn(blocks),
           edit: (_i, fn) => inDoc(() => fn(blocks)),
@@ -1744,7 +1747,7 @@ describe("report_check cache invalidation (#4232)", () => {
   });
 
   it("isPending, unlandMoved, resolveActiveBasis, and liveTables handout check invalidate cleanly (M20, M27, M28, M29, M30)", () => {
-    // M20: createBasisCache.resolveActive must key on activeSkippedItems.
+    // M20: createWorkbookBasisCache.resolveActive must key on activeSkippedItems.
     {
       const doc = new Y.Doc();
       const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
@@ -1807,12 +1810,12 @@ describe("report_check cache invalidation (#4232)", () => {
       writeVerification(settings, ver);
       const tables = standing.workbookTablesFromBlocks(blocks, ver);
       const bases = workbookBases(tables, ver.sheets, new Set(["1"]));
-      const cache = createBasisCache(() => bases);
+      const cache = createWorkbookBasisCache(() => bases);
       const r1Key = workbookItemKey("r1-val", 0, "500");
       const emptyActive = cache.resolveActive(new Set());
       const skippedActive = cache.resolveActive(new Set([r1Key]));
-      expect(emptyActive?.isSkipped("r1-val", 0, "500")).toBe(false);
-      expect(skippedActive?.isSkipped("r1-val", 0, "500")).toBe(true);
+      expect(emptyActive.isSkipped("r1-val", 0, "500")).toBe(false);
+      expect(skippedActive.isSkipped("r1-val", 0, "500")).toBe(true);
       doc.destroy();
     }
 
@@ -1830,6 +1833,7 @@ describe("report_check cache invalidation (#4232)", () => {
       };
       inDoc(() => blocks.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]));
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         content: {
           read: (_i, fn) => fn(blocks),
           edit: (_i, fn) => inDoc(() => fn(blocks)),
@@ -2016,6 +2020,7 @@ describe("report_check cache invalidation (#4232)", () => {
         });
       });
       const judged = createJudgedOutside({
+        leftOutOf: () => new Map(),
         content: {
           read: (_i, fn) => fn(blocks),
           edit: (_i, fn) => inDoc(() => fn(blocks)),

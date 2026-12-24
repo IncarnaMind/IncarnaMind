@@ -584,12 +584,6 @@ function Turn({
       data-newest={newest || undefined}
       className="note-column-turn"
     >
-      {trail?.fresh && <p className="note-column-notice">{t("noteAsk.fresh")}</p>}
-      {trail?.renewed && (
-        <p data-testid="note-column-renewed" className="note-column-notice">
-          {t("noteAsk.renewed", { agent })}
-        </p>
-      )}
       <div className="note-column-sent">
         {showNoteLabel && turnNoteTitle !== "" && (
           <span
@@ -625,6 +619,11 @@ function Turn({
             language,
             askFromStoredTurn({ ...turn, problem }, conversationId, agent, pairingId),
           )}
+        </p>
+      )}
+      {(trail?.laterOnly || turn.laterOnly) && (
+        <p data-testid="note-column-later-only" className="note-column-notice">
+          {t("noteAsk.laterOnly", { agent })}
         </p>
       )}
       {modeLine && (

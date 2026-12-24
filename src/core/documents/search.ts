@@ -10,7 +10,7 @@
 import { rawForms } from "../../shared/text";
 import type { DocumentKind, DocumentTextMatch, PassageSearchResult } from "../api";
 import type { Database } from "../storage";
-import { excerptOf, searchTerms, termQuery } from "../wordSearch";
+import { excerptOf, phraseTerm, searchTerms, termQuery } from "../wordSearch";
 import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } from "./figurePassage";
 import { indexedTextSql } from "./indexedText";
 import { keywordQuery, keywordTerms } from "./keywords";
@@ -463,17 +463,18 @@ export function textSearch(
   if (terms.length === 0) return [];
   // Left out before the limit is applied, so they never take one of its places.
   const excluded = excludeIds.length > 0 ? "AND d.id NOT IN (SELECT value FROM json_each(?))" : "";
-  const ranked = db.all<{
-    passage_id: string;
-    document_id: string;
-    page_from: number | null;
-    page_to: number | null;
-    text: string;
-  }>(
-    // MATERIALIZED: bm25() can only be worked out before the rows are grouped. The best
-    // Documents come first, then a few of each one's best Passages, so a long Document never
-    // crowds out the others; twice as many Documents as asked for, as a few may match by name only.
-    `WITH scored AS MATERIALIZED (
+  const ranked = (match: string) =>
+    db.all<{
+      passage_id: string;
+      document_id: string;
+      page_from: number | null;
+      page_to: number | null;
+      text: string;
+    }>(
+      // MATERIALIZED: bm25() can only be worked out before the rows are grouped. The best
+      // Documents come first, then a few of each one's best Passages, so a long Document never
+      // crowds out the others; twice as many Documents as asked for, as a few may match by name only.
+      `WITH scored AS MATERIALIZED (
        SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
        FROM passages_fts
        JOIN passages p ON p.seq = passages_fts.rowid
@@ -491,19 +492,20 @@ export function textSearch(
      FROM placed JOIN passages p ON p.seq = placed.seq
      WHERE placed.place <= ?
      ORDER BY placed.best, placed.document_id, placed.place`,
-    [
-      terms.map(termQuery).join(" AND "),
-      ...(excludeIds.length > 0 ? [JSON.stringify(excludeIds)] : []),
-      BigInt(limit * 2),
-      BigInt(PASSAGES_PER_DOCUMENT),
-    ],
-  );
+      [
+        match,
+        ...(excludeIds.length > 0 ? [JSON.stringify(excludeIds)] : []),
+        BigInt(limit * 2),
+        BigInt(PASSAGES_PER_DOCUMENT),
+      ],
+    );
   const matches: DocumentTextMatch[] = [];
   const seen = new Set<string>();
-  for (const row of ranked) {
-    if (seen.has(row.document_id)) continue;
-    const { excerpt, highlights } = excerptOf(row.text, terms);
-    if (highlights.length === 0) continue;
+  const phrase = phraseTerm(query);
+  const add = (row: ReturnType<typeof ranked>[number], words: string[][]) => {
+    if (matches.length === limit || seen.has(row.document_id)) return;
+    const { excerpt, highlights } = excerptOf(row.text, words);
+    if (highlights.length === 0) return;
     seen.add(row.document_id);
     matches.push({
       documentId: row.document_id,
@@ -514,7 +516,10 @@ export function textSearch(
       highlights,
       atMs: null,
     });
-    if (matches.length === limit) break;
+  };
+  if (phrase) for (const row of ranked(termQuery(phrase))) add(row, [phrase]);
+  if (matches.length < limit) {
+    for (const row of ranked(terms.map(termQuery).join(" AND "))) add(row, terms);
   }
   return matches;
 }

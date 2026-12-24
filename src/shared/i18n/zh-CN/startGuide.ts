@@ -1,7 +1,7 @@
 import type { messages as english } from "../en/startGuide";
 
 export const messages = {
-  "startGuide.ask.body": "按 {shortcut} 让你的 AI 基于文档回答，每条引文都会核对。",
+  "startGuide.ask.body": "按 {shortcut} 让你的 AI 基于文档回答，再点“核对”检查整篇笔记。",
   "startGuide.ask.example": "例如：这些报告对第三季度营收是怎么说的？",
   "startGuide.ask.title": "问问你的 AI",
   "startGuide.check.body": "{mark} 表示在文档中找到了引文。点击即可打开那一页。",

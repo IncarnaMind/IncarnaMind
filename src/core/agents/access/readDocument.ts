@@ -28,7 +28,7 @@ export function createReadDocument(
 ) {
   const { bound, deps, pairingId, planNamed, segmentPlaces, t } = base;
   const { clipLabel } = callFormatMod;
-  const { findPassageInScope, stillReaching, unreadOf } = scopeMod;
+  const { findPassageInScope, refuseLeftOut, stillReaching, unreadOf } = scopeMod;
   const { repeatedOf } = readStateMod;
   const { partOf } = readPartOfMod;
   const DOCUMENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,6 +70,7 @@ export function createReadDocument(
   ): string => {
     if (DOCUMENT_UUID.test(raw)) {
       if (reach.has(raw)) return raw;
+      refuseLeftOut(raw);
       throw new NotReachedError(t("agents.problem.not-found"));
     }
     if (reach.has(raw)) return raw;
@@ -95,6 +96,7 @@ export function createReadDocument(
         matches.slice(0, MAX_NAME_CANDIDATES).map((doc) => doc.id),
       );
     }
+    refuseLeftOut(raw);
     if (readable.length === 0) throw new NotReachedError(t("agents.problem.not-found"));
     throw new NotReachedError(
       t("agents.read.unknownName", { candidates: formatNameCandidates(readable) }),
@@ -192,6 +194,7 @@ export function createReadDocument(
         later,
         limit,
       );
+    if (passage) refuseLeftOut(passage.documentId);
     const earlier = live || next === "" ? null : deps.citationSource(from);
     if (earlier && !earlier.documentDeleted && reach.has(earlier.documentId)) {
       throw new AgentRefusedError(

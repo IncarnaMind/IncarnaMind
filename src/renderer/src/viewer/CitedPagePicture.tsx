@@ -35,7 +35,7 @@ function drawnRuns(page: DrawnPage): ScannedPage {
     const breakAfter = !next || next.y >= box.y + box.height / 2 || next.x < box.x;
     return { text, quad: [left, top, right, top, right, bottom, left, bottom], breakAfter };
   });
-  return { runs, pieces: page.text };
+  return { runs, pieces: page.text, beside: false };
 }
 
 /**

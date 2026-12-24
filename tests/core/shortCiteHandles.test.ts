@@ -31,6 +31,7 @@ import {
   shortCiteCheck,
   shortSentenceTag,
 } from "../../src/core/agents/shortCiteHandles";
+import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
@@ -539,6 +540,14 @@ describe("short Citation handles (#4065)", () => {
         [SPRING, SPRING_RANGE, NEAP],
       );
 
+      const kept = structured<{ citations: { cite: string }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: { citations: [{ passageId: tidesPassageId, quote: NEAP }] },
+        }),
+      );
+      await core2.renameDocument(tides.id, "Sea tides");
+
       // report_check accepts both legacy and short handles (in cites and otherwise).
       const checkTask = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await agent.callTool({
@@ -559,13 +568,19 @@ describe("short Citation handles (#4065)", () => {
                 verdict: "overstated",
                 cites: [legacyRange, shortNeap],
                 otherwise: [shortNeap],
-                explanation: "Mixed handles check.",
+                explanation: `The range is given by ${legacyRange}, ${shortNeap}, ${kept.citations[0]?.cite}.`,
               },
             ],
           },
         }),
       );
       expect(rep).toMatchObject({ marked: 2, unreported: [] });
+      const { blocks } = await connectToMind(core2, created.mindId);
+      const reasons = markedSentences(blocks).at(-1)?.check.parts ?? [];
+      expect(reasons.map(({ unsupported }) => unsupported?.reason)).toEqual([
+        "The range is given by (“Sea tides”).",
+      ]);
+      await core2.renameDocument(tides.id, "Tides");
 
       // save_as_word and propose_deck_changes accept both legacy and short handles.
       const savedWord = structured<{ found: number; citations: unknown[] }>(

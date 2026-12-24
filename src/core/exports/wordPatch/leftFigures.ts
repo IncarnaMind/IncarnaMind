@@ -2,7 +2,7 @@ import type { NodeJSON } from "../../../shared/blockJson";
 import type { LeftFigures } from "../../api";
 import { walk, type XmlElement } from "../../documents/formats/xml";
 import { leftFigures, NOT_WORDS, type PlaceText } from "../packagePatch/leftFigures";
-import { descriptionsIn, drawnPlaces, titlePlaces } from "../packagePatch/leftPlaces";
+import { descriptionsIn, drawnPlaces, propertyPlaces } from "../packagePatch/leftPlaces";
 import type { PackageWriter, PartRelationships } from "../packagePatch/package";
 import { parentsOf } from "../packagePatch/text";
 import { readFields, textIn } from "./readFields";
@@ -110,6 +110,6 @@ export async function leftFiguresOf(
         : wordPlaces(part.root, () => kind)),
     );
   }
-  places.push(...(await titlePlaces(writer)));
+  places.push(...(await propertyPlaces(writer)));
   return leftFigures(changed, () => now.map(wordsOf), places);
 }

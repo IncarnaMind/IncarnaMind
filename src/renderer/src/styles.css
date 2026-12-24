@@ -2250,7 +2250,7 @@
   .home-recent-state[data-tone="warning"] {
     color: var(--color-warning);
   }
-  /* A note's state when a claim is contradicted (D266): the margin's red, in words. */
+  /* A note's state when a claim is contradicted: the margin's red, in words. */
   .home-recent-state[data-tone="error"] {
     color: var(--color-danger);
   }
@@ -11341,8 +11341,9 @@
     bottom: calc(0px - var(--fade-bleed, 0px));
     display: none;
     height: 1.5lh;
+    flex-shrink: 0;
     margin-top: -1.5lh;
-    background: linear-gradient(to bottom, transparent, var(--color-sheet));
+    background: linear-gradient(to bottom, transparent, var(--fade-over, var(--color-sheet)));
     pointer-events: none;
   }
   .scroll-fade[data-more-after]::after {

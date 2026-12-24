@@ -3,8 +3,8 @@ import { join } from "node:path";
 import type { FakeScanScript } from "../../src/core/documents/scan/fake";
 import { WorkbookBuilder } from "../../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../../tests/helpers/pdf";
-import { plainDeck } from "../../tests/helpers/pptx";
-import { paragraph, wordFile } from "../../tests/helpers/word";
+import { para, plainDeck, pptxOf, rel, sp, txBody, xfrm } from "../../tests/helpers/pptx";
+import { picture as inWord, paragraph, wordFile } from "../../tests/helpers/word";
 
 /*
  * The sources and the checked files of a person who has pressed Check for a month, in each
@@ -62,7 +62,12 @@ interface Words {
     workbook: string;
     long: string;
     handed: string;
+    drawn: string;
   };
+  /** What the drawn deck says: a line cited from it, and two that only a later version reads. */
+  drawn: { cited: string; equation: [before: string, after: string]; diagram: string };
+  /** What a picture in the contract and in the drawn deck says, which only a later version reads. */
+  pictured: string;
   notes: {
     checked: string;
     corrected: string;
@@ -153,7 +158,14 @@ export const WORDS: Record<CheckedLanguage, Words> = {
       workbook: "Office budget",
       long: "Long survey",
       handed: "Season deck",
+      drawn: "Quay drawings",
     },
+    drawn: {
+      cited: "The eastern quay was widened by 14 metres in 2024.",
+      equation: ["The gauge stores ", " readings a year."],
+      diagram: "Dredging removed 5200 tonnes of silt in March.",
+    },
+    pictured: "Mooring rings are tested to 90 tonnes each winter.",
     notes: {
       checked: "Harbour brief",
       corrected: "Corrected brief",
@@ -234,7 +246,14 @@ export const WORDS: Record<CheckedLanguage, Words> = {
       workbook: "办公预算",
       long: "长篇测量",
       handed: "季度演示",
+      drawn: "码头图示",
     },
+    drawn: {
+      cited: "东码头在 2024 年拓宽了 14 米。",
+      equation: ["水位计每年保存 ", " 条读数。"],
+      diagram: "三月疏浚清除了 5200 吨淤泥。",
+    },
+    pictured: "系船环每年冬天按 90 吨拉力测试。",
     notes: {
       checked: "港口简报",
       corrected: "改正简报",
@@ -248,7 +267,10 @@ export const WORDS: Record<CheckedLanguage, Words> = {
   },
 };
 
-/** The same pages as a better reading gives them: words put right, and a line found under a stamp. */
+/**
+ * The same pages as a better reading gives them: words put right, and a line found under a stamp;
+ * and what the pictures in the contract's section and on the drawn deck's first slide say (#5038).
+ */
 export function betterScanScript(language: CheckedLanguage): FakeScanScript {
   const { scan } = WORDS[language];
   const pages = Object.entries(scanScript(language).pages).map(([page, read]) => {
@@ -259,7 +281,7 @@ export function betterScanScript(language: CheckedLanguage): FakeScanScript {
     });
     return [page, { ...read, lines: page === "3" ? [...lines, scan.stamped] : lines }];
   });
-  return { pages: Object.fromEntries(pages) };
+  return { pages: { ...Object.fromEntries(pages), "1": { lines: [WORDS[language].pictured] } } };
 }
 
 /** What the scripted AI says of the claims shared words alone would get wrong. */
@@ -316,6 +338,18 @@ function scanLine(page: string, claim: string): string {
   return found;
 }
 
+/**
+ * A picture in a Word file, `width` and `height` in EMU, with the shape its page isn't drawn without.
+ * Made here: this folder also runs with the helpers of the version it updates from.
+ */
+const wordPicture = (part: string, width: number, height: number) =>
+  inWord(part, "")
+    .replace(/cx="\d+" cy="\d+"/u, `cx="${width}" cy="${height}"`)
+    .replace(
+      "</pic:pic>",
+      `<pic:spPr><a:xfrm><a:ext cx="${width}" cy="${height}"/></a:xfrm></pic:spPr></pic:pic>`,
+    );
+
 export function sourceFiles(language: CheckedLanguage): Record<string, Uint8Array | string> {
   const w = WORDS[language];
   const list = language === "en" ? 1 : 2;
@@ -326,8 +360,10 @@ export function sourceFiles(language: CheckedLanguage): Record<string, Uint8Arra
         paragraph(head, { numId: list, ilvl: 0 }),
         ...under.map((text) => paragraph(text, { numId: list, ilvl: 1 })),
       ]),
+      `<w:p>${wordPicture("rId9", 4_876_800, 2_743_200)}</w:p>`,
     ].join(""),
     numbering: NUMBERING,
+    media: { rId9: { name: "media/image1.jpg", data: picture("en-small") } },
   });
   return {
     [`${w.tides.name}.md`]: `# ${w.tides.name}\n\n${w.tides.lines.join("\n\n")}\n`,
@@ -358,6 +394,64 @@ export function deckOf(language: CheckedLanguage, corrected = false): Buffer {
     },
     { title: "2", lines: [claims.absent] },
   ]);
+}
+
+const DIAGRAM = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+const DGM = `xmlns:dgm="${DIAGRAM}"`;
+
+/** A deck whose slide holds a text box with an equation and a SmartArt graphic around its lines (#5099). */
+function drawnDeck(language: CheckedLanguage): Buffer {
+  const { claims, drawn } = WORDS[language];
+  const [before, after] = drawn.equation;
+  const run = (text: string) => `<a:r><a:t>${text}</a:t></a:r>`;
+  const equation = sp({
+    id: 11,
+    name: "Equation",
+    spPr: xfrm(457200, 200000, 8000000, 400000),
+    body: txBody(
+      `<a:p>${run(before)}<a14:m><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:sSup><m:e><m:r><m:t>2</m:t></m:r></m:e><m:sup><m:r><m:t>22</m:t></m:r></m:sup></m:sSup></m:oMath></a14:m>${run(after)}</a:p>`,
+    ),
+  });
+  const without = sp({
+    id: 11,
+    name: "Equation",
+    spPr: xfrm(457200, 200000, 8000000, 400000),
+    body: txBody(para(" ")),
+  });
+  return pptxOf({
+    slides: [
+      {
+        shapes: `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">${equation}</mc:Choice><mc:Fallback>${without}</mc:Fallback></mc:AlternateContent>${sp(
+          {
+            id: 3,
+            name: "Lines",
+            txBox: true,
+            spPr: xfrm(457200, 700000, 8000000, 1500000),
+            body: txBody(
+              drawnLines(language)
+                .map((line) => para(line))
+                .join(""),
+            ),
+          },
+        )}<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="6" name="Diagram"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="457200" y="2600000"/><a:ext cx="6000000" cy="2000000"/></p:xfrm><a:graphic><a:graphicData uri="${DIAGRAM}"><dgm:relIds ${DGM} r:dm="rData"/></a:graphicData></a:graphic></p:graphicFrame><p:pic><p:nvPicPr><p:cNvPr id="7" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rPicture"/></p:blipFill><p:spPr>${xfrm(6600000, 2600000, 4800000, 2700000)}</p:spPr></p:pic>`,
+        rels: `${rel("rData", "diagramData", "../diagrams/data1.xml")}${rel("rPicture", "image", "../media/image1.jpg")}`,
+      },
+      { shapes: sp({ id: 2, body: txBody(para(claims.absent)) }) },
+    ],
+    parts: [
+      { name: "ppt/media/image1.jpg", data: picture("en-small") },
+      {
+        name: "ppt/diagrams/data1.xml",
+        data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><dgm:dataModel ${DGM} xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt modelId="1"><dgm:t><a:bodyPr/><a:p>${run(drawn.diagram)}</a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>`,
+      },
+    ],
+  });
+}
+
+/** The lines of the drawn deck's text box, as the person first had them or with the wrong one put right. */
+export function drawnLines(language: CheckedLanguage, corrected = false): string[] {
+  const { claims, drawn, tides } = WORDS[language];
+  return [drawn.cited, corrected ? (tides.lines[1] ?? "") : claims.contradicted, claims.supported];
 }
 
 function budget(language: CheckedLanguage): Buffer {
@@ -403,6 +497,7 @@ export function reportFiles(language: CheckedLanguage): Record<string, Uint8Arra
       { title: "1", lines: claims.slice(0, 5) },
       { title: "2", lines: claims.slice(5, 9), notes: claims.slice(9) },
     ]),
+    [`${files.drawn}.pptx`]: drawnDeck(language),
     [`${files.workbook}.xlsx`]: budget(language),
     [`${files.long}.docx`]: wordFile({
       body: [

@@ -31,9 +31,7 @@ import {
 } from "../../shared/permissionGuide";
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
-import { isGuideWindow, markWindowRole } from "../windowRoles";
-
-export { isGuideWindow };
+import { markWindowRole } from "../windowRoles";
 
 const POLL_MS = 1000;
 /** How long the done message stays in the window beside System Settings; the app's window keeps it until the User dismisses it. */

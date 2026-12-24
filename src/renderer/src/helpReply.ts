@@ -2,14 +2,7 @@
  * A help button's Answer during a call, as the floating panel shows it: read through the reply's
  * reader (src/shared/helpReplyRead.ts), which says what each line is.
  */
-import type {
-  AnswerStatus,
-  AnswerSteps,
-  ConversationQuestion,
-  MarkedCitation,
-  MarkedFigure,
-  Meeting,
-} from "../../core/api";
+import type { AnswerStatus, MarkedCitation, MarkedFigure, Meeting } from "../../core/api";
 import type { Language } from "../../core/language";
 import { type DateOptions, formatDateTime } from "../../shared/dates";
 import {
@@ -139,32 +132,6 @@ export function callStarts(
     if (citation.documentId !== thisCall || sameName) starts.set(citation.documentId, startedAt);
   }
   return starts;
-}
-
-const NO_CALLS: ReadonlySet<string> = new Set();
-
-/**
- * The Transcripts a help button's reply is checked without (#3005), as its check reads them: every
- * call's but the one of the Note it was pressed in, and every call's once that Note is gone. None
- * for any other Answer.
- */
-export function otherCallsOf(
-  question: Pick<ConversationQuestion, "askedFrom"> | undefined,
-  answer: { steps: Pick<AnswerSteps, "pressed"> | null },
-  meetings: readonly (Pick<Meeting, "kind" | "mindId"> & {
-    transcript: { documentId: string | null } | null;
-  })[],
-): ReadonlySet<string> {
-  if (!question || answer.steps?.pressed === undefined) return NO_CALLS;
-  const from = question.askedFrom;
-  const own = from && !from.deleted ? from.mindId : null;
-  return new Set(
-    meetings.flatMap((meeting) =>
-      meeting.kind === "meeting" && meeting.mindId !== own && meeting.transcript?.documentId
-        ? [meeting.transcript.documentId]
-        : [],
-    ),
-  );
 }
 
 /** A call's start as a cited Transcript shows it: "started 09:00", "开始于 09:00". */

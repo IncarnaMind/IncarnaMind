@@ -30,6 +30,7 @@ import {
   type PrintedMarks,
   printedMarks,
 } from "../../shared/exportMarks";
+import { isFileCheckTarget } from "../../shared/fileCheckTarget";
 import { propertyWords } from "../../shared/fileProperties";
 import { translate } from "../../shared/i18n";
 import { factWords, sourceWords, versionsWithLibrary } from "../../shared/libraryFacts";
@@ -41,12 +42,10 @@ import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { pendingProposals, proposalRequestOf } from "../../shared/proposals";
 import { versionsNow } from "../../shared/readAlike";
-import type { ScopeKind } from "../../shared/searchScope";
 import { sentWords } from "../../shared/sentWords";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
 import { type SourceContext, type SourceDocument, sourcesOf } from "../../shared/sources";
 import type { UnitText } from "../../shared/units";
-import { unreadInWord } from "../../shared/unreadWords";
 import { verificationOf } from "../../shared/verification";
 import { wordFileOf, wordImportProgressOf, wordOriginOf } from "../../shared/wordFiles";
 import type { Logger, Pictures, Printer } from "../adapters";
@@ -112,8 +111,10 @@ import { withTabSections } from "../noteTabs";
 import { withTheirChangesAccepted } from "../shownChanges";
 import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
+import { checksCounted, eachWithoutSources, nameTold, sourcesTold } from "./commentsTell";
 import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
+import { leftUncheckedComment } from "./leftUnchecked";
 import { picturesBeside } from "./markdown";
 import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
 import { commentsForWord, myCommentsIncluded } from "./noteComments";
@@ -157,8 +158,6 @@ export interface ExportsDependencies {
   readableQuote(attributes: Partial<CitationAttributes>): string | null;
   /** The interface language, which the export's own words are in. */
   language(): Language;
-  /** A Folder's, Tag's or Document's name; null for one that isn't there. */
-  scopeItemName(kind: ScopeKind, id: string): string | null;
   /** The Mind's citation style (#289), and the language its text is in, which a style may take. */
   citationStyle(mindId: string): {
     style: ResolvedCitationStyle;
@@ -205,6 +204,10 @@ export interface ExportsDependencies {
   keptInside?(mindId: string, documentId: string): string | null;
   /** Whether any kept-inside Folder exists outside this Note (#4059). */
   hasWall?(mindId: string): boolean;
+  /** Whether it is a checked file that nothing in IncarnaMind wrote: it has no AI text to mark. */
+  isOthersText?(mindId: string): boolean;
+  /** How many sentences have no result and no comment that says so (#5062). */
+  notChecked?(mindId: string): Promise<number>;
   /** Local bookmark tracker for Word Citation round-trip (#109). */
   wordCitationTracker?(mindId: string, reserved?: Iterable<string>): WordCitationTracker | null;
   log: Logger;
@@ -439,17 +442,17 @@ export function createExports(deps: ExportsDependencies) {
         readOptions.review = reviewReading(fragment);
       else if (doc && fromWord) readOptions.review = theirChangesReading(doc);
       unread = unreadOfChecked(fragment);
-      readOptions.sentenceChecks = failedSentences(fragment, {
+      const failed = failedSentences(fragment, {
         versions: versionsWithLibrary(documents, deps.libraryVersion?.(mind.id)),
         documents,
         gate: checksGate,
         folderId: mind.folderId,
         scope: doc ? mindScopeOf(doc) : null,
         title: resolvedTitle,
-        scopeItemName: deps.scopeItemName,
         withholdsNote: (element) => (readOptions.withheldFootnote?.(element) ?? null) !== null,
         sourceOf: (passage) =>
           footnoteOf(passage, documents, kept, language, deps, checksGate).source,
+        nameOf: (passage) => nameTold(passage, documents, checksGate),
         quoteOf: (passage) => {
           const location = citationLocation(passage);
           const t: Translate = (key, params) => translate(language, key, params);
@@ -458,6 +461,7 @@ export function createExports(deps: ExportsDependencies) {
           return passage.quote ?? "";
         },
       });
+      readOptions.sentenceChecks = parsed.withoutSources ? eachWithoutSources(failed) : failed;
       if (!cleanCopy) checkedOf = checkedLines(fragment, documents, language);
       const { review } = readOptions;
       const waiting = pendingProposals(fragment);
@@ -525,6 +529,9 @@ export function createExports(deps: ExportsDependencies) {
       format === "source-pack"
         ? numberCitations(blocks, style.form, attributesOf).map((each) => each.footnote)
         : footnotesIn(blocks);
+    // Its Citations would still quote and name them.
+    if (parsed.withoutSources && !isFileCheckTarget(mind.id) && footnotes.length > 0)
+      throw new InvalidInputError({ key: "error.export.withoutSources" });
     const fileStem = safeFileName(name || translate(language, "mind.untitled"), "Note");
     const listedPlace: CitationPlace | null =
       (format === "docx" || format === "pdf") && style.form === "numbered" && footnotes.length > 0
@@ -545,7 +552,10 @@ export function createExports(deps: ExportsDependencies) {
       fromWord: word !== null,
       theirChanges,
       citationPlace: listedPlace,
-      markAiText: format === "docx" ? options.markAiText === true : null,
+      markAiText:
+        format !== "docx" || (!options.markAiText && deps.isOthersText?.(mind.id))
+          ? null
+          : options.markAiText,
       othersFile,
       othersComments: commentsNow === true,
       myComments: wordComments.mine,
@@ -957,7 +967,8 @@ export function createExports(deps: ExportsDependencies) {
     ): Promise<MindExport> {
       const prepared = prepare(mindId, options, othersComments, named);
       const file = await write(prepared, named !== undefined);
-      return { ...file, ...unnamedSourcesOf(prepared.gate) };
+      const { gate } = prepared;
+      return { ...file, ...unnamedSourcesOf(gate), unnamedDocuments: gate.walled };
     },
   };
 
@@ -1009,7 +1020,7 @@ export function createExports(deps: ExportsDependencies) {
           chinese: prepared.chineseFonts,
           paper: deps.paper(),
           created: deps.now(),
-          review: reviewChoices(prepared, false),
+          review: await reviewChoices(prepared, false),
           comments: prepared.comments,
           font: prepared.font,
           lineSpacing: prepared.lineSpacing,
@@ -1090,19 +1101,13 @@ export function createExports(deps: ExportsDependencies) {
   }
 
   /** What a Word file says for review (#107): the User's edits are tracked only in a file of theirs. */
-  function reviewChoices(prepared: Prepared, imported: boolean): ReviewChoices {
+  async function reviewChoices(prepared: Prepared, imported: boolean): Promise<ReviewChoices> {
     const { options } = prepared;
     return {
       trackAs: imported && options.trackChanges ? deps.author() : null,
       markAiText: options.markAiText,
       commentFailedChecks: options.commentFailedChecks,
-      unread: options.commentFailedChecks
-        ? unreadInWord(
-            prepared.unread,
-            (key, params) => translate(prepared.language, key, params),
-            prepared.language,
-          )
-        : null,
+      unread: await leftUncheckedComment(prepared, deps.notChecked),
       now: deps.now(),
       intoWordFile: imported,
       authorName: deps.author(),
@@ -1141,7 +1146,7 @@ export function createExports(deps: ExportsDependencies) {
           formatCitations: thin.format,
           figures: figureWritingOf(prepared),
           withPictures: (blocks) => withPictures(blocks, language, deps),
-          review: reviewChoices(prepared, true),
+          review: await reviewChoices(prepared, true),
           comments: prepared.comments,
           takeOut: prepared.options.cleanCopy
             ? "all"
@@ -1164,7 +1169,11 @@ export function createExports(deps: ExportsDependencies) {
       );
       return {
         ...prepared.preview,
-        markAiText: prepared.options.markAiText ? (aiTextMarked ? true : null) : false,
+        markAiText: prepared.options.markAiText
+          ? aiTextMarked
+            ? true
+            : null
+          : prepared.preview.markAiText,
         myComments: prepared.preview.myComments - lostMine(lost),
         footnotes,
         data,
@@ -1183,26 +1192,16 @@ function reviewOf(
   commented: readonly FailedSentence[],
   comments: number,
   takenOut = prepared.earlierCheckComments.length,
-): Pick<MindExport, "sentenceChecks" | "trackedChanges" | "earlierCheckComments"> {
+): Pick<MindExport, "sentenceChecks" | "commentsTell" | "trackedChanges" | "earlierCheckComments"> {
   const asComments = prepared.format === "docx" && prepared.options.commentFailedChecks;
-  const counted = asComments ? commented : prepared.failedSentences;
-  const count = (check: FailedSentence["check"]) =>
-    counted.filter((each) => each.check === check).length;
-  const notFound = counted.filter((each) => each.check === "unsupported" && each.notFound).length;
+  const commentsTell = asComments ? sourcesTold(commented, prepared.language) : null;
   return {
     sentenceChecks: {
-      contradicted: count("contradicted"),
-      notFound,
-      // An Unsupported sentence's comment may name its own workings or a court decision instead.
-      unsupported:
-        count("unsupported") -
-        notFound +
-        count("own-workings") +
-        counted.filter((each) => each.check === "cited-case-unchecked" && each.unsupported).length,
-      needsRecheck: count("needs-recheck"),
+      ...checksCounted(asComments ? commented : prepared.failedSentences),
       commented: asComments,
       comments: asComments ? comments : 0,
     },
+    ...(commentsTell && { commentsTell }),
     trackedChanges: prepared.trackedChanges,
     ...(prepared.format === "docx" && takenOut > 0 && { earlierCheckComments: takenOut }),
   };

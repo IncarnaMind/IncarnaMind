@@ -4,6 +4,7 @@ import type {
   CheckTask,
   SheetDeliveryRecord,
 } from "../../answers/checks/judgedOutside";
+import { narrowOf } from "../../answers/checks/narrowCheck";
 import type { Mind } from "../../api";
 import { keywordTerms } from "../../documents/keywords";
 import { notReadSummary } from "../../documents/notRead";
@@ -21,10 +22,12 @@ import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../work
 import type { AccessStage3 } from "./base";
 import type { createCallFormat } from "./callFormat";
 import type { createCheckTargets } from "./checkTargets";
-import type { AgentCheckTask, DrawnPart } from "./checkTypes";
+import type { AgentCheckTask, CheckAside, DrawnPart } from "./checkTypes";
 import type { createCitationCore } from "./citationCore";
 import type { AdmittedPairing } from "./noteTypes";
 import type { createAccessScope } from "./scope";
+
+const isSheetFile = (kind: string) => kind === "xlsx" || kind === "csv";
 
 /** What the runs that share a check have read, so each Passage is split once for all of them (#4232). */
 const statementsByShare = new WeakMap<object, PassageStatements<WindowedPassage>>();
@@ -91,6 +94,19 @@ export function createCheckSheets(
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
       windowFor: batchWindowFor(),
+      sheets: {
+        among: (ids) =>
+          deps.documentsNamed(ids).flatMap(({ id, kind }) => (isSheetFile(kind) ? [id] : [])),
+        // A long sheet is several pages, and a Passage can hold the end of one sheet and the next.
+        sheetOf: ({ documentId, documentKind, contentHash, pageFrom, pageTo }) => {
+          if (!isSheetFile(documentKind)) return null;
+          const pages = deps.pageTexts(documentId, contentHash, pageFrom, pageTo);
+          return JSON.stringify([...new Set(pages.map(({ label }) => label?.sheet ?? ""))]);
+        },
+        nameOf: (passage) => passage.documentName,
+        unitsOf: ({ documentId, contentHash, pageFrom, pageTo }) =>
+          deps.pageTexts(documentId, contentHash, pageFrom, pageTo),
+      },
       locationOf,
       passagesOf: (documentId) => deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
       statements,
@@ -188,23 +204,29 @@ export function createCheckSheets(
     ];
     return prefixes.length > 0 ? `${prefixes.join("\n")}\n\n${how}` : how;
   };
-  /** What a check of `mind` tells of its Folder's Documents read only in part (#3962). */
-  const notReadOfCheck = (
+  /**
+   * What each page of a check of `mind` says beside its sentences: its Folder's Documents read only
+   * in part (#3962), and how the text begins and ends. A check of one sentence is given nothing
+   * else of the Note (#4292).
+   */
+  const besideCheck = (
     pairing: AdmittedPairing,
     mind: Mind,
-  ): { text: string | null; ids: string[] } => {
+  ): { aside: CheckAside; notReadIds: string[] } => {
     const scopedIds =
       mind.folderId !== null && !allDocumentsOfGrant(grant)
         ? scopeOf(pairing, [mind.folderId])
         : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
+    const notRead = notReadSummary(partials);
+    const textEnds = narrowOf(grant) ? null : deps.textEnds?.(mind.id);
     return {
-      text: notReadSummary(partials),
-      ids: partials.map((each) => each.id),
+      aside: { ...(notRead !== null && { notRead }), ...(textEnds && { textEnds }) },
+      notReadIds: partials.map((each) => each.id),
     };
   };
   /** A draw of a check IncarnaMind started, as `check_mind_yourself` gives it (#3946). */
-  const drawnTask = (mind: Mind, part: DrawnPart, notRead: string | null): AgentCheckTask => ({
+  const drawnTask = (mind: Mind, part: DrawnPart, aside: CheckAside): AgentCheckTask => ({
     mindId: mind.id,
     title: clipLabel(mindName(mind)),
     task: part.task,
@@ -216,7 +238,7 @@ export function createCheckSheets(
     how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes) + refs.ask(part),
     ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
     ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
-    ...(notRead !== null && { notRead }),
+    ...(part.sentences.length > 0 ? aside : aside.notRead && { notRead: aside.notRead }),
   });
   const planOfDelivery = (delivery: SheetDeliveryRecord): SheetFramingPlan | undefined =>
     delivery.plan as SheetFramingPlan | undefined;
@@ -254,7 +276,7 @@ export function createCheckSheets(
     shareOf,
     omittedSheetLines,
     withSheetNotes,
-    notReadOfCheck,
+    besideCheck,
     drawnTask,
     planOfDelivery,
     sentencesBesideSheets,

@@ -57,15 +57,17 @@ import type { InPartsDeps } from "../reportFileQuoteResolver";
 import type { AgentRequests } from "../requests";
 import type { ResultBound } from "../resultBound";
 import type * as revise from "../reviseProposal";
-import type { SheetFramingInput } from "../sheetParts";
 import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
-import type { AgentCheckRecord, CheckRuns } from "./checkTypes";
+import type { AgentCheckRecord, CheckAsideDeps, CheckRuns, CheckSheets } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
+import type { UnkeptDeps } from "./unkeptDeps";
 
 export interface AgentAccessDeps
   extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
+    CheckAsideDeps,
     OwnChangesAccess,
+    UnkeptDeps,
     revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
@@ -227,8 +229,11 @@ export interface AgentAccessDeps
   checkpoint(mindId: string): void;
   /** Records AI use entries for outside-agent changes accepted on the core path (#3839). */
   recordAiUse?(inputs: RecordAiUseInput[]): void;
-  /** Tells the windows of a Note an agent wrote, or changed at once (#3371). */
-  noteChanged(change: AgentNoteChange): void;
+  /**
+   * Tells the windows of a Note an agent wrote, or changed at once (#3371). With `version`, the Note
+   * as it is now is a version of the agent's: a conversation saves its own as its reply ends.
+   */
+  noteChanged(change: AgentNoteChange, version?: { pairingId: string; request: string }): void;
   /** Reaches a mounted editable Note editor in the host window for lossless immediate writes (#3839). */
   openNoteEditor?: OpenNoteEditor;
   /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
@@ -278,11 +283,7 @@ export interface AgentAccessDeps
     documentIds: ReadonlySet<string>,
     libraryVersion?: string | null,
     allDocuments?: boolean,
-  ): Judged<{
-    sheets: string[];
-    framingSheets: string[];
-    sheetFraming?: readonly SheetFramingInput[];
-  }>;
+  ): Judged<CheckSheets>;
   /** Core-owned per-task sheet delivery store shared across connections of a run (#3974). */
   sheetDelivery?: SheetDeliveryStore;
   /**
@@ -305,10 +306,6 @@ export interface AgentAccessDeps
     reportedModel?: string | null,
     allDocuments?: boolean,
   ): Judged<LandedCheck>;
-  /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
-  finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
-  /** Clears per-run refusal history when a new check starts on the same connection (#3961). */
-  clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare, redoIds?: ReadonlySet<string>): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */

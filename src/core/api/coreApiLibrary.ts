@@ -407,7 +407,7 @@ export interface LibraryCoreApi {
   /**
    * ⌘K's "In your notes": the Minds, not deleted, whose Blocks hold every word of `query`
    * (English and Chinese, as Document search reads them; the last letters of each word may be
-   * still to type), best match first, at most 20. Blocks are searched as they are now: words
+   * still to type), best match first, at most 100. Blocks are searched as they are now: words
    * typed a moment ago are found.
    */
   searchMinds(query: string): Promise<MindTextMatch[]>;
@@ -417,7 +417,7 @@ export interface LibraryCoreApi {
    */
   listMindSnippets(): Promise<MindSnippet[]>;
   /**
-   * Home's Recent (D266): each named Mind's whole Yjs document as stored, the one reader of
+   * Home's Recent: each named Mind's whole Yjs document as stored, the one reader of
    * its health there. Reads only: nothing is settled, compacted or written, and a Mind that
    * isn't there or is deleted is left out.
    */

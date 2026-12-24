@@ -12,6 +12,7 @@ import {
 import { liveVersions, tableShownIn } from "../../../shared/analysisTables";
 import { appRecordLinesOf } from "../../../shared/appRecordLines";
 import { citationState } from "../../../shared/citations";
+import { emptyHealth } from "../../../shared/emptyHealth";
 import { keptBinding } from "../../../shared/figureRuns";
 import { useAppStore } from "../store";
 import { useKeptInsideOf } from "../turnWall";
@@ -24,36 +25,7 @@ import { setLooks } from "./noteLooks";
 import { opinionSentenceRanges } from "./opinionLocations";
 import { COUNT_IDLE_MS } from "./WordCount";
 
-const NO_HEALTH: Health = {
-  found: [],
-  notFound: [],
-  lookClaims: [],
-  lookNotFound: [],
-  unsupported: [],
-  contradicted: [],
-  toCheck: [],
-  failed: [],
-  uncheckable: [],
-  notRecalculated: [],
-  recheck: [],
-  edited: [],
-  checking: [],
-  kept: [],
-  keptCharts: [],
-  tableCells: [],
-  noCitation: [],
-  ownNotes: [],
-  supportedAt: [],
-  notYetCited: [],
-  citable: [],
-  ownViews: [],
-  checkable: 0,
-  supported: 0,
-  checkedAt: null,
-  unexamined: [],
-  unchecked: [],
-  skipped: 0,
-};
+const NO_HEALTH: Health = emptyHealth();
 
 /** The Mind's health as drawn, and whether it is counted from the Mind as it is now. */
 export interface CountedHealth {

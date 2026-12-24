@@ -10,14 +10,18 @@ import { type PagePart, pdfTablePages } from "../../documents/extract";
 import { readWordDocument, type WordStructure } from "../../documents/formats/docxImport";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
-import { wordPictures } from "../../documents/formats/wordPictures";
+import { wordHeadingNumbers } from "../../documents/formats/wordHeadingNumbers";
+import { type UnreadWordPicture, wordPictures } from "../../documents/formats/wordPictures";
+import { type SheetLeftOut, sheetsLeftOut } from "../../documents/formats/xlsxLeftOut";
 import { type DrawnPage, pdfDrawnPages } from "../../documents/largePictures";
 
 /** A Word file's Blocks and package metadata, for checking and exporting back with comments (#110, #4170). */
 export interface WordCheckSource {
   structure: WordStructure;
   /** Its large pictures, each by the words nearest it (#4992). */
-  pictures: string[];
+  pictures: UnreadWordPicture[];
+  /** The number Word draws before each heading, by Block id. */
+  headingNumbers: Record<string, string>;
   part: string;
   size: number;
 }
@@ -59,12 +63,12 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
     readDrawnPages: async (
       documentId: string,
       leftOut: ReadonlySet<number>,
-    ): Promise<ReadonlyMap<number, DrawnPage>> =>
-      (document(documentId).kind === "pdf"
+    ): Promise<ReadonlyMap<number, DrawnPage> | null> =>
+      document(documentId).kind === "pdf"
         ? await readAgain(documentId, "verify.pictures_unread", async (bytes) =>
             pdfDrawnPages(bytes, leftOut, await pdfPassword(documentId)),
           )
-        : null) ?? new Map(),
+        : new Map(),
     /** A deck's slides; null for another kind of file, or when it can't be read again. */
     readSlides: async (documentId: string): Promise<SlideOutline[] | null> =>
       document(documentId).kind === "pptx"
@@ -74,6 +78,14 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
             async (bytes) => (await extractPptx(bytes)).slides,
           )
         : null,
+    /** What a workbook's sheets but the `hidden` ones hold besides their cells; null when it can't be read again. */
+    readSheetsLeftOut: async (
+      documentId: string,
+      hidden: ReadonlySet<string>,
+    ): Promise<SheetLeftOut[] | null> =>
+      readAgain(documentId, "verify.sheets_left_out_unread", (bytes) =>
+        sheetsLeftOut(bytes, hidden),
+      ),
     /**
      * A Word file's Blocks and where each came from, as Word import reads them; null for another
      * kind of file, or when it can't be read again.
@@ -86,6 +98,7 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
             return {
               structure: read.structure,
               pictures: wordPictures(read),
+              headingNumbers: await wordHeadingNumbers(pkg, read),
               part: pkg.part,
               size: bytes.byteLength,
             };

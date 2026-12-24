@@ -15,6 +15,14 @@ export const descriptionsIn = (root: XmlElement, holder: "wp:docPr" | "p:cNvPr")
       : [],
   );
 
+/** What a chart draws, kept from its data sheet or typed into the chart itself. */
+const CHART_DATA: Readonly<Record<string, "numbers" | "words">> = {
+  numCache: "numbers",
+  numLit: "numbers",
+  strCache: "words",
+  strLit: "words",
+};
+
 /** A drawing part's own words, a paragraph at a time, and the numbers a chart draws. */
 export function drawnPlaces(root: XmlElement, kind: PlaceText["kind"]): PlaceText[] {
   const places: PlaceText[] = [];
@@ -26,26 +34,35 @@ export function drawnPlaces(root: XmlElement, kind: PlaceText["kind"]): PlaceTex
           .flatMap((each) => (each.name === "a:t" ? textOf(each) : []))
           .join(""),
       });
-    if (local(element.name) !== "numCache" && local(element.name) !== "strCache") continue;
+    const holds = CHART_DATA[local(element.name)];
+    if (!holds) continue;
     for (const each of walk(element))
       if (local(each.name) === "v")
         places.push({
           kind,
           text: textOf(each),
-          ...(local(element.name) === "numCache" && { plotted: true as const }),
+          ...(holds === "numbers" && { plotted: true as const }),
         });
   }
   return places;
 }
 
-/** The title in the file's properties. */
-export async function titlePlaces(writer: PackageWriter): Promise<PlaceText[]> {
+const PROPERTY_KINDS: Readonly<Record<string, PlaceText["kind"]>> = {
+  title: "title",
+  subject: "subject",
+  keywords: "keywords",
+  description: "comments",
+};
+
+/** What the author wrote in the file's properties. */
+export async function propertyPlaces(writer: PackageWriter): Promise<PlaceText[]> {
   const properties = (await writer.relationshipsOf("")).existing.find(
     (each) => !each.external && each.type.endsWith(CORE_PROPERTIES),
   );
   const core = properties && (await writer.part(properties.target).catch(() => null));
   if (!core) return [];
-  return elements(core.root).flatMap((each) =>
-    local(each.name) === "title" ? [{ kind: "title" as const, text: textOf(each) }] : [],
-  );
+  return elements(core.root).flatMap((each) => {
+    const kind = PROPERTY_KINDS[local(each.name)];
+    return kind ? [{ kind, text: textOf(each) }] : [];
+  });
 }

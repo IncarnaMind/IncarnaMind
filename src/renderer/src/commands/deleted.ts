@@ -23,6 +23,7 @@ export const deletedCommands: readonly Command[] = [
   {
     id: "deleted.show",
     label: "deleted.command",
+    keywords: ["deleted.command.keywords"],
     group: "open",
     reversible: true,
     run: () => useAppStore.getState().openLibrary(LIBRARY_DELETED),
@@ -37,7 +38,6 @@ export const deletedCommands: readonly Command[] = [
   },
   {
     id: "deleted.deletePermanently",
-    assistant: { never: "permanent" },
     label: countLabel("deleted.deletePermanently"),
     group: "danger",
     destructive: true,
@@ -49,7 +49,6 @@ export const deletedCommands: readonly Command[] = [
   },
   {
     id: "deleted.empty",
-    assistant: { never: "permanent" },
     label: "deleted.emptyAction",
     group: "danger",
     destructive: true,

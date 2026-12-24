@@ -12,15 +12,13 @@ import {
   COMMENTS_CONTENT_TYPE,
   COMMENTS_RELATIONSHIP,
   comment,
-  commented,
+  commentEnd,
+  commentStart,
   commentsPart,
-  deletedRun,
-  deletion,
   escapeXml,
   footnote,
   footnoteReference,
   footnotesPart,
-  insertion,
   MAX_ID,
   R_NAMESPACE,
   run,
@@ -94,36 +92,9 @@ describe("Footnotes", () => {
   });
 });
 
-describe("Tracked changes", () => {
-  test("an insertion wraps its runs, with its author and its date to the second", () => {
-    expect(insertion(4, "IncarnaMind", AT, run("strongest", { bold: true }))).toBe(
-      '<w:ins w:id="4" w:author="IncarnaMind" w:date="2026-10-06T09:00:00Z"><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">strongest</w:t></w:r></w:ins>',
-    );
-  });
-
-  test("a deletion's text is in w:delText, never w:t, tabs and breaks included", () => {
-    const deleted = deletion(5, "Ana & Bo", AT, deletedRun("weak\test\nnow", { italic: true }));
-
-    expect(deleted).toBe(
-      '<w:del w:id="5" w:author="Ana &amp; Bo" w:date="2026-10-06T09:00:00Z"><w:r><w:rPr><w:i/></w:rPr><w:delText xml:space="preserve">weak</w:delText><w:tab/><w:delText xml:space="preserve">est</w:delText><w:br/><w:delText xml:space="preserve">now</w:delText></w:r></w:del>',
-    );
-    expect(deleted).not.toContain("<w:t ");
-    expect(deletedRun("")).toBe("");
-  });
-
-  test("a change without a date has no date", () => {
-    expect(insertion(0, "IncarnaMind", null, run("a"))).toMatch(
-      /^<w:ins w:id="0" w:author="IncarnaMind">/,
-    );
-    expect(deletion(1, "IncarnaMind", null, deletedRun("b"))).toMatch(
-      /^<w:del w:id="1" w:author="IncarnaMind">/,
-    );
-  });
-});
-
 describe("Comments", () => {
   test("commented content is the comment's range, with its mark after it", () => {
-    expect(commented(7, run("Spring tides"))).toBe(
+    expect(commentStart(7) + run("Spring tides") + commentEnd(7)).toBe(
       '<w:commentRangeStart w:id="7"/><w:r><w:t xml:space="preserve">Spring tides</w:t></w:r><w:commentRangeEnd w:id="7"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="7"/></w:r>',
     );
   });
@@ -181,12 +152,14 @@ describe("Together", () => {
     const body =
       "<w:p>" +
       run("Spring tides are ") +
-      insertion(inserted, "IncarnaMind", AT, run("strongest")) +
-      deletion(deleted, "Ana", AT, deletedRun("weakest")) +
+      `<w:ins w:id="${inserted}" w:author="IncarnaMind">${run("strongest")}</w:ins>` +
+      `<w:del w:id="${deleted}" w:author="Ana"><w:r><w:delText>weakest</w:delText></w:r></w:del>` +
       run(" at new moon.") +
       footnoteReference(note) +
       "</w:p><w:p>" +
-      commented(remark, run("Neap tides are weaker.")) +
+      commentStart(remark) +
+      run("Neap tides are weaker.") +
+      commentEnd(remark) +
       "</w:p>";
     const document = wellFormed(
       `${XML_DECLARATION}<w:document xmlns:w="${W_NAMESPACE}" xmlns:r="${R_NAMESPACE}"><w:body>${body}<w:sectPr/></w:body></w:document>`,

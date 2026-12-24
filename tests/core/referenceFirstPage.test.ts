@@ -8,7 +8,7 @@ import { describe, expect, test } from "vitest";
 import type { Core, Document } from "../../src/core";
 import type { PageLine } from "../../src/core/documents/extract";
 import { readFirstPage } from "../../src/core/referenceRecords/firstPage";
-import { fieldsToCheck, needsCheck } from "../../src/shared/references";
+import { fieldsToCheck } from "../../src/shared/references";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { buildPdf } from "../helpers/pdf";
@@ -177,18 +177,17 @@ describe("引用信息 from a PDF's first page", () => {
     const thesis = await addPdf(core, "lin-2026.pdf", thesisPdf());
     const before = thesis.reference;
     if (!before) throw new Error("The thesis has no record.");
-    expect(needsCheck(before)).toBe(true);
     // What a style prints, the kind of work too; not the language, which only picks its terms.
     expect(fieldsToCheck(before)).toEqual(["type", "title", "authors", "issued", "publisher"]);
 
     const checked = await core.confirmReference(thesis.id);
-    expect(checked.reference && needsCheck(checked.reference)).toBe(false);
+    expect(checked.reference && fieldsToCheck(checked.reference)).toEqual([]);
     expect(checked.reference?.sources).toMatchObject({ title: "user", authors: "user" });
     expect(checked.reference?.fields).toEqual(before.fields);
 
     const undone = await core.restoreReference(thesis.id, before, fieldsToCheck(before));
     expect(undone.reference?.sources.title).toBe("file");
-    expect(undone.reference && needsCheck(undone.reference)).toBe(true);
+    expect(undone.reference && fieldsToCheck(undone.reference)).toEqual(fieldsToCheck(before));
   });
 });
 

@@ -22,22 +22,16 @@ import { refuseMisnamed } from "./formats/sniff";
 import { type FigureReading, readWebPage, webUnits } from "./formats/web";
 import { extractXlsx } from "./formats/xlsx";
 import { unreadPartsOf } from "./formats/xlsxRows";
-import {
-  joinCjkLineWraps,
-  joinPrintedLines,
-  type PrintedLine,
-  type PrintedText,
-  pageMeasures,
-} from "./lineWrap";
+import { joinCjkLineWraps, joinPrintedLines, type PrintedText, pageMeasures } from "./lineWrap";
 import { type FileAnnotation, readFileAnnotations } from "./pdfAnnotations";
 import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
 import { passwordProblem } from "./pdfPasswords";
+import { printedLines } from "./printedLines";
 import { printedPageNames } from "./printedPages";
 import { scannedUnit } from "./scan/layout";
 import { lossOf } from "./scan/lostText";
 import { invisibleText, isScanned, MIN_PICTURE_SHARE, pictureShare } from "./scan/pages";
 import { ReadingUnavailable, readScannedPages } from "./scan/readScanned";
-import { shiftedDigits } from "./tableCells";
 import {
   findTables,
   type PageTables,
@@ -392,67 +386,6 @@ async function readFigure(
 
 /** A scan's picture larger than this many pixels isn't drawn: reading it would take too much memory. */
 const MAX_PICTURE_PIXELS = 50_000_000;
-
-/** A footnote's mark is set clearly smaller than its line, and raised above its baseline (#2474). */
-const MARK_SIZE = 0.8;
-const MARK_RAISE = 0.25;
-const MARK_AFTER_NUMBER = /[\p{Nd})）%]$/u;
-const ALL_DIGITS = /^\d+$/;
-
-function printedLines(items: readonly object[]): PrintedLine[] {
-  const lines: PrintedLine[] = [];
-  let text = "";
-  let right = 0;
-  let size = 0;
-  let baseline: number | null = null;
-  let left = Number.POSITIVE_INFINITY;
-  let levelBaseline: number | null = null;
-  const end = () => {
-    lines.push({
-      text,
-      size,
-      right,
-      ...(levelBaseline !== null && { left, baseline: levelBaseline }),
-    });
-    text = "";
-    right = 0;
-    size = 0;
-    baseline = null;
-    left = Number.POSITIVE_INFINITY;
-    levelBaseline = null;
-  };
-  for (const item of items) {
-    // Marked-content boundaries carry no text.
-    if (!("str" in item) || typeof item.str !== "string") continue;
-    const read = item.str.replaceAll("\u0000", "").replace(/\r\n?/g, "\n");
-    const placed = textItemOf(item);
-    // Read as plain digits, a raised mark after an amount would make it 1,240.501 (#2474), the
-    // way a table row's mark is a footnote's and not a digit (#448).
-    const mark =
-      placed !== null &&
-      baseline !== null &&
-      size > 0 &&
-      ALL_DIGITS.test(placed.str.trim()) &&
-      placed.fontSize <= size * MARK_SIZE &&
-      placed.baseline - baseline >= placed.size * MARK_RAISE &&
-      MARK_AFTER_NUMBER.test(text);
-    text += mark ? shiftedDigits(read, true) : read;
-    // A line set at an angle has no edges to compare, but its size still tells a heading from the
-    // text under it, so only the edges are left out.
-    if (placed && placed.str.trim() !== "") {
-      size = Math.max(size, placed.fontSize);
-      baseline ??= placed.baseline;
-      if (placed.level) {
-        right = Math.max(right, placed.x + placed.width);
-        left = Math.min(left, placed.x);
-        levelBaseline ??= placed.baseline;
-      }
-    }
-    if ("hasEOL" in item && item.hasEOL === true) end();
-  }
-  end();
-  return lines;
-}
 
 function readPageText(items: readonly object[]): PrintedText {
   return joinPrintedLines(printedLines(items));

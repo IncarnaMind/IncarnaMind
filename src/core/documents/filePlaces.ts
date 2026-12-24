@@ -66,14 +66,15 @@ export function createFilePlaces(options: {
   };
 
   /** Writes a Document's new place, with the names its vault gives it in the same transaction. */
-  const writePlace = (
+  const writePlace = <T>(
     row: Pick<PlacedRow, "id" | "vault_root">,
     place: Place,
-    write: () => void,
-  ): void =>
+    write: () => T,
+  ): T =>
     db.transaction(() => {
-      write();
+      const written = write();
       if (row.vault_root !== place.vaultRoot) syncVaultAliases(db, row.id);
+      return written;
     });
 
   /** Moves a Document whose file stays where it is into a Linked folder, or out of one. */

@@ -11,7 +11,7 @@
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import type { PagePicture } from "../../adapters";
 import type { PdfJs } from "../pdfjs";
-import { type RedInk, redInkOf } from "./inkedWords";
+import { type ColouredInk, colouredInkOf } from "./inkedWords";
 
 /**
  * Fewer characters than this on an A4 page is too little text; a smaller page needs fewer, in
@@ -80,7 +80,7 @@ export interface DrawnPicture {
 }
 
 /** Calls `picture` with each picture of the page, where it is drawn; returns how many shapes it draws. */
-async function eachPicture(
+export async function eachPicture(
   page: Pick<PDFPageProxy, "getOperatorList">,
   ops: PdfJs["OPS"],
   picture: (matrix: Matrix, args: readonly unknown[]) => void,
@@ -246,10 +246,10 @@ export interface CanvasFactory {
   destroy(surface: { canvas: Canvas }): void;
 }
 
-/** A picture as the model reads it, and what red ink it has, if any (see ./redInk). */
+/** A picture as the model reads it, and what coloured ink it has, if any (see ./colouredInk). */
 export interface ReadingPicture {
   picture: PagePicture;
-  redInk: RedInk | null;
+  colouredInk: ColouredInk | null;
 }
 
 export function readingPicture(
@@ -258,7 +258,7 @@ export function readingPicture(
   height: number,
 ): ReadingPicture {
   const picture = { width, height, pixels: greys(data) };
-  return { picture, redInk: redInkOf(data, picture) };
+  return { picture, colouredInk: colouredInkOf(data, picture) };
 }
 
 /** A page drawn as it shows, turned as the PDF says, in shades of grey, for reading. */

@@ -26,6 +26,7 @@ import {
 } from "./layoutAssistant";
 import { isId, parseWhere, readLooked, requireId } from "./layoutInput";
 import { pruneTabs } from "./layoutPrune";
+import { unsavedReason } from "./unsavedChanges";
 
 /*
  * Each window's tabs and groups (VS Code's editor groups): kept here, saved
@@ -518,7 +519,7 @@ function sideGroup(layout: Layout, from: LayoutGroup, newId: () => string): Layo
   return layout.groups[index - 1] ?? from;
 }
 
-/** The group left of `from`, made if there is room, else the one right of it (DESIGN.md, D76). */
+/** The group left of `from`, made if there is room, else the one right of it (DESIGN.md). */
 function leftGroup(layout: Layout, from: LayoutGroup, newId: () => string): LayoutGroup {
   if (from.tabs.length === 0) return from;
   const index = layout.groups.indexOf(from);
@@ -898,6 +899,8 @@ export interface LayoutDependencies {
   readValue(key: string): unknown;
   writeValue(key: string, value: unknown): void;
   deleteValue?(key: string): void;
+  /** The storage refused a write; the change stands in memory. */
+  notSaved?(error: unknown): void;
   /** Device sidebar defaults used as upgrade fallback for "main" when unset in its layout (#3937). */
   defaultSidebar?(): { hidden: boolean; width: number };
   mindExists(mindId: string): boolean;
@@ -1016,7 +1019,13 @@ export function createLayouts(deps: LayoutDependencies) {
   });
 
   const save = (windowId: string, state: WindowState): WindowLayout => {
-    deps.writeValue(storageKey(windowId), state.layout);
+    try {
+      deps.writeValue(storageKey(windowId), state.layout);
+    } catch (error) {
+      // The next change saves the whole layout: a full disk doesn't stop the User going to a page.
+      if (unsavedReason(error) === "other") throw error;
+      deps.notSaved?.(error);
+    }
     const snapshot = view(windowId, state);
     deps.changed(windowId, snapshot);
     return snapshot;

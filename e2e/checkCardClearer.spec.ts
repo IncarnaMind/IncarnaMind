@@ -221,6 +221,14 @@ async function writtenAndChecked(launch: AgentLaunch, lang: Lang): Promise<strin
     const pontoon = await cite(T.search.transcript, T.q.pontoon);
     const promise = await cite(T.search.transcript, T.q.promise);
     const spring = await cite(T.search.transcript, T.q.spring);
+    // "All summer" is judged on the whole meeting: from a few of its lines the check asks once more.
+    const meeting = (
+      await agent.callTool({ name: "search", arguments: { query: T.search.transcript } })
+    ).structuredContent as { passages: { documentId: string }[] };
+    await agent.callTool({
+      name: "read_passages",
+      arguments: { documentId: meeting.passages[0]?.documentId, cited: true },
+    });
     const results: unknown[] = [
       {
         n: n(T.owner),

@@ -52,6 +52,12 @@ export const messages = {
     "已不再与你共享：{documents}。第 {sentences} 句未标记；请改引其他文档，或不标记这些句子。",
   "agents.check.citedUnshared.one":
     "已不再与你共享：{documents}。第 {sentences} 句未标记；请改引其他文档，或不标记这一句。",
+  "agents.check.citesItself":
+    "第 {n} 句尚未标记：“{document}”就是正在核对的文件，或它的副本、早先的草稿，不能给自己作依据。请重新交回第 {n} 句：引用另一份文档，或回答 “partly supported”或“not found”。",
+  "agents.check.citesItself.ended":
+    "第 {n} 句已标为未核对：重新交回时仍然引用“{document}”，它不能作这句话的依据。请继续处理其余句子。",
+  "agents.check.citesItself.ownFile":
+    "第 {n} 句尚未标记：“{document}”是 IncarnaMind 自己写出的文件，核对时不作依据。请重新交回第 {n} 句：引用另一份文档，或回答 “partly supported”或“not found”。",
   "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
@@ -81,6 +87,10 @@ export const messages = {
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
   "agents.check.explainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这篇笔记是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.explainInChineseToo":
+    "这一句的说明是英文：请用中文写成一句平实的话，与所核对的内容语言一致。",
+  "agents.check.explainInEnglishToo":
+    "这一句的说明是中文：请用英文写成一句平实的话，与所核对的内容语言一致。",
   "agents.check.explainInEnglish":
     "第 {sentences} 句已经标记，但说明是中文，而这篇笔记是英文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.failed": "IncarnaMind 无法核对这篇笔记：{message}",
@@ -149,6 +159,15 @@ export const messages = {
   "agents.check.notYours": "只能核对这个智能体用 create_mind 写的笔记，这篇不是它写的。",
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",
+  "agents.check.otherLanguage":
+    "这里的文档还有 {languages} 的内容，而搜索只能找到同一种语言的文字：请用 query 搜索，给出这句话的意思在 {languages} 里的几种说法，不要用 phrases，它只能找到一字不差的原文。然后重新交回这一句。",
+  "agents.check.restOfSource":
+    "所给的内容只是{documents}的一部分：请先用 read_passages（cited: true）读完全文，再判断其中没有提到什么，然后重新交回这一句。",
+  "agents.check.runGives":
+    "这次运行没有给出 {figures}。请让运行直接给出决定这一句的数字，并在 cites 中给出代码里写的每个数字的原文；如果它已经用另一个单位给出，就照原样重新交回。",
+  "agents.check.runShared":
+    "读了不止一个工作表的运行只能支持一句话。请给每句各做一次运行，只读这一句需要的工作表，数字所在的工作表放在最前面，并一起发出。运行要直接给出决定这一句的数字，cites 中给出代码里写的每个数字的原文。",
+  "agents.check.runShared.too": "同样需要单独运行一次。",
   "agents.check.offLatestPage":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
   "agents.check.offLatestPage.one":

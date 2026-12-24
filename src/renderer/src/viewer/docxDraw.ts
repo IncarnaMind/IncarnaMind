@@ -29,15 +29,23 @@ function withPageDefaults(page: HTMLElement): void {
   }
 }
 
+export interface DrawnWord {
+  /** The address a picture of the file's body is drawn from, by its relationship; null without one. */
+  pictureSource(relationship: string): Promise<string | null>;
+}
+
 /** Draws as docx-preview's `renderAsync` does, then gives each page what its section leaves unset. */
 export async function renderWord(
   bytes: Uint8Array,
   body: HTMLElement,
   styles: HTMLElement,
   options: Partial<Options>,
-): Promise<void> {
-  await renderAsync(bytes, body, styles, options);
+): Promise<DrawnWord> {
+  const word: {
+    loadDocumentImage(relationship: string): Promise<string | null>;
+  } = await renderAsync(bytes, body, styles, options);
   for (const page of body.querySelectorAll<HTMLElement>(`section.${options.className ?? "docx"}`)) {
     withPageDefaults(page);
   }
+  return { pictureSource: (relationship) => word.loadDocumentImage(relationship) };
 }

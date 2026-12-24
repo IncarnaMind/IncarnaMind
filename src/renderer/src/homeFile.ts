@@ -15,8 +15,9 @@ const newestToCheck = (
   added: ReadonlySet<string>,
   checked: { documentId: string | null; at: string },
   waiting: string | null,
+  adds: readonly ReadonlySet<string>[],
 ): Document | null => {
-  const draft = addedDraft(documents, added, waiting);
+  const draft = addedDraft(documents, added, waiting, adds);
   if (draft && draft.id === waiting) return draft;
   const cameAt = (file: Document) =>
     file.id === checked.documentId && checked.at > file.createdAt ? checked.at : file.createdAt;
@@ -38,12 +39,12 @@ const newestToCheck = (
  */
 export function useFileToCheck(): HomeFile | null {
   const documents = useAppStore((state) => state.documents);
-  const added = useJustAdded((state) => state.last);
+  const { last: added, adds } = useJustAdded();
   const checked = useLastChecked();
   const waiting = waitingFile(checked);
   const file = useMemo(
-    () => newestToCheck(documents, added, checked, waiting),
-    [documents, added, checked, waiting],
+    () => newestToCheck(documents, added, checked, waiting, adds),
+    [documents, added, checked, waiting, adds],
   );
   const [state, setState] = useState<CheckItemState | null>(null);
   const documentId = file?.id ?? null;

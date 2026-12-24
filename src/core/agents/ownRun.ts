@@ -46,6 +46,7 @@ import {
 } from "./ownCheckFeedback";
 import {
   checkCameBack,
+  haltOf,
   lostConnection,
   PROBLEM_OF,
   resolveOwnCheckOutcome,
@@ -60,13 +61,14 @@ import {
   checkGrantExtras,
   checkPromptFor,
   failureRank,
-  HALTING_FAILURES,
+  goesNoFurther,
   joinObservation,
   type OwnAiNoteCheck,
   observeCheck,
   pickOwnAiCheckCandidate,
   pressedNote,
   RETRY_OTHER_PROGRAM,
+  refusedBySafety,
   runNarrowedAttempt,
   SINGLE_RUN_INSTRUCTIONS,
   targetHasLink,
@@ -445,7 +447,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let firstEnd: OwnAiEnd | null = null;
     let failedEnd: Extract<OwnAiEnd, { kind: "failed" }> | null = null;
     let failed: OwnAiFailure | null = null;
-    const halted = () => failed !== null && HALTING_FAILURES.includes(failed);
+    let refusedPages = 0;
+    const halted = () => goesNoFurther(failed, landed ? 0 : refusedPages);
     const { progressOf, feedback } = createSharedCheckFeedback(options, {
       mindId: target.scopeMindId,
       pairingId: pairing.id,
@@ -479,12 +482,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           clock.judged(call.checkReport.verdicts.map(({ id }) => id));
         }
       }
-      if (
-        call.tool === "check_mind_yourself" &&
-        call.outcome === "refused" &&
-        call.problem === "outside-scope"
-      ) {
-        lost ??= "beyond-reach";
+      const halt = haltOf(call);
+      if (halt) {
+        lost ??= halt;
         stop.abort();
       }
       if (isNewerVersionCheckStop(call, target.scopeMindId)) {
@@ -750,6 +750,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           // End this run's grant as soon as it settles so its token never outlives its run (#3961).
           await endRunGrant();
           quiet?.settled(run);
+          // Given back, the page its model wouldn't judge would stop every other run in turn.
+          const leftPage = refusedBySafety(end) && !!share && markRefused(share, [...runTasks], []);
+          if (leftPage) refusedPages += 1;
           feedback?.releaseWorkerTasks(runTasks);
           recorded?.record("run.end", { stopped: runSignal.aborted, result: tracedEnd(end) });
           if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {
@@ -768,8 +771,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           }
           if (
             live === 0 &&
-            failed === null &&
-            (end.kind === "finished" || runStop.signal.aborted) &&
+            (failed === null || failed === "safety") &&
+            (end.kind === "finished" || runStop.signal.aborted || leftPage) &&
             orphansLeft()
           ) {
             runOne();

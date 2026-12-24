@@ -15,8 +15,8 @@ import { openPackage } from "../documents/formats/zip";
 import { InvalidInputError, TranslatableError } from "../errors";
 import { PackagePartError } from "../exports/packagePatch/package";
 import { applyShapeEdits } from "../exports/pptxPatch/edits";
-import { leftInDeck } from "../exports/pptxPatch/leftFigures";
 import type { ShapeEdit } from "../exports/pptxPatch/shapeEdit";
+import type { DeckCorrections } from "./corrections";
 import { parseShapeEdits } from "./parse";
 import { copyFailureOf } from "./places";
 import { protectionOf } from "./protection";
@@ -51,6 +51,7 @@ export interface DeckSittingDeps {
     bytes: Uint8Array,
     unasked?: boolean,
   ): Promise<{ documentId: string; saved: DeckSaved; place: DeckPlace }>;
+  corrections: DeckCorrections;
   newId(): string;
   /** The Document's file name, for the words about a change that waits. */
   nameOf(documentId: string): string;
@@ -62,6 +63,8 @@ export interface DeckSittingDeps {
 interface Step {
   id: string;
   edits: ShapeEdit[];
+  /** The content hash of the deck it was made on. */
+  madeOn: string;
 }
 
 interface Sitting {
@@ -172,9 +175,12 @@ export function createDeckSittings(deps: DeckSittingDeps) {
     deckSaved: DeckSaved,
     documentId: string,
   ): Promise<DeckEdit> {
+    const takenBack = sitting.steps[sitting.done - 1] !== step;
+    const leftFigures = takenBack
+      ? await deps.corrections.wentBack(step.madeOn, bytes)
+      : await deps.corrections.wrote(sitting.current, bytes, sitting.base);
     sitting.current = bytes;
     sitting.documentId = documentId;
-    const leftFigures = await leftInDeck(sitting.base, bytes);
     return {
       kind: "saved",
       sittingId: sitting.id,
@@ -333,13 +339,13 @@ export function createDeckSittings(deps: DeckSittingDeps) {
           // A gesture while a change waits is made on it, and joins it: one change, one Undo.
           const before = sitting.steps.slice(0, waiting.done - 1);
           if (sitting.steps[waiting.done - 1] !== waiting.step) requireNothingWaiting(sitting);
-          const step: Step = { id: waiting.step.id, edits: [...waiting.step.edits, ...edits] };
+          const step: Step = { ...waiting.step, edits: [...waiting.step.edits, ...edits] };
           const bytes = await patched(waiting.bytes, edits);
           sitting.steps = [...before, step];
           return write(sitting, bytes, step, waiting.done);
         }
         const bytes = await patched(sitting.current, edits);
-        const step: Step = { id: deps.newId(), edits };
+        const step: Step = { id: deps.newId(), edits, madeOn: hashBytes(sitting.current) };
         sitting.steps = [...sitting.steps.slice(0, sitting.done), step];
         return write(sitting, bytes, step, sitting.steps.length);
       }).catch(forgetUnused);

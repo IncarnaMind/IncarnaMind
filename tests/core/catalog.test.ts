@@ -10,8 +10,6 @@ import {
   givesStructuredOutput,
   type ModelFactsLayer,
   offersAnalysis,
-  offersCode,
-  offersWorkbookTools,
   readsImages,
   resolveCapabilities,
   startingSupport,
@@ -414,62 +412,54 @@ describe("The provider catalog", () => {
   });
 
   test.each<[string, ModelFactsLayer, boolean[]]>([
-    ["a model that calls Tools", { tools: true }, [true, true, true, true, true]],
+    ["a model that calls Tools", { tools: true }, [true, true, true]],
     [
       "one that calls Tools in a 16k window",
       { tools: true, context: 16_385 },
-      [false, false, false, false, false],
+      [false, false, false],
     ],
-    [
-      "one that calls Tools in a 32k window",
-      { tools: true, context: 32_768 },
-      [true, true, true, true, true],
-    ],
+    ["one that calls Tools in a 32k window", { tools: true, context: 32_768 }, [true, true, true]],
     [
       "one whose own fact switches the Analysis Tool off",
       { tools: true, analysisTool: false },
-      [true, true, false, false, true],
+      [true, false, true],
     ],
     [
       "one whose own fact switches calculate off",
       { tools: true, calculates: false },
-      [false, false, false, false, false],
+      [false, false, false],
     ],
-    ["a model that doesn't call Tools", { tools: false }, [false, false, false, false, false]],
+    ["a model that doesn't call Tools", { tools: false }, [false, false, false]],
     [
       "a small model that cites in structured output",
       { tools: true, citing: "structured-output" },
-      [false, false, false, false, false],
+      [false, false, false],
     ],
-    ["a model nothing is known of", {}, [false, false, false, false, false]],
+    ["a model nothing is known of", {}, [false, false, false]],
     [
       "a model that doesn't call Tools, given calculate by a source",
       { tools: false, calculates: true },
-      [true, false, false, false, false],
+      [true, false, false],
     ],
   ])(
-    "%s is offered calculate, the workbook Tools, the Analysis Tool, run_code and calculate in checks: %j",
+    "%s is offered calculate, the Analysis Tool and calculate in checks: %j",
     (_, facts, offered) => {
       const capabilities = resolveCapabilities({ catalog: facts });
       expect([
         calculates(capabilities),
-        offersWorkbookTools(capabilities),
         offersAnalysis(capabilities),
-        offersCode(capabilities),
         checkCalculates(capabilities),
       ]).toEqual(offered);
     },
   );
 
-  test("the catalog switches none of them off: each model it knows to call Tools in a window they fit is offered all five", () => {
+  test("the catalog switches none of them off: each model it knows to call Tools in a window they fit is offered all three", () => {
     const offeredAll = providersWithModels().flatMap((provider) =>
       catalogModels(provider).flatMap((model) => {
         const capabilities = resolveCapabilities({ catalog: catalogFacts(provider, model.id) });
         const offered = [
           calculates(capabilities),
-          offersWorkbookTools(capabilities),
           offersAnalysis(capabilities),
-          offersCode(capabilities),
           checkCalculates(capabilities),
         ];
         const fits =
@@ -481,9 +471,9 @@ describe("The provider catalog", () => {
     expect(offeredAll).toEqual([]);
     // A User's or a test's no wins over the catalog.
     expect(
-      offersCode(
+      offersAnalysis(
         resolveCapabilities({
-          user: { codeTool: false },
+          user: { analysisTool: false },
           catalog: catalogFacts("anthropic", "claude-haiku-5-5"),
         }),
       ),

@@ -42,7 +42,7 @@ export type MindContent = ReturnType<typeof createMindContent>;
  */
 const TABLE_NAME = new Uint8Array([5, ...new TextEncoder().encode("table")]);
 
-function holdsBytes(bytes: Uint8Array, part: Uint8Array): boolean {
+export function holdsBytes(bytes: Uint8Array, part: Uint8Array): boolean {
   const [first = 0] = part;
   for (let at = bytes.indexOf(first); at !== -1; at = bytes.indexOf(first, at + 1)) {
     if (part.every((byte, each) => bytes[at + each] === byte)) return true;

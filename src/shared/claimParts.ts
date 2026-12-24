@@ -35,7 +35,7 @@ import { hasValidJudgeIdentity, inheritJudgeIdentity, readJudgeIdentity } from "
 import { CLAIM_CHECK_FAILURES } from "./claimFailures";
 import { aggregateFigureResults, readFigureFinding } from "./figureChecks";
 import { graphemeBoundary } from "./graphemes";
-import { type InlineTextProjection, inlineRange, inlineSpan } from "./inlineText";
+import { type InlineTextProjection, inlineSpan } from "./inlineText";
 import { isLibraryDocumentId, parseLibrarySource } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { QUOTE_REASONS } from "./quoteReasons";
@@ -461,54 +461,6 @@ export function readPartPlans(value: unknown, sentence: string): ClaimPartPlan[]
     inner = start;
   }
   return parts;
-}
-
-export function figuresByPart(
-  sentence: string,
-  plans: readonly ClaimPartPlan[],
-  figures: readonly CheckFigure[],
-  projection?: InlineTextProjection,
-): CheckFigure[][] | null {
-  if (projection && projection.text !== sentence) return null;
-  if (projection && plans.some((plan) => !inlineRange(projection, plan.span.start, plan.span.end)))
-    return null;
-  const owned = plans.map((): CheckFigure[] => []);
-  const ids = new Set<string>();
-  for (const figure of figures) {
-    if (ids.has(figure.id)) return null;
-    ids.add(figure.id);
-    if (
-      !projection &&
-      plans.length === 1 &&
-      plans[0]?.kind === "fact" &&
-      plans[0].span.start === 0 &&
-      plans[0].span.end === sentence.length
-    ) {
-      owned[0]?.push(figure);
-      continue;
-    }
-    if (figure.locator.kind === "chart") {
-      if (
-        plans.length !== 1 ||
-        plans[0]?.kind !== "fact" ||
-        plans[0].span.start !== 0 ||
-        plans[0].span.end !== sentence.length
-      )
-        return null;
-      owned[0]?.push(figure);
-      continue;
-    }
-    const span =
-      projection && inlineSpan(projection, figure.locator.from.offset, figure.locator.to.offset);
-    if (!span) return null;
-    const holds = (plan: ClaimPartPlan) =>
-      plan.span.start <= span.start && plan.span.end >= span.end;
-    const fact = plans.findIndex((plan) => plan.kind === "fact" && holds(plan));
-    const owner = fact >= 0 ? fact : plans.findIndex(holds);
-    if (owner < 0) return null;
-    owned[owner]?.push(figure);
-  }
-  return owned;
 }
 
 /**

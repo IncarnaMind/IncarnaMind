@@ -3,9 +3,8 @@ import type { UnitText } from "../../../shared/units";
 import { type UnreadPicture, verificationOf } from "../../../shared/verification";
 import type { AgentCheckFrame } from "../../agents/access";
 import { replyTurnIdOf } from "../../agents/askedChecks";
-import { selectSearchedCheckPassages } from "../../agents/diversePassages";
+import { selectSearchedCheckPassages, takeTurns } from "../../agents/diversePassages";
 import { searchTextForSentence } from "../../agents/preloadCheckPassages";
-import { takeTurns } from "../../agents/workbookRowPassages";
 import type { ClaimCheckAttributes, Document, PictureNotRead } from "../../api";
 import type { WindowedPassage } from "../../documents/search";
 import { InvalidInputError, isRecord } from "../../errors";
@@ -19,7 +18,10 @@ import type { MindCheckScope } from "./verify";
 import { createTableCache } from "./verifyTables";
 
 export interface PictureNotReadOptions
-  extends Pick<FileShapes, "readDrawnPages" | "readSlides" | "readWordBlocks"> {
+  extends Pick<
+    FileShapes,
+    "readDrawnPages" | "readSheetsLeftOut" | "readSlides" | "readWordBlocks"
+  > {
   content: Pick<CheckContent, "read">;
   titleOf(targetId: string): string;
   scopeOf(targetId: string, allDocuments: boolean): MindCheckScope;
@@ -30,7 +32,7 @@ export interface PictureNotReadOptions
     limit: number,
     documentIds: readonly string[],
   ): readonly WindowedPassage[];
-  document(documentId: string): Pick<Document, "name" | "kind" | "contentHash">;
+  document(documentId: string): Document;
   units(documentId: string): readonly UnitText[];
 }
 
@@ -68,6 +70,17 @@ function askedOf(blocks: Y.XmlFragment, checkId: string, title: string): Asked |
   };
 }
 
+const onPages = (pages: readonly number[]): UnreadPicture[] =>
+  pages.map((page) => ({ page, words: "" }));
+
+/** The pictures of a Unit that words were read from, as its file names them (`UnitFigure.source`). */
+const readOn = ({ label, anchors }: UnitText): string[] =>
+  (label?.figures ?? []).flatMap(({ number, source }) =>
+    source !== undefined && anchors?.some(({ target }) => target === `figure${number}`)
+      ? [source]
+      : [],
+  );
+
 const plain = (text: string) => text.replace(/\s+/gu, " ").trim();
 
 /** Whether a picture stands where a check was reading: on a Passage's page or the one beside it. */
@@ -94,13 +107,25 @@ export function createPictureNotRead(options: PictureNotReadOptions) {
       options.readSlides(documentId),
       options.readWordBlocks(documentId),
     ]);
-    const units = slides || word ? undefined : options.units(documentId);
-    const { pages, pictures } = await leftUnreadOf(options, documentId, { slides, word, units });
-    return [...pages.map((page) => ({ page, words: "" })), ...pictures];
+    const units = options.units(documentId);
+    const read = units.flatMap(readOn);
+    const { pages, pictures } = await leftUnreadOf(options, options.document(documentId), {
+      slides: slides?.map((slide) => ({
+        ...slide,
+        images: slide.images.filter(({ part }) => !read.includes(part)),
+      })),
+      word: word && { ...word, pictures: word.pictures.filter(({ rel }) => !read.includes(rel)) },
+      units,
+    });
+    if (slides || word) return [...onPages(pages), ...pictures];
+    const allRead = units.filter((unit) => readOn(unit).length === unit.label?.figures?.length);
+    const pagesRead = new Set(allRead.map(({ page }) => page));
+    return [...onPages(pages), ...pictures.filter(({ page }) => !pagesRead.has(page))];
   }
 
-  function picturesOf(documentId: string, contentHash: string) {
-    const key = `${documentId}:${contentHash}`;
+  // Its pictures are read some time after its text, which moves `updatedAt` on.
+  function picturesOf({ id: documentId, contentHash, updatedAt }: Document) {
+    const key = `${documentId}:${contentHash}:${updatedAt}`;
     const asked = known.get(key) ?? read(documentId);
     known.set(key, asked);
     asked.catch(() => known.delete(key));
@@ -137,10 +162,11 @@ export function createPictureNotRead(options: PictureNotReadOptions) {
     const found = own === framed ? search(own) : takeTurns(search(own), search(framed));
     const passages = selectSearchedCheckPassages(found, new Set(reach));
     for (const documentId of new Set(passages.map((each) => each.documentId))) {
-      const { name, kind, contentHash } = options.document(documentId);
+      const document = options.document(documentId);
+      const { name, kind, contentHash } = document;
       if (kind !== "pdf" && kind !== "pptx" && kind !== "docx") continue;
       const of = passages.filter((each) => each.documentId === documentId);
-      const pictures = await picturesOf(documentId, contentHash);
+      const pictures = await picturesOf(document);
       const picture = pictures.find((each) => standsBy(each, of));
       if (picture) return { documentId, contentHash, name, kind, ...picture };
     }

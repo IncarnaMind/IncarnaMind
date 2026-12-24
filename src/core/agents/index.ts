@@ -100,7 +100,7 @@ import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } f
 import { oversizedResultLogger } from "./mcpResults";
 import { createOneOffUses } from "./oneOffUses";
 import { createPassageCiteRegistry } from "./passageCites";
-import { prepareCheckTaskOn, prepareMeetingTranscriptOn } from "./preloadMeetingTranscript";
+import { prepareCheckTaskOn } from "./preloadCheckTask";
 import { createAgentRequests, type KeptRequest } from "./requests";
 import { partBoundFor, resultBoundFor, transcriptPreloadBytesFor } from "./resultBound";
 import {
@@ -990,8 +990,7 @@ export function createAgents(options: AgentsOptions) {
         ...conversationLeaseFileOptions(),
         acceptsDiscover: clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
         prepareCheckTask: prepareCheckFor,
-        prepareMeetingTranscript: (access, docId) =>
-          prepareMeetingTranscriptOn(access, docId, options.log),
+        log: options.log,
       },
       pairingId,
       scope,

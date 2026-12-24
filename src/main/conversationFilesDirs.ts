@@ -146,18 +146,6 @@ export async function removeMirroredFolder(
   return outcome;
 }
 
-export async function runBatched<T>(
-  items: readonly T[],
-  run: (item: T) => Promise<void>,
-): Promise<void> {
-  for (let i = 0; i < items.length; i += SYNC_CONCURRENCY) {
-    // Wait for every writer in the batch to finish before rethrowing so clear cannot race them (#4392).
-    const settled = await Promise.allSettled(items.slice(i, i + SYNC_CONCURRENCY).map(run));
-    const failed = settled.find((each) => each.status === "rejected");
-    if (failed) throw failed.reason;
-  }
-}
-
 /** Runs every item in batches, continuing after failures and returning all rejection reasons (#4392). */
 export async function runBatchedAll<T>(
   items: readonly T[],

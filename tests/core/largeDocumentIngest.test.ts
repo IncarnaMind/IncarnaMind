@@ -808,7 +808,8 @@ test("direct search paths and direct Passage readers exclude staged Documents be
 
       // Direct Passage reader languageScan must exclude staged Documents.
       const scanner = createLanguageScanner(db);
-      expect(scanner.documentLanguage(stagedDoc.id, stagedDoc.contentHash)).toBeNull();
+      const staged = [{ id: stagedDoc.id, content_hash: stagedDoc.contentHash }];
+      expect(scanner.searchableLanguages(() => staged, null)).toEqual([]);
     } finally {
       db.close();
     }

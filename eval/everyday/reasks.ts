@@ -32,7 +32,7 @@ export interface ReaskWatch {
 /** Opens the note an end-of-turn check asks again with (see `thisAnswersRecord` in src/core/answers/claimedChanges.ts). */
 export const ASKED_AGAIN = "What the Tools of this Answer really did";
 
-/** Sits in the ask for the Documents a capped summary left out (see `coverageNudge` in src/core/answers/coverage.ts). */
+/** Sits in the ask for the Documents a capped summary left out. */
 const ASKED_FOR_COVERAGE = "the User reads only this one";
 
 type Message = { content: string | readonly { type: string }[] };

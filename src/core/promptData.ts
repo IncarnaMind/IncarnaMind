@@ -14,6 +14,7 @@ export const PROMPT_TAGS = [
   "document",
   "document-skims",
   "document-text",
+  "earlier-messages",
   "figures",
   "focused-mind",
   "found-in-documents",
@@ -35,6 +36,8 @@ export const PROMPT_TAGS = [
   "selection",
   "sentence",
   "taken-out",
+  "text-ends",
+  "clauses",
   "tool-record",
   "whole-sentence",
 ] as const;

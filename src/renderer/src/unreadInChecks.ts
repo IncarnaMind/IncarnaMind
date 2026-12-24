@@ -49,7 +49,7 @@ export function unreadInChecks(doc: Y.Doc, claims: readonly ShownClaim[]) {
 
 /**
  * The files the check card's unread line names: only those that keep the Note amber, or every
- * file its checks couldn't read when they don't (D261).
+ * file its checks couldn't read when they don't.
  */
 export function unreadForCard(
   all: readonly UnreadFile[],

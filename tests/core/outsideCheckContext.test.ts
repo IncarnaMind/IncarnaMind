@@ -54,6 +54,7 @@ interface FramedTask {
   sentences: FramedSentence[];
   passages?: FramedPassage[];
   left?: number;
+  textEnds?: { begins: string; ends?: string };
 }
 
 interface ReportedResult {
@@ -267,6 +268,7 @@ describe("outside check structural context (#3973)", () => {
           task: directTask.task,
           sentences: directTask.sentences.map(({ frame: _f, ...rest }) => rest),
           how: howToJudge(folder.id, false, false),
+          textEnds: directTask.textEnds,
         };
         const addedAll90Bytes = utf8Bytes(directTask) - utf8Bytes(strippedDirect);
         // 30 deduplicated frames + 90 integer frame refs + framed how sentence ≈ 2,600 bytes (down from ~3,800 repeated).
@@ -375,6 +377,9 @@ describe("outside check structural context (#3973)", () => {
             { n: 1, text: "Spring tides happen twice a month." },
             { n: 2, text: "Neap tides are smaller." },
           ],
+          textEnds: {
+            begins: "Plain notes\nSpring tides happen twice a month.\nNeap tides are smaller.",
+          },
         };
         expect(JSON.stringify(directTask)).toBe(JSON.stringify(expectedDirect));
 

@@ -46,6 +46,11 @@ const WORDS = {
       "South pier      1,350 metres      June 2024",
     ],
     edit: ["12%", "14%"],
+    narrow: {
+      next: "The ferry sails every day.",
+      item: ["- Children under 12 still travel", "  free on every line,", "  at any hour"],
+      lines: ["The ferry is old. It carried", "Ada and 40 others."],
+    },
   },
   "zh-CN": {
     fact: "港口有两位业主。",
@@ -69,6 +74,14 @@ const WORDS = {
     named: "业主：市政府持有60%的股份",
     rows: ["北码头      1,200米      2024年5月", "南码头      1,350米      2024年6月"],
     edit: ["12%", "14%"],
+    narrow: {
+      next: "渡轮每天开航。",
+      item: ["- 十二岁以下的儿童仍可免费", "  乘坐所有线路，", "  不限时间"],
+      lines: [
+        "感谢您的来信。2025年渡轮共运送乘客218,600人次，比上一年",
+        "增长12%。末班船23:40发船。",
+      ],
+    },
   },
 } as const;
 
@@ -102,7 +115,8 @@ const passagesOf = (dataDir: string, documentId: string) =>
   );
 
 describe.each(["en", "zh-CN"] as const)("lines broken by hand (%s)", (language) => {
-  const { fact, wrapped, sentences, pieces, title, items, named, rows, edit } = WORDS[language];
+  const { fact, wrapped, sentences, pieces, title, items, named, rows, edit, narrow } =
+    WORDS[language];
   const answer = () => "not found";
   const space = language === "en" ? " " : "";
 
@@ -150,6 +164,31 @@ describe.each(["en", "zh-CN"] as const)("lines broken by hand (%s)", (language) 
     expect(paragraphsOf(check)).toEqual([title, wrapped.join(space), ...items, named, ...rows]);
     expect(asked.sentences).toEqual(expect.arrayContaining([...sentences]));
     expect(asked.sentences.some((each) => each !== title && each.includes(title))).toBe(false);
+  });
+
+  test("in a text file, an item's indented lines and a narrow paragraph's two are asked about whole (#5028)", async () => {
+    const { files, checked } = await checkedFilesCore(fact, answer);
+    const [first, second] = narrow.lines;
+    const text = [title, narrow.next, "", ...narrow.item, items[1], "", first, second].join("\n");
+    const { check } = await checked(await writeSourceFile(files, "Mail.txt", text));
+    expect(paragraphsOf(check)).toEqual([
+      title,
+      narrow.next,
+      narrow.item.map((line) => line.trim()).join(space),
+      items[1],
+      ...(language === "en" ? [first, second] : [`${first}${second}`]),
+    ]);
+  });
+
+  test("in a Markdown file, an item's indented lines are asked about whole (#5028)", async () => {
+    const { files, checked, asked } = await checkedFilesCore(fact, answer);
+    const text = [`# ${title}`, "", ...narrow.item, items[1], "", narrow.next].join("\n");
+    await checked(await writeSourceFile(files, "Mail.md", text));
+    expect(asked.sentences.filter((each) => each !== title)).toEqual([
+      narrow.item.map((line) => line.trim().replace(/^- /, "")).join(space),
+      items[1].slice(2),
+      narrow.next,
+    ]);
   });
 
   test("in a long text file, a sentence over two blocks of lines is asked about once", async () => {

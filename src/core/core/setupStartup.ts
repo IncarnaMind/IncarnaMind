@@ -40,6 +40,7 @@ export function setupStartup(ctx: Stage19) {
     readValue: (key) => settings.readDeviceValue(key),
     writeValue: (key, value) => settings.writeDeviceValue(key, value),
     deleteValue: (key) => settings.deleteDeviceValue(key),
+    notSaved: (error) => console.error("layout: the change stands in memory only", error),
     defaultSidebar: () => {
       const { sidebarHidden, sidebarWidth } = settings.get().device;
       return { hidden: sidebarHidden, width: sidebarWidth };

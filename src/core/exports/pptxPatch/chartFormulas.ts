@@ -12,7 +12,7 @@ import {
   WorkbookEngine,
 } from "../../workbooks/recalculate";
 import { PackagePartError } from "../packagePatch/package";
-import { endOf, type Splice, startOf } from "../packagePatch/text";
+import type { PointWrite } from "./chartLabels";
 import type { Deck } from "./deck";
 import { formulaCells, Workbook } from "./workbook";
 
@@ -83,8 +83,8 @@ interface ChartPlace {
 
 /**
  * Writes numbers into the cells of a chart's workbook, and brings the formulas that read them to
- * what they give now. The splices bring what the chart draws from those formulas with them: without
- * this a corrected column stands beside its old total. A chart that draws one that can't be worked
+ * what they give now. Returns what the chart draws from those formulas, to write with them: without
+ * it a corrected column stands beside its old total. A chart that draws one that can't be worked
  * out here is refused; one it doesn't draw is left to Excel.
  */
 export async function writeCells(
@@ -92,13 +92,13 @@ export async function writeCells(
   { chartPart, root, embedded }: ChartPlace,
   bytes: Uint8Array,
   changed: SheetNumbers,
-): Promise<Splice[]> {
+): Promise<PointWrite[]> {
   const workbook = Workbook.open(bytes);
   for (const [sheet, cells] of changed) await workbook.writeNumbers(sheet, cells);
   const worked = await workedAgain(bytes, changed);
   // Excel's sheet names are one whatever their capitals.
   const drawn = new Map([...worked].map(([sheet, cells]) => [sheet.toUpperCase(), cells]));
-  const splices: Splice[] = [];
+  const writes: PointWrite[] = [];
   for (const reference of descendants(root, "c:numRef")) {
     const cache = child(reference, "c:numCache");
     const formula = child(reference, "c:f");
@@ -115,10 +115,10 @@ export async function writeCells(
           `draws ${sheet}!${ref}, a formula over the changed values that can't be worked out here. Change it in PowerPoint.`,
         );
       }
-      splices.push({ from: startOf(shown), to: endOf(shown), text: `<c:v>${value}</c:v>` });
+      writes.push({ shown, value });
     }
   }
   for (const [sheet, cells] of worked) await workbook.writeResults(sheet, cells);
   deck.pkg.set(embedded, await workbook.save());
-  return splices;
+  return writes;
 }

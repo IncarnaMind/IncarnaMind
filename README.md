@@ -13,7 +13,7 @@
 
 <p align="center"><b>The artifact layer for any agent: what your AI writes, checked against your files.</b></p>
 
-<p align="center">A free, open-source desktop app for macOS, Windows and Linux.<br>Your own AI writes here: notes, pages, decks, workbooks and Word files. They stay in one place with your files and meetings.<br>Check every sentence and figure against the page it came from, and keep every version.</p>
+<p align="center">A free, open-source desktop app for macOS, Windows and Linux.<br>Your own AI writes here: notes, pages, decks, workbooks and Word files. They stay in one place with your files and meetings.<br>Check every sentence and figure against the page it came from, and keep earlier versions.</p>
 
 <p align="center">No IncarnaMind account needed. Connect Claude Code or <a href="docs/agents.md">another AI you already use</a>.</p>
 
@@ -45,13 +45,14 @@
 
 Macs with an Intel processor aren't supported. Test builds change often and aren't signed yet, so your system warns you the first time. Windows builds will be signed through the SignPath Foundation ([code signing policy](docs/code-signing-policy.md)).
 
-New to IncarnaMind? Start with [Quick start](docs/quick-start.md), [Connect your AI](docs/connect-your-ai.md), [Keyboard shortcuts](docs/keyboard-shortcuts.md) and [Troubleshooting](docs/troubleshooting.md).
+New to IncarnaMind? Start with [Quick start](docs/quick-start.md), [Connect your AI](docs/connect-your-ai.md), [Keyboard shortcuts](docs/keyboard-shortcuts.md), [Moving to a new computer](docs/new-computer.md) and [Troubleshooting](docs/troubleshooting.md).
 
 <details>
 <summary>If your system won't open it</summary>
 
+- **Edge** says the file “isn't commonly downloaded”: click **…** beside the file, then **Keep**. Click the arrow on **Delete**, then **Keep anyway**.
 - **Windows** says “Windows protected your PC”: click **More info**, then **Run anyway**.
-- **macOS** says it cannot verify IncarnaMind: open it once and click **Done**, then open **System Settings › Privacy & Security** and click **Open Anyway**. Confirm the second warning too. Until the app is notarized, it can't update itself, so it tells you when a new version is out.
+- **macOS** says it cannot verify IncarnaMind: open it once and click **Done**, not **Move to Trash**. Then open **System Settings › Privacy & Security**, scroll down, click **Open Anyway** there and again in the next warning, and enter your Mac's password. Until the app is notarized, it can't update itself, so it tells you when a new version is out.
 - **Linux**: for the AppImage, run `chmod +x IncarnaMind-*.AppImage`. On Ubuntu 22.04 or later, also `sudo apt install libfuse2` (`libfuse2t64` on 24.04 and later). On 24.04 and later, the AppImage runs without the app's sandbox.
 
 </details>
@@ -75,8 +76,8 @@ npm install && npm run dev
 | **Your AI makes it here** | Connect [Claude Code](docs/claude-code.md), [Codex](docs/codex.md), OpenCode, Antigravity or [another AI you already use](docs/agents.md) to all your Documents, or the Folders you choose. What it makes lands here: a Note, a page, a deck, a workbook or a Word file. A Note is a notebook for one topic. Changes you ask for write straight into your Note at once, and ⌘Z takes them back. |
 | **All in one list** | Your own files (PDF, Word, PowerPoint, Excel and more, read where they sit on disk), everything your AI made and your meetings sit in one searchable list, **All**, filtered by Added by you, Made by AI, Meetings, Folder or Format. |
 | **Open as a tab** | Click any item (a Note, a page, a deck, a workbook, a Word file, a PDF or a meeting) and it opens in a tab beside your files, ready to read, find with ⌘F or check; Notes and decks can be edited right in the tab. |
-| **One Check for every item** | One press checks a Note, page, deck, workbook, Word file, PDF, saved web page or AI reply against your files, sentence by sentence and figure by figure. Only what needs a look is marked, with the page that decides it, and the result stays with that item and version. On a Note, one click hands a sentence back to your AI to fix. |
-| **One version list** | Every item keeps one version list beside its title: who changed it, when, and word-by-word comparison for text. Put back any earlier version in one step, undoable with ⌘Z; external files other than decks keep their older versions read-only. |
+| **One Check for every item** | One press checks a Note, page, deck, workbook, Word file, PDF, saved web page or AI reply against your files, sentence by sentence and figure by figure. Only what needs a look is marked, with the page that decides it, and the result stays with that item and version. On a Note, one click hands a sentence back to your AI to fix. [Which AI programs check files](docs/agents.md#checking-files). |
+| **One version list** | Every item keeps one version list beside its title: who changed it, when, and word-by-word comparison for text. Put back an earlier version in one step, undoable with ⌘Z; external files other than decks keep their older versions read-only. Your own decks keep the first state and the newest ones, up to 10. |
 | **Meetings** | Record a call and transcribe it on your computer, with a live transcript and a Note that cites who said what. Your AI can read and cite meetings alongside your files. |
 | **Word in and out** | Import a Word file as a Note and export it back as Word: the untouched parts stay as they were, and your edits can go in as tracked changes. Or export a checked Word file with only the sentences that need a look marked as Word comments, or export a Note to Word with footnotes. |
 

@@ -186,23 +186,6 @@ export function visibleClosedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
 }
 
 /**
- * Steps that failed or Documents that could not be read, in order (#3940).
- */
-export function failedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
-  const failed: NoteStep[] = [];
-  const seenFailedReads = new Set<string>();
-  for (const step of steps) {
-    if (!isFailedStep(step)) continue;
-    if (step.kind === "call" && step.tool === "read_passages" && step.summary !== "") {
-      if (seenFailedReads.has(step.summary)) continue;
-      seenFailedReads.add(step.summary);
-    }
-    failed.push(step);
-  }
-  return failed;
-}
-
-/**
  * What the single live working line should show while a run of Document reads is under way
  * (#3940): counts the active reads together and keeps earlier read runs separate.
  */

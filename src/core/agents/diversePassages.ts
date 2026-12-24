@@ -27,11 +27,40 @@ export interface DiversePassageCandidate {
   text?: string;
 }
 
+export const byRank = <P extends DiversePassageCandidate>(passages: readonly P[]): P[] =>
+  [...passages].sort(
+    (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
+  );
+
+/**
+ * One ranking from two searches, each giving its best in turn. A Note's opening lines can tell two
+ * Documents apart, and can also be about something else than the sentence, such as what the User
+ * typed during a meeting.
+ */
+export function takeTurns<P extends DiversePassageCandidate & { readonly passageId: string }>(
+  first: readonly P[],
+  second: readonly P[],
+): P[] {
+  const best = new Map<string, P>();
+  const [own, framed] = [byRank(first), byRank(second)];
+  for (let at = 0; at < Math.max(own.length, framed.length); at += 1) {
+    for (const passage of [own[at], framed[at]]) {
+      if (passage && !best.has(passage.passageId)) {
+        best.set(passage.passageId, { ...passage, rank: best.size + 1 });
+      }
+    }
+  }
+  return [...best.values()];
+}
+
 /** Character offsets into a Passage's text. */
 type Span = { start: number; end: number };
 
 /** The part of a Passage's text a check is shown. */
 type ShownWindow<P> = (passage: P) => Span;
+
+/** The sheet of its workbook or CSV whose rows a Passage holds; null for a Passage of text. */
+export type SheetOf<P> = (passage: P) => string | null;
 
 /** The part of `other` that `first`, the Passage just before or after it, shows of their overlap. */
 function shownByFirst<P extends DiversePassageCandidate>(
@@ -135,15 +164,42 @@ function secondPassageOf<P extends DiversePassageCandidate>(
 }
 
 /**
+ * A matching Document's Passages without the ones that only bring more rows of the sheet its best
+ * is on, showing no word of `terms` the best doesn't. They took the place of the note that gives a
+ * sheet's exchange rate (#5098). Another sheet of the workbook can be that note, so it stays.
+ */
+function withoutMoreRows<P extends DiversePassageCandidate>(
+  bucket: readonly P[] | undefined,
+  terms: readonly string[],
+  windowOf: (passage: P) => Span,
+  sheetOf: SheetOf<P>,
+): readonly P[] | undefined {
+  const first = bucket?.[0];
+  const sheet = first ? sheetOf(first) : null;
+  if (!bucket || !first || sheet === null) return bucket;
+  const shownBy = (passage: P) => {
+    const { start, end } = windowOf(passage);
+    return matchingTerms(terms, passage.text?.slice(start, end) ?? "");
+  };
+  const known = new Set(shownBy(first));
+  return bucket.filter(
+    (each) =>
+      each === first || sheetOf(each) !== sheet || shownBy(each).some((term) => !known.has(term)),
+  );
+}
+
+/**
  * Selects up to `limit` searched Passages: the best-ranked Passage from each of the top two
  * matching Documents, then each one's second Passage (`secondPassageOf`, `shownWindow` giving what
- * each shows: #4346), and only then a third Document or remaining Passages in rank order (#4322).
+ * each shows: #4346) unless it is only more rows of a sheet (`withoutMoreRows`), and only then a
+ * third Document or remaining Passages in rank order (#4322).
  */
 export function pickDiversePassages<P extends DiversePassageCandidate>(
   passages: readonly P[],
   limit: number,
   searchTerms: readonly string[] = [],
   shownWindow?: ShownWindow<P>,
+  sheetOf: SheetOf<P> = () => null,
 ): P[] {
   if (limit <= 0 || passages.length === 0) return [];
   const sorted = [...passages].sort(
@@ -179,8 +235,11 @@ export function pickDiversePassages<P extends DiversePassageCandidate>(
   take(queues[0]?.[0]);
   take(queues[1]?.[0]);
   if (queues.length >= 2) {
-    if (picked.length < limit) take(secondPassageOf(queues[0], searchTerms, windowOf));
-    if (picked.length < limit) take(secondPassageOf(queues[1], searchTerms, windowOf));
+    for (const bucket of queues.slice(0, 2)) {
+      if (picked.length >= limit) break;
+      const others = withoutMoreRows(bucket, searchTerms, windowOf, sheetOf);
+      take(secondPassageOf(others, searchTerms, windowOf));
+    }
   } else {
     take(queues[0]?.[1]);
   }
@@ -194,10 +253,12 @@ export const selectSearchedCheckPassages = <P extends DiversePassageCandidate>(
   inScope: ReadonlySet<string>,
   searchTerms: readonly string[] = [],
   shownWindow?: ShownWindow<P>,
+  sheetOf?: SheetOf<P>,
 ): P[] =>
   pickDiversePassages(
     (passages ?? []).filter((passage) => inScope.has(passage.documentId)),
     CHECK_SEARCHED_PASSAGES,
     searchTerms,
     shownWindow,
+    sheetOf,
   );

@@ -990,10 +990,10 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await core.fixedSince(item)).toBeNull();
     await save("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 300], ["Teal", 7]] }));
     await check("Plan.xlsx");
-    expect(await core.fixedSince(item)).toEqual({ fixed: 1, removed: 0, of: 2 });
+    expect(await core.fixedSince(item)).toEqual({ fixed: 1, removed: 0, added: 0, of: 2 });
     await save("Plan.xlsx", sheets({ Plan: [...ROWS.slice(0, 2), ["Dunlin", 300]] }));
     await check("Plan.xlsx");
-    expect(await core.fixedSince(item)).toEqual({ fixed: 0, removed: 1, of: 1 });
+    expect(await core.fixedSince(item)).toEqual({ fixed: 0, removed: 1, added: 0, of: 1 });
   }, 60_000);
 
   // protects=#5002: a Word file's sentences and table rows, and a deck's lines, are followed too; fails_when=only a sheet's cells say what was fixed
@@ -1021,7 +1021,7 @@ describe("results a checked file keeps (#4972)", () => {
             ["Kestrel", "100"],
           ]),
       }),
-      since: { fixed: 2, removed: 1, of: 3 },
+      since: { fixed: 2, removed: 1, added: 0, of: 3 },
     },
     {
       name: "Deck.pptx",
@@ -1033,7 +1033,7 @@ describe("results a checked file keeps (#4972)", () => {
         { title: "Ferries", lines: ["Kestrel made 100 trips.", "Heron made 200 trips."] },
         { title: "Birds", lines: ["Dunlin made 998 trips."] },
       ]),
-      since: { fixed: 1, removed: 0, of: 2 },
+      since: { fixed: 1, removed: 0, added: 0, of: 2 },
     },
   ])(
     "$name says what it fixed",
@@ -1164,6 +1164,32 @@ describe("results a checked file keeps (#4972)", () => {
       expect((await shownIn(name)).readOtherwise).toBe(0);
       const stored = storedChecks().map(({ version }) => version.includes("@"));
       expect(stored.toSorted()).toEqual([false, true, true]);
+    },
+    60_000,
+  );
+
+  // protects=#5099: a slide an update reads more lines of keeps the results of its other lines, and only the new line waits; one whose line reads otherwise is asked about again; fails_when=an update that reads a slide's SmartArt or equation drops the results beside it, or the new line passes as checked
+  test.each([
+    ["en", ["Kestrel ran 100.", "Heron ran 77."], "Teal ran 14."],
+    ["zh", ["红隼号跑了 100 次。", "苍鹭号跑了 77 次。"], "水鸭号跑了 14 次。"],
+  ] as const)(
+    "a slide that only gains a line, %s",
+    async (_, [first, last], added) => {
+      const slide = (...lines: string[]) => plainDeck([{ lines }]);
+      await begin("Plan.pptx", slide(first, last));
+      const [before, { ids }] = [await resultsOf("Plan.pptx"), await shownIn("Plan.pptx")];
+      expect(ids).toHaveLength(2);
+
+      parts = [];
+      await readBetter("Plan.pptx", slide(first, added, last));
+      expect(parts).toEqual([]);
+      expect(await resultsOf("Plan.pptx")).toEqual(before);
+      expect(await shownIn("Plan.pptx")).toEqual({ ids, readOtherwise: 0 });
+      expect((await stateOf("Plan.pptx"))[0]).toBe("partly");
+      expect(await check("Plan.pptx")).toEqual([added]);
+
+      await readBetter("Plan.pptx", slide(first, added, last.replace("77", "78")));
+      expect((await shownIn("Plan.pptx")).ids).toEqual([]);
     },
     60_000,
   );

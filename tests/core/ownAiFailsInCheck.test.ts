@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "
 import type { Core } from "../../src/core";
 import type { UsageEventMessage } from "../../src/core/adapters";
 import { CHECK_QUIET_MS, createCheckQuiet } from "../../src/core/agents/ownCheckQuiet";
+import type { ProgramQuiet } from "../../src/core/api";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
 import { buildAgentShim, captureLog } from "../helpers/agents";
 import {
@@ -22,6 +23,7 @@ import {
   type Agent,
   called,
   judging,
+  LOG,
   mindIdOf,
   type RunEnd,
   type RunRequest,
@@ -161,6 +163,124 @@ describe("a Check the User's own program can't finish (#4995)", { timeout: 90_00
     }
   });
 
+  // protects=a page the model's safety rules won't judge is asked about once: the check goes on with every other page, their results stay, the reason is told, and another program finishes that page alone; fails_when=each run in turn draws the refused page and ends on it, the rest stays unchecked, or the check asks the same page again
+  it("goes on past a page the model's safety rules refuse", async () => {
+    const refusedLine = LINES[0] ?? "";
+    const drawn: { client: string; lines: string[] }[] = [];
+    const { core, mindId, ended, marks } = await written(
+      runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        let { given } = await called(agent, "check_mind_yourself", { mindId });
+        while ((given.sentences ?? []).length > 0 && given.task) {
+          const lines = (given.sentences ?? []).map(({ text }) => text);
+          drawn.push({ client: request.client, lines });
+          if (request.client === "claude-code" && lines.includes(refusedLine))
+            return { kind: "failed", reason: "safety" };
+          const results = supportedFrom(given);
+          ({ given } = await called(agent, "report_check", { mindId, task: given.task, results }));
+        }
+        return { kind: "finished", reply: "" };
+      }).adapter,
+      LINES,
+    );
+    const item = { kind: "note", mindId } as const;
+    await core.checkItem({ item });
+    const [end] = await ended();
+    expect(end).toMatchObject({ outcome: "failed", problem: "safety", marked: true });
+    expect(drawn.flatMap(({ lines }) => lines).sort()).toEqual([...LINES].sort());
+    const page = drawn.find(({ lines }) => lines.includes(refusedLine))?.lines ?? [];
+    expect((await marks()).map(([text]) => text).sort()).toEqual(
+      LINES.filter((line) => !page.includes(line)).sort(),
+    );
+
+    const [claude] = (await core.getAgents()).pairings;
+    const { pairing: codex } = await core.connectAgent({
+      name: "ChatGPT",
+      client: "codex",
+      folderIds: claude?.folderIds ?? [],
+      propose: false,
+    });
+    await core.checkItem({ item, pairingId: codex.id });
+    await vi.waitFor(async () => expect(await ended()).toHaveLength(2), { timeout: 30_000 });
+    expect((await ended())[1]).toMatchObject({ outcome: "landed" });
+    const finished = drawn.filter(({ client }) => client === "codex").flatMap((run) => run.lines);
+    expect(finished.sort()).toEqual([...page].sort());
+    expect(await marks()).toHaveLength(LINES.length);
+  });
+
+  // protects=a long Note whose every page is refused stops after three with no result, one more only when it was already asked, says why, and leaves every sentence to another program or a next press; fails_when=it asks page after page to the end and uses up the User's plan for nothing
+  it("asks no more pages once three were refused and nothing landed", async () => {
+    const pages: string[][] = [];
+    const { core, mindId, ended, marks } = await written(
+      runner(async (agent, request) => {
+        const { given } = await called(agent, "check_mind_yourself", { mindId: mindIdOf(request) });
+        const page = (given.sentences ?? []).map(({ text }) => text);
+        if (page.length > 0) pages.push(page);
+        return { kind: "failed", reason: "safety" };
+      }).adapter,
+      LOG,
+    );
+    const item = { kind: "note", mindId } as const;
+    await core.checkItem({ item });
+    const [end] = await ended();
+    expect(end).toMatchObject({ outcome: "failed", problem: "safety" });
+    expect(end?.marked).toBeUndefined();
+    expect(pages.length).toBeGreaterThanOrEqual(3);
+    expect(pages.length).toBeLessThanOrEqual(4);
+    expect(pages.flat().length).toBeLessThan(LOG.length);
+    expect(await marks()).toEqual([]);
+  });
+
+  // protects=three refused pages don't stop a check that has a result: it goes on with every page left; fails_when=a long file with three pages about an illness loses the rest of its check
+  it("goes on past three refused pages once a page landed", async () => {
+    const refused: string[] = [];
+    const left: string[] = [];
+    let landed = false;
+    const { core, mindId, ended, marks } = await written(
+      runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        let { given } = await called(agent, "check_mind_yourself", { mindId });
+        while ((given.sentences ?? []).length > 0 && given.task) {
+          if (landed && refused.length < 3) {
+            refused.push(given.task);
+            left.push(...(given.sentences ?? []).map(({ text }) => text));
+            return { kind: "failed", reason: "safety" };
+          }
+          landed = true;
+          const results = supportedFrom(given);
+          ({ given } = await called(agent, "report_check", { mindId, task: given.task, results }));
+        }
+        return { kind: "finished", reply: "" };
+      }).adapter,
+      LOG,
+    );
+    await core.checkItem({ item: { kind: "note", mindId } });
+    expect((await ended())[0]).toMatchObject({ problem: "safety", marked: true });
+    expect(refused).toHaveLength(3);
+    expect((await marks()).map(([text]) => text).sort()).toEqual(
+      LOG.filter((line) => !left.includes(line)).sort(),
+    );
+  });
+
+  // protects=a check whose every page is refused, or refused before it was given any, ends and says so; fails_when=it starts one program after another for ever
+  it.each([true, false])("ends when all of it is refused (given a page: %s)", async (page) => {
+    const drawn: string[] = [];
+    const { adapter, runs } = runner(async (agent, request) => {
+      if (page) {
+        const mindId = mindIdOf(request);
+        const { given } = await called(agent, "check_mind_yourself", { mindId });
+        drawn.push(...(given.sentences ?? []).map(({ text }) => text));
+      }
+      return { kind: "failed", reason: "safety" };
+    });
+    const { core, mindId, ended, marks } = await written(adapter, LINES);
+    await core.checkItem({ item: { kind: "note", mindId } });
+    expect(await ended()).toMatchObject([{ outcome: "failed", problem: "safety" }]);
+    expect(new Set(drawn).size).toBe(drawn.length);
+    expect(await marks()).toEqual([]);
+    expect(runs.length).toBeLessThanOrEqual(8);
+  });
+
   // protects=a program with no background Check that its limit stops halfway through a Note ends the Check as the others do, its results kept, the limit told, and a second press asks about the rest alone; fails_when=the button goes back to Check as if nothing was wrong, or the rest reads as checked
   it("says so when Antigravity stops halfway through a Note", async () => {
     const asked: number[] = [];
@@ -227,7 +347,7 @@ describe("a check's program that says nothing (#4995)", () => {
   // protects=after a minute with nothing at all from the program the card is told once, and told again when anything comes; a wait on one of our own Tools isn't the program's silence; fails_when=the User watches a dead check with no word, or a slow Tool of ours reads as the program's fault
   it("is told after a minute, and that it came back", () => {
     vi.useFakeTimers();
-    const told: boolean[] = [];
+    const told: ProgramQuiet[] = [];
     const watch = createCheckQuiet((quiet) => told.push(quiet));
     onTestFinished(() => watch.end());
     watch.heard(1);
@@ -251,10 +371,28 @@ describe("a check's program that says nothing (#4995)", () => {
     watch.end();
   });
 
+  // protects=a run that can't reach its AI service is told at once, over the minute's silence, and taken back when it does or the run is over; fails_when=the card shows a check at work while its program only retries, or keeps the notice after the run ended
+  it("tells a run that can't reach its service, until it does", () => {
+    vi.useFakeTimers();
+    const told: ProgramQuiet[] = [];
+    const watch = createCheckQuiet((quiet) => told.push(quiet));
+    onTestFinished(() => watch.end());
+    watch.heard(1);
+    watch.heard(1, { kind: "unreached", now: true });
+    expect(told).toEqual(["unreached"]);
+    vi.advanceTimersByTime(CHECK_QUIET_MS * 2);
+    expect(told).toEqual(["unreached"]);
+    watch.heard(1, { kind: "unreached", now: false });
+    expect(told).toEqual(["unreached", false]);
+    watch.heard(2, { kind: "unreached", now: true });
+    watch.settled(2);
+    expect(told).toEqual(["unreached", false, "unreached", false]);
+  });
+
   // protects=one run's Tool that ended, or a run that is over, says nothing of the Tool another run waits on; fails_when=the card calls the program silent while a Tool of ours is at work, or a run that died with a call open hides every later silence
   it("keeps each run's own Tools", () => {
     vi.useFakeTimers();
-    const told: boolean[] = [];
+    const told: ProgramQuiet[] = [];
     const watch = createCheckQuiet((quiet) => told.push(quiet));
     onTestFinished(() => watch.end());
     watch.heard(1, { kind: "tool", id: "a", name: "search" });

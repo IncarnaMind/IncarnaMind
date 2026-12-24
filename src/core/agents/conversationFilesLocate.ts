@@ -3,6 +3,7 @@
  * `library/` copy, built directly on the block formatters in `./conversationFilesPagedText` that
  * write the copy (#4854).
  */
+import { hasPictureText } from "../../shared/pictureText";
 import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
 import { wideRowLabels } from "../answers/wideRows";
@@ -248,6 +249,7 @@ export function locatePassageInBlocks(
     for (let j = startIdx + 1; j < blocks.length && text.length < needed; j += 1) {
       const next = blocks[j]?.unit;
       if (!next || groupOf(next) !== grp) break;
+      if (hasPictureText(next)) continue;
       const trimmed = next.text.trim();
       if (trimmed !== "") {
         const leadingTrim = next.text.length - next.text.trimStart().length;

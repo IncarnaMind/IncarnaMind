@@ -13,7 +13,8 @@ export function parseExportOptions(input: unknown): ParsedExportOptions {
       | "commentFailedChecks"
       | "citationCards"
       | "checkedLine"
-      | "cleanCopy",
+      | "cleanCopy"
+      | "withoutSources",
     absent = false,
   ) => {
     const value = input[name];
@@ -49,6 +50,7 @@ export function parseExportOptions(input: unknown): ParsedExportOptions {
     format: format as ExportFormat,
     includeQuestions: includeQuestions ?? format === "markdown",
     cleanCopy,
+    withoutSources: choice("withoutSources"),
     trackChanges: choice("trackChanges") && !cleanCopy,
     markAiText: choice("markAiText") && !cleanCopy,
     commentFailedChecks: choice("commentFailedChecks") && !cleanCopy,

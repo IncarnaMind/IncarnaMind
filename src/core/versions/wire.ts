@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  AgentNoteChange,
   CheckItem,
   CheckItemState,
   DeckRestored,
@@ -84,6 +85,24 @@ export function withNoteCheckpoints<
         input.requests ?? [],
       );
     },
+  };
+}
+
+/** A connected agent's change to a Note, outside a conversation, is a version of its own (#5078). */
+export function withAgentVersion(
+  emit: (event: "agents.noteChanged", change: AgentNoteChange) => void,
+  saveAiCheckpoint: (
+    mindId: string,
+    provenance: { actorKind: "ai"; agent: string; pairingId: string; request: string },
+    snapshot: null,
+    requests: readonly string[],
+  ) => void,
+) {
+  return (change: AgentNoteChange, version?: { pairingId: string; request: string }): void => {
+    emit("agents.noteChanged", change);
+    if (!version) return;
+    const { mindId, agent } = change;
+    saveAiCheckpoint(mindId, { actorKind: "ai", agent, ...version }, null, [version.request]);
   };
 }
 

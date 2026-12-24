@@ -171,8 +171,7 @@ const event = (rest: Partial<NoteTurnEvent>): NoteTurnEvent => ({
   applied: [],
   waiting: [],
   made: [],
-  fresh: false,
-  renewed: false,
+  laterOnly: false,
   quiet: false,
   model: null,
   steps: [],
@@ -261,7 +260,7 @@ describe("the input at a Note's foot (#3627)", () => {
       "t1",
       expect.objectContaining({ mindId: "m1", requests: ["r1"], changed: 1, wrote: 0 }),
       expect.any(Function),
-      { made: false, created: false, askedFrom: null },
+      undefined,
     );
     tell(event({ state: "landed", applied }));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -280,13 +279,6 @@ describe("the input at a Note's foot (#3627)", () => {
     expect(ask()).toMatchObject({ state: "landed", quiet: false });
     tell(event({ state: "working", doing: { kind: "thinking" } }));
     expect(ask()).toMatchObject({ state: "landed", reply: "Shorter." });
-  });
-
-  // protects=a request that had to begin a new conversation, Claude Code having lost the Note's, says so once in the window that asked; fails_when=the User never learns the AI forgot what came before
-  test("says when a request began a new conversation", async () => {
-    await askInNote("m1", { words: "shorter", quote: "", selection: null });
-    tell(event({ state: "landed", reply: "Shorter.", fresh: true }));
-    expect(useNotices.getState().confirmation).toMatchObject({ message: "noteAsk.fresh" });
   });
 
   // protects=what reads the Notes after a turn, such as Write notes' Check, waits until every Note the turn changed is applied, even when one of them fails, and the failure is said (#3762); fails_when=the first Note's failure lets the wait end while another Note's changes are still being applied, or the failure goes unsaid
@@ -340,7 +332,7 @@ describe("the input at a Note's foot (#3627)", () => {
       "t2",
       expect.objectContaining({ requests: ["r2"] }),
       expect.any(Function),
-      expect.anything(),
+      undefined,
     );
     const first = [{ mindId: "m1", request: "r1", changed: 1, added: 0, tables: 0 }];
     tell(event({ turnId: "t1", state: "landed", applied: first }));
@@ -349,7 +341,7 @@ describe("the input at a Note's foot (#3627)", () => {
       "t1",
       expect.objectContaining({ requests: ["r1"] }),
       expect.any(Function),
-      expect.anything(),
+      undefined,
     );
     expect(ask()).toMatchObject({ turnId: "t2", state: "landed", reply: "A tenth." });
   });
@@ -954,7 +946,7 @@ describe("a change made while the request runs (#3885)", () => {
         "t5",
         expect.objectContaining({ mindId: "m1", requests: ["r1", "r2"], wrote: 2 }),
         expect.any(Function),
-        expect.anything(),
+        undefined,
       );
       proposed(doc, "late");
       expect(waiting(editor)).toEqual(["theirs", "unasked", "late"]);
@@ -989,7 +981,7 @@ describe("a change made while the request runs (#3885)", () => {
         "t6",
         expect.objectContaining({ mindId: "m1", requests: ["r6"], wrote: 1 }),
         expect.any(Function),
-        expect.anything(),
+        undefined,
       );
     } finally {
       unregister();
@@ -1237,7 +1229,7 @@ describe("a change made while the request runs (#3885)", () => {
         "t-land",
         expect.objectContaining({ mindId: "m1", requests: ["r-landed"], wrote: 1 }),
         expect.any(Function),
-        expect.anything(),
+        undefined,
       );
       expect(editor.getText()).toContain("User typed during closing turn.");
 

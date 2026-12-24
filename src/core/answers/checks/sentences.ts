@@ -34,6 +34,7 @@ import { sentencesAt } from "../../../shared/sentenceCuts";
 import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
+import { isUnitLine } from "../../../shared/unitLines";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
 import {
   labelsItsRow,
@@ -85,6 +86,7 @@ import {
 } from "./inlinePieces";
 import { figuresIn, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
+import { type TableReading, tableReading } from "./tableReading";
 import { updateMarkedChecks } from "./updateChecks";
 import type { WorkbookCells } from "./verifyTables";
 import { cellAround, rowCellOf } from "./workbookCellTree";
@@ -340,17 +342,6 @@ const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
 const isTableCellParagraph = (element: Y.XmlElement): boolean =>
   cellAround(element)?.nodeName === "tableCell";
 
-function perCellWorkbookReader(doc: Y.Doc | null): () => boolean {
-  let cached: boolean | undefined;
-  return () => {
-    if (cached === undefined) {
-      const workbook = doc ? verificationOf(doc)?.workbook : undefined;
-      cached = workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
-    }
-    return cached;
-  };
-}
-
 /** The sentences a mark from `from` to `to` lies on, and their words as a check reads them. */
 function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: number) {
   const touched = frame.spans.filter((span) => span.from < to && span.to > from);
@@ -364,7 +355,7 @@ function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: 
 function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
   const inWorkbookCell =
     isTableCellParagraph(element) &&
-    (isPerCellWorkbook ? isPerCellWorkbook() : perCellWorkbookReader(element.doc)());
+    (isPerCellWorkbook ? isPerCellWorkbook() : tableReading(element.doc).perCellWorkbook());
   const frame = claimSentenceFrame(inlinePieces(element), {
     waitingProposals: waitingProposalRanges(element),
     workbookCell: inWorkbookCell,
@@ -403,10 +394,18 @@ export const isTableCaption = (element: Y.XmlElement): boolean =>
 
 /**
  * A sentence that only names the Document it cites says where, not what (#3093), and a line left to
- * be filled in says nothing yet (#5023): no check reads either.
+ * be filled in says nothing yet, as one that only gives a table's unit (#5023) or a dash for no
+ * figure (`TableReading`): no check reads them.
  */
-const statesNothing = (span: { text: string; citations: readonly CitedSource[] }) =>
-  onlyNamesItsSource(span.text, span.citations) || isLeftBlank(span.text);
+const statesNothing = (
+  element: Y.XmlElement,
+  span: { text: string; citations: readonly CitedSource[] },
+  tables: TableReading,
+) =>
+  onlyNamesItsSource(span.text, span.citations) ||
+  isLeftBlank(span.text) ||
+  isUnitLine(span.text, cellAround(element) !== null) ||
+  tables.isNoFigure(element, span.text);
 
 /** A paragraph no check reads as sentences: a table's heading, an Analysis table's caption or cell. */
 const notSentences = (element: Y.XmlElement) =>
@@ -426,7 +425,7 @@ export function selectedSentences(
 ): SelectedSentences {
   const all = textBlocks(blocks, { charts: true, notes: true });
   const figures = figuresByBlock(blocks);
-  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
+  const tables = tableReading(blocks.doc);
   const idOf = (el: Y.XmlElement) => el.getAttribute(BLOCK_ID_ATTRIBUTE);
   const sentences: SelectedSentence[] = [];
   const waiting: WaitingSentences = { sentences: [], changeIds: [] };
@@ -451,7 +450,7 @@ export function selectedSentences(
         continue;
       }
       if (!isText(element, Boolean(blocks.doc && verificationOf(blocks.doc)))) continue;
-      const { text, spans } = claimFrame(element, isPerCellWorkbook);
+      const { text, spans } = claimFrame(element, tables.perCellWorkbook);
       const start = index === 0 ? from.offset : 0;
       const end = index === last - first ? to.offset : Infinity;
       const occurrences = new Map<string, number>();
@@ -475,7 +474,7 @@ export function selectedSentences(
           waiting.changeIds.push(...changes.filter((id) => !waiting.changeIds.includes(id)));
           continue;
         }
-        if (statesNothing(span)) {
+        if (statesNothing(element, span, tables)) {
           named.push({ element, from: span.from, to: span.extent });
           continue;
         }
@@ -545,7 +544,7 @@ export function everySentence(
   options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string>; figures?: boolean } = {},
 ): SelectedSentence[] {
   const figures = options.onlyBlockIds || options.figures === false ? null : figuresByBlock(blocks);
-  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
+  const tables = tableReading(blocks.doc);
   return textBlocks(blocks, { charts: true, notes: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (busy || typeof blockId !== "string" || options.onlyBlockIds?.has(blockId) === false)
@@ -555,10 +554,10 @@ export function everySentence(
       return sentence && waitingChangesIn(element, 0, 1).length === 0 ? [sentence] : [];
     }
     if (!isText(element, Boolean(options.headings))) return [];
-    const frame = claimFrame(element, isPerCellWorkbook);
+    const frame = claimFrame(element, tables.perCellWorkbook);
     const blockFigures = figures?.get(blockId) ?? [];
     return checkableSentenceSpans(frame)
-      .filter((span) => !statesNothing(span))
+      .filter((span) => !statesNothing(element, span, tables))
       .map((span) => ({
         element,
         blockId,
@@ -577,11 +576,11 @@ export function everySentence(
 
 /** Every sentence of the Note that states nothing (`statesNothing`), but those holding a change still waiting. */
 export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
-  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
+  const tables = tableReading(blocks.doc);
   return textBlocks(blocks, { notes: true }).flatMap(({ element, busy }) => {
     if (busy || !isText(element, false)) return [];
-    return checkableSentenceSpans(claimFrame(element, isPerCellWorkbook)).flatMap((span) =>
-      statesNothing(span) ? [{ element, from: span.from, to: span.extent }] : [],
+    return checkableSentenceSpans(claimFrame(element, tables.perCellWorkbook)).flatMap((span) =>
+      statesNothing(element, span, tables) ? [{ element, from: span.from, to: span.extent }] : [],
     );
   });
 }

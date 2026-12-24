@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { countingCheckOf } from "../../../shared/markKeys";
-import { type UnreadPlace, unreadPlacesIn } from "../../../shared/unreadPlaces";
-import { unreadPages, verificationOf } from "../../../shared/verification";
+import { type UnreadPlace, unreadInFile, unreadPlacesIn } from "../../../shared/unreadPlaces";
+import { verificationOf } from "../../../shared/verification";
 import { CHART_NODE, CLAIM_CHECK_MARK } from "../../api";
 import { layout, textBlocks } from "../../proposals/write";
 import { fileCheckLines } from "./standing";
@@ -37,7 +37,7 @@ export const unreadOfChecked = (
   if (!holdsResult(blocks) && !foundNothing(blocks)) return { places: [], pictures: 0 };
   const unread = blocks.doc && verificationOf(blocks.doc)?.unread;
   return {
-    places: [...unreadPages(unread ?? undefined), ...unreadPlacesIn(blocks)],
+    places: [...unreadInFile(unread ?? undefined), ...unreadPlacesIn(blocks)],
     pictures: unread?.pictures.length ?? 0,
   };
 };

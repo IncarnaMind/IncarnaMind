@@ -12,7 +12,7 @@ import { openFigureSchedule, tieOutFigures } from "../figures";
 import { useFindSources } from "../findSources";
 import { translateNow } from "../i18n";
 import { currentTabOf } from "../layoutSlice";
-import { checkFromAssistant, showCheckCard } from "../mindCheck";
+import { showCheckCard, startCheckAsking, startMindCheck } from "../mindCheck";
 import { useMindTools } from "../mindTools";
 import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
 import { useHeldOutlines, useNoteOutlines } from "../noteOutline";
@@ -141,7 +141,6 @@ const appCommands: readonly Command[] = [
   {
     id: "window.new",
     label: "menu.newWindow",
-    assistant: false,
     // macOS only: Ctrl+Alt+N is AltGr+N on Windows/Linux keyboards (#3937).
     shortcut: { keys: "CmdOrCtrl+Alt+N", macOnly: true },
     group: "open",
@@ -159,8 +158,6 @@ const appCommands: readonly Command[] = [
   },
   {
     id: "word.import",
-    // It waits for the User's choice in a file picker.
-    assistant: false,
     label: "wordImport.command",
     group: "main",
     reversible: true,
@@ -346,9 +343,9 @@ const appCommands: readonly Command[] = [
         ? { reason: "mindCheck.alreadyChecking" }
         : true;
     },
-    run: (ctx) => {
+    run: async (ctx) => {
       const mindId = mindLiveShown(ctx);
-      if (mindId) return checkFromAssistant(mindId, false, ctx.assistant === true);
+      if (mindId) await startCheckAsking(mindId);
     },
   },
   {
@@ -358,9 +355,9 @@ const appCommands: readonly Command[] = [
     group: "main",
     reversible: true,
     when: (ctx) => onlyOne(ctx) && mindLiveShown(ctx) !== null,
-    run: (ctx) => {
+    run: async (ctx) => {
       const mindId = mindLiveShown(ctx);
-      if (mindId) return checkFromAssistant(mindId, true, ctx.assistant === true);
+      if (mindId) await startMindCheck(mindId, "all");
     },
   },
   {
@@ -394,8 +391,6 @@ const appCommands: readonly Command[] = [
   },
   {
     id: "references.import",
-    // It waits for the User's choice in a file picker.
-    assistant: false,
     label: "references.import.menu",
     group: "file",
     // The import is taken back with Undo.
@@ -409,7 +404,6 @@ const appCommands: readonly Command[] = [
   {
     // Suggest as I write (#282): on asks for consent first, as the switch in Settings does.
     id: "suggestions.toggle",
-    assistant: { never: "privacy" },
     label: (_ctx, t) =>
       t(
         useAppStore.getState().settings?.user.suggestWhileWriting

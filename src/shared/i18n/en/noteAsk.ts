@@ -148,7 +148,7 @@ export const messages = {
   "noteAsk.done.waiting.one": "1 change waits for you in “{title}”.",
   "noteAsk.done.waiting.other": "{count} changes wait for you in “{title}”.",
   "noteAsk.done.wrote": "Wrote “{title}”.",
-  "noteAsk.fresh": "Started a new conversation: the earlier one was cleared.",
+  "noteAsk.laterOnly": "{agent} has only the later messages of this conversation.",
   "noteAsk.hideConversation": "Hide conversation",
   "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.mode.acceptEdits": "Edits on its own",
@@ -219,7 +219,12 @@ export const messages = {
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
-  "noteAsk.problem.offline": "{agent} couldn’t connect. Check your internet connection.",
+  "noteAsk.problem.offline":
+    "{agent} couldn’t reach its AI service. Check your internet connection or sign in to this network.",
+  "noteAsk.problem.safety":
+    "The safety rules of {agent} stopped it from answering this. Try other words, or another AI.",
+  "noteAsk.problem.certificate":
+    "Your network checks secure connections, and {agent} won’t accept its certificate. Ask your IT team.",
   "noteAsk.problem.outside": "{agent} stopped because it asked for something outside this request.",
   "noteAsk.problem.plan-limit": "Your {agent} plan or API key has reached its limit.",
   "noteAsk.problem.org-plan-off":
@@ -274,7 +279,6 @@ export const messages = {
     "Couldn’t place the text in this note. Kept in the reply instead.",
   "noteAsk.queuedStub": "{count} queued",
   "noteAsk.readOnly": "{agent} may only read. Let it write and edit notes?",
-  "noteAsk.renewed": "Started a new conversation: {agent} starts fresh after an update.",
   "noteAsk.seconds": "{count}s",
   "noteAsk.send": "Send",
   "noteAsk.showConversation": "Show conversation",

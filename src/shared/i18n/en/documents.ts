@@ -11,6 +11,7 @@ export const messages = {
   "documents.drop": "Drop files to add them, or a folder to link it",
   "documents.failure.appStopped": "IncarnaMind stopped while reading it",
   "documents.failure.binary": "the file holds binary data, not text",
+  "documents.failure.diskFull": "the disk is full",
   "documents.failure.fileMissing": "its file is missing",
   "documents.failure.formsUnread": "some form fields couldn’t be read",
   "documents.failure.misnamed": "its name doesn’t match its content",

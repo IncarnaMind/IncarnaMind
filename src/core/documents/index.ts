@@ -27,6 +27,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type { LiveDocument } from "../../shared/citations";
 import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
 import { joinUnits, locationOf, quoteInUnits } from "../../shared/locations";
+import { hasPictureText, ownPart, picturePart } from "../../shared/pictureText";
 import { readableQuote } from "../../shared/readableQuote";
 import {
   type FileLine,
@@ -124,7 +125,7 @@ import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
 import type { LibraryHooks, LibraryOptions } from "./libraryTypes";
-import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
+import { joinCjkLineWraps } from "./lineWrap";
 import {
   notReadLineOfPages,
   notReadLineOfParts,
@@ -135,8 +136,10 @@ import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
 import { openDocumentPicture } from "./obsidianVaultImages";
 import { createPassageIndex } from "./passageIndex";
-import { laidOut, type PageText } from "./passages";
+import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
+import { createPictureQueue } from "./pictures/queue";
+import { createPictureStore } from "./pictures/store";
 import {
   CURRENT_SINCE,
   HAN_CURRENT_SINCE,
@@ -158,10 +161,12 @@ import {
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
+import { writeQueued } from "./queuedStatus";
 import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
+import { createRefusedReads } from "./refusedReads";
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
@@ -190,12 +195,14 @@ import {
 } from "./search";
 import { createDocumentReadCache } from "./searchableCache";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
+import { excludedIds, MAX_SEARCH_LIMIT, parseSearchOptions, searchLimit } from "./searchOptions";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
 import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createStillReading } from "./stillReading";
 import { storeChanges } from "./storeChanges";
+import { createStoredText } from "./storedText";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
 import { withTitle } from "./title";
@@ -212,11 +219,7 @@ import type { SnapshotFile } from "./web";
 import { pictureProblem } from "./web/pictures";
 import { currentLookHash, lookName, showsPicture } from "./web/store";
 
-const DEFAULT_SEARCH_LIMIT = 20;
-const MAX_SEARCH_LIMIT = 200;
-
 export const MAX_NAME_LENGTH = MAX_DOCUMENT_NAME_LENGTH;
-const SEARCH_MODES: readonly SearchMode[] = ["hybrid", "keyword", "vector"];
 
 /**
  * A GLOB for text with a Han character in it: CJK Unified Ideographs and
@@ -439,56 +442,6 @@ const failedNow = (row: Pick<DocumentRow, "status" | "failure_reason">) =>
   (row.failure_reason !== null &&
     (row.status === "ready" || row.status === "embedding" || row.status === "waiting-for-model"));
 
-/** `searchPassages` options, checked and with their defaults. */
-function parseSearchOptions(options: unknown): {
-  mode: SearchMode;
-  limit: number;
-  documentIds: string[] | undefined;
-} {
-  if (options === undefined) {
-    return { mode: "hybrid", limit: DEFAULT_SEARCH_LIMIT, documentIds: undefined };
-  }
-  if (!isRecord(options)) throw new InvalidInputError("searchPassages expects an object.");
-  const { mode = "hybrid", limit = DEFAULT_SEARCH_LIMIT, documentIds } = options;
-  if (!SEARCH_MODES.includes(mode as SearchMode)) {
-    throw new InvalidInputError(`The search mode must be one of ${SEARCH_MODES.join(", ")}.`);
-  }
-  const checked = searchLimit(limit);
-  if (
-    documentIds !== undefined &&
-    (!Array.isArray(documentIds) || !documentIds.every((id) => typeof id === "string" && id !== ""))
-  ) {
-    throw new InvalidInputError("documentIds must be a list of Document ids.");
-  }
-  return {
-    mode: mode as SearchMode,
-    limit: checked,
-    documentIds: documentIds as string[] | undefined,
-  };
-}
-
-/** A search's `limit`, checked: a whole number from 1 to 200, 20 when not given. */
-/** Documents a text search leaves out, as the core asks (the examples', see #1942). */
-function excludedIds(value: unknown): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || !value.every((id) => typeof id === "string" && id !== "")) {
-    throw new InvalidInputError({ key: "error.search.options" });
-  }
-  return value as string[];
-}
-
-function searchLimit(limit: unknown = DEFAULT_SEARCH_LIMIT): number {
-  if (
-    typeof limit !== "number" ||
-    !Number.isInteger(limit) ||
-    limit < 1 ||
-    limit > MAX_SEARCH_LIMIT
-  ) {
-    throw new InvalidInputError({ key: "error.search.limit", values: { max: MAX_SEARCH_LIMIT } });
-  }
-  return limit;
-}
-
 /** A Passage a Citation names, with its Document: what the Citation check needs. */
 export interface CitationSource {
   passageId: string;
@@ -602,6 +555,8 @@ export interface DocumentsOptions {
    * picture can't be read here.
    */
   decodePicture?(bytes: Uint8Array): Promise<Uint8Array | null>;
+  /** Whether a check runs, which the reading of pictures in files waits for (#5038). */
+  checking?(): boolean;
   /** How many scans are read at once (./processor, `scansAtOnce`). */
   scansAtOnce?: number;
   /** The password kept for a locked PDF (./pdfPasswords, #763); undefined when none is. */
@@ -767,6 +722,7 @@ export function createDocuments(options: DocumentsOptions) {
     unreadPages,
     ownFileOf,
     blockedAt: (path) => library.blocked(path),
+    shown: (row) => refusedReads.shown(row),
   });
 
   const find = (id: string) =>
@@ -1069,61 +1025,14 @@ export function createDocuments(options: DocumentsOptions) {
   const insertPassages = (id: string, hash: string, passages: ProcessedPassage[]) =>
     insertPassagesFast(db, index, now, id, hash, passages);
 
-  /** Whether a Document's live Passages are exactly these, in order. */
-  function samePassages(documentId: string, passages: readonly ProcessedPassage[]): boolean {
-    const live = db.all<{
-      position: number;
-      page_from: number | null;
-      page_to: number | null;
-      window_from: number;
-      window_to: number;
-      text: string;
-    }>(
-      `SELECT position, page_from, page_to, window_from, window_to, text FROM passages
-       WHERE document_id = ? AND deleted_at IS NULL ORDER BY position`,
-      [documentId],
-    );
-    return (
-      live.length === passages.length &&
-      live.every((stored, index) => {
-        const passage = passages[index] as ProcessedPassage;
-        return (
-          stored.position === passage.position &&
-          stored.page_from === passage.pageFrom &&
-          stored.page_to === passage.pageTo &&
-          stored.window_from === passage.windowFrom &&
-          stored.window_to === passage.windowTo &&
-          stored.text === passage.text
-        );
-      })
-    );
-  }
+  const pictureStore = createPictureStore({
+    db,
+    now,
+    insertPassages,
+    citedUnits: options.citedUnits,
+  });
 
-  /**
-   * How re-reading a PDF changed the text of its pages: not at all, only by
-   * joining wrapped lines, or otherwise.
-   */
-  function pageTextChange(
-    documentId: string,
-    contentHash: string,
-    pages: readonly PageText[],
-  ): "same" | "wraps" | "changed" {
-    const stored = db.all<{ page: number | null; text: string }>(
-      `SELECT page, text FROM document_pages
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
-      [documentId, contentHash],
-    );
-    if (stored.length !== pages.length) return "changed";
-    let changed = false;
-    for (const [index, unit] of pages.entries()) {
-      const earlier = stored[index] as { page: number | null; text: string };
-      if (earlier.page !== unit.page) return "changed";
-      if (earlier.text === unit.text) continue;
-      if (!onlyCjkLineWrapChange(earlier.text, unit.text)) return "changed";
-      changed = true;
-    }
-    return changed ? "wraps" : "same";
-  }
+  const { samePassages, pageTextChange, passagesFitPages } = createStoredText(db, pictureStore);
 
   /**
    * Joins the stored Passages' wrapped lines in place, so their ids, vectors
@@ -1146,31 +1055,6 @@ export function createDocuments(options: DocumentsOptions) {
       changed = true;
     }
     if (changed) reindexPassages(documentId);
-  }
-
-  /**
-   * Whether the stored Passages still run through the pages' text from start
-   * to end, as a join keeps them: a Passage read from an older, shorter scan
-   * leaves the rest uncovered.
-   */
-  function passagesFitPages(documentId: string, pages: readonly PageText[]): boolean {
-    const text = laidOut(pages);
-    if (text === "") return false;
-    const rows = db.all<{ text: string }>(
-      "SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
-      [documentId],
-    );
-    if (rows.length === 0) return false;
-    let from = 0;
-    let end = 0;
-    for (const [index, row] of rows.entries()) {
-      const joined = joinCjkLineWraps(row.text);
-      const at = text.indexOf(joined, from);
-      if (at === -1 || (index === 0 && at !== 0)) return false;
-      from = at;
-      end = at + joined.length;
-    }
-    return end === text.length;
   }
 
   /**
@@ -1258,11 +1142,9 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
-      const result = withNewDamage(
+      const result = pictureStore.keep(
         row,
-        () => indexedStatus(row) !== null,
-        read,
-        job.readHiddenSheets === true,
+        withNewDamage(row, () => indexedStatus(row) !== null, read, job.readHiddenSheets === true),
       );
       taken = result;
       indexName(row.id, row.name, row.aliases);
@@ -1397,7 +1279,9 @@ export function createDocuments(options: DocumentsOptions) {
       // Only a Document with no scanned page: a Passage of a scan would take a joined line
       // its page never took.
       const joinable =
-        coversText && result.outcome === "ready" && result.pages.every((unit) => !unit.label?.scan);
+        coversText &&
+        result.outcome === "ready" &&
+        result.pages.every(({ label }) => !label?.scan && !label?.figures);
       if (
         reread &&
         row.processing_version >= HAN_CURRENT_SINCE &&
@@ -1884,7 +1768,14 @@ export function createDocuments(options: DocumentsOptions) {
     onEarly(job, result) {
       if (underWay(find(job.documentId))) settle(job, result, true);
     },
-    onResult: (job, result) => settle(job, result, false),
+    onResult(job, result) {
+      try {
+        settle(job, result, false);
+      } catch (error) {
+        scanProgress.delete(job.documentId);
+        refusedReads.add(job.documentId, error);
+      }
+    },
     onMetadata(job, result) {
       metadataQueued = false;
       if (result.outcome === "read") {
@@ -1942,7 +1833,7 @@ export function createDocuments(options: DocumentsOptions) {
     onDiscard: (documentId, contentHash) => textCopies.forget({ documentId, contentHash }),
     onFailed: (documentId, contentHash, error) =>
       handleStagedFailure(
-        { db, now, forget: textCopies.forget, announce, reportError },
+        { db, now, forget: textCopies.forget, announce, reportError, refuse: refusedReads.add },
         documentId,
         contentHash,
         error,
@@ -1958,6 +1849,8 @@ export function createDocuments(options: DocumentsOptions) {
     const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
     const recorded = record(job, result, staged);
     if (recorded === undefined) return; // deleted, or queued again, while processing
+    refusedReads.stored(job.documentId);
+    pictures?.again(job.documentId);
     const { status, replaced } = recorded;
     // Any vectors from an earlier processing went with the old Passages.
     if (replaced) vectors.removeDocument(job.documentId);
@@ -1993,6 +1886,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (!(status === "embedding" && embedding.enqueue(job.documentId))) {
       announce(job.documentId);
     }
+    pictures?.wake();
     if (status === "waiting-for-model") model.ensure();
     if (model.isSwitching?.() && status === "ready") {
       if (!isPaused(job.documentId)) {
@@ -2020,20 +1914,29 @@ export function createDocuments(options: DocumentsOptions) {
     finishSettle(job, result, early, false);
   }
 
+  const pictures =
+    textRecognition &&
+    createPictureQueue({
+      store: pictureStore,
+      textRecognition,
+      busy: () => !processor.isIdle() || !embedding.isIdle() || options.checking?.() === true,
+      stillReading: () => stillReading.all().map(({ documentId }) => documentId),
+      password: async (id) => options.pdfPassword?.(id),
+      onlineOnly: onlineOnlyAt,
+      added(id) {
+        vectors.restoreDocument(id);
+        embedWithCurrentModel(true, [id]);
+        announce(id, true);
+      },
+      log,
+      reportError,
+    });
+
   const observedVersions = createObservedVersionTracker({
     stateOf: (id) => processor.stateOf(id),
     prioritize: (id) => processor.prioritize(id),
-    markQueuedIfNeeded: (id) => {
-      const row = find(id);
-      if (!row || (row.status === "queued" && row.failure_reason === null)) return;
-      db.run(
-        `UPDATE documents SET status = 'queued', failure_reason = NULL, failure_message = NULL,
-           updated_at = ? WHERE id = ?`,
-        [now(), id],
-      );
-      announce(id);
-    },
-    process,
+    toQueued: (id) => (writeQueued(db, now, id) ? () => announce(id) : () => {}),
+    toProcess,
   });
   /** Documents whose metadata job didn't read their metadata this session (see `readNextMetadata`). */
   const metadataSkipped = new Set<string>();
@@ -2066,8 +1969,8 @@ export function createDocuments(options: DocumentsOptions) {
       [BigInt(METADATA_VERSION), JSON.stringify([...metadataSkipped])],
     );
     if (!row) return;
-    const firstUnit = db.get<{ text: string }>(
-      `SELECT text FROM document_pages
+    const firstUnit = db.get<UnitRow>(
+      `SELECT page, text, kind, label, anchors FROM document_pages
        WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
        ORDER BY page LIMIT 1`,
       [row.id, row.content_hash],
@@ -2079,33 +1982,57 @@ export function createDocuments(options: DocumentsOptions) {
       kind: row.kind as DocumentKind,
       file: row.path,
       contentHash: row.content_hash,
-      firstUnit: firstUnit?.text ?? null,
+      firstUnit: firstUnit ? ownPart(toUnitText(firstUnit)).text : null,
     });
   }
 
   /**
-   * Queues a Document for processing, replacing a job not yet started. A
-   * paused Linked folder's Documents wait, queued, until it is resumed. A
-   * failure recorded with it is forgotten: the result decides again.
+   * Writes that a Document is to be processed. What it returns queues it, replacing a job not yet
+   * started: called once the write is saved, so nothing is read from a path the Library didn't
+   * store (#4961). A paused Linked folder's Documents wait, queued, until it is resumed.
    */
-  function process(id: string, priority = false, keepObserved = false): void {
+  function toProcess(id: string, priority = false, keepObserved = false): () => void {
     const row = find(id);
-    if (!row) return;
-    if (!keepObserved) observedVersions.forget(id);
-    const cancelledHash = chunkedRecorder.cancel(id);
-    processor.cancel(id);
-    stillReading.forget(id);
-    if (row.processing_version === 0) clearStaged(db, now, id, textCopies.forget, cancelledHash);
-    if (row.status !== "queued" || row.failure_reason !== null) {
-      db.run(
-        `UPDATE documents SET status = 'queued', failure_reason = NULL, failure_message = NULL,
-           updated_at = ? WHERE id = ?`,
-        [now(), id],
-      );
-      announce(id);
-    }
-    if (!isPaused(id)) processor.enqueue(jobFor(row, priority));
+    if (!row) return () => {};
+    const queuedAnew = db.transaction(() => {
+      if (row.processing_version === 0) {
+        clearStaged(db, now, id, textCopies.forget, chunkedRecorder.recording(id));
+      }
+      return writeQueued(db, now, id);
+    });
+    return () => {
+      refusedReads.forget(id);
+      if (!keepObserved) observedVersions.forget(id);
+      chunkedRecorder.cancel(id);
+      processor.cancel(id);
+      stillReading.forget(id);
+      if (queuedAnew) announce(id);
+      if (!isPaused(id)) processor.enqueue(jobFor(row, priority));
+    };
   }
+
+  const process = (id: string, priority = false, keepObserved = false): void =>
+    toProcess(id, priority, keepObserved)();
+
+  function readInBackground(): void {
+    readNextMetadata();
+    pictures?.wake();
+  }
+
+  const refusedReads = createRefusedReads({
+    db,
+    now,
+    keptStatus: (id) => {
+      const row = find(id);
+      return row ? indexedStatus(row) : null;
+    },
+    announce,
+    readAgain(id) {
+      if (find(id)) process(id);
+      else refusedReads.forget(id);
+    },
+    reportError,
+  });
 
   /**
    * The stored Units (`document_pages` ids) Citations' checks read, as
@@ -2364,15 +2291,20 @@ export function createDocuments(options: DocumentsOptions) {
     readingSeconds: (files) => reading.seconds(files),
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
-      process: (id, changed, contentHash) => {
-        if (changed) savedAgain.changed(id);
+      toProcess: (id, changed, contentHash) => {
         const row = changed ? find(id) : undefined;
         const ownTranscript =
           row?.kind === "transcript" &&
           row.source_kind === "data-folder" &&
           row.meeting_mind_id !== null;
-        if (contentHash !== undefined) observedVersions.schedule(id, contentHash, ownTranscript);
-        else process(id, ownTranscript);
+        const queue =
+          contentHash === undefined
+            ? toProcess(id, ownTranscript)
+            : observedVersions.toRead(id, contentHash, ownTranscript);
+        return () => {
+          if (changed) savedAgain.changed(id);
+          queue();
+        };
       },
       stillQueued: (id, contentHash) => {
         if (contentHash !== undefined) observedVersions.noteInFlight(id, contentHash, false);
@@ -2433,7 +2365,7 @@ export function createDocuments(options: DocumentsOptions) {
           }
         }
         // Its Documents' metadata, if any is still to read, can be read again.
-        if (!paused) readNextMetadata();
+        if (!paused) readInBackground();
         if (model.isSwitching?.()) {
           if (paused) coordinator.onRebuildProgress();
           else coordinator.embedWithCurrentModel(true);
@@ -2476,13 +2408,13 @@ export function createDocuments(options: DocumentsOptions) {
                                        AND p.deleted_at IS NULL AND p.text GLOB ?))`,
       [now(), BigInt(HAN_CURRENT_SINCE), HAS_HAN, HAS_HAN],
     );
-    // A workbook with no text to search can still have left sheets unread (#740): one read
-    // before that was recorded is read again, once, unlike a ready workbook above.
+    // A workbook with no text to search can still have left sheets unread (#740), and a deck can
+    // hold all its words in diagrams or equations an older pipeline passed over (#5099).
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
-       WHERE deleted_at IS NULL AND kind = 'xlsx' AND status = 'no-text'
-         AND processing_version < ?`,
-      [now(), BigInt(CURRENT_SINCE.xlsx)],
+       WHERE deleted_at IS NULL AND kind IN ('pptx', 'xlsx') AND status = 'no-text'
+         AND processing_version < json_extract(?, '$.' || kind)`,
+      [now(), JSON.stringify(CURRENT_SINCE)],
     );
     // A file that failed as unreadable may be another kind than its name says, or a text in an
     // encoding an older pipeline refused (#4032): read once more, to say which.
@@ -2546,6 +2478,7 @@ export function createDocuments(options: DocumentsOptions) {
   // for want of it are read (#397).
   textRecognition?.onReady(() => {
     if (closed) return;
+    pictures?.wake();
     for (const { id, path } of db.all<{ id: string; path: string }>(
       `SELECT id, path FROM documents
        WHERE deleted_at IS NULL AND file_status = 'available'
@@ -2860,7 +2793,7 @@ export function createDocuments(options: DocumentsOptions) {
      */
     start(): void {
       library.start();
-      readNextMetadata();
+      readInBackground();
     },
 
     /**
@@ -3354,7 +3287,7 @@ export function createDocuments(options: DocumentsOptions) {
       };
     },
 
-    /** The scanned pages of a live Document's current version (see `CoreApi.readScannedText`). */
+    /** What was read from pictures in a live Document's current version (see `CoreApi.readScannedText`). */
     readScannedText(idInput: unknown): ScannedText {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
@@ -3364,7 +3297,8 @@ export function createDocuments(options: DocumentsOptions) {
         .all<UnitRow>(
           `SELECT page, text, kind, label, anchors FROM document_pages
            WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
-             AND json_extract(label, '$.scan.reader') IS NOT NULL
+             AND (json_extract(label, '$.scan.reader') IS NOT NULL
+                  OR json_extract(label, '$.picturesFrom') IS NOT NULL)
            ORDER BY page`,
           [row.id, row.content_hash],
         )
@@ -3372,13 +3306,18 @@ export function createDocuments(options: DocumentsOptions) {
       return {
         documentId: row.id,
         contentHash: row.content_hash,
-        pages: units.map((unit) => ({
-          page: unit.page ?? 1,
-          text: unit.text,
-          label: unit.label ?? null,
-          anchors: unit.anchors ?? [],
-          unsure: unsureSpansIn(unit),
-        })),
+        pages: units.flatMap((unit) => {
+          const read = hasPictureText(unit) ? picturePart(unit)?.unit : unit;
+          if (!read) return [];
+          const { text, label = null, anchors } = read;
+          return {
+            page: unit.page ?? 1,
+            text,
+            label,
+            anchors: anchors ?? [],
+            unsure: unsureSpansIn(read),
+          };
+        }),
       };
     },
 
@@ -3448,7 +3387,7 @@ export function createDocuments(options: DocumentsOptions) {
             continue;
           }
           pictured = true;
-          for (const [from, to] of figure.unsure ?? []) {
+          for (const [from, to] of hasPictureText(unit) ? [] : (figure.unsure ?? [])) {
             if (covers(start + from, start + to)) unsure.push(unit.text.slice(from, to));
           }
         }
@@ -3646,7 +3585,7 @@ export function createDocuments(options: DocumentsOptions) {
           stat: options.linkedFolders.stat,
           find,
           hasJob: (documentId) => processor.has(documentId),
-          scheduleObserved: observedVersions.schedule,
+          toReadObserved: observedVersions.toRead,
           noteInFlight: observedVersions.noteInFlight,
           noteHashed: library.noteHashed,
           announce,
@@ -4262,7 +4201,7 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
       // A scan with no text is read again too (#763): its text recognition may now be ready.
-      if (!failedNow(row) && row.status !== "no-text") {
+      if (!failedNow(refusedReads.shown(row)) && row.status !== "no-text") {
         throw new InvalidInputError({ key: "error.document.notFailed" });
       }
       if (row.file_status !== "available") {
@@ -4568,9 +4507,11 @@ export function createDocuments(options: DocumentsOptions) {
       if (fingerprintTurn) clearTimeout(fingerprintTurn);
       fingerprintsFilled = null;
       library.close();
+      pictures?.close();
       coordinator.close();
       embedding.close();
       processor.close();
+      refusedReads.close();
       reading.close();
       // Closed in good order, a Document being read is read again at the next start; one
       // still "extracting" then is one whose reading stopped the app (see `unfinished`).

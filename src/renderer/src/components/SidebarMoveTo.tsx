@@ -1,13 +1,24 @@
 import { moveIntoFolder } from "../folderDrag";
 import { itemsOf, type MoveItems } from "../moves";
-import { nameOfMoved, useSidebarMove } from "../sidebarMoves";
+import { useSelection } from "../selection";
+import { nameOfMoved, titleOfMoved, useSidebarMove } from "../sidebarMoves";
 import { useAppStore } from "../store";
 import { MoveToPicker } from "./MoveToPicker";
 
-const moveThere = (items: MoveItems, folderId: string | null) => moveIntoFolder(items, folderId);
+// Several chosen to move together are done with, as after a drag.
+const doneWith = (items: MoveItems) => {
+  const { mindIds, documentIds } = itemsOf(items);
+  if (mindIds.length + documentIds.length > 1) useSelection.getState().clear();
+};
 
-const moveIntoNew = (items: MoveItems, name: string) =>
-  useAppStore.getState().createFolder(items, name);
+const moveThere = (items: MoveItems, folderId: string | null) => {
+  doneWith(items);
+  return moveIntoFolder(items, folderId);
+};
+
+const moveIntoNew = async (items: MoveItems, name: string) => {
+  if (await useAppStore.getState().createFolder(items, name)) doneWith(items);
+};
 
 const moveFolderThere = (folderId: string, parentId: string | null) =>
   useAppStore.getState().moveFolder(folderId, parentId);
@@ -36,6 +47,7 @@ export function SidebarMoveTo() {
     <MoveToPicker
       anchor={request.anchor}
       name={moving ? moving.name : nameOfMoved(request.items)}
+      title={mindIds.length + documentIds.length > 1 ? titleOfMoved(request.items) : undefined}
       current={moving ? moving.parentId : folders.size === 1 ? (current ?? null) : undefined}
       forFolder={moving}
       onChoose={(folderId) =>

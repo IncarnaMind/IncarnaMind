@@ -251,6 +251,20 @@ export function unlinkedReplyCitationState(
     : { check: "cant-check", checkReason: "document-removed" };
 }
 
+/** The report on a Citation with nothing to show for it, but for what is `given`. */
+export const uncheckedCitation = (
+  cite: string,
+  given: Partial<Omit<AgentCheckedCitation, "cite">> = {},
+): AgentCheckedCitation => ({
+  cite,
+  check: "unknown",
+  document: null,
+  location: null,
+  quote: null,
+  changed: false,
+  ...given,
+});
+
 /** Builds the report and Citation for a reply token whose Document is no longer live (#4256). */
 export function unlinkedReplyCitationEntry(
   token: string,

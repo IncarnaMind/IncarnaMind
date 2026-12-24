@@ -226,6 +226,8 @@ export interface CoreEvents {
   "rateLimit.waiting": RateLimitWaiting;
   /** How far a Mind's `checkReferences` is: `done` of `total` entries looked up. */
   "referenceCheck.progress": { mindId: string; done: number; total: number };
+  /** `exportNotes` has written or failed `done` of `total` Notes. */
+  "notesExport.progress": { exportId: string; done: number; total: number };
   /** `importReferences` has matched `done` of `total` references. */
   "references.importProgress": { done: number; total: number };
   /** The ChatGPT sign-in changed: started, finished, signed out, or expired. */

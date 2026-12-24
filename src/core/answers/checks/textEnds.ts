@@ -1,0 +1,72 @@
+/** How the text being checked begins and ends, which is where it says its date and who wrote it. */
+import * as Y from "yjs";
+import { perNote } from "../../../shared/memo";
+import { verificationOf } from "../../../shared/verification";
+import { replyTurnIdOf } from "../../agents/askedChecks";
+import { type ClaimCheckResult, NOTE_TAB_NODE } from "../../api";
+import type { MindContent } from "../../mindContent";
+import { textBlocks } from "../../proposals/write";
+import { checkedWords, firstOf, lastOf } from "./checkedWords";
+import type { ClaimCheckRequest } from "./claimCheck";
+import { clipLabel } from "./figureOccurrences";
+
+/** `ends` is absent when `begins` holds the whole text; "…" stands where either is cut. */
+export interface TextEnds {
+  begins: string;
+  ends?: string;
+}
+
+const BEGINS = 300;
+const ENDS = 100;
+
+/** None for a workbook, nor for a Note of several tabs, each a text of its own. */
+export const textEndsIn = perNote((blocks: Y.XmlFragment): TextEnds | null => {
+  const read = checkedWords(blocks);
+  if (!read) return null;
+  const isTab = (block: unknown) =>
+    block instanceof Y.XmlElement && block.nodeName === NOTE_TAB_NODE;
+  if (blocks.toArray().filter(isTab).length > 1) return null;
+  const all = textBlocks(blocks);
+  const wordsAt = (at: number): string => {
+    const block = all[at];
+    return block ? read(block) : "";
+  };
+  let begins = "";
+  let next = 0;
+  for (; next < all.length && begins.length <= BEGINS + ENDS; next++)
+    begins = [begins, wordsAt(next)].filter(Boolean).join("\n");
+  if (begins.length <= BEGINS + ENDS) return begins === "" ? null : { begins };
+  let ends = "";
+  for (let at = all.length - 1; at >= next && ends.length <= ENDS; at--)
+    ends = [wordsAt(at), ends].filter(Boolean).join("\n");
+  if (ends.length <= ENDS) ends = [begins, ends].filter(Boolean).join("\n");
+  return { begins: firstOf(begins, BEGINS), ends: lastOf(ends, ENDS) };
+});
+
+type Check = (request: ClaimCheckRequest) => Promise<ClaimCheckResult>;
+
+const isFileCheck = (blocks: Y.XmlFragment) =>
+  blocks.doc !== null && verificationOf(blocks.doc) !== null;
+
+export function createTextEnds(
+  content: Pick<MindContent, "read">,
+  titleOf: (targetId: string) => string,
+) {
+  const of = (targetId: string) => content.read(targetId, textEndsIn);
+  return {
+    /** With a Note's own title first, as a page of its check gives it too; none for an AI's reply. */
+    outside(targetId: string): TextEnds | null {
+      const ends = replyTurnIdOf(targetId) === null ? of(targetId) : null;
+      if (!ends || content.read(targetId, isFileCheck)) return ends;
+      const title = clipLabel(titleOf(targetId));
+      if (title === "" || ends.begins.startsWith(title)) return ends;
+      return { ...ends, begins: `${title}\n${ends.begins}` };
+    },
+    given:
+      (check: Check): Check =>
+      (request) => {
+        const textEnds = request.mindId === undefined ? null : of(request.mindId);
+        return check(textEnds ? { ...request, textEnds } : request);
+      },
+  };
+}

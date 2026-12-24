@@ -40,6 +40,7 @@ export const NO_READING_REASONS: ReadonlySet<ClaimCheckFailure> = new Set([
   "working-not-sent",
   "sentence-figures-not-read",
   "evidence-unkept",
+  "cites-itself",
   "library-unsettled",
 ]);
 

@@ -20,7 +20,7 @@ const { stopCheck, useChecks } = await import("../../src/renderer/src/checks");
 
 beforeEach(() => {
   cancelled.length = 0;
-  useChecks.setState({ running: {}, background: {} });
+  useChecks.setState({ running: {} });
 });
 
 // protects=#3906 Stop on a Check waiting for its Documents stops its request and ends its running state at once, while Stop on a running check leaves that to the run's end; fails_when=the waiting Check stays shown as running after Stop, or a running check loses its state before it unwinds

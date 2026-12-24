@@ -7,7 +7,7 @@ import {
   type NodeJSON,
   toMarkdown,
 } from "../../src/core/answers/blocks";
-import { buildQuestionContext } from "../../src/core/answers/context";
+import { readMind } from "../../src/core/answers/context";
 import { headingEntries, type ReadOptions, readBlock, readBlocks } from "../../src/core/mindText";
 import { tableCellRanges } from "../../src/shared/markdownTables";
 
@@ -220,8 +220,8 @@ describe("a Block as the text Question context shows the model", () => {
   });
 });
 
-describe("Question context", () => {
-  test("Notes and Questions are the User's words, Answers the model's; what is switched off or failed is left out", () => {
+describe("the Note as the AI reads it", () => {
+  test("earlier Questions and Answers are marked as such; what is switched off or failed is left out", () => {
     const fragment = fragmentOf(
       { type: "heading", attrs: { level: 1 }, content: [text("Tides")] },
       { type: "paragraph", attrs: { includeInContext: false }, content: [text("Private.")] },
@@ -241,14 +241,9 @@ describe("Question context", () => {
       { type: "answer", attrs: { status: "failed" }, content: [paragraph(text("No."))] },
       { type: "question", content: [text("And neap tides?")] },
     );
-    expect(buildQuestionContext(fragment, 7)).toEqual({
-      question: "And neap tides?",
-      messages: [
-        { role: "user", content: "# Tides\n\nSpring **tides** are strong.\n\nWhen are they?" },
-        { role: "assistant", content: "At new moon [Tides, p. 2]" },
-        { role: "user", content: "Failed one?\n\nAnd neap tides?" },
-      ],
-    });
+    expect(readMind(fragment, "Tides", null).section().text).toContain(
+      "# Tides\n\nSpring **tides** are strong.\n\n<question>When are they?</question>\n\n<answer>\nAt new moon [Tides, p. 2]\n</answer>\n\n<question>Failed one?</question>\n\n<question>And neap tides?</question>",
+    );
   });
 });
 

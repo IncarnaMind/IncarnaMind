@@ -2,7 +2,7 @@
  * PowerPoint (.pptx) → Units: one per slide, in presentation order, so a
  * slide's Unit number is its slide number. A Unit holds the slide's title,
  * its text boxes, tables (a row per line, cells separated by tabs), charts'
- * titles, series and categories, and images' alt text, then, after a blank
+ * titles, series and categories, SmartArt's words and images' alt text, then, after a blank
  * line, its speaker notes, which count as part of the slide (ADR-0011).
  * Anchors mark the title, each shape, table row, chart and image, and the
  * notes, so the viewer and the prompt can tell the notes apart.
@@ -12,7 +12,16 @@
  * office-formats spike.
  */
 import { type TextUnit, UnitBuilder } from "../../../shared/units";
-import { cellTable, headingRowsOf, isFigure, shiftedDigits } from "../tableCells";
+import { cellTable, headingRowsOf, isFigure } from "../tableCells";
+import {
+  diagramLines,
+  hasTypedBoxes,
+  hasTypedLabels,
+  paragraphs,
+  placeholderType,
+  textBoxesIn,
+} from "./drawingText";
+import type { ShownImage } from "./drawnPicture";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { chartText as readChartText } from "./officeChart";
 import {
@@ -22,7 +31,16 @@ import {
   type Relationships,
   relationshipOfType,
 } from "./officePackage";
-import { child, descendants, elements, local, parseXml, textOf, type XmlElement } from "./xml";
+import {
+  groupPlacing,
+  numberAttr,
+  type Placing,
+  placeOf,
+  type Rect,
+  SLIDE,
+  shownAs,
+} from "./pptxPlaces";
+import { child, descendants, elements, parseXml, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
 
 const REL_SLIDE = "/slide";
@@ -32,39 +50,6 @@ const REL_CHART = "/chart";
 
 /** A merge flag as DrawingML writes it: "1", or "true" in files that spell booleans out. */
 const mergedAttr = (value: string | undefined) => value === "1" || value === "true";
-
-/** A run's text, digits set raised or lowered written as Unicode's superscript or subscript digits. */
-function runText(run: XmlElement): string {
-  const text = textOf(child(run, "a:t") ?? run);
-  const baseline = Number(child(run, "a:rPr")?.attrs.baseline ?? 0);
-  return baseline === 0 || !Number.isFinite(baseline) ? text : shiftedDigits(text, baseline > 0);
-}
-
-/** A DrawingML text body (a:txBody or p:txBody) as lines, one per paragraph. */
-function paragraphs(txBody: XmlElement): string[] {
-  return elements(txBody)
-    .filter((each) => each.name === "a:p")
-    .map((paragraph) =>
-      elements(paragraph)
-        .map((run) =>
-          run.name === "a:br"
-            ? "\n"
-            : run.name === "a:r" || run.name === "a:fld"
-              ? runText(run)
-              : "",
-        )
-        .join("")
-        .trim(),
-    )
-    .filter(Boolean);
-}
-
-const placeholderType = (shape: XmlElement): string | undefined => {
-  const nv = elements(shape).find((each) => local(each.name).startsWith("nv"));
-  const nvPr = nv && child(nv, "p:nvPr");
-  const ph = nvPr && child(nvPr, "p:ph");
-  return ph ? (ph.attrs.type ?? "body") : undefined;
-};
 
 /**
  * Where a box sits on its slide, as the file places it: its left and top edges and its width and
@@ -100,11 +85,13 @@ export interface SlideOutline {
   /** Each chart's text: title, series and categories. */
   charts: string[];
   /** Images, as parts of the package, with their alt text and where each sits. */
-  images: { part: string; alt: string; place: SlidePlace | null }[];
+  images: (ShownImage & { place: SlidePlace | null })[];
   /** The speaker notes, as paragraphs. */
   notes: string[];
   /** Every box of the slide in the file's order (its z-order), each with where it sits. */
   boxes: SlideBox[];
+  /** What the slide says that its Unit doesn't hold, which a check names as not read (#5099). */
+  unread?: { charts: number; textBoxes: number };
 }
 
 interface DeckRow {
@@ -117,63 +104,47 @@ interface Collected {
   title: string | null;
   blocks: string[][];
   tables: DeckRow[][];
-  images: { part: string; alt: string; place: Rect | null }[];
+  images: (ShownImage & { place: Rect | null })[];
   charts: string[];
+  /** SmartArt, each with the block its words go into once its parts are read. */
+  diagrams: { relIds: XmlElement; block: string[] }[];
+  /** Charts of the kinds PowerPoint 2016 added (waterfall, funnel…), which aren't read. */
+  newerCharts: number;
   /** Each box in the file's order: which of the lists above it is, and where it sits. */
   boxes: { kind: SlideBox["kind"]; at: number; place: Rect | null }[];
 }
 
-/** A rectangle in a slide's own units (EMU), as the slide's shape tree places it. */
-interface Rect {
-  x: number;
-  y: number;
-  cx: number;
-  cy: number;
+/**
+ * A frame's embedded object (a worksheet, an equation of an older Office) by the picture of it the
+ * file keeps, and SmartArt and newer charts, which stand beside the tables and charts of `collect`.
+ */
+function collectFrame(
+  frame: XmlElement,
+  rels: Relationships,
+  into: Collected,
+  place: Rect | null,
+): void {
+  for (const relIds of descendants(frame, "dgm:relIds")) {
+    const block: string[] = [];
+    into.boxes.push({ kind: "text", at: into.blocks.length, place });
+    into.blocks.push(block);
+    into.diagrams.push({ relIds, block });
+  }
+  into.newerCharts += descendants(frame, "cx:chart").length;
+  for (const picture of descendants(frame, "p:pic")) collectPicture(picture, rels, into, place);
 }
 
-/** How a group maps its children's rectangles to its parent's: the identity at the slide itself. */
-type Placing = (rect: Rect) => Rect;
-const SLIDE: Placing = (rect) => rect;
-
-const numberAttr = (element: XmlElement | undefined, name: string): number | null => {
-  const value = Number(element?.attrs[name]);
-  return element && Number.isFinite(value) ? value : null;
-};
-
-/** A transform's rectangle (a:off and a:ext), or its children's (a:chOff and a:chExt). */
-function rectOf(xfrm: XmlElement | undefined, children = false): Rect | null {
-  const off = xfrm && child(xfrm, children ? "a:chOff" : "a:off");
-  const ext = xfrm && child(xfrm, children ? "a:chExt" : "a:ext");
-  const x = numberAttr(off, "x");
-  const y = numberAttr(off, "y");
-  const cx = numberAttr(ext, "cx");
-  const cy = numberAttr(ext, "cy");
-  return x === null || y === null || cx === null || cy === null ? null : { x, y, cx, cy };
-}
-
-/** A shape's own rectangle on the slide, its groups' transforms applied; null where it has none. */
-function placeOf(shape: XmlElement, placing: Placing): Rect | null {
-  const properties = child(shape, "p:spPr") ?? child(shape, "p:grpSpPr");
-  const xfrm = properties ? child(properties, "a:xfrm") : child(shape, "p:xfrm");
-  const rect = rectOf(xfrm);
-  return rect ? placing(rect) : null;
-}
-
-/** How a group places its children: their rectangles mapped from its child space to its own. */
-function groupPlacing(group: XmlElement, placing: Placing): Placing {
-  const xfrm = child(child(group, "p:grpSpPr") ?? group, "a:xfrm");
-  const outer = rectOf(xfrm);
-  const inner = rectOf(xfrm, true);
-  if (!outer || !inner) return placing;
-  const sx = inner.cx === 0 ? 1 : outer.cx / inner.cx;
-  const sy = inner.cy === 0 ? 1 : outer.cy / inner.cy;
-  return (rect) =>
-    placing({
-      x: outer.x + (rect.x - inner.x) * sx,
-      y: outer.y + (rect.y - inner.y) * sy,
-      cx: rect.cx * sx,
-      cy: rect.cy * sy,
-    });
+function collectPicture(
+  picture: XmlElement,
+  rels: Relationships,
+  into: Collected,
+  place: Rect | null,
+): void {
+  const blip = descendants(picture, "a:blip")[0];
+  const rel = blip && rels.get(blip.attrs["r:embed"] ?? "");
+  const alt = descendants(picture, "p:cNvPr")[0]?.attrs.descr ?? "";
+  if (rel?.type.endsWith(REL_IMAGE))
+    into.images.push({ part: rel.target, alt, place, ...shownAs(picture) });
 }
 
 /** Walks a shape tree in document order (z-order), into groups. */
@@ -234,14 +205,20 @@ function collect(
             into.charts.push(rel.target);
           }
         }
+        collectFrame(shape, rels, into, place);
         break;
       }
-      case "p:pic": {
-        const blip = descendants(shape, "a:blip")[0];
-        const rel = blip && rels.get(blip.attrs["r:embed"] ?? "");
-        const alt = descendants(shape, "p:cNvPr")[0]?.attrs.descr ?? "";
-        if (rel?.type.endsWith(REL_IMAGE))
-          into.images.push({ part: rel.target, alt, place: placeOf(shape, placing) });
+      case "p:pic":
+        collectPicture(shape, rels, into, placeOf(shape, placing));
+        break;
+      case "mc:AlternateContent": {
+        // The newer form holds the words; the fallback is a picture of them or "not available".
+        const found = () => into.boxes.length + into.images.length + into.newerCharts;
+        const before = found();
+        for (const name of ["mc:Choice", "mc:Fallback"]) {
+          const form = child(shape, name);
+          if (form && found() === before) collect(form, rels, into, placing);
+        }
         break;
       }
     }
@@ -249,9 +226,13 @@ function collect(
 }
 
 /** A chart's title, series names, and categories with their values, from the chart's caches. */
-async function chartText(zip: ZipArchive, part: string): Promise<string> {
+async function chartText(pkg: OfficePackage, zip: ZipArchive, part: string) {
   const xml = await zip.readText(part);
-  return xml ? readChartText(xml) : "";
+  if (!xml) return { text: "", typed: false };
+  return {
+    text: readChartText(xml),
+    typed: hasTypedLabels(parseXml(xml)) || (await hasTypedBoxes(pkg, part)),
+  };
 }
 
 /** Alt text that is only a file name ("image1.png"), which some writers put there. */
@@ -308,9 +289,13 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       tables: [],
       images: [],
       charts: [],
+      diagrams: [],
+      newerCharts: 0,
       boxes: [],
     };
     if (tree) collect(tree, rels, collected);
+    for (const { relIds, block } of collected.diagrams)
+      block.push(...(await diagramLines(zip, relIds, rels)));
     for (const rows of collected.tables) {
       // A merge repeats the text it continues down the body's rows, not into another heading row,
       // and never a figure, which would count twice.
@@ -342,9 +327,11 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
 
     const notesRel = relationshipOfType(rels, REL_NOTES);
     const notes: string[] = [];
+    let notesBoxes = 0;
     if (notesRel) {
       const notesXml = await zip.readText(notesRel.target);
       const notesTree = notesXml && descendants(parseXml(notesXml), "p:spTree")[0];
+      if (notesTree) notesBoxes = textBoxesIn(notesTree);
       for (const shape of notesTree ? descendants(notesTree, "p:sp") : []) {
         if (placeholderType(shape) !== "body") continue;
         const txBody = child(shape, "p:txBody");
@@ -363,7 +350,12 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       }
     }
     const charts: string[] = [];
-    for (const chart of collected.charts) charts.push(await chartText(zip, chart));
+    let typedCharts = 0;
+    for (const chart of collected.charts) {
+      const { text, typed } = await chartText(pkg, zip, chart);
+      charts.push(text);
+      if (typed) typedCharts++;
+    }
     for (const [at, text] of charts.entries()) builder.add(text, `chart${at + 1}`);
     collected.images.forEach((image, at) => {
       if (image.alt && !FILE_NAME.test(image.alt)) builder.add(image.alt, `image${at + 1}`);
@@ -405,7 +397,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       number,
       hidden,
       title: collected.title,
-      blocks: collected.blocks,
+      blocks: collected.blocks.filter((lines) => lines.length > 0),
       tables: collected.tables.map((rows) => rows.map((row) => row.cells)),
       charts: charts.filter(Boolean),
       images: collected.images.map((image) => ({ ...image, place: shareOf(image.place) })),
@@ -414,6 +406,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
         const lines = linesOf(box.kind, box.at);
         return lines.length > 0 ? [{ kind: box.kind, lines, place: shareOf(box.place) }] : [];
       }),
+      unread: { charts: collected.newerCharts + typedCharts, textBoxes: notesBoxes },
     });
   }
   return { units, slides, unreadable: pkg.unreadable };

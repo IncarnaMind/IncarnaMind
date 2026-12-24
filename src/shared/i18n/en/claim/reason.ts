@@ -15,6 +15,8 @@ export const messages = {
     "{detail} can’t read every Document in this search. Share the Folder in Settings › AI, or Move to…",
   "claim.reason.beyond-reach.unnamed":
     "Your AI can’t read every Document in this search. Share the Folder in Settings › AI, or Move to…",
+  "claim.reason.cites-itself":
+    "Your AI gave the text being checked as its own source. Check it again.",
   "claim.reason.consent-revoked": "Not checked: you turned off sending to this service.",
   "claim.reason.consent-widened": "Checks now send more than when you allowed them",
   "claim.reason.cost-cap": "Checking it could pass your monthly cap.",
@@ -82,9 +84,9 @@ export const messages = {
     "A figure here could be read more than one way, so it wasn’t checked.",
   "claim.reason.unread": "Verdict hidden: the model didn’t read your Documents.",
   "claim.reason.unsure-word":
-    "Can’t check this quote: the scan may have misread “{detail}”. Check it on the page.",
+    "Can’t check this quote: “{detail}” was read from a scan or picture. Compare it with the original.",
   "claim.reason.unsure-word.unnamed":
-    "Can’t check this quote: the scan may have misread a word in it. Check it on the page.",
+    "Can’t check this quote: it was read from a scan or picture. Compare it with the original.",
   "claim.reason.workbook-changed":
     "The workbook no longer gives this figure: ask again to work it out from it now.",
   "claim.reason.workbook-circular":

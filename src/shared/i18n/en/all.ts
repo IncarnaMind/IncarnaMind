@@ -34,6 +34,7 @@ export const messages = {
   "all.meeting.minutes": "{count} min",
   "all.meeting.underMinute": "under a minute",
   "all.more": "More for {name}",
+  "all.folderEmpty": "This Folder is empty.",
   "all.noMatches": "Nothing matches.",
   "all.open.command": "Open All",
   "all.open.keywords": "library documents notes made by ai meetings artifacts canvases files list",

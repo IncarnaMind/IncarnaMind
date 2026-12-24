@@ -4,6 +4,7 @@
  */
 import { createSliceYielder } from "../sliceYielder";
 import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
+import { typedOnto } from "./pdfTypedText";
 import { type DrawnPicture, drawnOn } from "./scan/pages";
 
 /** A picture's sides, as shares of its page's or slide's. */
@@ -17,7 +18,7 @@ export interface PictureShares {
 const MIN_AREA = 1 / 20;
 const MIN_SIDE = 1 / 10;
 /** A PDF's picture that fills its page is the page's background, or a scan under its own text. */
-const FILLS = 0.9;
+export const FILLS = 0.9;
 /** A page with no text and this many lines or shapes is drawn, not blank. */
 const DRAWN_SHAPES = 20;
 
@@ -30,6 +31,8 @@ export interface DrawnPage {
   pictures: number;
   /** Whether it draws enough to say something with no text on it. */
   drawn: boolean;
+  /** The text boxes and stamps put on it, without one that other pages show too (#5099). */
+  textBoxes: number;
 }
 
 /**
@@ -50,25 +53,30 @@ export async function pdfDrawnPages(
   });
   try {
     const document = await task.promise;
-    const pages = new Map<number, { large: DrawnPicture[]; shapes: number }>();
+    const pages = new Map<number, { large: DrawnPicture[]; shapes: number; typed: string[] }>();
     const yieldNow = createSliceYielder();
     for (let number = 1; number <= document.numPages; number++) {
       if (leftOut.has(number)) continue;
       await yieldNow();
       const page = await document.getPage(number);
       const { pictures, shapes } = await drawnOn(page, OPS);
+      const typed = await typedOnto(page, OPS);
       page.cleanup();
-      pages.set(number, { large: pictures.filter(couldHoldAChart), shapes });
+      pages.set(number, { large: pictures.filter(couldHoldAChart), shapes, typed });
     }
     const repeated = repeatedPictures([...pages.values()].map(({ large }) => large));
+    const typedOn = new Map<string, number>();
+    for (const { typed } of pages.values())
+      for (const words of new Set(typed)) typedOn.set(words, (typedOn.get(words) ?? 0) + 1);
     return new Map(
-      [...pages].map(([number, { large, shapes }]) => [
+      [...pages].map(([number, { large, shapes, typed }]) => [
         number,
         {
           pictures: large.filter(
             (picture) => !repeated(picture) && picture.width * picture.height < FILLS,
           ).length,
           drawn: large.length > 0 || shapes >= DRAWN_SHAPES,
+          textBoxes: typed.filter((words) => typedOn.get(words) === 1).length,
         },
       ]),
     );
@@ -82,9 +90,9 @@ export async function pdfDrawnPages(
  * it has met it a few times, and only then keeps one name for it ("g_…"), so the pages before are
  * told by the picture's own size in pixels.
  */
-function repeatedPictures(
-  pages: readonly (readonly DrawnPicture[])[],
-): (picture: DrawnPicture) => boolean {
+export function repeatedPictures(
+  pages: readonly (readonly Pick<DrawnPicture, "name" | "pixels">[])[],
+): (picture: Pick<DrawnPicture, "name" | "pixels">) => boolean {
   const shared = new Set(
     pages
       .flat()

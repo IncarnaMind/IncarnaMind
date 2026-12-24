@@ -66,7 +66,7 @@ import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
 import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
-import { readPlaces, type Skip } from "./paragraphPlaces";
+import { readPlaces } from "./paragraphPlaces";
 import { resultsOn } from "./placedResults";
 import { raisedReader, saidOf, wordsNow } from "./saidWords";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
@@ -107,8 +107,8 @@ export const ClaimCheck = Mark.create({
     extension.name === CLAIM_CHECK_MARK ? ySyncOf(CLAIM_CHECK_MARK) : {},
 });
 
-function computeClaimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
-  const raw = readPlaces(block, pos, skip);
+function computeClaimPlaces(block: ProseMirrorNode, pos: number) {
+  const raw = readPlaces(block, pos);
   const read = raisedReader(block, pos);
   const pieces: InlineTextPiece[] = [];
   let at = 0;
@@ -156,15 +156,15 @@ function computeClaimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
  */
 const zeroPlacesCache = new WeakMap<ProseMirrorNode, ReturnType<typeof computeClaimPlaces>>();
 
-export function claimPlaces(block: ProseMirrorNode, pos: number, skip?: Skip) {
-  if (pos === 0 && skip === undefined) {
+export function claimPlaces(block: ProseMirrorNode, pos: number) {
+  if (pos === 0) {
     const cached = zeroPlacesCache.get(block);
     if (cached) return cached;
     const computed = computeClaimPlaces(block, 0);
     zeroPlacesCache.set(block, computed);
     return computed;
   }
-  return computeClaimPlaces(block, pos, skip);
+  return computeClaimPlaces(block, pos);
 }
 
 /**

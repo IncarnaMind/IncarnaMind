@@ -1,8 +1,8 @@
 import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
 import type { RunGrant } from "./askedChecks";
-import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
-import { startSentClosestPlaces } from "./closestPlacesWiring";
+import { type ClosestPlacesTurnHandle, sentPlacesRequest } from "./closestPlacesTurn";
+import { cleanConversationText } from "./conversationFilesLinks";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
 import {
@@ -18,10 +18,18 @@ export const allDocumentsOfGrant = (grant: RunGrant | undefined): boolean =>
   ((grant?.kind === "check" || grant?.kind === "conversation") &&
     grant.narrow?.allDocuments === true);
 
+/** What the AI writes under a grant, cleaned as its conversation cleans it (#5080). */
+export const cleanWrittenOf =
+  (grant: RunGrant | undefined) =>
+  (text: string, mindId?: string): string =>
+    (grant?.kind === "conversation" && grant.cleanWritten?.(text, mindId)) || text;
+
 export interface ConversationFilesGrantHears {
   allDocuments?: boolean;
   lookupFile?(rawPath: string): ConversationFileLookup | null;
   libraryDir?(): string | null;
+  /** Text the AI writes into `mindId`, or a new Note, without the copies' paths and names (#5080). */
+  cleanWritten?(text: string, mindId?: string): string;
   /**
    * Lays the conversation's files out again for the request now running, as its send did, and
    * gives where each of `documentIds` now is (#4392).
@@ -60,6 +68,13 @@ export interface SentFilesEntry {
   closestTurn?: ClosestPlacesTurnHandle;
 }
 
+function withoutFiles(entry: SentFilesEntry): void {
+  entry.closestTurn?.cancel();
+  entry.filesDir = undefined;
+  entry.filesUnavailable = true;
+  entry.documentsReadable = false;
+}
+
 /** Builds `beforeSend`/`onBeforeSendFailed` hooks for `createSentHanding` when files mode is on. */
 export function sentFilesHooks<E extends SentFilesEntry>(
   filesHooks: ConversationFilesTurnHooks | undefined,
@@ -73,7 +88,10 @@ export function sentFilesHooks<E extends SentFilesEntry>(
       const allow = sameScope ? () => sameScope(entry) : undefined;
       if (allow && !allow()) return false;
       const allDocuments = isAllDocumentsTurn(entry);
-      startSentClosestPlaces(filesHooks, conversationId, pairingId, entry, allDocuments);
+      entry.closestTurn?.cancel();
+      entry.closestTurn = filesHooks.startClosestPlaces?.(
+        sentPlacesRequest(conversationId, pairingId, entry, allDocuments),
+      );
       const prepared = await filesHooks.prepare(
         conversationId,
         pairingId,
@@ -87,10 +105,7 @@ export function sentFilesHooks<E extends SentFilesEntry>(
         return false;
       }
       if (!prepared) {
-        entry.closestTurn?.cancel();
-        entry.filesDir = undefined;
-        entry.filesUnavailable = true;
-        entry.documentsReadable = false;
+        withoutFiles(entry);
         return true;
       }
       entry.closestTurn?.layoutReady();
@@ -99,29 +114,26 @@ export function sentFilesHooks<E extends SentFilesEntry>(
       entry.documentsReadable = (prepared.documentCount ?? 0) > 0;
       return true;
     },
-    onBeforeSendFailed: (entry) => {
-      entry.closestTurn?.cancel();
-      entry.filesDir = undefined;
-      entry.filesUnavailable = true;
-      entry.documentsReadable = false;
-    },
+    onBeforeSendFailed: withoutFiles,
   };
 }
 
-/** Builds the `lookupFile`, `libraryDir` and `layOutAgain` grant hooks for a conversation turn. */
+/** Builds the `lookupFile`, `libraryDir`, `cleanWritten` and `layOutAgain` grant hooks for a conversation turn. */
 export function filesTurnHears(
   filesHooks: ConversationFilesTurnHooks | undefined,
   conversationId: string,
   laidOutFor?: () => LaidOutFor,
 ): Pick<
   ConversationFilesGrantHears,
-  "lookupFile" | "libraryDir" | "layOutAgain" | "documentsLaidOut"
+  "lookupFile" | "libraryDir" | "cleanWritten" | "layOutAgain" | "documentsLaidOut"
 > {
   if (!filesHooks) return {};
   return {
     lookupFile: (rawPath) =>
       filesHooks.lookup(conversationId, rawPath, { includeHistorical: true }),
     libraryDir: () => filesHooks.libraryDir(conversationId),
+    cleanWritten: (text, mindId) =>
+      cleanConversationText(filesHooks, conversationId, mindId)?.(text, true) ?? text,
     documentsLaidOut: () => filesHooks.documentsLaidOut?.(conversationId) ?? [],
     ...(laidOutFor && {
       layOutAgain: async (documentIds: readonly string[]) => {
