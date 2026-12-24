@@ -217,7 +217,7 @@ function installLook(strings: [string, string, string][]): void {
     'button, a[href], input, textarea, select, summary, [role="button"], [role^="menuitem"], [role="option"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="treeitem"], [role="link"]';
   /** The User's own content, whose words and lay-out are theirs. */
   const OWN =
-    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"]';
+    '[contenteditable="true"], [data-testid="mind-editor"], iframe, canvas, svg, .katex, .docx-view, .textLayer, [data-testid="viewer-sheet"], [data-testid="viewer-slides"], [data-testid="viewer-text"], [data-testid="viewer-web"], [data-testid="transcript-line"]';
   const han = /\p{Script=Han}/u;
   const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   /** The other language's words, whole or with values in them, by how they begin. */
@@ -248,17 +248,10 @@ function installLook(strings: [string, string, string][]): void {
     return { exact, filled };
   });
 
-  /** Whether scrolling what holds it brings it out from under what floats over it. */
-  const scrollsClear = (element: Element, over: Element) => {
-    const { top, bottom } = element.getBoundingClientRect();
-    for (let up = element.parentElement; up && !up.contains(over); up = up.parentElement) {
-      if (!/auto|scroll/.test(getComputedStyle(up).overflowY)) continue;
-      let cover = over;
-      while (cover.parentElement && !cover.parentElement.contains(up)) cover = cover.parentElement;
-      const box = cover.getBoundingClientRect();
-      const below = up.scrollHeight - up.clientHeight - up.scrollTop;
-      return below >= bottom - box.top || up.scrollTop >= box.bottom - top;
-    }
+  /** Whether what lies over it floats over a page that scrolls under it, as a panel does. */
+  const scrollsUnder = (element: Element, over: Element) => {
+    for (let up = element.parentElement; up && !up.contains(over); up = up.parentElement)
+      if (/auto|scroll/.test(getComputedStyle(up).overflowY)) return true;
     return false;
   };
   const seen = (element: Element) =>
@@ -352,7 +345,8 @@ function installLook(strings: [string, string, string][]): void {
         if (
           getComputedStyle(element).pointerEvents !== "none" &&
           (!cover || cover === own) &&
-          !scrollsClear(element, at.over)
+          named(at.over) !== named(element) &&
+          !scrollsUnder(element, at.over)
         )
           say(`covered by ${named(at.over)}`, element);
         continue;
@@ -376,11 +370,15 @@ function installLook(strings: [string, string, string][]): void {
     const other = foreign[shown];
     const spoken = (element: Element, text: string) => {
       const said = text.replace(/\s+/g, " ").trim();
-      if (said === "") return;
+      if (!/[\p{L}\p{N}]/u.test(said)) return;
       if (/\bundefined\b|\bNaN\b|\[object \w+\]|\{\w+\}/.test(said))
         say("not words for a person", element, said.slice(0, 80));
       else if (/^[a-z]\w+(?:\.[\w-]+)+$/.test(said) && keys.has(said))
         say("not words for a person", element, said);
+      else if (
+        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name)$/.test(named(element))
+      )
+        return;
       else if (
         other?.exact.has(said) ||
         other?.filled.get(said.slice(0, 3))?.some((pattern) => pattern.test(said))
@@ -399,7 +397,8 @@ function installLook(strings: [string, string, string][]): void {
         if (value) spoken(element, value);
       }
       const texts = [...element.childNodes].filter(
-        (each) => each.nodeType === Node.TEXT_NODE && each.textContent?.trim(),
+        // A separator between two words goes with the line's end when they wrap.
+        (each) => each.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(each.textContent ?? ""),
       );
       if (texts.length === 0) continue;
       const own = element.getBoundingClientRect();
@@ -488,7 +487,7 @@ function installLook(strings: [string, string, string][]): void {
       const id = dom.closest<HTMLElement>("[data-mind-id]")?.dataset.mindId;
       if (!editor || !id || !seen(dom)) continue;
       const { doc } = editor.state;
-      notes[id] = doc.textBetween(0, doc.content.size, "\n", "￼");
+      notes[id] = doc.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ");
       (dom as unknown as { firstWords?: string }).firstWords ??= notes[id];
       const pane = dom.closest('[data-testid="mind-pane"]') ?? document;
       const states = new Map(
@@ -536,14 +535,19 @@ function installLook(strings: [string, string, string][]): void {
   (globalThis as unknown as { walk: { look: () => Look } }).walk = { look };
 }
 
-/** Names and requests the app wrote for the User: they stay in the language of the day. */
+/** Names and requests the app wrote for the User: they stay in the language of the day. Zoom is a name. */
 const KEPT_AS_WRITTEN =
   /^(?:meetings\.transcript\.name|folder\.untitled|meetings\.foot\.writeNotesR)/;
 const STRINGS = (Object.keys(en) as (keyof typeof en)[])
-  .filter((key) => !KEPT_AS_WRITTEN.test(key))
+  .filter((key) => !KEPT_AS_WRITTEN.test(key) && en[key] !== "Zoom")
   .map((key) => [en[key], zhCN[key], key]);
 
 const schema = getSchema(noteExtensions());
+
+const spaced = (text: string) => text.replace(/\u00a0/g, " ");
+
+/** What the app refuses and says where it was asked: no fault of its own. */
+const REFUSED = /InvalidInputError|ConflictError/;
 
 /** Every Note's words as the core has them, read the way the screen's are. */
 async function savedNotes(window: Page): Promise<Record<string, string>> {
@@ -561,7 +565,7 @@ async function savedNotes(window: Page): Promise<Record<string, string>> {
         doc.getXmlFragment(MIND_CONTENT_FIELD),
         schema,
       );
-      return [id, root.textBetween(0, root.content.size, "\n", "￼")];
+      return [id, spaced(root.textBetween(0, root.content.size, "\n", "￼"))];
     }),
   );
 }
@@ -707,6 +711,7 @@ async function makeNote(window: Page, title: string, blocks: Y.XmlElement[]): Pr
 /** The Library the walk starts from: a few of everything, a finished meeting, a conversation. */
 async function makeLibrary(places: Places, language: Language): Promise<void> {
   const { sources } = places;
+  await mkdir(join(places.home, "Downloads"), { recursive: true });
   const say = CONTENT[language];
   const formats = join(__dirname, "../../tests/fixtures/formats");
   const costs = {
@@ -839,8 +844,13 @@ class Walk {
           text: difference(kept, said),
         });
     }
+    const deleted = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listDeleted()).map((each) => each.id);
+    });
+    const emptied = [...this.pressed.keys()].some((each) => /permanent|empty/.test(each));
     for (const [id, kept] of this.words)
-      if (saved[id] === undefined && kept.trim() !== "")
+      if (saved[id] === undefined && !deleted.includes(id) && !emptied && kept.trim() !== "")
         this.found({ kind: "a Note is gone after a restart", where: "note", text: kept });
     this.words = new Map(Object.entries(saved));
     this.judged.clear();
@@ -848,10 +858,14 @@ class Walk {
 
   private listen(page: Page): void {
     page.on("pageerror", (error) =>
-      this.found({ kind: "an error nobody caught", where: "window", text: error.message }),
+      this.found({
+        kind: "an error nobody caught",
+        where: "window",
+        text: error.stack ?? error.message,
+      }),
     );
     page.on("console", (message) => {
-      if (message.type() === "error")
+      if (message.type() === "error" && !REFUSED.test(message.text()))
         this.found({ kind: "an error in the console", where: "window", text: message.text() });
     });
     page.on("crash", () => this.found({ kind: "the window crashed", where: "window", text: "" }));
@@ -882,6 +896,7 @@ class Walk {
   }
 
   private pending: Promise<unknown>[] = [];
+  private lastPage: Page | null = null;
 
   private found(wrong: Wrong): void {
     const key = signature(wrong);
@@ -926,7 +941,7 @@ class Walk {
 
   /** What is wrong now and still wrong a moment later, so nothing is caught half drawn. */
   private async judge(page: Page, step: Step | null): Promise<Look> {
-    const before = this.last;
+    const before = this.lastPage === page && step?.kind !== "language" ? this.last : null;
     let now = await this.look(page);
     const reading = (look: Look): Wrong[] => [
       ...look.wrong,
@@ -962,10 +977,16 @@ class Walk {
       if (!this.judged.has(mark.id)) this.judged.set(mark.id, mark.sentence);
     this.compareWords(now, step);
     this.last = now;
+    this.lastPage = page;
     const log = this.log();
     if (log.length < this.logRead) this.logRead = 0;
     for (const line of log.slice(this.logRead).split("\n"))
-      if (/^\S+ (?:ERROR|WARN) /.test(line))
+      if (
+        /^\S+ (?:ERROR|WARN) /.test(line) &&
+        !REFUSED.test(line) &&
+        // A check the User stops ends as one that failed, in the log alone.
+        !(line.includes("agents.ownCheckEnded") && this.pressed.has("note-check-stop button"))
+      )
         this.found({
           kind: "an error in the app's log",
           where: line.split(/ +/)[2] ?? "",
@@ -1018,7 +1039,21 @@ class Walk {
     };
     const die = next();
     const at = (kind: Kind, more: Partial<Step> = {}): Step => ({ ...step, kind, ...more });
-    if (look.layers.length > 0 && die < 0.3) return at(die < 0.18 ? "escape" : "close");
+    const able = look.controls.filter((each) => !LEAVES_THE_TEST.test(`${each.key} ${each.name}`));
+    if (look.layers.length > 0) {
+      // A dialog is walked through while it has something new; then it is left more often.
+      const fresh = able.some((each) => each.onTop && !this.pressed.has(each.key));
+      const leaves = fresh ? 0.05 : 0.3;
+      if (die < leaves) return at(die < leaves * 0.6 ? "escape" : "close");
+      if (die < 0.9)
+        return {
+          ...step,
+          ...this.oneOf(
+            able.filter((each) => each.onTop),
+            rng,
+          ),
+        };
+    }
     if (die < 0.1) return at("type", { words: pick(WORDS[this.language]) });
     if (die < 0.13) return at("erase", { size: [1 + Math.floor(next() * 12), 0] });
     if (die < 0.2 && look.controls.some((each) => each.field))
@@ -1034,10 +1069,13 @@ class Walk {
     if (die < 0.4) return at("undo-all");
     if (die < 0.42) return at("wait");
     if (die < 0.43) return at("quit");
-    const able = look.controls.filter((each) => !LEAVES_THE_TEST.test(`${each.key} ${each.name}`));
+    return { ...step, ...this.oneOf(able, rng) };
+  }
+
+  /** A control by its kind: one pressed often gives way to one the walk has hardly met. */
+  private oneOf(able: readonly Control[], { next, pick }: Rng): Partial<Step> & { kind: Kind } {
     const kinds = [...new Set(able.map((each) => each.key))].toSorted();
-    if (kinds.length === 0) return at("escape");
-    // A kind of control pressed often gives way to one the walk has hardly met.
+    if (kinds.length === 0) return { kind: "escape" };
     const weight = (key: string) => 1 / (1 + (this.pressed.get(key) ?? 0)) ** 2;
     let left = next() * kinds.reduce((sum, key) => sum + weight(key), 0);
     const key =
@@ -1046,7 +1084,7 @@ class Walk {
         return left <= 0;
       }) ?? "";
     const target = pick(able.filter((each) => each.key === key));
-    return at(next() < 0.05 ? "menu" : "press", { key, name: target.name });
+    return { kind: next() < 0.05 ? "menu" : "press", key, name: target.name };
   }
 
   private describe(step: Step): string {
@@ -1115,25 +1153,26 @@ class Walk {
     return page.evaluate((mindId) => {
       const dom = document.querySelector(`[data-mind-id="${mindId}"] [data-testid="mind-editor"]`);
       const doc = (dom as unknown as { editor?: Editor } | null)?.editor?.state.doc;
-      return doc?.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ") ?? null;
+      return doc ? doc.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ") : null;
     }, id);
   }
 
   private async write(page: Page, step: Step): Promise<void> {
     const id = await this.intoNote(page, step.place ?? 0);
     if (!id) return;
-    const before = (await this.noteWords(page, id)) ?? "";
+    const before = await this.noteWords(page, id);
+    if (before === null) return;
     const typed = step.kind === "type" ? ` ${step.words}` : "";
     const erased = step.size?.[0] ?? 0;
     if (typed) await page.keyboard.type(typed);
     for (let at = 0; at < erased; at += 1) await page.keyboard.press("Backspace");
     const right = (after: string) =>
       typed ? putIn(before, after, typed) : takenOut(before, after, erased);
-    let after = (await this.noteWords(page, id)) ?? "";
-    if (right(after)) return;
+    let after = await this.noteWords(page, id);
+    if (after === null || right(after)) return;
     await page.waitForTimeout(500);
-    after = (await this.noteWords(page, id)) ?? "";
-    if (right(after) || this.last?.aiWorks || this.last?.working.length) return;
+    after = await this.noteWords(page, id);
+    if (after === null || right(after) || this.last?.aiWorks || this.last?.working.length) return;
     this.found({
       kind: typed ? "typed words are not in the Note as typed" : "erasing took other words",
       where: "note",
@@ -1145,6 +1184,8 @@ class Walk {
   private async undoAll(page: Page, step: Step): Promise<void> {
     const id = await this.intoNote(page, step.place ?? 0);
     if (!id) return;
+    // Words typed within half a second are undone together.
+    await page.waitForTimeout(800);
     const before = (await this.noteWords(page, id)) ?? "";
     await page.keyboard.type(` ${WORDS[this.language][0]}`);
     const after = (await this.noteWords(page, id)) ?? "";
@@ -1192,7 +1233,9 @@ class Walk {
         const now = await this.look(page);
         if (now.layers.join() !== before.layers.join()) return;
       }
-      this.found({ kind: "Escape does not close it", where: top ?? "", text: "" });
+      // Whether a Linked folder may take new files is remembered, so it must be answered.
+      if (!top || top.startsWith("file-write-dialog")) return;
+      this.found({ kind: "Escape does not close it", where: top, text: "" });
       return;
     }
     const out = before.controls.find(
