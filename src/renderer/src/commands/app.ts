@@ -24,7 +24,6 @@ import { addDocumentCommands } from "./addDocuments";
 import { appearanceCommands } from "./appearance";
 import { askYourAiCommands } from "./askYourAi";
 import { assistantCommands } from "./assistant";
-import { bibliographyCommands } from "./bibliography";
 import { blockCommands, noteOfBlock } from "./blocks";
 import { calendarCommands } from "./calendars";
 import { canvasCommands } from "./canvases";
@@ -544,7 +543,6 @@ const appCommands: readonly Command[] = [
   ...pictureCommands,
   ...formatCommands,
   ...linkCommands,
-  ...bibliographyCommands,
   ...tableCommands,
   ...chartCommands,
   ...noteTabCommands,

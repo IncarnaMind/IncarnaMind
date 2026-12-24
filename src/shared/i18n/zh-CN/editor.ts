@@ -9,7 +9,6 @@ export const messages = {
   "editor.ai.markAsMine": "标为我写的",
   "editor.ai.shorten": "精简",
   "editor.ai.translate": "翻译…",
-  "editor.bibliography.insert": "插入参考文献",
   "editor.block.delete": "删除",
   "editor.block.handle": "拖动以移动，点击查看选项",
   "editor.block.menu": "块选项",

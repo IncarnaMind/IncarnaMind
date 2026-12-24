@@ -452,17 +452,19 @@ test("an applied change beside three that wait is taken back from their bar, and
       ...rest,
     ]);
     const paragraphs = editor.locator(":scope > p");
+    // First: once Claude Code's own change is in the Note, its next ones go in at once (#3371).
+    await proposeRewrite(
+      launch,
+      mindId,
+      rest.map((text, at) => ({ paragraph: `¶${at + 2}`, text: text.replace("six", "seven") })),
+    );
+    await expect(editor.locator("ins.proposal-insert")).toHaveCount(3);
     await slideSelect(window, paragraphs.first(), "twice");
     await window.getByTestId("note-ask-input").fill("Make this louder");
     await window.getByTestId("note-ask-input").press("Enter");
     await expect(paragraphs.first()).toHaveText("Tides rise TWICE a day along the pier.", {
       timeout: 30_000,
     });
-    await proposeRewrite(
-      launch,
-      mindId,
-      rest.map((text, at) => ({ paragraph: `¶${at + 2}`, text: text.replace("six", "seven") })),
-    );
     const undo = window.getByTestId("foot-applied-undo");
     await expect(undo).toBeVisible();
     for (const language of ["zh-CN", "en"] as const) {
