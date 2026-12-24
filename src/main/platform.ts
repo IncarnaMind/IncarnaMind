@@ -1131,7 +1131,7 @@ export async function createElectronAdapters(
     });
   const ownAi =
     import.meta.env.MODE !== "test"
-      ? createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders })
+      ? createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders, log })
       : createTestOwnAiRunner(
           ownAiPlaces,
           testOwnAiCommands,
@@ -1139,6 +1139,7 @@ export async function createElectronAdapters(
           testOwnAiInstalledMs,
           testOwnAiStallMs,
           testOwnAiRunMs,
+          log,
         );
   const conversationFilesAdapters = createHostConversationFilesAdapters(
     ownAi,

@@ -57,10 +57,11 @@ export const claudeUnansweredOf = (result: Record<string, unknown>): OwnAiFailur
 };
 
 /** Why a request failed as the log keeps it: its status and code, never words a page may have given. */
-export const failedRequestOf = ({ api_error_status, result }: Record<string, unknown>) => ({
-  status: typeof api_error_status === "number" ? api_error_status : null,
-  code: /\(([A-Z][A-Z0-9_]{3,60})\)/.exec(String(result ?? ""))?.[1] ?? null,
-});
+export const failedRequestOf = ({ api_error_status, result }: Record<string, unknown>): string => {
+  const status = typeof api_error_status === "number" ? api_error_status : "none";
+  const code = /\(([A-Z][A-Z0-9_]{3,60})\)/.exec(String(result ?? ""))?.[1] ?? "none";
+  return `status ${status}, code ${code}`;
+};
 
 /** It tries a request 10 times over some minutes: the first two are over in seconds. */
 const TOLD_FROM_ATTEMPT = 3;
