@@ -23,14 +23,20 @@ export function createRefusedReads(deps: {
   readAgain(documentId: string): void;
   reportError(error: unknown): void;
 }) {
-  const refused = new Map<string, string>();
+  /** What each is told to have failed with; null while the refusal may pass in a moment. */
+  const refused = new Map<string, string | null>();
   const rest = createWriteRest(() => {
-    for (const id of [...refused.keys()]) deps.readAgain(id);
+    for (const id of [...refused.keys()]) deps.db.background(() => deps.readAgain(id));
   }, deps.reportError);
 
   return {
     add(documentId: string, error: unknown): void {
       deps.reportError(error);
+      if (unsavedReason(error) === "busy" && rest.passing()) {
+        refused.set(documentId, null);
+        rest.begin();
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       try {
         deps.db.run(
@@ -57,7 +63,7 @@ export function createRefusedReads(deps: {
     /** The row as it is told: failed, when the failure itself couldn't be written. */
     shown<T extends Row>(row: T): T {
       const message = refused.get(row.id);
-      return message === undefined || (row.status !== "extracting" && row.status !== "queued")
+      return message == null || (row.status !== "extracting" && row.status !== "queued")
         ? row
         : {
             ...row,

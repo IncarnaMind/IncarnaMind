@@ -110,9 +110,10 @@ export function createProcessor(
   let held = false;
   const refusal = createWriteRest(schedulePump, reportError);
 
+  const background = handlers.background ?? (<T>(fn: () => T): T => fn());
   const call = (fn: () => void) => {
     try {
-      fn();
+      background(fn);
     } catch (error) {
       reportError(error);
     }
@@ -308,8 +309,10 @@ export function createProcessor(
     };
     running.set(id, run);
     try {
-      if (queued.task === "process") run.job = handlers.onStart(queued, warm) ?? queued;
-      handlers.onOpen(run.job);
+      background(() => {
+        if (queued.task === "process") run.job = handlers.onStart(queued, warm) ?? queued;
+        handlers.onOpen(run.job);
+      });
     } catch (error) {
       running.delete(id);
       rest(worker);

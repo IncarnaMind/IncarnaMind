@@ -19,12 +19,14 @@ export function createOpenings(db: Database, reportError: (error: unknown) => vo
   const waits: ((documentId: string) => boolean)[] = [];
   const isOpen = (documentId: string) => [...open.values()].includes(documentId);
   const mark = (documentId: string, opened: boolean) =>
-    db.run("UPDATE documents SET opened = ? WHERE id = ?", [opened ? 1n : 0n, documentId]);
+    db.background(() =>
+      db.run("UPDATE documents SET opened = ? WHERE id = ?", [opened ? 1n : 0n, documentId]),
+    );
 
   const rested = (documentId: string): void => {
     const stopped = db.get("SELECT 1 FROM documents WHERE id = ? AND stops > 0", [documentId]);
     if (!stopped || isOpen(documentId) || waits.some((waitsFor) => waitsFor(documentId))) return;
-    db.run("UPDATE documents SET stops = 0 WHERE id = ?", [documentId]);
+    db.background(() => db.run("UPDATE documents SET stops = 0 WHERE id = ?", [documentId]));
   };
   const takeMarksOff = (): void => {
     for (const id of [...marked].filter((each) => !isOpen(each))) {

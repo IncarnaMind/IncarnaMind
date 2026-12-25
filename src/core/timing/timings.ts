@@ -48,34 +48,36 @@ export function createTimings(options: { db: Database; now: () => Date; log: Log
     // A record is never worth a request or a step: a locked or closed database, or a full disk,
     // loses the record, and the reply, the cancel or the result goes on.
     try {
-      db.run(
-        `INSERT INTO ai_timings (id, kind, flow, step, data_flow, provider_kind, model_id, reasoning,
-         started_at, first_byte_ms, first_reasoning_ms, first_text_ms, first_tool_ms, end_ms,
-         input_tokens, cached_input_tokens, output_tokens, units, outcome, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          randomUUID(),
-          row.kind,
-          row.tag?.flow ?? null,
-          row.tag?.step ?? null,
-          row.dataFlow,
-          row.providerKind,
-          row.modelId,
-          row.reasoning,
-          row.startedAt,
-          row.firstByteMs,
-          row.firstReasoningMs,
-          row.firstTextMs,
-          row.firstToolMs,
-          row.endMs,
-          row.usage?.inputTokens ?? null,
-          row.usage?.cachedInputTokens ?? null,
-          row.usage?.outputTokens ?? null,
-          row.units,
-          row.outcome,
-          at,
-          at,
-        ],
+      db.background(() =>
+        db.run(
+          `INSERT INTO ai_timings (id, kind, flow, step, data_flow, provider_kind, model_id, reasoning,
+           started_at, first_byte_ms, first_reasoning_ms, first_text_ms, first_tool_ms, end_ms,
+           input_tokens, cached_input_tokens, output_tokens, units, outcome, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            randomUUID(),
+            row.kind,
+            row.tag?.flow ?? null,
+            row.tag?.step ?? null,
+            row.dataFlow,
+            row.providerKind,
+            row.modelId,
+            row.reasoning,
+            row.startedAt,
+            row.firstByteMs,
+            row.firstReasoningMs,
+            row.firstTextMs,
+            row.firstToolMs,
+            row.endMs,
+            row.usage?.inputTokens ?? null,
+            row.usage?.cachedInputTokens ?? null,
+            row.usage?.outputTokens ?? null,
+            row.units,
+            row.outcome,
+            at,
+            at,
+          ],
+        ),
       );
     } catch (error) {
       log.warn("timing.not_recorded", {

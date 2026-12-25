@@ -16,6 +16,8 @@ import type { PictureProblem } from "./web/pictures";
 export interface ProcessorHandlers {
   /** How many scans are read at once (the host works it out with `scansAtOnce`). Default: one. */
   scansAtOnce?: number | undefined;
+  /** Runs what is written of a job with nobody waiting for it (`Database.background`). */
+  background?<T>(fn: () => T): T;
   /**
    * A processing job is about to go to a worker, from the queue or its turn in the scan lane:
    * returns it as it starts, if that has changed since it was queued (the scanned pages it keeps).

@@ -465,13 +465,18 @@ export function createLibrary(options: LibraryOptions) {
     ...(added && { added }),
   });
 
+  /** A pass is made again when a write of it is refused: only the User's own changes wait for long. */
+  const inPass = <T>(write: () => T): T => (passRunning ? db.background(write) : write());
+
   function setFileStatus(row: FileRow, status: string, changes: Changes): void {
     if (row.file_status === status) return;
-    db.run("UPDATE documents SET file_status = ?, updated_at = ? WHERE id = ?", [
-      status,
-      now(),
-      row.id,
-    ]);
+    inPass(() =>
+      db.run("UPDATE documents SET file_status = ?, updated_at = ? WHERE id = ?", [
+        status,
+        now(),
+        row.id,
+      ]),
+    );
     changes.announced.add(row.id);
   }
 
@@ -528,7 +533,7 @@ export function createLibrary(options: LibraryOptions) {
       }
       if (placeChanged) noteMoved(row, place, changes);
       if (row.file_device === null) await noteIdentity(row);
-      if (row.status === "queued") hooks.stillQueued(row.id);
+      if (row.status === "queued") inPass(() => hooks.stillQueued(row.id));
       return true;
     }
     const hashStartMs = Date.now();
@@ -553,7 +558,7 @@ export function createLibrary(options: LibraryOptions) {
       newVersion || fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity);
     // One write: stopped between noting the file as seen and queueing its reading, the app would
     // never compare it again (#4952).
-    const queue = db.transaction(() => {
+    const seen = () => {
       if (seenAnew) {
         writePlace(current, place, () =>
           db.run(
@@ -580,8 +585,8 @@ export function createLibrary(options: LibraryOptions) {
       }
       // Its text replaces the old one's in search once indexed.
       return newVersion ? hooks.toProcess(row.id, true, hashed.contentHash) : undefined;
-    });
-    queue?.();
+    };
+    inPass(() => db.transaction(seen))?.();
     looking.delete(row.path);
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
     const shown = placeChanged || recovered || current.file_status !== "available";
@@ -589,7 +594,7 @@ export function createLibrary(options: LibraryOptions) {
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
     if (!newVersion && (current.status === "queued" || current.status === "extracting")) {
-      hooks.stillQueued(row.id, hashed.contentHash);
+      inPass(() => hooks.stillQueued(row.id, hashed.contentHash));
     }
     return true;
   }
@@ -1237,7 +1242,7 @@ export function createLibrary(options: LibraryOptions) {
     }
     await writeVaults(changes.vaults);
     if (closed) return;
-    finish(changes, scanned);
+    inPass(() => finish(changes, scanned));
   }
 
   // --- Trying again -----------------------------------------------------------

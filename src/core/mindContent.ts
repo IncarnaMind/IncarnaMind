@@ -361,7 +361,7 @@ export function createMindContent(
       () => {
         if (loaded.get(mindId) !== mind || !mind.unsaved) return;
         mind.unsaved.timer = null;
-        store(mindId, mind, []);
+        db.background(() => store(mindId, mind, []));
       },
       RETRY_MS[Math.min(tries, RETRY_MS.length) - 1],
     );

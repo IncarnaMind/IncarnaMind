@@ -76,6 +76,7 @@ import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
 import { type createMinds, parseFolderChoice } from "./minds";
+import { databaseFree } from "./refusedWrites";
 import type { Database } from "./storage";
 import { takeBlockIds } from "./wordBlockIds";
 import {
@@ -301,7 +302,10 @@ export function createWordImports(options: WordImportsOptions) {
       let last: Y.XmlElement | null = null;
       while (done < total) {
         // Other work runs between batches.
-        if (!first) await new Promise<void>((resolve) => setImmediate(resolve));
+        if (!first) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          await databaseFree(db, () => closed);
+        }
         first = false;
         if (closed) return false;
         if (!db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])) {

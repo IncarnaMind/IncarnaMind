@@ -26,6 +26,7 @@ import {
   searchScopedMindBlocks,
 } from "./mindIndexSearch";
 import { blockText } from "./mindText";
+import { createWriteRest, isRefusedWrite } from "./refusedWrites";
 import type { Database } from "./storage";
 import { excerptOf, searchTerms } from "./wordSearch";
 
@@ -227,12 +228,28 @@ export function createMindIndex(options: {
     });
   };
 
-  const safely = (work: () => void) => {
+  /** False when a write was refused. */
+  const safely = (work: () => void): boolean => {
     try {
       work();
+      return true;
     } catch (error) {
       options.reportError(error);
+      return !isRefusedWrite(error);
     }
+  };
+
+  const rest = createWriteRest(() => {
+    readChanged();
+    walk();
+  }, options.reportError);
+
+  /** Reads a Mind into the index. False when the write was refused: it is read after a rest. */
+  const index = (mindId: string): boolean => {
+    const taken = safely(() => db.background(() => read(mindId)));
+    if (taken) rest.written();
+    else rest.begin();
+    return taken;
   };
 
   /** Reads the Minds stored to since they were last read, so what was just typed is found. */
@@ -242,20 +259,22 @@ export function createMindIndex(options: {
     quiet = undefined;
     longest = undefined;
     for (const mindId of [...dirty]) {
+      if (!index(mindId)) return;
       dirty.delete(mindId);
-      safely(() => read(mindId));
       safely(() => options.readAgain?.(mindId));
     }
   };
 
   const walk = () => {
+    clearTimeout(walking);
     walking = undefined;
     if (closed) return;
     const left = toRead();
     const until = performance.now() + WALK_SLICE_MS;
     do {
-      const mindId = left.shift();
-      if (mindId !== undefined) safely(() => read(mindId));
+      const [mindId] = left;
+      if (mindId !== undefined && !index(mindId)) return;
+      left.shift();
     } while (left.length > 0 && performance.now() < until);
     if (left.length > 0) {
       walking = setTimeout(walk, 0);
@@ -362,6 +381,7 @@ export function createMindIndex(options: {
       clearTimeout(walking);
       unread = [];
       readChanged();
+      rest.end();
       closed = true;
     },
   };

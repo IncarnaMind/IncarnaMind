@@ -1,0 +1,153 @@
+/** Writes nobody waits for, while another program holds the database locked (#5195). */
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
+import { heldByAnotherProcess, openDatabase } from "../../src/core/storage";
+import { wordImportProgressOf } from "../../src/shared/wordFiles";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import { shortRests } from "../helpers/fullDisk";
+import { connectToMind } from "../helpers/mindClient";
+import { note, readMind, writeMind } from "../helpers/minds";
+import { paragraph, wordFile } from "../helpers/word";
+
+afterEach(() => vi.restoreAllMocks());
+
+/** Holds the database locked, as another program does, until the answer is called. */
+function lock(file: string): () => void {
+  const other = new DatabaseSync(file);
+  onTestFinished(() => {
+    if (other.isOpen) other.close();
+  });
+  other.exec("BEGIN IMMEDIATE");
+  return () => other.close();
+}
+
+function refused(write: () => unknown): { byLock: boolean; ms: number } {
+  const began = performance.now();
+  try {
+    write();
+  } catch (error) {
+    return { byLock: heldByAnotherProcess(error), ms: performance.now() - began };
+  }
+  throw new Error("The write was taken.");
+}
+
+// protects=a background write to a locked database is refused after a moment and those after it at once, and a write the User waits for still waits as long as ever; fails_when=each background write holds the app for five seconds, or the User's writes are refused sooner than before
+test("a locked database refuses background writes soon, and the User's as late as before", async () => {
+  const file = join(await createTempDataFolder(), "kept.db");
+  const db = openDatabase(file);
+  onTestFinished(() => db.close());
+  db.exec("CREATE TABLE kept (word TEXT)");
+  const add = (word: string) => db.run("INSERT INTO kept VALUES (?)", [word]);
+  const waits = () => db.get<{ timeout: number }>("PRAGMA busy_timeout")?.timeout;
+  const asked = waits();
+
+  const free = lock(file);
+  const first = refused(() => db.background(() => add("first")));
+  const chained = refused(() =>
+    db.background(() => {
+      expect(refused(() => add("one"))).toMatchObject({ byLock: true });
+      db.transaction(() => add("two"));
+    }),
+  );
+  expect(first.byLock).toBe(true);
+  expect(first.ms).toBeLessThan(4_000);
+  expect(chained.byLock).toBe(true);
+  expect(chained.ms).toBeLessThan(400);
+  expect(waits()).toBe(asked);
+  free();
+
+  const answer = db.background(() =>
+    db.transaction(() => {
+      add("kept");
+      return "answer";
+    }),
+  );
+  expect(answer).toBe("answer");
+  add("the User's");
+  expect(db.all("SELECT word FROM kept")).toEqual([{ word: "kept" }, { word: "the User's" }]);
+  expect(waits()).toBe(asked);
+});
+
+// protects=words typed in a Note whose index couldn't be written are in it once the database is free, with nothing typed since; fails_when=the refused reading is forgotten and the words are missing until the next start
+test("a Note's words are indexed once another program lets go of the database", async () => {
+  shortRests();
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  const { id } = await core.createMind({ title: "Tides" });
+  const client = await connectToMind(core, id);
+  writeMind(client, [note("The neap tide is the smallest.")]);
+  await client.settled();
+  const free = lock(join(dataDir, DATABASE_FILE));
+  const indexed = () =>
+    queryDatabase<{ text: string }>(
+      dataDir,
+      "SELECT text FROM mind_blocks WHERE mind_id = ? AND deleted_at IS NULL AND text <> ''",
+      [id],
+    ).map(({ text }) => text);
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  expect(indexed()).toEqual([]);
+  free();
+  await vi.waitFor(() => expect(indexed()).toEqual(["The neap tide is the smallest."]), 10_000);
+});
+
+// protects=a long Word file being taken in pauses while another program holds the database, the app going on meanwhile, and comes in whole and in order once it is let go, with no word of unsaved changes; fails_when=each batch holds the app for five seconds, the Note says its import stopped, or paragraphs are missing or doubled
+test("a Word file being taken in waits for another program without holding the app", async () => {
+  const files = await createTempDataFolder();
+  const path = join(files, "Tides.docx");
+  const lines = Array.from({ length: 3_000 }, (_, at) => `Tide ${at + 1} came in at the quay.`);
+  await writeFile(path, wordFile({ body: lines.map((each) => paragraph(each)).join("") }));
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  const result = await core.importWordFile({ path, origin: "own" });
+  if (!result.ok) throw new Error(result.refusal);
+  const client = await connectToMind(core, result.mind.id);
+  const free = lock(join(dataDir, DATABASE_FILE));
+  const taken = () => readMind(client).childCount;
+  let last = performance.now();
+  let longest = 0;
+  const beat = setInterval(() => {
+    longest = Math.max(longest, performance.now() - last);
+    last = performance.now();
+  }, 20);
+  onTestFinished(() => clearInterval(beat));
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  expect(taken()).toBeLessThan(lines.length);
+  expect(await core.unsavedChanges()).toBeNull();
+  expect(longest).toBeLessThan(4_000);
+  free();
+  await expect.poll(() => wordImportProgressOf(client.doc), { timeout: 20_000 }).toBeNull();
+  const read = (readMind(client).toJSON().content ?? []) as { content?: { text?: string }[] }[];
+  expect(read.map((block) => block.content?.[0]?.text)).toEqual(lines);
+});
+
+// protects=files being read as another program holds the database for a second say all along that they are being read, and can be used seconds later; fails_when=one is shown as failed for a lock that short, or waits half a minute
+test("a lock of a second shows on no file being read", async () => {
+  const files = await createTempDataFolder();
+  const paths = Array.from({ length: 6 }, (_, at) => join(files, `Tides ${at + 1}.md`));
+  for (const [at, path] of paths.entries()) {
+    await writeFile(path, `# Tides ${at + 1}\n\nThe tide came in at pier ${at + 1}.\n`);
+  }
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  const statuses = new Set<string>();
+  core.on("document.status", ({ status }) => statuses.add(status));
+  await core.addDocuments(paths);
+  const free = lock(join(dataDir, DATABASE_FILE));
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  const during = (await core.listDocuments()).map(({ status }) => status);
+  expect(during).not.toContain("failed");
+  expect(during).not.toEqual(paths.map(() => "ready"));
+  free();
+  const freed = performance.now();
+  await expect
+    .poll(async () => (await core.listDocuments()).map(({ status }) => status), { timeout: 20_000 })
+    .toEqual(paths.map(() => "ready"));
+  expect(performance.now() - freed).toBeLessThan(8_000);
+  expect(statuses).not.toContain("failed");
+});

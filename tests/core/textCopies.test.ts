@@ -615,6 +615,7 @@ describe("Fingerprinting what an older version stored", () => {
         return db.all(sql, params);
       },
       transaction: (fn) => db.transaction(fn),
+      background: (fn) => db.background(fn),
       close: () => db.close(),
     };
     const now = () => new Date().toISOString();

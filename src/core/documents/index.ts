@@ -1753,6 +1753,7 @@ export function createDocuments(options: DocumentsOptions) {
 
   const processor = createProcessor({
     scansAtOnce: options.scansAtOnce,
+    background: db.background,
     onStart(job, warm) {
       reading.started(job.documentId, warm);
       const row = find(job.documentId);

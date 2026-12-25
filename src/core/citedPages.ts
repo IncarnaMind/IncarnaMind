@@ -269,7 +269,7 @@ export function createCitedPages(options: CitedPagesOptions) {
     // Closed meanwhile: the picture goes at the next start, which draws it again.
     if (lifetime.signal.aborted) return;
     const at = now();
-    db.transaction(() => {
+    const record = () => {
       if (!db.get(`SELECT 1 FROM ${store.table} WHERE id = ? AND deleted_at IS NULL`, [row.id])) {
         return;
       }
@@ -287,7 +287,8 @@ export function createCitedPages(options: CitedPagesOptions) {
           pageTo: row.page_to,
         },
       ]);
-    });
+    };
+    db.background(() => db.transaction(record));
   }
 
   /**
@@ -299,10 +300,12 @@ export function createCitedPages(options: CitedPagesOptions) {
     const counted = !(error instanceof NotTheVersionCited);
     // Counted where it is stored: a Citation made during the drawing set the count back.
     const stored = counted
-      ? db.get<{ tries: number }>(
-          `UPDATE ${table} SET tries = tries + 1, updated_at = ?
-           WHERE id = ? AND deleted_at IS NULL RETURNING tries`,
-          [now(), row.id],
+      ? db.background(() =>
+          db.get<{ tries: number }>(
+            `UPDATE ${table} SET tries = tries + 1, updated_at = ?
+             WHERE id = ? AND deleted_at IS NULL RETURNING tries`,
+            [now(), row.id],
+          ),
         )
       : db.get<{ tries: number }>(`SELECT tries FROM ${table} WHERE id = ?`, [row.id]);
     const tries = stored?.tries ?? row.tries;

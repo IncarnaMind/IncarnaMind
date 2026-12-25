@@ -587,6 +587,7 @@ async function workOfOneSave(size: number) {
       return rows;
     },
     transaction: (fn) => db.transaction(fn),
+    background: (fn) => db.background(fn),
     close: () => db.close(),
   };
   const content = createMindContent(db, now, (mindId) => index.contentStored(mindId));

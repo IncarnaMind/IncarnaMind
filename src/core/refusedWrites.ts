@@ -4,9 +4,13 @@
  * without end, and each try can hold the app for seconds while the database is locked.
  */
 import { isRecord } from "./errors";
+import { type Database, heldByAnotherProcess } from "./storage";
 import { unsavedReason } from "./unsavedChanges";
 
-const FIRST_WAIT_MS = 30_000;
+/** Short: a backup or a sync program lets go within seconds, and the User may be waiting to see it. */
+const FIRST_WAIT_MS = 1_000;
+/** Refused this long, it is no passing lock any more. */
+const PASSING_WAIT_MS = 4_000;
 const LONGEST_WAIT_MS = 10 * 60_000;
 
 /** Whether a write of the app's own was refused: a User's file it can't read isn't that. */
@@ -14,6 +18,26 @@ export const isRefusedWrite = (error: unknown): boolean =>
   isRecord(error) &&
   (error.code === "ENOSPC" ||
     (typeof error.errcode === "number" && unsavedReason(error) !== "other"));
+
+const LOOK_AGAIN_MS = 1_000;
+
+/**
+ * Resolves once no other program holds the database, or `closed`, for work that writes piece after
+ * piece: it stands still meanwhile, and the app doesn't.
+ */
+export async function databaseFree(db: Database, closed: () => boolean): Promise<void> {
+  while (!closed()) {
+    try {
+      db.background(() => db.transaction(() => {}));
+      return;
+    } catch (error) {
+      if (!heldByAnotherProcess(error)) throw error;
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, LOOK_AGAIN_MS).unref?.();
+    });
+  }
+}
 
 /** `again` is called after each rest; refused once more, the work rests longer. */
 export function createWriteRest(again: () => void, reportError: (error: unknown) => void) {
@@ -36,6 +60,8 @@ export function createWriteRest(again: () => void, reportError: (error: unknown)
   return {
     begin,
     resting: (): boolean => timer !== null,
+    /** Whether the refusals may be a lock let go in a moment, of which nobody need be told. */
+    passing: (): boolean => wait <= PASSING_WAIT_MS,
     /** A write was taken: the next rest is a short one again. */
     written(): void {
       wait = FIRST_WAIT_MS;
