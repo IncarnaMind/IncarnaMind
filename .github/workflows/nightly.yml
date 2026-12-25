@@ -248,6 +248,12 @@ jobs:
       - run: npx vitest run tests/main/analysisPandasMissing.test.ts tests/main/analysisSeveralInputs.test.ts
         env:
           INCARNAMIND_TEST_PYTHON_ENGINE: required
+      # An AI program that breaks at other seeded points each night (#5179): a failure names the seed.
+      - run: npx vitest run tests/main/programMisbehaves.test.ts
+        if: ${{ !cancelled() }}
+        env:
+          STRAY_CASES: "60"
+          STRAY_SEED: ${{ github.run_number }}
 
   # Real-binary ACP isolation checks for Qwen Code 0.29.1 against localhost
   # model stubs under macOS Seatbelt: no API keys, no external provider calls (#4049, ADR-0037).

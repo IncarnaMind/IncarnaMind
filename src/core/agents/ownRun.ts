@@ -695,8 +695,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       });
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
-        if (!runGrants.delete(runGrant)) return;
-        await endGrant(runGrant, options.log);
+        if (runGrants.delete(runGrant)) await endGrant(runGrant, options.log);
       };
       const waitForToolsListed = clientWaitsForToolsListed(client)
         ? runGrant.waitForToolsListed
@@ -718,13 +717,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           },
           started() {
             if (!first) return;
+            // Throws for a file deleted meanwhile, before the press counts as begun (#5179).
+            const total = wholeNote && share ? options.toJudge?.(target.scopeMindId) : undefined;
             begun = true;
             active.begun = true;
             quiet?.heard(run);
             startOwnCheckFeedback(options, {
               mindId: target.scopeMindId,
               wholeNote,
-              hasShare: share !== undefined,
+              total,
               pairing,
               at: active.at,
               feedback,

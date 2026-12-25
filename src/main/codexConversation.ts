@@ -273,6 +273,7 @@ export async function runCodexConversation(
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, ReturnType<typeof createStreamedPart>>();
+  const whole = new Set<string>();
   const ourTools = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
@@ -634,10 +635,12 @@ export async function runCodexConversation(
     const wasStarted = key !== "" && startedItems.delete(key);
     if (item.type === "userMessage") return;
     if (item.type === "agentMessage") {
-      written.delete(id);
-      kept.hold(wordsOf(id), 0);
       const said = text(item.text);
       if (said.trim() === "") return;
+      // Any before it that never came whole is behind it now.
+      written.clear();
+      if (id !== "") whole.add(id);
+      kept.hold(wordsOf(id), 0);
       reply = said;
       progress?.({ kind: "said", text: said, ...(id !== "" && { partId: id }) });
       return;
@@ -782,6 +785,11 @@ export async function runCodexConversation(
       if (warm && !hadBackground && cleanStatus) warm.lastTurnGracefulStop = true;
       return { kind: "failed", reason: "other" };
     }
+    // The words the User watched come stay the answer where their whole message never came (#5179).
+    const unfinished = [...written.values()].at(-1)?.text() ?? "";
+    if (unfinished.trim() !== "") reply = unfinished;
+    written.clear();
+    whole.clear();
     const failedReason =
       failureOf(turn.error) ?? failure ?? (turn.status === "failed" ? "service" : "other");
     const failedLimit =
@@ -936,6 +944,7 @@ export async function runCodexConversation(
       else if (method === "item/completed") itemCompleted(object(params.item));
       else if (method === "item/agentMessage/delta") {
         const id = text(params.itemId);
+        if (whole.has(id)) return undefined;
         const part = written.get(id) ?? createStreamedPart(id !== "" ? id : undefined);
         if (!written.has(id)) written.set(id, part);
         const step = part.append(text(params.delta));
