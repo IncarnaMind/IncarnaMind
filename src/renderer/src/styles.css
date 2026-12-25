@@ -9087,7 +9087,7 @@
     blockquote {
       max-height: 10rem;
       margin: 0;
-      overflow-y: auto;
+      overflow: hidden auto;
       font-family: var(--font-serif);
       font-size: var(--text-ui);
       line-height: 24px;
