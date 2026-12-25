@@ -444,6 +444,55 @@ describe("a corrected Word file", () => {
     },
   );
 
+  /** The User's comment on the words with `on` in them. */
+  const remarked = (client: MindClient, on: string) => {
+    editMind(client, (blocks) =>
+      blocks.map((block) =>
+        mapped(block, (node) =>
+          node.text?.includes(on)
+            ? {
+                ...node,
+                marks: [...(node.marks ?? []), { type: COMMENT_MARK, attrs: { id: "remark" } }],
+              }
+            : node,
+        ),
+      ),
+    );
+    client.doc.getMap(MIND_COMMENTS_FIELD).set("remark", {
+      id: "remark",
+      author: null,
+      createdAt: "2026-12-01T09:00:00.000Z",
+      text: "Ask finance.",
+      resolvedAt: null,
+      replies: [],
+    });
+  };
+
+  // protects=the User's comment on words an AI program suggested goes out on them (#5192); fails_when=the file has the comment and no place for it
+  test.each([
+    ["a list", "cranes"],
+    ["a table", "tugs"],
+    ["a paragraph", "berths"],
+    ["a row", "55"],
+  ])("keeps the User's comment on %s Codex suggested", async (_, on) => {
+    const { document, parts } = await sent(
+      { body: table(QUAYS) + paragraph("After.") },
+      (client) => {
+        suggested(client, [
+          on === "55"
+            ? { kind: "rewrite", at: 0, text: withEast }
+            : { kind: "add", after: 1, text: SUGGESTED },
+        ]);
+        remarked(client, on);
+      },
+      { includeMyComments: true },
+    );
+    const [, held = ""] =
+      document.match(/<w:commentRangeStart [^>]*>(.*?)<w:commentRangeEnd/s) ?? [];
+    expect(plain(held)).toContain(on);
+    expect(packageFaults(parts)).toEqual([]);
+  });
+
   // protects=the same in a Note that never was a Word file (#5192); fails_when=the suggested row is in the clean copy or the Markdown, or in the Word file with no change on it
   test("leaves a suggested row out of a clean copy and Markdown", async () => {
     const core = startCore(await createTempDataFolder());
@@ -460,16 +509,18 @@ describe("a corrected Word file", () => {
       ),
     );
     suggested(client, [{ kind: "rewrite", at: 0, text: withEast }]);
+    remarked(client, "55");
     await client.settled();
     const word = async (options: Partial<ExportMindOptions>) => {
       const { data } = await core.exportMind(id, { format: "docx", ...options });
       return unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
     };
-    const reviewed = await word({});
+    const reviewed = await word({ includeMyComments: true });
     const clean = await word({ cleanCopy: true });
     const markdown = Buffer.from((await core.exportMind(id, { format: "markdown" })).data);
     core.close();
     expect(rowOf(reviewed, "East")).toMatch(/<w:trPr>.*?<w:ins [^>]*w:author="Codex"/s);
+    expect(rowOf(reviewed, "East")).toContain("<w:commentReference ");
     expect(clean).not.toContain("East");
     expect(clean).toContain("South");
     expect(markdown.toString("utf8")).not.toContain("East");

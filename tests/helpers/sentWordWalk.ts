@@ -67,6 +67,9 @@ function textsIn(blocks: readonly JSONContent[]): TextAt[] {
   return found;
 }
 
+/** How an AI program reads what isn't words. */
+const NAMED = { citation: () => null, waiting: "", busy: "" };
+
 /** The words the User can write in: the editor keeps what is typed out of a change waiting. */
 const ownTextsIn = (blocks: readonly JSONContent[]) =>
   textsIn(blocks).filter(
@@ -204,7 +207,7 @@ const changesOf = (client: MindClient) => {
         ? `${made.agent} ${made.createdAt.replace(/\.\d+Z$/, "Z")}`
         : "nobody";
   });
-  return [...new Set(people)].sort().join();
+  return [...new Set(people)].sort();
 };
 
 /** Whether a change is kept as it came, its words not a change the Note can decide. */
@@ -456,17 +459,11 @@ export class WordWalk {
     });
   }
 
-  /** A row added to a table, or its last taken out, as an AI program sends the whole table again. */
+  /** A row added to a table, or its last taken out, as an AI program sends the table it read again. */
   private suggestRow() {
-    const tables = blocksOf(this.client).filter(({ type }) => type === "table");
-    const table = this.rng.pick(tables);
-    const rows = (table?.content ?? []).map((row) =>
-      (row.content ?? []).map((cell) =>
-        textsIn([cell])
-          .map(({ node }) => node.text)
-          .join(""),
-      ),
-    );
+    const { tables } = namedNote(this.client.blocks, NAMED);
+    const [blockId, table] = this.rng.pick([...tables]) ?? [];
+    const rows = (table?.rows ?? []).map(({ cells }) => cells.map(({ shown }) => shown));
     const [head = []] = rows;
     const added = head.map((_, at) => (at === 0 ? "East" : this.file.figure()));
     const now = this.rng.next() < 0.7 ? [...rows, added] : rows.slice(0, -1);
@@ -475,14 +472,14 @@ export class WordWalk {
       .map((row) => `| ${row.join(" | ")} |`)
       .join("\n");
     this.propose((note) => {
-      const at = note.paragraphs.findIndex(({ blockId }) => blockId === table?.attrs?.id);
+      const at = note.paragraphs.findIndex((each) => each.blockId === blockId);
       return at < 0 ? null : { kind: "rewrite", at, text };
     });
   }
 
   private propose(changeOf: (note: NamedNote) => NamedChange | null) {
     const { doc, blocks } = this.client;
-    const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    const note = namedNote(blocks, NAMED);
     if (note.paragraphs.length === 0) return;
     const change = changeOf(note);
     if (!change) return;
@@ -760,8 +757,13 @@ export class WordWalk {
         );
         if (not.length > 0) say(`read again, no longer ${kind}: ${not.join(" ")}`);
       }
-      if (changesOf(client) !== changesOf(this.client) && !holdsWhole(client)) {
-        say(`read again, changes by ${changesOf(client)} for ${changesOf(this.client)}`);
+      // A suggested paragraph the User emptied and wrote in is their words with its mark alone.
+      const document = unzip(sent.data).get("word/document.xml")?.toString("utf8") ?? "";
+      const suggests = /<w:(?:ins|del) [^>]*w:author="Codex"[^>]*[^/]>/.test(document);
+      const waiting = changesOf(this.client).filter((each) => suggests || !/^Codex /.test(each));
+      const read = changesOf(client).join();
+      if (read !== waiting.join() && !holdsWhole(client)) {
+        say(`read again, changes by ${read} for ${waiting.join()}`);
       }
     }
     await this.core.deleteMind(mindId);

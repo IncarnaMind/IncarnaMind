@@ -60,7 +60,6 @@ import {
 } from "../packagePatch/text";
 import { changedElement, formatChanges } from "../paragraphFormat";
 import type { Authorship, Piece } from "../passages";
-import { commentedPiecesOf } from "../pieces";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
 import { type Review, type Tracking, trackBlocks } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
@@ -398,10 +397,8 @@ export class DocumentPatch {
    */
   private *pieces(counterparts: readonly Counterpart[]): Generator<Piece> {
     for (const counterpart of counterparts) {
-      if (counterpart.pending.inserted && !isWordChange(counterpart.pending.inserted)) {
-        yield* commentedPiecesOf(this.input.blocksOf(counterpart.node));
-        continue;
-      }
+      const { inserted } = counterpart.pending;
+      const waits = inserted !== undefined && !isWordChange(inserted);
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
       if (counterpart.kind === "paragraph") {
         // A new comment makes an unchanged paragraph be written again, for its range (#328):
@@ -415,12 +412,14 @@ export class DocumentPatch {
         }
         const tokens = this.tokensOfWritten(counterpart, based ?? null);
         for (const each of alignTokens(based ? this.baseTokensOf(based) : [], tokens)) {
-          if (each.step === "delete" || each.step === "proposed") continue;
+          if (each.step === "delete") continue;
           const token = tokens[each.y] as Token;
+          const suggested = waits || each.step === "proposed";
+          if (suggested && token.marks.comments.length === 0) continue;
           const authorship: Authorship =
             each.step === "equal"
               ? "own"
-              : token.kind !== "char"
+              : suggested || token.kind !== "char"
                 ? "neither"
                 : token.ai
                   ? "ai"
@@ -430,10 +429,12 @@ export class DocumentPatch {
           yield {
             key: token,
             authorship,
-            sentences: failedOn(token),
+            sentences: suggested ? [] : failedOn(token),
             ...(token.marks.comments.length > 0 && { comments: [...token.marks.comments] }),
           };
         }
+      } else if (waits) {
+        yield* piecesOf(this.input.blocksOf(counterpart.node), true);
       } else if (counterpart.kind === "table" && based) {
         if (!this.input.edited(counterpart.node) && !this.forced.has(based.element)) {
           yield { key: counterpart.node, authorship: "own" };

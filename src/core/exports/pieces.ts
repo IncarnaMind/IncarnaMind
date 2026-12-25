@@ -21,47 +21,48 @@ export const failedIn = (content: readonly Inline[]): FailedSentence[] => [
 /**
  * The text pieces of a Mind's Blocks in document order, as Word writes them, for
  * finding AI text's passages and the sentences to comment on (`Review.mark`):
- * text is the AI's or the User's; what a change still waiting adds, a
- * Citation, a chart's values and the Bibliography are neither. A Word file's own tracked
- * changes are read as if accepted (#4978).
+ * text is the AI's or the User's; a Citation, a chart's values and the
+ * Bibliography are neither. Of what a change still waiting adds (`suggested`)
+ * only the words someone commented on are given, as neither. A Word file's own
+ * tracked changes are read as if accepted (#4978).
  */
-export function* piecesOf(blocks: readonly Block[]): Generator<Piece> {
+export function* piecesOf(blocks: readonly Block[], suggested = false): Generator<Piece> {
   for (const block of blocks) {
-    if (waits(block.inserted)) continue;
+    const added = suggested || waits(block.inserted);
     switch (block.kind) {
       case "paragraph":
       case "heading":
       case "question":
         for (const inline of block.content) {
-          if (inline.kind === "footnote" && !waits(inline.inserted))
+          const { comments } = inline.kind === "text" ? inline.marks : {};
+          if (added || waits(inline.inserted)) {
+            if (comments) yield { key: inline, authorship: "neither", comments };
+            continue;
+          }
+          if (inline.kind === "footnote")
             yield { key: inline, authorship: "neither", sentences: failedIn(inline.content) };
-          if (inline.kind !== "text" || waits(inline.inserted)) continue;
+          if (inline.kind !== "text") continue;
           const authorship = inline.ai ? "ai" : inline.text.trim() === "" ? "neither" : "own";
           yield {
             key: inline,
             authorship,
             sentences: failedIn([inline]),
-            ...(inline.marks.comments && { comments: inline.marks.comments }),
+            ...(comments && { comments }),
           };
         }
         break;
       case "list":
-        for (const item of block.items) yield* piecesOf(item);
+        for (const item of block.items) yield* piecesOf(item, added);
         break;
       case "quote":
-        yield* piecesOf(block.content);
+        yield* piecesOf(block.content, added);
         break;
       case "table":
-        for (const row of block.rows) for (const cell of row) yield* piecesOf(cell.content);
+        for (const row of block.rows)
+          for (const cell of row) yield* piecesOf(cell.content, added || waits(cell.inserted));
         break;
     }
   }
-}
-
-/** The text pieces someone commented on, in Blocks only suggested: nothing else is said of such words. */
-export function* commentedPiecesOf(blocks: readonly Block[]): Generator<Piece> {
-  for (const { key, comments } of piecesOf(blocks))
-    if (comments) yield { key, authorship: "neither", comments };
 }
 
 /** The sentences of a Mind's Blocks whose check isn't good, each once. */
