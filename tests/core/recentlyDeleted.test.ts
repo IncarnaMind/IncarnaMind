@@ -445,7 +445,7 @@ describe("Recently deleted", { timeout: 30_000 }, () => {
     }
     expect(await core.listDeleted()).toEqual([]);
     await expect(core.restore([{ kind: "document", id: document.id }])).rejects.toThrow(
-      "“Tides” was deleted permanently, so it can’t be restored.",
+      "It was deleted permanently, so it can’t be restored.",
     );
     expect(await readFile(path)).toEqual(bytes);
   });
@@ -478,7 +478,7 @@ describe("Recently deleted", { timeout: 30_000 }, () => {
       queryDatabase(dataDir, "SELECT 1 FROM mind_updates WHERE mind_id = ?", [old.id]),
     ).toEqual([]);
     await expect(reopened.restore([{ kind: "mind", id: old.id }])).rejects.toThrow(
-      "“Old” was deleted permanently, so it can’t be restored.",
+      "It was deleted permanently, so it can’t be restored.",
     );
     await reopened.restore([{ kind: "mind", id: recent.id }]);
     expect(ids(await reopened.listMinds())).toEqual([recent.id]);

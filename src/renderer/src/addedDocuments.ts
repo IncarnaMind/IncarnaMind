@@ -20,6 +20,8 @@ const CLOSED_KEY = "addedDocumentsClosed";
 export interface SinceCheck {
   added: readonly string[];
   changed: readonly string[];
+  /** Those with a picture read since. */
+  pictures: readonly string[];
 }
 
 type SinceByCheck = Readonly<Record<string, SinceCheck>>;
@@ -36,33 +38,43 @@ export function documentsSince(checks: SinceByCheck | undefined): SinceCheck {
   const each = Object.values(checks ?? {});
   const added = new Set(each.flatMap((check) => check.added));
   const changed = new Set(each.flatMap((check) => check.changed));
-  return { added: [...added], changed: [...changed].filter((id) => !added.has(id)) };
+  const pictures = new Set(each.flatMap((check) => check.pictures));
+  return {
+    added: [...added],
+    changed: [...changed].filter((id) => !added.has(id)),
+    pictures: [...pictures].filter((id) => !added.has(id) && !changed.has(id)),
+  };
 }
 
 /** "“Prices v2” added since these checks". */
 export function sinceWords(
-  { added, changed }: SinceCheck,
+  { added, changed, pictures }: SinceCheck,
   documents: readonly { id: string; name: string }[],
   t: Translate,
   language: Language,
 ): string {
-  const only = added.length + changed.length === 1 ? (added[0] ?? changed[0]) : undefined;
-  const count = new Intl.NumberFormat(language).format(added.length + changed.length);
+  const all = [...added, ...changed, ...pictures];
+  const [only] = all.length === 1 ? all : [];
+  const count = new Intl.NumberFormat(language).format(all.length);
+  const kinds = [
+    ...(added.length > 0 ? (["checks.added"] as const) : []),
+    ...(changed.length > 0 ? (["checks.changed"] as const) : []),
+    ...(pictures.length > 0 ? (["checks.pictures"] as const) : []),
+  ];
+  const [key = "checks.changed", ...others] = kinds;
   if (only !== undefined) {
-    const key = added.length > 0 ? "checks.added" : "checks.changed";
     const name = documents.find(({ id }) => id === only)?.name;
     return name === undefined ? t(`${key}.one`) : t(`${key}.named`, { name: nameInLine(name) });
   }
-  if (added.length > 0 && changed.length > 0) return t("checks.changedOrAdded", { count });
-  return t(added.length > 0 ? "checks.added" : "checks.changed", { count });
+  return t(others.length > 0 ? "checks.changedOrAdded" : key, { count });
 }
 
 /** What closing the line closes: each Document it counted, at its version. */
 export const closedKeys = (
-  { added, changed }: SinceCheck,
+  { added, changed, pictures }: SinceCheck,
   documents: readonly { id: string; contentHash: string }[],
 ): string[] =>
-  [...added, ...changed].map(
+  [...added, ...changed, ...pictures].map(
     (id) => `${id}@${documents.find((each) => each.id === id)?.contentHash ?? ""}`,
   );
 
@@ -71,7 +83,7 @@ export const closedKeys = (
  * by its id alone before #5027: it stays closed.
  */
 export function closedFor(
-  { added, changed }: SinceCheck,
+  { added, changed, pictures }: SinceCheck,
   documents: readonly LiveDocument[],
   closed: ReadonlySet<string>,
 ): boolean {
@@ -85,7 +97,7 @@ export function closedFor(
   );
   return (
     added.every((id) => closed.has(id) || closedAsItReads.has(id)) &&
-    changed.every((id) => closedAsItReads.has(id))
+    [...changed, ...pictures].every((id) => closedAsItReads.has(id))
   );
 }
 
@@ -95,9 +107,9 @@ export function setAdded(mindId: string, found: readonly DocumentsAddedSince[] |
     if (found === null) delete byMind[mindId];
     else {
       byMind[mindId] = Object.fromEntries(
-        found.map(({ checkId, documentIds, changed = [] }) => [
+        found.map(({ checkId, documentIds, changed = [], pictures = [] }) => [
           checkId,
-          { added: documentIds, changed },
+          { added: documentIds, changed, pictures },
         ]),
       );
     }

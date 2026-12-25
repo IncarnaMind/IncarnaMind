@@ -41,6 +41,7 @@ import {
   renderTopBlocksWithRanges,
 } from "./markdownRanges";
 import { chartCaptionMarkdown, citationSource, destination, runsMarkdown } from "./markdownSources";
+import { safeLink } from "./printSources";
 
 export type { MarkdownBlockRange, MarkdownHeadingEntry };
 export type MarkdownLabels = ExportLabels;
@@ -609,7 +610,7 @@ type OpenMark =
 /** The marks Markdown can write, outermost first. Underline has no Markdown. */
 function wantedMarks(marks: Marks): OpenMark[] {
   const wanted: OpenMark[] = [];
-  if (marks.link) wanted.push({ kind: "link", href: marks.link });
+  if (safeLink(marks.link)) wanted.push({ kind: "link", href: marks.link });
   if (marks.bold) wanted.push({ kind: "bold" });
   if (marks.italic) wanted.push({ kind: "italic" });
   if (marks.strike) wanted.push({ kind: "strike" });

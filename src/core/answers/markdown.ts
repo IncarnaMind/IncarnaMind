@@ -21,11 +21,12 @@
  */
 
 import type { MarkJSON, NodeJSON } from "../../shared/blockJson";
+import { addMark, matchDelimiters, type Token } from "./markdownDelimiters";
 import {
   collectQuotedLines,
   dedentLine,
   FENCE_LINE,
-  HEADING,
+  headingOf,
   indentOf,
   isBlank,
   LIST_ITEM,
@@ -46,12 +47,15 @@ import {
   startsBlock,
   type TextRange,
   tablePending,
+  withoutTrailingSpace,
 } from "./markdownLines";
 
 export { FENCE_LINE, type MarkdownBlockRanges, type TextRange };
 
+import { bracketPairs, createScanner, tooDeep } from "../../shared/markdownScanners";
 import {
   hasTablePipe,
+  MOST_MISSING_CELLS,
   rowCells,
   type TableAlign,
   tableCellRanges,
@@ -101,10 +105,16 @@ function parseBlocks(
   open: boolean,
   completeTableRows = false,
   ranges?: MarkdownBlockRanges,
+  depth = 0,
 ): NodeJSON[] {
   const build = ranges === undefined;
   const blocks: NodeJSON[] = [];
   const texts = lines.map((each) => each.text);
+  const [firstLine] = lines;
+  if (firstLine && tooDeep({ depth })) {
+    ranges?.inline.push({ start: firstLine.start, end: (lines.at(-1) as SourceLine).end });
+    return build ? [paragraph(texts.join("\n"), open)] : [];
+  }
   /** A `\[` before this line has no `\]` before its blank line, so it is text without looking again (#2438). */
   let noCloserUntil = 0;
   /** The same for a `$$` and its closer. */
@@ -138,6 +148,7 @@ function parseBlocks(
         open && end >= lines.length,
         completeTableRows,
         ranges,
+        depth + 1,
       );
       if (build) {
         const [first] = inner;
@@ -224,14 +235,13 @@ function parseBlocks(
       }
     }
 
-    const heading = HEADING.exec(line);
+    const heading = headingOf(line);
     if (heading) {
       if (build) {
-        const [, hashes = "#", title = ""] = heading;
         blocks.push({
           type: "heading",
-          attrs: { level: hashes.length },
-          content: parseInline(title, open && isLast),
+          attrs: { level: heading.level },
+          content: parseInline(heading.title, open && isLast),
         });
       } else {
         ranges.inline.push({ start: current.start, end: current.end });
@@ -259,7 +269,13 @@ function parseBlocks(
     if (QUOTE.test(line)) {
       const { quoted, next } = collectQuotedLines(lines, texts, i, open);
       i = next;
-      const content = parseBlocks(quoted, open && i >= lines.length, completeTableRows, ranges);
+      const content = parseBlocks(
+        quoted,
+        open && i >= lines.length,
+        completeTableRows,
+        ranges,
+        depth + 1,
+      );
       if (build) {
         blocks.push({
           type: "blockquote",
@@ -270,7 +286,7 @@ function parseBlocks(
     }
 
     if (LIST_ITEM.test(line)) {
-      const list = parseList(lines, texts, i, open, completeTableRows, ranges);
+      const list = parseList(lines, texts, i, open, depth, completeTableRows, ranges);
       if (list.block) blocks.push(list.block);
       i = list.next;
       continue;
@@ -312,11 +328,14 @@ function parseTable(
 ): { block: NodeJSON | null; next: number } {
   const rows = build ? [tableRow(lines[start] as string, align, true, false)] : [];
   let i = start + 2;
+  let missing = 0;
   while (i < lines.length) {
     const line = lines[i] as string;
     if (isBlank(line) || !hasTablePipe(line) || startsBlock(line)) break;
     const writing = open && i === lines.length - 1;
     if (writing && completeTableRows) break;
+    missing += Math.max(0, align.length - tableCellRanges(line).length);
+    if (missing > MOST_MISSING_CELLS) break;
     if (build && (!writing || tableCellRanges(line).some((cell) => cell.end > cell.start))) {
       rows.push(tableRow(line, align, false, writing));
     }
@@ -404,6 +423,7 @@ function parseList(
   texts: readonly string[],
   start: number,
   open: boolean,
+  depth: number,
   completeTableRows = false,
   ranges?: MarkdownBlockRanges,
 ): { block: NodeJSON | null; next: number } {
@@ -451,7 +471,13 @@ function parseList(
       }
       i++;
     }
-    const content = parseBlocks(itemLines, open && i >= lines.length, completeTableRows, ranges);
+    const content = parseBlocks(
+      itemLines,
+      open && i >= lines.length,
+      completeTableRows,
+      ranges,
+      depth + 1,
+    );
     if (build) {
       if (content[0]?.type !== "paragraph") content.unshift({ type: "paragraph" });
       items.push({ marker: item, content });
@@ -478,19 +504,6 @@ function parseList(
 
 // ---------------------------------------------------------------------------
 // Inline content
-
-type Token =
-  | { kind: "text"; text: string; marks: MarkJSON[] }
-  | { kind: "math"; latex: string }
-  | { kind: "break" }
-  | {
-      kind: "delimiter";
-      char: "*" | "_" | "~";
-      count: number;
-      canOpen: boolean;
-      canClose: boolean;
-      marks: MarkJSON[];
-    };
 
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
 const isWhitespace = (char: string | undefined) => char === undefined || /\s/.test(char);
@@ -537,7 +550,7 @@ const isSafeHref = (href: string) => /^(https?:|mailto:)/i.test(href);
 
 /** Inline Markdown as text with marks, formulas and line breaks. */
 function parseInline(source: string, open: boolean): NodeJSON[] {
-  const tokens = tokenize(source, open);
+  const tokens = tokenize(source, open, 0);
   matchDelimiters(tokens, open);
   return toNodes(tokens);
 }
@@ -585,22 +598,11 @@ export function closingDollar(source: string, from: number): number {
   return -1;
 }
 
-function closingBracket(source: string, from: number): number {
-  let depth = 0;
-  for (let index = from; index < source.length; index++) {
-    const char = source[index];
-    if (char === "\\") index++;
-    else if (char === "[") depth++;
-    else if (char === "]") {
-      depth--;
-      if (depth === 0) return index;
-    }
-  }
-  return -1;
-}
-
-function tokenize(source: string, open: boolean): Token[] {
+function tokenize(source: string, open: boolean, depth: number): Token[] {
+  if (tooDeep({ depth })) return [{ kind: "text", text: source, marks: [] }];
   const tokens: Token[] = [];
+  const scan = createScanner(source);
+  let brackets: Map<number, number> | undefined;
   let text = "";
   const flush = () => {
     if (text) tokens.push({ kind: "text", text, marks: [] });
@@ -616,7 +618,7 @@ function tokenize(source: string, open: boolean): Token[] {
 
     if (char === "\\") {
       if (next === "(") {
-        const end = source.indexOf("\\)", i + 2);
+        const end = scan.next("\\)", i + 2);
         if (end >= 0) {
           flush();
           const latex = source.slice(i + 2, end).trim();
@@ -644,7 +646,7 @@ function tokenize(source: string, open: boolean): Token[] {
     }
 
     if (char === "\n") {
-      text = text.replace(/[ \t]+$/, "");
+      text = withoutTrailingSpace(text);
       flush();
       tokens.push({ kind: "break" });
       i++;
@@ -672,7 +674,7 @@ function tokenize(source: string, open: boolean): Token[] {
     if (char === "$") {
       const run = runLength(source, i, "$");
       if (run === 2) {
-        const close = source.indexOf("$$", i + 2);
+        const close = scan.next("$$", i + 2);
         if (close > i + 2) {
           flush();
           tokens.push({ kind: "math", latex: source.slice(i + 2, close).trim() });
@@ -704,11 +706,12 @@ function tokenize(source: string, open: boolean): Token[] {
     }
 
     if (char === "[") {
-      const close = closingBracket(source, i);
+      brackets ??= bracketPairs(source, 0, source.length);
+      const close = brackets.get(i) ?? -1;
       if (close < 0) {
         if (holdBack(i) && !source.includes("\n", i)) break;
       } else if (source[close + 1] === "(") {
-        const end = source.indexOf(")", close + 2);
+        const end = scan.next(")", close + 2);
         if (end >= 0) {
           flush();
           const href = (
@@ -717,7 +720,7 @@ function tokenize(source: string, open: boolean): Token[] {
               .trim()
               .split(/\s+/)[0] ?? ""
           ).replace(/^<|>$/g, "");
-          const label = parseInlineTokens(source.slice(i + 1, close));
+          const label = parseInlineTokens(source.slice(i + 1, close), depth + 1);
           if (isSafeHref(href)) for (const token of label) addMark(token, linkMark(href));
           tokens.push(...label);
           i = end + 1;
@@ -852,59 +855,10 @@ export function emphasisOf(source: string): { plain: string; looks: Look[] } | n
 }
 
 /** A closed piece of inline Markdown (e.g. a link's label), with its emphasis matched. */
-function parseInlineTokens(source: string): Token[] {
-  const tokens = tokenize(source, false);
+function parseInlineTokens(source: string, depth = 0): Token[] {
+  const tokens = tokenize(source, false, depth);
   matchDelimiters(tokens, false);
   return tokens;
-}
-
-function addMark(token: Token, mark: MarkJSON): void {
-  if (token.kind !== "text" && token.kind !== "delimiter") return;
-  // Code excludes every other mark.
-  if (token.marks.some((each) => each.type === "code")) return;
-  if (token.marks.some((each) => each.type === mark.type)) return;
-  token.marks.push(mark);
-}
-
-const markFor = (char: string, count: number): MarkJSON => ({
-  type: char === "~" ? "strike" : count >= 2 ? "bold" : "italic",
-  attrs: {},
-});
-
-/** Pairs emphasis delimiters into bold, italic and strikethrough. With `open`, unclosed ones close at the end. */
-function matchDelimiters(tokens: Token[], open: boolean): void {
-  for (let closerAt = 0; closerAt < tokens.length; closerAt++) {
-    const closer = tokens[closerAt] as Token;
-    if (closer.kind !== "delimiter" || !closer.canClose || closer.count === 0) continue;
-    for (let openerAt = closerAt - 1; openerAt >= 0; openerAt--) {
-      const opener = tokens[openerAt] as Token;
-      if (
-        opener.kind !== "delimiter" ||
-        opener.char !== closer.char ||
-        !opener.canOpen ||
-        opener.count === 0
-      ) {
-        continue;
-      }
-      if (closer.char === "~" && (opener.count < 2 || closer.count < 2)) continue;
-      const used = closer.char === "~" || (opener.count >= 2 && closer.count >= 2) ? 2 : 1;
-      const mark = markFor(closer.char, used);
-      for (let k = openerAt + 1; k < closerAt; k++) addMark(tokens[k] as Token, mark);
-      opener.count -= used;
-      closer.count -= used;
-      if (closer.count > 0) closerAt--; // Match what is left of the closer too.
-      break;
-    }
-  }
-  if (!open) return;
-  for (let at = 0; at < tokens.length; at++) {
-    const opener = tokens[at] as Token;
-    if (opener.kind !== "delimiter" || !opener.canOpen || opener.count === 0) continue;
-    if (opener.char === "~" && opener.count < 2) continue;
-    const mark = markFor(opener.char, opener.count);
-    for (let k = at + 1; k < tokens.length; k++) addMark(tokens[k] as Token, mark);
-    opener.count = 0;
-  }
 }
 
 function sameMarks(a: readonly MarkJSON[], b: readonly MarkJSON[]): boolean {

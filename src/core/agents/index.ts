@@ -97,6 +97,7 @@ import {
 import { createConversationLease } from "./conversationLease";
 import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
+import { secretName } from "./keptKeys";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { oversizedResultLogger } from "./mcpResults";
 import { createOneOffUses } from "./oneOffUses";
@@ -149,8 +150,6 @@ const ENABLED_KEY = "agentsEnabled";
 const LEGACY_SHIMS_KEY = "agentLegacyShims";
 /** The device setting remembering pairings created only by ticking a program (no external setup). */
 const TICKED_ONLY_KEY = "agentTickedOnly";
-/** Each pairing's token, in ../secrets. */
-const secretName = (pairingId: string) => `agent-pairing:${pairingId}`;
 /** How a pairing is named as a service of the "agents" and "hosted-agents" data flows. */
 export const serviceOf = (pairing: { id: string; name: string }): ExternalService => ({
   id: `agent:${pairing.id}`,

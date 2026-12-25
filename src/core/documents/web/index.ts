@@ -364,7 +364,7 @@ export function createWebPages(options: WebPagesOptions) {
      */
     async dropPurged(): Promise<void> {
       const rows = db.all<{ path: string }>(
-        "SELECT path FROM documents WHERE kind = 'web' AND purged_at IS NOT NULL",
+        "SELECT path FROM documents WHERE kind = 'web' AND purged_at IS NOT NULL AND path IS NOT NULL",
       );
       const removed = await Promise.allSettled(rows.map((row) => rm(row.path, { force: true })));
       const failed = removed.find(

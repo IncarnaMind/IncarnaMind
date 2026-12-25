@@ -2,11 +2,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
-import { HANDED_FOLDER } from "../../src/core/agentFiles/handOver";
-import { CITED_PAGE_SLICES_FOLDER, CITED_PAGES_FOLDER } from "../../src/core/citedPages";
-import { KEPT_DECKS_FOLDER } from "../../src/core/decks/kept";
 import { EXAMPLE_SETS } from "../../src/core/exampleSets";
-import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { LIBRARY_ENTRIES, libraryLoss, moveLibraryAside } from "../../src/main/libraryAside";
 import { SECRETS_FILE } from "../../src/main/secretsFile";
@@ -81,20 +77,37 @@ describe("a data folder whose database is gone", () => {
     expect(await titles(aside)).toEqual(["Harbour"]);
   });
 
-  it("knows every folder the core names", () => {
-    const named = [
-      HANDED_FOLDER,
-      CITED_PAGES_FOLDER,
-      CITED_PAGE_SLICES_FOLDER,
-      KEPT_DECKS_FOLDER,
-      WORD_PACKAGES_FOLDER,
-      FORMER_CONVERSATIONS,
-      SECRETS_FILE,
-      ...Object.values(EXAMPLE_SETS).flatMap((set) =>
-        Object.values(set).map((each) => each.folder),
+  it("knows everything the core puts in the data folder", async () => {
+    const sources = await Promise.all(
+      (await readdir("src/core", { recursive: true }))
+        .filter((name) => name.endsWith(".ts"))
+        .map((name) => readFile(join("src/core", name), "utf8")),
+    );
+    const constants = new Map(
+      sources.flatMap((source) =>
+        [...source.matchAll(/const ([A-Z_]+) = "([^"]+)"/g)].map(([, name, value]) => [
+          name,
+          value,
+        ]),
       ),
-    ];
-    expect(named.filter((name) => !LIBRARY_ENTRIES.has(name))).toEqual([]);
+    );
+    const named = sources.flatMap((source) =>
+      [...source.matchAll(/join\(\s*(?:\w+\.)?dataDir,\s*(?:"([^"]+)"|([A-Z_]+)\b)/g)].map(
+        ([, literal, constant]) => literal ?? constants.get(constant) ?? constant,
+      ),
+    );
+    expect(named).toEqual(expect.arrayContaining(["skills", "Kept decks", "Transcripts"]));
+    const others = new Set([DATABASE_FILE, "agents.sock", "models"]);
+    expect(
+      [
+        ...named,
+        FORMER_CONVERSATIONS,
+        SECRETS_FILE,
+        ...Object.values(EXAMPLE_SETS).flatMap((set) =>
+          Object.values(set).map((each) => each.folder),
+        ),
+      ].filter((name) => !LIBRARY_ENTRIES.has(name ?? "") && !others.has(name ?? "")),
+    ).toEqual([]);
   });
 
   it("says what was found and what to do, in both languages", async () => {
@@ -128,7 +141,9 @@ describe("a data folder whose database is gone", () => {
       "Show the folder",
       "Start empty",
     ]);
-    expect(english.detail).toContain("What was written after that isn’t in it.");
+    expect(english.detail).toContain(
+      "Notes, settings and what each AI may read go back to that day.",
+    );
     expect(english.detail).toContain("a folder named “Old data”");
     const asked = libraryDialog("asked", "zh-CN", "/data", madeAt);
     expect(asked.title).toBe("从副本恢复笔记");

@@ -13,6 +13,7 @@ export const messages = {
   "canvas.link.open": "在浏览器中打开",
   "canvas.stopped.again": "重新显示",
   "canvas.stopped.crashed": "这个页面已停止运行。",
+  "canvas.stopped.lastTime": "上次打开这个页面时，它停止了响应",
   "canvas.stopped.memory": "这个页面已停止：占用的内存超过了页面的上限。",
   "canvas.unchecked": "由 {agent} 编写，未对照你的文件核对。",
   "canvas.untitled": "页面",

@@ -7,7 +7,8 @@ export const messages = {
   "error.startup.held": "另一个程序正在使用 IncarnaMind 的数据。数据不会丢失。",
   "error.startup.installing": "正在安装更新。请等待安装完成，再重新打开 IncarnaMind。",
   "error.startup.library.backup": "如果备份过这个文件夹，请放回备份，再重新打开 IncarnaMind。",
-  "error.startup.library.copy": "这台电脑上有 {when} 的副本，其中不含那之后写的内容。",
+  "error.startup.library.copy":
+    "这台电脑上有 {when} 的副本。笔记、设置和各个 AI 可以读取的内容都会回到那一天。",
   "error.startup.library.damaged": "存放笔记的文件 incarnamind.db 已损坏。它在你的数据文件夹里：",
   "error.startup.library.empty": "存放笔记的文件 incarnamind.db 是空的。它在你的数据文件夹里：",
   "error.startup.library.missing": "数据文件夹里找不到存放笔记的文件 incarnamind.db：",

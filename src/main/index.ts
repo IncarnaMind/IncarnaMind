@@ -42,6 +42,7 @@ import {
   showHostLoadFailure,
   startAgainIfStalled,
 } from "./startDuringQuit";
+import { serveStoppingItems } from "./stoppingItems";
 import { DatabaseHeldError, migrateOffThread } from "./storageStart";
 import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
@@ -270,6 +271,7 @@ closeLateWindows(app, quitting, () => BrowserWindow.getAllWindows());
 const shownWindows = new WeakSet<BrowserWindow>();
 const served = Promise.withResolvers<void>();
 ipcMain.handle(SERVED_CHANNEL, () => served.promise);
+const stoppingItems = serveStoppingItems(app.getPath("userData"), logger, isFromOurRenderer);
 
 const DEFAULT_WINDOW_SIZE = { width: 1280, height: 800 };
 const MIN_WINDOW_SIZE = { width: 640, height: 460 };
@@ -523,14 +525,12 @@ function createWindow(options?: {
     },
   });
 
-  // Links open in the User's browser, never inside the app.
+  // Links open in the User's browser or mail app, never inside the app.
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (hostHooks) {
       hostHooks.openExternal(url).catch(() => undefined);
     } else {
-      void import("./platform")
-        .then((module) => module.systemBrowser.open(url))
-        .catch(() => undefined);
+      void import("./openLink").then((module) => module.openLink(url)).catch(() => undefined);
     }
     return { action: "deny" };
   });
@@ -643,6 +643,7 @@ app.whenReady().then(async () => {
       closingForUpdate = true;
     },
     isFromOurRenderer,
+    canvasDrawing: (page, id) => id && stoppingItems.drawing(page, { kind: "canvas", id }),
     appWindows,
     listeningWindows,
     windowIdOf,

@@ -9,10 +9,12 @@ import {
   statSync,
 } from "node:fs";
 import { join } from "node:path";
+import { disconnectWithoutKeys } from "../core/agents/keptKeys";
 import { DATABASE_FILE } from "../core/core/types";
 import type { LibraryCopy } from "../core/libraryCopies";
-import { databaseDamaged } from "../core/storage";
+import { databaseDamaged, openDatabase } from "../core/storage";
 import { COPIES_FOLDER, flush, flushFolder, libraryCopyPath, namesIn } from "./libraryCopyFiles";
+import { secretNamesIn } from "./secretsFile";
 
 /**
  * What the core keeps in the data folder beside its database, and clears by the database's rows:
@@ -94,8 +96,9 @@ export function moveLibraryAside(dataDir: string, now = new Date()): string {
 
 /**
  * Puts `copy` in the place of the Library's database, which moves into a new folder of the data
- * folder, returned, with whatever is there of it. The copy itself stays where it is. The next start
- * deletes files whose rows the copy doesn't have, so that folder keeps those as well.
+ * folder, returned, with whatever is there of it. The copy itself stays where it is, and an AI
+ * disconnected since it was made stays disconnected. The next start deletes files whose rows the
+ * copy doesn't have, so that folder keeps those as well.
  */
 export function restoreLibraryCopy(
   dataDir: string,
@@ -107,6 +110,12 @@ export function restoreLibraryCopy(
   const aside = makeAsideFolder(dataDir, now);
   try {
     copyFileSync(libraryCopyPath(dataDir, copy), restored);
+    const db = openDatabase(restored);
+    try {
+      disconnectWithoutKeys(db, secretNamesIn(dataDir), now.toISOString());
+    } finally {
+      db.close();
+    }
     flush(restored);
     for (const name of CLEARED_AT_START) {
       if (existsSync(join(dataDir, name))) keepAgain(join(dataDir, name), join(aside, name));
@@ -122,7 +131,15 @@ export function restoreLibraryCopy(
 }
 
 /** The folders whose files the core deletes at a start that finds no row for them. */
-const CLEARED_AT_START = ["Kept decks", "Word imports", "Cited pages", "Cited page slices"];
+const CLEARED_AT_START = [
+  "Kept decks",
+  "Word imports",
+  "Cited pages",
+  "Cited page slices",
+  "Web pages/pictures",
+  "Web pages/looks",
+  "skills",
+];
 
 /** Gives every file in `from` a second name in `to`, or copies it where the disk can't. */
 function keepAgain(from: string, to: string): void {

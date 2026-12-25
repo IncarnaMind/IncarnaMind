@@ -6,7 +6,7 @@ import type { AppEnd, unexpectedEnds } from "./appEnd";
 import { followAppearance } from "./appearance";
 import { serveBackground } from "./backgroundHost";
 import { serveCanvasAsks } from "./canvasAsks";
-import { allowCanvases, serveCanvases } from "./canvases";
+import { allowCanvases, type CanvasOptions, serveCanvases } from "./canvases";
 import { startMainCore, testCanvasMemory } from "./coreHostSetup";
 import { runReadyUpdates } from "./coreHostUpdates";
 import { serveFileActions } from "./files";
@@ -17,8 +17,9 @@ import { serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
 import { serveNoteTurnStream } from "./noteTurnStream";
+import { openLink } from "./openLink";
 import { whenPageLoaded } from "./pageLoaded";
-import { refreshLoginShellEnvironments, systemBrowser } from "./platform";
+import { refreshLoginShellEnvironments } from "./platform";
 import type { createQuitWait } from "./quitWait";
 import { serveProblemReport } from "./saveProblemReport";
 import type { Instance } from "./singleInstance";
@@ -58,6 +59,7 @@ export interface CoreHostParams {
   quitting: () => boolean;
   setClosingForUpdate(): void;
   isFromOurRenderer(event: IpcMainInvokeEvent | IpcMainEvent): boolean;
+  canvasDrawing: CanvasOptions["drawing"];
   appWindows(): BrowserWindow[];
   listeningWindows(): BrowserWindow[];
   windowIdOf(window: BrowserWindow): string;
@@ -143,6 +145,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     log: logger,
     trusted: params.isFromOurRenderer,
     ...testCanvasMemory(),
+    drawing: params.canvasDrawing,
   });
   serveCanvasAsks(core, { log: logger, trusted: params.isFromOurRenderer });
   followAppearance(core, app.getPath("userData"), logger);
@@ -241,7 +244,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     canReopenAfterUpdate,
     holdQuitForWatchWorker: (event) => holdQuitForWatchWorker(event, logger),
     refreshLoginShellEnvironments,
-    openExternal: (url) => systemBrowser.open(url),
+    openExternal: (url) => openLink(url),
     keepsRunning: background.keepsRunning,
     onReadyToUse: () =>
       runReadyUpdates({

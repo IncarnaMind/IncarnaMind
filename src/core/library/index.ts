@@ -546,11 +546,13 @@ export function createLibrary(options: {
           "SELECT g.* FROM document_groups g JOIN documents d ON d.id = g.document_id WHERE g.deleted_at IS NULL AND d.deleted_at IS NULL",
         )
         .map(assignmentOf);
+      // One deleted permanently has no name left.
+      const forgotten = translate(settings.get().language, "scope.chip.deleted.folder");
       const deletedGroups = db
         .all<GroupRow>(
           `SELECT ${GROUP_COLUMNS} FROM library_groups WHERE deleted_at IS NOT NULL ORDER BY name COLLATE NOCASE, id`,
         )
-        .map(toGroup);
+        .map((row) => toGroup({ ...row, name: row.name || forgotten }));
       return {
         groups: groups(),
         deletedGroups,
@@ -889,8 +891,7 @@ export function createLibrary(options: {
           "SELECT name FROM library_groups WHERE id = ? AND deleted_at IS NOT NULL",
           [target.assignment.groupId],
         )?.name;
-        if (name !== undefined)
-          throw new NotFoundError({ key: "error.restore.folderGone", values: { name } });
+        if (name) throw new NotFoundError({ key: "error.restore.folderGone", values: { name } });
         group(target.assignment.groupId);
       }
       const current = assignment(doc.id);

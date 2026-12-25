@@ -12,6 +12,7 @@ import {
   nameMind,
   newMind,
   paletteOffers,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -126,6 +127,30 @@ for (const language of ["en", "zh-CN"] as const) {
       ),
     ).toBe(true);
     await motionSettled(window);
+
+    // "@" here offers this Folder's own Document, and greys the other Folder's once it has a wall.
+    await (await coreOf(window)).evaluate(async (core, name) => {
+      const folder = (await core.getLibrary()).groups.find((each) => each.name === name);
+      if (!folder) throw new Error("The other Folder wasn't found.");
+      await core.updateLibraryGroup(folder.id, { name, description: "", keepInside: true });
+    }, otherFolder);
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor);
+    await window.keyboard.type("@");
+    const choice = (file: string) =>
+      window
+        .getByTestId("scope-picker")
+        .getByTestId("scope-choice")
+        .filter({ hasText: file.replace(/\.txt$/, "") });
+    await expect(choice(otherName)).toHaveAttribute("aria-disabled", "true");
+    await expect(choice(ownName)).not.toHaveAttribute("aria-disabled");
+    if (SCREENSHOTS)
+      await window.screenshot({ path: join(SCREENSHOTS, `matter-wall-at-${language}.png`) });
+    await pointAndClick(window, choice(otherName));
+    await expect(window.getByTestId("scope-picker")).toBeVisible();
+    await expect(editor.getByTestId("document-chip")).toHaveCount(0);
+    await pointAndClick(window, choice(ownName));
+    await expect(editor.getByTestId("document-chip")).toHaveText(ownName.replace(/\.txt$/, ""));
 
     for (const width of [900, 1600]) {
       await setWindowSize(app, window, width, 800);

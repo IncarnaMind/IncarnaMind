@@ -11,7 +11,8 @@ import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { shownSpeaker, type TranscriptLine } from "../../../shared/speakers";
 import { writeClipboardText } from "../clipboard";
 import type { ViewerTarget } from "../store";
-import { loadDocumentBytes, MissingDocumentError } from "./documentBytes";
+import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
+import { MOST_CUES } from "./drawLimits";
 import type { LoadedFile } from "./useDocumentFile";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
@@ -30,7 +31,13 @@ export const GAP_REASONS: Record<Exclude<GapReason, "muted">, MessageKey> = {
   cloud: "transcript.gap.cloud",
 };
 
-const read = (bytes: Uint8Array): Transcript => readVtt(new TextDecoder().decode(bytes));
+function read(bytes: Uint8Array): Transcript {
+  const transcript = readVtt(new TextDecoder().decode(bytes));
+  if (transcript.cues.length > MOST_CUES) {
+    throw new TooLargeDocumentError(`Not drawn: ${transcript.cues.length} lines.`);
+  }
+  return transcript;
+}
 
 export const NO_LINES: Transcript = { cues: [], gaps: [] };
 
@@ -58,6 +65,7 @@ export function useTranscriptFile(
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         if (error instanceof MissingDocumentError) setLoaded({ kind: "missing" });
+        else if (error instanceof TooLargeDocumentError) setLoaded({ kind: "too-large" });
         else
           setLoaded({
             kind: "failed",

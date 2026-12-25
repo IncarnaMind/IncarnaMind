@@ -742,12 +742,14 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   await expect(panel.getByTestId("info-imported-as")).toContainText("Imported as a note");
   await expect(panel.getByTestId("info-open-mind")).toHaveText("Supply agreement");
   await screenshot(panel, "word-original-info");
-  await window.keyboard.press("Escape");
+  await pointAndClick(window, panel.getByTestId("info-open-mind"));
+  await expect(frontMindName(window)).toHaveText("Supply agreement");
   await expect(panel).toBeHidden();
   const mindTab = window.getByTestId("mind-tab").filter({ hasText: "Supply agreement" });
   await mindTab.hover();
   await mindTab.locator("..").getByTestId("tab-close").click();
   await expect(window.getByTestId("mind-pane")).toHaveCount(0);
+  await openAll(window);
   await openDocumentMenu(row);
   const menu = row.getByTestId("document-file-actions");
   await expect(menu.getByTestId("document.openMind")).toHaveText("Open its note");

@@ -24,9 +24,10 @@ export interface MarkdownBlockRanges {
 
 /** The level the export writes above a list that starts a level deeper, which its indent alone can't say. */
 export const START_LEVEL = /^<!-- start-level: ([1-8]) -->$/;
-export const FENCE_LINE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+// The lookaheads keep a line that isn't a fence from being tried again for each of its characters.
+export const FENCE_LINE = /^( {0,3})(`{3,}|~{3,}(?!~))[ \t]*(?![ \t])([^\s`]*)(?:\s[^`]*)?$/;
 export const MATH_BLOCK = /^ {0,3}(\$\$|\\\[)(.*)$/;
-export const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
 export const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 export const QUOTE = /^ {0,3}>/;
 export const QUOTE_PREFIX = /^ {0,3}> ?/;
@@ -35,6 +36,27 @@ const PIPE_ROW = /^ {0,3}[|｜]/;
 /** A delimiter row, or what one looks like while it is still being written. */
 const PARTIAL_DELIMITER = /^[ \t|｜:-]*$/;
 export const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
+
+/** `text` without the spaces and tabs it ends with. */
+export function withoutTrailingSpace(text: string): string {
+  let end = text.length;
+  while (text[end - 1] === " " || text[end - 1] === "\t") end--;
+  return text.slice(0, end);
+}
+
+/** A heading's level and title, without the "#"s that may close it; null for any other line. */
+export function headingOf(line: string): { level: number; title: string } | null {
+  const [, hashes, rest = ""] = HEADING.exec(line) ?? [];
+  if (hashes === undefined) return null;
+  const title = withoutTrailingSpace(rest);
+  let end = title.length;
+  while (title[end - 1] === "#") end--;
+  const closed = end > 0 && end < title.length && /[ \t]/.test(title[end - 1] as string);
+  return {
+    level: hashes.length,
+    title: closed ? withoutTrailingSpace(title.slice(0, end)) : title,
+  };
+}
 
 export const isBlank = (line: string) => line.trim() === "";
 
@@ -84,7 +106,7 @@ export function startsBlock(line: string): boolean {
   return (
     FENCE_LINE.test(line) ||
     MATH_BLOCK.test(line) ||
-    HEADING.test(line) ||
+    headingOf(line) !== null ||
     RULE.test(line) ||
     QUOTE.test(line) ||
     LIST_ITEM.test(line)

@@ -96,6 +96,7 @@ function pressEscape(target: EventTarget, opts: { isComposing?: boolean } = {}) 
   Object.defineProperty(event, "key", { value: "Escape" });
   Object.defineProperty(event, "isComposing", { value: opts.isComposing ?? false });
   target.dispatchEvent(event);
+  return event;
 }
 
 describe("Popover outside-press and Escape dismissal (#4309)", () => {
@@ -135,6 +136,32 @@ describe("Popover outside-press and Escape dismissal (#4309)", () => {
       await act(async () => root.unmount());
       anchor.remove();
       outside.remove();
+      container.remove();
+    }
+  });
+
+  // protects=Esc closes a dialog at once while a link's address shows over it; fails_when=a label that is only shown takes the Esc meant for the dialog, as the feedback dialog's first link did
+  test("one that is only shown goes on Escape and leaves the key to what it lies over", async () => {
+    const container = document.createElement("div");
+    const link = document.createElement("a");
+    page.body.append(link, container);
+    const dismissed: string[] = [];
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            Popover,
+            { anchor: link, inert: true, onDismiss: (how) => dismissed.push(how) },
+            "harbour.example",
+          ),
+        );
+      });
+      expect(pressEscape(link).defaultPrevented).toBe(false);
+      expect(dismissed).toEqual(["escape"]);
+    } finally {
+      await act(async () => root.unmount());
+      link.remove();
       container.remove();
     }
   });

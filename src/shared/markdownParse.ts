@@ -14,10 +14,12 @@
 import {
   bareUrl,
   bracketPairs,
-  closingDelimiter,
   codeSpan,
-  destination,
+  createScanner,
+  deeper,
   isWordCharacter,
+  type Scanner,
+  tooDeep,
 } from "./markdownScanners";
 import { readTableBlock, type TableAlign } from "./markdownTables";
 import {
@@ -138,6 +140,10 @@ interface Context {
   /** Reference link definitions, by their label in lower case. */
   definitions: Map<string, string>;
   vault: boolean;
+  scan: Scanner;
+  depth: number;
+  /** In a link's words, where an address or another link is words too. */
+  inLink?: boolean;
 }
 
 /** Whether a line starts a block, so it ends a paragraph before it. */
@@ -254,7 +260,7 @@ export function parseMarkdown(
   if (options.literal) return literalBlocks(lines);
   const vault = options.vault === true;
   const { definitions, at } = readDefinitions(lines, vault);
-  const context: Context = { source, definitions, vault };
+  const context: Context = { source, definitions, vault, scan: createScanner(source), depth: 0 };
   const blocks: Block[] = [];
   let from = 0;
   // Front matter: "---" on the first line, closed by "---" or "...", holding no "#" heading
@@ -320,6 +326,7 @@ function literalBlocks(lines: readonly Line[]): Block[] {
 
 /** The blocks of some lines: the whole file, or what is inside a quote or a list item. */
 function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
+  if (tooDeep(context)) return [{ kind: "paragraph", inlines: joinLines(context, lines) }];
   const blocks: Block[] = [];
   let index = 0;
   const lineAt = (at: number) => lines[at] as Line;
@@ -437,9 +444,9 @@ function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
                     ? parseInlines(context, lead.titleStart, lead.titleEnd)
                     : null,
               },
-              blocks: parseBlocks(context, inside.slice(1)),
+              blocks: parseBlocks(deeper(context), inside.slice(1)),
             }
-          : { kind: "quote", blocks: parseBlocks(context, inside) },
+          : { kind: "quote", blocks: parseBlocks(deeper(context), inside) },
       );
       continue;
     }
@@ -557,7 +564,7 @@ function parseList(
         text: taskLine.text.slice(task[0].length),
       };
     }
-    const blocks = parseBlocks(context, own);
+    const blocks = parseBlocks(deeper(context), own);
     const lead = blocks[0]?.kind === "paragraph" ? blocks.shift() : undefined;
     items.push({
       inlines: lead?.kind === "paragraph" ? lead.inlines : [],
@@ -579,12 +586,15 @@ function parseList(
 
 /** Parses inline Markdown only (emphasis, code, links, images, escapes), keeping block prefixes as literal text (#3918). */
 export function parseInlineMarkdown(source: string): Inline[] {
-  return parseInlines({ source, definitions: new Map(), vault: false }, 0, source.length);
+  const scan = createScanner(source);
+  const context = { source, definitions: new Map(), vault: false, scan, depth: 0 };
+  return parseInlines(context, 0, source.length);
 }
 
 /** Parses the inline Markdown in `source` from `start` to `end`. */
 function parseInlines(context: Context, start: number, end: number): Inline[] {
-  const { source, vault } = context;
+  if (tooDeep(context)) return start < end ? [{ kind: "text", start, end }] : [];
+  const { source, vault, inLink } = context;
   const inlines: Inline[] = [];
   let textStart = start;
   let at = start;
@@ -619,7 +629,7 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
 
     if (vaultState) {
       const hit = matchVaultInline(source, at, end, vaultState, (s, e) =>
-        parseInlines(context, s, e),
+        parseInlines(deeper(context), s, e),
       );
       if (hit) {
         flush(at);
@@ -635,12 +645,14 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
       const strike = char === "~";
       const strong = !strike && source[at + 1] === char;
       const delimiter = strike ? "~~" : strong ? char + char : char;
-      const close = leftOk ? closingDelimiter(source, delimiter, at + delimiter.length, end) : -1;
+      const close = leftOk
+        ? context.scan.closingDelimiter(delimiter, at + delimiter.length, end)
+        : -1;
       if (close >= 0) {
         flush(at);
         inlines.push({
           kind: strike ? "strike" : strong ? "strong" : "em",
-          children: parseInlines(context, at + delimiter.length, close),
+          children: parseInlines(deeper(context), at + delimiter.length, close),
         });
         at = close + delimiter.length;
         textStart = at;
@@ -652,7 +664,7 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
 
     if (char === "<") {
       // An autolink: <https://example.com> or <name@example.com>.
-      const close = source.indexOf(">", at);
+      const close = context.scan.next(">", at);
       const inside = close > at && close < end ? source.slice(at + 1, close) : "";
       if (
         /^(?:https?:\/\/|mailto:)[^\s<>]+$/i.test(inside) ||
@@ -663,11 +675,8 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
           inside.includes("@") && !/^mailto:/i.test(inside) && !inside.includes("//")
             ? `mailto:${inside}`
             : inside;
-        inlines.push({
-          kind: "link",
-          href,
-          children: [{ kind: "text", start: at + 1, end: close }],
-        });
+        const words: Inline = { kind: "text", start: at + 1, end: close };
+        inlines.push(inLink ? words : { kind: "link", href, children: [words] });
         at = close + 1;
         textStart = at;
         continue;
@@ -675,6 +684,7 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
     }
 
     if (
+      !inLink &&
       (char === "h" || char === "H" || char === "w" || char === "W") &&
       !isWordCharacter(source[at - 1])
     ) {
@@ -702,7 +712,7 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
         let href: string | undefined;
         let after = closeBracket + 1;
         if (source[closeBracket + 1] === "(") {
-          const target = destination(source, closeBracket + 2, end);
+          const target = context.scan.destination(closeBracket + 2, end);
           if (target) {
             href = target.href;
             after = target.close + 1;
@@ -722,11 +732,13 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
           if (image) {
             inlines.push({ kind: "image", src: href, alt: source.slice(open + 1, closeBracket) });
           } else {
-            inlines.push({
-              kind: "link",
-              href: SAFE_LINK.test(href) ? href : null,
-              children: parseInlines(context, open + 1, closeBracket),
-            });
+            const children = parseInlines(
+              { ...deeper(context), inLink: true },
+              open + 1,
+              closeBracket,
+            );
+            if (inLink) inlines.push(...children);
+            else inlines.push({ kind: "link", href: SAFE_LINK.test(href) ? href : null, children });
           }
           at = after;
           textStart = at;

@@ -174,3 +174,28 @@ test("the last total is the one an amount in words is of", () => {
   ).toMatchObject({ label: "Total", figure: { value: 5335.2 } });
   expect(lastTotalOf(tableOf([EN, ...LINES]))).toBeNull();
 });
+
+// protects=a sheet of 80 columns is checked as readily as one of 10 with as many cells; fails_when=each column reads every cell to its left again, which held the app up for minutes
+test("a wide table's cells are read no more often than a narrow one's", () => {
+  const readsPerCell = (columns: number, rows: number) => {
+    let reads = 0;
+    const table = Array.from(
+      { length: rows },
+      (_, r): TotalRow => ({
+        slots: Array.from({ length: columns }, (_, c) => ({
+          get text() {
+            reads++;
+            return r === 0 ? `Q${c}` : c === 0 ? `Answer ${r}` : String((r * 7 + c * 13) % 5);
+          },
+          header: r === 0,
+          across: false,
+          down: false,
+          span: 1,
+        })),
+      }),
+    );
+    tableWorkings(table);
+    return reads / (columns * rows);
+  };
+  expect(readsPerCell(80, 40)).toBeLessThan(readsPerCell(10, 320) * 1.5);
+});

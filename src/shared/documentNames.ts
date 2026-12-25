@@ -166,3 +166,14 @@ export function whereShown(
   }
   return where;
 }
+
+const LINE_CONTROLS = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
+const DIRECTION_OVERRIDES = /[\u202d\u202e]/gu;
+
+/**
+ * A name from the disk as one line, in the order it is written: macOS and Linux allow a line break
+ * in a file's name, which would start a line of its own in the list of files an AI reads, and an
+ * override turns the words after it round.
+ */
+export const nameOnOneLine = (name: string): string =>
+  name.replace(LINE_CONTROLS, " ").replace(DIRECTION_OVERRIDES, "");

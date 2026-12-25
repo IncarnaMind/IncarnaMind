@@ -9,6 +9,7 @@ import {
   launchApp,
   linkFolderFromSidebar,
   motionSettled,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -60,6 +61,12 @@ test("Obsidian vault in English at 1100 px: link, image, folded properties, mute
       "%%hiddencommenttoken%%",
     );
     await expect(viewer.getByTestId("obsidian-highlight")).toContainText("core milestone");
+    const hidden = props.getByText("frontmatteronlytoken");
+    await expect(hidden).toBeHidden();
+    await pointAndClick(window, props.getByTestId("obsidian-properties-toggle"));
+    await expect(hidden).toBeVisible();
+    await pointAndClick(window, props.getByTestId("obsidian-properties-toggle"));
+    await expect(hidden).toBeHidden();
     await expect(viewer).toContainText(
       "Review the supplier schedule before signing the vendor order.",
     );
@@ -127,6 +134,12 @@ test("Obsidian vault in Chinese (zh-CN) at 1100 px: 属性 folded, muted comment
     await expect(props).not.toHaveAttribute("open", "");
     await expect(viewer.getByTestId("obsidian-comment")).toContainText("%%中文隐藏注释词%%");
     await expect(viewer.getByTestId("obsidian-highlight")).toContainText("重点交付物");
+    const hidden = props.getByText("属性密语词");
+    await expect(hidden).toBeHidden();
+    await pointAndClick(window, props.getByTestId("obsidian-properties-toggle"));
+    await expect(hidden).toBeVisible();
+    await pointAndClick(window, props.getByTestId("obsidian-properties-toggle"));
+    await expect(hidden).toBeHidden();
     await snap(window, "obsidian-zh-1100-folded");
 
     // Clicking Chinese wikilink opens 参考资料.

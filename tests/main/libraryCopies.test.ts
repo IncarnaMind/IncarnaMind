@@ -1,11 +1,12 @@
 import { closeSync, openSync, statSync, writeSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
+import { EXAMPLE_SETS } from "../../src/core/exampleSets";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
-import { restoreLibraryCopy } from "../../src/main/libraryAside";
+import { LIBRARY_ENTRIES, restoreLibraryCopy } from "../../src/main/libraryAside";
 import {
   COPIES_FOLDER,
   libraryCopiesIn,
@@ -14,6 +15,7 @@ import {
   newestGoodCopy,
 } from "../../src/main/libraryCopyFiles";
 import { createLibraryCopiesAdapter } from "../../src/main/libraryCopyStore";
+import { SECRETS_FILE } from "../../src/main/secretsFile";
 import { migrateOffThread } from "../../src/main/storageStart";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
@@ -141,7 +143,49 @@ describe("a copy of the Library's database", () => {
   });
 });
 
+const ID = "6f1c2f0e-3a55-4a1e-9c1b-0d7f4a2b9e10";
+const HASH = "5e".repeat(32);
+const QUIETLY = { throwIfNoEntry: false } as const;
+
+/** A file of each kind the data folder keeps, named as the core names it. */
+const KEPT_SINCE: Readonly<Record<string, string>> = {
+  Canvases: `Canvases/5e/${HASH}`,
+  "Cited page slices": `Cited page slices/${ID}.png`,
+  "Cited pages": `Cited pages/${ID}.png`,
+  "Handed files": `Handed files/${ID}/${ID}/file.docx`,
+  "Kept decks": `Kept decks/${ID}/${ID}.pptx`,
+  Notes: `Notes/${ID}.md`,
+  "Own AI conversations": `Own AI conversations/${ID}/report.md`,
+  "Saved text": "Saved text/berths.txt",
+  Sources: "Sources/berths.pdf",
+  Transcripts: "Transcripts/Harbour call.vtt",
+  "Web pages": `Web pages/${HASH}.html`,
+  "Web pages/looks": `Web pages/looks/${HASH}.pdf`,
+  "Web pages/pictures": `Web pages/pictures/${HASH}.png`,
+  "Word imports": `Word imports/${HASH}.docx`,
+  converted: `converted/${ID}/berths.docx`,
+  documents: `documents/${HASH}.pdf`,
+  meetings: `meetings/${ID}/microphone-0.wav`,
+  skills: `skills/${ID}/SKILL.md`,
+};
+
+/** What isn't the User's work, or is no file of one item. */
+const NOT_KEPT_SINCE: ReadonlySet<string> = new Set([
+  COPIES_FOLDER,
+  SECRETS_FILE,
+  "conversation-files-dirs.json",
+  "deck-proposal-undos",
+  "request-traces",
+  ...Object.values(EXAMPLE_SETS).flatMap((set) => Object.values(set).map((each) => each.folder)),
+]);
+
 describe("restoring a copy", () => {
+  it("is tried with a file of everything a data folder keeps", () => {
+    expect(
+      [...LIBRARY_ENTRIES].filter((name) => !NOT_KEPT_SINCE.has(name) && !KEPT_SINCE[name]),
+    ).toEqual([]);
+  });
+
   it("keeps what is there now in Old data, with the files the next start clears, and the copy where it is", async () => {
     const dataDir = await library("Harbour");
     makeLibraryCopy(dataDir, { now: new Date("2026-12-23T18:40:12Z") });
@@ -150,14 +194,8 @@ describe("restoring a copy", () => {
     const core = startCore(dataDir);
     await core.createMind({ title: "Written since" });
     await core.close();
-    const since = [
-      join("Kept decks", "deck", "original.pptx"),
-      join("Word imports", "report.docx"),
-      join("Cited pages", "page.png"),
-      join("Cited page slices", "page", "1.png"),
-    ];
-    for (const file of since) {
-      await mkdir(join(dataDir, file, ".."), { recursive: true });
+    for (const file of Object.values(KEPT_SINCE)) {
+      await mkdir(dirname(join(dataDir, file)), { recursive: true });
       await writeFile(join(dataDir, file), file);
     }
 
@@ -165,8 +203,17 @@ describe("restoring a copy", () => {
 
     expect(aside).toBe(join(dataDir, "Old data 2026-12-24"));
     expect(libraryCopiesIn(dataDir)).toEqual([copy]);
-    expect(await titles(dataDir)).toEqual(["Harbour"]);
-    for (const file of since) expect(await readFile(join(aside, file), "utf8")).toBe(file);
+    const next = startCore(dataDir);
+    expect((await next.listMinds()).map((mind) => mind.title)).toEqual(["Harbour"]);
+    // A deletion for good clears again what the start clears, and is waited for.
+    const gone = await next.createMind({ title: "Gone" });
+    await next.deleteMind(gone.id);
+    await next.deletePermanently([{ kind: "mind", id: gone.id }]);
+    await next.close();
+    const lost = Object.values(KEPT_SINCE).filter(
+      (file) => ![dataDir, aside].some((folder) => statSync(join(folder, file), QUIETLY)?.size),
+    );
+    expect(lost).toEqual([]);
     expect(await titles(aside)).toEqual(["Harbour", "Written since"]);
   });
 
@@ -195,28 +242,34 @@ describe("an update", () => {
     db.close();
   }
 
-  it("copies the database first, and that copy opens in the new version through its migrations", async () => {
-    const older = await createTempDataFolder();
-    atVersion(older, ALPHA_10);
-    const seen: string[] = [];
-    const log = { ...quiet, info: (event: string) => void seen.push(event) };
+  it.each([
+    ["alpha.10", ALPHA_10],
+    ["a version before AIs connected", 50],
+  ])(
+    "copies the database of %s first, and that copy opens in the new version through its migrations",
+    async (_from, version) => {
+      const older = await createTempDataFolder();
+      atVersion(older, version);
+      const seen: string[] = [];
+      const log = { ...quiet, info: (event: string) => void seen.push(event) };
 
-    await migrateOffThread(older, log, () => undefined);
+      await migrateOffThread(older, log, () => undefined);
 
-    expect(seen).toContain("libraryCopy.madeBeforeUpdate");
-    const copies = libraryCopiesIn(older);
-    expect(copies).toMatchObject([{ beforeUpdate: true }]);
-    const [copy] = copies;
-    if (!copy) throw new Error("No copy.");
-    const inside = new DatabaseSync(libraryCopyPath(older, copy), { readOnly: true });
-    expect(inside.prepare("PRAGMA user_version").get()).toEqual({ user_version: ALPHA_10 });
-    inside.close();
+      expect(seen).toContain("libraryCopy.madeBeforeUpdate");
+      const copies = libraryCopiesIn(older);
+      expect(copies).toMatchObject([{ beforeUpdate: true }]);
+      const [copy] = copies;
+      if (!copy) throw new Error("No copy.");
+      const inside = new DatabaseSync(libraryCopyPath(older, copy), { readOnly: true });
+      expect(inside.prepare("PRAGMA user_version").get()).toEqual({ user_version: version });
+      inside.close();
 
-    restoreLibraryCopy(older, copy);
-    await expect(migrateOffThread(older, quiet, () => undefined)).resolves.toBe("migrated");
-    expect(await titles(older)).toEqual(["Harbour"]);
-    expect(libraryCopiesIn(older)).toHaveLength(1);
-  });
+      restoreLibraryCopy(older, copy);
+      await expect(migrateOffThread(older, quiet, () => undefined)).resolves.toBe("migrated");
+      expect(await titles(older)).toEqual(["Harbour"]);
+      expect(libraryCopiesIn(older)).toHaveLength(1);
+    },
+  );
 
   it("makes none for a new Library, or when the database is current", async () => {
     const dataDir = await createTempDataFolder();

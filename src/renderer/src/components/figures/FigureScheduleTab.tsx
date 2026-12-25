@@ -3,7 +3,8 @@ import type * as Y from "yjs";
 import type { Citation, FigureScheduleRow, PassageSearchResult } from "../../../../core/api";
 import { folderScope } from "../../../../shared/searchScope";
 import { sourceText } from "../../../../shared/sources";
-import { stopCheck } from "../../checks";
+import { useAskedAgent } from "../../askedAgent";
+import { useChecks } from "../../checks";
 import { core } from "../../core";
 import {
   addFigureCitation,
@@ -19,6 +20,7 @@ import { currentSigner, figureMarkOf, setFigureSignOffs } from "../../editor/sig
 import { exportFigureSchedule } from "../../exports";
 import { focusFigure, useFigureSchedule } from "../../figures";
 import { translateNow, useLanguage, useT } from "../../i18n";
+import { stopItemCheck } from "../../itemCheck";
 import { startChangedCheckAsking, startFigureCheckAsking } from "../../mindCheck";
 import { openMindCopy } from "../../mindCopies";
 import { openCited, quoteSaysSo } from "../../openCited";
@@ -49,6 +51,14 @@ export function FigureScheduleTab({ mindId }: { mindId: string }) {
   const schedule = useFigureSchedule(mindId, doc);
   const t = useT();
   const language = useLanguage();
+  const running = useChecks((state) => state.running[mindId] !== undefined);
+  const asked = useAskedAgent({ kind: "check", mindId });
+  const checking =
+    asked?.asked.background === true && asked.asked.state === "working"
+      ? asked.words
+      : running
+        ? t("all.check.checking.uncounted")
+        : null;
   const place = useTabPlace();
   const documents = useAppStore((state) => state.documents);
   const report = useAppStore((state) => state.reportError);
@@ -199,7 +209,8 @@ export function FigureScheduleTab({ mindId }: { mindId: string }) {
         onExport={() => {
           void exportFigureSchedule(mindId);
         }}
-        onStop={() => stopCheck(mindId)}
+        checking={checking}
+        onStop={() => void stopItemCheck({ kind: "note", mindId })}
         onKeep={keep}
         onCheckAgain={checkAgain}
         onSignOff={signOff}

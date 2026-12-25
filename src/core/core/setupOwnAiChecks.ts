@@ -92,7 +92,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       const live = byId.get(mindId);
       return live !== undefined
         ? { title: live, deleted: false }
-        : { title: fallback || untitled, deleted: true };
+        : { title: fallback || translate(settings.get().language, "mind.deleted"), deleted: true };
     };
   };
   let activeBuiltInChecks = 0;

@@ -49,10 +49,10 @@ describe("the period a file is for", () => {
   // protects=one file name kept for every month, with only the year in it, is still each month's own; fails_when=the folder no longer tells "Sales 2026" in November from October's, or tells a budget copied each month from itself
   it("reads the month's folder of a name with only a year where another month has that name", () => {
     const november = { year: 2026, part: "m11" };
-    expect(periodOfFile("Sales 2026", ["November"], [["October"]])).toEqual(november);
-    expect(periodOfFile("Sales 2026", ["2026-11"], [["2026-10"]])).toEqual(november);
-    expect(periodOfFile("Sales 2026", ["2026-11"], [["Archive"]])).toEqual({ year: 2026 });
-    expect(periodOfFile("Budget 2026", ["2026-11"], [["2026-10"]])).toEqual({ year: 2026 });
+    expect(periodOfFile("Sales 2026", ["November"], () => [["October"]])).toEqual(november);
+    expect(periodOfFile("Sales 2026", ["2026-11"], () => [["2026-10"]])).toEqual(november);
+    expect(periodOfFile("Sales 2026", ["2026-11"], () => [["Archive"]])).toEqual({ year: 2026 });
+    expect(periodOfFile("Budget 2026", ["2026-11"], () => [["2026-10"]])).toEqual({ year: 2026 });
   });
 
   // protects=a file that names no period is never taken for one; fails_when=a word that holds a month's letters, or a span of months, is read as a month

@@ -8,6 +8,7 @@
 
 import { recordCiteSpans } from "../core/recordCites/parser";
 import { citedCases } from "./caseCitations";
+import { CHINESE, closingMarks, createSignFinder, LETTER, PAIRED_MARKS } from "./pairedMarks";
 import {
   NAME_REACH,
   ONLY_IN_BRACKETS,
@@ -64,21 +65,8 @@ function onlyRecordCites(text: string, from: number, to: number, cites: readonly
   return !hasWords(rest.replace(CITATION_SIGNAL, ""));
 }
 
-const CHINESE = /\p{Script=Han}/u;
-const LETTER = /\p{L}/u;
-const FULL_STOP = /[.!?。！？]/u;
 const CHINESE_FULL_STOP = /[。！？]/u;
 const ENGLISH_STOP_AT_END = /[.!?][^.!?\p{L}\p{N}\n。！？]*$/u;
-const PAIRED_MARKS = new Map([
-  ["“", "”"],
-  ['"', '"'],
-  ["‘", "’"],
-  ["「", "」"],
-  ["『", "』"],
-  ["（", "）"],
-  ["(", ")"],
-  ["《", "》"],
-]);
 const CHINESE_MARKS = new Set(["「", "『", "（", "《"]);
 // Chinese puts a sentence's own full stop outside the brackets or title marks inside it.
 const NEVER_END_A_SENTENCE = new Set(["（", "(", "《"]);
@@ -110,20 +98,18 @@ function citesItsSentences(text: string, from: number, to: number): boolean {
   return false;
 }
 
-function inChineseSentence(text: string, open: number, close: number | null): boolean {
+function inChineseSentence(
+  text: string,
+  signs: ReturnType<typeof createSignFinder>,
+  open: number,
+  close: number | null,
+): boolean {
   if (CHINESE_MARKS.has(text.charAt(open))) return true;
-  for (let at = open - 1; at >= 0; at--) {
-    const char = text.charAt(at);
-    if (LETTER.test(char)) return CHINESE.test(char);
-    if (FULL_STOP.test(char)) break;
-  }
+  const before = signs.lastBefore(open);
+  if (LETTER.test(before)) return CHINESE.test(before);
   // A quotation that starts its sentence ("“…”是原话。") is in the language of what follows it.
-  for (let at = (close ?? text.length) + 1; at < text.length; at++) {
-    const char = text.charAt(at);
-    if (LETTER.test(char)) return CHINESE.test(char);
-    if (FULL_STOP.test(char)) return CHINESE_FULL_STOP.test(char);
-  }
-  return false;
+  const after = close === null ? "" : signs.firstFrom(close + 1);
+  return CHINESE.test(after) || CHINESE_FULL_STOP.test(after);
 }
 
 function spaceBeforeNextWord(text: string, at: number): boolean {
@@ -136,12 +122,6 @@ function spaceBeforeNextWord(text: string, at: number): boolean {
   return false;
 }
 
-/** An apostrophe between two letters of a word ("didn’t") closes no quotation; Chinese has none. */
-const apostrophe = (text: string, at: number) =>
-  [text.charAt(at - 1), text.charAt(at + 1)].every(
-    (char) => LETTER.test(char) && !CHINESE.test(char),
-  );
-
 /** Whether a space comes after `at` and then anything more: a new sentence, whatever it opens with. */
 function spaceBeforeMore(text: string, at: number): boolean {
   let spaced = false;
@@ -151,20 +131,6 @@ function spaceBeforeMore(text: string, at: number): boolean {
     else if (char !== INLINE_NODE) return spaced;
   }
   return false;
-}
-
-function closingMark(text: string, at: number, close: string, end: number): number | null {
-  const open = text.charAt(at);
-  let depth = 0;
-  for (let next = at + 1; next < end; next++) {
-    const char = text.charAt(next);
-    if (char === close && (close === "’" || close === "'") && apostrophe(text, next)) continue;
-    if (char === close) {
-      if (depth === 0) return next;
-      depth--;
-    } else if (char === open) depth++;
-  }
-  return null;
 }
 
 /**
@@ -183,19 +149,21 @@ function enclosedQuotations(text: string): Enclosed[] {
   const chinese = CHINESE.test(text);
   const sentenceEnds = /[。！？\n]/gu;
   const found: Enclosed[] = [];
+  const signs = createSignFinder(text);
   let sentenceEnd = -1;
+  let closes = new Map<number, number>();
   for (let at = 0; at < text.length; at++) {
     const open = text.charAt(at);
-    const mark = PAIRED_MARKS.get(open);
-    if (mark === undefined) continue;
+    if (!PAIRED_MARKS.has(open)) continue;
     if (sentenceEnd <= at) {
       sentenceEnds.lastIndex = at + 1;
       sentenceEnd = sentenceEnds.exec(text)?.index ?? text.length;
+      closes = closingMarks(text, at, sentenceEnd);
     }
     // A mark not closed before its sentence's own full stop or line break quotes up to it: a
     // straight mark would otherwise pair with the next sentence's.
-    const close = closingMark(text, at, mark, sentenceEnd);
-    if (chinese && inChineseSentence(text, at, close)) {
+    const close = closes.get(at) ?? null;
+    if (chinese && inChineseSentence(text, signs, at, close)) {
       // "…six weeks.” 我们同意…": Chinese leaves no space inside a sentence, so one after a
       // quoted sentence starts the next.
       const lastStopEndsSentence =

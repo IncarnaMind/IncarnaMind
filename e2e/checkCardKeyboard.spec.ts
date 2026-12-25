@@ -675,6 +675,21 @@ for (const language of ["en", "zh-CN"] as const) {
     await screenshot(window, `card-keyboard-narrow-${language}`);
     await window.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
+
+    // Choose the Citation… as the card's own button: the Document chosen asks for the sentence's words.
+    await cursorIn(editor, words.nothing.slice(0, 20));
+    await focusSettled(window, editor);
+    await showCheckFromCommand(window, t("claim.showCard"));
+    await pointAndClick(window, card.getByTestId("claim-choose-citation"));
+    const picker = window.getByTestId("citation-document-picker");
+    await expect(picker).toBeVisible();
+    await screenshot(window, `card-choose-citation-${language}`);
+    await pointAndClick(window, picker.getByText("Tides", { exact: true }));
+    const waiting = window.getByTestId("citation-pick-line").filter({ visible: true });
+    await expect(waiting).toContainText(words.nothing);
+    await screenshot(window, `card-choose-citation-waits-${language}`);
+    await pointAndClick(window, waiting.getByTestId("citation-pick-cancel"));
+    await expect(waiting).toHaveCount(0);
     await app.close();
   });
 }

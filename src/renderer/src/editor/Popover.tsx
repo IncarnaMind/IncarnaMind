@@ -228,6 +228,11 @@ export function Popover({
     const dismissOnEscape = (event: KeyboardEvent) => {
       // A Chinese input method's Esc takes back its composition, not what is open here.
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      // One that is only shown goes, and leaves Esc to what it lies over.
+      if (element.hasAttribute("inert")) {
+        dismiss.current("escape");
+        return;
+      }
       if (inLater(event.target)) return;
       // Esc in a dialog on top closes that dialog, the innermost thing open, not this popover behind it.
       const dialog = event.target instanceof Element ? event.target.closest("dialog[open]") : null;

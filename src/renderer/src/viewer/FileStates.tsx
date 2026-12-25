@@ -5,7 +5,7 @@ import { useT } from "../i18n";
 import { useCitedAreaFailure } from "./citedArea";
 import type { LoadedFile } from "./useDocumentFile";
 import { ViewerHeader } from "./ViewerHeader";
-import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
+import { FileGone, OpeningDocument, TooLargeToDraw, ViewerMessage } from "./ViewerMessage";
 
 /**
  * A view while its file isn't ready to show: loading, gone (the quote is
@@ -62,11 +62,7 @@ export function FileStates<T>({
             document={document}
             message=""
             reload={reload}
-            fallback={
-              <ViewerMessage tone="error">
-                {t("documents.status.failed", { reason: t("documents.failure.tooLarge") })}
-              </ViewerMessage>
-            }
+            fallback={<TooLargeToDraw />}
           />
         </>
       );
