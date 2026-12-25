@@ -54,6 +54,7 @@ import { currentTask } from "../../runs/current";
 import { sentencesToWatch } from "./checkedWords";
 import { askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
+import { landResult, viewKept } from "./landingKeep";
 import {
   type CheckOutcome,
   type CheckRuns,
@@ -69,7 +70,6 @@ import {
   checkText,
   everySentence,
   markedSentences,
-  markSentence,
   recordReadingOf,
   type SelectedSentence,
   selectedSentences,
@@ -341,7 +341,8 @@ export function createContradictionWatch(options: WatchOptions) {
         return Boolean(marked);
       }
       if (result.verdict !== "contradicted") {
-        unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
+        if (!viewKept(sentence))
+          unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
         return true;
       }
       const check: ClaimCheckAttributes = checkingMark({
@@ -356,12 +357,7 @@ export function createContradictionWatch(options: WatchOptions) {
         ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),
       });
       const pending = check;
-      markSentence(
-        sentence.element,
-        sentence.from,
-        sentence.to,
-        options.withResult(pending, result, at, blocks, mindId, claim.text),
-      );
+      landResult(sentence, options.withResult(pending, result, at, blocks, mindId, claim.text));
       return true;
     });
     if (kept) {

@@ -40,11 +40,11 @@ import { citationState } from "../../src/shared/citations";
 import { claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
 import { keepCheckAsView } from "../../src/shared/claimParts";
 import { translate } from "../../src/shared/i18n";
-import { countingCheckOf } from "../../src/shared/markKeys";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
+import { elementsOf, rewriteChecks } from "../helpers/claimMarks";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -309,14 +309,6 @@ const CHECKED = { words: "Checked", title: "Checked", tone: "success", mark: "ch
 
 // --- The Note, as the User edits it ---------------------------------------------------------
 
-function* elementsOf(parent: Y.XmlFragment | Y.XmlElement): Generator<Y.XmlElement> {
-  for (const child of parent.toArray()) {
-    if (!(child instanceof Y.XmlElement)) continue;
-    yield child;
-    yield* elementsOf(child);
-  }
-}
-
 const wordsOf = (element: Y.XmlElement): string =>
   element
     .toArray()
@@ -429,30 +421,6 @@ const storedChecks = (client: MindClient) =>
   new Map(
     claimSpans(readMind(client), null).map((span) => [span.sentence.text.trim(), span.check]),
   );
-
-/** Rewrites every check in the Note, as a build that keeps other attributes writes it. */
-function rewriteChecks(
-  client: MindClient,
-  change: (check: ClaimCheckAttributes) => ClaimCheckAttributes,
-) {
-  client.doc.transact(() => {
-    for (const element of elementsOf(client.blocks))
-      for (const text of element.toArray()) {
-        if (!(text instanceof Y.XmlText)) continue;
-        let offset = 0;
-        for (const run of text.toDelta() as {
-          insert: unknown;
-          attributes?: Record<string, unknown>;
-        }[]) {
-          const length = typeof run.insert === "string" ? run.insert.length : 1;
-          const key = countingCheckOf(run.attributes)?.key;
-          const check = key ? readClaimCheck(run.attributes?.[key]) : null;
-          if (key && check) text.format(offset, length, { [key]: change(check) });
-          offset += length;
-        }
-      }
-  });
-}
 
 const withoutRecord = ({ judgedWith: _, ...check }: ClaimCheckAttributes) => check;
 
