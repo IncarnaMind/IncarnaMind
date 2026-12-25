@@ -32,7 +32,8 @@ export interface Places {
 
 export function placesIn(folder: string): Places {
   mkdirSync(folder, { recursive: true });
-  const root = realpathSync(folder);
+  // In full, as the app names its files: Windows gives a temporary folder a short name too.
+  const root = realpathSync.native(folder);
   const places = {
     root,
     dataDir: join(root, "data"),

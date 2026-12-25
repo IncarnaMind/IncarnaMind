@@ -2,7 +2,7 @@
  * The app stopped at any moment, or refused a write, and opened again (#5195): the core runs in a
  * process of its own on a real data folder, follows a seeded day of work, and what the next start
  * finds is compared with what the first one said was kept. STOP_SEED=7 follows another day, and
- * STOP_DAYS=20 STOP_CASES=12 more of them, as the Nightly does.
+ * STOP_DAYS=24 STOP_CASES=12 more of them, as the Nightly does.
  */
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
@@ -15,7 +15,7 @@ import {
 } from "../helpers/stoppedApp/run";
 
 const SEED = Number(process.env.STOP_SEED ?? 5195);
-const DAYS = Number(process.env.STOP_DAYS ?? 2);
+const DAYS = Number(process.env.STOP_DAYS ?? 1);
 const CASES = Number(process.env.STOP_CASES ?? 8);
 const TOGETHER = Number(process.env.STOP_TOGETHER ?? 2);
 
