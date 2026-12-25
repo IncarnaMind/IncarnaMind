@@ -97,7 +97,16 @@ export async function printFindings(
       continue;
     }
     if (read.length > there.length) say("doubled", `${read.length} times, not ${there.length}`);
-    if (read.length < there.length) say("lost", `${read.length} times, not ${there.length}`);
+    if (read.length < there.length) {
+      const cut = ours
+        .flat()
+        .filter((line) => holding([[line]], each.figure).length === 0)
+        .find((line) => tight(line).includes(tight(each.figure)));
+      say(
+        cut === undefined ? "lost" : "joined or cut",
+        cut ?? `${read.length} times, not ${there.length}`,
+      );
+    }
     if (!there.some(({ page }) => page === own.page)) say("wrong page", `${own.page}`);
     const label = tight(each.label);
     if (label === "" || !tight(first.line).includes(label)) continue;
