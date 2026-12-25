@@ -24,6 +24,7 @@ import { createCheckMarks } from "../answers/checks/checkMarks";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { createFixedSince } from "../answers/checks/fixedSince";
 import { holdWhileChecked } from "../answers/checks/heldWhileChecked";
+import { takeViewsBack } from "../answers/checks/landingKeep";
 import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
 import { meetingRecord } from "../meetings";
 import type { Stage33 } from "./setupMeetingBriefs";
@@ -179,6 +180,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     ),
     askAgainForAdded: (targetId, added) => checks.askAgainForAdded(targetId, added),
     noModelSetUp: noModelForChecks,
+    takeViewsBack: (mindId, ids) => content.edit(mindId, (blocks) => takeViewsBack(blocks, ids)),
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {

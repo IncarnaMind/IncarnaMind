@@ -49,6 +49,8 @@ export interface CheckItemInput {
   pairingId?: string;
   /** Check every sentence again, even those that already hold a result. */
   again?: boolean;
+  /** For a Note: the figures the User asked to check again, which they keep as their view no more. */
+  figureIds?: string[];
   /**
    * For a file or a Canvas: besides what is out of date or was never checked, check again the
    * results a Document added or changed since could change (`documentsAddedSinceChecks`).

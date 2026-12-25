@@ -231,7 +231,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     /** The one Check of an item: who checks it, and where its result is kept. */
     async checkItem(given: unknown): Promise<CheckItemStart> {
       const { item, page, pairingId, press } = parsePress(given);
-      const { requestId, allDocuments, again } = press;
+      const { requestId, allDocuments, again, figureIds } = press;
       if (item.kind === "file") {
         return presses.run(item, requestId, (stop) => checkFile(item, press, pairingId, stop));
       }
@@ -269,7 +269,9 @@ export function createCheckItems(options: CheckItemsOptions) {
           : await options
               .inConversation()
               ?.checkWhole(item.mindId, pairingId, again, start, allDocuments);
-        return withOwnAi(item.mindId, asked ?? start);
+        const went = asked ?? start;
+        if (figureIds && went.kind === "started") options.takeViewsBack(item.mindId, figureIds);
+        return withOwnAi(item.mindId, went);
       });
     },
 

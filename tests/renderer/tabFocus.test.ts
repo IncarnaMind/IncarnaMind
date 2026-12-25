@@ -85,6 +85,23 @@ describe("the focus asked of a Note's tab", () => {
     expect(document.activeElement).toBe(tab);
   });
 
+  // protects=a divider focused right after a split keeps the arrow keys (#5185); fails_when=the next frame puts the focus back on the new group's tab.
+  test("a place focused after the tab took the focus keeps it at the next frame", async () => {
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    const tab = document.createElement("div");
+    tab.dataset.tabId = "copy";
+    document.body.append(tab);
+    tab.focus = () => focusOn(tab);
+    const divider = document.createElement("hr");
+
+    focusOn(document.createElement("div"));
+    focusTab("copy");
+    expect(document.activeElement).toBe(tab);
+    focusOn(divider);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(divider);
+  });
+
   // protects=a click on a Note's tab whose text was never drawn, as when its copy couldn't open yet, asks nothing more once the keyboard is on the tabs: the Note drawn later, reached by the arrow keys, leaves the focus on the tab list (#3115); fails_when=the Note reached by keyboard takes the focus from the tab list because of the earlier click; no_claim=the tab strip's keys, which the smoke spec presses.
   test("the keyboard on the tabs drops what an earlier click asked of a tab's text", async () => {
     vi.stubGlobal("CSS", { escape: (text: string) => text });

@@ -495,10 +495,20 @@ for (const [language, index, shape, words, moved] of [
       const number = index + 1;
       const before = await slideOnDisk(path, number);
 
+      // A press on the outer half of its edge's band selects it too (#5185).
+      const frame = slide.getByTestId("viewer-slide-selection");
+      const band = await slide
+        .locator(`[data-edge="left"][data-shape-id="${shape}"]`)
+        .boundingBox();
+      if (!band) throw new Error("The box has no edge.");
+      await window.mouse.click(band.x + 1, band.y + band.height / 2);
+      await expect(frame).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(frame).toHaveCount(0);
+
       // One click on its words selects the box; a drag over them then selects words, and writes nothing.
       const text = slide.getByText(words);
       await text.click();
-      const frame = slide.getByTestId("viewer-slide-selection");
       await expect(frame).toBeVisible();
       const span = await text.boundingBox();
       if (!span) throw new Error("No words.");

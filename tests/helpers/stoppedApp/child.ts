@@ -13,7 +13,9 @@ import {
   countWrites,
   type Fault,
   faultMet,
+  forgetReads,
   liftFault,
+  readsSoFar,
   untouched,
   writesSoFar,
 } from "./faults";
@@ -59,7 +61,7 @@ export type Said =
       lost: number | null;
       log: string[];
     }
-  | { said: "over"; writes: number };
+  | { said: "over"; writes: number; reads: number };
 
 const job = JSON.parse(process.argv[2] ?? "") as Job;
 const tell = (said: Said) =>
@@ -99,7 +101,7 @@ async function look(): Promise<void> {
     lost,
     log,
   });
-  tell({ said: "over", writes: writesSoFar() });
+  tell({ said: "over", writes: writesSoFar(), reads: readsSoFar() });
 }
 
 async function update(): Promise<void> {
@@ -124,7 +126,10 @@ async function work(): Promise<void> {
   const seen = async (step: number) => {
     const working = await settled(world.core);
     if (working.length > 0) tell({ said: "stuck", what: [`after step ${step}`, ...working] });
-    return viewOf(world);
+    const before = readsSoFar();
+    const view = await viewOf(world);
+    forgetReads(before);
+    return view;
   };
   armFault(job.fault ?? null, met);
   tell({ said: "started", writes: 0 });
@@ -134,6 +139,7 @@ async function work(): Promise<void> {
     try {
       await run(step);
     } catch (error) {
+      faultMet();
       tell({ said: "refused", step: at, why: words(error) });
       break;
     }
@@ -150,7 +156,7 @@ async function work(): Promise<void> {
   liftFault();
   await settled(world.core);
   await world.core.close();
-  tell({ said: "over", writes: writesSoFar() });
+  tell({ said: "over", writes: writesSoFar(), reads: readsSoFar() });
 }
 
 // Not awaited here: the core's parts loaded on demand wait for this file to have run to its end.

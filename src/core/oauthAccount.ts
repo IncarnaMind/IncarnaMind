@@ -7,7 +7,7 @@
  */
 import type { Browser } from "./adapters";
 import type { PastedAddressProblem, PastedAddressResult } from "./api";
-import { isRecord, SecretStorageError, SecretsFileDamagedError, TranslatableError } from "./errors";
+import { isRecord, SecretStorageError } from "./errors";
 import {
   authorizeInBrowser,
   authorizeWithDevice,
@@ -22,6 +22,12 @@ import {
   type SignInRedirect,
 } from "./oauth";
 import type { Secrets } from "./secrets";
+import {
+  isSignInStoreHeld,
+  isSignInUnreadable,
+  SignInRecordUnreadableError,
+  signInUnreadable,
+} from "./signInUnreadable";
 
 const REFRESH_WINDOW_MS = 5 * 60_000;
 
@@ -43,43 +49,6 @@ const UNUSABLE_REFRESH = new Set([
   "refresh_token_invalidated",
   "refresh_token_reused",
 ]);
-
-/**
- * A sign-in record is there but can't be read: its key is gone (a reset keychain,
- * a Mac restored without one), or what it holds isn't a record. It is never
- * replaced by reading it or by starting a sign-in; only a completed sign-in
- * writes over it.
- */
-export class SignInRecordUnreadableError extends TranslatableError {
-  override name = "SignInRecordUnreadableError";
-  constructor(
-    readonly provider: string,
-    options?: ErrorOptions,
-  ) {
-    super({ key: "error.signIn.unreadable", values: { provider } }, options);
-  }
-}
-
-/**
- * The file that keeps sign-ins exists but can't be read at all, so no record can
- * be found in it and a new sign-in could not be saved either. Signing in again
- * cannot fix this, so it is not offered as the way out.
- */
-export class SignInStoreUnreadableError extends TranslatableError {
-  override name = "SignInStoreUnreadableError";
-  constructor(
-    readonly provider: string,
-    options?: ErrorOptions,
-  ) {
-    super({ key: "error.signIn.storeUnreadable", values: { provider } }, options);
-  }
-}
-
-/** A record, or the whole store, that can't be read: no sign-in can be used from it. */
-export const isSignInUnreadable = (
-  error: unknown,
-): error is SignInRecordUnreadableError | SignInStoreUnreadableError =>
-  error instanceof SignInRecordUnreadableError || error instanceof SignInStoreUnreadableError;
 
 export interface StoredTokens {
   accessToken: string;
@@ -245,10 +214,7 @@ export function createOAuthAccount<A extends OAuthAccountRecord>(options: {
     try {
       json = await secrets.get(options.secretName);
     } catch (error) {
-      if (error instanceof SecretsFileDamagedError) {
-        throw new SignInStoreUnreadableError(options.provider, { cause: error });
-      }
-      throw new SignInRecordUnreadableError(options.provider, { cause: error });
+      throw signInUnreadable(options.provider, error);
     }
     if (json === null) return null;
     let value: unknown;
@@ -268,11 +234,12 @@ export function createOAuthAccount<A extends OAuthAccountRecord>(options: {
    * which says the sign-in is unusable rather than failing over it. Nothing is
    * written; only a completed sign-in may replace it.
    */
-  const loadOrNull = async (): Promise<A | null> => {
+  const loadOrNull = async (held: "null" | "throws" = "null"): Promise<A | null> => {
     try {
       return await load();
     } catch (error) {
-      if (isSignInUnreadable(error)) {
+      const throws = held === "throws" && isSignInStoreHeld(error);
+      if (isSignInUnreadable(error) && !throws) {
         if (!toldUnreadable) {
           toldUnreadable = true;
           console.error(
@@ -496,7 +463,8 @@ export function createOAuthAccount<A extends OAuthAccountRecord>(options: {
       try {
         // A refresh already under way would otherwise save its tokens after these are forgotten.
         await refreshing?.catch(() => undefined);
-        const stored = await loadOrNull();
+        // Still signed in then, so it isn't said to be over (#5195).
+        const stored = await loadOrNull("throws");
         if (!stored?.tokens) return { revoked: true };
         const { refreshToken } = stored.tokens;
         const revoked =

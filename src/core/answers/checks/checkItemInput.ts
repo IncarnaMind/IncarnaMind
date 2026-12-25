@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { ChatModelChoice, CheckItem, CheckItemInput } from "../../api";
 import { InvalidInputError, isRecord } from "../../errors";
+import { parseFigureIds } from "./mindCheck";
 
 export const parseItem = (value: unknown): CheckItem => {
   const id = (key: string) => {
@@ -58,6 +59,7 @@ export interface PressedCheck {
   model: ChatModelChoice | null;
   again: boolean;
   added: boolean;
+  figureIds: string[] | null;
 }
 
 /** What `checkItem` is given. */
@@ -71,6 +73,7 @@ export function parsePress(given: unknown) {
     model: parseModel(input.model),
     again: input.again === true,
     added: input.added === true,
+    figureIds: parseFigureIds(input.figureIds),
   };
   return { item, page: input.page, pairingId, press };
 }

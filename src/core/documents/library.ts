@@ -77,7 +77,6 @@ import { createFolderAccess } from "./folderAccess";
 import { createFolderReach, holdsAny } from "./folderReach";
 import { vaultRootAbove, walk } from "./folderWalk";
 import {
-  emptyRequest,
   entryAt,
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
@@ -99,6 +98,7 @@ import { FILE_COLUMNS, type FileExchange, type FileRow, type LibraryOptions } fr
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { createLinkedAgain } from "./linkedAgain";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
+import { createPassQueue } from "./passQueue";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 
 export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
@@ -325,34 +325,6 @@ export function createLibrary(options: LibraryOptions) {
       ? Promise.resolve()
       : new Promise<void>((resolve) => idleWaiters.push(resolve));
 
-  /** Changes reported but not yet looked at: one pass takes them all. */
-  let pending = emptyRequest();
-  let pendingTimer: ReturnType<typeof setTimeout> | undefined;
-
-  /** Queues a pass over what `change` names, merged with any other queued meanwhile. */
-  function request(change: {
-    all?: boolean;
-    folders?: Iterable<string>;
-    paths?: Iterable<string>;
-  }): void {
-    if (closed) return;
-    if (change.all) pending.all = true;
-    for (const id of change.folders ?? []) pending.folders.add(id);
-    for (const path of change.paths ?? []) pending.paths.add(path);
-    if (pendingTimer) return;
-    begin();
-    // A moment's wait, so paths reported together (a folder renamed) go in one pass.
-    pendingTimer = setTimeout(() => {
-      pendingTimer = undefined;
-      const taken = pending;
-      pending = emptyRequest();
-      exclusive(() => runTracked(taken))
-        .catch((error: unknown) => hooks.reportError(error))
-        .finally(end);
-    }, 20);
-    pendingTimer.unref?.();
-  }
-
   /** Whether a pass is under way: a long one (a big folder linked) shouldn't hold up opening a file. */
   let passRunning = false;
   async function runTracked(taken: PassRequest): Promise<void> {
@@ -365,6 +337,15 @@ export function createLibrary(options: LibraryOptions) {
       looking = new Set();
     }
   }
+
+  const passes = createPassQueue({
+    run: (taken) => exclusive(() => runTracked(taken)),
+    begin,
+    end,
+    reportError: hooks.reportError,
+    retryMs: options.retryMs,
+  });
+  const { request } = passes;
 
   /** A new file that couldn't be read, and one that could after all. */
   const notRead = (path: string, error: unknown) => {
@@ -1859,7 +1840,7 @@ export function createLibrary(options: LibraryOptions) {
     savedAgain(): string[] {
       const paths = new Set([
         ...folderWatchers.settlingPaths().filter((path) => !options.readsTimedByWriter(path)),
-        ...pending.paths,
+        ...passes.paths(),
         ...looking,
         ...blocked.changed().map(({ path }) => path),
       ]);
@@ -1929,11 +1910,7 @@ export function createLibrary(options: LibraryOptions) {
       closed = true;
       clearInterval(retryTimer);
       blocked.close();
-      if (pendingTimer) {
-        clearTimeout(pendingTimer);
-        pendingTimer = undefined;
-        end();
-      }
+      passes.close();
       progress.cancel();
       folderWatchers.closeAll();
     },

@@ -10,6 +10,7 @@ import { open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Keychain, SecretProtection } from "../core";
 import { SecretsFileDamagedError } from "../core/errors";
+import { isHeldToRead } from "../core/heldFile";
 
 /** The secrets file's name in the data folder. */
 export const SECRETS_FILE = "secrets.json";
@@ -29,12 +30,13 @@ const isStringRecord = (value: unknown): value is Record<string, string> =>
   !Array.isArray(value) &&
   Object.values(value).every((entry) => typeof entry === "string");
 
-/** The names of the secrets in the data folder's file; none for a file that can't be read. */
+/** The names of the secrets in the data folder's file; none for a damaged one. Throws while it is held. */
 export function secretNamesIn(dataDir: string): ReadonlySet<string> {
   try {
     const entries: unknown = JSON.parse(readFileSync(join(dataDir, SECRETS_FILE), "utf8"));
     return new Set(isStringRecord(entries) ? Object.keys(entries) : []);
-  } catch {
+  } catch (error) {
+    if (isHeldToRead(error)) throw error;
     return new Set();
   }
 }
@@ -56,6 +58,8 @@ export function createFileKeychain(file: string, cipher: SecretCipher): Keychain
       text = await readFile(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      // Another program has it for a moment: nothing is wrong with it (#5195).
+      if (isHeldToRead(error)) throw error;
       throw new SecretsFileDamagedError(file, { cause: error });
     }
     let entries: unknown;

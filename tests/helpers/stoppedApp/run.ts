@@ -1,10 +1,10 @@
 /** Runs the core in processes of their own and stops them, from a test (#5195). */
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "vite";
 import { nodeWorkers } from "../../../vitest.config";
 import { random } from "../random";
@@ -69,6 +69,8 @@ export async function start(
   const child: ChildProcess = spawn(
     process.execPath,
     [
+      "--import",
+      pathToFileURL(here("busyFiles.mjs")).href,
       built.child,
       JSON.stringify({
         ...job,
@@ -87,6 +89,7 @@ export async function start(
         TEMP: tmpdir(),
         SystemRoot: process.env.SystemRoot,
         NODE_NO_WARNINGS: "1",
+        STOPPED_APP_ROOT: realpathSync.native(job.folder),
       },
     },
   );
@@ -115,6 +118,7 @@ export interface Reference {
   /** What is there before the first step, then after each. */
   views: View[];
   writes: number;
+  reads: number;
   problems: string[];
 }
 
@@ -137,7 +141,7 @@ export async function referenceOf(built: Built, seed: number, steps: number): Pr
     );
     const over = said.find((each) => each.said === "over");
     if (!over) problems.push(`It ended early: ${errors}`);
-    return { views, writes: over?.writes ?? 0, problems };
+    return { views, writes: over?.writes ?? 0, reads: over?.reads ?? 0, problems };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -175,11 +179,17 @@ export async function stoppedOnce(
   const fault: Fault =
     kind < 0.7
       ? { kind: "stop", at: where, when: pick(["before", "half", "after"] as const) }
-      : {
-          kind: kind < 0.85 ? "full" : "held",
-          at: where,
-          writes: pick([1, 1, 4, Number.MAX_SAFE_INTEGER]),
-        };
+      : kind < 0.9
+        ? {
+            kind: kind < 0.8 ? "full" : "held",
+            at: where,
+            writes: pick([1, 1, 4, Number.MAX_SAFE_INTEGER]),
+          }
+        : {
+            kind: "busy",
+            at: 1 + Math.floor(next() * reference.reads),
+            reads: pick([1, 1, 4, Number.MAX_SAFE_INTEGER]),
+          };
   const folder = newFolder();
   const common = { folder, seed, steps };
   try {

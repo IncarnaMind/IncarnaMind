@@ -720,6 +720,8 @@ export function SlideEditor({
         // Here a click selects; the viewer's own click on a picture would open it.
         event.stopPropagation();
         if (typing) return;
+        // The press on an edge selected its shape, and half of the edge lies outside it.
+        if (event.target instanceof Element && event.target.closest("[data-edge]")) return;
         const words = window.getSelection();
         if (words && !words.isCollapsed && root.current?.contains(words.anchorNode)) return;
         const found = shapeAt(event.clientX, event.clientY);

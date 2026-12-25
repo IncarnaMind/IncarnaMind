@@ -86,8 +86,9 @@ function without(view: View, step: Step | undefined, before: View): View {
       const documents = Object.entries(view.documents).filter(([name]) => !added.has(name));
       return { ...view, documents: Object.fromEntries(documents) };
     }
-    // A Markdown file is written, then the pictures it links, and only then is it said to be saved.
-    case "export": {
+    // A Markdown file and the pictures it links are written one by one, and then said to be saved.
+    case "export":
+    case "exportAgain": {
       const output = Object.entries(view.output).filter(
         ([name]) => name in before.output || !/picture-\w+\.png$/.test(name),
       );
