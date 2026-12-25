@@ -1152,15 +1152,16 @@ export function createTranscripts(options: TranscriptsOptions) {
       }
       let own = live.streams[source];
       if (!own) {
+        const startMs = source === "microphone" ? audio.microphoneAtMs : audio.atMs;
         own = {
           stream: streamName(
             live.stream,
             source,
             source === "microphone" ? live.microphoneStreams++ : 0,
           ),
-          baseMs: audio.atMs,
-          doneMs: audio.atMs,
-          heardMs: audio.atMs,
+          baseMs: startMs,
+          doneMs: startMs,
+          heardMs: startMs,
           ...(live.cloud && { waiting: [] }),
           ...(live.engine === "soniox" && { replay: new SonioxReplay(BEHIND_MS * SAMPLE_RATE_MS) }),
         };
@@ -2017,7 +2018,14 @@ export function createTranscripts(options: TranscriptsOptions) {
       const live = state?.live;
       if (!state || !live) return;
       feed(state, live.tracks.pauseMicrophone(atMs));
-      feed(state, { atMs: live.tracks.atMs, lengthMs: 0, microphone: null, system: null });
+      const { atMs: endMs } = live.tracks;
+      feed(state, {
+        atMs: endMs,
+        lengthMs: 0,
+        microphone: null,
+        microphoneAtMs: endMs,
+        system: null,
+      });
     },
 
     /** The User's microphone is on again from `atMs` in the Meeting's time: its next audio starts a stream. */

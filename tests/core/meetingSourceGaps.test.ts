@@ -110,6 +110,42 @@ test("what the others say as the microphone comes back is all in their track", (
   expect(heard(out, "system")).toBe(4800);
 });
 
+// protects=no line of the User's touches the time their microphone was paused; fails_when=their track starts before the resume, where the other side's sound had got to
+test("the microphone's track starts at the resume, however far the others' sound had come", () => {
+  const tracks = createTracks(0);
+  tracks.add("system", tone(1600), 0);
+  tracks.pauseMicrophone(100);
+  const out = [tracks.add("system", tone(1600), 100), tracks.resumeMicrophone(290)];
+  out.push(tracks.add("microphone", tone(2720), 290), tracks.add("system", tone(1600), 200));
+  out.push(tracks.pauseMicrophone(460), tracks.flush());
+  const heardIn = out.filter((block) => block?.microphone);
+  expect(heardIn[0]?.microphoneAtMs).toBe(290);
+  expect(heardIn[0]?.microphone?.every((sample) => sample !== 0)).toBe(true);
+  expect(heard(out, "microphone")).toBe(2720);
+  expect(heard(out, "system")).toBe(3200);
+});
+
+// protects=the Transcript never shows a line of the User's inside a stretch it marks as paused; fails_when=the first line after a resume starts where the other side's sound had got to
+test.each([50, 170, 290])(
+  "a line said at once after a resume is outside the pause (the others' sound %i ms behind)",
+  async (behind) => {
+    const { core, clock, record, id } = await recordingCall();
+    await core.setMeetingMicrophone({ meetingId: id, paused: true });
+    record(2 * SECOND, ["system"]);
+    clock.advance(behind);
+    await core.setMeetingMicrophone({ meetingId: id, paused: false });
+    record(4 * SECOND);
+    await core.stopMeeting(id);
+    const { savedPath } = await until(core, id, ({ state }) => state === "saved");
+    const { cues, gaps } = readVtt(readFileSync(savedPath as string, "utf8"));
+    const resumedAt = 8 * SECOND + behind;
+    expect(gaps).toContainEqual({ fromMs: 6 * SECOND, toMs: resumedAt, reason: "muted" });
+    const mine = cues.filter((cue) => cue.speaker === "Me" && cue.endMs > 6 * SECOND);
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.filter((cue) => cue.startMs < resumedAt)).toEqual([]);
+  },
+);
+
 // protects=the microphone's words stay at their times and in the Transcript after a short gap in its sound; fails_when=a gap under a second moves everything the microphone hears after it
 test("a gap of 600 ms in the microphone's sound is a gap in its audio", async () => {
   const { core, clock, record, dataDir, id } = await recordingCall();
