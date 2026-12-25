@@ -36,6 +36,48 @@ export async function printed(soffice: string, name: string, bytes: Buffer): Pro
   return data;
 }
 
+/**
+ * The same pages stored on their side with a quarter turn to show them upright, as printers and
+ * scanners store a wide page: an update at the PDF's end that gives each page anew.
+ */
+export function storedTurned(pdf: Buffer): Buffer {
+  const file = pdf.toString("latin1");
+  let size = Number(/\/Size (\d+)/.exec(file.slice(file.lastIndexOf("trailer")))?.[1]);
+  const root = /\/Root \d+ 0 R/.exec(file.slice(file.lastIndexOf("trailer")))?.[0];
+  const before = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(file)?.[1];
+  if (!size || !root || !before) throw new Error("The PDF has no plain trailer.");
+  const objects: { number: number; body: string }[] = [];
+  const stream = (body: string) => {
+    objects.push({
+      number: size,
+      body: `<</Length ${body.length}>>\nstream\n${body}\nendstream`,
+    });
+    return `${size++} 0 R`;
+  };
+  for (const [, number, body = ""] of file.matchAll(
+    /(?<=\n)(\d+) 0 obj\s*(<<\s*\/Type\s*\/Page\s*\/.*?)\s*endobj/gs,
+  )) {
+    const [, width, height] = /\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/.exec(body) ?? [];
+    if (!width || !height) throw new Error("A page has no size.");
+    const [start, end] = [stream(`q 0 1 -1 0 ${height} 0 cm`), stream("Q")];
+    objects.push({
+      number: Number(number),
+      body: body
+        .replace(/\/MediaBox\s*\[[^\]]*\]/, `/Rotate 90/MediaBox[0 0 ${height} ${width}]`)
+        .replace(/\/Contents (\d+ 0 R)/, `/Contents[${start} $1 ${end}]`),
+    });
+  }
+  let text = "\n";
+  const entries = objects.map(({ number, body }) => {
+    const at = pdf.length + text.length;
+    text += `${number} 0 obj\n${body}\nendobj\n`;
+    return `${number} 1\n${`${at}`.padStart(10, "0")} 00000 n \n`;
+  });
+  const table = pdf.length + text.length;
+  text += `xref\n${entries.join("")}trailer\n<</Size ${size}${root}/Prev ${before}>>\nstartxref\n${table}\n%%EOF\n`;
+  return Buffer.concat([pdf, Buffer.from(text, "latin1")]);
+}
+
 /** A raised digit is no part of the figure before it, though compatibility forms make it one. */
 const plain = (text: string) =>
   text.replace(/[\u00b2\u00b3\u00b9\u2070-\u2079]+/g, " ").normalize("NFKC");

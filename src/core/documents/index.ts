@@ -173,11 +173,11 @@ import {
   restatedQuotesOf,
   restateQuotes,
 } from "./restatedQuotes";
-import { keepPdfsWithoutRunningLines } from "./runningLinesRead";
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
 import { MIN_PAGE_TEXT } from "./scan/pages";
+import { keepScannedPdfs } from "./scannedPdfsKept";
 import {
   bestPassagesOf,
   distinctPassages,
@@ -2435,7 +2435,7 @@ export function createDocuments(options: DocumentsOptions) {
   // name, which this version moved out of each Passage's keyword row (see
   // `NAME_INDEX_CURRENT_SINCE`), and that is rewritten in place below.
   db.transaction(() => {
-    keepPdfsWithoutRunningLines(db, now());
+    keepScannedPdfs(db, now());
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL

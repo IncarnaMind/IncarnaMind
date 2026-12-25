@@ -548,8 +548,8 @@ describe("a Library read again", () => {
     expect(recheck.check).toBe("found");
   });
 
-  // protects=a PDF the new rule can't read otherwise isn't read again; fails_when=a short PDF is read again at every User's next start
-  test("a PDF of two pages is taken as read", async () => {
+  // protects=pages recognised from their pictures aren't recognised again (#5198); fails_when=a PDF scanned whole is read again at the next start
+  test("a PDF scanned whole is taken as read", async () => {
     const dataDir = await createTempDataFolder();
     const first = opened(startCore(dataDir));
     const path = await writeSourceFile(
@@ -559,6 +559,9 @@ describe("a Library read again", () => {
     );
     const [document] = (await addAndProcess(first, [path])) as [Document];
     first.close();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run(`UPDATE document_pages SET label = '{"scan":{"reader":"earlier"}}'`);
+    db.close();
     readAgainFrom(dataDir, document, EARLIER_VERSION);
     const second = opened(startCore(dataDir));
     expect((await second.listDocuments())[0]?.status).toBe("ready");

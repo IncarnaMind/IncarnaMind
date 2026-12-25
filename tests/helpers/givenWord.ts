@@ -19,7 +19,19 @@ import { note, noteMark, paragraph, run, textBox, tracked, wordFile } from "./wo
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const DATE = 'w:date="2026-10-02T09:00:00Z"';
 
-export function givenWord(rng: Random): GivenText {
+/** How the pages of a file made to be printed are laid out; its words are the same. */
+const LAYOUTS = {
+  plain: { sectPr: '<w:pgSz w:w="11906" w:h="16838"/>' },
+  "two columns": {
+    sectPr:
+      '<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="850" w:bottom="1134" w:left="850" w:header="567" w:footer="567" w:gutter="0"/><w:cols w:num="2" w:space="567"/>',
+    settings: "<w:autoHyphenation/>",
+  },
+  landscape: { sectPr: '<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>' },
+} as const;
+export type WordLayout = keyof typeof LAYOUTS;
+
+export function givenWord(rng: Random, layout: WordLayout = "plain"): GivenText {
   const { next, pick } = rng;
   const chance = (of: number) => next() < of;
   const pieces = wordPieces(rng);
@@ -209,9 +221,9 @@ export function givenWord(rng: Random): GivenText {
     ...(running && {
       headers: { rIdH1: paragraph(run(gone("header"))) },
       footers: { rIdF1: paragraph(run(gone("footer"))) },
-      sectPr:
-        '<w:headerReference w:type="default" r:id="rIdH1"/><w:footerReference w:type="default" r:id="rIdF1"/><w:pgSz w:w="11906" w:h="16838"/>',
     }),
+    ...LAYOUTS[layout],
+    sectPr: `${running ? '<w:headerReference w:type="default" r:id="rIdH1"/><w:footerReference w:type="default" r:id="rIdF1"/>' : ""}${LAYOUTS[layout].sectPr}`,
     rels: `<Relationship Id="rIdLink" Type="${OFFICE}/hyperlink" Target="https://example.com/report" TargetMode="External"/>`,
   });
   const notes = [...footnotes, ...endnotes].map((text) => ({ text, how: "note", at: "notes" }));

@@ -8,7 +8,13 @@ import { cellFindings, hiddenFindings, labelFindings, placeFindings } from "./gi
 import { givenCsv } from "./givenCsv";
 import { givenDeck } from "./givenDeck";
 import { givenHtml, givenMarkdown, givenPlainText } from "./givenPage";
-import { type GivenPrinted, printed, printedPlaces, printFindings } from "./givenPrint";
+import {
+  type GivenPrinted,
+  printed,
+  printedPlaces,
+  printFindings,
+  storedTurned,
+} from "./givenPrint";
 import {
   FIGURES,
   type GivenLine,
@@ -18,7 +24,7 @@ import {
   type Normal,
   openedFindings,
 } from "./givenText";
-import { givenWord } from "./givenWord";
+import { givenWord, type WordLayout } from "./givenWord";
 import { givenWorkbook } from "./givenWorkbook";
 import { random } from "./random";
 import { buildZip } from "./zip";
@@ -219,10 +225,13 @@ export function withOneFigureChanged(
 
 const PRINTED: Record<
   string,
-  (rng: ReturnType<typeof random>) => { name: string; bytes: Buffer; given: GivenPrinted[] }
+  (
+    rng: ReturnType<typeof random>,
+    layout: WordLayout,
+  ) => { name: string; bytes: Buffer; given: GivenPrinted[] }
 > = {
-  "printed Word": (rng) => {
-    const { bytes, lines } = givenWord(rng);
+  "printed Word": (rng, layout) => {
+    const { bytes, lines } = givenWord(rng, layout);
     return {
       name: "given.docx",
       bytes,
@@ -271,8 +280,13 @@ export const printedRound = (
     seeds,
     "pdf",
     async (seed) => {
-      const { name, bytes, given } = (PRINTED[kind] as (typeof PRINTED)[string])(random(seed));
-      return { given, bytes: await printed(office, name, bytes) };
+      const { pick } = random(seed + 1_000_000);
+      const { name, bytes, given } = (PRINTED[kind] as (typeof PRINTED)[string])(
+        random(seed),
+        pick(["plain", "plain", "two columns", "landscape"] as const),
+      );
+      const pdf = await printed(office, name, bytes);
+      return { given, bytes: pick([0, 0, 0, 1]) ? storedTurned(pdf) : pdf };
     },
     async ({ core, document, seed, file: { given, bytes } }) => {
       const { pages } = await core.readDocumentText(document.id);

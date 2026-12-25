@@ -131,7 +131,8 @@ import type { PictureProblem } from "./web/pictures";
  * 44: #5198 (every word and figure of a file read once, whole and in its place: a workbook's times
  * and durations as its cells show them, its headings and merged row labels with each part of their
  * own table, a chart's values in its format, a Word file's footnotes and changes where they stand,
- * a page's merged cells and the parts of it a reader can open, and a PDF's running line kept once).
+ * a page's merged cells and the parts of it a reader can open, a PDF's running line kept once, and
+ * the rows and tables of its pages stored on their side).
  */
 export const PROCESSING_VERSION = 44;
 
@@ -216,8 +217,8 @@ export const PROCESSING_VERSION = 44;
  * Version 42 only PDFs' with rows beside CJK text, which keep their breaks (#5038).
  * Version 43 only decks', which gain the lines of their equations and SmartArt; one with neither
  * comes out as it was, embeddings too (#5099).
- * Version 44 every kind but plain text, RTF, pictures and Transcripts, and of the PDFs only those
- * `keepPdfsWithoutRunningLines` leaves. What reads as it did keeps its Passages, ids and vectors, and a
+ * Version 44 every kind but plain text, RTF, pictures and Transcripts, and not the PDFs scanned
+ * whole (`keepScannedPdfs`). What reads as it did keeps its Passages, ids and vectors, and a
  * quote follows its place (see ./restate), so only a Passage that reads otherwise is embedded (#5198).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
