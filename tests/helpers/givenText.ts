@@ -115,7 +115,10 @@ export function lineFindings(
     if (!used.has(index))
       found.push({ fault: "extra", how: "", where: each.at, given: "", read: each.text });
   for (const { text, how } of leftOut) {
-    const said = read.find((each) => each.text.includes(text));
+    // "67,000" also ends the longer figure "57,567,000".
+    const said = read.find((each) =>
+      each.text.replaceAll(/\d{1,3}(?:,\d{3}){2,}(?!\d)/g, "").includes(text),
+    );
     if (said)
       found.push({
         fault: "read though left out",

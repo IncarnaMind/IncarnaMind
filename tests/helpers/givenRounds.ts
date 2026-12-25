@@ -227,7 +227,7 @@ const PRINTED: Record<
       name: "given.docx",
       bytes,
       given: lines.flatMap(({ text, how }) =>
-        (text.match(/\d{2},\d{3}(?!,|\.\d)/g) ?? []).map((figure) => ({
+        (text.match(/(?<![\d,])\d{2},\d{3}(?!,|\.\d)/g) ?? []).map((figure) => ({
           figure,
           how,
           label: text.includes("\t")
