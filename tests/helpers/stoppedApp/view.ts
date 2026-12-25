@@ -13,6 +13,7 @@ import { readVtt } from "../../../src/core/documents/formats/vtt";
 import { lastReadAt } from "../../../src/core/documents/lastRead";
 import { METADATA_CURRENT_SINCE } from "../../../src/core/documents/metadataVersion";
 import { openDatabase } from "../../../src/core/storage";
+import { docFromUpdates } from "../../../src/core/storage/yjsUpdates";
 import { claimSpans } from "../../../src/renderer/src/editor/claimChecks";
 import { part, textOf, unzip } from "../docx";
 import { readMind } from "../minds";
@@ -290,55 +291,74 @@ export async function viewOf({ core, places }: World): Promise<View> {
   return view;
 }
 
-/** Ids are new each time a check is made: named by their first place. */
-const idsNamed = (json: string): string => {
-  const ids = [...new Set(json.match(/[0-9a-f]{8}-[0-9a-f-]{27}/g))];
-  return ids.reduce((text, id, at) => text.replaceAll(id, `id ${at + 1}`), json);
-};
+interface StoredCheck {
+  id: string;
+  documentId: string;
+  name: string;
+  hash: string;
+  version: string;
+  madeAt: string;
+  doc: Uint8Array;
+}
 
 /**
- * Opens the check of each file, as the window does, and gives what it says: every line, result,
- * Citation and mark, and what it says of itself. A file read again has its check made again, by the
- * start that reads it or, where that one ended first, as the check is opened (#5047). `behind`: the
- * files whose check still wasn't after 20 seconds.
+ * What the check of each file says, once opened as the window does: every line, result, Citation
+ * and mark, and what it says of itself; and what is kept of its earlier readings and versions. A
+ * file read again has its check made again, by the start that reads it or, where that one ended
+ * first, as the check is opened (#5047). `behind`: the files whose check still wasn't after 20
+ * seconds.
  */
 export async function openedChecks({
   core,
   places,
-}: World): Promise<{ checks: Record<string, unknown>; behind: string[] }> {
+}: World): Promise<{ checks: Record<string, unknown[]>; behind: string[] }> {
   const db = openDatabase(join(places.dataDir, DATABASE_FILE));
-  const checked = () =>
-    db.all<{ id: string; name: string; hash: string; madeAt: string }>(
-      `SELECT d.id, d.name, d.content_hash AS hash, c.created_at AS madeAt
-       FROM file_checks c JOIN documents d ON d.id = c.item_id AND d.content_hash = c.version
+  const stored = () =>
+    db.all<StoredCheck>(
+      `SELECT c.id, d.id AS documentId, d.name, d.content_hash AS hash, c.version,
+         c.created_at AS madeAt, c.doc
+       FROM file_checks c JOIN documents d ON d.id = c.item_id
        WHERE c.item_kind = 'document' AND c.deleted_at IS NULL AND d.deleted_at IS NULL
-         AND d.status = 'ready' ORDER BY d.name`,
+         AND d.status = 'ready' ORDER BY d.name, c.created_at`,
     );
-  const isBehind = ({ id, hash, madeAt }: ReturnType<typeof checked>[number]) =>
-    (lastReadAt(db, id, hash) ?? "") > madeAt;
+  const isShown = ({ version, hash }: StoredCheck) => version === hash;
+  const behind = () =>
+    stored().filter(
+      (each) => isShown(each) && (lastReadAt(db, each.documentId, each.hash) ?? "") > each.madeAt,
+    );
+  const open = (documentId: string) => core.readCheckDoc({ kind: "file", documentId });
+  const documents = new Set(db.all<{ id: string }>("SELECT id FROM documents").map(({ id }) => id));
+  // The ids inside a check are new each time it is made, but not the Documents it cites.
+  const named = (says: unknown): unknown => {
+    const ids = new Map<string, string>();
+    const text = JSON.stringify(says).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, (id) => {
+      if (!documents.has(id) && !ids.has(id)) ids.set(id, `id ${ids.size + 1}`);
+      return ids.get(id) ?? id;
+    });
+    return JSON.parse(text);
+  };
   try {
-    for (const until = Date.now() + 20_000; Date.now() < until && checked().some(isBehind); ) {
-      for (const { id } of checked()) await core.readCheckDoc({ kind: "file", documentId: id });
+    for (const until = Date.now() + 20_000; Date.now() < until && behind().length > 0; ) {
+      for (const { documentId } of behind()) await open(documentId);
       await new Promise((resolve) => setTimeout(resolve, 15));
     }
-    const checks: Record<string, unknown> = {};
-    for (const { id, name } of checked()) {
-      const opened = await core.readCheckDoc({ kind: "file", documentId: id });
-      if (!opened) continue;
-      const doc = new Y.Doc();
-      Y.applyUpdate(doc, opened.state);
-      const says = {
-        lines: readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }).toJSON(),
-        settings: doc.getMap(MIND_SETTINGS_FIELD).toJSON(),
-      };
-      checks[name] = JSON.parse(idsNamed(JSON.stringify(says)));
+    const checks: Record<string, unknown[]> = {};
+    for (const each of stored()) {
+      const shown = isShown(each) ? await open(each.documentId) : null;
+      const updates = db.all<{ data: Uint8Array }>(
+        `SELECT data FROM file_check_updates WHERE check_id = ? AND deleted_at IS NULL
+         ORDER BY rowid`,
+        [each.id],
+      );
+      const doc = shown
+        ? docFromUpdates([{ data: shown.state }])
+        : docFromUpdates(updates, each.doc);
+      const lines = readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }).toJSON();
+      const settings = doc.getMap(MIND_SETTINGS_FIELD).toJSON();
+      const said = named({ shown: shown !== null, lines, settings });
+      checks[each.name] = [...(checks[each.name] ?? []), said];
     }
-    return {
-      checks,
-      behind: checked()
-        .filter(isBehind)
-        .map(({ name }) => name),
-    };
+    return { checks, behind: behind().map(({ name }) => name) };
   } finally {
     db.close();
   }
