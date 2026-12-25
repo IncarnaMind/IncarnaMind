@@ -245,28 +245,33 @@ test("an upward conversation holds still under the pointer across the Word file 
     );
     const panelBefore = await boxOf(window, '[data-testid="note-ask-panel"]');
 
-    // Pointer descending through the approach band above the top row holds height through hand-over:
-    // keep moving inside the 82 px band while waiting for the external Word save to open its tab,
-    // so the test models an approaching pointer instead of parking motionless past POINTER_REST_MS.
+    // The pointer has to move without a pause until the measurement is taken: the panel lets go of
+    // its height once POINTER_REST_MS pass without a move, and a busy machine makes any wait
+    // between two moves longer than that (#1741).
     const tabs = window.locator('[role="tab"]');
     const tabsBefore = await tabs.count();
-    let offset = 60;
-    await window.mouse.move(beforeHandOver.x, panelBefore.top - offset, { steps: 2 });
-    await stepTo(2);
-    await expect
-      .poll(
-        async () => {
-          offset = offset > 14 ? offset - 4 : 60;
-          await window.mouse.move(beforeHandOver.x, panelBefore.top - offset, { steps: 1 });
-          return tabs.count();
-        },
-        { timeout: 15_000, intervals: [80] },
-      )
-      .toBe(tabsBefore + 1);
-    const duringHandOver = await boxOf(
-      window,
-      '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
-    );
+    let measured = false;
+    const descendThroughApproachBand = async () => {
+      let offset = 60;
+      while (!measured) {
+        await window.mouse.move(beforeHandOver.x, panelBefore.top - offset, { steps: 2 });
+        offset = offset > 14 ? offset - 4 : 60;
+      }
+    };
+    const nameOnceTabOpens = async () => {
+      try {
+        await stepTo(2);
+        await expect(tabs).toHaveCount(tabsBefore + 1, { timeout: 15_000 });
+        return await boxOf(
+          window,
+          '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
+        );
+      } finally {
+        measured = true;
+      }
+    };
+    await window.mouse.move(beforeHandOver.x, panelBefore.top - 60, { steps: 2 });
+    const [duringHandOver] = await Promise.all([nameOnceTabOpens(), descendThroughApproachBand()]);
     expect(Math.abs(duringHandOver.top - beforeHandOver.top)).toBeLessThanOrEqual(1);
 
     // Pointer resting on the top row keeps holding past the body rest window: 0 px shift as its
