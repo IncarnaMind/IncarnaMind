@@ -26,7 +26,6 @@
  * take it out again, whichever release wrote it; a copy the User changed stays
  * (./skillFiles, #3430).
  */
-
 import { existsSync } from "node:fs";
 import {
   lstat,
