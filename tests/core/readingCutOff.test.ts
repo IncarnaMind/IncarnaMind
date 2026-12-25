@@ -11,7 +11,6 @@ import {
   linkAndProcess,
   sha256,
   waitForDocuments,
-  waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
 import { docxOf } from "../helpers/office";
@@ -46,13 +45,7 @@ const settled = (documents: readonly Document[]) => {
 async function outOfDate(core: Core): Promise<string[]> {
   await core.reconcileDocuments();
   const documents = await waitForDocuments(core, settled);
-  // The app says so where it stopped during a reading, and reads the file on Retry.
-  const stopped = documents.filter(({ failure }) => failure?.reason === "app-stopped");
-  for (const { id } of stopped) await core.retryDocument(id);
-  await waitForProcessing(
-    core,
-    documents.map(({ id }) => id),
-  );
+  expect(documents.filter(({ failure }) => failure !== null)).toEqual([]);
   const wrong: string[] = [];
   for (const name of NAMES) {
     const [now] = await core.searchPassages(wordOf(name, "amber"), { mode: "keyword", limit: 1 });

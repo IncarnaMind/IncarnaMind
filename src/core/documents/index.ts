@@ -124,6 +124,7 @@ import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
+import { stoppedOnce } from "./libraryHelpers";
 import type { FileExchange, LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
 import { METADATA_CURRENT_SINCE, METADATA_VERSION } from "./metadataVersion";
@@ -1142,6 +1143,12 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
+      if (stoppedOnce(row.status, row.failure_reason)) {
+        db.run("UPDATE documents SET failure_reason = NULL, failure_message = NULL WHERE id = ?", [
+          row.id,
+        ]);
+        row.failure_reason = null;
+      }
       const result = pictureStore.keep(
         row,
         withNewDamage(row, () => indexedStatus(row) !== null, read, job.readHiddenSheets === true),
@@ -2531,21 +2538,25 @@ export function createDocuments(options: DocumentsOptions) {
     row.processing_version <
       (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
         PROCESSING_VERSION) && indexedStatus(row) !== null;
+  const cutOff: DocumentRow[] = [];
   for (const row of unfinished) {
     if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
     if (row.status === "extracting") {
       if (!rereadForNewerPipeline(row)) {
-        // Read again by itself, what stopped the app could stop it again, at every start.
+        // Read again by itself once (#5195). Stopped a second time, it may be what stops the app,
+        // and could at every start: it waits for Retry.
+        const again = !stoppedOnce(row.status, row.failure_reason);
         db.run(
           `UPDATE documents SET status = ?, failure_reason = 'app-stopped',
              failure_message = ?, updated_at = ? WHERE id = ?`,
           [
-            indexedStatus(row) ?? "failed",
+            again ? "queued" : (indexedStatus(row) ?? "failed"),
             "The app stopped while it was being read.",
             now(),
             row.id,
           ],
         );
+        if (again) cutOff.push(row);
         continue;
       }
       db.run("UPDATE documents SET status = 'queued', updated_at = ? WHERE id = ?", [
@@ -2555,6 +2566,8 @@ export function createDocuments(options: DocumentsOptions) {
     }
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
+  // After the others, so one that does stop the app holds up nothing else.
+  for (const row of cutOff) if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
   for (const { documentId } of stillReading.all()) {
     const row = find(documentId);

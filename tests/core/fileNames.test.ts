@@ -200,6 +200,7 @@ test("what an earlier run left unfinished in the data folder goes at the next st
     `Transcripts/a.json.${ID}.part`,
     `converted/b/Draft.docx.${ID}.partial`,
     `window.json.4.${ID}.tmp`,
+    "conversation-files/d/manifest.json.4711.2.tmp",
     "secrets.json.tmp",
   ];
   const kept = ["Transcripts/a.json", "Notes.tmp", `models/reader.onnx.${ID}.part`, "secrets.json"];

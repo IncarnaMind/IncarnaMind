@@ -75,9 +75,12 @@ export async function removeStalePartials(folder: string): Promise<void> {
   );
 }
 
-/** A file being written in the data folder, named after the one it becomes; the first, by older versions. */
+/**
+ * A file being written in the data folder, named after the one it becomes, with a random id or the
+ * process that writes it; the first, by older versions.
+ */
 const UNFINISHED =
-  /^secrets\.json\.tmp$|\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:part|partial|tmp)$/;
+  /^secrets\.json\.tmp$|\.\d+\.\d+\.tmp$|\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:part|partial|tmp)$/;
 
 /** What the app downloads: big, and looked after by what uses it. */
 const DOWNLOADED = new Set(["models", "runtimes"]);
