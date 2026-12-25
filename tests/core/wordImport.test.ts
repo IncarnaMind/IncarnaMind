@@ -851,7 +851,7 @@ describe("a long document", () => {
     expect(origins.size).toBe(blocks.length);
   });
 
-  // protects=an import whose file stops the app is gone on with at the next start and, stopped again, left as it is, so the app starts; quits never count; fails_when=the file is opened at every start, or a quit leaves the Note half made; no_claim=what the Note says of an import left half made
+  // protects=an import whose file stops the app is gone on with at the next start and, stopped again, left as it is, so the app starts; quits never count; fails_when=the file is opened at every start, or a quit leaves the Note half made
   test("an import that stops the app twice isn't gone on with at the next start (#5195)", async () => {
     let dataDir = await createTempDataFolder();
     const path = await saveFile(dataDir, "租约 Lease.docx", longDocument(60));

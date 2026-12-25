@@ -38,14 +38,13 @@ import {
   setWordReport,
   setWordSource,
   startWordImport,
-  wordFileOf,
   wordFingerprint,
   wordImportDone,
   wordImportProgressOf,
   wordOriginOf,
 } from "../shared/wordFiles";
-import { setWordLook, wordLookOf } from "../shared/wordLook";
-import type { LogFields, Logger } from "./adapters";
+import { setWordLook } from "../shared/wordLook";
+import type { Logger } from "./adapters";
 import { createElement, type NodeJSON } from "./answers/blocks";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -70,16 +69,13 @@ import {
   openWordPackage,
   refusalOf,
   reviewOf,
-  WordRefusedError,
   type WordReview,
 } from "./documents/formats/docxPackage";
-import { ExtractionError } from "./documents/formats/errors";
 import { closedToResume, keptWholeIn } from "./documents/formats/wordControls";
 import { packageSizeError } from "./documents/formats/zip";
-import { InvalidInputError, isRecord, MindReadOnlyError, TranslatableError } from "./errors";
+import { InvalidInputError, isRecord, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
 import { type createMinds, parseFolderChoice } from "./minds";
-import { redactMessage } from "./redact";
 import type { Database } from "./storage";
 import { takeBlockIds } from "./wordBlockIds";
 import {
@@ -87,9 +83,10 @@ import {
   restoreCheckedCitations,
   writtenBlocksOf,
 } from "./wordCitationRestore";
+import { wordErrorFields } from "./wordErrors";
 import { earlierDraftOf, likelyOrigin } from "./wordFileOwner";
-import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
-import { convertWordParts, needsPartsConverted } from "./wordParts";
+import { createWordPackageOpenings } from "./wordPackageOpenings";
+import { createWordPackageUpgrades } from "./wordPackageUpgrades";
 
 /** The folder in the data folder that keeps imported Word packages. */
 export const WORD_PACKAGES_FOLDER = "Word imports";
@@ -144,21 +141,6 @@ function parseOrigin(origin: unknown): WordOrigin {
     throw new InvalidInputError('origin must be "own" or "someone-else".');
   }
   return origin;
-}
-
-/**
- * What the log keeps of an error met reading a Word file or writing what it read into a Note.
- * A file refused as unreadable keeps only its reason: its message names the package's parts and
- * the tags it broke on as the file wrote them, unquoted, and in a damaged part such a "tag" is
- * the Document's own words. Any other message is the code's or a library's, kept as
- * `redactMessage` leaves it.
- */
-export function wordErrorFields(error: unknown): LogFields {
-  if (error instanceof WordRefusedError || error instanceof ExtractionError) {
-    return { error: error.name, reason: error.reason };
-  }
-  if (!(error instanceof Error)) return { error: "unknown" };
-  return { error: error.name, message: redactMessage(error.message) };
 }
 
 /** A Word file read whole, ready to import, and how to tell it is still the file on disk. */
@@ -245,20 +227,7 @@ export function createWordImports(options: WordImportsOptions) {
     });
   };
   let closed = false;
-  /**
-   * Counts an opening of a Note's package before it is read, one with it (`openings`), so that a
-   * package that stops the app isn't opened at every start (#5195). False after the second.
-   */
-  const countOpening = (mindId: string): boolean =>
-    db.get(
-      `UPDATE word_packages SET openings = openings + 1
-       WHERE mind_id = ? AND deleted_at IS NULL AND openings < 2 RETURNING id`,
-      [mindId],
-    ) !== undefined;
-  const countFromStart = (mindId: string) =>
-    db.run("UPDATE word_packages SET openings = 0 WHERE mind_id = ? AND deleted_at IS NULL", [
-      mindId,
-    ]);
+  const openings = createWordPackageOpenings({ db, content, log });
   /** The file the import screen checked last, read whole, so importing it doesn't read it again. */
   let checked: ReadFile | null = null;
 
@@ -288,6 +257,24 @@ export function createWordImports(options: WordImportsOptions) {
     const temporary = join(folder, `${sha256}.${randomUUID()}.partial`);
     await writeFile(temporary, bytes);
     await rename(temporary, path);
+  };
+
+  const complete = (mindId: string) => {
+    const at = options.now();
+    db.run(
+      "UPDATE word_packages SET completed_at = ?, updated_at = ? WHERE mind_id = ? AND deleted_at IS NULL",
+      [at, at, mindId],
+    );
+  };
+
+  /** An import is over, whether it wrote every Block or failed: the Note says which. */
+  const ended = (mindId: string, whole: boolean): boolean => {
+    if (closed) return whole;
+    openings.countFromStart(mindId);
+    if (!whole && db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])) {
+      openings.sayStopped(mindId, true);
+    }
+    return whole;
   };
 
   /**
@@ -344,11 +331,7 @@ export function createWordImports(options: WordImportsOptions) {
         });
         done += batch.length;
       }
-      const at = options.now();
-      db.run(
-        "UPDATE word_packages SET completed_at = ?, updated_at = ? WHERE mind_id = ? AND deleted_at IS NULL",
-        [at, at, mindId],
-      );
+      complete(mindId);
       log.info("word.import.done", { blocks: total });
       return true;
     } finally {
@@ -399,16 +382,68 @@ export function createWordImports(options: WordImportsOptions) {
   ): Promise<boolean> => {
     const writer = writers.get(mindId);
     if (writing.has(mindId) && writer) return writer;
-    const run = writeBlocks(mindId, structure, citations, origin, from, from === 0).catch(
-      (error: unknown) => {
+    const run = writeBlocks(mindId, structure, citations, origin, from, from === 0)
+      .catch((error: unknown) => {
         log.error("word.import.failed", { error: error instanceof Error ? error.name : "unknown" });
         return false;
-      },
-    );
+      })
+      .then((whole) => ended(mindId, whole));
     until(writers, mindId, run);
     until(going, mindId, run);
     return run;
   };
+
+  /**
+   * Goes on with imports that stopped, from where each got to, reading its
+   * kept package again: a quit cut them short (all of them, run once at
+   * start-up), or their Mind was deleted and is back (`only` names those).
+   */
+  function resume(only?: readonly string[]): void {
+    const unfinished = db
+      .all<{ mind_id: string; sha256: string }>(
+        `SELECT p.mind_id, p.sha256 FROM word_packages p JOIN minds m ON m.id = p.mind_id
+         WHERE p.completed_at IS NULL AND p.deleted_at IS NULL AND m.deleted_at IS NULL`,
+      )
+      .filter(({ mind_id: mindId }) => only === undefined || only.includes(mindId));
+    for (const { mind_id: mindId, sha256 } of unfinished) {
+      if (only !== undefined) openings.countFromStart(mindId);
+      const goesOn = openings.opened(mindId);
+      openings.sayStopped(mindId, !goesOn);
+      if (!goesOn) continue;
+      const resumed = (async () => {
+        const bytes = await readFile(packagePath(sha256));
+        const wordDoc = await readFor(mindId, bytes, closedToResume);
+        const citations = await restoreCitations(wordDoc, bytes, mindId);
+        const { structure } = wordDoc;
+        const { done, origin } = content.peek(mindId, (blocks) => ({
+          done: blocks.doc ? wordImportDone(blocks.doc) : 0,
+          origin: (blocks.doc && wordOriginOf(blocks.doc)) ?? "own",
+        }));
+        return start(mindId, structure, citations, origin, done);
+      })();
+      until(
+        going,
+        mindId,
+        resumed.catch((error: unknown) => {
+          log.error("word.import.resumeFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+          return ended(mindId, false);
+        }),
+      );
+    }
+  }
+
+  const packageUpgrades = createWordPackageUpgrades({
+    db,
+    content,
+    log,
+    now: options.now,
+    openings,
+    packagePath,
+    readFor,
+    isClosed: () => closed,
+  });
 
   return {
     /** See `CoreApi.checkWordFile`. */
@@ -536,6 +571,7 @@ export function createWordImports(options: WordImportsOptions) {
       } finally {
         keeping.delete(sha256);
       }
+      openings.began(mind.id);
       if (notAdded) originalNotAdded(mind.id, notAdded.failed);
       if (structure.lookUnreadable.length > 0) {
         log.warn("word.look.partsUnreadable", { parts: structure.lookUnreadable.join(", ") });
@@ -599,47 +635,23 @@ export function createWordImports(options: WordImportsOptions) {
       return true;
     },
 
-    /**
-     * Goes on with imports that stopped, from where each got to, reading its
-     * kept package again: a quit cut them short (all of them, run once at
-     * start-up), or their Mind was deleted and is back (`only` names those).
-     */
-    resume(only?: readonly string[]): void {
-      const unfinished = db
-        .all<{ mind_id: string; sha256: string }>(
-          `SELECT p.mind_id, p.sha256 FROM word_packages p JOIN minds m ON m.id = p.mind_id
-           WHERE p.completed_at IS NULL AND p.deleted_at IS NULL AND m.deleted_at IS NULL`,
-        )
-        .filter(({ mind_id: mindId }) => only === undefined || only.includes(mindId));
-      for (const { mind_id: mindId, sha256 } of unfinished) {
-        if (only !== undefined) countFromStart(mindId);
-        if (!countOpening(mindId)) {
-          log.error("word.import.leftStopped", { mindId });
-          continue;
-        }
-        const resumed = (async () => {
-          const bytes = await readFile(packagePath(sha256));
-          const wordDoc = await readFor(mindId, bytes, closedToResume);
-          const citations = await restoreCitations(wordDoc, bytes, mindId);
-          const { structure } = wordDoc;
-          const { done, origin } = content.peek(mindId, (blocks) => ({
-            done: blocks.doc ? wordImportDone(blocks.doc) : 0,
-            origin: (blocks.doc && wordOriginOf(blocks.doc)) ?? "own",
-          }));
-          return start(mindId, structure, citations, origin, done);
-        })();
-        until(
-          going,
-          mindId,
-          resumed.catch((error: unknown) => {
-            if (!closed) countFromStart(mindId);
-            log.error("word.import.resumeFailed", {
-              error: error instanceof Error ? error.name : "unknown",
-            });
-            return false;
-          }),
-        );
-      }
+    resume,
+
+    /** See `CoreApi.retryWordImport`. */
+    retry(mindId: string): void {
+      if (!going.has(mindId)) resume([mindId]);
+    },
+
+    /** See `CoreApi.removeWordImport`. */
+    remove(mindId: string): void {
+      if (going.has(mindId)) return;
+      content.upgrade(mindId, ({ doc }) => {
+        if (!doc || !wordImportProgressOf(doc)) return;
+        const done = wordImportDone(doc);
+        recordWordImportProgress(doc, done, done);
+      });
+      complete(mindId);
+      openings.countFromStart(mindId);
     },
 
     /**
@@ -724,118 +736,14 @@ export function createWordImports(options: WordImportsOptions) {
       );
     },
 
-    /** Not an Undo step: it is the core's change, and the editor undoes only its own. */
-    async addLooks(): Promise<void> {
-      const imported = db.all<{ id: string; mind_id: string; sha256: string }>(
-        `SELECT p.id, p.mind_id, p.sha256 FROM word_packages p JOIN minds m ON m.id = p.mind_id
-         WHERE p.completed_at IS NOT NULL AND p.deleted_at IS NULL AND m.deleted_at IS NULL
-           AND (p.look_version IS NULL OR p.look_version < ?)
-         ORDER BY p.created_at, p.rowid`,
-        [WORD_LOOK_VERSION],
-      );
-      const recorded = (rowId: string) =>
-        db.run("UPDATE word_packages SET look_version = ?, updated_at = ? WHERE id = ?", [
-          WORD_LOOK_VERSION,
-          options.now(),
-          rowId,
-        ]);
-      for (const { id: rowId, mind_id: mindId, sha256 } of imported) {
-        if (closed) return;
-        // Yields between Minds so start-up work isn't held up.
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        try {
-          let bytes: Uint8Array;
-          try {
-            if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error("No package.");
-            bytes = await readFile(packagePath(sha256));
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-            log.info("word.look.packageMissing", { mindId });
-            continue;
-          }
-          const { structure } = await readFor(mindId, bytes);
-          if (closed) return;
-          const wasLoaded = content.isLoaded(mindId);
-          let plan: LookPlan | null;
-          try {
-            // Planned inside the edit so it applies to the content it was planned on.
-            plan = content.upgrade(mindId, (blocks) => {
-              const doc = blocks.doc;
-              if (!doc) return null;
-              const look = wordLookOf(doc);
-              if (look && look.version >= WORD_LOOK_VERSION) return null;
-              // The look is planned on what an import reads now, its notes and breaks the Note's own.
-              convertWordParts(doc, blocks, structure);
-              if (look) clearLook(doc, blocks, structure.look);
-              const planned = planLook(doc, blocks, structure, look?.version ?? null);
-              applyLook(doc, planned);
-              setWordLook(doc, structure.look);
-              return planned;
-            });
-          } finally {
-            if (!wasLoaded) content.close(mindId);
-          }
-          recorded(rowId);
-          if (plan) {
-            log.info("word.look.added", {
-              mindId,
-              given: plan.given,
-              editedSinceImport: plan.editedSinceImport,
-            });
-          }
-        } catch (error) {
-          if (error instanceof MindReadOnlyError) continue;
-          log.error("word.look.failed", { mindId, ...wordErrorFields(error) });
-        }
-      }
-      log.info("word.look.done", { minds: imported.length });
-    },
+    ...packageUpgrades,
 
-    /**
-     * Converts a Note imported before its footnotes, endnotes and page breaks
-     * were its own (#746), as it is opened: not an Undo step, as for the look.
-     * Nothing for one imported since, one still importing, or one whose
-     * package is missing, which keeps them read-only.
-     */
-    async convertParts(mindId: string): Promise<void> {
-      const pending = content.read(mindId, (blocks) => {
-        const doc = blocks.doc;
-        return (
-          doc !== null &&
-          wordFileOf(doc) !== null &&
-          wordImportProgressOf(doc) === null &&
-          needsPartsConverted(doc)
-        );
-      });
-      if (!pending) return;
-      const row = db.get<{ sha256: string }>(
-        "SELECT sha256 FROM word_packages WHERE mind_id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL",
-        [mindId],
-      );
-      if (!row || !/^[0-9a-f]{64}$/.test(row.sha256)) return;
-      try {
-        let bytes: Uint8Array;
-        try {
-          bytes = await readFile(packagePath(row.sha256));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          log.info("word.parts.packageMissing", { mindId });
-          return;
-        }
-        const { structure } = await readFor(mindId, bytes);
-        const converted = content.upgrade(mindId, (blocks) =>
-          blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
-        );
-        if (converted) log.info("word.parts.converted", { mindId, ...converted });
-      } catch (error) {
-        if (error instanceof MindReadOnlyError) return;
-        log.error("word.parts.failed", { mindId, ...wordErrorFields(error) });
-      }
-    },
+    /** The system ends the app, which may not close first. */
+    sessionEnding: openings.putAllOff,
 
     /** Stops writing Blocks: each import goes on from where it got to at the next start. */
     close(): void {
-      if (!closed) for (const mindId of going.keys()) countFromStart(mindId);
+      if (!closed) openings.putAllOff();
       closed = true;
     },
 

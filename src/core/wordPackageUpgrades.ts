@@ -1,0 +1,154 @@
+import { readFile } from "node:fs/promises";
+import { wordFileOf, wordImportProgressOf } from "../shared/wordFiles";
+import { setWordLook, wordLookOf } from "../shared/wordLook";
+import type { Logger } from "./adapters";
+import type { WordDocument } from "./documents/formats/docxImport";
+import { WORD_LOOK_VERSION } from "./documents/formats/docxLook";
+import { MindReadOnlyError } from "./errors";
+import type { MindContent } from "./mindContent";
+import type { Database } from "./storage";
+import { wordErrorFields } from "./wordErrors";
+import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
+import type { createWordPackageOpenings } from "./wordPackageOpenings";
+import { convertWordParts, needsPartsConverted } from "./wordParts";
+
+/** What a newer version of the app takes from the kept package of a Note imported before it. */
+export function createWordPackageUpgrades({
+  db,
+  content,
+  log,
+  now,
+  openings,
+  packagePath,
+  readFor,
+  isClosed,
+}: {
+  db: Database;
+  content: MindContent;
+  log: Logger;
+  now(): string;
+  openings: ReturnType<typeof createWordPackageOpenings>;
+  packagePath(sha256: string): string;
+  readFor(mindId: string, bytes: Uint8Array): Promise<WordDocument>;
+  isClosed(): boolean;
+}) {
+  return {
+    /** Not an Undo step: it is the core's change, and the editor undoes only its own. */
+    async addLooks(): Promise<void> {
+      const imported = db.all<{ id: string; mind_id: string; sha256: string }>(
+        `SELECT p.id, p.mind_id, p.sha256 FROM word_packages p JOIN minds m ON m.id = p.mind_id
+         WHERE p.completed_at IS NOT NULL AND p.deleted_at IS NULL AND m.deleted_at IS NULL
+           AND (p.look_version IS NULL OR p.look_version < ?)
+         ORDER BY p.created_at, p.rowid`,
+        [WORD_LOOK_VERSION],
+      );
+      const recorded = (rowId: string) =>
+        db.run("UPDATE word_packages SET look_version = ?, updated_at = ? WHERE id = ?", [
+          WORD_LOOK_VERSION,
+          now(),
+          rowId,
+        ]);
+      for (const { id: rowId, mind_id: mindId, sha256 } of imported) {
+        if (isClosed()) return;
+        // Yields between Minds so start-up work isn't held up.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        try {
+          let bytes: Uint8Array;
+          try {
+            if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error("No package.");
+            bytes = await readFile(packagePath(sha256));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            log.info("word.look.packageMissing", { mindId });
+            continue;
+          }
+          if (!openings.opened(mindId)) continue;
+          const { structure } = await readFor(mindId, bytes);
+          if (isClosed()) return;
+          openings.countFromStart(mindId);
+          const wasLoaded = content.isLoaded(mindId);
+          let plan: LookPlan | null;
+          try {
+            // Planned inside the edit so it applies to the content it was planned on.
+            plan = content.upgrade(mindId, (blocks) => {
+              const doc = blocks.doc;
+              if (!doc) return null;
+              const look = wordLookOf(doc);
+              if (look && look.version >= WORD_LOOK_VERSION) return null;
+              // The look is planned on what an import reads now, its notes and breaks the Note's own.
+              convertWordParts(doc, blocks, structure);
+              if (look) clearLook(doc, blocks, structure.look);
+              const planned = planLook(doc, blocks, structure, look?.version ?? null);
+              applyLook(doc, planned);
+              setWordLook(doc, structure.look);
+              return planned;
+            });
+          } finally {
+            if (!wasLoaded) content.close(mindId);
+          }
+          recorded(rowId);
+          if (plan) {
+            log.info("word.look.added", {
+              mindId,
+              given: plan.given,
+              editedSinceImport: plan.editedSinceImport,
+            });
+          }
+        } catch (error) {
+          if (error instanceof MindReadOnlyError) continue;
+          if (isClosed()) return;
+          openings.countFromStart(mindId);
+          log.error("word.look.failed", { mindId, ...wordErrorFields(error) });
+        }
+      }
+      log.info("word.look.done", { minds: imported.length });
+    },
+
+    /**
+     * Converts a Note imported before its footnotes, endnotes and page breaks
+     * were its own (#746), as it is opened: not an Undo step, as for the look.
+     * Nothing for one imported since, one still importing, or one whose
+     * package is missing, which keeps them read-only.
+     */
+    async convertParts(mindId: string): Promise<void> {
+      const pending = content.read(mindId, (blocks) => {
+        const doc = blocks.doc;
+        return (
+          doc !== null &&
+          wordFileOf(doc) !== null &&
+          wordImportProgressOf(doc) === null &&
+          needsPartsConverted(doc)
+        );
+      });
+      if (!pending) return;
+      const row = db.get<{ sha256: string }>(
+        "SELECT sha256 FROM word_packages WHERE mind_id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL",
+        [mindId],
+      );
+      if (!row || !/^[0-9a-f]{64}$/.test(row.sha256)) return;
+      try {
+        let bytes: Uint8Array;
+        try {
+          bytes = await readFile(packagePath(row.sha256));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          log.info("word.parts.packageMissing", { mindId });
+          return;
+        }
+        if (!openings.opened(mindId)) return;
+        const { structure } = await readFor(mindId, bytes);
+        if (isClosed()) return;
+        openings.countFromStart(mindId);
+        const converted = content.upgrade(mindId, (blocks) =>
+          blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
+        );
+        if (converted) log.info("word.parts.converted", { mindId, ...converted });
+      } catch (error) {
+        if (error instanceof MindReadOnlyError) return;
+        if (isClosed()) return;
+        openings.countFromStart(mindId);
+        log.error("word.parts.failed", { mindId, ...wordErrorFields(error) });
+      }
+    },
+  };
+}

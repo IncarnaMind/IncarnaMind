@@ -1068,7 +1068,7 @@ function MindEditorView({
         {slots.top &&
           createPortal(
             <>
-              <WordImportProgress doc={doc} />
+              <WordImportProgress mindId={mindId} doc={doc} />
               <OriginalNotAdded mindId={mindId} />
             </>,
             slots.top,

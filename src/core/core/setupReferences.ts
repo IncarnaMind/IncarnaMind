@@ -12,7 +12,8 @@ import {
   REFERENCE_SERVICE_URLS,
 } from "../referenceRecords";
 import { createSourceHttp } from "../sources/http";
-import { createWordImports, wordErrorFields } from "../wordImports";
+import { wordErrorFields } from "../wordErrors";
+import { createWordImports } from "../wordImports";
 import type { Stage16 } from "./setupLibrary";
 
 export function setupReferences(ctx: Stage16) {

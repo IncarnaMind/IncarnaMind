@@ -66,6 +66,8 @@ export const messages = {
   "wordImport.report.keptChanges": "保持原样的修订，可在 Word 中接受或拒绝：{list}。",
   "wordImport.someoneElse": "别人的",
   "wordImport.someoneElse.note": "将这些文字标为别人的内容，而非你自己的写作。",
+  "wordImport.stopped": "无法导入“{name}”。",
+  "wordImport.stopped.remove": "移除",
   "wordImport.title": "导入 Word 文件",
   "wordImport.whose": "这是谁的文档？",
 } satisfies Record<keyof typeof english, string>;
