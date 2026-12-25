@@ -442,7 +442,7 @@ test("in three narrow groups the call's input stays whole inside its group", asy
     await expect(groups).toHaveCount(count);
   }
   const last = groups.nth(2);
-  await last.getByTestId("outline-button").click();
+  await pointAndClick(window, last.getByTestId("outline-button"));
   await expect(last.getByTestId("outline")).toBeVisible();
   for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
@@ -454,7 +454,7 @@ test("in three narrow groups the call's input stays whole inside its group", asy
       expect(box.x + box.width, part).toBeLessThanOrEqual(group.x + group.width);
     }
     const before = await boxOf(groups.nth(0));
-    await last.getByTestId("note-ask-input").click();
+    await pointAndClick(window, last.getByTestId("note-ask-input"));
     await window.keyboard.type("What was agreed about the launch date?");
     expect(await boxOf(groups.nth(0))).toEqual(before);
     await shot(window, `meeting-foot-three-groups-${language}`);

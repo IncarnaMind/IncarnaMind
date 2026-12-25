@@ -13,6 +13,13 @@ import {
 
 const WORKING_KEEP_LETTERS = 3;
 
+/** Its style still gives its width where the row leaves it out (`display: none`). */
+function chevronWidth(chevron: SVGElement | null): number {
+  const drawn = chevron?.getBoundingClientRect().width;
+  const styled = chevron && Number.parseFloat(getComputedStyle(chevron).width);
+  return Math.ceil(drawn || styled || 12);
+}
+
 export function measureAgent(agentEl: HTMLElement | null) {
   if (!agentEl || isHidden(agentEl)) return { full: 0, mark: 0 };
   return withCached(agentEl, cacheKeyOf(agentEl, `agent:${agentEl.dataset.agentId ?? ""}`), () => {
@@ -24,10 +31,7 @@ export function measureAgent(agentEl: HTMLElement | null) {
     const nameFull = nameEl && !isHidden(nameEl) ? unclippedTextWidth(nameEl) : 0;
     const isButton = agentEl.tagName === "BUTTON";
     const chevEl = agentEl.querySelector<SVGElement>(".note-ask-agent-chevron");
-    const chevW =
-      chevEl && !isHidden(chevEl as unknown as HTMLElement)
-        ? Math.ceil(chevEl.getBoundingClientRect().width) || 12
-        : 12;
+    const chevW = chevronWidth(chevEl);
     // Full always reserves the chevron slot (hidden on plain) so adding a second program keeps size.
     const full = Math.ceil(pad + markW + 2 + nameFull + 2 + chevW);
     const mark = Math.ceil(pad + markW + (isButton ? 2 + chevW : 0));
@@ -52,7 +56,7 @@ export function measureModel(modelEl: HTMLElement | null) {
     }
     const nameFull = isHidden(nameEl) ? 0 : unclippedTextWidth(nameEl);
     const chevEl = isButton ? modelEl.querySelector<SVGElement>("svg") : null;
-    const chevW = isButton ? Math.ceil(chevEl?.getBoundingClientRect().width ?? 0) || 12 : 0;
+    const chevW = isButton ? chevronWidth(chevEl) : 0;
     const gap = isButton ? 2 : 0;
     const full = Math.ceil(pad + nameFull + gap + chevW);
     const arrow = isButton ? Math.ceil(pad + chevW) : full;

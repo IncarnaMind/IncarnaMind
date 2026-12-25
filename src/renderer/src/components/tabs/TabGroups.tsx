@@ -66,6 +66,8 @@ export function TabGroups() {
   const [scrollbar] = useState(scrollbarRoom);
   const column = useWindowColumn(merged, scrollbar);
   const width = useWidth(container, column.value.drawn, column.width);
+  const lead = useCardWidth((state) => state.lead);
+  const trail = useCardWidth((state) => state.trail);
 
   // A double-click on a divider makes the groups equal, as in VS Code.
   useEffect(() => {
@@ -96,7 +98,10 @@ export function TabGroups() {
       ? kept
       : sharesWithLeast(
           kept,
-          kept.map(() => GROUP_MIN_WIDTH),
+          kept.map(
+            (_, index) =>
+              GROUP_MIN_WIDTH + (index === 0 ? lead : 0) + (index === kept.length - 1 ? trail : 0),
+          ),
           room,
         );
 

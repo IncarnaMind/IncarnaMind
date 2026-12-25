@@ -648,7 +648,7 @@ async function savedNotes(window: Page): Promise<Record<string, string>> {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const ids = (await core.listMinds()).map((each) => each.id);
     const contents = await core.readMindContents(ids);
-    return contents.map((each, at) => [ids[at] ?? "", Array.from(each.state)] as const);
+    return contents.map((each) => [each.mindId, Array.from(each.state)] as const);
   });
   return Object.fromEntries(
     states.map(([id, state]) => {
@@ -1780,27 +1780,14 @@ for (const seed of SEEDS) {
       const until = Date.now() + SHORTEN_FOR_MS;
       let tries = 0;
       const replay = async (steps: readonly Step[], key: string) => {
-        const folder = await realpath(await createDataFolder());
         tries += 1;
-        try {
-          for (const each of pristine) {
-            await mkdir(join(folder, each), { recursive: true });
-            cpSync(join(kept, each), join(folder, each), { recursive: true });
-          }
-          const fresh: Places = {
-            data: join(folder, "data"),
-            sources: join(folder, "sources"),
-            home: join(folder, "home"),
-            out: join(folder, "out"),
-            bin,
-            script,
-            calendars: fake.origin,
-          };
-          const again = new Walk(fresh, language, `try-${tries}`, null);
-          return (await again.again(steps, key).catch(() => null)) !== null;
-        } finally {
-          await removeDataFolder(folder).catch(() => undefined);
+        // Back where they were: the Library keeps the whole path of where exports go.
+        for (const each of pristine) {
+          await removeDataFolder(places[each]).catch(() => undefined);
+          cpSync(join(kept, each), places[each], { recursive: true });
         }
+        const again = new Walk(places, language, `try-${tries}`, null);
+        return (await again.again(steps, key).catch(() => null)) !== null;
       };
       for (const [key, fault] of walk.faults)
         if (Date.now() < until) fault.shortest = await shorten(walk, key, fault, replay, until);
@@ -1832,8 +1819,10 @@ for (const seed of SEEDS) {
       expect(faults.length, `\n${told.join("\n\n")}\n`).toBe(0);
     } finally {
       await fake.close();
+      const atTheEnd: string[] = [];
       for (const each of [data, sources, home, bin, script, out, kept])
-        await removeDataFolder(each).catch(() => undefined);
+        await removeDataFolder(each).catch((error) => atTheEnd.push(String(error)));
+      expect.soft(atTheEnd, "errors nobody caught, or a folder that stayed").toEqual([]);
     }
   });
 }

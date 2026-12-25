@@ -3669,8 +3669,6 @@
     flex: none;
   }
   .note-ask-agent-chevron {
-    width: 12px;
-    height: 12px;
     flex: none;
     transform: rotate(90deg);
   }

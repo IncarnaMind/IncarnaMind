@@ -2147,6 +2147,24 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
           expect(res.r2).toBe("agent-mark");
         },
       },
+      {
+        name: "agent-chevron-left-out-of-the-row-keeps-its-16px",
+        run: () => {
+          const { row, agent } = makeBaseRow(312);
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          svg.setAttribute("class", "note-ask-agent-chevron");
+          svg.style.display = "none";
+          svg.style.width = "16px";
+          agent.appendChild(svg);
+          document.body.appendChild(row);
+          // Row 2 in full: agent (80 + 14 + 2 + 2 + 16 = 114) + model (104) + mode (88) + gaps (8)
+          // = 314 > 312; counted with 12px it would seem to fit and take a third line.
+          const res = computeNoteAskUnderFit(row);
+          row.remove();
+          expect(res.rows).toBe(2);
+          expect(res.r2).toBe("agent-mark");
+        },
+      },
     ];
 
     for (const tc of tableCases) {
