@@ -66,7 +66,7 @@ import {
   opencodeDbOf,
   type Places,
 } from "./ownPlaces";
-import { acpFailedWith } from "./programSaid";
+import { acpFailedWith, acpRefusedStart } from "./programSaid";
 import { traceProgram } from "./requestProgramTrace";
 import { acpStrayCall, bareNames, StrayRunError, shown } from "./sealedRunCalls";
 import { onHardStop } from "./stopGrace";
@@ -1702,7 +1702,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             },
             (message) => {
               if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
-                throw new Error(`${agent} didn't take the ACP handshake.`);
+                return acpRefusedStart(agent, message.error, failureOf);
               }
               const result = object(message.result);
               const caps = object(result.agentCapabilities);
@@ -2229,7 +2229,7 @@ export async function runAcpSealedCheck(
           },
           (message) => {
             if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
-              throw new Error(`${agent} didn't take the ACP handshake.`);
+              return acpRefusedStart(agent, message.error, failureOf);
             }
             writer.request(
               "session/new",

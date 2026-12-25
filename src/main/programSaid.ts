@@ -56,6 +56,17 @@ export function programSaid(raw: unknown, home = homedir()): string | null {
   return line.length > MOST ? `${line.slice(0, MOST - 1).trimEnd()}…` : line;
 }
 
+/** A program that refused ACP's handshake: why, where its error names it; else the handshake failed. */
+export function acpRefusedStart(
+  agent: string,
+  error: unknown,
+  failureOf: (error: unknown) => OwnAiFailure,
+): OwnAiEnd {
+  const reason = error === undefined ? "service" : failureOf(error);
+  if (reason === "service") throw new Error(`${agent} didn't take the ACP handshake.`);
+  return { kind: "failed", ...acpFailedWith(reason, error) };
+}
+
 /** How an ACP program's own error ends a run: why, with its limit, or its words where we have none. */
 export function acpFailedWith(
   reason: OwnAiFailure,
