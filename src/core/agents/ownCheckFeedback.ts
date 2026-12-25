@@ -213,13 +213,13 @@ export function ownCheckCoreFeedback(
 /** Seeds initial `0 / total` progress, notifies callers/events, and triggers sibling workers (#4036). */
 export function startOwnCheckFeedback(
   deps: {
-    readonly toJudge?: (mindId: string) => number;
     readonly started?: (event: OwnAiCheckStarted) => void;
   },
   args: {
     readonly mindId: string;
     readonly wholeNote: boolean;
-    readonly hasShare: boolean;
+    /** The sentences it is to judge, where they are counted. */
+    readonly total: number | undefined;
     readonly pairing: AgentPairing;
     readonly at: string;
     readonly feedback?: OwnCheckFeedback;
@@ -227,8 +227,7 @@ export function startOwnCheckFeedback(
     readonly runsFor: (total: number) => void;
   },
 ): void {
-  const total =
-    args.wholeNote && args.hasShare && deps.toJudge ? deps.toJudge(args.mindId) : undefined;
+  const { total } = args;
   const progress = total !== undefined && total > 0 ? { done: 0, total } : undefined;
   args.told({ kind: "started", pairing: args.pairing, ...(progress && { progress }) });
   if (args.wholeNote) {
