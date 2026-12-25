@@ -3939,6 +3939,10 @@
         flex-shrink: 1000;
         min-width: min(4em, 100%);
       }
+      /* "All Documents" says less than how many Folders are left out after it. */
+      [data-scope-kind="all"] .note-ask-scope-name {
+        min-width: min(2em, 100%);
+      }
       .note-ask-scope-tail {
         flex: 0 1 auto;
         min-width: 0;
@@ -3977,7 +3981,8 @@
     &[data-fit-r2="cut-model"] {
       .note-ask-model:not([data-mode]):not(.note-ask-agent) {
         flex: 0 1 auto;
-        min-width: var(--note-ask-model-min, 34px);
+        min-width: 0;
+        max-width: var(--note-ask-model-max, 100%);
       }
     }
   }

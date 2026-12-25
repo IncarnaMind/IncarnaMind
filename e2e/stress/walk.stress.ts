@@ -437,7 +437,9 @@ function installLook(strings: [string, string, string][]): void {
       else if (
         /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open)$/.test(
           named(element),
-        )
+        ) ||
+        // A copied template is the User's own file, in the words it was written in.
+        element.closest('[data-testid="skill-item"][data-built-in="false"]') !== null
       )
         return;
       else if (
@@ -629,6 +631,8 @@ const REFUSED = new RegExp(
         (each) => each.split(/[“「]/)[0],
       ),
       said["noteAsk.paused.consent.one"].replace("{agent}", "").trim(),
+      // A service's calendar isn't connected while everything stays on this computer.
+      `${said["error.calendar.localMode"].split("{service}")[0]}[^:：]+[:：].*(?:is on|已开启)`,
     ]),
   ].join("|"),
 );
@@ -1077,10 +1081,16 @@ class Walk {
     const before = this.lastPage === page && step?.kind !== "language" ? this.last : null;
     let now = await this.look(page);
     const reading = (look: Look): Wrong[] => [
-      // A menu or ⌘K left open as another window changes the language keeps its words until it closes.
+      // A menu or ⌘K left open as another window changes the language keeps its words until it
+      // closes, and what had failed by then stays as it was said until the next try.
       ...look.wrong.filter(
-        ({ kind }) =>
-          kind !== "in the other language" || step?.kind !== "language" || !look.layers.length,
+        ({ kind, where }) =>
+          kind !== "in the other language" ||
+          ((step?.kind !== "language" || !look.layers.length) &&
+            !(
+              /^(?:calendar-connect-problem|meeting-line-problem)$/.test(where) &&
+              this.steps.some((each) => each.kind === "language")
+            )),
       ),
       ...look.marks.flatMap((mark) => {
         const first = this.judged.get(mark.id);
@@ -1136,6 +1146,13 @@ class Walk {
         !(line.includes("agents.ownCheckEnded") && this.pressed.has("note-check-stop button")) &&
         // The sentence's card says that this AI may not read what it was checked against.
         !line.includes("agents.ownCheckEnded problem=beyond-reach") &&
+        // The Note was undone or deleted while its check ran.
+        !(
+          /agents\.ownCheck(?:Progress|Ended) .*(?:NotFoundError|problem=access)/.test(line) &&
+          this.lately(/undo-action|delete/)
+        ) &&
+        // The call's floating panel asks for something just as it goes with the call.
+        !(line.includes("Refused a call from an unknown page") && this.lately(/-stop\b/)) &&
         !(
           line.includes("agent's connection failed") &&
           ["note-ask-stop button", "note-check-stop button"].some((each) => this.pressed.has(each))
@@ -1148,6 +1165,11 @@ class Walk {
         });
     this.logRead = log.length;
     return now;
+  }
+
+  /** Whether one of the last six steps pressed a control like this. */
+  private lately(control: RegExp): boolean {
+    return this.steps.slice(-6).some(({ key }) => control.test(key ?? ""));
   }
 
   /** Keeps the record of each Note's words; a step that touches no words must leave them. */
@@ -1186,9 +1208,7 @@ class Walk {
   private async compareClosed(page: Page, now: Look, step: Step | null): Promise<void> {
     const before = this.lastPage === page && step ? this.last : null;
     // What the User's AI or an Undo changes comes a while after the press.
-    const asked = this.steps
-      .slice(-6)
-      .some(({ key }) => /undo|put-back|proposal|change-|write-notes|agent-notes/.test(key ?? ""));
+    const asked = this.lately(/undo|put-back|proposal|change-|write-notes|agent-notes/);
     let saved = await savedNotes(page);
     for (const [id, kept] of this.words) {
       if (saved[id] === undefined || this.windows().some((each) => this.shown.get(each)?.has(id)))
@@ -1356,12 +1376,28 @@ class Walk {
     return inside ? spot.id : null;
   }
 
-  private noteWords(page: Page, id: string): Promise<string | null> {
-    return page.evaluate((mindId) => {
-      const dom = document.querySelector(`[data-mind-id="${mindId}"] [data-testid="mind-editor"]`);
-      const doc = (dom as unknown as { editor?: Editor } | null)?.editor?.state.doc;
-      return doc ? doc.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ") : null;
-    }, id);
+  /** A Note's words; with `tablesAsOne`, a table is one character, as Backspace takes it. */
+  private noteWords(page: Page, id: string, tablesAsOne = false): Promise<string | null> {
+    return page.evaluate(
+      ([mindId, asOne]) => {
+        const dom = document.querySelector(
+          `[data-mind-id="${mindId}"] [data-testid="mind-editor"]`,
+        );
+        const doc = (dom as unknown as { editor?: Editor } | null)?.editor?.state.doc;
+        if (!doc) return null;
+        const said = asOne
+          ? doc.content.content
+              .map((block) =>
+                block.isLeaf || block.type.name === "table"
+                  ? "￼"
+                  : block.textBetween(0, block.content.size, "\n", "￼"),
+              )
+              .join("\n")
+          : doc.textBetween(0, doc.content.size, "\n", "￼");
+        return said.replace(/\u00a0/g, " ");
+      },
+      [id, tablesAsOne] as const,
+    );
   }
 
   private caret(page: Page, id: string): Promise<string> {
@@ -1377,19 +1413,23 @@ class Walk {
   private async write(page: Page, step: Step): Promise<void> {
     const id = await this.intoNote(page, step.place ?? 0);
     if (!id) return;
-    const before = await this.noteWords(page, id);
+    const typed = step.kind === "type" ? ` ${step.words}` : "";
+    const before = await this.noteWords(page, id, !typed);
     if (before === null) return;
     const caret = await this.caret(page, id);
-    const typed = step.kind === "type" ? ` ${step.words}` : "";
     const erased = step.size?.[0] ?? 0;
     if (typed) await page.keyboard.type(typed);
     for (let at = 0; at < erased; at += 1) await page.keyboard.press("Backspace");
+    // A meeting's notes are written under what the User types meanwhile.
+    const grows = this.lately(/write-notes/);
     const right = (after: string) =>
-      typed ? putIn(before, after, typed) : takenOut(before, after, erased);
-    let after = await this.noteWords(page, id);
+      typed
+        ? putIn(before, grows ? after.slice(0, before.length + typed.length) : after, typed)
+        : takenOut(before, after, erased);
+    let after = await this.noteWords(page, id, !typed);
     if (after === null || right(after)) return;
     await page.waitForTimeout(500);
-    after = await this.noteWords(page, id);
+    after = await this.noteWords(page, id, !typed);
     if (after === null || right(after) || this.last?.aiWorks || this.last?.working.length) return;
     this.found({
       kind: typed ? "typed words are not in the Note as typed" : "erasing took other words",

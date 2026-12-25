@@ -35,6 +35,8 @@ export interface NoteAskUnderFitResult {
   noteMinPx: number | null;
   scopeMinPx: number | null;
   modelMinPx: number | null;
+  /** What Row 2 leaves the model's name when it is cut: a row that wraps would sooner take a third line. */
+  modelMaxPx: number | null;
 }
 
 function fitRow2(
@@ -106,6 +108,7 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
     noteMinPx: null,
     scopeMinPx: null,
     modelMinPx: null,
+    modelMaxPx: null,
   };
   const aboutEl = row.querySelector<HTMLElement>(".note-ask-input-about");
   const workingEl =
@@ -125,7 +128,11 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
   const model = measureModel(modelEl);
   const wMode = measureMode(modeEl);
   const visibleR2 = [agentEl, modelEl, modeEl].filter((el) => !isHidden(el)).length;
-  const r2Gaps = Math.max(0, visibleR2 - 1) * outerGap;
+  const r2Budget = avail - Math.max(0, visibleR2 - 1) * outerGap - wMode;
+  const row2 = () => {
+    const r2 = fitRow2(agent, model, r2Budget);
+    return { r2, modelMaxPx: r2 === "cut-model" ? Math.max(0, r2Budget - agent.mark) : null };
+  };
 
   if (isWorking) {
     const working = measureWorking(workingEl);
@@ -133,17 +140,8 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
     const oneRowBudget = avail - Math.max(0, visibleOuter - 1) * outerGap - wMode;
     const modelMin = model.canCollapseToArrow ? model.arrow : model.min;
     if (working.min + agent.mark + modelMin <= oneRowBudget) return empty;
-    return {
-      rows: 2,
-      fit: null,
-      trim: null,
-      r1: "full",
-      r1Trim: null,
-      r2: fitRow2(agent, model, avail - r2Gaps - wMode),
-      noteMinPx: null,
-      scopeMinPx: null,
-      modelMinPx: model.full > 0 ? model.min : null,
-    };
+    const modelMinPx = model.full > 0 ? model.min : null;
+    return { ...empty, rows: 2, r1: "full", modelMinPx, ...row2() };
   }
 
   const noteEl =
@@ -177,6 +175,7 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
     noteMinPx: note.full > 0 ? note.min : null,
     scopeMinPx: scope.full > 0 ? scope.min : null,
     modelMinPx: model.full > 0 ? model.min : null,
+    modelMaxPx: null,
   };
   const oneRow = (fit: NoteAskUnderFit, trim: NoteAskUnderTrim = null): NoteAskUnderFitResult => ({
     rows: 1,
@@ -218,8 +217,7 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
 
   const r1Budget = avail - (hasNote ? innerGap : 0);
   const { r1, r1Trim } = fitRow1(note, scope, r1Budget);
-  const r2 = fitRow2(agent, model, avail - r2Gaps - wMode);
-  return { rows: 2, fit: null, trim: null, r1, r1Trim, r2, ...mins };
+  return { rows: 2, fit: null, trim: null, r1, r1Trim, ...mins, ...row2() };
 }
 
 function syncDataAttr(row: HTMLElement, key: keyof DOMStringMap, value: string | null): void {
@@ -266,6 +264,7 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
       syncCssPx(row, "--note-ask-note-min", res.noteMinPx);
       syncCssPx(row, "--note-ask-scope-min", res.scopeMinPx);
       syncCssPx(row, "--note-ask-model-min", res.modelMinPx);
+      syncCssPx(row, "--note-ask-model-max", res.modelMaxPx);
     };
     apply();
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(apply) : null;

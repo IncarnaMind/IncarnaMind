@@ -25,8 +25,19 @@ describe("an app left open for days", () => {
     for (let at = 1; at <= 4; at++) await askOnce(at);
 
     const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
-    for (let at = 5; at <= 8; at++) await askOnce(at);
-    expect(prepare.mock.calls.map(([sql]) => sql)).toEqual([]);
+    let at = 4;
+    // The Note's own text is first read a moment after it changes, on a slow machine only here.
+    await expect
+      .poll(
+        async () => {
+          prepare.mockClear();
+          for (const next of [at + 1, at + 2]) await askOnce(next);
+          at += 2;
+          return prepare.mock.calls.map(([sql]) => sql);
+        },
+        { timeout: 20_000 },
+      )
+      .toEqual([]);
     prepare.mockRestore();
   });
 

@@ -1257,9 +1257,10 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
 
     await verifyVariant("two-left-out");
 
-    // Move back to the full-width foot box and sweep every integer box width from 320 to 900 px
-    // in steps of 1 (both 900 -> 320 and 320 -> 900) for both a fixed left-out scope and a long
-    // flex Document scope: one answer per width, zero flips on settle, and zero overflow (#4392).
+    // Move back to the full-width foot box and sweep every integer box width from 212 px, the box of
+    // the narrowest group (#5175), to 900 px in steps of 1 (both 900 -> 212 and 212 -> 900) for both
+    // a fixed left-out scope and a long flex Document scope: one answer per width, zero flips on
+    // settle, and zero overflow (#4392).
     const column = window.getByTestId("note-column");
     if ((await column.count()) > 0 && (await column.isVisible())) {
       await fromConversationMenu(window, column, "conversation-move-down");
@@ -1267,8 +1268,9 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
     await expect(footAsk).toBeVisible();
     await setLanguage(window, "en");
 
-    const sweep320To900 = async (label: string) => {
-      const result = await footAsk.evaluate(async (askEl) => {
+    const NARROWEST = 212;
+    const sweepTo900 = async (label: string) => {
+      const result = await footAsk.evaluate(async (askEl, narrowest) => {
         const box = askEl.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
         const under = askEl.querySelector<HTMLElement>('[data-testid="note-ask-under"]');
         if (!box || !under) throw new Error("Missing note-ask-box or note-ask-under");
@@ -1294,12 +1296,18 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
           await nextFrame();
         };
         const down = new Map<number, string>();
+        const amiss: string[] = [];
+        const lookAt = (w: number) => {
+          const said = under.querySelector<HTMLElement>(".note-ask-scope-text");
+          if (under.clientHeight > 64) amiss.push(`${w}: ${under.clientHeight} high`);
+          if (said && said.scrollWidth > said.clientWidth + 1) amiss.push(`${w}: scope cut off`);
+        };
         const flips: string[] = [];
         const overflows: string[] = [];
         const mismatches: string[] = [];
         try {
           let prev = "";
-          for (let w = 900; w >= 320; w -= 1) {
+          for (let w = 900; w >= narrowest; w -= 1) {
             await setBoxWidth(w);
             const s1 = stateOf();
             if (s1 !== prev) {
@@ -1313,11 +1321,12 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
               prev = s3;
             }
             down.set(w, prev);
+            lookAt(w);
             if (under.scrollWidth > under.clientWidth + 1) {
               overflows.push(`down@${w}: scroll=${under.scrollWidth} client=${under.clientWidth}`);
             }
           }
-          for (let w = 320; w <= 900; w += 1) {
+          for (let w = narrowest; w <= 900; w += 1) {
             await setBoxWidth(w);
             const s = stateOf();
             const expected = down.get(w);
@@ -1332,20 +1341,25 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
               overflows.push(`up@${w}: scroll=${under.scrollWidth} client=${under.clientWidth}`);
             }
           }
-          return { count: down.size, flips, overflows, mismatches };
+          return { count: down.size, flips, overflows, mismatches, amiss };
         } finally {
           box.style.width = prevW;
           box.style.maxWidth = prevMax;
           box.style.minWidth = prevMin;
         }
-      });
-      expect(result.count, `${label} tested every width 320..900`).toBe(581);
-      expect(result.flips, `${label} zero flips across 320..900`).toEqual([]);
-      expect(result.mismatches, `${label} identical state up vs down across 320..900`).toEqual([]);
-      expect(result.overflows, `${label} zero overflow across 320..900`).toEqual([]);
+      }, NARROWEST);
+      expect(result.count, `${label} tested every width`).toBe(901 - NARROWEST);
+      expect(result.amiss, `${label} two lines at most, the scope whole or ending in …`).toEqual(
+        [],
+      );
+      expect(result.flips, `${label} zero flips across the widths`).toEqual([]);
+      expect(result.mismatches, `${label} identical state up vs down across the widths`).toEqual(
+        [],
+      );
+      expect(result.overflows, `${label} zero overflow across the widths`).toEqual([]);
     };
 
-    await sweep320To900("two-left-out-en");
+    await sweepTo900("two-left-out-en");
 
     await saveNoteScope(window, noteTop, {
       folderIds: [],
@@ -1353,7 +1367,7 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
       documentIds: [longDocId],
     });
     await expect(footAsk.getByTestId("note-ask-scope-chip")).toContainText("Annual Maritime");
-    await sweep320To900("long-doc-en");
+    await sweepTo900("long-doc-en");
     await saveNoteScope(window, noteTop, null);
   } finally {
     await app.close();
