@@ -98,7 +98,7 @@ export async function stoppedUpdate(
     if (updated.stopped) problems.push(`It didn't update: ${updated.errors}`);
     const again = await start(built, { ...common, mode: "look", run: 3 }, LIMIT);
     const last = await start(built, { ...common, mode: "look", run: 4 }, LIMIT);
-    problems.push(...stuckIn(again.said), ...stuckIn(last.said));
+    for (const each of [met, updated, again, last]) problems.push(...stuckIn(each.said));
     const looked = lookedOf(last.said);
     if (!looked) problems.push(`It didn't open: ${last.errors}`);
     else if (reference.looked) {

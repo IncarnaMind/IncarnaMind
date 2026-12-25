@@ -241,7 +241,7 @@ describe("A file being read as the app ends (#5195)", { timeout: 60_000 }, () =>
     core.close();
   });
 
-  // protects=files read together when the app crashed are read again one after another, after the others, so a second crash fails only the one at fault; fails_when=two of them are read at once, or before a file that was waiting; no_claim=a file added while one of them is read.
+  // protects=files read together when the app crashed are read again one after another, after the others, so a second crash fails only the one at fault; fails_when=two of them are read at once, or before a file that was waiting; no_claim=a file that crashes the app only as its later scanned pages are read.
   test("several cut off together are read again one at a time, after the others", async () => {
     const dataDir = await createTempDataFolder();
     const folder = await createSourceFolder();
@@ -261,9 +261,29 @@ describe("A file being read as the app ends (#5195)", { timeout: 60_000 }, () =>
     });
     second.release();
     await states(second.core, { A: "ready", B: "ready", C: "ready" });
-    const at = (entry: string) => order.indexOf(entry);
-    expect(at("C ready")).toBeLessThan(at("A extracting"));
-    expect(at("A ready")).toBeLessThan(at("B extracting"));
+    const inTurn = ["C ready", "A extracting", "A ready", "B extracting"];
+    expect(order.filter((entry) => inTurn.includes(entry))).toEqual(inTurn);
+    second.core.close();
+  });
+
+  // protects=a file added while one that was cut off is read again waits for it, so a second crash still names the one at fault; fails_when=the two are read together; no_claim=a Transcript or a web page an Answer waits for, which are read at once.
+  test("a file added meanwhile waits for the one read again alone", async () => {
+    const dataDir = await createTempDataFolder();
+    const folder = await createSourceFolder();
+    const first = await reading(dataDir, [await writeSourceFile(folder, "A.pdf", scanPdf())]);
+    await states(first.core, { A: "extracting" });
+    const crashed = await endedNow(dataDir);
+    first.core.close();
+
+    const second = await reading(crashed);
+    await states(second.core, { A: "extracting" });
+    await second.core.addDocuments([await writeSourceFile(folder, "Late.md", "Read last.")]);
+    const order: string[] = [];
+    second.core.on("document.status", ({ name, status }) => order.push(`${name} ${status}`));
+    second.release();
+    await states(second.core, { A: "ready", Late: "ready" });
+    expect(order.indexOf("A ready")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("Late extracting")).toBeGreaterThan(order.indexOf("A ready"));
     second.core.close();
   });
 });

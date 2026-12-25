@@ -30,6 +30,8 @@ export function workIn(world: World) {
   const sittings = new Map<string, { id: string; steps: string[] }>();
   let call: string | null = null;
   let aiSteps: string[] = [];
+  /** The versions kept, by the name given: one of an unchanged Note is the last one, renamed. */
+  const kept = new Map<string, string>();
   core.on("agents.noteChanged", (change) => {
     if (change.kind === "changed" && change.step) aiSteps.push(change.step);
   });
@@ -162,14 +164,12 @@ export function workIn(world: World) {
         const id = await noteId(step.note);
         const { id: version } = await core.saveCheckpoint(id, "compare");
         await core.renameCheckpoint(id, version, step.name);
+        kept.set(step.name, version);
         return;
       }
       case "backToVersion": {
         const id = await noteId(step.note);
-        const { checkpoints } = await core.listCheckpoints(id);
-        const version = checkpoints.find((each) => each.name === step.name);
-        if (!version) throw new Error(`No version “${step.name}”.`);
-        await core.restoreCheckpoint(id, version.id);
+        await core.restoreCheckpoint(id, kept.get(step.name) as string);
         return;
       }
       case "addFiles": {
@@ -321,7 +321,7 @@ export function workIn(world: World) {
       case "ask":
       case "askToChange": {
         const words = step.do === "ask" ? step.words : `${ADD}${step.line}`;
-        aiSteps = [];
+        if (step.do === "askToChange") aiSteps = [];
         return askedOf(step.note, words);
       }
       case "undoAiChange":
@@ -395,9 +395,10 @@ export function workIn(world: World) {
         await settled(core);
         const [waiting] = await core.deckProposals((await documentOf(step.deck)).id);
         if (!waiting) throw new Error(`No change of “${step.deck}” waits.`);
-        sittings.delete(step.deck);
-        if (step.accept) await core.acceptDeckProposal(waiting.id);
-        else await core.rejectDeckProposal(waiting.id);
+        if (step.accept) {
+          await core.acceptDeckProposal(waiting.id);
+          sittings.delete(step.deck);
+        } else await core.rejectDeckProposal(waiting.id);
         return;
       }
       case "checkNote": {

@@ -69,7 +69,7 @@ export function createNewVersions(deps: NewVersionsDependencies) {
       const older = live(documentId);
       const added = live(addedId);
       if (!older || !added) throw new NotFoundError({ key: "error.document.notFound" });
-      if (!alone(older) || !alone(added) || older.kind !== added.kind) {
+      if (!alone(older) || !alone(added) || older.id === added.id || older.kind !== added.kind) {
         throw new InvalidInputError({ key: "error.document.notNewVersion" });
       }
       let removed = false;

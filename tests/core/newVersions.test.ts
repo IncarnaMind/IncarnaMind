@@ -210,5 +210,8 @@ test("when it can't be done, or undone, nothing changes and the reason is said",
   await expect(core.makeNewVersion({ documentId: report.id, addedId: then.id })).rejects.toThrow(
     "That file can’t be the new version of this Document.",
   );
+  await expect(core.makeNewVersion({ documentId: then.id, addedId: then.id })).rejects.toThrow(
+    "That file can’t be the new version of this Document.",
+  );
   expect((await core.listDocuments()).filter((each) => each.kind === "docx")).toHaveLength(2);
 }, 120_000);

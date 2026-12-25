@@ -94,8 +94,9 @@ export async function start(
   child.stderr?.on("data", (data: Buffer) => {
     errors = (errors + data.toString()).slice(-4_000);
   });
+  let late = false;
   const timer = setTimeout(() => {
-    errors += "\nIt took too long.";
+    late = true;
     child.kill("SIGKILL");
   }, limit);
   const [code, signal] = (await once(child, "exit")) as [number | null, string | null];
@@ -106,6 +107,7 @@ export async function start(
         .filter(Boolean)
         .map((line) => JSON.parse(line) as Said)
     : [];
+  if (late) said.push({ said: "stuck", what: [`It took over ${limit / 1_000} seconds.`] });
   return { said, stopped: signal !== null || code !== 0, errors };
 }
 
@@ -212,6 +214,7 @@ export async function stoppedOnce(
         },
       });
       again = second.stopped;
+      for (const each of second.said) if (each.said === "stuck") problems.push(...each.what);
     }
     const looked = await start(built, {
       ...common,

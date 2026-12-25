@@ -86,6 +86,13 @@ function without(view: View, step: Step | undefined): View {
       const documents = Object.entries(view.documents).filter(([name]) => !added.has(name));
       return { ...view, documents: Object.fromEntries(documents) };
     }
+    // A Markdown file is written, then the pictures it links, and only then is it said to be saved.
+    case "export": {
+      const output = Object.entries(view.output).filter(
+        ([name]) => !/picture-\w+\.png$/.test(name),
+      );
+      return { ...view, output: Object.fromEntries(output) };
+    }
     // A call not begun yet is a Note ready to record, and takes its title after.
     case "startCall": {
       const begun = Object.keys(view.calls).filter((name) => view.calls[name]?.status === "ready");

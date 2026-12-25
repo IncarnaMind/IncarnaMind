@@ -631,8 +631,17 @@ describe("a folder an earlier version stopped linking halfway (#5195)", () => {
     await arrives(atOnce.core, atOnce.files, "Late");
     const later = await project();
     await later.core.unbindFolder(later.bound.id, []);
-    for (const set of [atOnce, later]) {
-      const core = await reopened(set, updated);
+    // Linked before folders had Folders, given one by migration 162 while it was empty.
+    const linkedBefore = await project();
+    const older: Edit = (db) => {
+      halfLinked(db);
+      db.run("UPDATE linked_folders SET created_at = '2026-01-01T00:00:00.000Z'");
+    };
+    for (const set of [atOnce, later, linkedBefore]) {
+      const core = await reopened(set, (db) => {
+        if (set === linkedBefore) older(db);
+        updated(db);
+      });
       await processed(core);
       const { groups } = await core.getLibrary();
       expect(groups.filter((each) => each.boundFolderId !== null)).toEqual([]);

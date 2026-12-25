@@ -9,7 +9,8 @@ export const migration: Migration = {
       -- none. One the User stopped filing as a Folder has none bound to it either, but one was made
       -- as it was linked, and its files' filings stay as deleted rows. So only a Linked folder with
       -- no Folder made in the seconds after it, and never looked through or with files of which none
-      -- was ever filed, was cut off. The first start binds these, as it does those migration 162 lists.
+      -- was ever filed, was cut off. The first start binds these, as it does those migration 162 lists:
+      -- one linked before 162 got its Folder then, so having none now is the User's doing.
       INSERT INTO device_settings (id, key, value, created_at, updated_at)
         SELECT ${UUID_V4_SQL}, 'linkedFoldersToBind',
           json_object('linkedFolderIds', json(ids), 'tries', 0), at, at FROM (
@@ -17,6 +18,7 @@ export const migration: Migration = {
             strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AS at
           FROM linked_folders lf
           WHERE lf.deleted_at IS NULL
+            AND lf.created_at >= (SELECT applied_at FROM schema_migrations WHERE version = 162)
             AND lf.id NOT IN (
               SELECT json_extract(s.value, '$.linkedFolderId') FROM device_settings s
               WHERE (s.key = 'examples' OR s.key LIKE 'examples.%') AND s.deleted_at IS NULL

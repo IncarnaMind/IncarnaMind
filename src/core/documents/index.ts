@@ -2882,7 +2882,8 @@ export function createDocuments(options: DocumentsOptions) {
       linkedFolders.add(row.linked_folder_id);
       vectors.restoreDocument(id);
       // Its processing was cut short by the delete: it carries on, from its file.
-      if (row.status === "queued") process(id);
+      if (row.status === "extracting") setStatus(id, "queued");
+      if (row.status === "queued" || row.status === "extracting") process(id);
       else if (row.status === "ready") {
         try {
           options.onReady?.(id);
