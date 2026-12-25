@@ -72,6 +72,10 @@ function held(kept: Kept): { found: Found[]; said: number } {
     add("not saved", 0, `${meeting.transcript?.state} ${meeting.transcript?.problem?.message}`);
   for (const { atMs, said } of kept.untrue) add("the screen", atMs, said);
 
+  const switchedAt = kept.log.flatMap((line) => {
+    const at = line.includes("capture.switched") && /"atMs":(\d+)/.exec(line)?.[1];
+    return at ? [Number(at)] : [];
+  });
   // A second try the engine crashed in was its second try too.
   const crashed = kept.log.some((line) => line.includes("transcript.secondTryStopped"));
   const failedTwice = new Set(
@@ -178,14 +182,19 @@ function held(kept: Kept): { found: Found[]; said: number } {
     if (count > 1) group("doubled", word);
     if (count > 0 || !wasHeard(word.source, word.at - EDGE, end + EDGE)) continue;
     const ms = timeOf(word);
-    const inGap = gaps.some((gap) => gap.fromMs - 500 <= ms && gap.toMs + 500 >= ms);
-    // Neither read as it was said nor saved, for a full disk: nothing is left to read.
-    if (inGap && unsaved(word)) continue;
-    const cut = cues.some(
-      (cue) =>
-        sourceOf(cue) === word.source &&
-        (Math.abs(cue.startMs - ms - 70) < 130 || Math.abs(cue.endMs - ms - 70) < 130),
-    );
+    const within = (edge: number) =>
+      gaps.some((gap) => gap.fromMs - edge <= ms && gap.toMs + edge >= ms);
+    const inGap = within(500);
+    // Neither read as it was said nor saved, for a full disk: nothing is left to read, and under a
+    // second of it beside a gap has no line of its own.
+    if (within(MIN_GAP_MS) && unsaved(word)) continue;
+    const cut =
+      switchedAt.some((at) => Math.abs(at - ms - 70) < 130) ||
+      cues.some(
+        (cue) =>
+          sourceOf(cue) === word.source &&
+          (Math.abs(cue.startMs - ms - 70) < 130 || Math.abs(cue.endMs - ms - 70) < 130),
+      );
     if (failedTwice.has(word.id) && inUnread(ms)) continue;
     const unread = kept.unread.includes(word);
     group(
@@ -288,6 +297,8 @@ function missed(kept: Kept, add: (fault: Fault, atMs: number, says: string) => v
       meetingMs(recorded, at) !== null,
   );
   for (const each of given) {
+    // One that couldn't be opened all through had nothing to miss: the screen says there is none.
+    if (each.in.length === 0) continue;
     let at = each.source === "microphone" ? 0 : ((spoke && meetingMs(recorded, spoke.at)) ?? last);
     for (const { from, to } of [...each.in, { from: last, to: last }]) {
       if (from - at >= MISSED_MS && from - at - shared(gaps, at, from) > MISSED_MS)

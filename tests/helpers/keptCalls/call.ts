@@ -8,11 +8,17 @@ import { join } from "node:path";
 import { vi } from "vitest";
 import type { Core } from "../../../src/core";
 import { MEETING_SAMPLE_RATE } from "../../../src/core/adapters";
-import type { AudioSource, CitationToRecheck, Meeting } from "../../../src/core/api";
+import type {
+  AudioSource,
+  CheckMindResult,
+  CitationToRecheck,
+  Meeting,
+} from "../../../src/core/api";
 import type { Cue, TranscriptGap } from "../../../src/core/documents/formats/vtt";
 import { readVtt } from "../../../src/core/documents/formats/vtt";
 import { meetingFolder } from "../../../src/core/meetings/audioFiles";
 import { SPEAKER_THEM } from "../../../src/shared/speakers";
+import { checkingModel } from "../checks";
 import { createTempDataFolder, nextTurn } from "../core";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../documents";
 import { connectToMind } from "../mindClient";
@@ -174,9 +180,13 @@ export interface World {
   diskFull(ms: number): Promise<void>;
   /** The User adds some Documents, which are read. */
   addDocuments(): Promise<void>;
+  /** The User adds a line of those Documents to the Note, and has the Note checked. */
+  checkNote(): Promise<void>;
   /** Something that isn't so, seen by what happens. */
   wrong(says: string): void;
 }
+
+const RENT = "The rent is 700.";
 
 export async function keptCall(plan: Plan): Promise<Kept> {
   vi.useFakeTimers({
@@ -199,7 +209,8 @@ export async function keptCall(plan: Plan): Promise<Kept> {
   const { service, connect } = hearingService(words, hearing.readings);
   const log: string[] = [];
   const say = (level: string) => (message: string, details?: unknown) => {
-    if (level !== "info") log.push(`${level} ${message} ${JSON.stringify(details ?? {})}`);
+    if (level !== "info" || message === "capture.switched")
+      log.push(`${level} ${message} ${JSON.stringify(details ?? {})}`);
   };
   const dataDir = await createTempDataFolder();
   const { core, engineHost } = await transcribingCore(dataDir, {
@@ -207,6 +218,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     audioCapture: made.capture,
     engineFactory: () => hearingEngine(words, hearing),
     cloud: connect,
+    model: checkingModel({ [RENT]: { verdict: "supported", quote: RENT } }),
     systemLanguages: [plan.language === "en" ? "en-US" : "zh-CN"],
     log: { debug: say("info"), info: say("info"), warn: say("warn"), error: say("error") } as never,
   });
@@ -291,6 +303,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     const typed: string[] = [];
     const cited: { startMs: number; citation: CitationToRecheck }[] = [];
     const documentsAdded: string[] = [];
+    const checking: Promise<CheckMindResult>[] = [];
     /** Stretches no audio could be saved in, in the call's samples. */
     const unsaved: Recorded[] = [];
     const client = await connectToMind(core, created.mindId);
@@ -414,6 +427,18 @@ export async function keptCall(plan: Plan): Promise<Kept> {
           documentsAdded.push(...documents.map(({ id }) => id));
         }
       },
+      async checkNote() {
+        if (away) return;
+        await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+        await world.type(RENT);
+        checking.push(
+          core.checkMind({
+            requestId: `check-${checking.length}`,
+            mindId: created.mindId,
+            mode: "all",
+          }),
+        );
+      },
       async deleteNote(ms) {
         if (away || elsewhere) return;
         away = true;
@@ -481,6 +506,9 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     const { cues, gaps } = await savedOf(meetingId);
     const meeting = await now();
     await waitForProcessing(core, documentsAdded);
+    for (const { kind } of await Promise.all(checking))
+      if (!["checked", "running", "no-documents"].includes(kind))
+        wrong(`the check of the Note ended ${kind}`);
     for (const { startMs, citation } of cited) {
       const again = await core.recheckCitation({ ...citation, mindId: created.mindId });
       const at = "location" in again && again.location?.kind === "time" && again.location.from;

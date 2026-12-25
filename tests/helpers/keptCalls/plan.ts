@@ -134,6 +134,13 @@ const busy: Kind[] = [
       await addDocuments();
     },
   },
+  {
+    says: "the User adds Documents and has the call's Note checked",
+    async happen({ addDocuments, checkNote }) {
+      await addDocuments();
+      await checkNote();
+    },
+  },
 ];
 
 const pauses: Kind[] = [
