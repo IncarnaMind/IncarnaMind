@@ -48,7 +48,7 @@ import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 import { fileCheckStageOf } from "./fileCheckStage";
 import { showClaim } from "./fileClaims";
 import { lookOrder, nextPlace, rememberLooked } from "./lookOrder";
-import { marksBesideText, opensInPlace } from "./opensInPlace";
+import { marksBesideText, opensInPlace, useNotDrawn } from "./opensInPlace";
 import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
 import { useFileBlanks } from "./useFileBlanks";
 import { useItemCardProblem } from "./useItemCardProblem";
@@ -100,6 +100,7 @@ export function ItemCheckButton({
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
   const tab = useCardPlace(targetId ?? key);
+  const notDrawn = useNotDrawn(tab);
   const sentenceCard = useChecks((state) => state.openClaim[tab] ?? null);
   const cardOpen = open ? key : sentenceCard;
   // biome-ignore lint/correctness/useExhaustiveDependencies: read each time another card opens, not for each new object of the same item
@@ -325,7 +326,7 @@ export function ItemCheckButton({
             rows={health && !unreadable ? checkRows(health) : []}
             formulasToLook={unreadable ? 0 : differsOf(file?.verification ?? null)}
             neutralCount={listKind === "workbook"}
-            onRow={goToNext}
+            onRow={notDrawn ? null : goToNext}
             canGo={(places, row) =>
               row === "look"
                 ? toLook.length > 0

@@ -167,7 +167,7 @@ const cellText = (paragraphs: readonly Paragraph[]) =>
 const MAX_GRID_COLUMNS = 63;
 
 /** How many grid columns `element` (a gridSpan, gridBefore or gridAfter) counts; `none` without one. */
-function gridCount(element: XmlElement | undefined, none: number): number {
+export function gridCount(element: XmlElement | undefined, none: number): number {
   const count = Number(element?.attrs["w:val"]);
   return Number.isInteger(count) && count >= 0 ? Math.min(count, MAX_GRID_COLUMNS) : none;
 }

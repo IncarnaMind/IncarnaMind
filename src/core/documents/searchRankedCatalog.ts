@@ -1,4 +1,5 @@
 import type { Database } from "../storage";
+import { compareDocuments } from "./documentOrder";
 import type { RankedHit, RankedPage } from "./search";
 import type { PassageCatalog } from "./searchCatalog";
 
@@ -239,10 +240,11 @@ export function rankedPageCatalog(
   let results = 0;
   let pageDocs: number[];
 
-  const compare = (a: number, b: number) =>
-    (bestScore[a] ?? 0) - (bestScore[b] ?? 0) ||
-    (bestPos[a] ?? 0) - (bestPos[b] ?? 0) ||
-    (bestSeq[a] ?? 0) - (bestSeq[b] ?? 0);
+  const compare = (a: number, b: number) => {
+    const rank = (bestScore[a] ?? 0) - (bestScore[b] ?? 0) || (bestPos[a] ?? 0) - (bestPos[b] ?? 0);
+    const [first, second] = [cat.documents[a], cat.documents[b]];
+    return rank !== 0 || !first || !second ? rank : compareDocuments(first, second);
+  };
 
   if (wantEnd <= 0 || offset >= documents) {
     for (let i = 0; i < documents; i += 1) {

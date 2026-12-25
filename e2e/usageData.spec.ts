@@ -137,7 +137,8 @@ test("a release build asks after the first own-AI reply to the User's own reques
     "Call help was asked with a cloud model from Anthropic",
   );
   await expect(card).toContainText("Change it any time in Settings → Privacy.");
-  await expect(card.getByRole("link", { name: "See every event" })).toBeVisible();
+  await pointAndClick(window, card.getByRole("link", { name: "See every event" }));
+  await expect.poll(() => urlsOpened(app)).toEqual([USAGE_DATA_DETAILS]);
   const sendBox = await card.getByTestId("usage-data-send").boundingBox();
   const declineBox = await card.getByTestId("usage-data-decline").boundingBox();
   expect(sendBox?.width).toBeCloseTo(declineBox?.width ?? 0, 0);

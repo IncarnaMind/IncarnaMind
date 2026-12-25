@@ -71,6 +71,9 @@ export const messages = {
   "checks.head.sentences": "{count} sentences",
   "checks.head.sentences.one": "1 sentence",
   "checks.inConversation.request": "Check this note against my Documents.",
+  "checks.pictures": "Pictures in {count} Documents read since these checks",
+  "checks.pictures.named": "Pictures in “{name}” read since these checks",
+  "checks.pictures.one": "Pictures in 1 Document read since these checks",
   "checks.problem.cannot-read":
     "This can’t be read whole. Choose a smaller Document, or fewer Documents.",
   "checks.problem.failed": "Couldn’t check",

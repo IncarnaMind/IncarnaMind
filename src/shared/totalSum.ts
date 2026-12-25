@@ -168,23 +168,46 @@ export function stylesOf(cells: readonly Cell[]): readonly FigureStyle[] {
   );
 }
 
-/** A row's label for a column: its first words to the left, or the one that names a total. */
-function labelOf(slots: readonly (TotalSlot | null)[], column: number): string {
-  const left = slots
-    .slice(0, column)
-    .flatMap((slot) => (slot && !slot.across && slot.text.trim() ? [slot] : []));
-  const words = left.filter((slot) => !figureOf(slot.text));
-  const own = words.filter((slot) => !slot.down);
-  const named = own.find((slot) => totalRole(slot.text) !== "detail");
-  return (named ?? own[0] ?? words[0] ?? left[0])?.text.trim() ?? "";
-}
+export type Slots = readonly (TotalSlot | null)[];
+
+/** What a row says by itself, read once for all its columns: a wide table has as many as rows. */
+export const perRow = <Read>(read: (slots: Slots) => Read): ((slots: Slots) => Read) => {
+  const known = new WeakMap<Slots, { value: Read }>();
+  return (slots) => {
+    const kept = known.get(slots) ?? { value: read(slots) };
+    known.set(slots, kept);
+    return kept.value;
+  };
+};
+
+/** A row's label for each column: its first words to the left, or the one that names a total. */
+const labelsOf = perRow((slots): string[] => {
+  let named: string | undefined;
+  let own: string | undefined;
+  let words: string | undefined;
+  let left: string | undefined;
+  return slots.map((slot) => {
+    const label = named ?? own ?? words ?? left ?? "";
+    const text = slot && !slot.across ? slot.text.trim() : "";
+    if (text === "") return label;
+    left ??= text;
+    if (figureOf(text)) return label;
+    words ??= text;
+    if (slot?.down) return label;
+    own ??= text;
+    if (totalRole(text) !== "detail") named ??= text;
+    return label;
+  });
+});
 
 /** The whole of a row in one cell, as "Total: 400" across the table is. */
-const wholeRow = (slots: readonly (TotalSlot | null)[]): string | null => {
+const wholeRow = perRow((slots): string | null => {
   const written = slots.filter((slot) => slot && !slot.across && !slot.down && slot.text.trim());
   const [only] = written;
   return written.length === 1 && only && only.span > 1 ? only.text.trim() : null;
-};
+});
+
+const isBlank = perRow((slots) => slots.every((each) => !each?.text.trim()));
 
 export interface Column {
   heading: string;
@@ -207,7 +230,7 @@ export function columnOf(rows: readonly TotalRow[], column: number, only: boolea
       if (cells.length === 0 && slot.text.trim()) heading = slot.text.trim();
       return;
     }
-    if (slots.every((each) => !each?.text.trim())) return;
+    if (isBlank(slots)) return;
     const whole = wholeRow(slots);
     if (whole !== null) {
       const total = only ? singleCellTotalRole(whole) : null;
@@ -230,7 +253,7 @@ export function columnOf(rows: readonly TotalRow[], column: number, only: boolea
       if (row === 0) unread = marked ? text !== "" : /\d/u.test(text);
       return;
     }
-    const label = labelOf(slots, column);
+    const label = labelsOf(slots)[column] ?? "";
     const cell: Cell = {
       row,
       label,

@@ -571,6 +571,11 @@ for (const call of CALLS) {
       await expect(card.getByTestId("citation-reason")).toHaveText(call.reason);
       await expect(card.getByTestId("citation-check-again")).toHaveCount(0);
       await expect(card.getByTestId("citation-open")).toBeVisible();
+
+      await window.keyboard.press("Escape");
+      await expect(card).toHaveCount(0);
+      await pointAndClick(window, sheet.getByTestId("old-conversation-close"));
+      await expect(sheet).toBeHidden();
     } finally {
       await app.close();
     }

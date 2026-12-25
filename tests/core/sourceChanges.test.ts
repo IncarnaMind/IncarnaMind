@@ -222,15 +222,16 @@ test("the card's line stays closed for a Document as it reads, and opens once it
   const at = (contentHash: string, readAlike?: string[]) => [
     { id: "a", contentHash, ...(readAlike && { readAlike }) },
   ];
-  const added = { added: ["a"], changed: [] };
-  const changed = { added: [], changed: ["a"] };
+  const added = { added: ["a"], changed: [], pictures: [] };
+  const changed = { added: [], changed: ["a"], pictures: [] };
+  const pictures = { added: [], changed: [], pictures: ["a"] };
   const closed = new Set(closedKeys(added, at("one") as Parameters<typeof closedKeys>[1]));
   const isClosed = (
-    since: typeof added | typeof changed,
+    since: Parameters<typeof closedFor>[0],
     now: ReturnType<typeof at>,
     keys: ReadonlySet<string> = closed,
   ) => closedFor(since, now as Parameters<typeof closedFor>[1], keys);
-  for (const since of [added, changed]) {
+  for (const since of [added, changed, pictures]) {
     expect(isClosed(since, at("one"))).toBe(true);
     expect(isClosed(since, at("two", ["one"]))).toBe(true);
     expect(isClosed(since, at("two"))).toBe(false);
@@ -245,9 +246,9 @@ test("the card's line names one Document, and counts several by what became of t
     { id: "a", name: "Prices v2" },
     { id: "b", name: "Terms" },
   ];
-  const says = (language: Language, added: string[], changed: string[]) =>
+  const says = (language: Language, added: string[], changed: string[], pictures: string[] = []) =>
     sinceWords(
-      { added, changed },
+      { added, changed, pictures },
       documents,
       (key, params) => translate(language, key, params),
       language,
@@ -260,6 +261,10 @@ test("the card's line names one Document, and counts several by what became of t
     says("zh-CN", ["a"], []),
     says("zh-CN", [], ["b"]),
     says("zh-CN", ["a"], ["b"]),
+    says("en", [], [], ["b"]),
+    says("en", [], [], ["a", "b"]),
+    says("en", ["a"], [], ["b"]),
+    says("zh-CN", [], [], ["b"]),
   ]).toEqual([
     "“Prices v2” added since these checks",
     "“Terms” changed since these checks",
@@ -268,5 +273,9 @@ test("the card's line names one Document, and counts several by what became of t
     "核对后新增了“Prices v2”",
     "核对后“Terms”有更新",
     "核对之后有 2 个文档新增或更新",
+    "Pictures in “Terms” read since these checks",
+    "Pictures in 2 Documents read since these checks",
+    "2 Documents added or changed since these checks",
+    "核对后识别了“Terms”中图片的文字",
   ]);
 });
