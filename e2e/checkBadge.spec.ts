@@ -264,11 +264,9 @@ test("a checked Note with a sentence a check cannot settle says Checked with tha
   await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
-  // Wide enough for two groups on Windows too, where the last keeps the window buttons' room.
   await setWindowSize(app, window, 1064, 900);
-  for (const width of await pages.evaluateAll((all) => all.map((page) => page.clientWidth))) {
-    expect(width).toBeLessThan(400);
-  }
+  // On Windows the last group is wider by the window buttons' room, which its strip can't use.
+  expect(await pages.first().evaluate((page) => page.clientWidth)).toBeLessThan(400);
   // At a narrow pane it is the same: the word, the mark, the caveat in its tooltip.
   const narrow = noteCheck(window.getByTestId("tab-group").first());
   await expect(narrow).toHaveAttribute("data-state", "checked");
@@ -326,14 +324,13 @@ test("in Chinese and a narrow pane the button keeps its word and number; the key
   await setWindowSize(app, window, 1100, 720);
   await expect(button).toBeVisible();
   await setWindowSize(app, window, 1440, 900);
-  // The Mind beside itself in a narrower window: each page under 400 px keeps the word.
+  // The Mind beside itself in a narrower window: each strip keeps the word.
   await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
   await setWindowSize(app, window, 1064, 900);
-  for (const width of await pages.evaluateAll((all) => all.map((page) => page.clientWidth))) {
-    expect(width).toBeLessThan(400);
-  }
+  // On Windows the last group is wider by the window buttons' room, which its strip can't use.
+  expect(await pages.first().evaluate((page) => page.clientWidth)).toBeLessThan(400);
   const buttons = window.getByTestId("note-check-place").getByTestId("note-check");
   await expect(buttons).toHaveCount(2);
   for (const each of await buttons.all()) {

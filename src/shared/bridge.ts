@@ -207,6 +207,13 @@ export interface FilesBridge {
   setEditMenu(state: EditMenuState): void;
   /** Pastes where the focus is, as Edit › Paste does, for a menu's Paste: the page can't read the clipboard. */
   paste(): void;
+  /**
+   * The corrections the computer's own spelling checker has for a word, best first, or null when it
+   * is spelled right or the checker is off, as on Windows and Linux (ADR-0022).
+   */
+  spellingOf(word: string): string[] | null;
+  /** Adds a word to the computer's own dictionary, so no app marks it as misspelled again. */
+  addToDictionary(word: string): void;
   /** The Mind File › Export names: its name, or null when no Mind is open, which disables the item. */
   setExportMenu(mindName: string | null): void;
   /** Whether the examples are removed: Help › Show the examples again appears only then. */
@@ -361,6 +368,8 @@ export const FILES_CHANNELS = {
   discardSummaryDrafts: "app:discardSummaryDrafts",
   /** From the page: paste where the focus is (`paste`). */
   paste: "app:paste",
+  /** From the page: a word for the computer's own dictionary (`addToDictionary`). */
+  addToDictionary: "app:addToDictionary",
   exportMenu: "app:exportMenu",
   examplesRemoved: "app:examplesRemoved",
   /** From the main process: a command chosen in the application menu. */

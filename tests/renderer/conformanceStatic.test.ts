@@ -60,6 +60,8 @@ describe("the right-click", () => {
   const HOOK = /export function useObjectMenu\b[\s\S]*?\n}\n/;
   const RIGHT_CLICK = /onContextMenu|oncontextmenu|\bcontextmenu\b/;
   const KNOWN: Record<string, string> = {
+    "src/renderer/src/components/SpellingMenu.tsx":
+      "a misspelled word in a text box that isn't in an object's row, and has no ⋯, offers its corrections (#5207)",
     "src/renderer/src/editor/numbering.ts":
       "a list item's right-click opens its menu from the note's own listener, as a table's does (#1419)",
   };

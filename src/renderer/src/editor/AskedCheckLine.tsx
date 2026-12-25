@@ -1,4 +1,5 @@
 import type { AgentPairing, OwnAiCheckProblem } from "../../../core/api";
+import { useAgentPairings } from "../agentNote";
 import { forgetAsked, useAskedAgent } from "../askedAgent";
 import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
 import { useChecks } from "../checks";
@@ -64,6 +65,7 @@ export function AskedCheckLine({
   const agents = useConnectedAgentsRead(mindId);
   const noteAgents = useNoteAgents(mindId);
   const connected = useConnectedAgentsRead(null);
+  const pairings = useAgentPairings();
   const inNote = useNoteAskShown(mindId);
   const saidAbove = useChecks((state) => state.problems[mindId]?.kind === "not-ready");
   const running = asked?.asked.background === true && asked.asked.state === "working";
@@ -122,9 +124,12 @@ export function AskedCheckLine({
   const byApp = (agents ?? []).filter(
     (each) => each.id !== agent.id && !can.some((one) => one.client === each.client),
   );
+  // An AI still connected whose program is gone is in none of the lists either: the card says that.
+  const gone = problem === "missing" && pairings?.some((each) => each.id === agent.id) === true;
   // Its Folders changed, the Note moved or it was disconnected since it was asked: asking it again
   // would be refused.
   const cantAsk =
+    !gone &&
     agents !== null &&
     connected !== null &&
     ![...agents, ...noteAgents].some((each) => each.id === agent.id);
