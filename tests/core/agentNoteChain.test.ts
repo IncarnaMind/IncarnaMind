@@ -4316,10 +4316,17 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     // A second Folder outside this agent's reach, and a second pairing that CAN reach it.
     const secretFolder = await core.createLibraryGroup({ name: "Walled", description: "Private." });
     const secretSource = await createSourceFolder();
+    // Every pairing counts its Passages from 1 and check letters repeat once in 422, so the secret is
+    // a fourth sentence: no Passage this agent reads has one, and no handle of its own can equal it.
     const secretPath = await writeSourceFile(
       secretSource,
       "Secret.md",
-      "Private merger price is ninety million dollars.",
+      [
+        "Board members met behind closed doors.",
+        "Lawyers signed every page twice.",
+        "Bankers left before noon.",
+        "Private merger price is ninety million dollars.",
+      ].join(" "),
     );
     const [secretDoc] = await addAndProcess(core, [secretPath]);
     if (!secretDoc) throw new Error("Expected secret document.");
@@ -4361,7 +4368,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const harbour3 = /\[:(\d+)\.3([a-z]{2})\]/.exec(harbourText);
     const solo1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readSolo.passages[0]?.text ?? "");
     const workings1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readWorkings.passages[0]?.text ?? "");
-    const secret1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readSecretOther.passages[0]?.text ?? "");
+    const secret = /\[:(\d+)\.4([a-z]{2})\]/.exec(readSecretOther.passages[0]?.text ?? "");
     const harbourTag1 = harbour1?.[0] ?? "";
     const harbourTag2 = harbour2?.[0] ?? "";
     const harbourTag3 = harbour3?.[0] ?? "";
@@ -4372,14 +4379,14 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const solo1Check = solo1?.[2] ?? "";
     const workingsNum = workings1?.[1] ?? "";
     const workings1Check = workings1?.[2] ?? "";
-    const secretTag1 = secret1?.[0] ?? "";
-    const secretNum = secret1?.[1] ?? "";
-    const secret1Check = secret1?.[2] ?? "";
+    const secretTag = secret?.[0] ?? "";
+    const secretNum = secret?.[1] ?? "";
+    const secretCheck = secret?.[2] ?? "";
     expect(harbourTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
     expect(harbourTag2).toMatch(/^\[:\d+\.2[a-z]{2}\]$/);
     expect(harbourTag3).toMatch(/^\[:\d+\.3[a-z]{2}\]$/);
     expect(soloTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
-    expect(secretTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
+    expect(secretTag).toMatch(/^\[:\d+\.4[a-z]{2}\]$/);
 
     const mintedOut = structured<{ citations: { cite: string | null }[] }>(
       await agent.callTool({
@@ -4429,7 +4436,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       harbour3?.[2] ?? "",
       solo1Check,
       workings1Check,
-      secret1Check,
+      secretCheck,
     ]);
     const subBigram = (target: string) =>
       SHORT_CITE_BIGRAMS.find(
@@ -4468,7 +4475,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const typoTokenIns = `[cite:${mintedToken}z]`;
     // Flip non-adjacent positions (0 and 2) so "ab"/"ba" prefixes cannot become a distance-1 transposition.
     const typoTokenDist2 = `[cite:${flipChar(mintedToken[0] ?? "a")}${mintedToken[1] ?? "a"}${flipChar(mintedToken[2] ?? "a")}${mintedToken.slice(3)}]`;
-    const otherPairingNearHandle = `[:9${secretNum}.1${subBigram(secret1Check)}]`;
+    const otherPairingNearHandle = `[:9${secretNum}.4${subBigram(secretCheck)}]`;
     const otherPairingNearToken = `[cite:${subOne(secretToken)}]`;
     const outOfRangeMulti = `[:${harbourNum}.7${harbour2Dist2Check}]`;
     // Use sentence 9 (not 2) so this single-digit out-of-range typo stays distance 1 from Solo's
@@ -4627,7 +4634,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     // Two edits away: not read, but named as the closest given handle (#4131).
     expect(byCite2.get(typoHandleDist2)?.text).toContain(`Closest given: ${harbourTag2}`);
     expect(byCite2.get(typoTokenDist2)?.text).not.toContain(mintedToken);
-    expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain(secretTag1);
+    expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain(secretTag);
     expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain("Private merger");
     expect(byCite2.get(otherPairingNearToken)?.text).not.toContain(secretToken);
     expect(byCite2.get(otherPairingNearToken)?.text).not.toContain("Private merger");
