@@ -438,6 +438,8 @@ function installLook(strings: [string, string, string][]): void {
         /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open)$/.test(
           named(element),
         ) ||
+        // A Note made from the scripted reply ("Done: …") and cut to its first word.
+        (said === "Done" && /^(?:mind-tab|tab-title|note-ask-note-chip)$/.test(named(element))) ||
         // A font keeps its own name, such as Symbol.
         named(element) === "mind-style-font-option-label" ||
         // A copied template is the User's own file, in the words it was written in.
@@ -1093,7 +1095,7 @@ class Walk {
           kind !== "in the other language" ||
           ((step?.kind !== "language" || !look.layers.length) &&
             !(
-              /^(?:calendar-connect-problem|meeting-line-problem)$/.test(where) &&
+              /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
               this.steps.some((each) => each.kind === "language")
             )),
       ),
@@ -1151,10 +1153,16 @@ class Walk {
         !(line.includes("agents.ownCheckEnded") && this.stoppedCheck()) &&
         // The sentence's card says that this AI may not read what it was checked against.
         !line.includes("agents.ownCheckEnded problem=beyond-reach") &&
-        // The Note was undone or deleted while its check ran.
+        // The Note was undone or deleted while its check or a reply ran.
         !(
-          /agents\.ownCheck(?:Progress|Ended) .*(?:NotFoundError|problem=access)/.test(line) &&
-          this.lately(/undo-action|delete/)
+          /agents\.(?:ownCheck(?:Progress|Ended)|ownAiConversation\.ended) .*(?:NotFoundError|problem=access)/.test(
+            line,
+          ) && this.lately(/undo-action|delete/)
+        ) &&
+        // The User took away this AI's leave to write, and the conversation says so.
+        !(
+          line.includes("agents.ownAiConversation.ended problem=read-only") &&
+          this.pressed.has("agent-propose input")
         ) &&
         // The call's floating panel asks for something just as it goes with the call.
         !(line.includes("Refused a call from an unknown page") && this.lately(/-stop\b/)) &&
