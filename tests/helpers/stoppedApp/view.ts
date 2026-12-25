@@ -2,9 +2,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import * as Y from "yjs";
-import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD } from "../../../src/core";
+import {
+  type Core,
+  DATABASE_FILE,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+} from "../../../src/core";
 import { KEPT_DECKS_FOLDER } from "../../../src/core/decks/kept";
 import { readVtt } from "../../../src/core/documents/formats/vtt";
+import { lastReadAt } from "../../../src/core/documents/lastRead";
 import { METADATA_CURRENT_SINCE } from "../../../src/core/documents/metadataVersion";
 import { openDatabase } from "../../../src/core/storage";
 import { claimSpans } from "../../../src/renderer/src/editor/claimChecks";
@@ -47,25 +53,44 @@ export async function atWork(core: Core): Promise<string[]> {
   ];
 }
 
+/** Longer than the first rest after a refused write, after which what is left is tried again. */
+const STILL_MS = 60_000;
+
+/** Says of how many are left, each time it is told, whether none went for a minute. */
+function stillness(): (left: number) => boolean {
+  let before = Number.POSITIVE_INFINITY;
+  let since = Date.now();
+  return (left) => {
+    if (left < before) since = Date.now();
+    before = left;
+    return Date.now() - since >= STILL_MS;
+  };
+}
+
+/** Each look goes through every file, in the process that reads them: seldom while many are left. */
+const nextLook = (left: number) =>
+  new Promise((resolve) => setTimeout(resolve, left > 20 ? 250 : 15));
+
 /**
- * Waits until nothing is at work any more; what still is after 20 seconds, in words. `cleared`:
- * until a start took out what the one before it left unfinished, too.
+ * Waits until nothing is at work any more; what still is, in words, once nothing of it moves.
+ * `cleared`: until a start took out what the one before it left unfinished, too.
  */
 export async function settled(core: Core, cleared?: World["places"]): Promise<string[]> {
   let quiet = 0;
-  for (const until = Date.now() + 20_000; ; ) {
+  const isStill = stillness();
+  for (;;) {
     const working = [...(await atWork(core)), ...(cleared ? leftOver(cleared) : [])];
     quiet = working.length === 0 ? quiet + 1 : 0;
     if (quiet >= 2) return [];
-    if (Date.now() >= until && working.length > 0) return working;
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    if (isStill(working.length) && working.length > 0) return working;
+    await nextLook(working.length);
   }
 }
 
 /**
  * Waits until the start has looked at each file: at one that changed while the app was away, and,
  * for what this version stores of a file besides its text, at one an older version read. What still
- * isn't after 20 seconds, in words. One put aside, as the app stopped twice with it open, isn't
+ * isn't, in words, once none goes. One put aside, as the app stopped twice with it open, isn't
  * looked at before Retry.
  */
 export async function catchingUp({ dataDir }: World["places"]): Promise<string[]> {
@@ -73,7 +98,7 @@ export async function catchingUp({ dataDir }: World["places"]): Promise<string[]
   const isLater = (path: string, seenMs: number | null) =>
     seenMs !== null && existsSync(path) && Math.abs(statSync(path).mtimeMs - seenMs) >= 1;
   try {
-    for (const until = Date.now() + 20_000; ; ) {
+    for (const isStill = stillness(); ; ) {
       const left = db
         .all<{ name: string; path: string; seenMs: number | null; behind: number }>(
           `SELECT name, path, file_mtime_ms AS seenMs, metadata_version < ? AS behind FROM documents
@@ -83,8 +108,8 @@ export async function catchingUp({ dataDir }: World["places"]): Promise<string[]
         )
         .filter(({ path, seenMs, behind }) => behind || isLater(path, seenMs));
       if (left.length === 0) return [];
-      if (Date.now() >= until) return left.map(({ name }) => `not looked at again: ${name}`);
-      await new Promise((resolve) => setTimeout(resolve, 15));
+      if (isStill(left.length)) return left.map(({ name }) => `not looked at again: ${name}`);
+      await nextLook(left.length);
     }
   } finally {
     db.close();
@@ -263,6 +288,60 @@ export async function viewOf({ core, places }: World): Promise<View> {
     view.output[relative(places.output, path)] = savedText(path);
   }
   return view;
+}
+
+/** Ids are new each time a check is made: named by their first place. */
+const idsNamed = (json: string): string => {
+  const ids = [...new Set(json.match(/[0-9a-f]{8}-[0-9a-f-]{27}/g))];
+  return ids.reduce((text, id, at) => text.replaceAll(id, `id ${at + 1}`), json);
+};
+
+/**
+ * Opens the check of each file, as the window does, and gives what it says: every line, result,
+ * Citation and mark, and what it says of itself. A file read again has its check made again, by the
+ * start that reads it or, where that one ended first, as the check is opened (#5047). `behind`: the
+ * files whose check still wasn't after 20 seconds.
+ */
+export async function openedChecks({
+  core,
+  places,
+}: World): Promise<{ checks: Record<string, unknown>; behind: string[] }> {
+  const db = openDatabase(join(places.dataDir, DATABASE_FILE));
+  const checked = () =>
+    db.all<{ id: string; name: string; hash: string; madeAt: string }>(
+      `SELECT d.id, d.name, d.content_hash AS hash, c.created_at AS madeAt
+       FROM file_checks c JOIN documents d ON d.id = c.item_id AND d.content_hash = c.version
+       WHERE c.item_kind = 'document' AND c.deleted_at IS NULL AND d.deleted_at IS NULL
+         AND d.status = 'ready' ORDER BY d.name`,
+    );
+  const isBehind = ({ id, hash, madeAt }: ReturnType<typeof checked>[number]) =>
+    (lastReadAt(db, id, hash) ?? "") > madeAt;
+  try {
+    for (const until = Date.now() + 20_000; Date.now() < until && checked().some(isBehind); ) {
+      for (const { id } of checked()) await core.readCheckDoc({ kind: "file", documentId: id });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    const checks: Record<string, unknown> = {};
+    for (const { id, name } of checked()) {
+      const opened = await core.readCheckDoc({ kind: "file", documentId: id });
+      if (!opened) continue;
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, opened.state);
+      const says = {
+        lines: readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }).toJSON(),
+        settings: doc.getMap(MIND_SETTINGS_FIELD).toJSON(),
+      };
+      checks[name] = JSON.parse(idsNamed(JSON.stringify(says)));
+    }
+    return {
+      checks,
+      behind: checked()
+        .filter(isBehind)
+        .map(({ name }) => name),
+    };
+  } finally {
+    db.close();
+  }
 }
 
 /** How many live rows each table holds. */

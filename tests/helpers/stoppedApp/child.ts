@@ -21,7 +21,7 @@ import {
 } from "./faults";
 import { goOn } from "./goOn";
 import { planOf } from "./plan";
-import { catchingUp, rowsIn, settled, type View, viewOf, wrongIn } from "./view";
+import { catchingUp, openedChecks, rowsIn, settled, type View, viewOf, wrongIn } from "./view";
 import { workIn } from "./work";
 import { placesIn, setUpWorld, startWorld } from "./world";
 
@@ -44,6 +44,8 @@ export interface Job {
   goesOn?: boolean;
   /** Asks again, after looking, for a file that waits for Retry since the app stopped with it open. */
   retries?: boolean;
+  /** Opens the check of each file, once nothing is at work. */
+  opensChecks?: boolean;
   notes: string;
 }
 
@@ -59,6 +61,8 @@ export type Said =
       said: "looked";
       view: View;
       rows: Record<string, number>;
+      /** What each file's check says, for a start that opens them. */
+      checks?: Record<string, unknown>;
       wrong: string[];
       lost: number | null;
       log: string[];
@@ -111,6 +115,11 @@ async function look(): Promise<void> {
     if (left.length > 0) tell({ said: "stuck", what: left.map((each) => `after Retry: ${each}`) });
     tell({ said: "retried", view: await viewOf(world) });
   }
+  const opened = job.opensChecks ? await openedChecks(world) : null;
+  if (opened && opened.behind.length > 0) {
+    const what = opened.behind.map((name) => `its check is of an earlier reading: ${name}`);
+    tell({ said: "stuck", what });
+  }
   const next = job.goesOn ? await goOn(world) : [];
   await world.core.close();
   liftFault();
@@ -119,6 +128,7 @@ async function look(): Promise<void> {
     said: "looked",
     view,
     rows: rowsIn(world),
+    ...(opened && { checks: opened.checks }),
     wrong: [...wrongIn(world), ...next],
     lost,
     log,
