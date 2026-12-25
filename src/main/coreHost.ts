@@ -23,6 +23,7 @@ import { refreshLoginShellEnvironments } from "./platform";
 import type { createQuitWait } from "./quitWait";
 import { serveProblemReport } from "./saveProblemReport";
 import type { Instance } from "./singleInstance";
+import { serveDictionary } from "./spelling";
 import { RESTORE_LIBRARY, relaunchOptions } from "./startDuringQuit";
 import { guardQuit } from "./unsavedChanges";
 import { serveUpdateOffers } from "./updateOffer";
@@ -147,6 +148,7 @@ export async function bootCoreHost(params: CoreHostParams): Promise<boolean> {
     ...testCanvasMemory(),
     drawing: params.canvasDrawing,
   });
+  serveDictionary(params.isFromOurRenderer);
   serveCanvasAsks(core, { log: logger, trusted: params.isFromOurRenderer });
   followAppearance(core, app.getPath("userData"), logger);
 

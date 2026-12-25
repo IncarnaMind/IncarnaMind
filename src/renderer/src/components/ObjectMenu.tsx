@@ -33,9 +33,11 @@ import { useHandedInMenu } from "../handedOnDisk";
 import { useT } from "../i18n";
 import type { ObjectKind, ObjectRef } from "../objects";
 import { useSelection } from "../selection";
+import { forgetSpellingOf, misspelledAt, useSpellingOf } from "../spelling";
 import { useAppStore } from "../store";
 import { ChevronRightLineIcon, MoreLineIcon } from "./icons";
 import { MenuItemParts } from "./MenuItemParts";
+import { SpellingItems } from "./SpellingMenu";
 import { rowActionButtonClass } from "./sidebarRows";
 import {
   dangerItemClass,
@@ -100,11 +102,16 @@ export function useObjectMenu(
       : (buttonOf?.(row, at) ?? null);
   const open = (
     row: HTMLElement,
+    target: EventTarget,
     buttons: number,
     at: { x: number; y: number; above?: number },
   ): boolean => {
-    const button = findButton(row, at.above === undefined ? at : undefined);
+    const point = at.above === undefined ? at : undefined;
+    // Before the row takes the selection to what its menu is for.
+    const spelling = misspelledAt(target, point);
+    const button = findButton(row, point);
     if (!button) return false;
+    useSpellingOf.setState({ button, spelling });
     openMenuFromRightClick(button, buttons, at);
     return true;
   };
@@ -117,7 +124,7 @@ export function useObjectMenu(
         // Not from a menu or picker drawn from this row but sitting elsewhere in the page, nor an inner row's.
         if (!(event.target instanceof Node) || !row.contains(event.target)) return;
         if (event.defaultPrevented || (event.target as Element).closest('[role="menu"]')) return;
-        if (open(row, event.buttons, { x: event.clientX, y: event.clientY })) {
+        if (open(row, event.target, event.buttons, { x: event.clientX, y: event.clientY })) {
           event.preventDefault();
           // The row's own menu only: not that of a row that holds this one.
           event.stopPropagation();
@@ -135,7 +142,8 @@ export function useObjectMenu(
           range && event.currentTarget.contains(range.commonAncestorContainer)
             ? range.getBoundingClientRect()
             : event.currentTarget.getBoundingClientRect();
-        if (open(event.currentTarget, 0, { x: box.left + 24, y: box.bottom, above: box.top })) {
+        const at = { x: box.left + 24, y: box.bottom, above: box.top };
+        if (open(event.currentTarget, field, 0, at)) {
           event.preventDefault();
           event.stopPropagation();
         }
@@ -244,8 +252,9 @@ export function ObjectMenu({
   useEffect(() => {
     if (menu.open === wasOpen.current) return;
     wasOpen.current = menu.open;
+    if (!menu.open) forgetSpellingOf(button.current);
     openChanged.current?.(menu.open);
-  }, [menu.open]);
+  }, [menu.open, button]);
   // An item such as Delete table takes the button away before its menu has closed.
   useEffect(
     () => () => {
@@ -350,6 +359,9 @@ export function ObjectMenu({
   };
 
   const firstItems = menu.open && first ? first(menu.close) : null;
+  const spelling = useSpellingOf((state) =>
+    menu.open && state.button === button.current ? state.spelling : null,
+  );
 
   return (
     <>
@@ -379,6 +391,12 @@ export function ObjectMenu({
           if (event.key === "Escape") focusRow(button.current);
         }}
       >
+        {spelling && (
+          <>
+            <SpellingItems spelling={spelling} close={menu.close} />
+            <div className={menuRuleClass} />
+          </>
+        )}
         {firstItems && (
           <>
             {firstItems}
