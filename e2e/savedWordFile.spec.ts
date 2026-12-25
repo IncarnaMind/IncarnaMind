@@ -249,6 +249,7 @@ test("an upward conversation holds still under the pointer across the Word file 
     // keep moving inside the 82 px band while waiting for the external Word save to open its tab,
     // so the test models an approaching pointer instead of parking motionless past POINTER_REST_MS.
     const tabs = window.locator('[role="tab"]');
+    const tabsBefore = await tabs.count();
     let offset = 60;
     await window.mouse.move(beforeHandOver.x, panelBefore.top - offset, { steps: 2 });
     await stepTo(2);
@@ -261,7 +262,7 @@ test("an upward conversation holds still under the pointer across the Word file 
         },
         { timeout: 15_000, intervals: [80] },
       )
-      .toBe(2);
+      .toBe(tabsBefore + 1);
     const duringHandOver = await boxOf(
       window,
       '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
