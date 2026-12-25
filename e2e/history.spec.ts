@@ -228,6 +228,9 @@ for (const language of ["en", "zh-CN"] as const) {
         if (!box || !group) throw new Error("Not drawn.");
         expect(box.x + box.width, button).toBeLessThanOrEqual(group.x + group.width);
       }
+      const title = await topBar.getByTestId("version-bar-title").boundingBox();
+      expect(title?.width ?? 0, "the version's name").toBeGreaterThan(60);
+      await topBar.getByTestId("version-bar-rename").click({ trial: true });
       await shot(window, `old-version-narrow-${language}`);
       await window.keyboard.press("ControlOrMeta+w");
       await expect(groups).toHaveCount(1);

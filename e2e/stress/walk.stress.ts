@@ -438,6 +438,8 @@ function installLook(strings: [string, string, string][]): void {
         /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open)$/.test(
           named(element),
         ) ||
+        // A font keeps its own name, such as Symbol.
+        named(element) === "mind-style-font-option-label" ||
         // A copied template is the User's own file, in the words it was written in.
         element.closest('[data-testid="skill-item"][data-built-in="false"]') !== null
       )
@@ -665,6 +667,9 @@ async function savedNotes(window: Page): Promise<Record<string, string>> {
 
 /** Whether `after` is `before` with `typed` put in at one place. */
 function putIn(before: string, after: string, typed: string): boolean {
+  // The space typed first may meet one that stands there, and be the same to a reader.
+  if (after.length === before.length + typed.length - 1 && typed.startsWith(" "))
+    return putIn(before, after, typed.slice(1));
   if (after.length !== before.length + typed.length) return false;
   let same = 0;
   while (same < before.length && before[same] === after[same]) same += 1;
@@ -1143,7 +1148,7 @@ class Walk {
         /^\S+ (?:ERROR|WARN) /.test(line) &&
         !REFUSED.test(line) &&
         // A check the User stops ends as one that failed, in the log alone.
-        !(line.includes("agents.ownCheckEnded") && this.pressed.has("note-check-stop button")) &&
+        !(line.includes("agents.ownCheckEnded") && this.stoppedCheck()) &&
         // The sentence's card says that this AI may not read what it was checked against.
         !line.includes("agents.ownCheckEnded problem=beyond-reach") &&
         // The Note was undone or deleted while its check ran.
@@ -1155,7 +1160,7 @@ class Walk {
         !(line.includes("Refused a call from an unknown page") && this.lately(/-stop\b/)) &&
         !(
           line.includes("agent's connection failed") &&
-          ["note-ask-stop button", "note-check-stop button"].some((each) => this.pressed.has(each))
+          (this.pressed.has("note-ask-stop button") || this.stoppedCheck())
         )
       )
         this.found({
@@ -1165,6 +1170,10 @@ class Walk {
         });
     this.logRead = log.length;
     return now;
+  }
+
+  private stoppedCheck(): boolean {
+    return this.pressed.has("note-check-stop button") || this.lately(/^figure-when/);
   }
 
   /** Whether one of the last six steps pressed a control like this. */
@@ -1218,7 +1227,8 @@ class Walk {
           await page.waitForTimeout(500);
           saved = await savedNotes(page);
         }
-        if (saved[id] !== undefined && saved[id] !== kept)
+        // A meeting's notes may be written into it once it is off the screen: more words, none lost.
+        if (saved[id] !== undefined && !saved[id].includes(kept))
           this.found({
             kind: "a Note left the screen without its last words",
             where: "note",

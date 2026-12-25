@@ -229,6 +229,21 @@ describe("Undo and Redo keys in a Note's text", () => {
   });
 
   // protects=Undo stays routed to each focused text place (conversation input, rename field, search field, palette from a Note) without leaking to Library Undo, while Library focus still runs Library Undo (#4166); fails_when=any text input or Note-opened palette falls through to Library Undo, or Library Undo stops working outside text.
+  test("refuses the window's own Undo, which would take back typing its history never hears of", () => {
+    const editor = noteWith("Neap tides");
+    const asks = (target: Element) => {
+      const event = new window.Event("beforeinput", { bubbles: true, cancelable: true });
+      Object.assign(event, { inputType: "historyUndo" });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const field = document.createElement("input");
+    editor.view.dom.append(field);
+    expect(asks(editor.view.dom)).toBe(true);
+    expect(asks(field)).toBe(false);
+    editor.destroy();
+  });
+
   test("undo routing isolates text inputs and palette-from-Note while keeping Library Undo outside text", async () => {
     const log: string[] = [];
     const editor = noteWith("Hello");

@@ -11,6 +11,7 @@ import {
   openFolderInAll,
 } from "./all";
 import {
+  clickEditItem,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -35,6 +36,7 @@ import {
   showSourceLocations,
   tabMenu,
 } from "./app";
+import { connectOwnAiStandIn } from "./ownAiStandIn";
 
 /*
  * Undo, the remaining gaps (#606): a Mind made from a Document, in a Folder, with ⌘N or the
@@ -304,6 +306,31 @@ async function linkPapers(window: Page, app: ElectronApplication) {
   await expect.poll(async () => (await linked())?.status).toBe("watching");
   return { row: linkedFolderRow(window, "Papers"), linked };
 }
+
+test("Undo in the input with nothing of its own left never takes words out of the Note", async () => {
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  await newMind(window);
+  const note = window.getByTestId("mind-editor");
+  const input = window.getByTestId("note-ask-input");
+  await pointAndClick(window, input);
+  await window.keyboard.type("When is the neap tide?");
+  await pointAndClick(window, note);
+  await window.keyboard.type("Neap tides are small.");
+  for (const step of [() => undo(window), () => clickEditItem(app, "edit.undo")]) {
+    await pointAndClick(window, input);
+    for (let times = 0; times < 3; times += 1) await step();
+    await expect(input).toBeFocused();
+    await expect(note).toHaveText("Neap tides are small.");
+    await window.keyboard.type("!");
+    await expect(input).toHaveValue(/!$/);
+    await pointAndClick(window, note);
+    await window.keyboard.press("ControlOrMeta+End");
+    await window.keyboard.type("x");
+    await window.keyboard.press("Backspace");
+  }
+});
 
 test("pausing a Linked folder: ⌘Z sets it back as it was, ⇧⌘Z does it again, with the line in English and Chinese", async () => {
   const { app, window } = await launchApp(dataDir);

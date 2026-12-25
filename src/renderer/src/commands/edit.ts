@@ -7,6 +7,7 @@ import { mindEditor } from "../editor/openEditors";
 import { useT } from "../i18n";
 import type { Translate } from "../objects";
 import { nextToRedo, nextToUndo, typesText, type Undoable, undoReady, useUndo } from "../undo";
+import { undoInField } from "./fieldUndo";
 import { noteHandle } from "./handles";
 import { type Command, type CommandContext, fromMenu } from "./registry";
 
@@ -111,14 +112,13 @@ export const editCommands: readonly Command[] = [
           (ctx.surface === "palette" ? (noteHandle.current?.editor ?? null) : null);
         return note ? undoInNote(note) : undefined;
       }
-      // A field's own undo, the system Edit menu's editing command, which only execCommand reaches.
       if (place === "field") {
         const noteAsk =
           active?.tagName === "TEXTAREA" && active.hasAttribute("data-note-ask-input")
             ? (active as HTMLTextAreaElement)
             : null;
         const hadText = noteAsk !== null && noteAsk.value !== "";
-        document.execCommand("undo");
+        undoInField("undo");
         if (hadText && noteAsk.value === "") markFieldUndoPending(noteAsk);
       } else return useUndo.getState().undo();
     },
@@ -144,7 +144,7 @@ export const editCommands: readonly Command[] = [
       }
       if (place === "field") {
         clearFieldUndoPending(active);
-        document.execCommand("redo");
+        undoInField("redo");
       } else return useUndo.getState().redo();
     },
   },
