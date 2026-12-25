@@ -6,8 +6,10 @@
  * (./echo, #846), with the computer's sound as the reference, so what the
  * others say is in the computer's track only. Each source's samples are
  * placed where they belong; both tracks are let out together, a moment
- * behind the newest, so a source a little late still joins in. Samples later
- * than that go to disk only. A stretch a source doesn't cover is silence.
+ * behind the newest and never past what a source still giving audio has
+ * given: a device whose clock runs slower falls further behind the other all
+ * through a long call. Samples of one that had stopped, and come later than
+ * that, go to disk only. A stretch a source doesn't cover is silence.
  *
  * While the User has paused their microphone, no block carries a microphone
  * track: nothing is sent for it, not even silence.
@@ -44,6 +46,8 @@ export function createTracks(startMs: number) {
   /** Made when the computer's sound first comes: until then there is no echo to take out. */
   let canceller: EchoCanceller | null = null;
   let microphonePaused = false;
+  /** For each source still giving audio: where its audio ends, and how much the other gave since. */
+  const giving = new Map<AudioSource, { end: number; without: number }>();
 
   function room(end: number): void {
     const needed = end - out;
@@ -124,8 +128,17 @@ export function createTracks(startMs: number) {
     /** Adds a source's samples, as `put`, and returns what is ready to go, in whole blocks. */
     add(source: AudioSource, samples: Int16Array, atMs: number): TrackedAudio | null {
       put(source, samples, atMs);
-      const ready = newest - sampleAt(DELAY_MS) - out;
-      return take(out + Math.floor(ready / ECHO_BLOCK) * ECHO_BLOCK);
+      let until = newest - sampleAt(DELAY_MS);
+      for (const [other, given] of giving) {
+        if (other === source) continue;
+        given.without += samples.length;
+        if (given.without > sampleAt(DELAY_MS)) giving.delete(other);
+        else until = Math.min(until, given.end);
+      }
+      const end = sampleAt(atMs) + samples.length;
+      giving.set(source, { end, without: 0 });
+      until = Math.min(until, end);
+      return take(out + Math.floor((until - out) / ECHO_BLOCK) * ECHO_BLOCK);
     },
 
     /** Lets out everything heard. */
@@ -142,6 +155,7 @@ export function createTracks(startMs: number) {
       // when its first frame was heard late): that goes out later, without the microphone's track.
       const audio = take(Math.max(out, Math.min(newest, sampleAt(atMs))));
       microphonePaused = true;
+      giving.delete("microphone");
       return audio;
     },
 

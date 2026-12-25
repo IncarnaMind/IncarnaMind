@@ -257,6 +257,12 @@ jobs:
         env:
           STRAY_CASES: "60"
           STRAY_SEED: ${{ github.run_number }}
+      # Calls whose every word is known, others each night (#5203): a failure names the seed.
+      - run: npx vitest run tests/core/keptCalls.test.ts
+        if: ${{ !cancelled() }}
+        env:
+          CALLS: "110"
+          CALL_SEED: ${{ github.run_number }}
 
   # Real-binary ACP isolation checks for Qwen Code 0.29.1 against localhost
   # model stubs under macOS Seatbelt: no API keys, no external provider calls (#4049, ADR-0037).

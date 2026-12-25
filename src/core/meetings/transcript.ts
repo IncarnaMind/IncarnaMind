@@ -678,10 +678,11 @@ export function createTranscripts(options: TranscriptsOptions) {
 
   // A stretch caught up after Stop can overlap what a cloud service or an engine before a restart
   // already gave text for, up to where it stopped: the same side's same words at the same time
-  // are kept once. The other side's are left to echo removal.
+  // are kept once. A word on its own is mostly the quiet read with it, so the shorter line counts.
+  // The other side's are left to echo removal.
   function alreadySaid(state: State, cue: Cue): boolean {
-    const length = Math.max(1, cue.endMs - cue.startMs);
     return state.cues.some((each) => {
+      const length = Math.min(cue.endMs - cue.startMs, each.endMs - each.startMs);
       const shared = Math.min(each.endMs, cue.endMs) - Math.max(each.startMs, cue.startMs);
       return (
         (each.speaker === SPEAKER_ME) === (cue.speaker === SPEAKER_ME) &&
@@ -2077,8 +2078,11 @@ export function createTranscripts(options: TranscriptsOptions) {
      * Audio came again at `toMs` after a stretch with none: from `fromMs` to there the capture
      * stalled, and the gap says so rather than that the audio went.
      */
-    captureStalled(meetingId: string, fromMs: number, toMs: number): void {
-      if (states.has(meetingId) && toMs - fromMs >= MIN_GAP_MS) {
+    captureStalled(meetingId: string, source: AudioSource, fromMs: number, toMs: number): void {
+      const state = states.get(meetingId);
+      // The User's own words are what a stretch without the microphone loses, at the start too; a
+      // Meeting in a room has no computer's sound to lose.
+      if (state && (source === "microphone" || state.callHeard) && toMs - fromMs >= MIN_GAP_MS) {
         recordGap(meetingId, { fromMs, toMs, reason: "stalled" });
       }
     },

@@ -58,6 +58,7 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
   return {
     // Linux: the microphone only, for now (ADR-0015).
     systemAudio: process.platform === "darwin" || process.platform === "win32",
+    elapsed: () => performance.now(),
 
     start(request, sink: AudioSink): CaptureSession {
       const use = windows.use();

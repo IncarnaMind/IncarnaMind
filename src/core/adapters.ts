@@ -826,6 +826,11 @@ export interface AudioCapture {
    * writes its start in the same transaction, and nothing rolled back may have heard anything.
    */
   start(request: { systemAudio: boolean }, sink: AudioSink): CaptureSession;
+  /**
+   * Milliseconds that go on evenly whatever the computer's clock is set to: a Meeting's time counts
+   * on it. Without one, the clock is taken to be never set while a Meeting records.
+   */
+  elapsed?(): number;
   /** Opens the system's settings where the User allows IncarnaMind to record this source. */
   openSettings(source: AudioSource): Promise<void>;
 }

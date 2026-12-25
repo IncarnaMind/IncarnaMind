@@ -1,0 +1,262 @@
+/** Holds what a call kept against what was said in it (#5203). */
+import { MEETING_SAMPLE_RATE } from "../../../src/core/adapters";
+import type { AudioSource } from "../../../src/core/api";
+import { type Kept, meetingMs, sourceOf } from "./call";
+import type { Reading } from "./engine";
+import { lineOf, WORD_SOUND, type Word } from "./speech";
+
+export type Fault =
+  | "lost"
+  | "left in a gap"
+  /** One word, where one reading of the speech stops and the next starts: neither has it whole. */
+  | "cut in two"
+  /** The engine failed on it, and nothing in the Transcript says so. */
+  | "couldn't be read"
+  | "doubled"
+  | "wrong side"
+  | "wrong time"
+  | "out of order"
+  | "kept while paused"
+  | "recorded while paused"
+  | "read while paused"
+  | "no line says it is missing"
+  | "said to be missing, and it isn't"
+  | "plays something else"
+  | "not a line of the call"
+  | "the screen"
+  | "not saved";
+
+export interface Found {
+  fault: Fault;
+  atMs: number;
+  says: string;
+}
+
+const PER_MS = MEETING_SAMPLE_RATE / 1000;
+/** A line may start this much before or after its first word: the host reads a little before it. */
+const NEAR_MS = 1500;
+/** A word this close to where a source was cut off may be cut with it. */
+const EDGE = 250 * PER_MS;
+/** As long a stretch without the microphone has to be said in the Transcript. */
+const MISSED_MS = 2000;
+
+export function compare(kept: Kept): { found: Found[]; said: number } {
+  const calls = [
+    kept,
+    ...kept.others.map((other) => ({
+      ...kept,
+      ...other,
+      muted: [],
+      untrue: [],
+      played: [],
+      keptWhilePaused: [],
+    })),
+  ].map(held);
+  return {
+    found: calls.flatMap(({ found }) => found),
+    said: calls.reduce((sum, { said }) => sum + said, 0),
+  };
+}
+
+function held(kept: Kept): { found: Found[]; said: number } {
+  const { words, heard, recorded, muted, readings, cues, gaps, meeting } = kept;
+  const found: Found[] = [];
+  const add = (fault: Fault, atMs: number, says: string) => found.push({ fault, atMs, says });
+  if (meeting.transcript?.state !== "saved" && meeting.transcript?.state !== "empty")
+    add("not saved", 0, `${meeting.transcript?.state} ${meeting.transcript?.problem?.message}`);
+  for (const { atMs, said } of kept.untrue) add("the screen", atMs, said);
+
+  const timeOf = (word: Word) => meetingMs(recorded, word.at) ?? Number.NaN;
+  const readAs = readAgain(readings);
+  const times = new Map<number, number>();
+  let last = 0;
+  for (const [index, cue] of cues.entries()) {
+    if (cue.startMs < last) add("out of order", cue.startMs, cue.text);
+    last = cue.startMs;
+    // The same words may have been said twice: the line is the reading nearest to it.
+    const spoken = readAs(cue.text).toSorted(
+      (a, b) => away(a, cue.startMs) - away(b, cue.startMs),
+    )[0];
+    if (!spoken) {
+      add("not a line of the call", cue.startMs, cue.text);
+      continue;
+    }
+    const [first] = spoken;
+    const at = first ? timeOf(first) : Number.NaN;
+    if (first && first.source !== sourceOf(cue) && kept.plan.systemAudio)
+      add("wrong side", cue.startMs, `${cue.speaker}: ${cue.text}`);
+    if (!(Math.abs(at - cue.startMs) <= NEAR_MS))
+      add(
+        "wrong time",
+        cue.startMs,
+        `${Math.round(at)} ms, said to be ${cue.startMs}: ${cue.text}`,
+      );
+    for (const word of spoken) times.set(word.id, (times.get(word.id) ?? 0) + 1);
+    const played = kept.played[index];
+    const missing = played && spoken.filter((word) => !played.includes(word.id));
+    if (missing && missing.length > 1)
+      add("plays something else", cue.startMs, `${cue.text} without ${textOf(missing)}`);
+  }
+  function away(said: readonly Word[], ms: number): number {
+    const [first] = said;
+    const at = first ? timeOf(first) : Number.NaN;
+    return Number.isNaN(at) ? Number.POSITIVE_INFINITY : Math.abs(at - ms);
+  }
+
+  const wasHeard = (source: AudioSource, from: number, to: number) =>
+    heard.some(
+      (each) => each.source === source && !each.mute && each.from <= from && each.to >= to,
+    );
+  const groups = new Map<string, Word[]>();
+  const group = (fault: Fault, word: Word) => {
+    const key = `${fault}:${word.source}`;
+    const open = groups.get(key);
+    const before = open?.at(-1);
+    if (open && before && word.at - before.at < 3 * MEETING_SAMPLE_RATE) open.push(word);
+    else {
+      close(key);
+      groups.set(key, [word]);
+    }
+  };
+  function close(key: string): void {
+    const open = groups.get(key);
+    const [first] = open ?? [];
+    if (open && first)
+      add(
+        key.split(":")[0] as Fault,
+        Math.round(timeOf(first)),
+        `${first.source}: ${textOf(open)}`,
+      );
+    groups.delete(key);
+  }
+  let said = 0;
+  for (const word of words) {
+    const end = word.at + WORD_SOUND;
+    const count = times.get(word.id) ?? 0;
+    const paused = muted.some(({ from, to }) => word.at >= from + EDGE && end <= to - EDGE);
+    if (word.source === "microphone" && paused && count > 0) group("kept while paused", word);
+    if (!wasHeard(word.source, word.at, end) || Number.isNaN(timeOf(word))) continue;
+    said++;
+    if (count > 1) group("doubled", word);
+    if (count > 0 || !wasHeard(word.source, word.at - EDGE, end + EDGE)) continue;
+    const ms = timeOf(word);
+    const cut = cues.some(
+      (cue) =>
+        sourceOf(cue) === word.source &&
+        (Math.abs(cue.startMs - ms - 70) < 130 || Math.abs(cue.endMs - ms - 70) < 130),
+    );
+    const inGap = gaps.some((gap) => gap.fromMs - 500 <= ms && gap.toMs + 500 >= ms);
+    const unread = kept.unread.includes(word);
+    group(
+      inGap ? "left in a gap" : unread ? "couldn't be read" : cut ? "cut in two" : "lost",
+      word,
+    );
+  }
+  for (const key of [...groups.keys()]) close(key);
+  const secret = new Set(
+    words.filter(
+      ({ source, at }) =>
+        source === "microphone" &&
+        muted.some(({ from, to }) => at >= from + EDGE && at + WORD_SOUND <= to - EDGE),
+    ),
+  );
+  for (const id of kept.keptWhilePaused) {
+    const word = words[id];
+    if (word && secret.has(word)) add("recorded while paused", timeOf(word), word.text);
+  }
+  for (const word of readings.flat()) {
+    if (secret.has(word)) add("read while paused", timeOf(word), word.text);
+  }
+  missed(kept, add);
+  return { found: found.toSorted((a, b) => a.atMs - b.atMs), said };
+}
+
+/** The words a line is made of, wherever they were read: a whole reading, or a part of one. */
+function readAgain(readings: readonly Reading[]): (text: string) => Word[][] {
+  const all = readings.map((words) => ({
+    words,
+    text: squeezed(words.map((word) => word.text).join("")),
+  }));
+  return (line) => {
+    const text = squeezed(line);
+    return all.flatMap(({ words, text: said }) => {
+      const from = said.indexOf(text);
+      if (from < 0) return [];
+      let at = 0;
+      const part = words.filter((word) => {
+        const start = at;
+        at += word.text.length;
+        return start >= from && at <= from + text.length;
+      });
+      return part.length > 0 ? [part] : [];
+    });
+  };
+}
+
+const squeezed = (text: string) => text.replace(/\s+/g, "");
+const textOf = (words: readonly Word[]) => {
+  const line = lineOf(words.map((word) => word.text));
+  return line.length > 160 ? `${line.slice(0, 160)}… (${words.length} words)` : line;
+};
+
+/**
+ * Stretches a source gave nothing in are in the Transcript, the computer's sound once it has come,
+ * and no gap says so of a stretch both sides were heard in.
+ */
+function missed(kept: Kept, add: (fault: Fault, atMs: number, says: string) => void): void {
+  const { heard, recorded, gaps } = kept;
+  const sources: AudioSource[] = kept.plan.systemAudio ? ["microphone", "system"] : ["microphone"];
+  const given = sources.map((source) => ({
+    source,
+    in: heard
+      .filter((each) => each.source === source)
+      .map(({ from, to }) => ({
+        from: meetingMs(recorded, from) ?? Number.NaN,
+        to: meetingMs(recorded, to) ?? Number.NaN,
+      }))
+      .filter(({ from, to }) => !Number.isNaN(from + to)),
+  }));
+  const last = recorded.reduce((sum, { from, to }) => sum + to - from, 0) / PER_MS;
+  // Until someone speaks in it, a computer's sound may be a room's, which has none.
+  const spoke = kept.words.find(
+    ({ source, at }) =>
+      source === "system" &&
+      heard.some((each) => each.source === source && each.from <= at && each.to > at) &&
+      meetingMs(recorded, at) !== null,
+  );
+  for (const each of given) {
+    let at = each.source === "microphone" ? 0 : ((spoke && meetingMs(recorded, spoke.at)) ?? last);
+    for (const { from, to } of [...each.in, { from: last, to: last }]) {
+      if (from - at >= MISSED_MS && from - at - shared(gaps, at, from) > MISSED_MS)
+        add("no line says it is missing", at, `${each.source}: ${at} to ${from} ms`);
+      at = Math.max(at, to);
+    }
+  }
+  for (const gap of gaps) {
+    if (gap.reason === "muted") continue;
+    const least = Math.min(
+      ...given.map((each) =>
+        each.in.reduce(
+          (sum, { from, to }) =>
+            sum + Math.max(0, Math.min(to, gap.toMs) - Math.max(from, gap.fromMs)),
+          0,
+        ),
+      ),
+    );
+    if (least > MISSED_MS)
+      add("said to be missing, and it isn't", gap.fromMs, `${gap.reason} to ${gap.toMs} ms`);
+  }
+}
+
+/** How much of a stretch the gaps cover. */
+function shared(gaps: Kept["gaps"], from: number, to: number): number {
+  let at = from;
+  let sum = 0;
+  for (const gap of gaps.toSorted((a, b) => a.fromMs - b.fromMs)) {
+    const start = Math.max(at, gap.fromMs);
+    const end = Math.min(to, gap.toMs);
+    if (end > start) sum += end - start;
+    at = Math.max(at, end);
+  }
+  return sum;
+}
