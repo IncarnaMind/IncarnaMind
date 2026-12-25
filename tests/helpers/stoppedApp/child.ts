@@ -19,7 +19,7 @@ import {
 } from "./faults";
 import { goOn } from "./goOn";
 import { planOf } from "./plan";
-import { catchingUp, rowsIn, settled, viewOf, wrongIn } from "./view";
+import { catchingUp, rowsIn, settled, type View, viewOf, wrongIn } from "./view";
 import { workIn } from "./work";
 import { placesIn, setUpWorld, startWorld } from "./world";
 
@@ -47,13 +47,13 @@ export type Said =
   | { said: "started"; writes: number }
   | { said: "begin"; step: number }
   /** `lines`: how many lines each call's Transcript showed by then. */
-  | { said: "done"; step: number; writes: number; lines: number[]; view?: unknown }
+  | { said: "done"; step: number; writes: number; lines: number[]; view?: View }
   | { said: "refused"; step: number; why: string }
   | { said: "met"; what: string }
   | { said: "stuck"; what: string[] }
   | {
       said: "looked";
-      view: unknown;
+      view: View;
       rows: Record<string, number>;
       wrong: string[];
       lost: number | null;

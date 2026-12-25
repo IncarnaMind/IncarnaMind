@@ -125,7 +125,7 @@ export async function referenceOf(built: Built, seed: number, steps: number): Pr
       { mode: "work", folder, run: 0, seed, steps, watched: true },
       180_000,
     );
-    const views = said.flatMap((each) => (each.said === "done" ? [each.view as View] : []));
+    const views = said.flatMap((each) => (each.said === "done" && each.view ? [each.view] : []));
     const problems = said.flatMap((each) =>
       each.said === "refused"
         ? [`step ${each.step}: ${each.why}`]
@@ -225,7 +225,7 @@ export async function stoppedOnce(
     for (const each of looked.said) if (each.said === "stuck") problems.push(...each.what);
     if (!saw) problems.push(`It didn't open: ${looked.errors}`);
     else {
-      const there = saw.view as View;
+      const there = saw.view;
       const before = reference.views[last + 1] as View;
       const after = reference.views[last + 2];
       const refusals = fault.kind === "stop" ? [] : [REFUSED_WRITE];
