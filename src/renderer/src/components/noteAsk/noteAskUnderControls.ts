@@ -1,5 +1,6 @@
 import {
   cacheKeyOf,
+  computedStyleOf,
   isHidden,
   measureTextPx,
   modelFloorPrefix,
@@ -16,7 +17,7 @@ const WORKING_KEEP_LETTERS = 3;
 /** Its style still gives its width where the row leaves it out (`display: none`). */
 function chevronWidth(chevron: SVGElement | null): number {
   const drawn = chevron?.getBoundingClientRect().width;
-  const styled = chevron && Number.parseFloat(getComputedStyle(chevron).width);
+  const styled = chevron && Number.parseFloat(computedStyleOf(chevron)?.width ?? "");
   return Math.ceil(drawn || styled || 12);
 }
 
