@@ -49,8 +49,6 @@ async function measure(area: () => CitedArea | null): Promise<void> {
     if (drawn) await Promise.all(imagesIn(drawn).map((image) => image.decode().catch(() => {})));
     await frame();
     await frame();
-    // A font is asked for once its words are laid out, and until it comes they are drawn unseen.
-    if (document.fonts.status === "loading") continue;
     const current = area();
     const box = current && boundsOf(current);
     if (!current || !box) continue;

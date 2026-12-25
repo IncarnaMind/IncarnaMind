@@ -13,7 +13,7 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { LOG_FILE } from "../src/main/log";
-import { type PageText, quoteBoxes } from "../src/shared/citedPage";
+import { CITED_PAGE_CHANNELS, type PageText, quoteBoxes } from "../src/shared/citedPage";
 import { findQuoteInPieces } from "../src/shared/quoteMatch";
 import { xlsxPackage } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -110,14 +110,29 @@ function pictureOf(app: ElectronApplication, file: string) {
   }, file);
 }
 
-/** Holds each font of a hidden window back for a second, as a slow disk does (#5185). */
-const fontsComeLate = (app: ElectronApplication) =>
-  app.evaluate(({ session }) => {
-    session.defaultSession.webRequest.onBeforeRequest((details, give) => {
-      const late = details.url.includes(".woff2") && details.webContents?.isOffscreen();
-      setTimeout(() => give({}), late ? 1000 : 0);
-    });
-  });
+/**
+ * Has each hidden page's word that its area is drawn arrive half a second late, as on a slow
+ * computer, where its last frame is then older than the quiet moment before a picture (#5185).
+ */
+const drawnComesLate = (app: ElectronApplication, drawn: string) =>
+  app.evaluate(({ ipcMain }, late) => {
+    const on = ipcMain.on.bind(ipcMain);
+    ipcMain.on = (channel, listener) =>
+      on(
+        channel,
+        channel === late
+          ? (event, ...given) => setTimeout(() => listener(event, ...given), 500)
+          : listener,
+      );
+  }, drawn);
+
+/** How long after its area was drawn each cited page was saved, in milliseconds. */
+const waitedForFrame = () =>
+  [
+    ...readFileSync(join(dataDir, "logs", LOG_FILE), "utf8").matchAll(
+      /citedPage\.drawing .*drawnMs=(\d+) ms=(\d+)/g,
+    ),
+  ].map(([, drawn, ms]) => Number(ms) - Number(drawn));
 
 /** The core's bridge, as the window has it. */
 const bridge = (window: Page) =>
@@ -151,7 +166,7 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
     ownAi: claudeBin,
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
-  await fontsComeLate(app);
+  await drawnComesLate(app, CITED_PAGE_CHANNELS.drawn);
   await dismissChatSetup(window);
   await connectOwnAiStandIn(window);
   await linkFolderFromSidebar(app, window, library);
@@ -216,6 +231,9 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
     });
     expect(picture.dark, `${page.name} is drawn`).toBeGreaterThan(200);
   }
+  const waited = waitedForFrame();
+  expect(waited).toHaveLength(4);
+  expect(Math.min(...waited)).toBeGreaterThanOrEqual(300);
   expect(pages.find((page) => page.name === "Tide Gauges")?.image_type).toBe("image/jpeg");
   // Each Citation's quote is found in the text drawn on its page, where it can be highlighted.
   const citations = await window.getByTestId("mind-editor").evaluate((dom) => {
