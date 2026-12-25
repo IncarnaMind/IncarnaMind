@@ -99,7 +99,7 @@ const ROWS = `
   SELECT quote, page_from, page_to, location FROM agent_citations
     WHERE document_id = ?1 AND deleted_at IS NULL
   UNION ALL SELECT quote, page_from, page_to, location FROM document_annotations
-    WHERE document_id = ?1 AND deleted_at IS NULL AND quote <> ''`;
+    WHERE document_id = ?1 AND quote <> ''`;
 
 export function citedQuotes(db: Database, documentId: string): RestatedPlace[] {
   const found: RestatedPlace[] = [];

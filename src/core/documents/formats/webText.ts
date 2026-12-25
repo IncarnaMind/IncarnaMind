@@ -33,6 +33,7 @@ export function inlineText(nodes: readonly XmlNode[]): string {
 /** A table's rows that say something, each cell in its column. */
 function tableRows(table: XmlElement): PageRow[] {
   const rows: PageCell[][] = [];
+  const groups = new Set<number>();
   const walk = (element: XmlElement) => {
     for (const child of elements(element)) {
       const name = nameOf(child);
@@ -46,11 +47,15 @@ function tableRows(table: XmlElement): PageRow[] {
               rowspan: spanned(cell.attrs.rowspan, "rows"),
             })),
         );
-      } else if (name === "thead" || name === "tbody" || name === "tfoot") walk(child);
+      } else if (name === "thead" || name === "tbody" || name === "tfoot") {
+        groups.add(rows.length);
+        walk(child);
+        groups.add(rows.length);
+      }
     }
   };
   walk(table);
-  return pageRows(rows).filter((row) => row.cells.some(Boolean));
+  return pageRows(rows, groups).filter((row) => row.cells.some(Boolean));
 }
 
 /** Its rows on lines, their cells a tab apart, and as a table when it has a column of figures. */

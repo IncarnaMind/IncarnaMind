@@ -23,7 +23,7 @@ export function isSavedPage(bytes: Uint8Array): boolean {
 
 /** What hides or opens a part of a page (#5198): a page without any is read as it is written. */
 const MAY_HIDE =
-  /\shidden\b|display\s*:\s*none|visibility\s*:\s*hidden|\saria-(?:controls|labelledby)\s*=|\sdata-(?:bs-)?target\s*=/i;
+  /\shidden\b|\srole\s*=\s*["']?tab\b|display\s*:\s*none|visibility\s*:\s*hidden|\saria-(?:controls|labelledby)\s*=|\sdata-(?:bs-)?target\s*=/i;
 
 /**
  * What picks the part of an .html file that is read: the article of a page a browser saved, and of

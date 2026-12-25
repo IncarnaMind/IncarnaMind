@@ -330,10 +330,12 @@ class BlockWriter {
     this.parts.push(`</${tag}>\n`);
   }
 
-  private cell(cell: DomElement): string {
+  /** `below`: the rows its group has from its own on; the copy keeps no groups to end a span. */
+  private cell(cell: DomElement, below: number): string {
     const tag = nameOf(cell) === "th" ? "th" : "td";
     const spans = ["colspan", "rowspan"].flatMap((name) => {
-      const value = Number.parseInt(cell.getAttribute(name) ?? "", 10);
+      const given = Number.parseInt(cell.getAttribute(name) ?? "", 10);
+      const value = name === "rowspan" ? Math.min(given === 0 ? below : given, below) : given;
       return Number.isInteger(value) && value > 1 && value < 1000 ? [` ${name}="${value}"`] : [];
     });
     return `<${tag}${spans.join("")}>${this.inline(Array.from(cell.childNodes), true).xhtml}</${tag}>`;
@@ -342,15 +344,17 @@ class BlockWriter {
   private table(table: DomElement): void {
     const rows: string[] = [];
     const walk = (element: DomElement) => {
-      for (const child of Array.from(element.childNodes)) {
-        if (!isElement(child)) continue;
+      const children = Array.from(element.childNodes).filter(isElement);
+      let below = children.filter((child) => nameOf(child) === "tr").length;
+      for (const child of children) {
         const name = nameOf(child);
         if (name === "tr") {
+          const left = below--;
           const cells = Array.from(child.childNodes)
             .filter(isElement)
             .filter((cell) => nameOf(cell) === "td" || nameOf(cell) === "th");
           if (cells.length > 0)
-            rows.push(`<tr>${cells.map((cell) => this.cell(cell)).join("")}</tr>`);
+            rows.push(`<tr>${cells.map((cell) => this.cell(cell, left)).join("")}</tr>`);
         } else if (name === "thead" || name === "tbody" || name === "tfoot") walk(child);
       }
     };

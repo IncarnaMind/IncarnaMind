@@ -58,18 +58,21 @@ export function restateAnnotations(
     page_to: number | null;
     location: string | null;
     anchor: string | null;
+    deleted_at: string | null;
   }>(
-    `SELECT seq, quote, note, page_from, page_to, location, anchor FROM document_annotations
-     WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
+    // A deleted one too: it can be brought back.
+    `SELECT seq, quote, note, page_from, page_to, location, anchor, deleted_at
+     FROM document_annotations WHERE document_id = ? AND content_hash = ?`,
     [version.documentId, version.contentHash],
   );
   let moved = false;
   for (const row of rows) {
+    const location = row.location === null ? null : JSON.parse(row.location);
     const found = restatedOf(restated, {
       quote: row.quote,
       pageFrom: row.page_from,
       pageTo: row.page_to,
-      location: row.location === null ? null : JSON.parse(row.location),
+      location,
     });
     if (!found || found.leftOut) continue;
     const { now } = found;
@@ -82,7 +85,9 @@ export function restateAnnotations(
         now.quote,
         unitOf(now.pageFrom),
         unitOf(now.pageTo),
-        now.location ? JSON.stringify(now.location) : row.location,
+        now.location
+          ? JSON.stringify({ ...now.location, ...(location?.area && { area: location.area }) })
+          : row.location,
         anchor && parts.length > 0
           ? JSON.stringify({
               ...anchor,
@@ -96,7 +101,8 @@ export function restateAnnotations(
         BigInt(row.seq),
       ],
     );
-    if (now.quote !== row.quote) indexAnnotation(db, row.seq, now.quote, row.note);
+    if (now.quote !== row.quote && row.deleted_at === null)
+      indexAnnotation(db, row.seq, now.quote, row.note);
     moved = true;
   }
   return moved;

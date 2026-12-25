@@ -15,4 +15,4 @@ export const escapeXmlForWord = (text: string): string => escapeXml(textForWord(
 
 /** The text of an Excel cell: Excel reads "_x0041_" as the character it codes, "A". */
 export const escapeXmlForExcel = (text: string): string =>
-  escapeXml(text.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, "_x005F_"));
+  escapeXmlForWord(text.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, "_x005F_"));

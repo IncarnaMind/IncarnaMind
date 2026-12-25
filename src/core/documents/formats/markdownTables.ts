@@ -25,11 +25,10 @@ export function pipeTables(lines: readonly string[]): TextTable[] {
     let row = at + 1;
     for (; row < lines.length && BAR.test(lines[row] ?? ""); row++) held.push(row);
     const [, ...body] = held;
-    const read = cellTable([headings, ...body.map((line) => cellsOf(lines[line] ?? ""))]);
+    const cells = body.map((line) => cellsOf(lines[line] ?? ""));
+    const read = cellTable([headings, ...cells]);
     // The rule says which row heads the table, whatever its words look like.
-    const rows = body.map((line) =>
-      headings.map((_, column) => cellsOf(lines[line] ?? "")[column] ?? ""),
-    );
+    const rows = cells.map((row) => headings.map((_, column) => row[column] ?? ""));
     tables.push({ lines: held, read: read && { headings, rows } });
     at = row;
   }

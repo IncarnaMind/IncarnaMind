@@ -7,9 +7,11 @@ import {
   type RestatedQuote,
   restatedOf,
 } from "../../shared/restated";
+import type { CitationLocation } from "../api";
 import type { Database } from "../storage";
 import type { PageText } from "./passages";
-import { type Readings, restate } from "./restate";
+import { restate } from "./restate";
+import type { Readings } from "./restatePlace";
 
 export interface RestatedHooks {
   /** Every quote kept of a Document, to follow when its file is read again. None if not given. */
@@ -93,6 +95,12 @@ export function restatedQuotesOf(
 
 const unit = (page: number | null) => (page === null ? null : BigInt(page));
 
+/** A row can move inside its Unit: a CSV's rows are counted anew. */
+const otherRows = (one: CitationLocation | null, other: CitationLocation | null): boolean =>
+  one?.kind === "rows" &&
+  other?.kind === "rows" &&
+  (one.from !== other.from || one.to !== other.to);
+
 /**
  * Keeps, for each quote cited of a Document's version, its place in `now`, the new reading of the
  * same bytes, where that isn't the one it was cited at. Returns those kept. Run in a transaction.
@@ -145,7 +153,8 @@ export function restateQuotes(
       !found.leftOut &&
       found.now.quote === quote &&
       found.now.pageFrom === pageFrom &&
-      found.now.pageTo === pageTo;
+      found.now.pageTo === pageTo &&
+      !otherRows(location, found.now.location);
     if (inPlace && !before) continue;
     const rewordedAt = found.reworded ? at : before?.rewordedAt;
     kept.push({

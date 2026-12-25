@@ -66,10 +66,7 @@ export function cellFindings(given: readonly GivenCell[], pages: readonly Page[]
   for (const cell of given) {
     if (cell.worked) {
       const ref = `${columnName(cell.column)}${cell.row}`;
-      const known = pages.some(
-        ({ label }) =>
-          label?.sheet === cell.sheet && (label.worked?.[ref] || label.notWorked?.includes(ref)),
-      );
+      const known = pages.some(({ label }) => label?.sheet === cell.sheet && label.worked?.[ref]);
       if (!known) say("not worked out", cell, "");
       continue;
     }

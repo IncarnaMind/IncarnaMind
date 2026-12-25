@@ -20,20 +20,23 @@ const SAMPLE_CHARACTERS = 65_536;
 /**
  * The delimiter that parts the most of the first rows into the same number of cells, the more cells
  * the better: a title above the header has one, and a cell may hold another's character (#5198).
+ * One whose quotes don't open and close at its cells' edges is another's file.
  */
 function delimiterOf(text: string): string {
   const sample = text.slice(0, SAMPLE_CHARACTERS);
-  let best = { delimiter: ",", rows: 0, cells: 1 };
+  let best = { delimiter: ",", loose: Number.POSITIVE_INFINITY, rows: 0, cells: 1 };
   for (const delimiter of DELIMITERS) {
     if (!sample.includes(delimiter)) continue;
     const rowsOf = new Map<number, number>();
-    for (const row of splitRows(sample, delimiter, SAMPLE_ROWS, SAMPLE_CHARACTERS).rows)
+    const read = splitRows(sample, delimiter, SAMPLE_ROWS, SAMPLE_CHARACTERS);
+    for (const row of read.rows)
       if (row.some((cell) => cell !== ""))
         rowsOf.set(row.length, (rowsOf.get(row.length) ?? 0) + 1);
     const [cells = 1, rows = 0] =
       [...rowsOf].sort((one, other) => other[1] - one[1] || other[0] - one[0])[0] ?? [];
-    if (cells > 1 && (rows > best.rows || (rows === best.rows && cells > best.cells)))
-      best = { delimiter, rows, cells };
+    if (cells < 2) continue;
+    if ((best.loose - read.loose || rows - best.rows || cells - best.cells) > 0)
+      best = { delimiter, loose: read.loose, rows, cells };
   }
   return best.delimiter;
 }
@@ -55,12 +58,13 @@ function splitRows(
   delimiter: string,
   maxRows: number,
   maxCells: number,
-): { rows: string[][]; truncated: boolean } {
+): { rows: string[][]; truncated: boolean; loose: number } {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
   let quoted = false;
   let cells = 0;
+  let loose = 0;
   const endRow = () => {
     row.push(field);
     rows.push(row);
@@ -74,8 +78,11 @@ function splitRows(
       if (char === '"' && text[at + 1] === '"') {
         field += '"';
         at++;
-      } else if (char === '"') quoted = false;
-      else field += char;
+      } else if (char === '"') {
+        quoted = false;
+        const next = text[at + 1] ?? "\n";
+        if (next !== delimiter && next !== "\n" && next !== "\r") loose++;
+      } else field += char;
     } else if (char === '"' && field === "") quoted = true;
     else if (char === delimiter) {
       row.push(field);
@@ -84,12 +91,15 @@ function splitRows(
       if (char === "\r" && text[at + 1] === "\n") at++;
       endRow();
       if ((rows.length >= maxRows || cells >= maxCells) && at + 1 < text.length) {
-        return { rows, truncated: true };
+        return { rows, truncated: true, loose };
       }
-    } else field += char;
+    } else {
+      if (char === '"' && DELIMITERS.includes(field.at(-1) ?? "")) loose++;
+      field += char;
+    }
   }
   if (field !== "" || row.length) endRow();
-  return { rows, truncated: false };
+  return { rows, truncated: false, loose };
 }
 
 export interface CsvResult {

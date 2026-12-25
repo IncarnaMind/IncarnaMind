@@ -336,12 +336,10 @@ function cellsOf(
   t: Translate,
 ): CardContent | null {
   const values = new Map<string, string>();
-  let header: number | null = null;
   for (const unit of units) {
     for (const anchor of anchorsOf(unit)) {
       values.set(anchor.target, unit.text.slice(anchor.start, anchor.end));
     }
-    header = headingRows(unit.label).at(-1) ?? header;
   }
   const cited = new Set(anchorsCovered(units, ranges).map((covered) => covered.target));
   const cells = [...cited].flatMap((target) => {
@@ -353,6 +351,8 @@ function cellsOf(
     (a, b) => a - b,
   );
   const top = Math.min(...cells.map((cell) => cell.row));
+  const headings = units.flatMap((unit) => headingRows(unit.label).slice(-1));
+  let header = headings.findLast((row) => row < top) ?? headings.at(-1) ?? null;
   const bottom = Math.max(...cells.map((cell) => cell.row));
   const left = Math.min(...cells.map((cell) => cell.column));
   const right = Math.min(Math.max(...cells.map((cell) => cell.column)), left + MAX_COLUMNS - 1);

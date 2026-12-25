@@ -9,41 +9,16 @@ import { cleanQuote } from "../../shared/quotedSpans";
 import type { TextRange } from "../../shared/quoteMatch";
 import { readableQuoteText } from "../../shared/readableQuote";
 import type { RestatedPlace } from "../../shared/restated";
-import { joinUnits, quoteInUnits } from "../../shared/unitQuotes";
-import { type Anchor, anchorsOf, parseCellRef, repeatedLines } from "../../shared/units";
+import { joinUnits } from "../../shared/unitQuotes";
 import { changedParts, wordCount } from "../answers/changedWords";
 import type { PageText } from "./passages";
+import { placed, quoteNear, type Readings, type Restated } from "./restatePlace";
+import { citedStretch, restateCells, restateLines } from "./restateRows";
 
-export type QuotePlace = Pick<RestatedPlace, "quote" | "pageFrom" | "pageTo">;
-
-export interface Restated {
-  now: RestatedPlace;
-  reworded: boolean;
-  leftOut: boolean;
-}
-
-/** The two readings of a Document's file, ready to look its quotes up in. */
-export interface Readings {
-  was: readonly PageText[];
-  now: readonly PageText[];
-}
-
-const unitsAt = (units: readonly PageText[], { pageFrom, pageTo }: QuotePlace) =>
+const unitsAt = (units: readonly PageText[], { pageFrom, pageTo }: RestatedPlace) =>
   pageFrom === null || pageTo === null
     ? units
     : units.filter(({ page }) => page !== null && page >= pageFrom && page <= pageTo);
-
-const placed = (units: readonly PageText[], quote: string): RestatedPlace | null => {
-  const found = quoteInUnits(units, quote);
-  return found
-    ? {
-        quote,
-        pageFrom: units[0]?.page ?? null,
-        pageTo: units.at(-1)?.page ?? null,
-        location: locationOf(units, found),
-      }
-    : null;
-};
 
 /** At least this share of its words stays for longer text to be the quote's own, changed. */
 const LEAST_KEPT = 0.5;
@@ -58,149 +33,14 @@ const LONGEST_STRETCH = 20_000;
  * The quote's place in the new reading; null where the earlier one didn't hold it, and where its
  * place can't be told or is gone.
  */
-export function restate(readings: Readings, cited: QuotePlace): Restated | null {
+export function restate(readings: Readings, cited: RestatedPlace): Restated | null {
   const units = unitsAt(readings.was, cited);
-  const found = quoteInUnits(units, cleanQuote(cited.quote));
+  const found = quoteNear(units, cleanQuote(cited.quote), citedStretch(units, cited));
   if (!found) return null;
   if (units[0]?.kind !== "rows") return restateText(readings, units, found, cited);
   return units[0].label?.sheet === undefined
     ? restateLines(readings, units, found, cited)
     : restateCells(readings.now, units, found, cited);
-}
-
-interface QuotedCell {
-  key: string;
-  row: number;
-  repeated: boolean;
-  start: number;
-  end: number;
-  text: string;
-}
-
-/** Every cell of consecutive Units of a sheet, with where its text is in theirs joined. */
-function cellsOf(units: readonly PageText[]): QuotedCell[] {
-  const { starts } = joinUnits(units);
-  return units.flatMap((unit, index) => {
-    const own = new Set((unit.label?.rows ?? []).slice(repeatedLines(unit.label)));
-    return anchorsOf(unit).flatMap((anchor: Anchor) => {
-      const cell = parseCellRef(anchor.target);
-      if (!cell) return [];
-      const start = (starts[index] ?? 0) + anchor.start;
-      return [
-        {
-          key: anchor.target,
-          row: cell.row,
-          repeated: !own.has(cell.row),
-          start,
-          end: (starts[index] ?? 0) + anchor.end,
-          text: unit.text.slice(anchor.start, anchor.end),
-        },
-      ];
-    });
-  });
-}
-
-function restateCells(
-  now: readonly PageText[],
-  units: readonly PageText[],
-  found: readonly TextRange[],
-  cited: QuotePlace,
-): Restated | null {
-  const sheet = units[0]?.label?.sheet;
-  const quoted = found.map((range) =>
-    cellsOf(units).filter((cell) => cell.start < range.end && cell.end > range.start),
-  );
-  const cells = quoted.flat();
-  const own = cells.filter((cell) => !cell.repeated);
-  const rows = new Set((own.length > 0 ? own : cells).map((cell) => cell.row));
-  const at = now.filter(
-    ({ label }) =>
-      label?.sheet === sheet &&
-      (label?.rows ?? []).slice(repeatedLines(label)).some((row) => rows.has(row)),
-  );
-  if (at.length === 0) return null;
-  const before = locationOf(units, found);
-  const kept = placed(at, cited.quote);
-  const sameCells =
-    kept?.location?.kind === "rows" &&
-    before?.kind === "rows" &&
-    kept.location.from === before.from &&
-    kept.location.to === before.to &&
-    kept.location.columns?.from === before.columns?.from &&
-    kept.location.columns?.to === before.columns?.to;
-  if (sameCells) return { now: kept, reworded: false, leftOut: false };
-
-  const { text } = joinUnits(at);
-  const here = cellsOf(at);
-  const standing = (cell: QuotedCell | undefined) =>
-    cell &&
-    (here.find((each) => each.key === cell.key && each.repeated === cell.repeated) ??
-      here.find((each) => each.key === cell.key));
-  const pieces = quoted.flatMap((of, index) => {
-    const range = found[index] as TextRange;
-    const still = of.filter((cell) => standing(cell));
-    const [first, last] = [still[0], still.at(-1)];
-    const [from, to] = [standing(first), standing(last)];
-    if (!first || !last || !from || !to || to.end < from.start) return [];
-    // A quote can start and end inside a cell: it does still where the cell reads as it did.
-    const start = from.text === first.text ? Math.max(0, range.start - first.start) : 0;
-    const end = to.text === last.text ? Math.max(0, last.end - range.end) : 0;
-    return [readableQuoteText(text.slice(from.start + start, to.end - end))];
-  });
-  if (pieces.length < quoted.length) return null;
-  const read = placed(at, pieces.join(" … "));
-  return read && { now: read, reworded: true, leftOut: false };
-}
-
-const readRows = new WeakMap<readonly PageText[], ReadonlyMap<number, string>>();
-
-/** Each own row of a CSV: its words alone, whatever parted them into cells. */
-function wordsByRow(units: readonly PageText[]): ReadonlyMap<number, string> {
-  const read = readRows.get(units);
-  if (read) return read;
-  const rows = new Map<number, string>();
-  for (const { row, repeated, text } of cellsOf(units))
-    if (!repeated) rows.set(row, (rows.get(row) ?? "") + text.replace(/[^\p{L}\p{N}]+/gu, ""));
-  readRows.set(units, rows);
-  return rows;
-}
-
-/**
- * A CSV's rows have no numbers of their own: they shift where a line break in a cell ended a row,
- * or its first line only names the separator. A row is the one that has its words.
- */
-function restateLines(
-  readings: Readings,
-  units: readonly PageText[],
-  found: readonly TextRange[],
-  cited: QuotePlace,
-): Restated | null {
-  const touched = cellsOf(units).filter((cell) =>
-    found.some((range) => cell.start < range.end && cell.end > range.start),
-  );
-  const own = touched.filter((cell) => !cell.repeated);
-  const quoted = [...new Set((own.length > 0 ? own : touched).map((cell) => cell.row))];
-  const [was, now] = [wordsByRow(readings.was), wordsByRow(readings.now)];
-  const rows = quoted.map((row) => {
-    const words = was.get(row) ?? "";
-    if (words === "") return undefined;
-    const holding = (among: ReadonlyMap<number, string>) =>
-      [...among].filter(([, each]) => each.includes(words)).map(([number]) => number);
-    const [before, after] = [holding(was), holding(now)];
-    return before.length === after.length ? after[before.indexOf(row)] : undefined;
-  });
-  const [first, last] = [rows[0], rows.at(-1)];
-  if (first === undefined || last === undefined || rows.includes(undefined)) return null;
-  const at = readings.now.filter(({ label }) =>
-    (label?.rows ?? []).slice(repeatedLines(label)).some((row) => row >= first && row <= last),
-  );
-  const kept = placed(at, cited.quote);
-  if (kept?.location?.kind === "rows" && kept.location.from === first && kept.location.to === last)
-    return { now: kept, reworded: false, leftOut: false };
-  const cells = cellsOf(at).filter(({ row, repeated }) => !repeated && row >= first && row <= last);
-  const text = joinUnits(at).text.slice(cells[0]?.start, cells.at(-1)?.end);
-  const read = placed(at, readableQuoteText(text));
-  return read && { now: read, reworded: true, leftOut: false };
 }
 
 const linesOf = (text: string): { start: number; end: number; text: string }[] => {
@@ -242,7 +82,7 @@ function restateText(
   { was, now }: Readings,
   units: readonly PageText[],
   found: readonly TextRange[],
-  cited: QuotePlace,
+  cited: RestatedPlace,
 ): Restated | null {
   // A PDF's page is the page it was: its words never move to another.
   const paged = units[0]?.kind === "page" || units[0]?.kind === undefined;

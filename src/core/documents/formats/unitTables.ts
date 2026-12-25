@@ -43,9 +43,10 @@ export function tablesIn(
 export function tablesOnLines(
   tables: readonly TextTable[],
 ): (first: number, last: number) => UnitTable[] {
-  const rows = tables.flatMap(({ lines }, table) =>
-    lines.map((line, index) => ({ table, index, line })),
-  );
+  // A table inside another's cell can be given before it.
+  const rows = tables
+    .flatMap(({ lines }, table) => lines.map((line, index) => ({ table, index, line })))
+    .sort((one, other) => one.line - other.line);
   const byIndex = new Map(
     tables.map(({ lines, read }, table) => [table, { count: lines.length, read }]),
   );

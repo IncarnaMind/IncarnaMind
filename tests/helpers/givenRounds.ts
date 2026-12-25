@@ -206,7 +206,7 @@ export function withOneFigureChanged(
   const parts = zipped ? unzip(bytes) : new Map([["", bytes]]);
   const texts = [...parts].map(([name, data]) => [name, data.toString("latin1")] as const);
   const times = (text: string, figure: string) => text.split(figure).length - 1;
-  for (const [was] of read.matchAll(/(?<![\d.,])\d{2},\d{3}(?![\d.,])/g)) {
+  for (const [was] of read.matchAll(/(?<![\d.,])\d{2},?\d{3}(?![\d.,])/g)) {
     const now = `${was.slice(0, -1)}${(Number(was.slice(-1)) + 1) % 10}`;
     const holding = texts.filter(([, text]) => times(text, was) > 0);
     const [name, text] = holding[0] ?? [];

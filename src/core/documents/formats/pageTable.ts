@@ -28,12 +28,19 @@ export const spanned = (value: string | undefined | null, most: "columns" | "row
     : 1;
 };
 
-/** One row for each given; one with no cell of its own shows nothing and is empty. */
-export function pageRows(rows: readonly (readonly PageCell[])[]): PageRow[] {
+/**
+ * One row for each given; one with no cell of its own shows nothing and is empty. `groups`: the
+ * rows a head, a body or a foot starts at, past which no cell spans.
+ */
+export function pageRows(
+  rows: readonly (readonly PageCell[])[],
+  groups: ReadonlySet<number>,
+): PageRow[] {
   const read: (PageRow & { continued: boolean[] })[] = [];
   let over: { left: number; covered: boolean }[] = [];
   let added = 0;
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
+    if (groups.has(index)) over = [];
     const cells: string[] = [];
     const covered: boolean[] = [];
     const continued: boolean[] = [];
@@ -45,7 +52,8 @@ export function pageRows(rows: readonly (readonly PageCell[])[]): PageRow[] {
     };
     const carry = () => {
       for (let above = over[cells.length]; above; above = over[cells.length]) {
-        if (above.left > 1) next[cells.length] = { ...above, left: above.left - 1 };
+        if (above.left > 1 && added <= MAX_ADDED)
+          next[cells.length] = { ...above, left: above.left - 1 };
         added++;
         put("", above.covered, true);
       }

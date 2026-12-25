@@ -168,15 +168,17 @@ export const htmlTextToMarkdown = (source: string): string => readHtmlText(sourc
 interface OpenTable {
   rows: PageCell[][];
   places: number[];
+  /** The rows its groups start at. */
+  groups: Set<number>;
 }
+
+const ATTRIBUTES = /([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+))/g;
 
 /** An attribute's value in a start tag's source, as written. */
 function attribute(tag: string, name: string): string | undefined {
-  const written = new RegExp(
-    `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>/]+))`,
-    "i",
-  ).exec(tag);
-  return written?.[1] ?? written?.[2] ?? written?.[3];
+  for (const [, written, double, single, bare] of tag.matchAll(ATTRIBUTES))
+    if (written?.toLowerCase() === name) return double ?? single ?? bare;
+  return undefined;
 }
 
 function readHtmlText(source: string): HtmlText {
@@ -242,7 +244,7 @@ function readHtmlText(source: string): HtmlText {
   const endRow = () => {
     endCell();
     if (row === null) return;
-    if (inTables.length === 0) inTables.push({ rows: [], places: [] });
+    if (inTables.length === 0) inTables.push({ rows: [], places: [], groups: new Set() });
     const table = inTables.at(-1);
     table?.rows.push(row);
     table?.places.push(out.push("") - 1);
@@ -252,7 +254,7 @@ function readHtmlText(source: string): HtmlText {
     endRow();
     const table = inTables.pop();
     if (!table) return;
-    const rows = pageRows(table.rows);
+    const rows = pageRows(table.rows, table.groups);
     const shown = rows.flatMap((each, at) =>
       each.cells.some(Boolean) ? [{ ...each, place: table.places[at] ?? 0 }] : [],
     );
@@ -399,7 +401,11 @@ function readHtmlText(source: string): HtmlText {
     }
     if (name === "table") {
       endRow();
-      inTables.push({ rows: [], places: [] });
+      inTables.push({ rows: [], places: [], groups: new Set() });
+    }
+    if (name === "thead" || name === "tbody" || name === "tfoot") {
+      endRow();
+      inTables.at(-1)?.groups.add(inTables.at(-1)?.rows.length ?? 0);
     }
     const heading = HEADING.exec(name);
     if (cell !== null && (heading || name === "li" || BLOCKS.has(name))) cell.text += "\n";

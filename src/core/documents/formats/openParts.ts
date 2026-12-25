@@ -91,7 +91,12 @@ function standsBefore(opener: Element, part: Element): boolean {
   return false;
 }
 
-function pairsOf(page: Page): { opener: Element; part: Element }[] {
+interface Pair {
+  opener: Element;
+  part: Element;
+}
+
+function pairsOf(page: Page): Pair[] {
   const byId = new Map<string, Element>();
   for (const each of Array.from(page.querySelectorAll("[id]")))
     if (!byId.has(each.id)) byId.set(each.id, each);
@@ -140,11 +145,24 @@ function name(page: Page, opener: Element, part: Element, words: string, tab: bo
 
 /** Shows them in `page`, and says whether it changed anything there. */
 export function openParts(page: Page): boolean {
-  let changed = false;
   const named = new Set<Element>();
-  let waiting = pairsOf(page);
+  const pairs = pairsOf(page);
+  const waiting = openPairs(page, pairs, named);
+  let searched = false;
+  for (const part of Array.from(page.querySelectorAll(FOUND_BY_SEARCH))) {
+    if (isOfTheSite(part, null)) continue;
+    show(part);
+    searched = true;
+  }
+  if (searched) openPairs(page, waiting, named);
+  return searched || named.size > 0;
+}
+
+/** Opens the parts whose openers are shown, and gives the pairs whose openers aren't yet. */
+function openPairs(page: Page, pairs: readonly Pair[], named: Set<Element>): readonly Pair[] {
+  let waiting = pairs;
   for (let round = 0; round < MOST_ROUNDS && waiting.length > 0; round++) {
-    const left: typeof waiting = [];
+    const left: Pair[] = [];
     for (const { opener, part } of waiting) {
       const tab = opener.matches(TAB) || part.matches("[role=tabpanel]");
       const hidden = part.matches(HIDDEN);
@@ -159,15 +177,9 @@ export function openParts(page: Page): boolean {
       if (!named.has(part)) name(page, opener, part, words, tab);
       else if (tab) opener.remove();
       named.add(part);
-      changed = true;
     }
     if (left.length === waiting.length) break;
     waiting = left;
   }
-  for (const part of Array.from(page.querySelectorAll(FOUND_BY_SEARCH))) {
-    if (isOfTheSite(part, null)) continue;
-    show(part);
-    changed = true;
-  }
-  return changed;
+  return waiting;
 }

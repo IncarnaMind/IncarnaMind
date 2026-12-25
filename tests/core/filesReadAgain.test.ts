@@ -437,6 +437,106 @@ describe("a Library read again", () => {
       colour: "yellow",
     });
     expect(highlight.location).toMatchObject({ kind: "rows", from: 5, to: 5 });
+    const name = await second.createAnnotation({
+      documentId: document.id,
+      parts: [{ unit: null, text: "Ferry 渡轮" }],
+      colour: "green",
+    });
+    expect(name.location).toMatchObject({ kind: "rows", from: 6, to: 6 });
+    second.close();
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+    const kept = await third.listAnnotations(document.id);
+    expect(kept.find(({ id }) => id === highlight.id)).toMatchObject({
+      check: "found",
+      quote: "Quay 码头 9,5",
+      location: { kind: "rows", from: 3, to: 3 },
+    });
+    expect(kept.find(({ id }) => id === name.id)).toMatchObject({
+      check: "found",
+      quote: "Ferry 渡轮",
+      location: { kind: "rows", from: 4, to: 4 },
+    });
+  });
+
+  // protects=a highlight of one of two cells that read alike stays on its own, and one deleted meanwhile comes back in today's words; fails_when=it moves to the first cell with that time, or is restored with the words of the earlier reading
+  test("two rows with the same time, one highlight of them deleted and restored", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Ferries.xlsx",
+        timetable("Ferries", [
+          ["Ferry 渡轮", "Leaves 开船", "Crew"],
+          ["Northern Star", time(14, 3), "Six deckhands"],
+          ["南十字号", time(14, 3), "四名水手"],
+        ]),
+      ),
+    ])) as [Document];
+    first.close();
+    asReadBefore(dataDir, document, WAS);
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+    const second = opened(startCore(dataDir));
+    const highlighted = async (text: string) =>
+      second.createAnnotation({
+        documentId: document.id,
+        parts: [{ unit: null, text }],
+        colour: "yellow",
+      });
+    const alone = await highlighted("14:03:00\t四名水手");
+    const deleted = await highlighted("南十字号\t1899-12-30 14:03:00");
+    await second.deleteAnnotation(deleted.id);
+    second.close();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run("UPDATE document_annotations SET quote = '1899-12-30 14:03:00' WHERE id = ?", [
+      alone.id,
+    ]);
+    db.close();
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+    await third.restoreAnnotation(deleted.id);
+    const kept = await third.listAnnotations(document.id);
+    expect(kept.find(({ id }) => id === alone.id)).toMatchObject({
+      check: "found",
+      quote: "14:03",
+      location: { kind: "rows", from: 3, to: 3 },
+    });
+    expect(kept.find(({ id }) => id === deleted.id)).toMatchObject({
+      check: "found",
+      quote: "南十字号 14:03",
+      location: { kind: "rows", from: 3, to: 3 },
+    });
+  });
+
+  // protects=a region the User drew on a page stays drawn when the words in it read otherwise; fails_when=the highlight keeps its words and loses its frame
+  test("a region of a page keeps its frame", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Fees.pdf",
+        buildPdf([{ lines: ["Fees of the harbour", "A small boat pays 4.50 a night."] }]),
+      ),
+    ])) as [Document];
+    first.close();
+    asReadBefore(dataDir, document, { "4.50 a night": "4 .50 a night" });
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+    const area = { x: 0.1, y: 0.1, width: 0.5, height: 0.2 };
+    const second = opened(startCore(dataDir));
+    const highlight = await second.createAnnotation({
+      documentId: document.id,
+      parts: [{ unit: 1, text: "A small boat pays 4 .50 a night." }],
+      area,
+      unit: 1,
+      colour: "yellow",
+    });
+    expect(highlight.location).toMatchObject({ area });
     second.close();
     readAgainFrom(dataDir, document, EARLIER_VERSION);
 
@@ -445,9 +545,34 @@ describe("a Library read again", () => {
     const [kept] = await third.listAnnotations(document.id);
     expect(kept).toMatchObject({
       check: "found",
-      quote: "Quay 码头 9,5",
-      location: { kind: "rows", from: 3, to: 3 },
+      quote: "A small boat pays 4.50 a night.",
+      location: { area },
     });
+  });
+
+  // protects=a search vector is of the text its Passage has; fails_when=one asked for before the file was read again is kept for the new words
+  test("a vector that comes back after its Passage changed isn't kept", async () => {
+    const dataDir = await createTempDataFolder();
+    const embedder = createControlledEmbedder();
+    const embed = embedder.embed.bind(embedder);
+    let changed = false;
+    embedder.embed = async (text) => {
+      const vector = await embed(text);
+      if (!changed) {
+        changed = true;
+        const db = openDatabase(join(dataDir, DATABASE_FILE));
+        db.run("UPDATE passages SET text = 'The ferry leaves at 14:03.'");
+        db.close();
+      }
+      return vector;
+    };
+    const core = opened(startCore(dataDir, { embedder }));
+    await turnOnEmbeddings(core);
+    await addAndProcess(core, [
+      await writeSourceFile(await createSourceFolder(), "Ferry.txt", "The ferry leaves in 1899."),
+    ]);
+    expect(embedder.texts).toHaveLength(2);
+    expect(embedder.texts[1]).toContain("14:03");
   });
 
   // protects=a sentence moved in a Word file, once read at both places, stays cited with its own words; fails_when=the highlight takes a line that is only read now beside its old place

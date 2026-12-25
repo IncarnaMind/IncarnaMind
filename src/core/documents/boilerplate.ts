@@ -157,8 +157,9 @@ function isDepositionMarker(page: PageText, line: string): boolean {
   );
 }
 
-/** Whether a page's text stops inside a sentence, so that a line read after it would cut it. */
-const stopsMidSentence = (text: string): boolean => /[\p{L},，、-]\s*$/u.test(text);
+/** Whether a page's text stops inside a sentence, so that a line read before `next` would cut it. */
+const stopsMidSentence = (text: string, next: string): boolean =>
+  /[\p{L},，、-]\s*$/u.test(text) || (/[\p{N}%)）]\s*$/u.test(text) && /^\s*\p{Ll}/u.test(next));
 
 /**
  * The pages without their running headers, footers and page numbers: lines,
@@ -229,12 +230,9 @@ export function stripBoilerplate<Page extends PageText>(
   });
 
   const readOnce = pages.map((): string[] => []);
-  const midSentence = kept.map(({ start, end }, index) =>
-    stopsMidSentence((split[index] ?? []).slice(start, end).join("\n")),
-  );
-  const text = wordsAlone(
-    kept.map(({ start, end }, at) => split[at]?.slice(start, end).join("\n")).join("\n"),
-  );
+  const texts = kept.map(({ start, end }, at) => (split[at] ?? []).slice(start, end).join("\n"));
+  const midSentence = texts.map((each, at) => stopsMidSentence(each, texts[at + 1] ?? ""));
+  const text = wordsAlone(texts.join("\n"));
   const places = edges.flatMap((own, index) =>
     [...own].flatMap(([at, line]) =>
       running.has(line) ? [{ index, at, said: saidBy(line), line }] : [],

@@ -830,6 +830,11 @@ function quotedWordsPlaceIn(
   };
 }
 
+const QUOTED_WORDS_MISSING: CheckResult = {
+  check: "not-found",
+  checkReason: "quoted-words-not-on-pages",
+};
+
 /**
  * A found check made not found again when the words the Answer quoted (#483), which the
  * Citation's check didn't find before, still aren't at its cited place of that version by the
@@ -850,9 +855,20 @@ function withQuotedWords(
   const words = asked.answer.map((piece) => piece.text).join("");
   const place = quotedWordsPlaceIn(documents, documentId, contentHash, range, location);
   const verdict = quotedWordsVerdict(words, [place], []).kind;
-  return verdict === "not-found" || verdict === "translation"
-    ? { check: "not-found", checkReason: "quoted-words-not-on-pages" }
-    : check;
+  return verdict === "not-found" || verdict === "translation" ? QUOTED_WORDS_MISSING : check;
+}
+
+/** Words the Answer quoted that weren't in the earlier reading of the same file aren't in it now. */
+function quotedWordsAsThen(
+  asked: QuotedWordsCheck | null | undefined,
+  check: CheckResult,
+): CheckResult {
+  const missing =
+    asked &&
+    "answer" in asked &&
+    !asked.documentWording &&
+    asked.answer.some((piece) => !piece.found);
+  return check.check === "found" && missing ? QUOTED_WORDS_MISSING : check;
 }
 
 /**
@@ -873,11 +889,12 @@ export function recheckCitation(
     restated?.leftOut && ["", documents.currentVersion(input.documentId)].includes(quoted)
       ? leftOutOf(documents, cited)
       : recheckInCurrent(documents, cited);
-  // The words an Answer quoted are the ones its file read as then.
+  // The words an Answer quoted are the ones its file read as then, and so is what was found of them.
   const reworded = restated !== undefined && cited.quote !== input.quote;
+  const asThen = reworded || restated?.leftOut === true;
   const now =
-    quoteOnly.contentHash === null || reworded || restated?.leftOut
-      ? quoteOnly
+    quoteOnly.contentHash === null || asThen
+      ? { ...quoteOnly, ...quotedWordsAsThen(input.quotedWords, quoteOnly) }
       : {
           ...quoteOnly,
           ...withQuotedWords(
@@ -900,7 +917,7 @@ export function recheckCitation(
     ...now,
     ...(grew && { grew: true as const }),
     inQuotedVersion:
-      inQuoted && !reworded && !restated?.leftOut
+      inQuoted && !asThen
         ? withQuotedWords(
             documents,
             input.documentId,
@@ -910,7 +927,7 @@ export function recheckCitation(
             input.quotedWords,
             inQuoted,
           )
-        : inQuoted,
+        : inQuoted && quotedWordsAsThen(input.quotedWords, inQuoted),
     changed:
       quoteOnly.check === "not-found"
         ? changedQuote(documents, cited, quoted, now.contentHash)

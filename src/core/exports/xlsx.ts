@@ -5,7 +5,7 @@
  * VML, which is what Excel, LibreOffice and WPS show as a cell's red corner),
  * links between cells, frozen headings and column widths.
  */
-import { escapeXml, escapeXmlForExcel } from "../../shared/escaping";
+import { escapeXmlForWord as escapeXml, escapeXmlForExcel } from "../../shared/escaping";
 import { columnName } from "../../shared/units";
 import { type Deflate, writeZip, type ZipWriteEntry } from "../documents/formats/zip";
 import type { CellRef, CellValue, Formula, Sheet, SheetBook, SheetCell } from "./sheets";

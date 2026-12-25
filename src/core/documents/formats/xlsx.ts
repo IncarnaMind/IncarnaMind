@@ -74,12 +74,10 @@ const unescaped = (text: string) =>
 
 /** A rich-text string item's text: plain <t>, or runs <r><t>; phonetic hints (<rPh>) aren't text. */
 const stringItem = (si: XmlElement) =>
-  unescaped(
-    elements(si)
-      .filter((each) => is(each, "t") || is(each, "r"))
-      .map((each) => (is(each, "t") ? textOf(each) : textOf(child(each, "t") ?? each)))
-      .join(""),
-  );
+  elements(si)
+    .filter((each) => is(each, "t") || is(each, "r"))
+    .map((each) => unescaped(textOf(is(each, "t") ? each : (child(each, "t") ?? each))))
+    .join("");
 
 /** A string item's runs, when they have fonts of their own; undefined for plain text. */
 function stringRuns(si: XmlElement, styles: WorkbookStyles): TextRun[] | undefined {

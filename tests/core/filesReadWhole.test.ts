@@ -37,6 +37,8 @@ const CODES = [
   '[<=100]0.0"%";#,##0',
   '0!.0,"万"',
   '#,##0" t"',
+  '"Ref 1. "0.##',
+  "0.#",
 ];
 const styles = `<numFmts count="${CODES.length}">${CODES.map((code, at) => `<numFmt numFmtId="${170 + at}" formatCode="${code.replaceAll('"', "&quot;").replaceAll("<", "&lt;")}"/>`).join("")}</numFmts><cellXfs count="${CODES.length + 1}"><xf numFmtId="0"/>${CODES.map((_, at) => `<xf numFmtId="${170 + at}" applyNumberFormat="1"/>`).join("")}</cellXfs>`;
 
@@ -101,6 +103,25 @@ describe("a workbook", () => {
       "Income 收入\t16.4万",
       "Cargo 货物\t1,204 t",
       "Two lines\t7",
+    ]);
+  });
+
+  // protects=a format's own words keep their marks; fails_when=the full stop of "Ref 1." goes with the point of a whole number
+  test("a format's own full stop", async () => {
+    const [text = ""] = await read(
+      "Words.xlsx",
+      sheet([
+        ["Item", "Value"],
+        ["Whole 整数", { value: 5, code: '"Ref 1. "0.##' }],
+        ["Part 小数", { value: 4.6, code: '"Ref 1. "0.##' }],
+        ["Rounded up", { value: 9.5, code: "0.#" }],
+      ]),
+    );
+    expect(text.split("\n")).toEqual([
+      "Item\tValue",
+      "Whole 整数\tRef 1. 5",
+      "Part 小数\tRef 1. 4.6",
+      "Rounded up\t9.5",
     ]);
   });
 
@@ -315,6 +336,50 @@ describe("a web page", () => {
       .replaceAll(" | ", "\t");
     expect(text).toContain("Quay\t16,900¹");
     expect(text).toMatch(/南区\t起重机\t82,171\.50 67,517/);
+  });
+
+  // protects=a cell stands under its own column's name; fails_when=a merged cell runs on into the next body of rows, or words about a span are read as one
+  test("a merged cell ends with its body of rows", async () => {
+    const text = (
+      await read(
+        "Bodies.html",
+        page(
+          `<table><thead><tr><th>Region</th><th>Fee</th></tr></thead><tbody><tr><td rowspan="0">北区</td><td>10,125</td></tr><tr><td>11,250</td></tr></tbody><tbody><tr><td title="as if colspan=3">South</td><td>20,375</td></tr></tbody></table>`,
+        ),
+      )
+    )
+      .join("\n")
+      .replaceAll(" | ", "\t");
+    expect(text).toContain("北区\t11,250");
+    expect(text).toMatch(/^South\t20,375$/m);
+  });
+
+  // protects=a small page whose cells claim thousands of rows is read at once; fails_when=its spans fill rows past the table's limit
+  test("a cell said to span every row and column", async () => {
+    const text = (
+      await read(
+        "Spans.html",
+        page(
+          `<table><tr><td colspan="1000" rowspan="65534">Wide 宽</td></tr>${"<tr><td>1</td></tr>".repeat(9_999)}</table>`,
+        ),
+      )
+    ).join("\n");
+    expect(text).toContain("Wide 宽");
+    expect(text.length).toBeLessThan(2_000_000);
+  });
+
+  // protects=words the browser's own search opens are read with what opens inside them; fails_when=an accordion inside such a part is left out
+  test("an accordion inside a part the browser's search opens", async () => {
+    const text = (
+      await read(
+        "Search.html",
+        page(
+          `<section hidden="until-found"><p>押金 Deposits are kept for a year.</p><button aria-expanded="false" aria-controls="a">Refunds</button><div id="a" hidden><p>Refunds take 14 days.</p></div></section>`,
+        ),
+      )
+    ).join("\n");
+    expect(text).toContain("押金 Deposits");
+    expect(text).toContain("Refunds take 14 days.");
   });
 
   const panels = page(

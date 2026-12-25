@@ -8,6 +8,7 @@ import { generalNumber, isDateFormat, serialToIso, splitSections } from "./numbe
 
 const LITERAL = /"[^"]*"|[\\!_*].|\[[^\]]*\]/g;
 const LITERAL_OR_PLACE = new RegExp(`${LITERAL.source}|\\?`, "g");
+const LITERAL_OR_DECIMALS = new RegExp(`${LITERAL.source}|\\.#+(?![#0])`, "g");
 /** Scientific notation, a fraction, or text: not a number's own digits. */
 const UNREAD = /[eE][+-]|\/|@/;
 
@@ -34,10 +35,14 @@ export function formatNumber(value: number, code: string | undefined, date1904 =
   if (time ? value < 0 : UNREAD.test(placeholders)) return generalNumber(value);
   // "?" keeps a space for a digit that isn't there.
   const shown = code.replace(LITERAL_OR_PLACE, (part) => (part === "?" ? "#" : part));
-  const { text } = displayNumber(value, shown, {
-    date1904,
-    generalWidth: Number.POSITIVE_INFINITY,
-  });
+  const as = (format: string) =>
+    displayNumber(value, format, { date1904, generalWidth: Number.POSITIVE_INFINITY }).text;
+  const text = as(shown);
+  if (!/\.[#?]/.test(placeholders)) return text;
   // Excel keeps the point of "0.##" after a whole number ("5.").
-  return /\.[#?]/.test(placeholders) ? text.replace(/(\d)\.(?!\d)/, "$1") : text;
+  const whole = as(shown.replace(LITERAL_OR_DECIMALS, (part) => (/^\.#/.test(part) ? "" : part)));
+  const bare = [...text.matchAll(/\./g)].some(
+    ({ index }) => text.slice(0, index) + text.slice(index + 1) === whole,
+  );
+  return bare ? whole : text;
 }

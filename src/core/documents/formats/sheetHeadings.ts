@@ -240,7 +240,8 @@ export function sheetNames(rows: Rows, ranges: readonly string[], csv: boolean):
     const from = run[0] ?? 0;
     if (header !== null && from <= header) return;
     const own = provenHeader(rows, run);
-    if (own !== null) tables.push({ from, headings: headingsFrom(rows, run, own, merges) });
+    if (own === null || (csv && headedByPeriods(rows.get(own) ?? []))) return;
+    tables.push({ from, headings: headingsFrom(rows, run, own, merges) });
   });
 
   const headingCells = new Map(

@@ -1,5 +1,5 @@
 /** A saved web page's article, drawn for its viewer. */
-import { raisedBy } from "../../../core/documents/formats/webText";
+import { inlineText, raisedBy } from "../../../core/documents/formats/webText";
 import type { XmlNode } from "../../../core/documents/formats/xml";
 import { shiftedDigits } from "../../../core/documents/tableCells";
 import type { MessageKey } from "../../../shared/i18n";
@@ -111,6 +111,13 @@ function savedPicture(
   return button;
 }
 
+const withDigits = (nodes: readonly XmlNode[], raised: boolean): XmlNode[] =>
+  nodes.map((node) =>
+    typeof node === "string"
+      ? shiftedDigits(node, raised)
+      : { ...node, children: withDigits(node.children, raised) },
+  );
+
 /**
  * Draws a snapshot's article with DOM calls, never as markup: only the
  * elements in `DRAWN`, links to web addresses (which open in the browser),
@@ -130,15 +137,9 @@ export function drawWebPage(
       continue;
     }
     const raised = raisedBy(node);
-    const [digits] = node.children;
     // Drawn as the page is read, so a quote with "km²" in it is found here too (#5198).
-    if (
-      raised !== null &&
-      node.children.length === 1 &&
-      typeof digits === "string" &&
-      /^\d+$/.test(digits)
-    ) {
-      parent.append(owner.createTextNode(shiftedDigits(digits, raised)));
+    if (raised !== null && /^\d+$/.test(inlineText(node.children))) {
+      drawWebPage(withDigits(node.children, raised), parent, blocks, context);
       continue;
     }
     const name = node.name.toLowerCase();
