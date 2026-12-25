@@ -93,7 +93,7 @@ describe.each(PROGRAMS)("%s", (program) => {
 type Befalls = [on: string | number, what: Fault["what"], pick?: number];
 
 describe("what broke it once, or may never", () => {
-  // protects=an answer whose whole message Codex sent damaged, or without its words, is the words that came as it wrote them once Codex says the turn is complete, and those of a request that failed where it never does; a program that closes its output while it runs on ends its request at once; a check whose file is deleted before the program's first word gives the press its answer; a check's result cut on its way is never taken; and words the User rewrote after the program read them stay theirs; fails_when=an answer the User watched come turns empty, or half of one reads as finished, a request waits out the minutes of a silent program, a press of Check never ends, half a report marks a sentence, or a change replaces words its program never read
+  // protects=an answer whose result Claude Code sent damaged is the words that came before it; one whose whole message Codex sent damaged, or without its words, is the words that came as it wrote them once Codex says the turn is complete, and those of a request that failed where it never does; a program that closes its output while it runs on ends its request at once; a check whose file is deleted before the program's first word gives the press its answer; a check's result cut on its way is never taken; and words the User rewrote after the program read them stay theirs; fails_when=an answer the User watched come turns empty, or half of one reads as finished, a request waits out the minutes of a silent program, a press of Check never ends, half a report marks a sentence, or a change replaces words its program never read
   it.each<[Program, Work, Befalls[], string, string | null, string?]>([
     ["codex", "question", [["says", "leaves a field out", 0]], "landed", null, REPLY],
     ["codex", "question", [["says", "leaves a field out", 6]], "landed", null, REPLY],
@@ -106,6 +106,15 @@ describe("what broke it once, or may never", () => {
       ],
       "failed",
       "failed",
+      REPLY,
+    ],
+    ["claude-code", "question", [["result", "leaves a field out", 4]], "landed", null, REPLY],
+    [
+      "claude-code",
+      "writing",
+      [["result", "sends a field of another type", 4]],
+      "landed",
+      null,
       REPLY,
     ],
     ["claude-code", "question", [["init", "closes its output"]], "failed", "failed", ""],
@@ -142,6 +151,25 @@ describe("what broke it once, or may never", () => {
         problem,
         broken: [],
       });
+  });
+
+  // protects=with no network the User reads that the program can't reach its service while it tries, and then a lost connection where the program types it as one, or that it stopped answering, never its longest limit (#5179); fails_when=a program's own tries count as progress, and the User waits a quarter of an hour under a working line
+  it.each<[Program, Work, string, string]>([
+    ["claude-code", "question", "thinks", "offline"],
+    ["claude-code", "file check", "init", "offline"],
+    ["codex", "question", "thinks", "offline"],
+    ["codex", "file check", "says", "stalled"],
+    ["opencode", "question", "words", "offline"],
+    ["opencode", "note check", "words", "offline"],
+    ["qwen-code", "question", "words", "stalled"],
+    ["qwen-code", "file check", "words", "stalled"],
+    ["goose", "question", "words", "service"],
+  ])('%s, %s: loses the network at "%s" and ends as %s', async (program, work, label, problem) => {
+    await expect(broken(program, work, [[label, "loses the network"]])).resolves.toMatchObject({
+      state: "failed",
+      problem,
+      broken: [],
+    });
   });
 });
 

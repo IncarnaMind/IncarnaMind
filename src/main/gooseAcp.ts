@@ -39,10 +39,11 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 export function classifyGooseError(error: unknown): OwnAiFailure {
   const base = defaultAcpFailure(error);
   if (base !== "service") return base;
-  const message = text(object(error).message);
+  // Goose 1.61.1 says why it can't open a session in `data` alone (#5179).
+  const { message, data } = object(error);
   if (
-    /authentication required|not authenticated|unauthenticated|configure provider|goose configure|provider.*not configured/i.test(
-      message,
+    /authentication required|not authenticated|unauthenticated|configure provider|goose configure|provider.*not configured|configuration value not found/i.test(
+      `${text(message)}\n${text(data)}`,
     )
   ) {
     return "signed-out";
