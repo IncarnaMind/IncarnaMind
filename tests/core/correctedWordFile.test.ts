@@ -87,6 +87,21 @@ describe("a corrected Word file", () => {
     expect(averaged.word?.leftFigures).toMatchObject({ figures: ["1,000"], places: ["total"] });
   });
 
+  // protects=a sentence's total that adds a table's cells by the table's name is said when a cell is corrected (#5192); fails_when=it stays old with no word, or is said when only a label changed
+  test.each([false, true])("says a total outside its table, tracked %s", async (trackChanges) => {
+    const costs = table([
+      ["North", "1,200"],
+      ["South", "800"],
+    ]).replace(run("North"), `<w:bookmarkStart w:id="7" w:name="Costs"/>${run("North")}`);
+    const file = {
+      body: `${costs}${paragraph(`<w:bookmarkEnd w:id="7"/>${run("Costs came to ")}${field("=SUM(Costs B1:B2)", "2,000")}${run(" in all.")}`)}`,
+    };
+    const corrected = await sent(file, reworded("1,200", "1,500"), { trackChanges });
+    expect(corrected.word?.leftFigures).toMatchObject({ figures: ["2,000"], places: ["total"] });
+    const renamed = await sent(file, reworded("North", "West"), { trackChanges });
+    expect(renamed.word?.leftFigures).toBeUndefined();
+  });
+
   // protects=a total written with units, in brackets or as European files write figures is added again when that is certain, and said when not (#5189); fails_when=an old total stays with no word, or a wrong one is written
   test.each([
     { cells: ["1,200 元", "800 元"], saved: "2,000 元", to: "1,500 元", now: "2,300 元" },
