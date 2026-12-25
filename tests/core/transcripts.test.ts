@@ -9,9 +9,10 @@ import {
   FAKE_LINES,
   FAKE_THEIR_LINES,
 } from "../../src/core/transcription/fake";
-import { createTempDataFolder, nextTurn } from "../helpers/core";
+import { createMemoryKeychain, createTempDataFolder, nextTurn } from "../helpers/core";
 import { startModelServer } from "../helpers/embedding";
 import { recordingLog } from "../helpers/log";
+import { stopsDuring } from "../helpers/stops";
 import {
   NO_TRANSCRIPTION_FILES,
   transcribingCore,
@@ -596,6 +597,32 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
       const { cues } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
       expect(cues).toHaveLength(10);
       expect(cues.at(-1)?.endMs).toBe(SPOKEN);
+    }
+  });
+
+  // protects=a call has one Transcript Document wherever the app stopped while its first line was stored (#5195); fails_when=the Document's id is known only to the Transcript's own file, written after it, so the next line makes a second one; no_claim=a stop between two file writes (stoppedApp.test.ts).
+  test("a call has one Transcript, wherever the app stopped while it was made", async () => {
+    const dataDir = await createTempDataFolder();
+    const keychain = createMemoryKeychain();
+    const { core, record } = await transcribingCore(dataDir);
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    await until(core, meeting.id, (transcript) => transcript.state === "live");
+    const stops = await stopsDuring(dataDir, keychain, async () => {
+      record(9 * SECOND);
+      await until(core, meeting.id, (transcript) => transcript.lines >= 2);
+    });
+    core.close();
+    expect(stops.length).toBeGreaterThan(1);
+    for (const stop of stops) {
+      const next = await transcribingCore(stop.dataDir);
+      await next.core.resumeMeeting(meeting.id);
+      next.record(9 * SECOND);
+      await next.core.stopMeeting(meeting.id);
+      await until(next.core, meeting.id, (transcript) => transcript.state === "saved");
+      const documents = await next.core.listDocuments();
+      expect(documents.filter((each) => each.kind === "transcript")).toHaveLength(1);
+      next.core.close();
     }
   });
 

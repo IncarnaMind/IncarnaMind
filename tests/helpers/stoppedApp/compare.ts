@@ -82,6 +82,13 @@ function without(view: View, step: Step | undefined): View {
       const documents = Object.entries(view.documents).filter(([name]) => !added.has(name));
       return { ...view, documents: Object.fromEntries(documents) };
     }
+    // A call not begun yet is a Note ready to record, and takes its title after.
+    case "startCall": {
+      const begun = Object.keys(view.calls).filter((name) => view.calls[name]?.status === "ready");
+      const drop = <T>(all: Record<string, T>) =>
+        Object.fromEntries(Object.entries(all).filter(([name]) => !begun.includes(name)));
+      return { ...view, notes: drop(view.notes), calls: drop(view.calls) };
+    }
     // Whether its request was answered or stopped, the Note reads as before or as asked.
     case "ask":
     case "askToChange": {

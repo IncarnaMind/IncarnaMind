@@ -281,6 +281,8 @@ export interface TranscriptDocuments {
   refresh(documentId: string, path: string, waitForPassages?: boolean): Promise<string | null>;
   /** The live Document, or null once deleted. */
   find(id: string): Document | null;
+  /** The Document `add` made for the Meeting, as its own row says it. */
+  ofMeeting(meetingId: string): string | null;
   /**
    * Sets who's who in the Transcript, as the User's choices are kept, in Recently deleted too,
    * unless one is set already: its file and versions stay.
@@ -400,6 +402,8 @@ export function createTranscripts(options: TranscriptsOptions) {
       unreadable = true;
       log.error("transcript.unreadable", { meetingId, message: messageOf(error) });
     }
+    // Made, but the app stopped before this Transcript's own file said so (#5195).
+    saved.documentId ??= documents.ofMeeting(meetingId);
     const state: State = {
       ...saved,
       // A Transcript begun before #2305 has no mark: its Me and Them lines, or a voice the service
@@ -1655,6 +1659,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       options.saved?.(state.meetingId);
       return;
     }
+    if (!state.documentId) writeLines(state);
     const file = writeWhole(vttPath(state.meetingId), transcriptOf(state));
     state.savedPath = file.path;
     state.state = "saved";
