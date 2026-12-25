@@ -220,6 +220,8 @@ export interface UnreadParts {
   attachments?: string[];
   /** Files embedded in a Word file (a workbook, say), by name, which aren't read (#4032). */
   embedded?: string[];
+  /** A Word file holds hidden text, which its pages don't show and isn't read (#5198). */
+  hiddenText?: true;
 }
 
 /** A file in a Search scope that couldn't be read, with why (#740). */

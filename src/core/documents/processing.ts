@@ -42,6 +42,7 @@ import { officeProperties } from "./formats/coreProperties";
 import { extractCsv } from "./formats/csv";
 import { htmlHeadOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
+import { mayHideText } from "./formats/wordHidden";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { ownText, processedOf } from "./laidOut";
 import { keywordRows } from "./ownText";
@@ -133,8 +134,9 @@ import type { PictureProblem } from "./web/pictures";
  * own table, a chart's values in its format, a Word file's footnotes and changes where they stand,
  * a page's merged cells and the parts of it a reader can open, a PDF's running line kept once, and
  * the rows and tables of its pages stored on their side).
+ * 45: #5198 (a Word file's hidden text is left out).
  */
-export const PROCESSING_VERSION = 44;
+export const PROCESSING_VERSION = 45;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -220,6 +222,7 @@ export const PROCESSING_VERSION = 44;
  * Version 44 every kind but plain text, RTF, pictures and Transcripts, and not the PDFs scanned
  * whole (`keepScannedPdfs`). What reads as it did keeps its Passages, ids and vectors, and a
  * quote follows its place (see ./restate), so only a Passage that reads otherwise is embedded (#5198).
+ * Version 45 only Word files' that hide text, which the metadata fill finds and has read again (#5198).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 44,
@@ -500,7 +503,7 @@ export type ProcessingResult =
   | Stopped;
 
 export type MetadataResult =
-  | ({ outcome: "read" } & VersionMetadata)
+  | ({ outcome: "read"; mayHideText?: boolean } & VersionMetadata)
   /** The file is no longer the version indexed: nothing was read. */
   | { outcome: "changed" }
   | FileUnreadable
@@ -786,6 +789,7 @@ export async function readMetadata(job: MetadataJob, password?: string): Promise
   return {
     outcome: "read",
     ...(await readMetadataOf(job.kind, bytes, job.firstUnit, firstPages, password)),
+    ...(job.kind === "docx" && { mayHideText: await mayHideText(bytes) }),
   };
 }
 

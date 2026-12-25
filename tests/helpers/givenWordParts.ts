@@ -128,6 +128,11 @@ export function wordPieces(rng: Random) {
         shown,
       };
     },
+    "hidden beside it": () => {
+      const shown = figure();
+      const hidden = `<w:r><w:rPr><w:vanish/></w:rPr><w:t>${gone("hidden")}</w:t></w:r>`;
+      return { xml: hidden + run(shown), shown };
+    },
     "hyphen that doesn't break": () => {
       const shown = figure();
       return { xml: `<w:r><w:noBreakHyphen/><w:t>${shown}</w:t></w:r>`, shown: `-${shown}` };

@@ -18,6 +18,9 @@ export interface RunMarks {
   boxes?: XmlElement[];
   /** The fields open where it is read: whether the words there are a field's code or its result. */
   fields?: ("code" | "result")[];
+  /** Whether a run is hidden, by its properties: its words then go into `hidden`, not into the text. */
+  hides?: (rPr: XmlElement | undefined) => boolean;
+  hidden?: string[];
 }
 
 /** What a run holds that is read as text. */
@@ -50,6 +53,13 @@ export function runText(
         break;
       case "r": {
         const rPr = child(element, "w:rPr");
+        if (marks.hides?.(rPr)) {
+          marks.fields ??= [];
+          const { references, starts, fields } = marks;
+          const words = runText(element, { references, starts, fields }, raisedStyles);
+          if (words.trim()) marks.hidden?.push(words);
+          break;
+        }
         const align = rPr && child(rPr, "w:vertAlign")?.attrs["w:val"];
         const styleId = rPr && child(rPr, "w:rStyle")?.attrs["w:val"];
         const position = Number((rPr && child(rPr, "w:position")?.attrs["w:val"]) ?? 0);

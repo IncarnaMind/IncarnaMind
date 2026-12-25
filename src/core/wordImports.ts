@@ -262,7 +262,7 @@ export function createWordImports(options: WordImportsOptions) {
   const complete = (mindId: string) => {
     const at = options.now();
     db.run(
-      "UPDATE word_packages SET completed_at = ?, updated_at = ? WHERE mind_id = ? AND deleted_at IS NULL",
+      "UPDATE word_packages SET completed_at = ?, updated_at = ?, openings = 0 WHERE mind_id = ? AND deleted_at IS NULL",
       [at, at, mindId],
     );
   };
@@ -645,13 +645,21 @@ export function createWordImports(options: WordImportsOptions) {
     /** See `CoreApi.removeWordImport`. */
     remove(mindId: string): void {
       if (going.has(mindId)) return;
-      content.upgrade(mindId, ({ doc }) => {
-        if (!doc || !wordImportProgressOf(doc)) return;
-        const done = wordImportDone(doc);
-        recordWordImportProgress(doc, done, done);
-      });
-      complete(mindId);
-      openings.countFromStart(mindId);
+      if (!content.read(mindId, ({ doc }) => doc && wordImportProgressOf(doc))) {
+        complete(mindId);
+        return;
+      }
+      // Its line and that it is over are stored together, or neither: a line gone alone would have
+      // the rest of the file come in at a later start (#5198).
+      content.upgrade(
+        mindId,
+        ({ doc }) => {
+          if (!doc) return;
+          const done = wordImportDone(doc);
+          recordWordImportProgress(doc, done, done);
+        },
+        () => complete(mindId),
+      );
     },
 
     /**

@@ -22,6 +22,8 @@ export const messages = {
   "unreadPlaces.heading": "What Check didn’t read",
   "unreadPlaces.hiddenSheet": "{count} hidden sheets",
   "unreadPlaces.hiddenSheet.one": "1 hidden sheet",
+  "unreadPlaces.hiddenText": "hidden text",
+  "unreadPlaces.hiddenText.one": "hidden text",
   "unreadPlaces.notRead": "Not read: {places}",
   "unreadPlaces.page": "{count} pages",
   "unreadPlaces.page.one": "page {page}",

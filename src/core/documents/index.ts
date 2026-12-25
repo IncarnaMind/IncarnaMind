@@ -121,6 +121,7 @@ import {
 } from "./files";
 import { isHeifPicture } from "./formats/images";
 import { isPackageKind, packageSizeError } from "./formats/zip";
+import { hiddenWordsIn, hiddenWordsOf } from "./hiddenWords";
 import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
@@ -1171,7 +1172,8 @@ export function createDocuments(options: DocumentsOptions) {
   ): Recorded {
     const { contentHash, pages } = result;
     const version = { documentId: row.id, contentHash };
-    const restated = restateQuotes(db, version, pages, options.citedQuotes?.(row.id) ?? [], at);
+    const cited = options.citedQuotes?.(row.id) ?? [];
+    const restated = restateQuotes(db, version, pages, cited, at, hiddenWordsIn(result.parts));
     if (row.keywords_version < OWN_INDEX_CURRENT_SINCE) reindexPassages(row.id);
     const recorded = storeTheRest(row, result, at);
     recordReadAgain(db, row.id, { ...result, readHiddenSheets });
@@ -2019,9 +2021,10 @@ export function createDocuments(options: DocumentsOptions) {
       );
       return unit ? ownPart(toUnitText(unit)).text : null;
     },
-    written: (id) => {
+    written: (id, again) => {
       const row = find(id);
       if (row) emitStatus(toDocument(row));
+      if (row && again && !isPaused(id)) processor.enqueue(jobFor(row, false, true));
     },
     reportError,
   });
@@ -3737,6 +3740,7 @@ export function createDocuments(options: DocumentsOptions) {
     speakersOf,
     restated: (documentId: string, contentHash: string) =>
       restatedQuotesOf(db, documentId, contentHash),
+    hiddenWords: (documentId: string) => hiddenWordsOf(db, documentId),
     ids,
     hasDocumentOutside,
     upgradeKeywordIndex,

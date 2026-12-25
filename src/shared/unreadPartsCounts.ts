@@ -15,6 +15,7 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
   let encodings = 0;
   let inside = 0;
   let damaged = 0;
+  let hiddenText = 0;
   for (const file of files) {
     if (!file.parts) continue;
     hidden += file.parts.hiddenSheets.length;
@@ -24,6 +25,7 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
     }
     sheetCut += file.parts.sheetsNotRead.length;
     damaged += file.parts.damagedSheets?.length ?? 0;
+    if (file.parts.hiddenText) hiddenText += 1;
     if (file.parts.characters) characters += 1;
     else if (file.parts.encoding) encodings += 1;
     inside += (file.parts.attachments?.length ?? 0) + (file.parts.embedded?.length ?? 0);
@@ -52,6 +54,16 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
           t(inside === 1 ? "unread.parts.insideCount.one" : "unread.parts.insideCount.other", {
             count: inside,
           }),
+        ]
+      : []),
+    ...(hiddenText > 0
+      ? [
+          t(
+            hiddenText === 1
+              ? "unread.parts.hiddenTextCount.one"
+              : "unread.parts.hiddenTextCount.other",
+            { count: hiddenText },
+          ),
         ]
       : []),
     ...(hidden > 0

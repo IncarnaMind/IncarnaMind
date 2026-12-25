@@ -44,7 +44,8 @@ export const PICTURE_NODE = "picture";
  * their own. "pageBreak", "footnote" and "endnote" are what a Note imported
  * before #746 holds until it is converted (`PAGE_BREAK_NODE`, `FOOTNOTE_NODE`),
  * and a note the Note's footnote can't hold (a table, someone's tracked
- * change) stays one.
+ * change) stays one. "hidden" is a run of hidden text in the check of a Word
+ * file, whose words no check reads (#5198); a Note reads them as text.
  */
 export type WordAtomKind =
   | "field"
@@ -62,6 +63,7 @@ export type WordAtomKind =
   | "comment"
   | "insertion"
   | "deletion"
+  | "hidden"
   | "bookmark"
   | "range"
   | "sectionBreak"
@@ -84,6 +86,8 @@ export interface WordAtomInfo {
   prompt?: boolean;
   /** A drop-down: its words are one of its own choices (#5137). */
   choice?: boolean;
+  /** In the check of a file, the hidden words in it, which `label` leaves out (#5198). */
+  hidden?: string;
   /** A bookmark's name. */
   name?: string;
   /**
