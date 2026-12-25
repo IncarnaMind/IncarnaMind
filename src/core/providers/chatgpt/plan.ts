@@ -15,16 +15,16 @@ import type {
   ChatGptSignOutResult,
   PastedAddressResult,
 } from "../../api";
-import { SecretStorageError } from "../../errors";
+import { SecretStorageError, SecretsFileDamagedError } from "../../errors";
 import { DEFAULT_SIGN_IN_TIMEOUT_MS, OAuthFlowError } from "../../oauth";
+import { pastedAddressResult, type RefreshLock } from "../../oauthAccount";
+import type { Secrets } from "../../secrets";
+import type { SettingsStore } from "../../settings";
 import {
-  pastedAddressResult,
-  type RefreshLock,
+  isSignInStoreHeld,
   SignInRecordUnreadableError,
   SignInStoreUnreadableError,
-} from "../../oauthAccount";
-import { isSecretsFileUnread, type Secrets } from "../../secrets";
-import type { SettingsStore } from "../../settings";
+} from "../../signInUnreadable";
 import { ChatGptOtherAccountError, ChatGptPlanNotAllowedError } from "./errors";
 import { CHATGPT_PLAN_BASE_URL, KNOWN_PLAN_MODELS, listPlanModels } from "./planEndpoint";
 import { createPlanLimits } from "./planLimits";
@@ -56,7 +56,9 @@ function signInError(error: unknown): { kind: ChatGptSignInErrorKind; message: s
     return { kind: error.reason === "port-in-use" ? "failed" : error.reason, message };
   }
   if (error instanceof SecretStorageError) return { kind: "secret-storage", message };
-  if (error instanceof SignInStoreUnreadableError || isSecretsFileUnread(error)) {
+  // "Failed" offers to try again, which is what a file held for a moment needs.
+  if (isSignInStoreHeld(error)) return { kind: "failed", message };
+  if (error instanceof SignInStoreUnreadableError || error instanceof SecretsFileDamagedError) {
     return { kind: "store-unreadable", message };
   }
   if (error instanceof SignInRecordUnreadableError) return { kind: "record-unreadable", message };

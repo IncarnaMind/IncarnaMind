@@ -7,16 +7,11 @@
  */
 import type { Keychain } from "./adapters";
 import type { SecretStorageStatus } from "./api";
-import { SecretStorageError, SecretsFileDamagedError } from "./errors";
-import { isHeldToRead } from "./heldFile";
+import { SecretStorageError } from "./errors";
 import type { SettingsStore } from "./settings";
 
 /** A per-device value: accepting plain-text storage on one machine says nothing about another. */
 const PLAIN_TEXT_ACCEPTED = "plainTextSecretsAccepted";
-
-/** The whole file couldn't be read, damaged or held by another program, so it says nothing about one secret. */
-export const isSecretsFileUnread = (error: unknown): boolean =>
-  error instanceof SecretsFileDamagedError || isHeldToRead(error);
 
 export type Secrets = ReturnType<typeof createSecrets>;
 
