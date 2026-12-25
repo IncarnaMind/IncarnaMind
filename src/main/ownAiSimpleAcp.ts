@@ -125,7 +125,7 @@ export async function executeSimpleAcpOwn(
     });
   } catch (error) {
     if (request.signal.aborted) throw error;
-    if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+    if (error instanceof StalledError) return { kind: "failed", reason: error.reason };
     if (signal.aborted) return { kind: "failed", reason: "timeout" };
     if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
     request.trace?.current()?.record("error", traceError(error));
@@ -173,7 +173,7 @@ export async function executeSimpleAcpCheck(
     });
   } catch (error) {
     if (request.signal.aborted) throw error;
-    if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+    if (error instanceof StalledError) return { kind: "failed", reason: error.reason };
     if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
     request.trace?.current()?.record("error", traceError(error));
     console.warn(

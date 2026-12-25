@@ -164,6 +164,10 @@ function fieldsOf(value: unknown, path: string[] = []): string[][] {
   ]);
 }
 
+const kindOf = (value: unknown) =>
+  value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+
+/** `pick` counts through the message's fields, and then again for each other type one can have. */
 function changed(message: object, pick: number, how: "gone" | "other"): object {
   const copy = structuredClone(message) as Record<string, unknown>;
   const paths = fieldsOf(copy);
@@ -174,11 +178,11 @@ function changed(message: object, pick: number, how: "gone" | "other"): object {
   const last = path.at(-1) ?? "";
   if (how === "gone") delete holder[last];
   else {
-    const was = holder[last];
+    const was = kindOf(holder[last]);
     const others = [null, 7, "seven", ["seven"], { seven: 7 }, true].filter(
-      (other) => typeof other !== typeof was || Array.isArray(other) !== Array.isArray(was),
+      (other) => kindOf(other) !== was,
     );
-    holder[last] = others[pick % others.length];
+    holder[last] = others[Math.floor(pick / paths.length) % others.length];
   }
   return copy;
 }
@@ -193,6 +197,8 @@ export class Request {
   /** The faults that came to pass. */
   readonly done: Fault[] = [];
   readonly labels: string[] = [];
+  /** What each message holds, as the paths a fault can break. */
+  readonly fields: string[][][] = [];
 
   constructor(readonly faults: readonly Fault[] = []) {}
 
@@ -202,8 +208,9 @@ export class Request {
     return fault;
   }
 
-  message(label: string) {
+  message(label: string, message: object) {
     this.labels.push(label);
+    this.fields.push(fieldsOf(message));
     return this.take("message", this.sent++) as (Fault & { on: "message" }) | undefined;
   }
 
@@ -216,12 +223,36 @@ export class Request {
   }
 }
 
+/** What it says once its service failed it. */
+export interface Failed {
+  says: object[];
+  /** It tries again and never gives up by itself: `says` holds a few minutes of that. */
+  triesOn?: true;
+  /** What it says once it gave up, minutes later. */
+  gaveUp?: object[];
+}
+
+/** It asks its AI for nothing while a call or an ask of its own is open. */
+const OPEN: ReadonlySet<string> = new Set([
+  "call starts",
+  "call",
+  "call ends",
+  "own call",
+  "asks",
+  "own call ends",
+]);
+
 export interface WireEvents {
   request(): Request;
   /** The User's side of a fault: Stop, or their Note deleted or changed meanwhile. */
   host(what: string): Promise<void>;
-  /** The program's own way to say, in place of `message`, that its service ended the request. */
-  service(what: "limit" | "signed-out" | "offline", message: object): object[];
+  /**
+   * The program's own way to say, in place of `message`, that its service ended the request; null
+   * while it hasn't asked its service for anything, and says `message` as ever.
+   */
+  service(what: "limit" | "signed-out" | "offline", message: object): Failed | null;
+  /** Called again each time minutes pass, for as long as this request is the one under way. */
+  minutes(again: () => void): void;
   /** An event of the program's that IncarnaMind doesn't know, harmless. */
   stranger(words: string): object;
   /** Whether it says and does nothing from now on, still running. */
@@ -233,6 +264,8 @@ export interface WireEvents {
 export class Wire {
   private held: object | null = null;
   private halted = false;
+  /** Its service fails it as soon as it is asked for something in this request. */
+  private later: { request: Request; what: "limit" | "signed-out" | "offline" } | null = null;
 
   constructor(
     readonly child: ProgramProcess,
@@ -266,21 +299,27 @@ export class Wire {
 
   async send(message: object, label = ""): Promise<void> {
     if (this.halted || this.child.over) await never();
-    const fault = this.events.request().message(label);
+    const request = this.events.request();
+    const fault = request.message(label, message);
+    const later = this.later?.request === request ? this.later.what : null;
     const text = line(message);
     const before = this.held;
     if (before) this.events.silent(false);
     this.held = null;
-    if (fault) await this.broken(fault, message, text);
+    if (fault) await this.broken(fault, message, label);
+    else if (later) await this.service(later, message, label);
     else this.write(text);
     if (before) this.write(line(before));
+    // Stopped meanwhile, as with the app that closed: it does nothing more.
+    if (this.child.over) await never();
   }
 
   private async broken(
     fault: Fault & { on: "message" },
     message: object,
-    text: string,
+    label: string,
   ): Promise<void> {
+    const text = line(message);
     switch (fault.what) {
       case "dies":
         this.child.exit(1);
@@ -344,19 +383,37 @@ export class Wire {
         setTimeout(() => this.held === message && this.events.silent(true), 50);
         return;
       case "reaches its limit":
-        return this.service("limit", message);
+        return this.service("limit", message, label);
       case "is signed out":
-        return this.service("signed-out", message);
+        return this.service("signed-out", message, label);
       case "loses the network":
-        return this.service("offline", message);
+        return this.service("offline", message, label);
       default:
         await this.events.host(fault.what);
         this.write(text);
     }
   }
 
-  private service(what: "limit" | "signed-out" | "offline", message: object): Promise<never> {
-    for (const each of this.events.service(what, message)) this.write(line(each));
+  private async service(
+    what: "limit" | "signed-out" | "offline",
+    message: object,
+    label: string,
+  ): Promise<void> {
+    const waits = what === "offline" && OPEN.has(label);
+    const failed = waits ? null : this.events.service(what, message);
+    this.later = failed ? null : { request: this.events.request(), what };
+    if (!failed) return this.write(line(message));
+    const say = (messages: object[]) => {
+      for (const each of messages) this.write(line(each));
+    };
+    say(failed.says);
+    if (failed.triesOn || failed.gaveUp) {
+      this.events.minutes(() => {
+        say(failed.gaveUp ?? failed.says);
+        if (failed.gaveUp) this.events.minutes(() => undefined);
+      });
+      this.events.silent(true);
+    }
     // The request is over, not the program, which waits for the next one.
     return never();
   }
