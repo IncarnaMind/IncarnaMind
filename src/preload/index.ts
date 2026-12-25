@@ -3,7 +3,7 @@
  * Runs sandboxed with context isolation: the renderer gets these functions and
  * nothing else from Node or Electron.
  */
-import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import {
   type CoreApi,
   type CoreBridge,
@@ -163,6 +163,9 @@ const files: FilesBridge = {
   setPictureViewer: (open) => send(FILES_CHANNELS.pictureViewer, open),
   setEditMenu: (state) => send(FILES_CHANNELS.editMenu, state),
   paste: () => send(FILES_CHANNELS.paste),
+  spellingOf: (word) =>
+    webFrame.isWordMisspelled(word) ? webFrame.getWordSuggestions(word) : null,
+  addToDictionary: (word) => send(FILES_CHANNELS.addToDictionary, word),
   setExportMenu: (mindName) => send(FILES_CHANNELS.exportMenu, mindName),
   setExamplesRemoved: (removed) => send(FILES_CHANNELS.examplesRemoved, removed),
   titleBar: titleBarOf(process.platform),
