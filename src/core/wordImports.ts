@@ -89,6 +89,7 @@ import {
 } from "./wordCitationRestore";
 import { earlierDraftOf, likelyOrigin } from "./wordFileOwner";
 import { applyLook, clearLook, type LookPlan, planLook } from "./wordLookBackfill";
+import { createWordPackageOpenings } from "./wordPackageOpenings";
 import { convertWordParts, needsPartsConverted } from "./wordParts";
 
 /** The folder in the data folder that keeps imported Word packages. */
@@ -245,20 +246,7 @@ export function createWordImports(options: WordImportsOptions) {
     });
   };
   let closed = false;
-  /**
-   * Counts an opening of a Note's package before it is read, one with it (`openings`), so that a
-   * package that stops the app isn't opened at every start (#5195). False after the second.
-   */
-  const countOpening = (mindId: string): boolean =>
-    db.get(
-      `UPDATE word_packages SET openings = openings + 1
-       WHERE mind_id = ? AND deleted_at IS NULL AND openings < 2 RETURNING id`,
-      [mindId],
-    ) !== undefined;
-  const countFromStart = (mindId: string) =>
-    db.run("UPDATE word_packages SET openings = 0 WHERE mind_id = ? AND deleted_at IS NULL", [
-      mindId,
-    ]);
+  const openings = createWordPackageOpenings({ db, log });
   /** The file the import screen checked last, read whole, so importing it doesn't read it again. */
   let checked: ReadFile | null = null;
 
@@ -612,11 +600,8 @@ export function createWordImports(options: WordImportsOptions) {
         )
         .filter(({ mind_id: mindId }) => only === undefined || only.includes(mindId));
       for (const { mind_id: mindId, sha256 } of unfinished) {
-        if (only !== undefined) countFromStart(mindId);
-        if (!countOpening(mindId)) {
-          log.error("word.import.leftStopped", { mindId });
-          continue;
-        }
+        if (only !== undefined) openings.countFromStart(mindId);
+        if (!openings.opened(mindId)) continue;
         const resumed = (async () => {
           const bytes = await readFile(packagePath(sha256));
           const wordDoc = await readFor(mindId, bytes, closedToResume);
@@ -632,7 +617,7 @@ export function createWordImports(options: WordImportsOptions) {
           going,
           mindId,
           resumed.catch((error: unknown) => {
-            if (!closed) countFromStart(mindId);
+            if (!closed) openings.countFromStart(mindId);
             log.error("word.import.resumeFailed", {
               error: error instanceof Error ? error.name : "unknown",
             });
@@ -835,7 +820,7 @@ export function createWordImports(options: WordImportsOptions) {
 
     /** Stops writing Blocks: each import goes on from where it got to at the next start. */
     close(): void {
-      if (!closed) for (const mindId of going.keys()) countFromStart(mindId);
+      if (!closed) for (const mindId of going.keys()) openings.countFromStart(mindId);
       closed = true;
     },
 

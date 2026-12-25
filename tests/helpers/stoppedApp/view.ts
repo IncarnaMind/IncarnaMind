@@ -65,7 +65,8 @@ export async function settled(core: Core, cleared?: World["places"]): Promise<st
 /**
  * Waits until the start has looked at each file: at one that changed while the app was away, and,
  * for what this version stores of a file besides its text, at one an older version read. What still
- * isn't after 20 seconds, in words.
+ * isn't after 20 seconds, in words. One put aside, as the app stopped twice with it open, isn't
+ * looked at before Retry.
  */
 export async function catchingUp({ dataDir }: World["places"]): Promise<string[]> {
   const db = openDatabase(join(dataDir, DATABASE_FILE));
@@ -76,7 +77,8 @@ export async function catchingUp({ dataDir }: World["places"]): Promise<string[]
       const left = db
         .all<{ name: string; path: string; seenMs: number | null; behind: number }>(
           `SELECT name, path, file_mtime_ms AS seenMs, metadata_version < ? AS behind FROM documents
-           WHERE deleted_at IS NULL AND file_status = 'available'`,
+           WHERE deleted_at IS NULL AND file_status = 'available'
+             AND failure_reason IS NOT 'app-stopped'`,
           [BigInt(METADATA_CURRENT_SINCE)],
         )
         .filter(({ path, seenMs, behind }) => behind || isLater(path, seenMs));
@@ -233,7 +235,8 @@ export async function viewOf({ core, places }: World): Promise<View> {
   const names = count(documents.map((each) => each.name.replace(/^转写稿 · /, "Transcript · ")));
   for (const [at, document] of documents.entries()) {
     const annotations = await core.listAnnotations(document.id);
-    const text = document.status === "ready" ? await core.readDocumentText(document.id) : null;
+    const kept = document.status === "ready" || document.failure?.reason === "app-stopped";
+    const text = kept ? await core.readDocumentText(document.id) : null;
     view.documents[names[at] ?? ""] = {
       folder: folderName(filed.get(document.id) ?? null),
       status: document.failure

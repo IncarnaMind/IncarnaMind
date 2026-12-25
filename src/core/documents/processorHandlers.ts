@@ -25,6 +25,8 @@ export interface ProcessorHandlers {
   onStart(job: ProcessingJob, warm: boolean): ProcessingJob | undefined;
   /** A job goes to a worker, which opens its file next: the last moment to write that it is open. */
   onOpen(job: WorkerJob): void;
+  /** What `onStart` or `onOpen` had to write was refused: the job is dropped, its file not opened. */
+  onRefused(job: WorkerJob, error: unknown): void;
   /** A job is over, its result told, or put off: its file isn't open any more. */
   onClosed(job: WorkerJob): void;
   /**

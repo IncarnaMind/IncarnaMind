@@ -9,7 +9,7 @@ import { readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { updateYFragment } from "@tiptap/y-tiptap";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   type Core,
@@ -29,6 +29,7 @@ import {
   wordSourceOf,
 } from "../../src/shared/wordFiles";
 import { createTempDataFolder, nextTurn, queryDatabase, startCore } from "../helpers/core";
+import { fillDisk } from "../helpers/fullDisk";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind, shownWithChanges } from "../helpers/minds";
 import { encryptedOfficeFile, legacyOfficeFile } from "../helpers/office";
@@ -889,6 +890,33 @@ describe("a long document", () => {
     for (let turn = 0; turn < 30; turn++) await nextTurn();
     expect(blocksOf(client)).toHaveLength(had);
     expect(packages()).toEqual([{ openings: 2, completed_at: null }]);
+  });
+
+  // protects=the app starts and quits on a full disk with an import left half made, and goes on with it once there is space; fails_when=the start or the quit throws, or the import is given up
+  test("an import left half made waits while the disk is full (#5195)", async () => {
+    const dataDir = await createTempDataFolder();
+    const path = await saveFile(dataDir, "租约 Lease.docx", longDocument(60));
+    const first = startCore(dataDir);
+    const result = await first.importWordFile({ path, origin: "own" });
+    if (!result.ok) throw new Error(result.refusal);
+    first.close();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const fullAsItQuits of [false, true, false]) {
+      const free = fullAsItQuits ? undefined : fillDisk(dataDir);
+      const core = startCore(dataDir);
+      expect((await core.listMinds()).map(({ id }) => id)).toContain(result.mind.id);
+      const full = free ?? fillDisk(dataDir);
+      await core.close();
+      full();
+    }
+    const last = startCore(dataDir);
+    await importDone(await connectToMind(last, result.mind.id));
+    expect(
+      queryDatabase<{ completed_at: string | null }>(
+        dataDir,
+        "SELECT completed_at FROM word_packages",
+      )[0]?.completed_at,
+    ).not.toBeNull();
   });
 });
 

@@ -3,11 +3,9 @@
  * instead of staying "being read", and is read again by itself, less and less often, until its
  * text is kept. The refusal may be all a full disk lets us say, so it is held here too.
  */
+import { createWriteRest } from "../refusedWrites";
 import type { Database } from "../storage";
 import { unsavedReason } from "../unsavedChanges";
-
-const FIRST_WAIT_MS = 30_000;
-const LONGEST_WAIT_MS = 10 * 60_000;
 
 interface Row {
   id: string;
@@ -26,23 +24,9 @@ export function createRefusedReads(deps: {
   reportError(error: unknown): void;
 }) {
   const refused = new Map<string, string>();
-  let wait = FIRST_WAIT_MS;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  const plan = () => {
-    if (timer !== null || refused.size === 0) return;
-    timer = setTimeout(() => {
-      timer = null;
-      wait = Math.min(wait * 2, LONGEST_WAIT_MS);
-      try {
-        for (const id of [...refused.keys()]) deps.readAgain(id);
-      } catch (error) {
-        if (unsavedReason(error) === "other") deps.reportError(error);
-        plan();
-      }
-    }, wait);
-    timer.unref?.();
-  };
+  const rest = createWriteRest(() => {
+    for (const id of [...refused.keys()]) deps.readAgain(id);
+  }, deps.reportError);
 
   return {
     add(documentId: string, error: unknown): void {
@@ -60,7 +44,7 @@ export function createRefusedReads(deps: {
       }
       refused.set(documentId, message);
       deps.announce(documentId);
-      if (unsavedReason(error) !== "other") plan();
+      if (unsavedReason(error) !== "other") rest.begin();
     },
     /** It is queued again, or gone. */
     forget(documentId: string): void {
@@ -68,7 +52,7 @@ export function createRefusedReads(deps: {
     },
     stored(documentId: string): void {
       refused.delete(documentId);
-      wait = FIRST_WAIT_MS;
+      rest.written();
     },
     /** The row as it is told: failed, when the failure itself couldn't be written. */
     shown<T extends Row>(row: T): T {
@@ -83,7 +67,7 @@ export function createRefusedReads(deps: {
           };
     },
     close(): void {
-      if (timer !== null) clearTimeout(timer);
+      rest.end();
       refused.clear();
     },
   };

@@ -31,6 +31,12 @@ export function takeNextJob(
   return under.some(({ job }) => job.task !== "table") ? undefined : queue.shift();
 }
 
+/** Picks the next job that writes nothing: a text the User waits for. */
+export function takeTextJob(queue: WorkerJob[]): WorkerJob | undefined {
+  const at = queue.findIndex((job) => job.task === "text");
+  return at === -1 ? undefined : queue.splice(at, 1)[0];
+}
+
 /** Upgrades an already-queued processing job for `documentId` to priority in place (#462). */
 export function prioritizeQueuedJob(queue: WorkerJob[], documentId: string): boolean {
   const job = queue.find((each) => each.task === "process" && each.documentId === documentId);

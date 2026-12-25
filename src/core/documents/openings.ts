@@ -1,3 +1,4 @@
+import { isRefusedWrite } from "../refusedWrites";
 import type { Database } from "../storage";
 import { NOT_STOPPED } from "./libraryHelpers";
 
@@ -10,9 +11,11 @@ const STOPPED_MESSAGE = "The app stopped while it was being read.";
  * number of jobs had the file (`countStops`). The end of one job doesn't clear the stops while
  * another still waits for the file, as that one may be what stops the app.
  */
-export function createOpenings(db: Database) {
+export function createOpenings(db: Database, reportError: (error: unknown) => void) {
   /** What has a file open now, a job or the like, and whose file it is. */
   const open = new Map<object, string>();
+  /** The files whose mark is on disk: one that couldn't be taken off is with the next that can. */
+  const marked = new Set<string>();
   const waits: ((documentId: string) => boolean)[] = [];
   const isOpen = (documentId: string) => [...open.values()].includes(documentId);
   const mark = (documentId: string, opened: boolean) =>
@@ -23,12 +26,23 @@ export function createOpenings(db: Database) {
     if (!stopped || isOpen(documentId) || waits.some((waitsFor) => waitsFor(documentId))) return;
     db.run("UPDATE documents SET stops = 0 WHERE id = ?", [documentId]);
   };
+  const takeMarksOff = (): void => {
+    for (const id of [...marked].filter((each) => !isOpen(each))) {
+      mark(id, false);
+      marked.delete(id);
+      rested(id);
+    }
+  };
   const closed = (by: object): void => {
     const documentId = open.get(by);
     if (documentId === undefined) return;
     open.delete(by);
-    if (!isOpen(documentId)) mark(documentId, false);
-    rested(documentId);
+    try {
+      takeMarksOff();
+      rested(documentId);
+    } catch (error) {
+      reportError(error);
+    }
   };
 
   return {
@@ -39,15 +53,32 @@ export function createOpenings(db: Database) {
     /** Whether the app may open a Document's file by itself. In a query it is `NOT_STOPPED`. */
     mayOpen: (documentId: string): boolean =>
       db.get(`SELECT 1 FROM documents WHERE id = ? AND ${NOT_STOPPED}`, [documentId]) !== undefined,
+    /** Throws when the mark can't be written: the file isn't to be opened then. */
     opened(by: object, documentId: string): void {
       if (open.has(by)) return;
-      if (!isOpen(documentId)) mark(documentId, true);
+      if (!marked.has(documentId)) mark(documentId, true);
+      marked.add(documentId);
       open.set(by, documentId);
     },
     /** Told once what the job came to is stored: only then does it no longer wait for the file. */
     closed,
     /** The last of a Document is stored after its job let go of the file. */
     rested,
+    /**
+     * At a start, once every kind of job is told of: a stop counts no longer for a file that nothing
+     * waits for, as no job would ever say that it is done with it.
+     */
+    restAll(): void {
+      const stopped = db.all<{ id: string }>(
+        `SELECT id FROM documents WHERE deleted_at IS NULL AND stops > 0 AND ${NOT_STOPPED}`,
+      );
+      try {
+        for (const { id } of stopped) rested(id);
+      } catch (error) {
+        if (!isRefusedWrite(error)) throw error;
+        reportError(error);
+      }
+    },
     /** The User asks for the file again, or it changed: its pictures may be looked for again too. */
     forget(documentId: string): void {
       db.run("UPDATE documents SET stops = 0 WHERE id = ?", [documentId]);
@@ -59,7 +90,12 @@ export function createOpenings(db: Database) {
     },
     /** The app ends in good order: nothing open now is what stopped it. */
     putAllOff(): void {
-      for (const by of [...open.keys()]) closed(by);
+      open.clear();
+      try {
+        takeMarksOff();
+      } catch (error) {
+        reportError(error);
+      }
     },
   };
 }

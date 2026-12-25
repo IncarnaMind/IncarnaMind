@@ -1,5 +1,6 @@
 import type { DocumentKind } from "../api";
 import { writeFileReference } from "../referenceRecords/store";
+import { createWriteRest, isRefusedWrite } from "../refusedWrites";
 import type { Database } from "../storage";
 import { storedFileProperties } from "./fileProperties";
 import { NOT_STOPPED } from "./libraryHelpers";
@@ -27,6 +28,7 @@ export interface MetadataFillOptions {
   firstUnit(documentId: string, contentHash: string): string | null;
   /** A Document has its file's metadata now. */
   written(documentId: string): void;
+  reportError(error: unknown): void;
 }
 
 /**
@@ -47,9 +49,10 @@ export function createMetadataFill(options: MetadataFillOptions) {
   const skipped = new Set<string>();
   /** Whether a metadata job is queued or under way: there is at most one. */
   let queued = false;
+  const rest = createWriteRest(() => readNext(), options.reportError);
 
   function readNext(): void {
-    if (options.isClosed() || queued) return;
+    if (options.isClosed() || queued || rest.resting()) return;
     const row = db.get<Waiting>(
       `SELECT d.id, d.kind, d.path, d.content_hash, d.stops FROM documents d
        WHERE d.deleted_at IS NULL AND ${OLDER}
@@ -73,18 +76,26 @@ export function createMetadataFill(options: MetadataFillOptions) {
     });
   }
 
+  function refused(): void {
+    queued = false;
+    rest.begin();
+  }
+
   return {
     readNext,
+    close: rest.end,
     /** Whether a Document's metadata is still to be read, now or at a later start. */
     waitsFor: (documentId: string): boolean =>
       db.get(`SELECT 1 FROM documents d WHERE d.id = ? AND ${OLDER}`, [documentId, ...CURRENT]) !==
       undefined,
+    /** A write its job needs was refused: the same Document is read after a rest. */
+    refused,
     /** What a metadata job came to. */
     read(job: MetadataJob, result: MetadataResult): void {
       queued = false;
       if (result.outcome === "read") {
         // Only for the version read, and unless processing it again read it meanwhile.
-        const written = db.transaction(() => {
+        const store = () => {
           const at = now();
           const updated = db.get<{ id: string }>(
             `UPDATE documents SET creation_date = ?, title = ?, file_properties = ?, saved_from = ?,
@@ -105,7 +116,15 @@ export function createMetadataFill(options: MetadataFillOptions) {
           );
           if (updated) writeFileReference(db, job.documentId, result.reference, at);
           return updated !== undefined;
-        });
+        };
+        let written: boolean;
+        try {
+          written = db.transaction(store);
+        } catch (error) {
+          if (isRefusedWrite(error)) refused();
+          throw error;
+        }
+        rest.written();
         // Its reference record is new, whatever else was found.
         if (written) options.written(job.documentId);
       } else {

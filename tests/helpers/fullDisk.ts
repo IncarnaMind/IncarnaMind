@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { vi } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 
@@ -24,4 +25,16 @@ export function fillDisk(dataDir: string, only?: readonly string[]) {
     for (const trigger of triggers) db.run(`DROP TRIGGER "${trigger}"`);
     db.close();
   };
+}
+
+const RESTS_MS = [30_000, 60_000, 120_000, 240_000, 480_000, 600_000];
+
+/** Has work that rests after a refused write go on after `ms`; `vi.restoreAllMocks` undoes it. */
+export function shortRests(ms = 300): void {
+  const real = globalThis.setTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+    run: () => void,
+    wait?: number,
+    ...given: unknown[]
+  ) => real(run, RESTS_MS.includes(wait ?? 0) ? ms : wait, ...given)) as typeof setTimeout);
 }

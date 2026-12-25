@@ -31,6 +31,7 @@ import { openDatabase } from "../../src/core/storage";
 import { PNG } from "../helpers/citedPages";
 import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { fillDisk, shortRests } from "../helpers/fullDisk";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
@@ -399,4 +400,140 @@ describe("a file that stops the app in two of its jobs", { timeout: 60_000 }, ()
     await begin(library.dataDir);
     await isDone(library.dataDir, library.bad);
   });
+});
+
+const setRow = (dataDir: string, { id }: Document, set: string) => {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  db.run(`UPDATE documents SET ${set} WHERE id = ?`, [id]);
+  db.close();
+};
+
+describe("a stop with a file open that nothing is left to do for", { timeout: 60_000 }, () => {
+  // protects=a stop doesn't count against a file for good, so another much later doesn't put it aside; fails_when=stops stays 1 where no job waits for the file
+  test.each(["English", "中文"] as const)("counts no longer (%s)", async (language) => {
+    const library = await libraryWith("docx", language, []);
+    for (let stop = 1; stop <= 3; stop++) {
+      setRow(library.dataDir, library.bad, "opened = 1");
+      const core = await begin(library.dataDir);
+      await isDone(library.dataDir, library.bad);
+      expect((await now(core, library.bad)).failure).toBeNull();
+      core.close();
+    }
+  });
+
+  // protects=a file put aside after two stops still waits for Retry at each later start; fails_when=a start clears its stops because nothing waits for it
+  test("leaves a file that was put aside as it is", async () => {
+    const library = await libraryWith("docx", "中文", []);
+    setRow(library.dataDir, library.bad, "opened = 1, stops = 1");
+    for (let start = 1; start <= 2; start++) {
+      const core = await begin(library.dataDir);
+      expect((await now(core, library.bad)).failure).toMatchObject({ reason: "app-stopped" });
+      expect(rowOf(library.dataDir, library.bad)).toMatchObject({ stops: 2 });
+      core.close();
+    }
+    await isAside(library);
+  });
+});
+
+describe("a job of its own whose writes are refused", { timeout: 60_000 }, () => {
+  const JOBS: [Kind, Job, Language][] = [
+    ["docx", "text", "English"],
+    ["pdf", "recognised", "中文"],
+    ["docx", "metadata", "中文"],
+    ["docx", "pictures", "English"],
+    ["pdf", "cited", "中文"],
+    ["docx", "cited", "English"],
+  ];
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const allDone = async ({ dataDir, bad, others }: Library) => {
+    for (const each of [bad, ...others]) await isDone(dataDir, each);
+  };
+
+  // protects=the app answers on a full disk with a file waiting to be opened, opens none it can't mark, and goes on once there is space; fails_when=the job asks for its next turn at once, or stops for good
+  test.each(JOBS)(
+    "%s, %s: answers and goes on, full as it starts (%s)",
+    async (kind, job, language) => {
+      const library = await libraryWith(kind, language, [job]);
+      // Told to be read again at an earlier start: a start that can't write that doesn't come up.
+      if (job === "text" || job === "recognised")
+        for (const each of [library.bad, ...library.others])
+          setRow(library.dataDir, each, "status = 'queued'");
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      shortRests();
+      const free = fillDisk(library.dataDir);
+      const opened: string[] = [];
+      const core = await begin(library.dataDir, (_, file) => opened.push(file));
+      await pause(1_000);
+      expect(await core.listDocuments()).toHaveLength(3);
+      expect(opened).toEqual([]);
+      free();
+      await allDone(library);
+    },
+  );
+
+  // protects=what a job read is stored once there is space, though the disk filled as it had the file open; fails_when=the file is opened over and over, is left out for good, or its mark stays
+  test.each(JOBS)(
+    "%s, %s: answers and goes on, full as it reads (%s)",
+    async (kind, job, language) => {
+      const library = await libraryWith(kind, language, [job]);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      shortRests();
+      let free: (() => void) | undefined;
+      let opened = 0;
+      const core = await begin(library.dataDir, () => {
+        opened++;
+        free ??= fillDisk(library.dataDir);
+      });
+      await vi.waitFor(() => expect(free).toBeDefined(), 8_000);
+      await pause(1_000);
+      expect(await core.listDocuments()).toHaveLength(3);
+      expect(opened).toBeLessThan(10);
+      free?.();
+      await allDone(library);
+    },
+  );
+
+  // protects=a file whose job is done, but that couldn't be written to be closed, doesn't count as open in a later stop; fails_when=its mark is tried once only
+  test.each(["English", "中文"] as const)(
+    "takes a mark off later that it couldn't at once (%s)",
+    async (language) => {
+      const library = await libraryWith("docx", language, ["metadata"]);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const db = openDatabase(join(library.dataDir, DATABASE_FILE));
+      db.run(`CREATE TRIGGER kept_open BEFORE UPDATE OF opened ON documents WHEN NEW.opened = 0
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+      const core = await begin(library.dataDir);
+      await vi.waitFor(
+        () =>
+          expect(rowOf(library.dataDir, library.bad)).toMatchObject({
+            metadata_version: METADATA_VERSION,
+            opened: 1,
+          }),
+        8_000,
+      );
+      db.run("DROP TRIGGER kept_open");
+      db.close();
+      core.close();
+      expect(rowOf(library.dataDir, library.bad)).toMatchObject({ opened: 0, stops: 0 });
+    },
+  );
+
+  // protects=quitting on a full disk with a file open ends whole, and the next start reads it; fails_when=the quit throws, or the file is put aside or its pictures left out for good
+  test.each(JOBS)(
+    "%s, %s: quits and is done at the next start (%s)",
+    async (kind, job, language) => {
+      const library = await libraryWith(kind, language, [job]);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      let free: (() => void) | undefined;
+      const core = await begin(library.dataDir, () => {
+        free ??= fillDisk(library.dataDir);
+      });
+      await vi.waitFor(() => expect(free).toBeDefined(), 8_000);
+      await pause(300);
+      await core.close();
+      free?.();
+      await begin(library.dataDir);
+      await allDone(library);
+    },
+  );
 });
