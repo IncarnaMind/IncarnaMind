@@ -54,6 +54,7 @@ import { currentTask } from "../../runs/current";
 import { sentencesToWatch } from "./checkedWords";
 import { askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
+import { landResult, takeWatchedViewsBack, viewKept } from "./landingKeep";
 import {
   type CheckOutcome,
   type CheckRuns,
@@ -69,7 +70,6 @@ import {
   checkText,
   everySentence,
   markedSentences,
-  markSentence,
   recordReadingOf,
   type SelectedSentence,
   selectedSentences,
@@ -341,7 +341,8 @@ export function createContradictionWatch(options: WatchOptions) {
         return Boolean(marked);
       }
       if (result.verdict !== "contradicted") {
-        unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
+        if (!viewKept(sentence))
+          unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
         return true;
       }
       const check: ClaimCheckAttributes = checkingMark({
@@ -356,12 +357,7 @@ export function createContradictionWatch(options: WatchOptions) {
         ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),
       });
       const pending = check;
-      markSentence(
-        sentence.element,
-        sentence.from,
-        sentence.to,
-        options.withResult(pending, result, at, blocks, mindId, claim.text),
-      );
+      landResult(sentence, options.withResult(pending, result, at, blocks, mindId, claim.text));
       return true;
     });
     if (kept) {
@@ -659,10 +655,13 @@ export function createContradictionWatch(options: WatchOptions) {
       },
       signal: AbortSignal,
     ): Promise<CheckSentencesResult> {
-      const ready = plan(input.mindId, [{ from: input.from, to: input.to }, ...(input.more ?? [])]);
+      const stretches = [{ from: input.from, to: input.to }, ...(input.more ?? [])];
+      const ready = plan(input.mindId, stretches);
       if (ready.kind !== "ready") return ready;
       const model = await options.prepare(input.model ?? options.defaultModel());
       if (!model.ok) return model.result;
+      if (signal.aborted) return { kind: "cancelled" };
+      content.edit(input.mindId, (blocks) => takeWatchedViewsBack(blocks, stretches));
       const outcome = await check(input.mindId, input.requestId, ready, model.prepared, signal);
       if (signal.aborted) return { kind: "cancelled" };
       return {

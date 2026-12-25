@@ -825,7 +825,7 @@ const marksOfBlock = cachedPerBlockByRow(
 );
 
 /** Every check's mark in one of a Block's paragraphs or charts, in order. */
-const marksOfElement = perElement((element): readonly MarkedSentence[] => {
+export const marksOfElement = perElement((element): readonly MarkedSentence[] => {
   const found = new Map<string, MarkedSentence>();
   const counts = (check: unknown) => !isFootnote(element) || madeForFootnote(check);
   const add = (raw: unknown, from: number, to: number, check = readClaimCheck(raw)) => {

@@ -3,7 +3,7 @@ name: Run named specs
 # The smoke specs a change touched, on a clean GitHub-hosted machine, so they need not run on your
 # computer: Actions › Run named specs › Run workflow, or `node scripts/run-specs.mjs`
 # (docs/agents/checks.md). Apart from ci.yml, so a run never blocks or replaces a required check.
-# Nightly (nightly.yml) and the Windows sweep (windows-sweep.yml) run their specs through it too.
+# Nightly (nightly.yml) and the smoke sweep (smoke-sweep.yml) run their specs through it too.
 on:
   workflow_call:
     inputs:

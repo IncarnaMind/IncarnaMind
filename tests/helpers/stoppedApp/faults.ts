@@ -1,12 +1,14 @@
 /**
  * Every write a process makes, counted in one place, so a test can end the process at one of them
  * or have it fail (#5195): the statements that change a database, and the calls that change files.
+ * Reads of files are counted and refused by `busyFiles.mjs`, in every thread.
  */
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
+import { getEnvironmentData } from "node:worker_threads";
 
 export type Fault =
   /** The process ends at once, as with a power switch, before, halfway through or after its write. */
@@ -14,7 +16,9 @@ export type Fault =
   /** The disk is full for `writes` writes from this one. */
   | { kind: "full"; at: number; writes: number }
   /** Another program holds the file for `writes` writes from this one. */
-  | { kind: "held"; at: number; writes: number };
+  | { kind: "held"; at: number; writes: number }
+  /** Another program holds the files for `reads` reads of files from this one. */
+  | { kind: "busy"; at: number; reads: number };
 
 type Call = (this: unknown, ...args: never[]) => unknown;
 
@@ -44,9 +48,23 @@ let fault: Fault | null = null;
 let hit: string | null = null;
 let told: (what: string) => void = () => undefined;
 
+/** As `busyFiles.mjs` shares them: the reads so far, the first refused, the first not, the one met. */
+const reads = () => getEnvironmentData("incarnamind-test-reads") as unknown as Int32Array;
+const LAST = 2 ** 31 - 1;
+
 export const writesSoFar = () => writes;
+export const readsSoFar = () => Atomics.load(reads(), 0);
+/** Leaves out the reads a test made itself, since there were `before`. */
+export const forgetReads = (before: number) => Atomics.store(reads(), 0, before);
+
 /** What the fault met, once it has. */
-export const faultMet = () => hit;
+export function faultMet(): string | null {
+  if (hit === null && fault?.kind === "busy" && Atomics.load(reads(), 3) > 0) {
+    hit = `read ${Atomics.load(reads(), 3)}`;
+    told(hit);
+  }
+  return hit;
+}
 
 /** Counts from 1 from now on, and does `next` when its write comes. */
 export function armFault(next: Fault | null, tell: (what: string) => void): void {
@@ -54,11 +72,18 @@ export function armFault(next: Fault | null, tell: (what: string) => void): void
   hit = null;
   fault = next;
   told = tell;
+  Atomics.store(reads(), 0, 0);
+  Atomics.store(reads(), 3, 0);
+  const busy = next?.kind === "busy" ? next : { at: LAST, reads: 0 };
+  Atomics.store(reads(), 1, busy.at);
+  Atomics.store(reads(), 2, Math.min(LAST, busy.at + busy.reads));
 }
 
 /** The disk has space again, and nothing holds a file. */
 export function liftFault(): void {
+  faultMet();
   fault = null;
+  Atomics.store(reads(), 1, LAST);
 }
 
 function stop(): never {
@@ -81,7 +106,7 @@ function write<T>(described: Write, does: () => T): T {
   if (apart > 0) return does();
   const run = uncounted(does);
   const at = ++writes;
-  if (!fault || at < fault.at) return run();
+  if (!fault || fault.kind === "busy" || at < fault.at) return run();
   if (fault.kind === "stop") {
     if (at !== fault.at) return run();
     hit = described.what;

@@ -52,6 +52,8 @@ export interface CheckItemsOptions {
   askAgainForAdded(targetId: string, added: boolean): void;
   /** Whether no model is set up in IncarnaMind, so the User's own AI checks. */
   noModelSetUp(): Promise<boolean>;
+  /** Takes the User's own view back from the sentences of these figures of a Note. */
+  takeViewsBack(mindId: string, figureIds: readonly string[]): void;
   cancel(requestId: string): void;
   runningBuiltIn(): RunningNoteCheck[];
   ownAi: {

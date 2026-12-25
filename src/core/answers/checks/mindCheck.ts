@@ -221,7 +221,7 @@ export interface MindCheckOptions extends RunChecksOptions {
 const MODES: readonly CheckMindMode[] = ["all", "changed", "added"];
 
 /** The figures a run checks: a non-empty list of distinct ids, or null for the whole Note. */
-function parseFigureIds(value: unknown): string[] | null {
+export function parseFigureIds(value: unknown): string[] | null {
   if (value === undefined) return null;
   if (
     !Array.isArray(value) ||

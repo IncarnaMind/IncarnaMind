@@ -102,6 +102,14 @@ const bridge: CoreBridge = {
 
 contextBridge.exposeInMainWorld(BRIDGE_KEY, bridge);
 
+const menuListeners = new Set<(command: MenuCommand) => void>();
+// A window made for a command, as for Settings with none open, is sent it before it listens (#5185).
+let earlyMenuCommand: MenuCommand | null = null;
+ipcRenderer.on(FILES_CHANNELS.menuCommand, (_event, command: MenuCommand) => {
+  if (menuListeners.size === 0) earlyMenuCommand = command;
+  for (const listener of menuListeners) listener(command);
+});
+
 // A sandboxed renderer can't see where a dropped or picked file lives; Electron's preload can.
 const files: FilesBridge = {
   reportSummarySaveState: (state) => ipcRenderer.send(FILES_CHANNELS.summarySaveState, state),
@@ -142,10 +150,12 @@ const files: FilesBridge = {
   takeUnexpectedEnd: () => invoke(FILES_CHANNELS.takeUnexpectedEnd),
   logError: (report) => send(FILES_CHANNELS.logError, report),
   onMenuCommand: (listener) => {
-    const receive = (_event: unknown, command: MenuCommand) => listener(command);
-    ipcRenderer.on(FILES_CHANNELS.menuCommand, receive);
+    menuListeners.add(listener);
+    const early = earlyMenuCommand;
+    earlyMenuCommand = null;
+    if (early) listener(early);
     return () => {
-      ipcRenderer.removeListener(FILES_CHANNELS.menuCommand, receive);
+      menuListeners.delete(listener);
     };
   },
   openNewWindow: () => invoke(FILES_CHANNELS.openNewWindow),

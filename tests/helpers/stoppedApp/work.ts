@@ -84,11 +84,11 @@ export function workIn(world: World) {
     event: "agents.noteTurn" | "agents.ownCheck",
     start: () => Promise<unknown>,
   ) => {
-    const over = new Promise<void>((resolve) => {
+    const over = new Promise<string>((resolve) => {
       const off = core.on(event, (each) => {
         if ("state" in each && each.state === "working") return;
         off();
-        resolve();
+        resolve("state" in each ? each.state : "over");
       });
     });
     const started = await start();
@@ -98,7 +98,11 @@ export function workIn(world: World) {
     if (kind !== undefined && kind !== "started" && kind !== "own-ai") {
       throw new Error(`It didn't start: ${JSON.stringify(started)}`);
     }
-    await over;
+    if ((await over) === "failed") throw new Error("The request is shown as failed.");
+  };
+  const added = async (paths: string[], where: { groupId?: string }) => {
+    const { skipped } = await core.addDocuments(paths, where);
+    if (skipped.length > 0) throw new Error(`Not added: ${JSON.stringify(skipped)}`);
   };
   const listed = async (folder: string) => {
     const path = join(places.files, folder);
@@ -175,8 +179,7 @@ export function workIn(world: World) {
       case "addFiles": {
         const paths = step.files.map((each) => userSaves(places.files, each.name, each.lines));
         const groupId = await folderId(step.folder);
-        await core.addDocuments(paths, groupId === null ? {} : { groupId });
-        return;
+        return added(paths, groupId === null ? {} : { groupId });
       }
       case "linkFolder": {
         const folder = join(places.files, step.folder);
@@ -339,8 +342,7 @@ export function workIn(world: World) {
       case "addDeck": {
         const path = join(places.files, `${step.deck}.pptx`);
         untouched.writeFileSync(path, deckOf(step.text));
-        await core.addDocuments([path], {});
-        return;
+        return added([path], {});
       }
       case "editDeck": {
         await settled(core);

@@ -208,9 +208,10 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await writeFile(latest, "Changed by hand");
   await pointAndClick(window, change);
   await pointAndClick(window, change.getByTestId("export-comments-leave"));
-  await expect.poll(async () => (await readdir(out)).length).toBe(before.length + 1);
+  const added = async () => (await readdir(out)).filter((name) => !before.includes(name));
+  await expect.poll(added).toEqual([expect.stringMatching(/^Memo .*\.docx$/)]);
   expect(await readFile(latest, "utf8")).toBe("Changed by hand");
-  const [beside] = (await readdir(out)).filter((name) => !before.includes(name));
+  const [beside] = await added();
   await interceptOpenPath(app);
   await pointAndClick(window, window.getByTestId("undo-open-copy"));
   await expect

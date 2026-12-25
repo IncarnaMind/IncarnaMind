@@ -564,6 +564,9 @@ function Grid({
   const scroller = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
   const [view, setView] = useState({ top: 0, height: 600, left: 0, width: 600 });
+  // Its scrollbars counted in: rows and columns added to fill what the bars leave would take the
+  // bars away, and the room they gave back would bring them again, without end (#5185).
+  const [outer, setOuter] = useState({ width: 600, height: 600 });
   const [place, setPlace] = useState<MarkPlace | null>(null);
   const [pick, setPick] = useState<{
     anchor: { row: number; column: number };
@@ -649,7 +652,7 @@ function Grid({
   // sheet gets room past its last column for a Citation's mark beside it.
   const columns = useMemo(() => {
     const used = new Axis(0, model.usedColumns, model.defaultColumn, model.columnSizes);
-    const room = view.width - ROW_HEADER_WIDTH - used.total;
+    const room = outer.width - ROW_HEADER_WIDTH - used.total;
     const more = Math.max(
       Math.ceil(gutter / model.defaultColumn),
       room > 0 ? Math.ceil(room / model.defaultColumn) : 0,
@@ -660,15 +663,15 @@ function Grid({
       model.defaultColumn,
       model.columnSizes,
     );
-  }, [model, view.width, gutter]);
+  }, [model, outer.width, gutter]);
   const rows = useMemo(() => {
     const used = new Axis(1, model.usedRows, model.defaultRow, model.rowSizes);
     // A long sheet gets rows past its last too, so a Citation to its last rows scrolls them a
     // third of the way down, not to the bottom edge under the scrollbar (#974).
-    const body = view.height - HEADER_HEIGHT;
+    const body = outer.height - HEADER_HEIGHT;
     const more = Math.ceil(Math.max(body - used.total, (body * 2) / 3) / model.defaultRow);
     return new Axis(1, model.usedRows + more, model.defaultRow, model.rowSizes);
-  }, [model, view.height]);
+  }, [model, outer.height]);
   // Columns are drawn as rows are: those in view and a few past it, after the frozen ones and any
   // merge that runs on from them, which stay drawn. A Citation's cells stay drawn while their mark
   // beside them is in view.
@@ -715,6 +718,10 @@ function Grid({
   const updateView = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    const { offsetWidth: width, offsetHeight: height } = element;
+    setOuter((previous) =>
+      previous.width === width && previous.height === height ? previous : { width, height },
+    );
     setView((previous) =>
       previous.top === element.scrollTop &&
       previous.height === element.clientHeight &&

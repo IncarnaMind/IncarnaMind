@@ -91,6 +91,7 @@ import { rowGivenWith } from "./fileTableFrame";
 import { saysForeignQuote, withoutStrayFigures } from "./foreignQuoteSays";
 import { answerKeys, isChoice, withSigns } from "./formLines";
 import { heldEarlySentences } from "./heldEarly";
+import { landResult, viewKept } from "./landingKeep";
 import {
   type EndedUnkept,
   endedUnkeptFor,
@@ -138,7 +139,6 @@ import {
   claimTextOf,
   hasAiText,
   markedSentences,
-  markSentence,
   type SelectedSentence,
   unmarkSentence,
 } from "./sentences";
@@ -1800,7 +1800,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             sentence.said,
             kept?.givenAt,
           );
-          markSentence(sentence.element, sentence.from, sentence.to, markedMark);
+          landResult(sentence, markedMark);
           if (share) {
             const id = lineId(sentence);
             share.landed.add(id);
@@ -2179,7 +2179,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               sentence.said,
             );
             if (workbookItem) deleteCellSkips(sentence.blockId, workbookItem.sentenceIndex);
-            markSentence(sentence.element, sentence.from, sentence.to, notCheckedMark);
+            landResult(sentence, notCheckedMark);
             verdicts.push({ id, verdict: "not_checked" });
             marked++;
             landedResult.add(n);
@@ -2467,12 +2467,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 if (verification)
                   for (const row of rowKeysSaying(lines, item.sentence.key)) addSkip(row);
               }
-              unmarkSentence(
-                item.sentence.element,
-                item.sentence.from,
-                item.sentence.to,
-                "check-against-documents",
-              );
+              if (!viewKept(item.sentence))
+                unmarkSentence(
+                  item.sentence.element,
+                  item.sentence.from,
+                  item.sentence.to,
+                  "check-against-documents",
+                );
               clearUnrepaired(item.id);
               runPrevInvalid?.delete(item.id);
               landedResult.add(item.each.n);
@@ -2549,12 +2550,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
             // A line judged as a sentence is no longer left out with its Block (#4244).
             else skipped.delete(blockLineKey(item.sentence.blockId, item.sentence.key));
-            markSentence(
-              item.sentence.element,
-              item.sentence.from,
-              item.sentence.to,
-              item.fullMark,
-            );
+            landResult(item.sentence, item.fullMark);
             marked++;
             verdicts.push({ id: item.id, verdict: verdictKindOf(item.result) });
             landedResult.add(item.each.n);
@@ -2903,7 +2899,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             mindId,
             sentence.said,
           );
-          markSentence(sentence.element, sentence.from, sentence.to, full);
+          landResult(sentence, full);
           share?.landed.add(id);
           share?.landedResults.set(id, full.id);
           if (entry.ended.reason === "evidence-unkept") {
