@@ -95,12 +95,31 @@ function paragraphsByFigure(blocks: readonly JSONContent[]): Map<string, string>
   return held;
 }
 
+/** A line's words, and the same with what its fields say: a field moved is words when read again. */
+interface Line {
+  text: string;
+  withFields: string;
+}
+
+/** The first line the two don't share; one that is only a field may be missing from either. */
+function firstDifference(mine: readonly Line[], theirs: readonly Line[]) {
+  let [at, other] = [0, 0];
+  while (at < mine.length || other < theirs.length) {
+    const [own, read] = [mine[at], theirs[other]];
+    if (own && read && (own.text === read.text || own.withFields === read.withFields)) {
+      at += 1;
+      other += 1;
+    } else if (own?.text === "") at += 1;
+    else if (read?.text === "") other += 1;
+    else return { at, own: own?.text, read: read?.text };
+  }
+  return null;
+}
+
 /** The Note's lines with every change accepted, and the figures the changes waiting strike and add. */
 function shown(client: MindClient) {
   const stale = outOfDateProposals(client.blocks);
-  const lines: string[] = [];
-  /** What a reference says that stands alone on its line, which the file read again holds as words. */
-  const references = new Set<string>();
+  const lines: Line[] = [];
   let struck = "";
   let added = "";
   const kindOf = (node: JSONContent, around: string | null): string | null => {
@@ -118,6 +137,7 @@ function shown(client: MindClient) {
       return;
     }
     let line = "";
+    let withFields = "";
     let last: string | null = null;
     for (const each of node.content ?? []) {
       const atom = each.type === "wordAtom" ? each.attrs?.kind : null;
@@ -129,23 +149,21 @@ function shown(client: MindClient) {
       const gap = own === last ? "" : " ";
       if (own === "delete") struck += gap + text;
       else if (own === "insert") added += gap + text;
-      if (own !== "delete" && own !== "gone") line += text;
-      last = own;
-    }
-    if (!line.trim()) {
-      for (const each of node.content ?? []) {
-        if (each.attrs?.kind === "field") references.add(each.attrs.label);
+      if (own !== "delete" && own !== "gone") {
+        line += text;
+        withFields += atom === "field" ? each.attrs?.label : text;
       }
+      last = own;
     }
     struck += " ";
     added += " ";
     // The number of a contents list's line or a caption shows as text once its field stands alone.
-    if (line.trim() && !/(?:^|\t)1$/.test(line)) lines.push(line.trim());
+    if (withFields.trim() && !/(?:^|\t)1$/.test(line))
+      lines.push({ text: line.trim(), withFields: withFields.trim() });
   };
   for (const block of blocksOf(client)) visit(block, null);
   return {
     lines,
-    references,
     struck: new Set(figuresIn(struck)),
     added: new Set(figuresIn(added)),
   };
@@ -462,7 +480,7 @@ export class WordWalk {
   ) {
     const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
     const blocks = blocksOf(this.client);
-    const note = shown(this.client).lines.flatMap(figuresIn);
+    const note = shown(this.client).lines.flatMap(({ text }) => figuresIn(text));
     const inNote = new Set(note);
     const waiting = pendingProposals(this.client.blocks).length;
     if (!options.cleanCopy || waiting === 0) {
@@ -654,14 +672,11 @@ export class WordWalk {
     );
     if (!options.cleanCopy || pendingProposals(this.client.blocks).length === 0) {
       const [mine, theirs] = [shown(this.client), shown(client)];
-      theirs.lines = theirs.lines.filter((line) => !mine.references.has(line));
-      const at = mine.lines.findIndex((line, index) => line !== theirs.lines[index]);
-      if (at >= 0 || mine.lines.length !== theirs.lines.length) {
-        const where = at >= 0 ? at : mine.lines.length;
+      const other = firstDifference(mine.lines, theirs.lines);
+      if (other)
         say(
-          `read again, line ${where}: ${JSON.stringify(theirs.lines[where])} for ${JSON.stringify(mine.lines[where])}`,
+          `read again, line ${other.at}: ${JSON.stringify(other.read)} for ${JSON.stringify(other.own)}`,
         );
-      }
       if (options.trackChanges) return void (await this.core.deleteMind(mindId));
       for (const kind of ["struck", "added"] as const) {
         const not = [...mine[kind]].filter(

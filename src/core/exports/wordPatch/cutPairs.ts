@@ -36,7 +36,8 @@ export function mendPairs(
 ): string {
   if (text === base.text) return text;
   const whole = trackedIds ? wholeDeletions(base.text, text, trackedIds) : text;
-  return mendComments(base, mendFields(base, whole, trackedIds !== null));
+  const mended = mendFields(base, whole, trackedIds !== null);
+  return mendComments(base, trackedIds ? typedAfterFields(base.text, mended) : mended);
 }
 
 /**
@@ -145,6 +146,12 @@ function mendComments(base: { text: string; root: XmlElement }, text: string): s
   return applySplices(text, splices);
 }
 
+function paragraphAround(parents: ReadonlyMap<XmlElement, XmlElement>, element: XmlElement) {
+  let at = parents.get(element);
+  while (at && at.name !== "w:p") at = parents.get(at);
+  return at;
+}
+
 /** A field's runs in its first paragraph up to its result, and its end, each as the file has it. */
 interface Halves {
   members: XmlElement[];
@@ -154,13 +161,8 @@ interface Halves {
 
 function spanningFields(base: { text: string; root: XmlElement }): Halves[] {
   const parents = parentsOf(base.root);
-  const paragraphOf = (element: XmlElement) => {
-    let at = parents.get(element);
-    while (at && at.name !== "w:p") at = parents.get(at);
-    return at;
-  };
   return readFields(base.root).flatMap((field) => {
-    const [first, last] = [paragraphOf(field.begin), paragraphOf(field.end)];
+    const [first, last] = [field.begin, field.end].map((each) => paragraphAround(parents, each));
     const parent = first && parents.get(first);
     if (!first || !last || first === last || !parent || parents.get(last) !== parent) return [];
     const siblings = elements(parent);
@@ -215,6 +217,32 @@ function mendFields(
     out = out.slice(0, first.from) + kept.join("") + between + out.slice(last.to);
   }
   return out;
+}
+
+/** What the User wrote beside a line they took out, still in the field with the deletion: it goes after it. */
+function typedAfterFields(before: string, text: string): string {
+  const root = parseXml(text);
+  const parents = parentsOf(root);
+  const styleOf = (p: XmlElement) => descendants(p, "w:pStyle")[0]?.attrs["w:val"];
+  const isTyped = (p: XmlElement) =>
+    /^<w:p(?:\s[^>]*)?><w:pPr>(?:(?!<\/w:pPr>).)*<w:rPr>\s*<w:ins /s.test(sliceOf(text, p)) &&
+    !before.includes(sliceOf(text, p));
+  const splices = readFields(root).flatMap(({ begin, end }): Splice[] => {
+    const [first, last] = [begin, end].map((each) => paragraphAround(parents, each));
+    const parent = first && parents.get(first);
+    if (!first || !last || first === last || !parent || parents.get(last) !== parent) return [];
+    const siblings = elements(parent);
+    const typed = siblings
+      .slice(siblings.indexOf(first) + 1, siblings.indexOf(last))
+      .filter((p) => p.name === "w:p" && styleOf(p) !== styleOf(first) && isTyped(p));
+    if (typed.length === 0) return [];
+    const after = typed.map((p) => sliceOf(text, p)).join("");
+    return [
+      ...typed.map((p) => ({ from: startOf(p), to: endOf(p), text: "" })),
+      { from: endOf(last), to: endOf(last), text: after },
+    ];
+  });
+  return splices.length > 0 ? applySplices(text, splices) : text;
 }
 
 const withHead = (paragraph: string, head: string) =>

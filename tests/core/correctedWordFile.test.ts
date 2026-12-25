@@ -151,7 +151,9 @@ describe("a corrected Word file", () => {
     const fieldRun = (inside: string) => `<w:r>${inside}</w:r>`;
     const begin = `${fieldRun('<w:fldChar w:fldCharType="begin"/>')}${fieldRun('<w:instrText xml:space="preserve"> TOC \\o "1-3" </w:instrText>')}${fieldRun('<w:fldChar w:fldCharType="separate"/>')}`;
     const end = fieldRun('<w:fldChar w:fldCharType="end"/>');
-    return paragraph(`${at === 0 ? begin : ""}${run(line)}${at === 1 ? end : ""}`);
+    return paragraph(`${at === 0 ? begin : ""}${run(line)}${at === 1 ? end : ""}`, {
+      style: "TOC1",
+    });
   });
 
   // protects=taking a line out of a contents list leaves its field whole, before and after the change is decided (#5189); fails_when=a field begins and never ends, or ends and never began
@@ -174,6 +176,21 @@ describe("a corrected Word file", () => {
       }
     },
   );
+
+  // protects=a sentence typed beside a line taken out of a contents list stays when Word updates the list (#5189); fails_when=it stands inside the list's field
+  test("puts a sentence typed in a contents list after it", async () => {
+    const typed = { type: "paragraph", content: [{ type: "text", text: "Fees are fixed." }] };
+    const { document } = await sent(
+      { body: contents.join("") + paragraph("The scope is narrow.") },
+      (client) =>
+        editMind(client, ([scope, , ...rest]) => [...(scope ? [scope] : []), typed, ...rest]),
+      { trackChanges: true },
+    );
+    expect(document.indexOf("Fees are fixed.")).toBeGreaterThan(
+      document.indexOf('w:fldCharType="end"'),
+    );
+    expect(document.indexOf("Fees are fixed.")).toBeLessThan(document.indexOf("The scope is"));
+  });
 
   // protects=a caption's number that moved to a line of its own comes back when the change is rejected (#5189); fails_when=the original's words, read with every change rejected, miss it
   test("gives a moved caption number back on Reject", async () => {
