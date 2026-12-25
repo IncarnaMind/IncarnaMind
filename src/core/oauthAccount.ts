@@ -8,6 +8,7 @@
 import type { Browser } from "./adapters";
 import type { PastedAddressProblem, PastedAddressResult } from "./api";
 import { isRecord, SecretStorageError, SecretsFileDamagedError, TranslatableError } from "./errors";
+import { isHeldToRead } from "./heldFile";
 import {
   authorizeInBrowser,
   authorizeWithDevice,
@@ -245,7 +246,7 @@ export function createOAuthAccount<A extends OAuthAccountRecord>(options: {
     try {
       json = await secrets.get(options.secretName);
     } catch (error) {
-      if (error instanceof SecretsFileDamagedError) {
+      if (error instanceof SecretsFileDamagedError || isHeldToRead(error)) {
         throw new SignInStoreUnreadableError(options.provider, { cause: error });
       }
       throw new SignInRecordUnreadableError(options.provider, { cause: error });

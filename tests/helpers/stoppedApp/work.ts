@@ -175,7 +175,8 @@ export function workIn(world: World) {
       case "addFiles": {
         const paths = step.files.map((each) => userSaves(places.files, each.name, each.lines));
         const groupId = await folderId(step.folder);
-        await core.addDocuments(paths, groupId === null ? {} : { groupId });
+        const { skipped } = await core.addDocuments(paths, groupId === null ? {} : { groupId });
+        if (skipped.length > 0) throw new Error(`Not added: ${JSON.stringify(skipped)}`);
         return;
       }
       case "linkFolder": {
