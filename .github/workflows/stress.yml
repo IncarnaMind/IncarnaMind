@@ -34,16 +34,17 @@ on:
           - meetings-duration
           - walk
           - calls
+          - call-window
       seed:
-        description: "walk, calls: the first seed"
+        description: "walk, calls, call-window: the first seed"
         type: string
         default: "1"
       seeds:
-        description: "walk, calls: how many seeds, from that one on"
+        description: "walk, calls, call-window: how many seeds, from that one on"
         type: string
         default: "1"
       steps:
-        description: "walk: the steps of each seed; calls: the calls of each"
+        description: "walk: the steps of each seed; calls, call-window: the calls of each"
         type: string
         default: "300"
       minutes:
@@ -214,7 +215,7 @@ jobs:
   # same language: even seeds on Linux, odd ones on Windows (e2e/stress/walk.stress.ts).
   seeds:
     name: "Stress: seeds"
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.suite == 'walk' || inputs.suite == 'calls') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["walk", "calls", "call-window"]'), inputs.suite) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -224,12 +225,14 @@ jobs:
         env:
           SEED: ${{ inputs.seed }}
           SEEDS: ${{ inputs.seeds }}
+          # Linux records the microphone only (ADR-0015).
+          EVEN: ${{ inputs.suite == 'call-window' && 'macos-latest' || 'ubuntu-latest' }}
         run: |
-          jobs="$(jq -nc --argjson from "$SEED" --argjson count "$SEEDS" '
+          jobs="$(jq -nc --arg even "$EVEN" --argjson from "$SEED" --argjson count "$SEEDS" '
             [range($from; $from + $count)] | group_by(. % 8) | map({
               name: (map(tostring) | join("-")),
               seeds: (map(tostring) | join(",")),
-              os: (if .[0] % 2 == 0 then "ubuntu-latest" else "windows-latest" end)
+              os: (if .[0] % 2 == 0 then $even else "windows-latest" end)
             })')"
           echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
@@ -305,6 +308,35 @@ jobs:
         with:
           name: stress-calls-${{ matrix.job.name }}
           path: test-results/calls/
+          retention-days: 7
+
+  # The real capture window recording from made devices, every half second of which is known (#5203).
+  stress-call-window:
+    name: "Stress: call window ${{ matrix.job.name }}"
+    if: ${{ inputs.suite == 'call-window' }}
+    needs: seeds
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        job: ${{ fromJSON(needs.seeds.outputs.jobs) }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 120
+    env:
+      CAPTURE_SEEDS: ${{ matrix.job.seeds }}
+      CAPTURE_CALLS: ${{ inputs.steps }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: call-window-${{ matrix.job.name }}
+          script: stress:calls:window
+      - name: Upload what was kept
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: stress-call-window-${{ matrix.job.name }}
+          path: test-results/call-window/
           retention-days: 7
 
   summary:
