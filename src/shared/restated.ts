@@ -32,7 +32,11 @@ interface Cited {
 export function placeKey({ quote, pageFrom, pageTo, location }: Cited): string {
   const at = parseLocation(location);
   const inUnit =
-    at?.kind === "rows" ? [at.sheet, at.from, at.to] : at?.kind === "section" ? at.heading : null;
+    at?.kind === "rows"
+      ? [at.sheet, at.from, at.to, at.columns?.from, at.columns?.to]
+      : at?.kind === "section"
+        ? at.heading
+        : null;
   return JSON.stringify([quote ?? "", pageFrom ?? null, pageTo ?? pageFrom ?? null, inUnit]);
 }
 

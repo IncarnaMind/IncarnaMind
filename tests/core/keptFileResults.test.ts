@@ -1206,6 +1206,31 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await check("Plan.docx")).toEqual([]);
   }, 60_000);
 
+  // protects=a check whose remaking stopped half-way, the app gone or the disk full, leaves nothing behind at the next start; fails_when=what was made of it stays beside the check it was for (#5198)
+  test("a check being made again as the app stopped", async () => {
+    await begin("Plan.docx", word(["Kestrel", 100], ["Heron", 77]));
+    const before = await shownIn("Plan.docx");
+    await core.close();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run(
+      `INSERT INTO file_checks (id, item_kind, item_id, version, doc, created_at, updated_at)
+       SELECT 'half', item_kind, item_id, version || '@', doc, created_at, updated_at FROM file_checks`,
+    );
+    db.run(
+      `INSERT INTO file_check_updates (id, check_id, data, created_at, updated_at)
+       SELECT 'half-' || id, 'half', data, created_at, updated_at FROM file_check_updates`,
+    );
+    db.close();
+    expect(storedChecks()).toHaveLength(2);
+    ({ core } = await startAgentsCore(
+      checkingModel({}),
+      { ownAi },
+      { modelSetUp: false, dataDir },
+    ));
+    expect(storedChecks()).toHaveLength(1);
+    expect(await shownIn("Plan.docx")).toEqual(before);
+  }, 60_000);
+
   // protects=#5047: the ideograph macOS's Songti draws for ⼜ is the same character read better, in a sentence and in the heading above it, and a raised digit isn't; fails_when=every result of a Chinese PDF is asked about again after an update, or 10² keeps the result of 102
   test("the same character read another way keeps its result, a raised digit doesn't", async () => {
     const page = (mouth: string, area: string) =>

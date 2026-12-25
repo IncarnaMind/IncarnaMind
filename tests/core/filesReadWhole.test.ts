@@ -227,6 +227,11 @@ describe("a CSV", () => {
     expect(text).toContain("Item\tAmount\n起重机\t1,204\nQuay\t99");
     expect(text).not.toContain("sep=");
   });
+
+  test("with quotation marks after a comma inside its tabbed cells", async () => {
+    const [text] = await read("Ropes.csv", 'id\tnote\n1\tsize 6,"large"\n2\tsize 7,"small 小"\n');
+    expect(text).toContain('id\tnote\n1\tsize 6,"large"\n2\tsize 7,"small 小"');
+  });
 });
 
 describe("a Word file", () => {
@@ -365,6 +370,20 @@ describe("a web page", () => {
       )
     ).join("\n");
     expect(text).toContain("Wide 宽");
+    expect(text.length).toBeLessThan(2_000_000);
+  });
+
+  // protects=a small page with one tall cell far to the right, or one endless word in a tag, is read at once; fails_when=each row is filled up to the tall cell past the table's limit, or the word is looked through from each of its letters
+  test("a tall cell far to the right, and a tag with one endless word", async () => {
+    const pages = await read(
+      "Sparse.html",
+      page(
+        `<table><tr>${"<td>1</td>".repeat(1_000)}<td rowspan="9000">Tall 高</td></tr>${"<tr><td>2</td></tr>".repeat(8_999)}</table><table><tr><td ${"x".repeat(200_000)} colspan="2">Quay 7,125</td></tr></table>`,
+      ),
+    );
+    const text = pages.join("\n");
+    expect(text).toContain("Tall 高");
+    expect(text).toContain("Quay 7,125");
     expect(text.length).toBeLessThan(2_000_000);
   });
 

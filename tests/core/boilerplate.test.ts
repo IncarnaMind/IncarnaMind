@@ -141,6 +141,14 @@ describe("Running headers, footers and page numbers", () => {
     );
   });
 
+  // protects=each chapter's heading is read once, where it first stands, one with a "#" in it too (#5198); fails_when=the chapter that follows the next page's is taken for the page's own number, and both stay in the text
+  test("a chapter's number that goes up by one between two pages is no page number", () => {
+    const texts = BODIES.map((body, at) => `Chapter ${at < 6 ? 1 : 2} of book #7\n${body}`);
+    expect(read(texts)).toEqual(
+      texts.map((text, at) => (at === 0 || at === 6 ? text : BODIES[at])),
+    );
+  });
+
   test("a line repeated on only a few of many pages stays", () => {
     const pages = BODIES.map((body, index) => ({
       page: index + 1,

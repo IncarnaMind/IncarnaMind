@@ -60,13 +60,18 @@ function romanNumber(text: string): number {
   );
 }
 
-/** A line at a page's edge: its words with every number as "#", and its numbers in order. */
+/** Stands for a number in a line's words. */
+const NUMBER = "\u0000";
+
+/** A line at a page's edge: its words with every number as NUMBER, and its numbers in order. */
 interface EdgeLine {
   page: number;
   words: string;
   numbers: number[];
   /** Its numbers that go up with the pages; null until it is found to repeat. */
   counting: Set<number> | null;
+  /** Its numbers a line beside it has too, so no page's own: a chapter's, a year. */
+  still: Set<number>;
 }
 
 /** Null for an empty or a long line. */
@@ -74,12 +79,19 @@ function edgeLineOf(line: string, page: number, maxLength: number): EdgeLine | n
   const normalised = normaliseText(line).toLowerCase();
   if (!normalised || normalised.length > maxLength) return null;
   if (ROMAN_NUMERAL.test(normalised))
-    return { page, words: "#", numbers: [romanNumber(normalised)], counting: null };
+    return {
+      page,
+      words: NUMBER,
+      numbers: [romanNumber(normalised)],
+      counting: null,
+      still: new Set(),
+    };
   return {
     page,
-    words: normalised.replace(/\p{N}+/gu, "#"),
+    words: normalised.replace(/\p{N}+/gu, NUMBER),
     numbers: (normalised.match(/\p{N}+/gu) ?? []).map(Number),
     counting: null,
+    still: new Set(),
   };
 }
 
@@ -94,15 +106,18 @@ function compare(one: EdgeLine, next: EdgeLine): void {
   const step = steps[counting[0] ?? 0] ?? 0;
   if (counting.some((at) => steps[at] !== step)) return;
   if (step !== 0 && step !== pages && !(step === 2 * pages && counting.length > 1)) return;
-  for (const line of [one, next]) line.counting = new Set([...(line.counting ?? []), ...counting]);
+  for (const line of [one, next]) {
+    line.counting = new Set([...(line.counting ?? []), ...counting]);
+    for (const [at, each] of steps.entries()) if (each === 0) line.still.add(at);
+  }
 }
 
 /** What a running line says apart from the page's own number. */
-const saidBy = ({ words, numbers, counting }: EdgeLine): string => {
+const saidBy = ({ words, numbers, counting, still }: EdgeLine): string => {
   let at = 0;
-  return words.replace(/#/g, () => {
+  return words.replaceAll(NUMBER, () => {
     const index = at++;
-    return counting?.has(index) ? "#" : `${numbers[index]}`;
+    return counting?.has(index) && !still.has(index) ? NUMBER : `${numbers[index]}`;
   });
 };
 

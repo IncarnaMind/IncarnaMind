@@ -1,8 +1,10 @@
-import { joinUnits, quoteInUnits } from "../../shared/locations";
 import { type RestatedPlace, type RestatedQuote, restatedOf } from "../../shared/restated";
+import { joinUnits } from "../../shared/unitQuotes";
 import type { AnnotationAnchor, SelectedPart } from "../api";
 import { keywordText } from "../documents/keywords";
 import type { PageText } from "../documents/passages";
+import { quoteNear } from "../documents/restatePlace";
+import { citedStretch } from "../documents/restateRows";
 import type { Database } from "../storage";
 
 const wordsOf = (quote: string, note: string | null) =>
@@ -21,20 +23,31 @@ export function indexAnnotation(
     db.run("INSERT INTO annotation_text_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), words]);
 }
 
+/** How many characters on either side tell the same words in two places apart, as the viewer keeps. */
+const AROUND = 80;
+
 function partsAt(pages: readonly PageText[], place: RestatedPlace): SelectedPart[] {
   const units = pages.filter(
     ({ page }) =>
       place.pageFrom === null ||
       (page !== null && page >= place.pageFrom && page <= (place.pageTo ?? place.pageFrom)),
   );
-  const { starts } = joinUnits(units);
-  return (quoteInUnits(units, place.quote) ?? []).flatMap((range) =>
+  const { text: whole, starts } = joinUnits(units);
+  const ranges = quoteNear(units, place.quote, citedStretch(units, place)) ?? [];
+  const parts: SelectedPart[] = ranges.flatMap((range) =>
     units.flatMap((unit, index) => {
       const at = starts[index] ?? 0;
       const text = unit.text.slice(Math.max(0, range.start - at), Math.max(0, range.end - at));
       return text === "" ? [] : [{ unit: unit.page, text }];
     }),
   );
+  const [first, last] = [parts[0], parts.at(-1)];
+  if (!first || !last) return [];
+  const start = ranges[0]?.start ?? 0;
+  const end = ranges.at(-1)?.end ?? 0;
+  first.before = whole.slice(Math.max(0, start - AROUND), start);
+  last.after = whole.slice(end, end + AROUND);
+  return parts;
 }
 
 const unitOf = (page: number | null) => (page === null ? null : BigInt(page));

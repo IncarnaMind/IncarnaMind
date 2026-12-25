@@ -3,7 +3,7 @@
  * What the User made of the earlier reading, its Citations, highlights and marks, keeps its place.
  */
 import { cpSync } from "node:fs";
-import { rm, utimes } from "node:fs/promises";
+import { rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE, type Document } from "../../src/core";
@@ -572,6 +572,59 @@ describe("a Library read again", () => {
       quote: "南十字号 14:03",
       location: { kind: "rows", from: 3, to: 3 },
     });
+  });
+
+  // protects=two cells of a row that read alike keep a highlight each, in their own words now, and still do once the file is saved again; fails_when=one takes the other's words and place, or is lost at the next version for standing in two places
+  test("two cells of a row that read alike, one of them a time", async () => {
+    const dataDir = await createTempDataFolder();
+    const path = join(await createSourceFolder(), "Ferries.xlsx");
+    const stamp = "1899-12-30 14:03:00";
+    const file = (crew: string) =>
+      timetable("Ferries", [
+        ["Ferry 渡轮", "Leaves 开船", "As typed 原文"],
+        ["Northern Star", time(14, 3), stamp],
+        ["南十字号", time(14, 3), crew],
+      ]);
+    await writeFile(path, file("四名水手"));
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [path])) as [Document];
+    first.close();
+    asReadBefore(dataDir, document, { "\t14:03": `\t${stamp}` });
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+    const second = opened(startCore(dataDir));
+    const highlighted = (around: { before?: string; after?: string }) =>
+      second.createAnnotation({
+        documentId: document.id,
+        parts: [{ unit: null, text: stamp, ...around }],
+        colour: "yellow",
+      });
+    const timed = await highlighted({ before: "Northern Star\t" });
+    const typed = await highlighted({ before: `Northern Star\t${stamp}\t` });
+    expect([timed.quote, typed.quote]).toEqual([stamp, stamp]);
+    second.close();
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+    const cells = async () => {
+      const kept = await third.listAnnotations(document.id);
+      return [timed, typed].map(({ id }) => {
+        const each = kept.find((one) => one.id === id);
+        const at = each?.location?.kind === "rows" ? each.location : null;
+        return [each?.missing, each?.quote, at?.from, at?.columns?.from];
+      });
+    };
+    const expected = [
+      [false, "14:03", 2, 1],
+      [false, stamp, 2, 2],
+    ];
+    expect(await cells()).toEqual(expected);
+
+    await writeFile(path, file("五名水手"));
+    await third.reconcileDocuments();
+    await waitForProcessing(third, [document.id]);
+    expect((await third.readDocumentText(document.id)).pages[0]?.text).toContain("五名水手");
+    expect(await cells()).toEqual(expected);
   });
 
   // protects=a region the User drew on a page stays drawn when the words in it read otherwise; fails_when=the highlight keeps its words and loses its frame

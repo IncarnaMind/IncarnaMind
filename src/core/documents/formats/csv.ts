@@ -63,14 +63,21 @@ function splitRows(
   let row: string[] = [];
   let field = "";
   let quoted = false;
+  /** Whether a quote stands open in an unquoted field after another's delimiter: `a;"b` cut at `;`. */
+  let cutOpen = false;
   let cells = 0;
   let loose = 0;
-  const endRow = () => {
+  const endField = () => {
+    if (cutOpen) loose++;
+    cutOpen = false;
     row.push(field);
+    field = "";
+  };
+  const endRow = () => {
+    endField();
     rows.push(row);
     cells += row.length;
     row = [];
-    field = "";
   };
   for (let at = 0; at < text.length; at++) {
     const char = text[at] as string;
@@ -84,17 +91,15 @@ function splitRows(
         if (next !== delimiter && next !== "\n" && next !== "\r") loose++;
       } else field += char;
     } else if (char === '"' && field === "") quoted = true;
-    else if (char === delimiter) {
-      row.push(field);
-      field = "";
-    } else if (char === "\n" || char === "\r") {
+    else if (char === delimiter) endField();
+    else if (char === "\n" || char === "\r") {
       if (char === "\r" && text[at + 1] === "\n") at++;
       endRow();
       if ((rows.length >= maxRows || cells >= maxCells) && at + 1 < text.length) {
         return { rows, truncated: true, loose };
       }
     } else {
-      if (char === '"' && DELIMITERS.includes(field.at(-1) ?? "")) loose++;
+      if (char === '"') cutOpen = !cutOpen && DELIMITERS.includes(field.at(-1) ?? "");
       field += char;
     }
   }

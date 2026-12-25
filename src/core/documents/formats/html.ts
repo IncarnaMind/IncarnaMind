@@ -172,7 +172,8 @@ interface OpenTable {
   groups: Set<number>;
 }
 
-const ATTRIBUTES = /([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+))/g;
+/** One with no value matches too, so a long word is never looked through again from its middle. */
+const ATTRIBUTES = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+)))?/g;
 
 /** An attribute's value in a start tag's source, as written. */
 function attribute(tag: string, name: string): string | undefined {

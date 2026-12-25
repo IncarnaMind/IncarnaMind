@@ -38,6 +38,17 @@ describe("A PDF page's footnote mark (#2474)", () => {
     );
   });
 
+  // protects=#5198 two cells drawn right to left stay two figures; fails_when=runs are joined in drawing order
+  test("a cell drawn after the one to its right doesn't run into it", async () => {
+    expect(
+      await pageText([
+        { text: "39:28", x: 72, y: 700 },
+        { text: "9-Dec-21", x: 400, y: 700 },
+        { text: "90,504", x: 180, y: 700 },
+      ]),
+    ).toMatch(/9-Dec-21 90,504$/);
+  });
+
   test("a raised digit after a word, not an amount, is unchanged", async () => {
     expect(
       await pageText([

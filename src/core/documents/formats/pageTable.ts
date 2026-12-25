@@ -70,6 +70,7 @@ export function pageRows(
     }
     carry();
     while (cells.length < over.length) {
+      added++;
       put("", false, false);
       carry();
     }

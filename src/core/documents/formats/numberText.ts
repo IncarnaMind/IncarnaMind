@@ -12,9 +12,9 @@ const LITERAL_OR_DECIMALS = new RegExp(`${LITERAL.source}|\\.#+(?![#0])`, "g");
 /** Scientific notation, a fraction, or text: not a number's own digits. */
 const UNREAD = /[eE][+-]|\/|@/;
 
-/** Whether a format shows a time of day or a length of time, and no date. */
-function isTimeFormat(code: string): boolean {
-  const tokens = tokenize(parseSection(splitSections(code)[0] ?? "").body);
+/** Whether a section shows a time of day or a length of time, and no date. */
+function showsTime(body: string): boolean {
+  const tokens = tokenize(body);
   const parts = tokens.flatMap((token, index) =>
     token.kind === "date" ? [{ part: token.part, minute: isMinute(tokens, index) }] : [],
   );
@@ -27,9 +27,11 @@ function isTimeFormat(code: string): boolean {
 /** A number as `code` shows it in Excel; the plain number for formats this doesn't know. */
 export function formatNumber(value: number, code: string | undefined, date1904 = false): string {
   if (!code || /^(general|@)$/i.test(code.trim())) return generalNumber(value);
-  const time = isTimeFormat(code);
-  if (!time && isDateFormat(code)) return serialToIso(value, date1904);
-  const [{ body }] = chooseSection(splitSections(code).map(parseSection), value);
+  const sections = splitSections(code).map(parseSection);
+  const [{ body }] = chooseSection(sections, value);
+  const time = showsTime(body);
+  if (!time && !showsTime(sections[0]?.body ?? "") && isDateFormat(code))
+    return serialToIso(value, date1904);
   // Excel can't show a time before midnight of its first day, either.
   const placeholders = body.replace(LITERAL, "");
   if (time ? value < 0 : UNREAD.test(placeholders)) return generalNumber(value);
