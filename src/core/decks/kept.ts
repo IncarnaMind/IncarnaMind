@@ -175,14 +175,15 @@ export function createKeptDecks(options: { db: Database; dataDir: string; now():
 
     /**
      * Takes out what a stop left unfinished beside the User's decks (#5195): a state is kept
-     * before its deck is first written, so only the folders of decks with one are looked in.
+     * before its deck is first written, so only the folders of decks with one are looked in, one
+     * at a time: one on a network disk that is gone may answer after a minute.
      */
     async clearUnfinished(): Promise<void> {
       const decks = db.all<{ path: string }>(
-        `SELECT path FROM documents WHERE deleted_at IS NULL
+        `SELECT path FROM documents WHERE deleted_at IS NULL AND file_status = 'available'
          AND id IN (SELECT document_id FROM deck_kept WHERE deleted_at IS NULL)`,
       );
-      await Promise.all(decks.map(({ path }) => removeStalePartials(dirname(path))));
+      for (const { path } of decks) await removeStalePartials(dirname(path));
     },
 
     /**
