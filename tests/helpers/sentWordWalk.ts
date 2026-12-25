@@ -13,6 +13,7 @@ import {
 import {
   COMMENT_MARK,
   type ExportMindOptions,
+  GENERATED_MARK,
   MIND_COMMENTS_FIELD,
   type MindExport,
 } from "../../src/core/api";
@@ -69,6 +70,24 @@ const ownTextsIn = (blocks: readonly JSONContent[]) =>
   textsIn(blocks).filter(
     ({ node }) => !markOf(node, "proposalInsert") && !markOf(node, "proposalDelete"),
   );
+
+/** Words typed over a stretch of text, which in an AI's words are the User's. */
+function typeOver(block: JSONContent, node: JSONContent, from: number, to: number, typed: string) {
+  const text = node.text ?? "";
+  if (!markOf(node, GENERATED_MARK)) {
+    node.text = text.slice(0, from) + typed + text.slice(to);
+    return;
+  }
+  const marks = node.marks?.filter(({ type }) => type !== GENERATED_MARK);
+  const pieces = [
+    { ...node, text: text.slice(0, from) },
+    { ...node, text: typed, marks },
+    { ...node, text: text.slice(to) },
+  ];
+  block.content = block.content?.flatMap((each) =>
+    each === node ? pieces.filter((piece) => piece.text) : [each],
+  );
+}
 
 const blocksOf = (client: MindClient): JSONContent[] => readMind(client).toJSON().content ?? [];
 
@@ -287,17 +306,19 @@ export class WordWalk {
           ({ node }) => figuresIn(node.text ?? "").length > 0,
         );
         if (texts.length === 0) return;
-        const { node } = this.rng.pick(texts);
-        node.text = (node.text ?? "").replace(FIGURE, () => this.write("figure"));
+        const { node, block } = this.rng.pick(texts);
+        const text = node.text ?? "";
+        const [figure = ""] = text.match(FIGURE) ?? [];
+        const at = text.indexOf(figure);
+        typeOver(block, node, at, at + figure.length, this.write("figure"));
       }),
     "words typed": () =>
       this.edit((blocks) => {
         const texts = ownTextsIn(blocks);
         if (texts.length === 0) return;
-        const { node } = this.rng.pick(texts);
-        const text = node.text ?? "";
-        const at = this.rng.next() < 0.5 ? text.length : 0;
-        node.text = `${text.slice(0, at)} ${this.write("sentence")} ${text.slice(at)}`;
+        const { node, block } = this.rng.pick(texts);
+        const at = this.rng.next() < 0.5 ? (node.text?.length ?? 0) : 0;
+        typeOver(block, node, at, at, ` ${this.write("sentence")} `);
       }),
     "words taken out": () =>
       this.edit((blocks) => {
@@ -359,7 +380,20 @@ export class WordWalk {
         const table = blocks.find((each) => each.type === "table");
         if ((table?.content?.length ?? 0) > 2) table?.content?.pop();
       }),
-    "a suggestion": () => this.suggest(),
+    "a suggestion": () => this.suggest(this.rng.pick(["rewrite", "add", "remove"])),
+    "a suggestion corrected": async () => {
+      this.suggest("add");
+      await this.client.settled();
+      this.edit((blocks) => {
+        const texts = textsIn(blocks).filter(
+          ({ node, block }) => block.attrs?.proposal && markOf(node, GENERATED_MARK),
+        );
+        const text = this.rng.pick(texts);
+        if (!text) return;
+        const at = this.rng.pick([0, text.node.text?.length ?? 0]);
+        typeOver(text.block, text.node, at, at, ` ${this.write("sentence")} `);
+      });
+    },
     "a change accepted": () => this.decide("accept"),
     "a change refused": () => this.decide("reject"),
     undo: () => void this.undo.undo(),
@@ -410,13 +444,12 @@ export class WordWalk {
     await resolveChanges(this.client, outcome, (_, index) => index === at);
   }
 
-  private suggest() {
+  private suggest(kind: "rewrite" | "add" | "remove") {
     const { doc, blocks } = this.client;
     const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
     if (note.paragraphs.length === 0) return;
     const at = Math.floor(this.rng.next() * note.paragraphs.length);
     const text = this.file.sentence();
-    const kind = this.rng.pick(["rewrite", "add", "remove"] as const);
     doc.transact(() => {
       try {
         proposeNamed(
@@ -582,8 +615,7 @@ export class WordWalk {
       /<w:ins\b[^>]*w:author="([^"]*)"[^/>]*>(.*?)<\/w:ins>/gs,
     )) {
       const own = figuresIn(plainText(words)).filter((each) => this.typed.has(each));
-      if (this.file.people.includes(author ?? "") && own.length > 0)
-        say(`the User's ${own.join(" ")} signed ${author}`);
+      if (author !== USER && own.length > 0) say(`the User's ${own.join(" ")} signed ${author}`);
     }
     for (const each of authors)
       if (!known.has(each)) say(`a change or comment by ${each || "nobody"}`);

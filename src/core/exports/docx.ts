@@ -542,11 +542,15 @@ interface Context {
   note?: boolean;
   /** In a Block a change still waiting gives or takes away, whose Citations share no note. */
   pending?: boolean;
+  /** In one a change gives that isn't all its own: the words the User typed stay theirs (#5192). */
+  typed?: boolean;
 }
 
 /** The context of a Block a change still waiting gives or takes away: its Citations share no note. */
 function pendingContext(block: Block, context: Context): Context {
-  return block.inserted || block.deleted ? { ...context, pending: true } : context;
+  if (!block.inserted && !block.deleted) return context;
+  const typed = block.inserted ? block.inserted.keepsTyped : context.typed;
+  return { ...context, pending: true, typed };
 }
 
 /**
@@ -628,7 +632,7 @@ export class DocxWriter {
   }
 
   /** Blocks at the top of the text, at its full width. */
-  render(blocks: readonly Block[]): string {
+  render(blocks: readonly Block[], typed = false): string {
     return this.blocks(blocks, {
       indent: 0,
       style: null,
@@ -636,6 +640,7 @@ export class DocxWriter {
       bold: false,
       width: this.textWidth,
       align: null,
+      typed,
     });
   }
 
@@ -1098,6 +1103,7 @@ export class DocxWriter {
               width: cellWidth,
               align: each.align,
               pending: context.pending,
+              typed: context.typed,
             });
         // A cell ends with a paragraph.
         xml += tableXml.docxTableCellXml(
@@ -1119,16 +1125,22 @@ export class DocxWriter {
 
   /** Inline content, each stretch that changes still waiting do the same to as its tracked change. */
   private inline(content: readonly Inline[], context: Context): string {
+    const users = (item: Inline | undefined) =>
+      context.typed && item?.kind === "text" && !item.ai && !item.inserted;
     let xml = "";
     for (let from = 0; from < content.length; ) {
       const key = changeKey(content[from]);
+      const typed = users(content[from]);
       let to = from + 1;
-      while (to < content.length && changeKey(content[to]) === key) to++;
-      xml += this.tracked(
+      while (to < content.length && changeKey(content[to]) === key && users(content[to]) === typed)
+        to++;
+      const range = this.tracked(
         this.inlineRange(content, from, to, context),
         content[from] as Inline,
         false,
       );
+      xml +=
+        typed && this.review ? trackInline(range, this.review.typed(), this.target.ids) : range;
       from = to;
     }
     return xml;

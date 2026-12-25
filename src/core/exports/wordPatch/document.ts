@@ -844,7 +844,8 @@ export class DocumentPatch {
     const blocks = this.input
       .blocksOf(counterpart.node)
       .map((block): Block => ({ ...block, inserted: undefined, deleted: undefined }));
-    return this.newXml(this.input.writer.render(blocks), scope);
+    const typed = counterpart.pending.inserted?.keepsTyped;
+    return this.newXml(this.input.writer.render(blocks, typed), scope);
   }
 
   /**
@@ -905,7 +906,6 @@ export class DocumentPatch {
       ? resolvedMark(filePPr, based.counterpart.pending, counterpart.pending)
       : "";
     const properties = this.paragraphProperties(counterpart, based, references, basePPr);
-    const { rPr } = properties;
     const user = this.input.review.user("insert");
     const pPr =
       user && based && properties.pPr !== basePPr
@@ -917,10 +917,11 @@ export class DocumentPatch {
         current: tokens,
         pPr,
         pPrChanged: pPr !== filePPr,
-        fallbackRun: rPr,
+        fallbackRun: properties.rPr,
         ...(!based && this.carried.has(counterpart) && { carried: this.carried.get(counterpart) }),
         scope,
         track: !counterpart.pending.inserted || isWordChange(counterpart.pending.inserted),
+        ...(counterpart.pending.inserted?.keepsTyped && { typed: this.input.review.typed() }),
       },
       {
         ...this.context,

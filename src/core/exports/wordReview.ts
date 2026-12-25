@@ -68,6 +68,13 @@ export interface ReviewChoices {
   authorName: string;
 }
 
+/**
+ * Around the words the User typed in what a change still waiting adds, when their edits aren't
+ * tracked: `trackBlocks` leaves them out of it as it does a `w:ins`, and `finish` takes it away (#5192).
+ */
+const TYPED: Tracking = { kind: "insert", author: "", date: null };
+const TYPED_TAG = "w:typed";
+
 /** Who made a tracked change and when, as the file says it. */
 export const changedBy = ({ author, date }: Tracking): string =>
   ` w:author="${escapeXml(author)}"${dateAttribute(date)}`;
@@ -80,11 +87,12 @@ function mark(tracking: Tracking, ids: WordIds): string {
 
 /** A tracked change's start tag, around runs. */
 export function changeTag(tracking: Tracking, ids: WordIds): string {
+  if (tracking === TYPED) return `<${TYPED_TAG}>`;
   return mark(tracking, ids).replace(/\/>$/, ">");
 }
 
 export const changeClose = (tracking: Tracking): string =>
-  tracking.kind === "insert" ? "</w:ins>" : "</w:del>";
+  tracking === TYPED ? `</${TYPED_TAG}>` : tracking.kind === "insert" ? "</w:ins>" : "</w:del>";
 
 /** Elements a tracked change can hold, in a paragraph. */
 const RUN_LEVEL = new Set([
@@ -100,7 +108,7 @@ const RUN_LEVEL = new Set([
 /** Elements of a paragraph that hold runs but can't be in a tracked change: it goes inside them. */
 const AROUND_RUNS = new Set(["w:hyperlink", "w:fldSimple"]);
 /** Someone's tracked insertions, which a deletion goes inside: what was inserted, or moved here. */
-const ADDED = new Set(["w:ins", "w:moveTo"]);
+const ADDED = new Set(["w:ins", "w:moveTo", TYPED_TAG]);
 /** Someone's tracked deletions, which an insertion holds: what was deleted, or moved away. */
 const REMOVED = new Set(["w:del", "w:moveFrom"]);
 
@@ -502,6 +510,11 @@ export class Review {
     return tracking;
   }
 
+  /** What the words the User typed in a Block a change still waiting adds go in (#5192). */
+  typed(): Tracking {
+    return this.user("insert") ?? TYPED;
+  }
+
   /** Whether a tracked change this file holds is one of the User's edits, tracked as it is written. */
   readonly isUsers = (change: XmlElement): boolean => {
     const { trackAs, now } = this.choices;
@@ -535,7 +548,7 @@ export class Review {
     }
     for (const id of this.openSentences.keys()) this.commented.delete(id);
     this.openSentences.clear();
-    let out = text;
+    let out = text.replaceAll(new RegExp(`</?${TYPED_TAG}>`, "g"), "");
     for (const id of unfinished) {
       this.comments.splice(
         this.comments.findIndex((each) => each.startsWith(`<w:comment w:id="${id}"`)),

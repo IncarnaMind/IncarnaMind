@@ -80,12 +80,14 @@ import {
   readTextSize,
 } from "../shared/paragraphFormat";
 import {
+  addOnlyTargets,
   outOfDateProposals,
   proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
 } from "../shared/proposals";
 import { comparisonCellTarget } from "../shared/signOffs";
+import { keepsTypedWords } from "../shared/typedWords";
 import { readWordAtom, wordAtomText, wordNoteNumberingOf } from "../shared/wordFiles";
 import { DEFAULT_NOTE_NUMBERING } from "../shared/wordNotes";
 import {
@@ -278,6 +280,8 @@ export interface Pending {
   at: string | null;
   /** Who made it: someone in a Word file (#108), or an outside agent (#352); else IncarnaMind. */
   by?: string;
+  /** The words the User typed in a Block it adds whole aren't part of it (`keepsTypedWords`, #5192). */
+  keepsTyped?: true;
 }
 
 /**
@@ -601,11 +605,14 @@ export function madeBy(made: ProposalRequest | null): Omit<Pending, "id"> {
   return { at: made?.createdAt ?? null };
 }
 
+const ADD_ONLY = addOnlyTargets();
+
 /** The change a mark's or an attribute's value is part of, read for review; none if it is out of date. */
 export function pendingOf(value: unknown, review: ReviewReading | undefined): Pending | undefined {
   const ref = review ? readProposalRef(value) : null;
   if (!review || !ref || review.skips(ref.id)) return undefined;
-  return { id: ref.id, ...review.made(ref.request) };
+  const keepsTyped = keepsTypedWords(ref, ADD_ONLY, () => false);
+  return { id: ref.id, ...review.made(ref.request), ...(keepsTyped && { keepsTyped }) };
 }
 
 /** Whether two things have the same changes still waiting. */

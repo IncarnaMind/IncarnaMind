@@ -1,10 +1,18 @@
 /** What a corrected Word file held wrong before the walks in sentFiles.test.ts (#5189), one case each. */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import { COMMENT_MARK, type ExportMindOptions, MIND_COMMENTS_FIELD } from "../../src/core/api";
+import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import {
+  COMMENT_MARK,
+  type ExportMindOptions,
+  GENERATED_MARK,
+  MIND_COMMENTS_FIELD,
+  MIND_PROPOSAL_REQUESTS_FIELD,
+} from "../../src/core/api";
+import { optionsWith } from "../helpers/agentChanges";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { fieldsOf, rejectedParagraphs, unzip } from "../helpers/docx";
-import type { MindClient } from "../helpers/mindClient";
+import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind } from "../helpers/minds";
 import { packageFaults } from "../helpers/sentPackage";
 import {
@@ -55,6 +63,8 @@ const reworded = (from: string, to: string) => (client: MindClient) =>
       ),
     ),
   );
+
+const plain = (xml: string) => xml.replace(/<[^>]+>/g, "");
 
 describe("a corrected Word file", () => {
   const quarters = (formula: string, total: string) => ({
@@ -251,5 +261,96 @@ describe("a corrected Word file", () => {
       { trackChanges: true },
     );
     expect(rejectedParagraphs(document).filter(Boolean)).toEqual(["Table 7 Sales by quay"]);
+  });
+
+  const SUGGESTED = `Codex says ten berths.
+
+- Codex lists ten cranes.
+
+> Codex quotes ten pilots.
+
+| Quay | Codex |
+| --- | --- |
+| North | Codex counts ten tugs |`;
+
+  /** Codex's suggestion after the first paragraph, its "ten" changed to "twelve" by the User. */
+  const suggestedThenCorrected = (client: MindClient) => {
+    const { blocks, doc } = client;
+    const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    const request = crypto.randomUUID();
+    doc.transact(() => {
+      doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).set(request, {
+        source: "outside-agent",
+        agent: "Codex",
+        pairingId: "pairing",
+        createdAt: "2026-12-01T09:00:00Z",
+      });
+      proposeNamed(blocks, note, [{ kind: "add", after: 0, text: SUGGESTED }], {
+        ...optionsWith(() => crypto.randomUUID()),
+        request,
+      });
+    });
+    const typedOver = (node: JSONContent): JSONContent[] => {
+      if (node.content) return [{ ...node, content: node.content.flatMap(typedOver) }];
+      const [before, after] = node.text?.split("ten ") ?? [];
+      if (!before || after === undefined) return [node];
+      const marks = node.marks?.filter(({ type }) => type !== GENERATED_MARK);
+      return [
+        { ...node, text: before },
+        { ...node, text: "twelve ", marks },
+        { ...node, text: after },
+      ];
+    };
+    editMind(client, (json) => json.flatMap(typedOver));
+  };
+  const signed = (document: string, author: string) =>
+    plain(
+      (
+        document.match(
+          new RegExp(`<w:ins\\b[^>]*w:author="${author}"[^>]*[^/]>.*?</w:ins>`, "gs"),
+        ) ?? []
+      ).join(" "),
+    );
+
+  // protects=the words the User typed in an AI program's waiting suggestion aren't signed with its name (#5192); fails_when=they stand in the suggestion's tracked insertion, or its own words are left out of it
+  test.each([false, true])(
+    "keeps the User's words in a waiting suggestion theirs, tracked %s",
+    async (trackChanges) => {
+      const { document } = await sent(
+        { body: paragraph("The harbour report.") },
+        suggestedThenCorrected,
+        { trackChanges },
+      );
+      expect(document.match(/twelve /g)).toHaveLength(4);
+      const codex = signed(document, "Codex");
+      expect(codex).not.toContain("twelve");
+      for (const words of ["berths", "cranes", "pilots", "tugs", "North"])
+        expect(codex).toContain(words);
+      expect(signed(document, USER).match(/twelve/g) ?? []).toHaveLength(trackChanges ? 4 : 0);
+      expect(document).not.toContain("w:typed");
+    },
+  );
+
+  // protects=the same in a Note that never was a Word file (#5192); fails_when=the User's words stand in the suggestion's tracked insertion
+  test("keeps the User's words in a waiting suggestion theirs in a Note's own Word file", async () => {
+    const core = startCore(await createTempDataFolder());
+    const { id } = await core.createMind();
+    const client = await connectToMind(core, id);
+    editMind(client, () => [
+      {
+        type: "paragraph",
+        attrs: { id: crypto.randomUUID() },
+        content: [{ type: "text", text: "The harbour report." }],
+      },
+    ]);
+    suggestedThenCorrected(client);
+    await client.settled();
+    const { data } = await core.exportMind(id, { format: "docx" });
+    core.close();
+    const document = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+    expect(document.match(/twelve /g)).toHaveLength(4);
+    expect(signed(document, "Codex")).not.toContain("twelve");
+    expect(signed(document, "Codex")).toContain("tugs");
+    expect(document).not.toContain("w:typed");
   });
 });
