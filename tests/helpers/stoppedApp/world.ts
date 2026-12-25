@@ -7,6 +7,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Core } from "../../../src/core";
 import type { OwnAiRunner } from "../../../src/core/adapters";
+import { agentSocketPath } from "../../../src/core/agents";
 import { ALL_SHARED_ID } from "../../../src/core/api";
 import { createFakeCapture } from "../../../src/core/meetings/fakeCapture";
 import { createFileKeychain, SECRETS_FILE } from "../../../src/main/secretsFile";
@@ -108,7 +109,7 @@ export async function startWorld(places: Places, shim: string, run: number) {
     log: { info: keep("info"), warn: keep("warn"), error: keep("error") },
     ownAi: program(),
     agents: {
-      socketPath: join(places.root, "a.sock"),
+      socketPath: agentSocketPath(dataDir),
       launcher: { command: process.execPath, args: [shim] },
       version: "0.0.0-test",
     },
