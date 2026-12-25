@@ -15,7 +15,7 @@ import type {
   ChatGptSignOutResult,
   PastedAddressResult,
 } from "../../api";
-import { SecretStorageError, SecretsFileDamagedError } from "../../errors";
+import { SecretStorageError } from "../../errors";
 import { DEFAULT_SIGN_IN_TIMEOUT_MS, OAuthFlowError } from "../../oauth";
 import {
   pastedAddressResult,
@@ -23,7 +23,7 @@ import {
   SignInRecordUnreadableError,
   SignInStoreUnreadableError,
 } from "../../oauthAccount";
-import type { Secrets } from "../../secrets";
+import { isSecretsFileUnread, type Secrets } from "../../secrets";
 import type { SettingsStore } from "../../settings";
 import { ChatGptOtherAccountError, ChatGptPlanNotAllowedError } from "./errors";
 import { CHATGPT_PLAN_BASE_URL, KNOWN_PLAN_MODELS, listPlanModels } from "./planEndpoint";
@@ -56,7 +56,7 @@ function signInError(error: unknown): { kind: ChatGptSignInErrorKind; message: s
     return { kind: error.reason === "port-in-use" ? "failed" : error.reason, message };
   }
   if (error instanceof SecretStorageError) return { kind: "secret-storage", message };
-  if (error instanceof SignInStoreUnreadableError || error instanceof SecretsFileDamagedError) {
+  if (error instanceof SignInStoreUnreadableError || isSecretsFileUnread(error)) {
     return { kind: "store-unreadable", message };
   }
   if (error instanceof SignInRecordUnreadableError) return { kind: "record-unreadable", message };

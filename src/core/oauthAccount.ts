@@ -7,8 +7,7 @@
  */
 import type { Browser } from "./adapters";
 import type { PastedAddressProblem, PastedAddressResult } from "./api";
-import { isRecord, SecretStorageError, SecretsFileDamagedError, TranslatableError } from "./errors";
-import { isHeldToRead } from "./heldFile";
+import { isRecord, SecretStorageError, TranslatableError } from "./errors";
 import {
   authorizeInBrowser,
   authorizeWithDevice,
@@ -22,7 +21,7 @@ import {
   revokeOAuthToken,
   type SignInRedirect,
 } from "./oauth";
-import type { Secrets } from "./secrets";
+import { isSecretsFileUnread, type Secrets } from "./secrets";
 
 const REFRESH_WINDOW_MS = 5 * 60_000;
 
@@ -246,7 +245,7 @@ export function createOAuthAccount<A extends OAuthAccountRecord>(options: {
     try {
       json = await secrets.get(options.secretName);
     } catch (error) {
-      if (error instanceof SecretsFileDamagedError || isHeldToRead(error)) {
+      if (isSecretsFileUnread(error)) {
         throw new SignInStoreUnreadableError(options.provider, { cause: error });
       }
       throw new SignInRecordUnreadableError(options.provider, { cause: error });
