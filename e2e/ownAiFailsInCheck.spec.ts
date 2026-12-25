@@ -407,6 +407,14 @@ test("a check whose program is gone opens Settings, and one with no Documents ad
       "Harbour notes",
       LINES.slice(0, 2).map((text) => ({ text })),
     );
+    // A program the app never saw here isn't gone: the Note's card offers to install it instead.
+    await expect
+      .poll(() =>
+        window.evaluate(() =>
+          (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.ownAiRunsHere(),
+        ),
+      )
+      .toEqual(expect.arrayContaining(["claude-code", "codex"]));
     for (const name of ["claude", "codex"]) await rm(programAt(bin, name));
     const settings = window.getByTestId("settings");
     const inSettings = async () => {
