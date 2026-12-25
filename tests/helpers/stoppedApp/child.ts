@@ -84,6 +84,7 @@ async function look(): Promise<void> {
   const lost = await world.core.takeLostChanges();
   const working = await settled(world.core, places);
   if (working.length === 0) working.push(...(await catchingUp(places)));
+  if (working.length === 0) working.push(...(await settled(world.core, places)));
   if (working.length > 0) tell({ said: "stuck", what: working });
   const view = await viewOf(world);
   const next = job.goesOn ? await goOn(world) : [];

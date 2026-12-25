@@ -63,7 +63,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await nameMind(window, "Crossing");
       }
       await pointAndClick(window, body(window));
-      await window.keyboard.press("ControlOrMeta+End");
+      await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
       const words = TEXTS[language].repeat(3).match(language === "en" ? /\S+ / : /.{1,3}/gu) ?? [];
       const stopAfter = 5 + Math.floor(next() * 25);
       let typed = kept;

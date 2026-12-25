@@ -1,5 +1,5 @@
 /** What a User would see of their data, by its names, to compare one run with another (#5195). */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import * as Y from "yjs";
 import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD } from "../../../src/core";
@@ -63,18 +63,23 @@ export async function settled(core: Core, cleared?: World["places"]): Promise<st
 }
 
 /**
- * Waits until the files an older version read have been looked at for what this one stores of them
- * besides their text; what still isn't after 20 seconds, in words.
+ * Waits until the start has looked at each file: at one that changed while the app was away, and,
+ * for what this version stores of a file besides its text, at one an older version read. What still
+ * isn't after 20 seconds, in words.
  */
 export async function catchingUp({ dataDir }: World["places"]): Promise<string[]> {
   const db = openDatabase(join(dataDir, DATABASE_FILE));
+  const isLater = (path: string, seenMs: number | null) =>
+    seenMs !== null && existsSync(path) && Math.abs(statSync(path).mtimeMs - seenMs) >= 1;
   try {
     for (const until = Date.now() + 20_000; ; ) {
-      const left = db.all<{ name: string }>(
-        `SELECT name FROM documents WHERE deleted_at IS NULL AND file_status = 'available'
-         AND metadata_version < ?`,
-        [BigInt(METADATA_CURRENT_SINCE)],
-      );
+      const left = db
+        .all<{ name: string; path: string; seenMs: number | null; behind: number }>(
+          `SELECT name, path, file_mtime_ms AS seenMs, metadata_version < ? AS behind FROM documents
+           WHERE deleted_at IS NULL AND file_status = 'available'`,
+          [BigInt(METADATA_CURRENT_SINCE)],
+        )
+        .filter(({ path, seenMs, behind }) => behind || isLater(path, seenMs));
       if (left.length === 0) return [];
       if (Date.now() >= until) return left.map(({ name }) => `not looked at again: ${name}`);
       await new Promise((resolve) => setTimeout(resolve, 15));
@@ -217,7 +222,8 @@ export async function viewOf({ core, places }: World): Promise<View> {
     for (const turn of await core.noteTurnsForMind(mind.id)) {
       if (turn.mindId === mind.id) {
         const asked = turn.request.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "<id>");
-        view.requests.push(`${asked} → ${turn.outcome}: ${turn.reply}`);
+        const why = turn.problem === null ? "" : ` (${turn.problem})`;
+        view.requests.push(`${asked} → ${turn.outcome}${why}: ${turn.reply}`);
       }
     }
   }

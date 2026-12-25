@@ -199,8 +199,9 @@ export async function stoppedOnce(
     if (!worked.stopped && !worked.said.some((each) => each.said === "over")) {
       problems.push(`It ended early: ${worked.errors}`);
     }
+    let again = false;
     if (next() < 0.4) {
-      await start(built, {
+      const second = await start(built, {
         ...common,
         mode: "look",
         run: 1,
@@ -210,6 +211,7 @@ export async function stoppedOnce(
           when: pick(["before", "after"]),
         },
       });
+      again = second.stopped;
     }
     const looked = await start(built, {
       ...common,
@@ -226,7 +228,9 @@ export async function stoppedOnce(
       const there = saw.view as View;
       const before = reference.views[last + 1] as View;
       const after = reference.views[last + 2];
-      const told = (view: View) => (fault.kind === "stop" ? view : withoutSaid(view, there));
+      const refusals = fault.kind === "stop" ? [] : [REFUSED_WRITE];
+      const told = (view: View) =>
+        withoutSaid(view, there, again && worked.stopped ? [...refusals, STOPPED_TWICE] : refusals);
       problems.push(
         ...saw.wrong,
         ...linesLost(there, done?.lines ?? []),
@@ -250,17 +254,35 @@ export async function stoppedOnce(
 }
 
 /** A file whose reading a failing write ended says so, and Retry reads it. */
-const SAID = /^failed: \S+ .*(?:disk is full|no space left|is locked|busy)/;
+const REFUSED_WRITE = /^failed: \S+ .*(?:disk is full|no space left|is locked|busy)/;
+/** So does the one file being read, for the second time, as the app was stopped for the second time. */
+const STOPPED_TWICE = /^failed: app-stopped /;
+/** A request that couldn't go on says why, in the Note's conversation. */
+const FAILED_REQUEST = /^(.*) → failed \(\S+\): /;
 
-const withoutSaid = (view: View, there: View): View => ({
-  ...view,
-  documents: Object.fromEntries(
-    Object.entries(view.documents).map(([name, each]) => [
-      name,
-      SAID.test(there.documents[name]?.status ?? "") ? { ...each, status: "said", text: "" } : each,
-    ]),
-  ),
-});
+/** A view without what the app says went wrong, and rightly so, taken out of what is `there`. */
+function withoutSaid(view: View, there: View, said: readonly RegExp[]): View {
+  const files = Object.entries(there.documents)
+    .filter(([, { status }]) => said.some((each) => each.test(status)))
+    .map(([name]) => name);
+  const stopped = files.filter((name) => STOPPED_TWICE.test(there.documents[name]?.status ?? ""));
+  if (stopped.length > 1) return view;
+  const requests = said.includes(REFUSED_WRITE)
+    ? there.requests.flatMap((each) => each.match(FAILED_REQUEST)?.[1] ?? [])
+    : [];
+  return {
+    ...view,
+    documents: Object.fromEntries(
+      Object.entries(view.documents).map(([name, each]) => [
+        name,
+        files.includes(name) ? { ...each, status: "said", text: "" } : each,
+      ]),
+    ),
+    requests: view.requests.filter(
+      (each) => !requests.some((asked) => each.startsWith(`${asked} → `)),
+    ),
+  };
+}
 
 /** The lines of calls the User saw that are there no more. */
 function linesLost(there: View, shown: readonly number[]): string[] {

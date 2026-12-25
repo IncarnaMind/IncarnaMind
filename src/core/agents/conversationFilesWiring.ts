@@ -28,11 +28,13 @@ export function createCoreConversationFiles(
   };
   const recordClearFailed = (pairingId: string, folderPaths?: readonly string[]): void => {
     if (deps.lifetime.aborted) return;
-    if (folderPaths && folderPaths.length > 0) {
-      for (const path of folderPaths) deps.agents.recordFilesClearFailed(pairingId, path);
-      return;
+    const paths = folderPaths && folderPaths.length > 0 ? folderPaths : [undefined];
+    try {
+      for (const path of paths) deps.agents.recordFilesClearFailed(pairingId, path);
+    } catch (error) {
+      // Storage that refused the clearing may refuse its record too: a later sweep clears again.
+      console.error("A conversation's files that couldn't be cleared weren't recorded.", error);
     }
-    deps.agents.recordFilesClearFailed(pairingId);
   };
   const conversationFiles = createCoreConversationFilesHooks({
     ...deps,
