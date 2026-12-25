@@ -6,7 +6,7 @@
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Core } from "../../../src/core";
-import type { OwnAiRunner } from "../../../src/core/adapters";
+import type { OwnAiEnd, OwnAiRunner } from "../../../src/core/adapters";
 import { agentSocketPath } from "../../../src/core/agents";
 import { ALL_SHARED_ID } from "../../../src/core/api";
 import { createFakeCapture } from "../../../src/core/meetings/fakeCapture";
@@ -58,9 +58,10 @@ export const ADD = "Add this line: ";
 export const CHANGE_DECK = "Change the deck ";
 
 /** Offers the deck's text box new words, which wait for the User's answer. */
-async function offerDeckChange(agent: Agent, asked: string): Promise<string> {
+async function offerDeckChange(agent: Agent, asked: string): Promise<OwnAiEnd> {
   const [documentId = "", ...text] = asked.split(" ");
   const read = await called(agent, "read_deck", { documentId });
+  if (read.refused) return { kind: "failed", reason: "other" };
   const { version } = read.given as Given & { version?: string };
   const offered = await called(agent, "propose_deck_changes", {
     documentId,
@@ -68,7 +69,8 @@ async function offerDeckChange(agent: Agent, asked: string): Promise<string> {
     summary: "New words",
     changes: [{ kind: "text", slide: 1, shape: DECK_BOX, paragraphs: [text.join(" ")] }],
   });
-  return offered.refused ? offered.text : "The change waits for your answer.";
+  if (offered.refused) return { kind: "failed", reason: "other" };
+  return { kind: "finished", reply: "The change waits for your answer." };
 }
 
 function program(): OwnAiRunner {
@@ -89,9 +91,7 @@ function program(): OwnAiRunner {
           return await judging({ drawn: [], bytes: [] })(agent, request);
         }
         const deck = request.prompt.split(CHANGE_DECK)[1]?.split("\n")[0];
-        if (deck !== undefined) {
-          return { kind: "finished", reply: await offerDeckChange(agent, deck) };
-        }
+        if (deck !== undefined) return await offerDeckChange(agent, deck);
         const added = request.prompt.split(ADD)[1]?.split("\n")[0];
         if (added === undefined) return { kind: "finished", reply: "The log doesn't say." };
         const mindId = mindIdOf(request);
