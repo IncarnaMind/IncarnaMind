@@ -827,12 +827,12 @@ const bytesNamed = (parts: Parts, author: string) =>
 
 /**
  * The text of a part with every change rejected, but what others struck, which moves with the
- * words around it. A control has an id: one that moved stands only where it is now.
+ * words around it.
  */
 function rejected(xml: string, people: readonly string[]): string {
   let text = "";
   const visit = (element: XmlElement) => {
-    if (/^w:(?:ins|moveTo|sdt)$/.test(element.name)) return;
+    if (/^w:(?:ins|moveTo)$/.test(element.name)) return;
     if (element.name === "w:del" && people.includes(element.attrs["w:author"] ?? "")) return;
     if (/^w:(?:t|delText|instrText|delInstrText)$/.test(element.name))
       text += element.children.join("");

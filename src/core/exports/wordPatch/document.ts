@@ -340,21 +340,21 @@ export class DocumentPatch {
 
   /**
    * What the User deleted, kept where it was as their deletion when their
-   * edits are tracked: without what the Mind writes elsewhere (a field moved
-   * with its paragraph), which can't be in the file twice.
+   * edits are tracked: without what the Mind writes elsewhere and can't be in
+   * the file twice (a bookmark moved with its paragraph).
    */
   private removed(based: Based, moved: boolean): string {
     return this.removedCopy(based.element, this.sourcesIn(based.counterpart), moved);
   }
 
-  /** An element as the User's deletion, without what the Mind writes elsewhere; "" when their edits aren't tracked. */
+  /** An element as the User's deletion, without what can't be in the file twice; "" when their edits aren't tracked. */
   private removedCopy(element: XmlElement, sources: readonly string[], moved: boolean): string {
     const user = this.input.review.user("delete");
     if (!user) return "";
     const start = startOf(element);
     const ranges: [number, number][] = [];
     for (const source of sources) {
-      if (!this.input.plan.writtenElsewhere(source)) continue;
+      if (this.input.plan.leavesDeletion(source)) continue;
       const [first, last = first] = source
         .split("..")
         .map((each) => this.input.base.places.get(each));

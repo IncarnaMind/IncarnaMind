@@ -283,19 +283,38 @@ describe("a corrected Word file", () => {
     expect(document.indexOf("Fees are fixed.")).toBeLessThan(document.indexOf("The scope is"));
   });
 
-  // protects=a caption's number that moved to a line of its own comes back when the change is rejected (#5189); fails_when=the original's words, read with every change rejected, miss it
-  test("gives a moved caption number back on Reject", async () => {
-    const { document } = await sent(
-      { body: paragraph(`${run("Table ")}${field("SEQ Table", "7")}${run(" Sales by quay")}`) },
-      (client) =>
-        editMind(client, ([block, ...rest]) => {
-          const [label, ...moved] = block?.content ?? [];
-          if (!block || !label) return rest;
-          return [{ ...block, content: [label] }, { type: "paragraph", content: moved }, ...rest];
-        }),
+  const amount = `<w:sdt><w:sdtPr><w:id w:val="77"/><w:text/></w:sdtPr><w:sdtContent>${run("12")}</w:sdtContent></w:sdt>`;
+  const toItsOwnLine = ([block, ...rest]: JSONContent[]) => {
+    const [label, ...moved] = block?.content ?? [];
+    if (!block || !label) return rest;
+    return [{ ...block, content: [label] }, { type: "paragraph", content: moved }, ...rest];
+  };
+  const toTheEnd = ([block, ...rest]: JSONContent[]) => (block ? [...rest, block] : rest);
+
+  // protects=a caption's number or a form's field that moved with its line comes back when the change is rejected, and its id stays unique (#5189, #5192); fails_when=the original's words, read with every change rejected, miss it, or the file has the id twice or not at all
+  test.each([
+    ["caption number", "a line of its own", field("SEQ Table", "12"), toItsOwnLine],
+    ["caption number", "the end", field("SEQ Table", "12"), toTheEnd],
+    ["form field", "a line of its own", amount, toItsOwnLine],
+    ["form field", "the end", amount, toTheEnd],
+  ])("gives a %s moved to %s back on Reject", async (_, __, atom, move) => {
+    const body = [
+      paragraph(`${run("Table ")}${atom}${run(" by quay")}`),
+      paragraph("After."),
+      paragraph("Then."),
+    ];
+    const { document, parts } = await sent(
+      { body: body.join("") },
+      (client) => editMind(client, move),
       { trackChanges: true },
     );
-    expect(rejectedParagraphs(document).filter(Boolean)).toEqual(["Table 7 Sales by quay"]);
+    expect(rejectedParagraphs(document).filter(Boolean)).toEqual([
+      "Table 12 by quay",
+      "After.",
+      "Then.",
+    ]);
+    expect(document.match(/<w:id w:val="77"/g) ?? []).toHaveLength(atom === amount ? 1 : 0);
+    expect(packageFaults(parts)).toEqual([]);
   });
 
   const SUGGESTED = `Codex says ten berths.

@@ -23,6 +23,7 @@ import {
   sliceOf,
   startOf,
 } from "../packagePatch/text";
+import { withoutCopiedIds } from "./controls";
 import { readFields } from "./readFields";
 
 /**
@@ -37,7 +38,10 @@ export function mendPairs(
   if (text === base.text) return text;
   const whole = trackedIds ? wholeDeletions(base.text, text, trackedIds) : text;
   const mended = mendFields(base, whole, trackedIds !== null);
-  return mendComments(base, trackedIds ? typedAfterFields(base.text, mended) : mended);
+  return mendComments(
+    base,
+    trackedIds ? withoutCopiedIds(typedAfterFields(base.text, mended)) : mended,
+  );
 }
 
 /**
