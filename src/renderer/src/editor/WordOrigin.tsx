@@ -17,9 +17,11 @@ import {
 } from "../../../shared/wordFiles";
 import { DocumentLineIcon } from "../components/icons";
 import { ProblemLine } from "../components/ProblemLine";
+import { core } from "../core";
 import { openDocumentBeside } from "../documentBeside";
 import { useT } from "../i18n";
 import { saidInLine } from "../lineNames";
+import { useAppStore } from "../store";
 import { useWordImport } from "../wordImport";
 import { wordAtomName } from "./WordAtomView";
 
@@ -128,10 +130,11 @@ function reportLines(
  * done the page shows nothing of it: the ⋯ menu's "From Lease.docx" opens the
  * original (`PageMenu`).
  */
-export function WordImportProgress({ doc }: { doc: Y.Doc }) {
+export function WordImportProgress({ mindId, doc }: { mindId: string; doc: Y.Doc }) {
   const t = useT();
   const { file, progress } = useWordFile(doc);
   if (!file || !progress) return null;
+  if (progress.stopped) return <WordImportStopped mindId={mindId} name={file.name} />;
   const percent = Math.floor((progress.done / Math.max(1, progress.total)) * 100);
   return (
     <p className="mind-word" data-testid="mind-word-progress" role="status">
@@ -150,6 +153,39 @@ export function WordImportProgress({ doc }: { doc: Y.Doc }) {
         <span className="mind-count-fill" style={{ width: `${percent}%` }} />
       </span>
     </p>
+  );
+}
+
+function WordImportStopped({ mindId, name }: { mindId: string; name: string }) {
+  const t = useT();
+  const [asked, setAsked] = useState(false);
+  const stopped = saidInLine(t, (t) => t("wordImport.stopped", { name }));
+  const ask = (answer: (mindId: string) => Promise<void>) => () => {
+    setAsked(true);
+    void answer(mindId)
+      .catch(useAppStore.getState().reportError)
+      .finally(() => setAsked(false));
+  };
+  return (
+    <ProblemLine
+      testId="mind-word-stopped"
+      className="mind-word-problem"
+      title={stopped.fullMessage}
+      action={{
+        label: t("library.fix.retry"),
+        testId: "mind-word-retry",
+        disabled: asked,
+        onClick: ask(core.retryWordImport),
+      }}
+      also={{
+        label: t("wordImport.stopped.remove"),
+        testId: "mind-word-remove",
+        disabled: asked,
+        onClick: ask(core.removeWordImport),
+      }}
+    >
+      {stopped.message}
+    </ProblemLine>
   );
 }
 

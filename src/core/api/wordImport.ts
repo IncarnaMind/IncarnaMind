@@ -293,6 +293,8 @@ export interface WordFileInfo {
 export interface WordImportProgress {
   done: number;
   total: number;
+  /** It has stopped, and waits for the User to try again or remove it (#5195). */
+  stopped?: true;
 }
 
 /**

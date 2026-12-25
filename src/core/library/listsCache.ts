@@ -5,6 +5,7 @@ import { savedPageEntries } from "../../shared/savedPages";
 import type { AgentReach } from "../agents/workings";
 import type { DocumentKind, LibrarySource, Mind } from "../api";
 import { readAlikeOfAll } from "../documents/readAlike";
+import { restatedQuotes } from "../documents/restatedQuotes";
 import { savedPagesOfAll } from "../documents/savedPages";
 import { documentDataStamp } from "../documents/searchCatalog";
 import { transcriptVersions } from "../documents/transcriptVersions";
@@ -102,6 +103,7 @@ export function createLibraryListsCache(
     const versions = new Map<string, string>();
     const alike = readAlikeOfAll(db);
     const transcripts = transcriptVersions(db);
+    const restated = restatedQuotes(db);
     for (const row of db.all<{ id: string; content_hash: string }>(
       "SELECT id, content_hash FROM documents WHERE deleted_at IS NULL",
     )) {
@@ -111,6 +113,7 @@ export function createLibraryListsCache(
         contentHash: row.content_hash,
         readAlike: alike.get(row.id),
         transcript: transcripts.get(row.id),
+        restated: restated.get(row.id),
       }))
         versions.set(key, now);
     }

@@ -3,6 +3,7 @@
  * (#4411): one query per side table instead of five per Document row.
  */
 
+import type { RestatedQuote } from "../../shared/restated";
 import { readStoredSpeakers } from "../../shared/speakers";
 import type {
   Document,
@@ -17,6 +18,7 @@ import { referencesOfDocuments } from "../referenceRecords/store";
 import { foundSourcesOfDocuments } from "../sources/store";
 import type { Database } from "../storage";
 import { readAlikeOfAll } from "./readAlike";
+import { restatedQuotes } from "./restatedQuotes";
 import { transcriptVersions } from "./transcriptVersions";
 import { type WebPageRow, webPageFromRows } from "./web/store";
 
@@ -32,6 +34,7 @@ export interface DocumentSideTables {
   webPages: ReadonlyMap<string, WebPageInfo>;
   readAlike: ReadonlyMap<string, readonly string[]>;
   transcripts: ReadonlyMap<string, TranscriptVersions>;
+  restated: ReadonlyMap<string, readonly RestatedQuote[]>;
 }
 
 /** Document fields the check record reads (no tags, reference, found source, import or handed-by). */
@@ -41,6 +44,7 @@ export type CheckRecordDocument = Pick<
   | "contentHash"
   | "readAlike"
   | "transcript"
+  | "restated"
   | "name"
   | "title"
   | "speakers"
@@ -210,6 +214,7 @@ export function loadDocumentSides(
     webPages: webPagesOfDocuments(db, webIds),
     readAlike: readAlikeOfAll(db),
     transcripts: transcriptVersions(db),
+    restated: restatedQuotes(db),
   };
 }
 
@@ -263,11 +268,13 @@ export function listCheckRecordDocuments(
   const webPages = webPagesOfDocuments(db, webIds);
   const readAlike = readAlikeOfAll(db);
   const transcripts = transcriptVersions(db);
+  const restated = restatedQuotes(db);
   return rows.map((row) => ({
     id: row.id,
     contentHash: row.content_hash,
     ...(readAlike.has(row.id) && { readAlike: readAlike.get(row.id) }),
     ...(transcripts.has(row.id) && { transcript: transcripts.get(row.id) }),
+    ...(restated.has(row.id) && { restated: restated.get(row.id) }),
     name: row.name,
     title: row.title,
     speakers: row.speakers === null ? null : readStoredSpeakers(row.speakers).speakers,

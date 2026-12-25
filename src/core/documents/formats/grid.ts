@@ -8,8 +8,9 @@
  * reference. A block holds up to
  * `BLOCK_ROWS` rows and about `BLOCK_CHARACTERS` characters (about 400
  * tokens), whichever comes first, so a Passage of about 500 tokens takes in
- * a block or two. Every block after a sheet's first repeats its header row
- * at the top, so each Passage knows its columns. Pure.
+ * a block or two. Every later block of a table starts with the table's heading
+ * rows again, and with the merged cells that name its first row, so each
+ * Passage knows its columns and rows (#5198). Pure.
  */
 import {
   columnName,
@@ -18,12 +19,15 @@ import {
   type UnitLabel,
   type WorkbookFacts,
 } from "../../../shared/units";
+import { type SheetNames, sheetNames } from "./sheetHeadings";
 import type { SheetLayout, WorkbookLayout } from "./sheetLayout";
 
 /** The most rows a block holds. */
 export const BLOCK_ROWS = 100;
 /** About how many characters of rows a block holds: about 400 tokens. */
 export const BLOCK_CHARACTERS = 1600;
+/** The most words, in characters, a block repeats beyond the row that names its columns. */
+const REPEATED_CHARACTERS = BLOCK_CHARACTERS / 2;
 /**
  * The most rows one pass reads from a Document, over all its sheets: the rest
  * are left out. Hidden sheets are read in a pass of their own, so a workbook
@@ -128,72 +132,6 @@ export function holdsFigure(text: string): boolean {
   return AMOUNT_IN_TEXT.test(text) || (!LETTER_IN_TEXT.test(text) && BARE_NUMBER.test(text));
 }
 
-/** A value a half-filled sheet leaves where a figure would be: N/A, or a dash. */
-const MISSING = /^(?:n\/a|[-–—]+)$/i;
-
-const isMissing = (cell: Pick<Cell, "value">): boolean => {
-  const value = cell.value.trim();
-  return value === "" || MISSING.test(value);
-};
-
-const isFigure = (cell: Pick<Cell, "value" | "numeric">): boolean =>
-  cell.numeric || looksLikeFigure(cell.value);
-
-/** Whether a row looks like a header: two cells or more, mostly words. */
-export function looksLikeHeader(cells: readonly Pick<Cell, "value" | "numeric">[]): boolean {
-  if (cells.length < 2) return false;
-  const words = cells.filter((cell) => !isFigure(cell)).length;
-  return words * 2 > cells.length;
-}
-
-/**
- * Whether a row heads the rows below it: for each of its columns, the first
- * value the table's rows below give that column, where a heading has words
- * over figures and no figure over words. A row of one cell is a section's own
- * label ("2025") and is passed over, as is a missing value ("N/A", "—").
- */
-function headsBelow(cells: readonly Cell[], below: readonly (readonly Cell[])[]): boolean {
-  const rows = below.filter((row) => row.filter((cell) => !isMissing(cell)).length >= 2);
-  const valueIn = (column: number): Cell | undefined => {
-    for (const row of rows) {
-      const value = row.find((each) => each.column === column);
-      if (value && !isMissing(value)) return value;
-    }
-    return undefined;
-  };
-  let heads = false;
-  for (const cell of cells) {
-    if (isMissing(cell)) continue;
-    const under = valueIn(cell.column);
-    if (!under) continue;
-    if (isFigure(cell)) {
-      if (!isFigure(under)) return false;
-    } else if (isFigure(under)) heads = true;
-  }
-  return heads;
-}
-
-/** The rows a sheet's header row is looked for among, from its first. */
-export const HEADER_ROWS = 10;
-
-/**
- * The sheet's header row: among its first 10 rows, the first whose words head
- * the figures of its columns below. A table of words alone has no kinds to
- * tell its rows apart, and its first header-like row heads it.
- */
-export function headerRow(rows: ReadonlyMap<number, Cell[]>): number | null {
-  const numbers = [...rows.keys()].sort((a, b) => a - b);
-  const first = numbers.slice(0, HEADER_ROWS);
-  const candidates = first.filter((number) => looksLikeHeader(rows.get(number) ?? []));
-  for (const number of candidates) {
-    const below = numbers.slice(numbers.indexOf(number) + 1).map((row) => rows.get(row) ?? []);
-    if (headsBelow(rows.get(number) ?? [], below)) return number;
-  }
-  return first.some((number) => (rows.get(number) ?? []).some(isFigure))
-    ? null
-    : (candidates[0] ?? null);
-}
-
 /**
  * The most columns a row is padded out to. A sheet that uses more keeps each
  * line to its own cells: a single cell far to the right would otherwise make
@@ -210,6 +148,44 @@ function rowLine(cells: readonly Cell[], firstColumn: number, width: number): st
     { length: Math.max(width, values.length) },
     (_, index) => values[index] ?? "",
   ).join("\t");
+}
+
+interface RepeatedLine {
+  row: number;
+  line: string;
+}
+
+/**
+ * What a block that starts at row `first` repeats of the rows above it: its table's heading rows,
+ * and the merged cells that name the row, each on the line of the row it stands in.
+ */
+function repeatedAbove(
+  names: SheetNames,
+  headings: readonly number[],
+  first: number,
+  lineOf: (cells: readonly Cell[]) => string,
+): RepeatedLine[] {
+  let room = REPEATED_CHARACTERS;
+  const fits = ({ line }: RepeatedLine) => {
+    room -= line.replace(/\t/g, "").length;
+    return room >= 0;
+  };
+  const above = headings
+    .filter((row) => row < first)
+    .map((row) => ({ row, line: lineOf(names.headingCells.get(row) ?? []) }));
+  const columns = above.slice(-1);
+  columns.forEach(fits);
+  const groups = above.slice(0, -1).filter(fits);
+
+  const byRow = new Map<number, Cell[]>();
+  for (const { top, bottom, cell } of names.rowLabels) {
+    if (top < first && bottom >= first) byRow.set(top, [...(byRow.get(top) ?? []), cell]);
+  }
+  const labels = [...byRow]
+    .sort(([a], [b]) => a - b)
+    .map(([row, cells]) => ({ row, line: lineOf(cells) }))
+    .filter(fits);
+  return [...groups, ...columns, ...labels];
 }
 
 /**
@@ -270,8 +246,9 @@ export function gridUnits(
     for (const list of rows.values()) list.sort((a, b) => a.column - b.column);
     const numbers = [...rows.keys()].sort((a, b) => a - b);
     const width = Math.min(sheet.columnCount - firstColumn, MAX_PADDED_COLUMNS);
-    const header = headerRow(rows);
-    const headerLine = header === null ? null : rowLine(rows.get(header) ?? [], firstColumn, width);
+    const lineOf = (cells: readonly Cell[]) => rowLine(cells, firstColumn, width);
+    const names = sheetNames(rows, sheet.merges, !named);
+    const starts = new Set(names.tables.map((table) => table.from));
 
     let at = 0;
     while (at < numbers.length) {
@@ -280,8 +257,9 @@ export function gridUnits(
       let characters = 0;
       while (at < numbers.length && block.length < BLOCK_ROWS) {
         const number = numbers[at] as number;
-        const line = rowLine(rows.get(number) ?? [], firstColumn, width);
-        if (block.length > 0 && characters + line.length > BLOCK_CHARACTERS) break;
+        const line = lineOf(rows.get(number) ?? []);
+        if (block.length > 0 && (starts.has(number) || characters + line.length > BLOCK_CHARACTERS))
+          break;
         block.push(number);
         lines.push(line);
         characters += line.length + 1;
@@ -295,7 +273,8 @@ export function gridUnits(
           if (cell.raw !== undefined) values[`${columnName(cell.column)}${number}`] = cell.raw;
         }
       }
-      const repeatHeader = header !== null && headerLine !== null && first > header;
+      const headings = names.tables.findLast((table) => table.from <= first)?.headings ?? [];
+      const repeated = repeatedAbove(names, headings, first, lineOf);
       const struckRows = block.filter((row) => sheet.struckRows?.has(row));
       const hiddenRows = block.filter((row) => sheet.hiddenRows?.has(row));
       const filteredRows = block.filter((row) => sheet.filteredRows?.has(row));
@@ -304,9 +283,10 @@ export function gridUnits(
         ...(named ? { sheet: sheet.name } : {}),
         from: first,
         to: block.at(-1) as number,
-        rows: repeatHeader ? [header, ...block] : block,
+        rows: [...repeated.map((each) => each.row), ...block],
         column: firstColumn,
-        ...(repeatHeader ? { header: true } : {}),
+        ...(headings.length > 0 ? { headings } : {}),
+        ...(repeated.some((each) => headings.includes(each.row)) ? { header: true } : {}),
         ...(Object.keys(values).length > 0 ? { values } : {}),
         ...(struckRows.length > 0 ? { struckRows } : {}),
         ...(hiddenRows.length > 0 ? { hiddenRows } : {}),
@@ -318,7 +298,7 @@ export function gridUnits(
         page: firstUnit + units.length,
         kind: "rows",
         label,
-        text: (repeatHeader ? [headerLine, ...lines] : lines).join("\n"),
+        text: [...repeated.map((each) => each.line), ...lines].join("\n"),
         anchors: null,
       });
     }

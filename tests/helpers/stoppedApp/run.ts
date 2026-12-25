@@ -231,6 +231,7 @@ export async function stoppedOnce(
       mode: "look",
       run: 2,
       goesOn: next() < 0.3,
+      retries: true,
     });
     const last = done?.step ?? -1;
     const under = begun && begun.step > last ? planOf(seed, steps)[begun.step] : undefined;
@@ -250,6 +251,15 @@ export async function stoppedOnce(
         ...(saw.lost ? [`${saw.lost} changes said to be lost`] : []),
         ...notKept(told(there), told(before), after && told(after), under),
       );
+      const whole = looked.said.find((each) => each.said === "retried")?.view;
+      if (whole) {
+        const asked = (view: View) => withoutSaid(view, whole, refusals);
+        problems.push(
+          ...notKept(asked(whole), asked(before), after && asked(after), under).map(
+            (each) => `after Retry: ${each}`,
+          ),
+        );
+      }
     }
     return {
       seed,
@@ -275,13 +285,18 @@ const FAILED_REQUEST = /^(.*) → failed \(\S+\): /;
 /** One answered without the User's files says that they couldn't be given to the AI. */
 const WITHOUT_FILES = / → landed \(files-unavailable\): /;
 
+/** The files that wait for Retry since the app stopped with them open. */
+export const putAside = (view: View): string[] =>
+  Object.keys(view.documents).filter((name) =>
+    STOPPED_TWICE.test(view.documents[name]?.status ?? ""),
+  );
+
 /** A view without what the app says went wrong, and rightly so, taken out of what is `there`. */
 export function withoutSaid(view: View, there: View, said: readonly RegExp[]): View {
   const files = Object.entries(there.documents)
     .filter(([, { status }]) => said.some((each) => each.test(status)))
     .map(([name]) => name);
-  const stopped = files.filter((name) => STOPPED_TWICE.test(there.documents[name]?.status ?? ""));
-  if (stopped.length > 1) return view;
+  if (putAside(there).length > 1) return view;
   const requests = said.includes(REFUSED_WRITE)
     ? there.requests.flatMap((each) => each.match(FAILED_REQUEST)?.[1] ?? [])
     : [];

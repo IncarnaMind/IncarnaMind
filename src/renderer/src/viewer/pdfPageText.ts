@@ -3,6 +3,7 @@
  * or the file's own and then the lines read from the pictures on it (#5038).
  */
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { drawnApart } from "../../../shared/drawnApart";
 import { readPdfPageText } from "../../../shared/pdfFormText";
 import type { TextPiece } from "../../../shared/quoteMatch";
 import { type ScannedPage, scannedTextLayer } from "./scannedText";
@@ -24,9 +25,14 @@ async function ownPiecesOf(
   const known = pages.get(page);
   if (known) return known;
   const { content } = await readPdfPageText(await pdf.getPage(page), signatures);
-  const pieces = content.items.flatMap((entry) =>
-    "str" in entry ? [{ text: entry.str, breakAfter: entry.hasEOL }] : [],
-  );
+  const runs = content.items.flatMap((entry) => ("str" in entry ? [entry] : []));
+  const pieces = runs.map((run, index) => {
+    const next = runs[index + 1];
+    return {
+      text: run.str,
+      breakAfter: run.hasEOL || (next !== undefined && next.str !== "" && drawnApart(run, next)),
+    };
+  });
   const last = pieces.at(-1);
   if (last) last.breakAfter = true;
   pages.set(page, pieces);

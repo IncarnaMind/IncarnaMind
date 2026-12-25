@@ -548,7 +548,7 @@ export function createLibrary(options: LibraryOptions) {
     const current = documentById(row.id);
     if (!current || current.path !== row.path) return true; // removed or moved meanwhile
     const newVersion = hashed.contentHash !== current.content_hash;
-    const recovered = isRecoveredFromFailure(newVersion, current.status, current.failure_reason);
+    const recovered = isRecoveredFromFailure(newVersion, current);
     const seenAnew =
       newVersion || fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity);
     // One write: stopped between noting the file as seen and queueing its reading, the app would

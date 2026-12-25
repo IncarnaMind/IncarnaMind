@@ -6,12 +6,14 @@
  */
 import type { TranscriptLinePlace, TranscriptVersions } from "../core/api";
 import { parseLocation } from "./locations";
+import { type RestatedQuote, rewordedEntries } from "./restated";
 import { type SavedFromPage, savedPageEntries } from "./savedPages";
 
 export type Versioned = SavedFromPage & {
   contentHash: string;
   readAlike?: readonly string[];
   transcript?: TranscriptVersions;
+  restated?: readonly RestatedQuote[];
 };
 
 /** The key an earlier version is held under in a map of versions, beside the Documents' own ids. */
@@ -28,11 +30,13 @@ export function* readAlikeEntries({
   contentHash,
   readAlike = [],
   transcript,
+  restated,
 }: Versioned): Generator<readonly [string, string]> {
   for (const earlier of readAlike) yield [alikeKey(id, earlier), contentHash];
   if (transcript?.recording) yield [recordingKey(id), contentHash];
   for (const { contentHash: earlier, gone } of transcript?.earlier ?? [])
     yield [goneKey(id, earlier), JSON.stringify(gone)];
+  yield* rewordedEntries({ id, contentHash, restated });
 }
 
 /** Whether lines are still added to a Document: a Transcript whose Meeting records or is paused. */

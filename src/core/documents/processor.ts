@@ -17,9 +17,8 @@
  * finished its first pages (`head`) gives way, stopping to wait behind the others, while a scan
  * whose first pages are unread waits; it reads on from where it was in its next turn.
  */
-import type { Worker } from "node:worker_threads";
 import type { PagePicture } from "../adapters";
-import type { DocumentKind } from "../api";
+import { createWriteRest } from "../refusedWrites";
 import { closeWorkerThread } from "../workerClose";
 import type {
   MetadataResult,
@@ -32,6 +31,7 @@ import type {
   WorkerResult,
 } from "./processing";
 import type { ProcessorHandlers } from "./processorHandlers";
+import type { Run, WorkerHandle } from "./processorRun";
 import {
   insertScanWaiting,
   isReading,
@@ -40,6 +40,7 @@ import {
   removeQueuedJob,
   removeWaitingScan,
   takeNextJob,
+  takeTextJob,
 } from "./queueOrder";
 import { startReadingWorker } from "./readingWorker";
 
@@ -107,6 +108,7 @@ export function createProcessor(
   let pumpScheduled = false;
   let closed = false;
   let held = false;
+  const refusal = createWriteRest(schedulePump, reportError);
 
   const call = (fn: () => void) => {
     try {
@@ -129,6 +131,7 @@ export function createProcessor(
     if (waiting !== -1 && result.outcome === "stopped" && !run.cancelled) {
       const entry = scansWaiting[waiting];
       if (entry) entry.stopping = false;
+      call(() => handlers.onClosed(job));
       schedulePump();
       return;
     }
@@ -146,6 +149,7 @@ export function createProcessor(
     else if (job.task === "text") call(() => handlers.onText(job, result));
     else if (job.task === "table") call(() => handlers.onTable?.(job, result));
     else call(() => handlers.onMetadata(job, result as MetadataResult));
+    call(() => handlers.onClosed(job));
     schedulePump();
   }
 
@@ -284,7 +288,9 @@ export function createProcessor(
   }
 
   const take = (): WorkerJob | undefined =>
-    takeNextJob(queue, held, [...scansWaiting, ...running.values()]);
+    refusal.resting()
+      ? takeTextJob(queue)
+      : takeNextJob(queue, held, [...scansWaiting, ...running.values()]);
 
   function start(queued: WorkerJob, lane: "queue" | "scan" | "table", headRead = false): void {
     const id = nextId++;
@@ -301,12 +307,16 @@ export function createProcessor(
       headRead,
     };
     running.set(id, run);
-    if (queued.task === "process") {
-      try {
-        run.job = handlers.onStart(queued, warm) ?? queued;
-      } catch (error) {
-        reportError(error);
-      }
+    try {
+      if (queued.task === "process") run.job = handlers.onStart(queued, warm) ?? queued;
+      handlers.onOpen(run.job);
+    } catch (error) {
+      running.delete(id);
+      rest(worker);
+      refusal.begin();
+      call(() => handlers.onRefused(queued, error));
+      schedulePump();
+      return;
     }
     const { job } = run;
     const send = (password: string | undefined) => {
@@ -358,7 +368,7 @@ export function createProcessor(
       const job = take();
       if (job) start(job, "queue");
     }
-    while (!held && inLane("scan").length < scanSlots) {
+    while (!held && !refusal.resting() && inLane("scan").length < scanSlots) {
       const next = scansWaiting[0];
       if (!next || next.stopping) break;
       scansWaiting.shift();
@@ -376,6 +386,8 @@ export function createProcessor(
   return {
     enqueue(job) {
       if (closed) return;
+      // Queued to be read, which was written: writes are taken again.
+      if (job.task === "process") refusal.end();
       if (job.task === "table") tableQueue.push(job);
       else queue.push(job);
       schedulePump();
@@ -412,6 +424,7 @@ export function createProcessor(
       !held && running.size + queue.length + tableQueue.length + scansWaiting.length === 0,
     close() {
       closed = true;
+      refusal.end();
       queue.length = 0;
       tableQueue.length = 0;
       scansWaiting.length = 0;
@@ -424,24 +437,4 @@ export function createProcessor(
       }
     },
   };
-}
-
-interface WorkerHandle {
-  thread: Worker;
-  /** False once it has died: its job is failed, and it takes no other. */
-  alive: boolean;
-  kinds: Set<DocumentKind>;
-}
-
-interface Run {
-  id: number;
-  job: WorkerJob;
-  worker: WorkerHandle;
-  lane: "queue" | "scan" | "table" | "waiting";
-  posted: boolean;
-  stopped: boolean;
-  /** Cancelled: it ends with its result, even if it was stopping to wait for the scan lane. */
-  cancelled: boolean;
-  /** It has read the first pages of its version (`onHead`), in this run or one before. */
-  headRead: boolean;
 }

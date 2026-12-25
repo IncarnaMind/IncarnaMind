@@ -1,3 +1,4 @@
+import type { RestatedQuote } from "../../shared/restated";
 import type {
   CitationLocation,
   CitationRecheck,
@@ -23,6 +24,8 @@ export interface RecheckDocuments {
   speakersOf?(documentId: string): TranscriptSpeakers | null;
   /** Live Documents, for the sheets a workbook hides and doesn't read (#2338). */
   getMany?(documentIds: readonly string[]): readonly Pick<Document, "unreadParts">[];
+  /** Quotes of a version that stand elsewhere, or read otherwise, since it was read again (#5198). */
+  restated?(documentId: string, contentHash: string): readonly RestatedQuote[];
   /** The live Passages of the current version covering these Units, in reading order. */
   passagesCovering(
     documentId: string,

@@ -100,7 +100,7 @@ import { asReadBefore } from "./drawnRadicals";
 import { FOOTNOTE_MARK_CHAR, isFootnoteAfterFigure, numberFormatting } from "./figures";
 import { SIMPLIFIED } from "./hanVariants";
 import { listNumberSpans } from "./listNumbers";
-import { type Inspect, type MatchUnit, matchAt, matches, type Units } from "./quoteMatchAt";
+import { type Inspect, joined, type MatchUnit, matchAt, matches, type Units } from "./quoteMatchAt";
 import { type NormalisedUnit, normaliseWithOffsets } from "./text";
 
 /** A span of the original text, in UTF-16 offsets; `end` is exclusive. */
@@ -435,12 +435,11 @@ export function findNeedle(
 ): TextRange[] | "ambiguous" | null {
   if (!needle) return null;
   // With numbers, a match takes in the formatting around its figures: "£", ")" and ".00".
-  const widen = accept !== undefined;
   const range = ({ first, last }: { first: number; last: number }): TextRange => {
     let from = first;
     let to = last;
-    while (widen && from > 0 && units[from - 1]?.removed && !units[from - 1]?.optional) from--;
-    while (widen && units[to + 1]?.removed && !units[to + 1]?.optional) to++;
+    while (accept && joined(units, from - 1, from)) from--;
+    while (accept && joined(units, to + 1, to)) to++;
     return {
       start: (units[from] as Readonly<NormalisedUnit>).start,
       end: (units[to] as Readonly<NormalisedUnit>).end,

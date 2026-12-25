@@ -128,8 +128,13 @@ import type { PictureProblem } from "./web/pictures";
  * 42: #5038 (a row of a Chinese PDF's table or contents list keeps a line of its own).
  * 43: #5099 (a deck's text boxes keep the equations in them, one holding an equation was left out
  * whole, and SmartArt's words and an embedded object's alt text are read).
+ * 44: #5198 (every word and figure of a file read once, whole and in its place: a workbook's times
+ * and durations as its cells show them, its headings and merged row labels with each part of their
+ * own table, a chart's values in its format, a Word file's footnotes and changes where they stand,
+ * a page's merged cells and the parts of it a reader can open, a PDF's running line kept once, and
+ * the rows and tables of its pages stored on their side).
  */
-export const PROCESSING_VERSION = 43;
+export const PROCESSING_VERSION = 44;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -212,19 +217,22 @@ export const PROCESSING_VERSION = 43;
  * Version 42 only PDFs' with rows beside CJK text, which keep their breaks (#5038).
  * Version 43 only decks', which gain the lines of their equations and SmartArt; one with neither
  * comes out as it was, embeddings too (#5099).
+ * Version 44 every kind but plain text, RTF, pictures and Transcripts, and not the PDFs scanned
+ * whole (`keepScannedPdfs`). What reads as it did keeps its Passages, ids and vectors, and a
+ * quote follows its place (see ./restate), so only a Passage that reads otherwise is embedded (#5198).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 42,
+  pdf: 44,
   text: 34,
-  markdown: 34,
-  docx: 40,
-  pptx: 43,
-  xlsx: 37,
-  csv: 34,
+  markdown: 44,
+  docx: 44,
+  pptx: 44,
+  xlsx: 44,
+  csv: 44,
   image: 22,
   rtf: 31,
-  html: 34,
-  web: 28,
+  html: 44,
+  web: 44,
   transcript: 7,
 };
 
@@ -347,12 +355,8 @@ export interface ScanJob {
 export const SCAN_HEAD = { pages: 12 } as const;
 
 /** Reads only a Document's metadata (its creation date): nothing is extracted or embedded. */
-export interface MetadataJob {
+export interface MetadataJob extends Pick<ProcessingJob, "documentId" | "kind" | "file" | "alone"> {
   task: "metadata";
-  documentId: string;
-  kind: DocumentKind;
-  /** The Document's file, where the User keeps it. */
-  file: string;
   /** The version indexed: the metadata is read only if the file still is that version. */
   contentHash: string;
   /** That version's first Unit, as stored: where a year is looked for if the metadata has no date. */

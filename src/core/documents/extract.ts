@@ -41,6 +41,7 @@ import {
   textItemOf,
   textLayerRows,
 } from "./tables";
+import { itemsAsShown } from "./turnedPage";
 import { unreadMessage } from "./unreadMessage";
 import {
   PICTURE_LIMITS,
@@ -510,7 +511,7 @@ export async function pdfMetadata(
     let firstPageLines: PageLine[] = [];
     for (let number = 1; number <= Math.min(Math.max(pages, 1), document.numPages); number++) {
       const page = await document.getPage(number);
-      const { items } = await pageTextContent(page);
+      const items = itemsAsShown(page, (await pageTextContent(page)).items);
       if (number <= pages) firstPages.push(pageText(items));
       if (number === 1) firstPageLines = pageLines(items, page.getViewport({ scale: 1 }).height);
       page.cleanup();
@@ -604,7 +605,7 @@ export async function pdfTablePages(
     const pages = new Map<number, PagePart[]>();
     for (let number = 1; number <= document.numPages; number++) {
       const page = await document.getPage(number);
-      const parts = textLayerParts((await pageTextContent(page)).items);
+      const parts = textLayerParts(itemsAsShown(page, (await pageTextContent(page)).items));
       page.cleanup();
       if (parts) pages.set(number, parts);
     }
@@ -704,7 +705,8 @@ async function extractPdf(
         unread: formUnread,
       } = await readPdfPageText(page, signatures);
       if (formUnread || xfa) unreadForms.push(number);
-      const read = readPageText(content.items);
+      const items = itemsAsShown(page, content.items);
+      const read = readPageText(items);
       if (read.kept.size > 0) keptBreaks.set(number, read.kept);
       pages.push({ page: number, kind: "page", label: null, text: read.text, anchors: null });
       try {
@@ -715,7 +717,7 @@ async function extractPdf(
       } catch (error) {
         console.error(`PDF page ${number}: its annotations couldn't be read`, error);
       }
-      const layout = pageTables(textLayerRows(content.items));
+      const layout = pageTables(textLayerRows(items));
       // A recognizer's searchable layer is invisible text over the page's picture; visible text
       // over a background picture is the page's own, so its figures are still checked (#448).
       if (

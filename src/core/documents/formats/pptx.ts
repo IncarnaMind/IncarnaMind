@@ -190,7 +190,8 @@ function collect(
                 for (const cell of elements(row).filter((each) => each.name === "a:tc")) {
                   // A row names each of its grid's columns with a cell of its own; the cells a
                   // merged one covers come after it marked hMerge, so the span adds none.
-                  cells.push(paragraphs(child(cell, "a:txBody") ?? cell).join(" "));
+                  const said = paragraphs(child(cell, "a:txBody") ?? cell).join(" ");
+                  cells.push(said.replace(/[\t\n\v]+/g, " "));
                   covered.push(mergedAttr(cell.attrs.hMerge));
                   continued.push(mergedAttr(cell.attrs.vMerge));
                 }

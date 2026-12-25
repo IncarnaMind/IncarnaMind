@@ -244,6 +244,16 @@ export interface LibraryCoreApi {
    */
   addWordOriginal(mindId: string, path: string): Promise<boolean>;
   /**
+   * Goes on with an import that has stopped (`WordImportProgress.stopped`), from the copy kept
+   * of its file. Nothing for one that is done or going on. Throws NotFoundError for an unknown Mind.
+   */
+  retryWordImport(mindId: string): Promise<void>;
+  /**
+   * Leaves a Mind whose import has stopped with what was written of it, to be edited like any
+   * other. The User's file isn't touched. Throws NotFoundError for an unknown Mind.
+   */
+  removeWordImport(mindId: string): Promise<void>;
+  /**
    * Converts a .doc to a .docx copy in a private temporary folder, with the
    * LibreOffice on this computer (#104), for the import screen to read: the
    * original is never changed.
@@ -622,6 +632,8 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   checkWordFile: true,
   importWordFile: true,
   addWordOriginal: true,
+  retryWordImport: true,
+  removeWordImport: true,
   convertWordFile: true,
   discardWordFile: true,
   officeConverter: true,

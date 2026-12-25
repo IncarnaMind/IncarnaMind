@@ -13,11 +13,12 @@ import {
   useState,
 } from "react";
 import type { Document } from "../../../core/api";
-import { type Cell, headerRow, MAX_ROWS, type Sheet } from "../../../core/documents/formats/grid";
+import { type Cell, MAX_ROWS, type Sheet } from "../../../core/documents/formats/grid";
 import type {
   ChartReadResult,
   ChartSourceRange,
 } from "../../../core/documents/formats/officeChart";
+import { type SheetTable, sheetNames } from "../../../core/documents/formats/sheetHeadings";
 import { cellIndex, type WorkbookLayout } from "../../../core/documents/formats/sheetLayout";
 import type { CellStyle } from "../../../core/documents/formats/xlsxStyles";
 import type { PageArea } from "../../../shared/citedPage";
@@ -105,7 +106,14 @@ import {
   styleIndexAt,
 } from "./sheetModel";
 import { cellsOn, withRowNames } from "./sheetRowNames";
-import { isInRange, rangeBetween, rangeParts, rangeSize, rangeTable } from "./sheetSelection";
+import {
+  headerRowOver,
+  isInRange,
+  rangeBetween,
+  rangeParts,
+  rangeSize,
+  rangeTable,
+} from "./sheetSelection";
 import { useDocumentFile } from "./useDocumentFile";
 import { useSheetCharts, workedCellMapOf } from "./useSheetCharts";
 import { ViewerHeader } from "./ViewerHeader";
@@ -113,6 +121,7 @@ import "./officeFonts.css";
 import { useWorkedValues, WorkedValuesNotice } from "./WorkedValues";
 
 /** The header row's height and the row numbers' width, in CSS pixels; rows and columns drawn past the view. */
+const NO_TABLES: readonly SheetTable[] = [];
 const HEADER_HEIGHT = SHEET_HEADER_HEIGHT;
 const ROW_HEADER_WIDTH = SHEET_ROW_HEADER_WIDTH;
 const OVERSCAN = 12;
@@ -325,9 +334,9 @@ function Sheets({
     },
     [sheets],
   );
-  // A sheet's own header row, among its first ten: the range's chip and table bring it along (#118).
-  const headerRows = useMemo(() => {
-    const rows = new Map<string, number | null>();
+  // The header row of each table of a sheet: the range's chip and table bring it along (#118).
+  const tables = useMemo(() => {
+    const rows = new Map<string, SheetTable[]>();
     for (const each of sheets) {
       const byRow = new Map<number, Cell[]>();
       for (const cell of each.cells) {
@@ -335,14 +344,11 @@ function Sheets({
         list.push(cell);
         byRow.set(cell.row, list);
       }
-      // A CSV's first row is its header; a workbook sheet's is found among its first ten rows.
-      let header: number | null = null;
-      if (document.kind === "csv") {
-        for (const row of byRow.keys()) if (header === null || row < header) header = row;
-      } else {
-        header = headerRow(byRow);
-      }
-      rows.set(each.name, header);
+      const found = sheetNames(byRow, each.merges, document.kind === "csv").tables;
+      // A CSV's first row is its header.
+      const first = found[0];
+      if (document.kind === "csv" && first) first.headings = [first.from];
+      rows.set(each.name, found);
     }
     return rows;
   }, [document.kind, sheets]);
@@ -476,7 +482,7 @@ function Sheets({
             doc={document}
             book={workbook.layout ?? null}
             units={units}
-            headerRow={headerRows.get(sheet.name) ?? null}
+            tables={tables.get(sheet.name) ?? NO_TABLES}
             highlighted={found?.sheet === sheet.name ? found.cells : null}
             quoteOf={found?.quoteOf ?? null}
             mark={found?.sheet === sheet.name ? mark : null}
@@ -525,7 +531,7 @@ function Grid({
   doc,
   book,
   units,
-  headerRow: sheetHeaderRow,
+  tables,
   highlighted,
   quoteOf,
   mark,
@@ -539,7 +545,7 @@ function Grid({
   doc: Document;
   book: WorkbookLayout | null;
   units: readonly TextUnit[];
-  headerRow: number | null;
+  tables: readonly SheetTable[];
   highlighted: ReadonlySet<string> | null;
   /** Which of the quotes opened together each highlighted cell is of (`useQuoteSteps`). */
   quoteOf: ReadonlyMap<string, readonly number[]> | null;
@@ -594,9 +600,8 @@ function Grid({
     [model, worked],
   );
   const activeRange = useMemo(
-    () =>
-      pick ? rangeBetween(pick.anchor, pick.focus, csv ? null : sheet.name, sheetHeaderRow) : null,
-    [pick, csv, sheet.name, sheetHeaderRow],
+    () => (pick ? rangeBetween(pick.anchor, pick.focus, csv ? null : sheet.name, tables) : null),
+    [pick, csv, sheet.name, tables],
   );
   const activeTable = useMemo(() => {
     if (!activeRange) return null;
@@ -1138,7 +1143,7 @@ function Grid({
       columns,
       rows,
       frozen: model.frozen,
-      headerRow: sheetHeaderRow,
+      headerRow: headerRowOver(tables, citedRows.from),
       citedRows,
       ...spills,
     });

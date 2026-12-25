@@ -7,6 +7,8 @@ import { hasPictureText, isOfPictures, ownPart } from "../../../shared/pictureTe
 import type { UnitKind, UnitText } from "../../../shared/units";
 import type { CitedUnits } from "../../answers/citedVersions";
 import type { Database } from "../../storage";
+import { NOT_STOPPED } from "../libraryHelpers";
+import type { Openings } from "../openings";
 import type { ProcessedPassage, ProcessingResult } from "../processing";
 import { USABLE_STATUSES } from "../stillReading";
 import { PICTURED_KINDS, type PicturedKind } from "./found";
@@ -51,16 +53,28 @@ const unitOf = ({ page, kind, label, anchors, text }: StoredUnit): UnitText => (
 
 const inList = "IN (SELECT value FROM json_each(?))";
 
+/** As SQL, with `left`: a Document `d` that can be used and whose pictures `reader` hasn't read. */
+const LEFT = `d.kind ${inList} AND d.status ${inList} AND d.processing_version != 0
+           AND d.pictures_read IS NOT ? AND d.pictures_read IS NOT ?`;
+const left = (reader: string) => [
+  JSON.stringify(PICTURED_KINDS),
+  JSON.stringify([...USABLE_STATUSES]),
+  reader,
+  STARTED_AGAIN,
+];
+
 export function createPictureStore({
   db,
   now,
   insertPassages,
   citedUnits,
+  openings,
 }: {
   db: Database;
   now(): string;
   insertPassages(documentId: string, contentHash: string, passages: ProcessedPassage[]): void;
   citedUnits?(documentIds: readonly string[]): CitedUnits[];
+  openings: Openings;
 }) {
   const unitsOf = (documentId: string, contentHash: string): UnitText[] =>
     db
@@ -112,43 +126,54 @@ export function createPictureStore({
     next(reader: string, leftOut: readonly string[]): PicturedDocument | undefined {
       return db.get<PicturedDocument>(
         `SELECT d.id, d.kind, d.path, d.content_hash, d.pictures_read FROM documents d
-         WHERE d.deleted_at IS NULL AND d.kind ${inList} AND d.status ${inList}
-           AND d.file_status = 'available' AND d.processing_version != 0
-           AND d.pictures_read IS NOT ? AND d.pictures_read IS NOT ?
+         WHERE d.deleted_at IS NULL AND ${LEFT} AND d.file_status = 'available' AND ${NOT_STOPPED}
            AND d.id NOT ${inList}
            AND NOT EXISTS (SELECT 1 FROM linked_folders l
                            WHERE l.id = d.linked_folder_id AND l.paused = 1 AND l.deleted_at IS NULL)
-         ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`,
-        [
-          JSON.stringify(PICTURED_KINDS),
-          JSON.stringify([...USABLE_STATUSES]),
-          reader,
-          STARTED_AGAIN,
-          JSON.stringify(leftOut),
-        ],
+         ORDER BY d.stops, d.created_at DESC, d.rowid DESC LIMIT 1`,
+        [...left(reader), JSON.stringify(leftOut)],
       );
     },
 
+    /** Whether `reader` is still to read a Document's pictures, now or at a later start. */
+    waitsFor: (documentId: string, reader: string): boolean =>
+      db.get(`SELECT 1 FROM documents d WHERE d.id = ? AND ${LEFT}`, [
+        documentId,
+        ...left(reader),
+      ]) !== undefined,
+
     /** Says that a Document's pictures are being read, so one that stops the app is known. */
-    start: ({ id, content_hash, pictures_read }: PicturedDocument) =>
+    start(document: PicturedDocument): void {
+      const { id, content_hash, pictures_read } = document;
+      openings.opened(document, id);
       setRead(
         id,
         content_hash,
         pictures_read === STARTED || pictures_read === FAILED_AGAIN ? STARTED_AGAIN : STARTED,
-      ),
+      );
+    },
 
     /** Leaves a Document as it was before `start`. */
-    stop: ({ id, content_hash, pictures_read }: PicturedDocument) =>
-      setRead(id, content_hash, pictures_read),
+    stop(document: PicturedDocument): void {
+      setRead(document.id, document.content_hash, document.pictures_read);
+      openings.closed(document);
+    },
 
-    finish: ({ id, content_hash }: PicturedDocument, reader: string) =>
-      setRead(id, content_hash, reader),
+    finish(document: PicturedDocument, reader: string): void {
+      setRead(document.id, document.content_hash, reader);
+      openings.closed(document);
+    },
+
+    /** The worker stopped, not the app: the mark of `start` stays, and counts it. */
+    lose: (document: PicturedDocument) => openings.closed(document),
 
     /** Leaves a Document for the next start, at most twice, and then as read by `reader`. */
-    fail({ id, content_hash, pictures_read }: PicturedDocument, reader: string): void {
+    fail(document: PicturedDocument, reader: string): void {
+      const { id, content_hash, pictures_read } = document;
       const earlier = pictures_read === FAILED || pictures_read === STARTED;
-      const left = pictures_read === FAILED_AGAIN ? reader : earlier ? FAILED_AGAIN : FAILED;
-      setRead(id, content_hash, left);
+      const next = pictures_read === FAILED_AGAIN ? reader : earlier ? FAILED_AGAIN : FAILED;
+      setRead(id, content_hash, next);
+      openings.closed(document);
     },
 
     /**

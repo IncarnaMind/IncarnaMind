@@ -11,6 +11,7 @@ import { parseHTML } from "linkedom";
 import { CJK } from "../../../shared/text";
 import { escapeXml } from "../../exports/wordml";
 import { dataTables, leavesOutTable, withoutHidden } from "../formats/dataTables";
+import { openParts } from "../formats/openParts";
 import { BLOCK_ELEMENTS, readWebPage } from "../formats/web";
 import { isCookieNotice } from "./cookieNotice";
 import { WebPageError } from "./errors";
@@ -329,10 +330,12 @@ class BlockWriter {
     this.parts.push(`</${tag}>\n`);
   }
 
-  private cell(cell: DomElement): string {
+  /** `below`: the rows its group has from its own on; the copy keeps no groups to end a span. */
+  private cell(cell: DomElement, below: number): string {
     const tag = nameOf(cell) === "th" ? "th" : "td";
     const spans = ["colspan", "rowspan"].flatMap((name) => {
-      const value = Number.parseInt(cell.getAttribute(name) ?? "", 10);
+      const given = Number.parseInt(cell.getAttribute(name) ?? "", 10);
+      const value = name === "rowspan" ? Math.min(given === 0 ? below : given, below) : given;
       return Number.isInteger(value) && value > 1 && value < 1000 ? [` ${name}="${value}"`] : [];
     });
     return `<${tag}${spans.join("")}>${this.inline(Array.from(cell.childNodes), true).xhtml}</${tag}>`;
@@ -341,15 +344,17 @@ class BlockWriter {
   private table(table: DomElement): void {
     const rows: string[] = [];
     const walk = (element: DomElement) => {
-      for (const child of Array.from(element.childNodes)) {
-        if (!isElement(child)) continue;
+      const children = Array.from(element.childNodes).filter(isElement);
+      let below = children.filter((child) => nameOf(child) === "tr").length;
+      for (const child of children) {
         const name = nameOf(child);
         if (name === "tr") {
+          const left = below--;
           const cells = Array.from(child.childNodes)
             .filter(isElement)
             .filter((cell) => nameOf(cell) === "td" || nameOf(cell) === "th");
           if (cells.length > 0)
-            rows.push(`<tr>${cells.map((cell) => this.cell(cell)).join("")}</tr>`);
+            rows.push(`<tr>${cells.map((cell) => this.cell(cell, left)).join("")}</tr>`);
         } else if (name === "thead" || name === "tbody" || name === "tfoot") walk(child);
       }
     };
@@ -427,6 +432,12 @@ function siteInTitle(pageTitle: string | null, title: string): string | null {
   return site && site.length <= 60 ? site : null;
 }
 
+function wholeOf(html: string): DomNode {
+  const page = parseHTML(html).document;
+  openParts(page);
+  return withoutHidden(page.body);
+}
+
 /** An ISO 8601 date stays as given, so its offset and its year are kept. */
 function publishedDate(value: string | null): string | null {
   if (!value || /^\d{4}-\d{2}/.test(value)) return value;
@@ -448,6 +459,7 @@ export function snapshotOf(html: string, url: string, address: string): Snapshot
   const fallbackTitle = clean(meta(document, "og:title")) ?? clean(document.title);
   // Edit links beside MediaWiki's headings.
   for (const element of Array.from(document.querySelectorAll(".mw-editsection"))) element.remove();
+  openParts(page);
   const tables = dataTables(page);
 
   const article = new Readability(page, { serializer: (node) => node }).parse();
@@ -461,9 +473,7 @@ export function snapshotOf(html: string, url: string, address: string): Snapshot
   const found: DomNode | null | undefined = article?.content;
   if (!article || !found) return refuse(0);
   // Finding the article takes the page apart, so the whole of it is read anew.
-  const content: DomNode = leavesOutTable(tables, found.textContent)
-    ? withoutHidden(parseHTML(html).document.body)
-    : found;
+  const content: DomNode = leavesOutTable(tables, found.textContent) ? wholeOf(html) : found;
 
   let title = clean(article.title) ?? fallbackTitle ?? host ?? address;
   // A first heading that repeats the title is the title, without the site's name after it.

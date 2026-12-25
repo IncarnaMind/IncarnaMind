@@ -17,14 +17,16 @@ const RAISED_WHOLE = new Set(["f", "rad", "sSup", "sSubSup"]);
 const SCRIPTS = new Set(["sSup", "sSub", "sSubSup", "limLow", "limUpp"]);
 
 /** The parts of a line of an equation, a raised or lowered one kept apart from the letter after it. */
-const joined = (element: XmlElement): string =>
-  elements(element).reduce((line, part, at, all) => {
-    const text = mathText(part);
-    const scripted = SCRIPTS.has(local(all[at - 1]?.name ?? ""));
-    return scripted && /[\p{L}\p{N}]$/u.test(line) && /^[\p{L}\p{N}]/u.test(text)
-      ? `${line} ${text}`
-      : line + text;
-  }, "");
+const joined = (element: XmlElement): { line: string; last: string } =>
+  elements(element).reduce(
+    ({ line }, part, at, all) => {
+      const text = mathText(part);
+      const scripted = SCRIPTS.has(local(all[at - 1]?.name ?? ""));
+      const apart = scripted && /[\p{L}\p{N}]$/u.test(line) && /^[\p{L}\p{N}]/u.test(text);
+      return { line: apart ? `${line} ${text}` : line + text, last: text };
+    },
+    { line: "", last: "" },
+  );
 
 export function mathText(element: XmlElement): string {
   const part = (name: string) => {
@@ -40,10 +42,12 @@ export function mathText(element: XmlElement): string {
     return found ? (found.attrs["m:val"] ?? "") : usual;
   };
   const base = () => {
-    const text = part("e");
-    const last = elements(child(element, "e") ?? element).at(-1);
-    if (!last || !RAISED_WHOLE.has(local(last.name))) return text;
-    const whole = mathText(last).trim();
+    const set = child(element, "e");
+    if (!set) return "";
+    const { line, last } = joined(set);
+    const text = line.trim();
+    const whole = last.trim();
+    if (!RAISED_WHOLE.has(local(elements(set).at(-1)?.name ?? ""))) return text;
     return `${text.slice(0, text.length - whole.length)}(${whole})`;
   };
   const raised = (text: string) => (text ? `^${grouped(text)}` : "");
@@ -52,6 +56,9 @@ export function mathText(element: XmlElement): string {
   const name = local(element.name);
   if (/Pr$/u.test(name)) return "";
   switch (name) {
+    case "del":
+    case "moveFrom":
+      return "";
     case "t":
       return textOf(element).replace(MATH_LETTERS, (letter) => letter.normalize("NFKC"));
     case "sSup":
@@ -69,7 +76,7 @@ export function mathText(element: XmlElement): string {
     case "f":
       return `${grouped(part("num"))}/${grouped(part("den"))}`;
     case "rad":
-      return `${part("deg") ? `${raised(part("deg"))}` : ""}√${grouped(part("e"))}`;
+      return `${raised(part("deg"))}√${grouped(part("e"))}`;
     case "nary":
       return `${property("m:naryPr", "m:chr", "∫")}${lowered(part("sub"))}${raised(part("sup"))} ${part("e")}`;
     case "func":
@@ -88,8 +95,9 @@ export function mathText(element: XmlElement): string {
         .map((row) => parts(row, "e").join(", "))
         .join("; ");
     case "eqArr":
-      return parts(element, "e").join("; ");
+      // Its "&" only align the lines.
+      return parts(element, "e").join("; ").replaceAll("&", "");
     default:
-      return joined(element);
+      return joined(element).line;
   }
 }

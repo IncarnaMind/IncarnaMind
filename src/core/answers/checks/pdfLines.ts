@@ -123,7 +123,9 @@ export function runningLines(pages: readonly DocumentPage[]): Running {
       }
     }
   }
+  const readOnce = new Map(pages.map(({ page, label }) => [page, label?.running]));
   return (line, page) => {
+    if (readOnce.get(page)?.includes(line.trim())) return "first";
     const on = readings(line, page).flatMap((key) => {
       const each = stands.get(key);
       return each && each.size >= RUNS_OVER ? [Math.min(...each)] : [];

@@ -8,11 +8,14 @@ import {
   readsOtherwise,
   stillRecording,
 } from "./readAlike";
+import { rewordedSince } from "./restated";
 
 interface StaleHow {
   quoted: boolean;
   fromAnswer: boolean;
   grantLibrary: boolean;
+  /** When the result was given, as far as it is known. */
+  checkedAt: string | undefined;
 }
 
 /**
@@ -24,7 +27,7 @@ export function staleVersions(
   versions: ClaimCheckBasis["versions"],
   relied: () => readonly (Quoted & { documentId: string | null })[],
   now: Pick<ClaimCheckNow, "versions" | "reach">,
-  { quoted, fromAnswer, grantLibrary }: StaleHow,
+  { quoted, fromAnswer, grantLibrary, checkedAt = "" }: StaleHow,
 ): RecheckReason | null {
   const known = now.versions;
   if (!known) return null;
@@ -70,5 +73,7 @@ export function staleVersions(
   }
   if (sources.some((each) => citesProperty(each) && quotedReadsOtherwise(known, each)))
     return "new-version";
+  // The same file, read again since, gives a quote in other words (#5198).
+  if (sources.some((each) => rewordedSince(known, each, checkedAt))) return "new-version";
   return null;
 }

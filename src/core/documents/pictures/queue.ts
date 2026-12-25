@@ -5,6 +5,7 @@
  * keeps the Units already read, and the next start goes on from there.
  */
 import type { Logger, PictureRead } from "../../adapters";
+import { createWriteRest, isRefusedWrite } from "../../refusedWrites";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "../scan";
 import { type PictureFinder, startPictureFinder } from "./finder";
 import type { PictureToRead } from "./found";
@@ -39,8 +40,10 @@ export function createPictureQueue(options: PictureQueueOptions) {
   const skipped = new Set<string>();
   let running = false;
   let closed = false;
+  /** The Document at hand. After a refused write, the one to be left as it was before. */
   let current: PicturedDocument | null = null;
   let finder: PictureFinder | null = null;
+  const rest = createWriteRest(() => wake(), options.reportError);
 
   const dropFinder = () => {
     finder?.close();
@@ -124,6 +127,8 @@ export function createPictureQueue(options: PictureQueueOptions) {
   }
 
   async function run(): Promise<void> {
+    if (current) store.stop(current);
+    current = null;
     while (await quiet()) {
       const document = store.next(textRecognition.reader, [...skipped, ...options.stillReading()]);
       if (!document) return;
@@ -140,41 +145,56 @@ export function createPictureQueue(options: PictureQueueOptions) {
       } catch (error) {
         // Its mark stays: what stops the worker again, at the next start, isn't tried a third time.
         if (closed) return;
+        if (isRefusedWrite(error)) throw error;
         options.reportError(error);
         dropFinder();
+        store.lose(document);
         skipped.add(document.id);
         current = null;
         continue;
       }
       if (outcome === "closed") return;
-      current = null;
       if (outcome === "read") store.finish(document, textRecognition.reader);
       else if (outcome === "failed") store.fail(document, textRecognition.reader);
       else store.stop(document);
+      current = null;
+      rest.written();
       if (outcome === "changed" || outcome === "failed") skipped.add(document.id);
       if (outcome === "no-reader") return;
     }
   }
 
+  /** Goes on with the Documents whose pictures weren't read, if it isn't at it. */
+  function wake(): void {
+    if (running || closed || rest.resting()) return;
+    running = true;
+    run()
+      .catch((error: unknown) => {
+        options.reportError(error);
+        if (closed || !isRefusedWrite(error)) return;
+        if (current) store.lose(current);
+        rest.begin();
+      })
+      .finally(() => {
+        running = false;
+        dropFinder();
+      });
+  }
+
   return {
-    /** Goes on with the Documents whose pictures weren't read, if it isn't at it. */
-    wake(): void {
-      if (running || closed) return;
-      running = true;
-      run()
-        .catch(options.reportError)
-        .finally(() => {
-          running = false;
-          dropFinder();
-        });
-    },
+    wake,
     /** A Document's file was read again, so its pictures can be too. */
     again(documentId: string): void {
       skipped.delete(documentId);
     },
     close(): void {
       closed = true;
-      if (current) store.stop(current);
+      rest.end();
+      try {
+        if (current) store.stop(current);
+      } catch (error) {
+        options.reportError(error);
+      }
       dropFinder();
     },
   };

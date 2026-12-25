@@ -77,6 +77,8 @@ export const messages = {
   "wordImport.someoneElse": "Someone else’s",
   "wordImport.someoneElse.note":
     "Marks these words as someone else’s rather than your own writing.",
+  "wordImport.stopped": "“{name}” couldn’t be imported.",
+  "wordImport.stopped.remove": "Remove",
   "wordImport.title": "Import a Word file",
   "wordImport.whose": "Whose document is this?",
 } as const satisfies Record<string, string>;

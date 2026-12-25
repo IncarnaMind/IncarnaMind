@@ -6,10 +6,11 @@
  *
  * Read: body paragraphs and tables, in order (a table row is one line, its
  * cells separated by tabs), runs, tabs, breaks, hyperlinks, insertions,
- * content controls, and one branch of `mc:AlternateContent`. The number Word
+ * equations (./mathText), content controls and custom XML, one branch of `mc:AlternateContent`, and
+ * a paragraph's text boxes, on lines of their own after it. The number Word
  * draws before a paragraph ("5.2", "第五条") is read before it, outside tables
- * (./docxNumbers, #5023). Left out: deleted text, field instructions and
- * bullets. Headings
+ * (./docxNumbers, #5023). Left out: deleted text, the place text was
+ * moved from, field instructions, the reading above a Chinese or Japanese word, and bullets. Headings
  * are found from styles.xml, by name ("heading N") or outline level, so
  * localised style ids work. Ported from the office-formats spike.
  *
@@ -27,18 +28,15 @@
  */
 
 import { LIST_NUMBER_END, withListNumber } from "../../../shared/listNumbers";
-import {
-  type TextUnit,
-  UnitBuilder,
-  type UnitComment,
-  type UnitTable,
-} from "../../../shared/units";
-import { cellTable, headingRowsOf, isFigure, shiftedDigits } from "../tableCells";
-import { legacyBoxIn, symbolBoxOf } from "./docxControls";
+import { type TextUnit, UnitBuilder, type UnitComment } from "../../../shared/units";
+import { cellTable, headingRowsOf, isFigure } from "../tableCells";
+import { rowsOf } from "./docxControls";
 import { drawnNumbers } from "./docxNumbers";
+import { type RunMarks, runText } from "./docxRuns";
 import { type DocxStyles, docxStyles } from "./docxStyles";
 import { type WordPicture, wordPicturesIn } from "./drawnPicture";
 import { mainRootOf, OfficePackage, partOfType, type Relationships } from "./officePackage";
+import { type ReadTable, tablesIn } from "./unitTables";
 import { readStyleTable } from "./wordStyleTable";
 import { child, descendants, elements, local, parseXml, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
@@ -46,18 +44,7 @@ import { openPackage, type ZipArchive } from "./zip";
 /** A section longer than this many characters is split into parts at paragraph ends. */
 export const MAX_SECTION_CHARS = 6000;
 
-/**
- * The comments a paragraph refers to, by id, in order: by their reference marks, and where their
- * ranges start; and what it draws.
- */
-interface CommentMarks {
-  references: string[];
-  starts: string[];
-  /** The drawings and older pictures in it. */
-  drawings?: XmlElement[];
-}
-
-interface Paragraph extends CommentMarks {
+interface Paragraph extends RunMarks {
   /** Empty only for a paragraph read for its comments or drawings, or for the section it ends. */
   text: string;
   /** The number Word draws before it; not kept in a cell, whose figures are read by their column. */
@@ -70,86 +57,7 @@ interface Paragraph extends CommentMarks {
   sectionEnd?: XmlElement;
 }
 
-/** The text of run content; the comments it refers to go into `marks`. */
-function runText(
-  node: XmlElement,
-  marks: CommentMarks,
-  raisedStyles?: ReadonlySet<string>,
-): string {
-  let text = "";
-  for (const element of elements(node)) {
-    switch (local(element.name)) {
-      case "t":
-        text += element.children.filter((part) => typeof part === "string").join("");
-        break;
-      case "tab":
-        text += "\t";
-        break;
-      case "br":
-      case "cr":
-        text += "\n";
-        break;
-      case "noBreakHyphen":
-        text += "-";
-        break;
-      case "r": {
-        const rPr = child(element, "w:rPr");
-        const align = rPr && child(rPr, "w:vertAlign")?.attrs["w:val"];
-        const styleId = rPr && child(rPr, "w:rStyle")?.attrs["w:val"];
-        const position = Number((rPr && child(rPr, "w:position")?.attrs["w:val"]) ?? 0);
-        const raised =
-          align === "superscript" ||
-          position > 0 ||
-          (styleId !== undefined && raisedStyles?.has(styleId) === true);
-        const lowered = align === "subscript" || position < 0;
-        const read = runText(element, marks, raisedStyles);
-        text += raised || lowered ? shiftedDigits(read, raised) : read;
-        break;
-      }
-      case "AlternateContent": {
-        // The same content twice (DrawingML and a VML fallback): read the first choice only.
-        const choice = elements(element)[0];
-        if (choice) text += runText(choice, marks, raisedStyles);
-        break;
-      }
-      case "commentReference":
-      case "commentRangeStart": {
-        const id = element.attrs["w:id"];
-        const list = local(element.name) === "commentReference" ? marks.references : marks.starts;
-        if (id !== undefined) list.push(id);
-        break;
-      }
-      case "del":
-      case "delText":
-      case "instrText":
-      case "pPr":
-      case "rPr":
-      case "footnoteReference":
-      case "endnoteReference":
-        break;
-      case "ffData":
-        text += legacyBoxIn(element) ?? "";
-        break;
-      case "sdt":
-        text += symbolBoxOf(element) ?? runText(element, marks, raisedStyles);
-        break;
-      case "drawing":
-      case "pict":
-        marks.drawings?.push(element);
-        text += runText(element, marks, raisedStyles);
-        break;
-      default:
-        // r, hyperlink, ins, smartTag, fldSimple, sdtContent, …
-        text += runText(element, marks, raisedStyles);
-    }
-  }
-  return text;
-}
-
-/** The text of some of a document's XML, as it is read: without deleted text or field instructions. */
-export const textIn = (node: XmlElement): string => runText(node, { references: [], starts: [] });
-
-const holdsMarks = ({ references, starts, drawings = [] }: CommentMarks) =>
+const holdsMarks = ({ references, starts, drawings = [] }: RunMarks) =>
   references.length > 0 || starts.length > 0 || drawings.length > 0;
 
 /** The text of paragraphs read, without those read only for their comments, joined by `separator`. */
@@ -186,8 +94,9 @@ function readBlocks(
       const pPr = child(element, "w:pPr");
       const styleId = pPr && child(pPr, "w:pStyle")?.attrs["w:val"];
       const outline = pPr && child(pPr, "w:outlineLvl")?.attrs["w:val"];
-      const marks: CommentMarks = { references: [], starts: [], drawings: [] };
-      const text = runText(element, marks, styles.raised).trim();
+      const boxes: XmlElement[] = [];
+      const marks: RunMarks = { references: [], starts: [], drawings: [] };
+      const text = runText(element, { ...marks, boxes }, styles.raised).trim();
       const level =
         styleId !== undefined && styles.levels.has(styleId)
           ? (styles.levels.get(styleId) as number)
@@ -199,13 +108,17 @@ function readBlocks(
       const number = styles.numbers?.get(element);
       if (text) out.push({ text, level, ...marks, ...ends, ...(number && { number }) });
       else if (holdsMarks(marks) || sectionEnd) out.push({ text, level: null, ...marks, ...ends });
+      for (const box of boxes) {
+        const inner: Paragraph[] = [];
+        readBlocks(box, styles, inner, tables);
+        out.push(...inner.map((each) => ({ ...each, level: null })));
+      }
     } else if (element.name === "w:tbl") {
       const table = tables.count++;
-      const collected = elements(element)
-        .filter((each) => each.name === "w:tr")
-        .map((row) => {
+      const collected = rowsOf(element, new Set(), () => {}).map(
+        ({ element: row, cells: held }) => {
           const drawings: XmlElement[] = [];
-          const marks: CommentMarks = { references: [], starts: [], drawings };
+          const marks: RunMarks = { references: [], starts: [], drawings };
           const trPr = child(row, "w:trPr");
           const skipped = (name: string) =>
             Array.from({ length: gridCount(trPr && child(trPr, name), 0) }, () => "");
@@ -215,7 +128,7 @@ function readBlocks(
           const cells: string[] = [];
           const covered: boolean[] = [];
           const continued: boolean[] = [];
-          for (const cell of elements(row).filter((each) => each.name === "w:tc")) {
+          for (const cell of held) {
             const inner: Paragraph[] = [];
             readBlocks(cell, styles, inner);
             for (const paragraph of inner) {
@@ -245,8 +158,10 @@ function readBlocks(
           cells.push(...after);
           covered.push(...after.map(() => false));
           continued.push(...after.map(() => false));
-          return { marks, cells, covered, continued };
-        });
+          const deleted = trPr !== undefined && child(trPr, "w:del") !== undefined;
+          return { marks, cells, covered, continued, deleted };
+        },
+      );
       // A merge repeats the text it continues down the body's rows, not into another heading row,
       // and never a figure, which would count twice.
       const starts: string[] = [];
@@ -260,6 +175,7 @@ function readBlocks(
           const start = starts[column];
           if (
             row.continued[column] &&
+            !row.deleted &&
             start &&
             !isFigure(start) &&
             (startedAt[column] ?? -1) >= headingRows
@@ -282,6 +198,8 @@ function readBlocks(
     } else if (element.name === "w:sdt") {
       const content = child(element, "w:sdtContent");
       if (content) readBlocks(content, styles, out, tables);
+    } else if (element.name === "w:customXml") {
+      readBlocks(element, styles, out, tables);
     }
   }
 }
@@ -392,52 +310,26 @@ async function runningTexts(
   return texts;
 }
 
-interface ReadTable {
-  rows: Paragraph[];
-  /** Null for a table with no column of figures, which isn't kept. */
-  read: UnitTable | null;
-}
-
 function readTables(paragraphs: readonly Paragraph[]): Map<number, ReadTable> {
-  const tables = new Map<number, ReadTable>();
-  for (const paragraph of paragraphs) {
-    if (!paragraph.row) continue;
-    const table = tables.get(paragraph.row.table) ?? { rows: [], read: null };
-    table.rows.push(paragraph);
-    tables.set(paragraph.row.table, table);
+  const rows = new Map<number, NonNullable<Paragraph["row"]>[]>();
+  for (const { row } of paragraphs) {
+    if (!row) continue;
+    const held = rows.get(row.table);
+    if (held) held.push(row);
+    else rows.set(row.table, [row]);
   }
-  for (const table of tables.values()) {
-    table.read = cellTable(
-      table.rows.map((row) => row.row?.cells ?? []),
-      { covered: table.rows.map((row) => row.row?.covered ?? []) },
-    );
-  }
-  return tables;
-}
-
-/**
- * The tables a Unit holds rows of, from those rows (`index` in their table): a long table split
- * over two Units goes on in the second from where the first left it.
- */
-function tablesIn(
-  rows: readonly { table: number; index: number }[],
-  tables: ReadonlyMap<number, ReadTable>,
-): UnitTable[] {
-  const held: UnitTable[] = [];
-  for (const id of new Set(rows.map((row) => row.table))) {
-    const table = tables.get(id);
-    if (!table?.read) continue;
-    const headed = table.rows.length - table.read.rows.length;
-    const body = rows.filter((row) => row.table === id && row.index >= headed);
-    const [first] = body;
-    if (!first) continue;
-    held.push({
-      headings: table.read.headings,
-      rows: body.map((row) => table.read?.rows[row.index - headed] ?? []),
-      ...(first.index > headed && { continues: true as const }),
-    });
-  }
-  return held;
+  return new Map(
+    [...rows].map(([table, held]) => [
+      table,
+      {
+        count: held.length,
+        read: cellTable(
+          held.map((row) => row.cells),
+          { covered: held.map((row) => row.covered ?? []) },
+        ),
+      },
+    ]),
+  );
 }
 
 /** A heading of the Document, for the viewer's outline. */
