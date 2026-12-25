@@ -80,6 +80,20 @@ describe("Undo of words an earlier Undo brought back", () => {
     expect(texts()).toEqual(["The north quay rose in March.", OTHER[1]]);
   });
 
+  // protects=a word cut in two steps, its paragraph deleted after, comes back with its letters in order (#5192); fails_when=the letters of the first cut land before those of the second
+  test("brings letters cut in two steps back in order", () => {
+    const { write, undo, texts } = note([["a", "The quays rose."], OTHER]);
+    write([["a", "The rose."], OTHER]);
+    undo.undo();
+    write([["a", "The qurose."], OTHER]);
+    write([["a", "Therose."], OTHER]);
+    write([OTHER]);
+    undo.undo();
+    undo.undo();
+    undo.undo();
+    expect(texts()).toEqual(["The quays rose.", OTHER[1]]);
+  });
+
   // protects=Undo of everything gives the first text and Redo the last, whatever was written, cut, deleted and undone between (#5189); fails_when=words are left over, lost or out of place
   test("all the way back is the first text, and all the way forward the last", () => {
     for (let seed = 1; seed <= 400; seed++) {
@@ -89,7 +103,7 @@ describe("Undo of words an earlier Undo brought back", () => {
       const line = (): Line => [String(next()), `${word()} ${word()} ${word()}`];
       const { write, undo, read, texts } = note([line(), line(), line()]);
       const first = texts();
-      for (let step = 0; step < 10; step++) {
+      for (let step = 0; step < 25; step++) {
         const lines = read();
         const at = Math.floor(next() * lines.length);
         const [id = "", text = ""] = lines[at] ?? [];
