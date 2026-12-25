@@ -100,10 +100,13 @@ function held(kept: Kept): { found: Found[]; said: number } {
   for (const [index, cue] of cues.entries()) {
     if (cue.startMs < last) add("out of order", cue.startMs, cue.text);
     last = cue.startMs;
-    // The same words may have been said twice: the line is the reading nearest to it.
-    const spoken = readAs(cue.text).toSorted(
+    // The same words may have been said twice: the line is the reading nearest to it that has none.
+    const nearest = readAs(cue.text).toSorted(
       (a, b) => away(a, cue.startMs) - away(b, cue.startMs),
-    )[0];
+    );
+    const spoken =
+      nearest.find((each) => away(each, cue.startMs) <= NEAR_MS && !times.has(each[0]?.id ?? -1)) ??
+      nearest[0];
     if (!spoken) {
       add("not a line of the call", cue.startMs, cue.text);
       continue;

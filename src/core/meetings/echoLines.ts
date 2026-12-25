@@ -21,7 +21,7 @@ const SHORT_WORDS = 4;
 /** A line this short or shorter must have every word from theirs: one word different is the User's own. */
 const EVERY_WORD_UP_TO = 6;
 
-const WORD = /\p{Script=Han}|[\p{L}\p{N}]+/gu;
+const WORD = /\p{Script=Han}|[[\p{L}\p{N}]--\p{Script=Han}]+/gv;
 
 /** Words by case and punctuation alone: a Chinese character is a word. */
 export const wordsOf = (text: string) => text.normalize("NFKC").toLowerCase().match(WORD) ?? [];

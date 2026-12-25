@@ -204,10 +204,12 @@ async function openSystemAudio(): Promise<void> {
   const entry = connect("system", new MediaStream([track]));
   report("system", "recording");
   // macOS gives a refused Core Audio tap as a track that ends: before any sound, that's a refusal.
+  // What it still held goes first: audio after "ended" would say it is back.
   track.onended = () => {
-    void close("system");
-    systemHeard ||= entry.heard;
-    report("system", systemHeard ? "ended" : "denied");
+    void close("system").then(() => {
+      systemHeard ||= entry.heard;
+      if (running) report("system", systemHeard ? "ended" : "denied");
+    });
   };
 }
 

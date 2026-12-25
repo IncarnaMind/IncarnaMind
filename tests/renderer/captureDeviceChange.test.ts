@@ -80,7 +80,9 @@ async function recordingPage() {
   const there = { microphone: true, system: true };
   const tracks: Record<string, { onended: (() => void) | null; stop(): void }> = {};
   const told: string[] = [];
-  /** Each track gives one loud block of 200 ms, and its audio ends as it is stopped. */
+  /** Which source sent audio, or changed, last. */
+  const sent: string[] = [];
+  /** Each track gives one loud block of 250 ms, and its audio ends as it is stopped. */
   const audio = new Map<object, ReadableStream>();
   const open = (source: "microphone" | "system") => {
     if (!there[source]) throw new DOMException("Gone", "NotFoundError");
@@ -91,7 +93,7 @@ async function recordingPage() {
         stream.enqueue({
           timestamp: 0,
           numberOfChannels: 1,
-          numberOfFrames: 9600,
+          numberOfFrames: 12_000,
           sampleRate: 48_000,
           copyTo: (samples: Float32Array) => samples.fill(0.5),
           close: () => {},
@@ -130,8 +132,11 @@ async function recordingPage() {
       onStop,
       onMicrophone,
       stopped: stopped.resolve,
-      state: (source: string, state: string) => told.push(`${source} ${state}`),
-      audio: vi.fn(),
+      state(source: string, state: string) {
+        told.push(`${source} ${state}`);
+        sent.push(`${source} ${state}`);
+      },
+      audio: (source: string) => sent.push(`${source} audio`),
       onScreenStart: vi.fn(),
       onScreenStop: vi.fn(),
       onScreenGrab: vi.fn(),
@@ -153,6 +158,7 @@ async function recordingPage() {
   if (!start || !stop || !setMicrophone) throw new Error("Expected the recording controls.");
   return {
     told,
+    sent,
     setMicrophone,
     start: () => start({ microphone: true, microphoneOn: true, systemAudio: true }),
     goes(source: "microphone" | "system") {
@@ -173,7 +179,7 @@ async function recordingPage() {
 
 const RECORDING = ["microphone recording", "system recording"];
 
-// protects=a call goes on being recorded when its only microphone is plugged in again, or the computer's sound comes back; fails_when=a source that went once stays gone until the recording is stopped and started
+// protects=a call goes on being recorded when its only microphone is plugged in again, or the computer's sound comes back; fails_when=a source that went once stays gone until the recording is stopped and started, or is said to record again by the last of its audio
 test("a source that went is recorded again once it is back", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
@@ -190,6 +196,7 @@ test("a source that went is recorded again once it is back", async () => {
     page.goes("system");
     await vi.advanceTimersByTimeAsync(11_000);
     expect(page.told.slice(4)).toEqual(["system ended"]);
+    expect(page.sent.slice(-2)).toEqual(["system audio", "system ended"]);
     page.comesUnsaid("system");
     await vi.advanceTimersByTimeAsync(5000);
     await vi.waitFor(() => expect(page.told.at(-1)).toBe("system recording"));

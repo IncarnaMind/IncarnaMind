@@ -244,7 +244,7 @@ test("only a hole in a side's own recording is a loss", () => {
   expect(withoutAudio(whole, holed, [{ ...hole, reason: "stalled" }], BOTH)).toEqual([]);
 });
 
-// protects=a line read again after the call is there once, and two people who say the same are both there; fails_when=a one-word line is doubled when its second reading starts a little earlier, the end of a line is there twice after a crash, or a service's second copy of a line is kept
+// protects=a line read again after the call is there once, and two people who say the same are both there; fails_when=a one-word line is doubled when its second reading starts a little earlier, the end of a line is there twice after a crash, one line's words are there again as the two they first came in, or a service's second copy of a line is kept
 test("a line said already is known by its words and its time", () => {
   const said = [line(5000, 5200, "Exactly.")];
   expect(alreadySaid(said, line(4750, 5200, "Exactly."))).toBe(true);
@@ -253,6 +253,12 @@ test("a line said already is known by its words and its time", () => {
   const long = [line(5000, 9200, "They still wait for order 12. Go on.")];
   expect(alreadySaid(long, line(8800, 9200, "Go on."))).toBe(true);
   expect(alreadySaid(long, line(8800, 9200, "On order."))).toBe(false);
+  const chinese = [line(11_088, 12_768, "收到第1515号工单，六月第一周开始。")];
+  expect(alreadySaid(chinese, line(11_792, 12_772, "号工单，六月第一周开始。"))).toBe(true);
+  const two = [line(1500, 4040, "They paid for draft 17."), line(4450, 5800, "The office asked")];
+  const whole = "They paid for draft 17. The office asked";
+  expect(alreadySaid(two, line(1500, 6000, whole))).toBe(true);
+  expect(alreadySaid(two, line(1500, 7500, `${whole} twice about room 18.`))).toBe(false);
   expect(sentAlready(said, line(5000, 5200, "Exactly."))).toBe(true);
   expect(sentAlready(said, line(5000, 5200, "Exactly.", "Speaker 2"))).toBe(false);
   expect(sentAlready(said, line(5100, 5300, "Exactly."))).toBe(false);

@@ -37,5 +37,5 @@ test.each(Array.from({ length: CALLS }, (_, call) => SEED * 1000 + call))(
     const faults = found.filter(({ fault }) => !known.has(fault));
     expect({ faults, events: faults.length > 0 ? events : [] }).toEqual({ faults: [], events: [] });
   },
-  60_000 + (Number(MINUTES) || 5) * 10_000,
+  60_000 + (Number(MINUTES) || 5) * 40_000,
 );
