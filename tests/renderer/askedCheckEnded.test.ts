@@ -90,6 +90,7 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { rememberAsked, useAgentAsked } = await import("../../src/renderer/src/askedAgent");
+const { setCheckProblem } = await import("../../src/renderer/src/checks");
 const { setMotionPreference } = await import("../../src/renderer/src/motion");
 setMotionPreference("off");
 
@@ -376,6 +377,15 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
       expect(host.querySelector('[data-testid="checks-connect-ai"]')).not.toBeNull(),
     );
     expect(host.querySelector('[data-testid="checks-asked-line-ask"]')).toBeNull();
+
+    // A Check pressed now says so in the card itself: never twice.
+    await act(async () =>
+      setCheckProblem(mind.id, {
+        kind: "not-ready",
+        readiness: { ready: false, reason: "no-provider" },
+      }),
+    );
+    expect(host.querySelector('[data-testid="checks-connect-ai"]')).toBeNull();
   });
 
   // protects=another AI goes on with the check of one the User disconnected (#5175); fails_when=the card still asks the disconnected one, or offers none

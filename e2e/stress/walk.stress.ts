@@ -1601,9 +1601,13 @@ class Walk {
     const working = async () => {
       const look = await this.look(page);
       // An export waits for the User's answer about its folder.
-      if (look.layers.some((each) => each.startsWith("file-write-dialog"))) return [];
-      // Documents wait to be read while a meeting records (#135).
-      return look.working.filter((each) => !recording || each !== "embedding-rebuild-notice");
+      const asks = look.layers.some((each) => each.startsWith("file-write-dialog"));
+      return look.working.filter(
+        (each) =>
+          !(asks && each === "export-mind") &&
+          // Documents wait to be read while a meeting records (#135).
+          !(recording && each === "embedding-rebuild-notice"),
+      );
     };
     let left = await working();
     while (left.length > 0 && Date.now() < until) {

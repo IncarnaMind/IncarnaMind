@@ -1,6 +1,7 @@
 import type { AgentPairing, OwnAiCheckProblem } from "../../../core/api";
 import { forgetAsked, useAskedAgent } from "../askedAgent";
 import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
+import { useChecks } from "../checks";
 import { OtherAgents } from "../components/AskAgentLine";
 import { CheckWithOther, useCheckWithWords } from "../components/CheckWithOther";
 import { MetaLine } from "../components/MetaLine";
@@ -64,6 +65,7 @@ export function AskedCheckLine({
   const noteAgents = useNoteAgents(mindId);
   const connected = useConnectedAgentsRead(null);
   const inNote = useNoteAskShown(mindId);
+  const saidAbove = useChecks((state) => state.problems[mindId]?.kind === "not-ready");
   const running = asked?.asked.background === true && asked.asked.state === "working";
   const checkers = useOtherCheckers(
     { kind: "note", mindId },
@@ -171,6 +173,7 @@ export function AskedCheckLine({
   );
   const others = instead ? lessInstead : [...can, ...byApp];
   if (cantAsk && !offered && !instead) {
+    if (saidAbove) return null;
     const still = connected.find((each) => each.id === agent.id);
     if (!still) return <CheckNotReady mindId={mindId} readiness={readiness} />;
     return (
