@@ -30,6 +30,8 @@ export function apiMinds(
   | "importWordFile"
   | "discardWordFile"
   | "addWordOriginal"
+  | "retryWordImport"
+  | "removeWordImport"
   | "convertWordFile"
   | "officeConverter"
   | "convertWithOffice"
@@ -158,6 +160,8 @@ export function apiMinds(
       const mind = writableMind(mindId);
       return wordImports.addOriginal(mind.id, path);
     },
+    retryWordImport: async (mindId) => wordImports.retry(writableMind(mindId).id),
+    removeWordImport: async (mindId) => wordImports.remove(writableMind(mindId).id),
     convertWordFile: async (pathInput) => {
       const path = filePathOf(pathInput);
       if (![".doc", ".dot"].includes(extname(path).toLowerCase())) {

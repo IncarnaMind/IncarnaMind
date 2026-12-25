@@ -183,7 +183,7 @@ export function wordImportProgressOf(doc: Y.Doc): WordImportProgress | null {
   if (!isRecord(progress)) return null;
   const { done, total } = progress;
   if (typeof done !== "number" || typeof total !== "number" || done >= total) return null;
-  return { done, total };
+  return { done, total, ...(progress.stopped === true && { stopped: true as const }) };
 }
 
 export function wordReportOf(doc: Y.Doc): WordImportReport | null {

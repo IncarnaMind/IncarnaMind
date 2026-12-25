@@ -109,6 +109,7 @@ export function apiLifecycle(
       }
       try {
         documents.endReading();
+        wordImports.sessionEnding();
       } catch (error) {
         (adapters.log ?? silentLogger).error("documents.sessionEndSaveFailed", {
           error: error instanceof Error ? error.name : "unknown",
