@@ -24,7 +24,7 @@
     "tar": "8.1.2"
   },
   "scripts": {
-    "postinstall": "node patches/y-tiptap.mjs && node patches/tiptap-react.mjs",
+    "postinstall": "node patches/y-tiptap.mjs && node patches/tiptap-react.mjs && node patches/yjs.mjs",
     "predev": "node -e \"require('electron')\"",
     "dev": "electron-vite dev",
     "build": "electron-vite build",

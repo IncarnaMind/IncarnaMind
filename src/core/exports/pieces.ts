@@ -58,6 +58,12 @@ export function* piecesOf(blocks: readonly Block[]): Generator<Piece> {
   }
 }
 
+/** The text pieces someone commented on, in Blocks only suggested: nothing else is said of such words. */
+export function* commentedPiecesOf(blocks: readonly Block[]): Generator<Piece> {
+  for (const { key, comments } of piecesOf(blocks))
+    if (comments) yield { key, authorship: "neither", comments };
+}
+
 /** The sentences of a Mind's Blocks whose check isn't good, each once. */
 export function sentencesToComment(blocks: readonly Block[]): FailedSentence[] {
   const failed = new Map<string, FailedSentence>();

@@ -115,8 +115,8 @@ import { checksCounted, eachWithoutSources, nameTold, sourcesTold } from "./comm
 import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
 import { leftUncheckedComment } from "./leftUnchecked";
-import { picturesBeside } from "./markdown";
 import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
+import { picturesBeside } from "./markdownPictures";
 import { commentsForWord, myCommentsIncluded } from "./noteComments";
 import { parseExportOptions } from "./parseOptions";
 import { sentencesToComment } from "./pieces";

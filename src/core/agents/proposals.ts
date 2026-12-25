@@ -97,7 +97,8 @@ import {
   unescapeNames,
   unescapeOpening,
 } from "../edits/prompt";
-import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
+import { codeFence } from "../exports/markdown";
+import { PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { isLeftOut } from "../leftOut";
 import { shownWithUserName, type UserNameOptions, withUserName } from "../meetings/userName";
 import type { MindContent } from "../mindContent";

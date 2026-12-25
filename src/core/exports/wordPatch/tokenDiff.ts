@@ -1,12 +1,23 @@
+import { isWordChange } from "../../mindText";
 import { diffSteps, splitWords } from "../../proposals/diff";
 import type { Token } from "./paragraph";
 
 /**
  * The steps from one paragraph's tokens to another's, comparing text by words (`splitWords`),
  * so a word replaced is replaced whole rather than kept letter by letter where the two happen
- * to share some.
+ * to share some. Words of someone's change from the file that waits in both are words of their
+ * own: joined to the User's beside them, theirs would be written again as the User's.
  */
 export function diffTokens(a: readonly Token[], b: readonly Token[]): ReturnType<typeof diffSteps> {
+  const changesOf = ({ pending: { inserted, deleted } }: Token) => [
+    ...(isWordChange(inserted) ? [`+${inserted.id}`] : []),
+    ...(isWordChange(deleted) ? [`-${deleted.id}`] : []),
+  ];
+  const [was, now] = [a, b].map((tokens) => new Set(tokens.flatMap(changesOf)));
+  const partOf = (token: Token) =>
+    changesOf(token)
+      .filter((id) => was?.has(id) && now?.has(id))
+      .join();
   const wordsOf = (tokens: readonly Token[]) => {
     const words: { key: string; length: number }[] = [];
     for (let index = 0; index < tokens.length; ) {
@@ -18,7 +29,12 @@ export function diffTokens(a: readonly Token[], b: readonly Token[]): ReturnType
       }
       let end = index;
       let text = "";
-      for (; tokens[end]?.kind === "char"; end++) text += (tokens[end] as Token).char;
+      const change = partOf(token);
+      for (; end < tokens.length; end++) {
+        const next = tokens[end] as Token;
+        if (next.kind !== "char" || partOf(next) !== change) break;
+        text += next.char;
+      }
       for (const word of splitWords(text))
         words.push({ key: word, length: Array.from(word).length });
       index = end;

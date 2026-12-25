@@ -11,7 +11,7 @@ import { unnamedSourcesOf } from "../checkRecord/withheldLabel";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { figureScheduleBook } from "../exports/figureScheduleBook";
 import { ownFileOf } from "../exports/ledger";
-import { isPictureFile } from "../exports/markdown";
+import { isPictureFile } from "../exports/markdownPictures";
 import { setTextOnlyDocuments } from "../exports/sharedPictures";
 import { writeXlsx } from "../exports/xlsx";
 import { freeFileName, safeFileName } from "../fileNames";

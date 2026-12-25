@@ -47,6 +47,7 @@ import {
   applySplices,
   closeTag,
   endOf,
+  isWithin,
   type Namespaces,
   openTag,
   parentsOf,
@@ -59,6 +60,7 @@ import {
 } from "../packagePatch/text";
 import { changedElement, formatChanges } from "../paragraphFormat";
 import type { Authorship, Piece } from "../passages";
+import { commentedPiecesOf } from "../pieces";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
 import { type Review, type Tracking, trackBlocks } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
@@ -258,7 +260,7 @@ export class DocumentPatch {
         return (
           source !== null &&
           at !== undefined &&
-          this.contains(element, at) &&
+          isWithin(at, element, this.parents) &&
           !input.plan.written(source)
         );
       });
@@ -282,7 +284,7 @@ export class DocumentPatch {
       addLinkStyle: () => styles.id("hyperlink"),
       ids: input.ids,
       review: input.review,
-      removedHere: (source) => !input.plan.writtenElsewhere(source),
+      removedHere: (source) => input.plan.leavesDeletion(source),
       mathOrigin: (latex) => this.math.inlineOrigin(latex),
       lookCurrent: input.lookCurrent,
     };
@@ -359,7 +361,7 @@ export class DocumentPatch {
       const [first, last = first] = source
         .split("..")
         .map((each) => this.input.base.places.get(each));
-      if (!first || !last || !this.contains(element, first)) continue;
+      if (!first || !last || !isWithin(first, element, this.parents)) continue;
       ranges.push([startOf(first) - start, endOf(last) - start]);
     }
     ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
@@ -400,9 +402,7 @@ export class DocumentPatch {
   private *pieces(counterparts: readonly Counterpart[]): Generator<Piece> {
     for (const counterpart of counterparts) {
       if (counterpart.pending.inserted && !isWordChange(counterpart.pending.inserted)) {
-        // Of words only suggested, nothing is said but what the User wrote on them.
-        for (const { key, comments } of piecesOf(this.input.blocksOf(counterpart.node)))
-          if (comments) yield { key, authorship: "neither", comments };
+        yield* commentedPiecesOf(this.input.blocksOf(counterpart.node));
         continue;
       }
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
@@ -873,12 +873,6 @@ export class DocumentPatch {
     );
   }
 
-  private contains(outer: XmlElement, inner: XmlElement): boolean {
-    for (let at = this.parents.get(inner); at; at = this.parents.get(at))
-      if (at === outer) return true;
-    return false;
-  }
-
   // -------------------------------------------------------------------------
   // Paragraphs
 
@@ -926,7 +920,7 @@ export class DocumentPatch {
         fallbackRun: rPr,
         ...(!based && this.carried.has(counterpart) && { carried: this.carried.get(counterpart) }),
         scope,
-        track: !counterpart.pending.inserted,
+        track: !counterpart.pending.inserted || isWordChange(counterpart.pending.inserted),
       },
       {
         ...this.context,
