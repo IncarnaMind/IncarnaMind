@@ -182,6 +182,7 @@ import {
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
+import { waitingFromAnotherReader } from "./scan/otherReader";
 import { MIN_PAGE_TEXT } from "./scan/pages";
 import { keepScannedPdfs } from "./scannedPdfsKept";
 import {
@@ -2561,17 +2562,7 @@ export function createDocuments(options: DocumentsOptions) {
      ORDER BY created_at, rowid`,
   );
   // After a better reader came, many scans are read again: their Citations are found at once.
-  const upgraded = textRecognition
-    ? db
-        .all<{ document_id: string }>(
-          `SELECT DISTINCT dp.document_id FROM documents d
-           JOIN document_pages dp ON dp.document_id = d.id AND dp.content_hash = d.content_hash
-           WHERE d.deleted_at IS NULL AND d.kind IN ('pdf', 'image') AND d.status IN ('queued', 'extracting')
-             AND dp.deleted_at IS NULL AND json_extract(dp.label, '$.scan.reader') != ?`,
-          [textRecognition.reader],
-        )
-        .map((each) => each.document_id)
-    : [];
+  const upgraded = textRecognition ? waitingFromAnotherReader(db, textRecognition.reader) : [];
   if (upgraded.length > 0 && options.citedUnits) {
     const byDocument = new Map<string, CitedUnits[]>(upgraded.map((id) => [id, []]));
     for (const units of options.citedUnits(upgraded)) byDocument.get(units.documentId)?.push(units);

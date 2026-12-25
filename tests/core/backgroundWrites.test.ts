@@ -174,6 +174,36 @@ test("another program takes the database as a Word file's words are stored", asy
   expect(blocks.map((block) => block.content?.[0]?.text)).toEqual(lines);
 });
 
+// protects=Word files taken in by an earlier version are brought up to date once another program lets go of the database, the app going on meanwhile; fails_when=each holds the app for five seconds, or waits for the next start
+test("earlier Word files wait for another program without holding the app", async () => {
+  const files = await createTempDataFolder();
+  const dataDir = await createTempDataFolder();
+  const before = startCore(dataDir);
+  for (const name of ["Neap", "Spring", "Slack"]) {
+    const path = join(files, `${name}.docx`);
+    await writeFile(path, wordFile({ body: paragraph(`The ${name} tide.`) }));
+    const result = await before.importWordFile({ path, origin: "own" });
+    if (!result.ok) throw new Error(result.refusal);
+  }
+  const versions = () =>
+    queryDatabase<{ look_version: number }>(dataDir, "SELECT look_version FROM word_packages").map(
+      (row) => row.look_version,
+    );
+  const current = versions();
+  await before.close();
+  queryDatabase(dataDir, "UPDATE word_packages SET look_version = 0");
+
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  const free = lock(join(dataDir, DATABASE_FILE));
+  const stood = standing();
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  expect(versions()).toEqual([0, 0, 0]);
+  expect(stood()).toBeLessThan(3_000);
+  free();
+  await expect.poll(versions, { timeout: 20_000 }).toEqual(current);
+});
+
 // protects=files being read as another program holds the database for a second say all along that they are being read, and can be used seconds later; fails_when=one is shown as failed for a lock that short, or waits half a minute
 test("a lock of a second shows on no file being read", async () => {
   const files = await createTempDataFolder();
