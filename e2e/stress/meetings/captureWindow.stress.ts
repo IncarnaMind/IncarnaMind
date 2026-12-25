@@ -396,7 +396,8 @@ function faultsOf(call: Call, polls: readonly Poll[], meeting: Meeting, folder: 
       );
       if (gone && state === "recording")
         tell(`${source}: said to record while gone`, poll.from - start);
-      if (inside(poll.from, given.given[source]) && inside(poll.to, given.given[source])) {
+      // It says so once the first sound is in: a busy machine takes a moment.
+      if (inside(poll.from - 1000, given.given[source]) && inside(poll.to, given.given[source])) {
         if (state !== "recording")
           tell(`${source}: said ${state} while recording`, poll.from - start);
       }

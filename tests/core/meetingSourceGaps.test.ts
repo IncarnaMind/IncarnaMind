@@ -142,6 +142,24 @@ test.each([
   expect(await gaps()).toEqual([{ fromMs: 6000, toMs: 11_000, reason: "stalled" }]);
 });
 
+// protects=the whole time without the User's words is a gap, also when the microphone was open and silent before it went; fails_when=only the part it was open for is listed
+test("a microphone that gave nothing, went and came back is one gap", async () => {
+  const dataDir = await createTempDataFolder();
+  const { core, capture, record } = await transcribingCore(dataDir);
+  const { id } = await core.createMeeting();
+  await core.startMeeting({ meetingId: id });
+  record(3 * SECOND, ["system"]);
+  capture.report("microphone", "ended");
+  record(4 * SECOND, ["system"]);
+  capture.report("microphone", "recording");
+  record(6 * SECOND);
+  await core.stopMeeting(id);
+  const { savedPath } = await until(core, id, ({ state }) => state === "saved");
+  expect(readVtt(readFileSync(savedPath as string, "utf8")).gaps).toEqual([
+    { fromMs: 0, toMs: 7000, reason: "stalled" },
+  ]);
+});
+
 // protects=a microphone plugged in again after hours is transcribed on, at its time; fails_when=the hours are read as silence, a gigabyte of it, or the lines after them are put before them
 test("what is said after two hours without any sound is at its time", async () => {
   const dataDir = await createTempDataFolder();

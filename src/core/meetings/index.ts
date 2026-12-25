@@ -764,12 +764,12 @@ export function createMeetings(options: MeetingsOptions) {
     // "Recording" again is a new track (the default microphone changed): its samples start a run
     // where they arrive, however short the gap, to stay in step with the computer's sound (#846).
     // Its audio is still due from where it stopped: by the new track, by a device that comes back
-    // later, or never. One that couldn't be opened to begin with has nothing due.
+    // later, or never. The computer's sound that ends before any came was refused: nothing is due.
     const at = meetingTime(current);
-    const heard = current.runs.has(source) || current.ends.has(source);
-    if (state === "waiting" || (state !== "recording" && !heard)) stopWaiting(current, source, at);
-    endRun(current, source);
     const microphone = source === "microphone";
+    const refused = !microphone && !current.runs.has(source) && !current.ends.has(source);
+    if (state === "waiting" || (state !== "recording" && refused)) stopWaiting(current, source, at);
+    endRun(current, source);
     const paused = microphone && microphonePausedAt.has(current.meetingId);
     if (microphone && state !== "recording") current.micWaitFrom = null;
     if (state === "recording" && !paused) {
