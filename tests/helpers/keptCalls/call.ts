@@ -412,8 +412,12 @@ export async function keptCall(plan: Plan): Promise<Kept> {
       async diskFull(ms) {
         const folders = [meetingFolder(dataDir, meetingId), join(dataDir, "Transcripts")];
         for (const each of folders) await mkdir(each, { recursive: true });
-        // What waits to fill a part goes with it.
-        unsaved.push({ from: made.at - samplesIn(10_500), to: Number.POSITIVE_INFINITY });
+        // What waits to fill a part goes with it, of a source that gives nothing any more too.
+        const last = (["microphone", "system"] as const).map(
+          (source) => made.heard.findLast((each) => each.source === source)?.to ?? made.at,
+        );
+        const from = Math.min(made.at, ...last) - samplesIn(10_500);
+        unsaved.push({ from, to: Number.POSITIVE_INFINITY });
         for (const each of folders) await chmod(each, 0o555);
         await goOn(ms);
         for (const each of folders) await chmod(each, 0o755);
