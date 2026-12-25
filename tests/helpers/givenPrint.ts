@@ -119,6 +119,8 @@ export async function printFindings(
   const seen: Seen[] = [];
   let count = 0;
   for (const each of given) {
+    // Two of the same digits, one with a sign or a note's mark, can't be told apart on a page.
+    if (given.filter(({ figure }) => figure.includes(each.figure)).length > 1) continue;
     const there = holding(reference, each.figure);
     const [first] = there;
     if (!first) continue;
