@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { translate } from "../../shared/i18n";
 import { silentLogger } from "../activityLog";
 import { agentSocketPath, createAgents } from "../agents";
+import { tellingOfPrograms } from "../agents/programsHere";
 import { createAgentSetup } from "../agents/setup";
 import { buildAgentAccess } from "./setupAgentAccess";
 import type { Stage30 } from "./setupAgentPrep";
@@ -93,7 +94,10 @@ export function setupAgents(ctx: Stage30) {
   if (adapters.agents?.offered ?? true) {
     agentSetup.refreshSkills().catch((error: unknown) => console.error(error));
   }
-  return { agentSetup, agents };
+  const ownAi =
+    adapters.ownAi &&
+    tellingOfPrograms(adapters.ownAi, () => events.emit("agents.changed", agents.settings()));
+  return { adapters: { ...adapters, ...(ownAi && { ownAi }) }, agentSetup, agents };
 }
 
 export type Stage31 = Stage30 & ReturnType<typeof setupAgents>;
