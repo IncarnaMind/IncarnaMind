@@ -3,15 +3,18 @@
  * run as fast as the computer can hear them. Things happen to it as its plan says, and it returns
  * what the core kept beside what was said.
  */
-import { readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { vi } from "vitest";
 import type { Core } from "../../../src/core";
 import { MEETING_SAMPLE_RATE } from "../../../src/core/adapters";
-import type { AudioSource, Meeting } from "../../../src/core/api";
+import type { AudioSource, CitationToRecheck, Meeting } from "../../../src/core/api";
 import type { Cue, TranscriptGap } from "../../../src/core/documents/formats/vtt";
 import { readVtt } from "../../../src/core/documents/formats/vtt";
+import { meetingFolder } from "../../../src/core/meetings/audioFiles";
 import { SPEAKER_THEM } from "../../../src/shared/speakers";
 import { createTempDataFolder, nextTurn } from "../core";
+import { createSourceFolder, waitForProcessing, writeSourceFile } from "../documents";
 import { connectToMind } from "../mindClient";
 import { editMind, note, readMind } from "../minds";
 import { transcribingCore } from "../transcription";
@@ -59,6 +62,8 @@ export interface Kept {
   /** The calls recorded right after this one stopped, each held to the same. */
   others: readonly Pick<Kept, "recorded" | "cues" | "gaps" | "meeting">[];
   untrue: readonly Untrue[];
+  /** Stretches no audio could be saved in, in the call's samples. */
+  unsaved: readonly Recorded[];
   /** Every word the recording holds where each line is, by the line's place. */
   played: readonly (readonly number[] | null)[];
   /** The User's words the recording holds from while their microphone was paused. */
@@ -161,6 +166,14 @@ export interface World {
   setClock(byMs: number): void;
   /** The User types a line of their own in the call's Note, in one keystroke at a time. */
   type(line: string): Promise<void>;
+  /** The User adds a quick note from the call's panel. */
+  quickNote(line: string): Promise<void>;
+  /** A line of the call's Transcript, as it is by now, is cited. */
+  cite(among: number): Promise<void>;
+  /** No audio can be saved for so long, as with a full disk. */
+  diskFull(ms: number): Promise<void>;
+  /** The User adds some Documents, which are read. */
+  addDocuments(): Promise<void>;
   /** Something that isn't so, seen by what happens. */
   wrong(says: string): void;
 }
@@ -274,6 +287,10 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     const others: { id: string; recorded: Recorded[] }[] = [];
     let other: { id: string; recorded: Recorded[] } | null = null;
     const typed: string[] = [];
+    const cited: { startMs: number; citation: CitationToRecheck }[] = [];
+    const documentsAdded: string[] = [];
+    /** Stretches no audio could be saved in, in the call's samples. */
+    const unsaved: Recorded[] = [];
     const client = await connectToMind(core, created.mindId);
 
     /** The audio goes a day after the call stopped, no sooner and no later. */
@@ -350,6 +367,49 @@ export async function keptCall(plan: Plan): Promise<Kept> {
         typed.push(line);
         await client.settled();
       },
+      async quickNote(line) {
+        if (status === "stopped" || away) return;
+        await core.addQuickNote({ meetingId, text: line, atMs: null });
+        typed.push(line);
+      },
+      async cite(among) {
+        const documentId = away ? null : (await now()).transcript?.documentId;
+        const file = join(dataDir, "Transcripts", `${meetingId}.vtt`);
+        if (!documentId) return;
+        const cues = readVtt(await readFile(file, "utf8"))?.cues ?? [];
+        // Its newest lines are read a moment later.
+        const cue = cues[Math.floor((among * cues.length) / 2)];
+        if (!cue) return;
+        const { check, quote, location, contentHash, pageFrom, pageTo } = await core.citeSelection({
+          documentId,
+          parts: [{ unit: null, text: cue.text }],
+        });
+        if (check === "found" && location?.kind === "time")
+          cited.push({
+            startMs: location.from,
+            citation: { documentId, quote, location, contentHash, pageFrom, pageTo },
+          });
+      },
+      async diskFull(ms) {
+        const folders = [meetingFolder(dataDir, meetingId), join(dataDir, "Transcripts")];
+        for (const each of folders) await mkdir(each, { recursive: true });
+        // What waits to fill a part goes with it.
+        unsaved.push({ from: made.at - samplesIn(10_500), to: Number.POSITIVE_INFINITY });
+        for (const each of folders) await chmod(each, 0o555);
+        await goOn(ms);
+        for (const each of folders) await chmod(each, 0o755);
+        (unsaved.at(-1) as Recorded).to = made.at;
+      },
+      async addDocuments() {
+        const folder = await createSourceFolder();
+        for (const name of ["Leeds lease.txt", "利兹租约.txt"]) {
+          const text = Array.from({ length: 300 }, (_, line) => `${line}. The rent is ${line}00.`);
+          const { documents } = await core.addDocuments([
+            await writeSourceFile(folder, name, text.join("\n")),
+          ]);
+          documentsAdded.push(...documents.map(({ id }) => id));
+        }
+      },
       async deleteNote(ms) {
         if (away || other) return;
         away = true;
@@ -416,6 +476,13 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     }
     const { cues, gaps } = await savedOf(meetingId);
     const meeting = await now();
+    await waitForProcessing(core, documentsAdded);
+    for (const { startMs, citation } of cited) {
+      const again = await core.recheckCitation({ ...citation, mindId: created.mindId });
+      const at = "location" in again && again.location?.kind === "time" && again.location.from;
+      if (!("check" in again) || again.check !== "found" || at !== startMs)
+        wrong(`the Citation of ${startMs} ms no longer opens it: ${citation.quote}`);
+    }
     const text = readMind(client).textContent;
     for (const line of typed) if (!text.includes(line)) wrong(`the Note lost ${line}`);
     const read = {
@@ -442,6 +509,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
       gaps,
       meeting,
       untrue,
+      unsaved,
       ...read,
       log,
     };

@@ -48,6 +48,7 @@ export function compare(kept: Kept): { found: Found[]; said: number } {
       ...other,
       muted: [],
       untrue: [],
+      unsaved: [],
       played: [],
       keptWhilePaused: [],
     })),
@@ -66,6 +67,7 @@ function held(kept: Kept): { found: Found[]; said: number } {
     add("not saved", 0, `${meeting.transcript?.state} ${meeting.transcript?.problem?.message}`);
   for (const { atMs, said } of kept.untrue) add("the screen", atMs, said);
 
+  const unsaved = ({ at }: Word) => kept.unsaved.some(({ from, to }) => at >= from && at <= to);
   const timeOf = (word: Word) => meetingMs(recorded, word.at) ?? Number.NaN;
   const readAs = readAgain(readings);
   const times = new Map<number, number>();
@@ -93,7 +95,7 @@ function held(kept: Kept): { found: Found[]; said: number } {
       );
     for (const word of spoken) times.set(word.id, (times.get(word.id) ?? 0) + 1);
     const played = kept.played[index];
-    const missing = played && spoken.filter((word) => !played.includes(word.id));
+    const missing = played && spoken.filter((word) => !unsaved(word) && !played.includes(word.id));
     if (missing && missing.length > 1)
       add("plays something else", cue.startMs, `${cue.text} without ${textOf(missing)}`);
   }
@@ -140,12 +142,14 @@ function held(kept: Kept): { found: Found[]; said: number } {
     if (count > 1) group("doubled", word);
     if (count > 0 || !wasHeard(word.source, word.at - EDGE, end + EDGE)) continue;
     const ms = timeOf(word);
+    const inGap = gaps.some((gap) => gap.fromMs - 500 <= ms && gap.toMs + 500 >= ms);
+    // Neither read as it was said nor saved, for a full disk: nothing is left to read.
+    if (inGap && unsaved(word)) continue;
     const cut = cues.some(
       (cue) =>
         sourceOf(cue) === word.source &&
         (Math.abs(cue.startMs - ms - 70) < 130 || Math.abs(cue.endMs - ms - 70) < 130),
     );
-    const inGap = gaps.some((gap) => gap.fromMs - 500 <= ms && gap.toMs + 500 >= ms);
     const unread = kept.unread.includes(word);
     group(
       inGap ? "left in a gap" : unread ? "couldn't be read" : cut ? "cut in two" : "lost",
@@ -167,7 +171,8 @@ function held(kept: Kept): { found: Found[]; said: number } {
   for (const word of readings.flat()) {
     if (secret.has(word)) add("read while paused", timeOf(word), word.text);
   }
-  missed(kept, add);
+  // A call nothing was said in has no Transcript to say it.
+  if (meeting.transcript?.state !== "empty") missed(kept, add);
   return { found: found.toSorted((a, b) => a.atMs - b.atMs), said };
 }
 
@@ -233,7 +238,9 @@ function missed(kept: Kept, add: (fault: Fault, atMs: number, says: string) => v
     }
   }
   for (const gap of gaps) {
-    if (gap.reason === "muted") continue;
+    // While the disk was full, only what was read as it was said is left.
+    const unsaved = gap.reason === "uncaptured" && kept.unsaved.length > 0;
+    if (gap.reason === "muted" || unsaved) continue;
     const least = Math.min(
       ...given.map((each) =>
         each.in.reduce(

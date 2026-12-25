@@ -122,6 +122,18 @@ const busy: Kind[] = [
       capture.free();
     },
   },
+  {
+    says: "the disk is full for a while",
+    async happen({ diskFull }, { between }) {
+      await diskFull(between(500, 60_000));
+    },
+  },
+  {
+    says: "the User adds Documents",
+    async happen({ addDocuments }) {
+      await addDocuments();
+    },
+  },
 ];
 
 const pauses: Kind[] = [
@@ -271,8 +283,42 @@ const service: Kind[] = [
     },
   },
   {
+    says: "the service sends each line twice for a while",
+    async happen({ service, goOn }, { between }) {
+      service.repeats = true;
+      await goOn(between(2000, 30_000));
+      service.repeats = false;
+    },
+  },
+  {
+    says: "the User moves transcription to this computer, and back",
+    async happen({ service, core, goOn, wrong }, { between }) {
+      if (service.barred) return;
+      await core.updateSettings({ device: { transcriptionRoute: "local" } });
+      await goOn(200);
+      const { sent } = service;
+      await goOn(between(500, 30_000));
+      if (service.sent > sent) wrong("audio still goes to the service the User left");
+      await core.updateSettings({ device: { transcriptionRoute: "soniox" } });
+    },
+  },
+  {
+    says: "the User removes the service's key",
+    async happen({ service, core, goOn, wrong }, { between }) {
+      if (service.barred) return;
+      await core.removeTranscriptionKey("soniox");
+      await goOn(200);
+      const { sent } = service;
+      await goOn(between(500, 30_000));
+      if (service.sent > sent) wrong("audio still goes to the service whose key was removed");
+      await core.setTranscriptionKey({ route: "soniox", apiKey: "soniox-test-key-0123456789" });
+      await core.updateSettings({ device: { transcriptionRoute: "soniox" } });
+    },
+  },
+  {
     says: "the User chooses to keep everything on this computer",
     async happen({ service, core, goOn, wrong }) {
+      service.barred = true;
       await core.setLocalOnly(true);
       await goOn(200);
       const { sent } = service;
@@ -300,6 +346,18 @@ const note: Kind[] = [
     says: "the User types in the call's Note",
     async happen({ type, language }, { pick, next }) {
       await type(`${pick(LINES[language])} ${Math.floor(next() * 1e6)}`);
+    },
+  },
+  {
+    says: "the User adds a quick note",
+    async happen({ quickNote, language }, { pick, next }) {
+      await quickNote(`${pick(LINES[language])} ${Math.floor(next() * 1e6)}`);
+    },
+  },
+  {
+    says: "a line of the call is cited",
+    async happen({ cite }, { next }) {
+      await cite(next());
     },
   },
   {

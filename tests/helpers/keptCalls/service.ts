@@ -28,8 +28,10 @@ export interface Service {
   away: boolean;
   /** It takes the audio and answers nothing. */
   quiet: boolean;
-  /** It sends each final word twice. */
+  /** It sends each line twice. */
   repeats: boolean;
+  /** The User keeps everything on this computer from now on. */
+  barred: boolean;
   /** Closes every connection, as a service that restarts does. */
   close(code: number): void;
   /** How much audio it was sent, in samples. */
@@ -44,6 +46,7 @@ export function hearingService(words: readonly Word[], readings: Reading[]) {
     away: false,
     quiet: false,
     repeats: false,
+    barred: false,
     close: (code) => {
       for (const closer of [...closers]) closer(code);
     },
@@ -87,6 +90,8 @@ export function hearingService(words: readonly Word[], readings: Reading[]) {
     /** Words heard and not final yet, then those of the utterance already final. */
     const pending: { word: Word; at: number }[] = [];
     let utterance: Word[] = [];
+    /** Its final words, as they were sent. */
+    let line: object[] = [];
     let lastEnd = 0;
     let newest = 0;
 
@@ -111,6 +116,8 @@ export function hearingService(words: readonly Word[], readings: Reading[]) {
         if (utterance.length === 0) return;
         utterance = [];
         tokens.push({ text: "<end>", is_final: true });
+        if (service.repeats) tokens.push(...line, { text: "<end>", is_final: true });
+        line = [];
       };
       const tokenOf = ({ word, at }: { word: Word; at: number }, final: boolean) => {
         const before = utterance.at(-1);
@@ -128,7 +135,7 @@ export function hearingService(words: readonly Word[], readings: Reading[]) {
         if (msOf(next.at - lastEnd) > PAUSE_MS) end();
         const token = tokenOf(next, true);
         tokens.push(token);
-        if (service.repeats) tokens.push(token);
+        line.push(token);
         if (utterance.length === 0) readings.push(utterance);
         utterance.push(next.word);
         lastEnd = next.at + WORD_SOUND;

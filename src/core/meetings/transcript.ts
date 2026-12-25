@@ -91,6 +91,7 @@ import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
 import { addRange, partsIn, type Range } from "./ranges";
 import { replaceFile } from "./replaceFile";
+import { alreadySaid, sentAlready } from "./saidAlready";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
@@ -676,22 +677,6 @@ export function createTranscripts(options: TranscriptsOptions) {
     for (const echo of echoedBy(cue, state.cues)) state.cues.splice(state.cues.indexOf(echo), 1);
   }
 
-  // A stretch caught up after Stop can overlap what a cloud service or an engine before a restart
-  // already gave text for, up to where it stopped: the same side's same words at the same time
-  // are kept once. A word on its own is mostly the quiet read with it, so the shorter line counts.
-  // The other side's are left to echo removal.
-  function alreadySaid(state: State, cue: Cue): boolean {
-    return state.cues.some((each) => {
-      const length = Math.min(cue.endMs - cue.startMs, each.endMs - each.startMs);
-      const shared = Math.min(each.endMs, cue.endMs) - Math.max(each.startMs, cue.startMs);
-      return (
-        (each.speaker === SPEAKER_ME) === (cue.speaker === SPEAKER_ME) &&
-        shared > length / 2 &&
-        repeats(cue.text, [each.text])
-      );
-    });
-  }
-
   // Both sides can speak at once, so each shows (#138); the microphone's echo of theirs doesn't.
   function shownPartials(state: State): MeetingTranscript["partials"] {
     const all = [...state.partials.values()];
@@ -747,7 +732,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       speaker,
       ...(words.length > 0 && { words }),
     };
-    if (text && (live || !alreadySaid(state, cue))) {
+    if (text && !(live ? sentAlready : alreadySaid)(state.cues, cue)) {
       addCue(state, cue);
       if (label && speaker === SPEAKER_THEM) state.firstVoice.add(cue);
     }

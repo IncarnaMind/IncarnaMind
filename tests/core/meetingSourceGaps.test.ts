@@ -1,0 +1,145 @@
+/**
+ * What a Meeting keeps when one of its sources skips, goes, or runs on a clock of its own (#5203).
+ * Calls by seed, with all of it at once, are in keptCalls.test.ts.
+ */
+import { readFileSync } from "node:fs";
+import { expect, test } from "vitest";
+import type { Cue } from "../../src/core/documents/formats/vtt";
+import { readVtt } from "../../src/core/documents/formats/vtt";
+import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
+import { alreadySaid, sentAlready } from "../../src/core/meetings/saidAlready";
+import { createTracks, type TrackedAudio } from "../../src/core/meetings/tracks";
+import { createTempDataFolder, manualClock } from "../helpers/core";
+import { audioPartsOf, meetingNow, transcribingCore, until } from "../helpers/transcription";
+
+const SECOND = 1000;
+const DAY = 24 * 3600 * SECOND;
+const BOTH: ("microphone" | "system")[] = ["microphone", "system"];
+
+async function recordingCall() {
+  const dataDir = await createTempDataFolder();
+  const made = await transcribingCore(dataDir);
+  const { id } = await made.core.createMeeting();
+  await made.core.startMeeting({ meetingId: id });
+  made.record(6 * SECOND);
+  await until(made.core, id, (transcript) => transcript.lines >= 2);
+  const gaps = async () => {
+    await made.core.stopMeeting(id);
+    const { savedPath } = await until(made.core, id, ({ state }) => state === "saved");
+    return readVtt(readFileSync(savedPath as string, "utf8")).gaps;
+  };
+  return { ...made, dataDir, id, gaps };
+}
+
+const tone = (length: number) => new Int16Array(length).fill(5000);
+const heard = (blocks: (TrackedAudio | null)[], source: "microphone" | "system") =>
+  blocks.reduce(
+    (sum, block) => sum + (block?.[source]?.filter((sample) => sample !== 0).length ?? 0),
+    0,
+  );
+
+// protects=both sides of a long call are transcribed when their devices' clocks part; fails_when=the slower device's samples come after its block went out, and its words are lost
+test("a source further behind than the blocks wait still joins them while it gives audio", () => {
+  const tracks = createTracks(0);
+  const silence = new Int16Array(1600);
+  const out: (TrackedAudio | null)[] = [];
+  // The microphone gives 99 ms of sound for each 100 ms of the other's: 600 ms behind in the end.
+  for (let each = 0; each < 600; each++) {
+    out.push(tracks.add("system", silence, each * 100));
+    out.push(tracks.add("microphone", tone(1584), each * 99));
+  }
+  out.push(tracks.flush());
+  expect(heard(out, "microphone")).toBe(600 * 1584);
+});
+
+// protects=the other side goes on being transcribed when a device stops; fails_when=blocks wait for a source that gives nothing any more
+test("a source that stops holds the other back for a moment only", () => {
+  const tracks = createTracks(0);
+  tracks.add("microphone", tone(1600), 0);
+  const out = Array.from({ length: 10 }, (_, each) => tracks.add("system", tone(1600), each * 100));
+  expect(heard(out, "system")).toBeGreaterThanOrEqual(1600 * 6);
+});
+
+// protects=the microphone's words stay at their times and in the Transcript after a short gap in its sound; fails_when=a gap under a second moves everything the microphone hears after it
+test("a gap of 600 ms in the microphone's sound is a gap in its audio", async () => {
+  const { core, clock, record, dataDir, id } = await recordingCall();
+  clock.advance(600);
+  record(4 * SECOND);
+  await core.stopMeeting(id);
+  expect(audioPartsOf(dataDir, id).filter((part) => part.startsWith("microphone"))).toEqual([
+    "microphone@0+6",
+    "microphone@6.6+4",
+  ]);
+});
+
+// protects=the Transcript says from when to when a source was gone, whichever it is and whether or not it comes back; fails_when=words said meanwhile are missing and nothing says so
+test.each([
+  ["microphone", true],
+  ["microphone", false],
+  ["system", true],
+  ["system", false],
+] as const)("the %s gone for five seconds is a gap (comes back: %s)", async (source, back) => {
+  const { capture, record, gaps } = await recordingCall();
+  capture.report(source, "ended");
+  record(
+    5 * SECOND,
+    BOTH.filter((each) => each !== source),
+  );
+  if (back) {
+    capture.report(source, "recording");
+    record(4 * SECOND);
+  }
+  expect(await gaps()).toEqual([{ fromMs: 6000, toMs: 11_000, reason: "stalled" }]);
+});
+
+// protects=a Meeting is as long as it lasted, and its audio is kept for the day that was promised, whatever the computer's clock is set to; fails_when=a clock set a day on during a call adds a day of silence to it, or its audio goes at once
+test.each([1, -1])("the clock set a day off (%i) during a call changes nothing", async (sign) => {
+  const dataDir = await createTempDataFolder();
+  const clock = manualClock();
+  let elapsedMs = 0;
+  const capture = createFakeCapture({ now: () => clock.now().getTime() });
+  const { core } = await transcribingCore(dataDir, {
+    clock,
+    audioCapture: Object.assign(capture, { elapsed: () => elapsedMs }),
+  });
+  const { id } = await core.createMeeting();
+  await core.startMeeting({ meetingId: id });
+  const goOn = (seconds: number) => {
+    for (let each = 0; each < seconds; each++) {
+      clock.advance(SECOND);
+      elapsedMs += SECOND;
+      for (const source of BOTH) capture.push(source, SECOND);
+    }
+  };
+  goOn(10);
+  clock.advance(sign * DAY);
+  goOn(10);
+  await core.stopMeeting(id);
+  expect(audioPartsOf(dataDir, id)).toEqual([
+    "microphone@0+10",
+    "system@0+10",
+    "microphone@10+10",
+    "system@10+10",
+  ]);
+  const { audio, recordedMs } = await meetingNow(core, id);
+  expect(recordedMs).toBe(20 * SECOND);
+  expect(Date.parse(audio.expiresAt as string)).toBe(clock.now().getTime() + DAY);
+});
+
+const line = (startMs: number, endMs: number, text: string, speaker = "Them"): Cue => ({
+  startMs,
+  endMs,
+  text,
+  speaker,
+});
+
+// protects=a line read again after the call is there once, and two people who say the same are both there; fails_when=a one-word line is doubled when its second reading starts a little earlier, or a service's second copy of a line is kept
+test("a line said already is known by its words and its time", () => {
+  const said = [line(5000, 5200, "Exactly.")];
+  expect(alreadySaid(said, line(4750, 5200, "Exactly."))).toBe(true);
+  expect(alreadySaid(said, line(7000, 7200, "Exactly."))).toBe(false);
+  expect(alreadySaid(said, line(5000, 5200, "Exactly.", "Me"))).toBe(false);
+  expect(sentAlready(said, line(5000, 5200, "Exactly."))).toBe(true);
+  expect(sentAlready(said, line(5000, 5200, "Exactly.", "Speaker 2"))).toBe(false);
+  expect(sentAlready(said, line(5100, 5300, "Exactly."))).toBe(false);
+});
