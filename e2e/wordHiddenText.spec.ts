@@ -36,7 +36,7 @@ const CASES = [
   {
     language: "zh-CN",
     draft: "第三稿，不要外发",
-    berths: "泊位",
+    berths: "停靠费",
     before: "一个泊位",
     hidden: "去年为4900欧元，今年",
     after: "每天4200欧元。",
