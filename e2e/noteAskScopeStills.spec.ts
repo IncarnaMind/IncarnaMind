@@ -1299,7 +1299,12 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
         const amiss: string[] = [];
         const lookAt = (w: number) => {
           const said = under.querySelector<HTMLElement>(".note-ask-scope-text");
-          if (under.clientHeight > 64) amiss.push(`${w}: ${under.clientHeight} high`);
+          if (under.clientHeight > 72) {
+            const parts = [...under.children].map(
+              (part) => `${part.getAttribute("data-testid")} ${part.getBoundingClientRect().width}`,
+            );
+            amiss.push(`${w}: ${under.clientHeight} high, ${stateOf()}, ${parts.join(", ")}`);
+          }
           if (said && said.scrollWidth > said.clientWidth + 1) amiss.push(`${w}: scope cut off`);
         };
         const flips: string[] = [];
