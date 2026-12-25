@@ -1,0 +1,144 @@
+/** Whether what is there after a stop is what the User had been told was kept (#5195). */
+import type { Step } from "./plan";
+import type { View } from "./view";
+
+type Json = unknown;
+const isGroup = (value: Json): value is Record<string, Json> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const shown = (value: Json) => {
+  const text = value === undefined ? "nothing" : JSON.stringify(value);
+  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+};
+
+/** Where two views differ, one line each. */
+export function differences(there: Json, expected: Json, at = ""): string[] {
+  if (JSON.stringify(there) === JSON.stringify(expected)) return [];
+  if (isGroup(there) && isGroup(expected)) {
+    return [...new Set([...Object.keys(there), ...Object.keys(expected)])].flatMap((key) =>
+      differences(there[key], expected[key], at === "" ? key : `${at} › ${key}`),
+    );
+  }
+  return [`${at}: ${shown(there)}, not ${shown(expected)}`];
+}
+
+const UNDER_WAY = new Set(["recording", "paused"]);
+
+/**
+ * What a call was heard to say comes at its own pace, so its lines are counted, and looked through
+ * for doubles, apart. `stopped`: the view as a stop leaves it, where a call that recorded waits for
+ * the User.
+ */
+function opened(view: View, stopped: boolean): View {
+  const calls = Object.entries(view.calls).map(([name, call]) => [
+    name,
+    stopped && call.status === "recording"
+      ? { status: "paused", pausedBy: "interrupted", lines: 0 }
+      : { ...call, lines: 0 },
+  ]);
+  const underWay = (name: string) => UNDER_WAY.has(view.calls[name]?.status ?? "");
+  // A call's Transcript is made with the first words heard.
+  const documents = Object.entries(view.documents).flatMap(([name, each]) => {
+    const [, call] = name.match(/^Transcript · (.*)/) ?? [];
+    if (call === undefined) return [[name, each]];
+    return underWay(call) ? [] : [[name, { ...each, text: "" }]];
+  });
+  return {
+    ...view,
+    calls: Object.fromEntries(calls),
+    documents: Object.fromEntries(documents),
+    // A folder's files wait too while a call records, and are read once a stop ended it.
+    linked: Object.keys(view.calls).some(underWay)
+      ? view.linked.map((each) => each.replace(/ \d+\/(\d+)$/, " $1"))
+      : view.linked,
+  };
+}
+
+/**
+ * Both views without what was read of the files that waited in one of them: a file waits while a
+ * call records, and is read once a stop ended the call.
+ */
+function unread(there: View, expected: View): [View, View] {
+  const waiting = [there, expected].flatMap((view) =>
+    Object.entries(view.documents).filter(([, each]) => each.status === "queued"),
+  );
+  const drop = (view: View): View => ({
+    ...view,
+    documents: {
+      ...view.documents,
+      ...Object.fromEntries(
+        waiting.flatMap(([name]) => {
+          const document = view.documents[name];
+          if (!document) return [];
+          const read = document.status === "ready" || document.status === "queued";
+          return [[name, { ...document, status: read ? "queued" : document.status, text: "" }]];
+        }),
+      ),
+    },
+  });
+  return [drop(there), drop(expected)];
+}
+
+/** What a step may leave half done without the User losing or doubling anything, taken out of both. */
+function without(view: View, step: Step | undefined, before: View): View {
+  switch (step?.do) {
+    case "addFiles": {
+      const added = new Set(step.files.map((each) => each.name));
+      const documents = Object.entries(view.documents).filter(([name]) => !added.has(name));
+      return { ...view, documents: Object.fromEntries(documents) };
+    }
+    // A Markdown file is written, then the pictures it links, and only then is it said to be saved.
+    case "export": {
+      const output = Object.entries(view.output).filter(
+        ([name]) => name in before.output || !/picture-\w+\.png$/.test(name),
+      );
+      return { ...view, output: Object.fromEntries(output) };
+    }
+    // A call not begun yet is a Note ready to record, and takes its title after.
+    case "startCall": {
+      const begun = Object.keys(view.calls).filter((name) => view.calls[name]?.status === "ready");
+      const drop = <T>(all: Record<string, T>) =>
+        Object.fromEntries(Object.entries(all).filter(([name]) => !begun.includes(name)));
+      return { ...view, notes: drop(view.notes), calls: drop(view.calls) };
+    }
+    // Whether its request was answered or stopped, the Note reads as before or as asked.
+    case "ask":
+    case "askToChange":
+    case "askForDeckChange": {
+      const words =
+        step.do === "ask" ? step.words : step.do === "askToChange" ? step.line : step.text;
+      return { ...view, requests: view.requests.filter((each) => !each.includes(`${words} →`)) };
+    }
+    // Which state the deck was put back to last is written down once its file is whole.
+    case "editDeck":
+    case "answerDeckChange":
+    case "putDeckBack": {
+      const deck = view.decks[step.deck];
+      if (!deck) return view;
+      return { ...view, decks: { ...view.decks, [step.deck]: { says: deck.says, before: null } } };
+    }
+    default:
+      return view;
+  }
+}
+
+/** What says it is at work though nothing worked on it since the last start. */
+const saysAtWork = (there: View): string[] => [
+  ...there.requests.filter((each) => each.includes(" → working")),
+  ...Object.entries(there.calls)
+    .filter(([, call]) => call.status === "recording")
+    .map(([name]) => `${name} → recording`),
+];
+
+/**
+ * How what is there differs from both what the User had before the step under way and what it would
+ * have made; empty when it is one of them.
+ */
+export function notKept(there: View, before: View, after: View | undefined, step?: Step): string[] {
+  const working = saysAtWork(there);
+  if (working.length > 0) return working.map((each) => `at work: ${each}`);
+  const now = opened(there, false);
+  const candidates = [before, ...(after ? [after] : [])].map((view) =>
+    differences(...unread(without(now, step, before), without(opened(view, true), step, before))),
+  );
+  return candidates.reduce((least, each) => (each.length < least.length ? each : least));
+}

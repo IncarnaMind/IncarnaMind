@@ -816,8 +816,8 @@ describe("Pages read before a quit or a crash are kept (#1504)", { timeout: 60_0
     }
   });
 
-  // protects=after a crash mid-scan, the Document says the app stopped while it was read, and Retry reads only the pages not yet read; fails_when=Retry starts from page 1; no_claim=why the app stopped.
-  test("after a crash, the Document says why, and Retry reads only what wasn't read", async () => {
+  // protects=after a crash mid-scan, the Document is read again by itself, only the pages not yet read (#5195); fails_when=it waits for Retry, or starts from page 1; no_claim=why the app stopped.
+  test("after a crash, the Document reads on by itself from what wasn't read", async () => {
     const dataDir = await createTempDataFolder();
     const { document } = await quitMidway(dataDir, 3);
     const db = openDatabase(join(dataDir, DATABASE_FILE));
@@ -830,11 +830,8 @@ describe("Pages read before a quit or a crash are kept (#1504)", { timeout: 60_0
     const second = countingRecognizer(script);
     const core = startCore(dataDir, scanning(second.recognizer));
     try {
-      const stopped = (await core.listDocuments()).find((each) => each.id === document.id);
-      expect(stopped).toMatchObject({ status: "failed", failure: { reason: "app-stopped" } });
-      await core.retryDocument(document.id);
       const [ready] = await waitForReady(core, [document.id]);
-      expect(ready?.status).toBe("ready");
+      expect(ready).toMatchObject({ status: "ready", failure: null });
       expect(second.read).toEqual([4]);
       expect(liveUnits(dataDir, document.id).map((unit) => unit.page)).toEqual(PAGES);
     } finally {
@@ -909,14 +906,6 @@ describe("Pages read before a quit or a crash are kept (#1504)", { timeout: 60_0
       const second = countingRecognizer(script);
       const again = startCore(dataDir, { ...scanning(second.recognizer), scansAtOnce: 2 });
       try {
-        if (how === "crash") {
-          for (const each of await again.listDocuments()) {
-            if (ids.includes(each.id)) {
-              expect(each).toMatchObject({ status: "failed", failure: { reason: "app-stopped" } });
-              await again.retryDocument(each.id);
-            }
-          }
-        }
         const ready = await waitForReady(again, ids);
         expect(ready.map((each) => each.status)).toEqual(["ready", "ready"]);
         // Only what neither had read: each scan's own pages were kept for it.

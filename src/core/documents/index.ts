@@ -124,7 +124,8 @@ import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
-import type { LibraryHooks, LibraryOptions } from "./libraryTypes";
+import { stoppedOnce } from "./libraryHelpers";
+import type { FileExchange, LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
 import { METADATA_CURRENT_SINCE, METADATA_VERSION } from "./metadataVersion";
 import {
@@ -936,6 +937,7 @@ export function createDocuments(options: DocumentsOptions) {
   const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
     ...(unasked && row.processing_version > 0 && { unasked: true as const }),
+    ...(stoppedOnce(row.status, row.failure_reason) && { alone: true as const }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -955,6 +957,17 @@ export function createDocuments(options: DocumentsOptions) {
           ? { reader: textRecognition.reader, keep: null }
           : null,
   });
+
+  /**
+   * The app ends in good order: a Document being read goes on at the next start. One still
+   * "extracting" then is one whose reading may have stopped the app (see `unfinished`).
+   */
+  const endReading = () =>
+    db.run(
+      `UPDATE documents SET status = 'queued', updated_at = ?
+       WHERE deleted_at IS NULL AND status = 'extracting'`,
+      [now()],
+    );
 
   const setStatus = (id: string, status: DocumentStatus) =>
     db.run("UPDATE documents SET status = ?, updated_at = ? WHERE id = ?", [status, now(), id]);
@@ -1142,6 +1155,12 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
+      if (stoppedOnce(row.status, row.failure_reason)) {
+        db.run("UPDATE documents SET failure_reason = NULL, failure_message = NULL WHERE id = ?", [
+          row.id,
+        ]);
+        row.failure_reason = null;
+      }
       const result = pictureStore.keep(
         row,
         withNewDamage(row, () => indexedStatus(row) !== null, read, job.readHiddenSheets === true),
@@ -2535,23 +2554,27 @@ export function createDocuments(options: DocumentsOptions) {
     if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
     if (row.status === "extracting") {
       if (!rereadForNewerPipeline(row)) {
-        // Read again by itself, what stopped the app could stop it again, at every start.
+        // Read again by itself once, alone, so that a second stop names the file at fault (#5195):
+        // that one could stop the app at every start, so it waits for Retry.
+        const again = !stoppedOnce(row.status, row.failure_reason);
         db.run(
           `UPDATE documents SET status = ?, failure_reason = 'app-stopped',
              failure_message = ?, updated_at = ? WHERE id = ?`,
           [
-            indexedStatus(row) ?? "failed",
+            again ? "queued" : (indexedStatus(row) ?? "failed"),
             "The app stopped while it was being read.",
             now(),
             row.id,
           ],
         );
-        continue;
+        if (!again) continue;
+        Object.assign(row, { status: "queued", failure_reason: "app-stopped" });
+      } else {
+        db.run("UPDATE documents SET status = 'queued', updated_at = ? WHERE id = ?", [
+          now(),
+          row.id,
+        ]);
       }
-      db.run("UPDATE documents SET status = 'queued', updated_at = ? WHERE id = ?", [
-        now(),
-        row.id,
-      ]);
     }
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
@@ -2859,7 +2882,8 @@ export function createDocuments(options: DocumentsOptions) {
       linkedFolders.add(row.linked_folder_id);
       vectors.restoreDocument(id);
       // Its processing was cut short by the delete: it carries on, from its file.
-      if (row.status === "queued") process(id);
+      if (row.status === "extracting") setStatus(id, "queued");
+      if (row.status === "queued" || row.status === "extracting") process(id);
       else if (row.status === "ready") {
         try {
           options.onReady?.(id);
@@ -3532,7 +3556,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /** See the library's `newVersionFrom`: a newer draft of a Word file imported before (#720). */
-    newVersionFrom: (documentId: string, path: string) => library.newVersionFrom(documentId, path),
+    newVersionFrom: (documentId: string, path: string, exchange?: FileExchange) =>
+      library.newVersionFrom(documentId, path, exchange),
 
     /**
      * Adds a file IncarnaMind saved in the data folder, a web page's snapshot
@@ -4510,6 +4535,8 @@ export function createDocuments(options: DocumentsOptions) {
 
     closing: (): Promise<void> | null => library.closing(),
 
+    endReading,
+
     close(): void {
       closed = true;
       chunkedRecorder.cancelAll();
@@ -4527,14 +4554,8 @@ export function createDocuments(options: DocumentsOptions) {
       processor.close();
       refusedReads.close();
       reading.close();
-      // Closed in good order, a Document being read is read again at the next start; one
-      // still "extracting" then is one whose reading stopped the app (see `unfinished`).
       cleanupStagedOnClose(db, now, textCopies.forget);
-      db.run(
-        `UPDATE documents SET status = 'queued', updated_at = ?
-         WHERE deleted_at IS NULL AND status = 'extracting'`,
-        [now()],
-      );
+      endReading();
     },
   };
 }

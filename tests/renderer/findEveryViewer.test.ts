@@ -28,6 +28,7 @@ describe("Find in Document matches as the User reads (#1464)", () => {
       { start: 5, end: 26 },
     ]);
     expect(findInText("the tide", "the   tide")).toHaveLength(1);
+    expect(findInText("the\u00a0tide", "the tide")).toHaveLength(1);
     expect(findInText("the.tide", "the tide")).toEqual([]);
     expect(findInText("a (b) c", "(b) c")).toEqual([{ start: 2, end: 7 }]);
   });

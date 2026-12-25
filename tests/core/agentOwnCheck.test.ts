@@ -1074,6 +1074,37 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     }
   });
 
+  // protects=the change an agent gives for a sentence with a no-break space is kept, in the sentence's own words (#5175); fails_when=its ordinary space is refused as words the sentence doesn't hold
+  it("keeps a change whose words the sentence holds with a no-break space", async () => {
+    const { core, agent } = await paired();
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Pasted", markdown: "Neap\u00a0tides have the largest\u00a0range." },
+      }),
+    );
+    const given = await task(agent, mindId);
+    const largest = await cited(agent, "The range of a spring tide is the largest of the month.");
+    const reported = structured<Reported>(
+      await report(agent, mindId, given.task, [
+        {
+          n: 1,
+          verdict: "contradicted",
+          cites: [],
+          otherwise: [largest],
+          change: { replace: "Neap tides", with: "Spring tides" },
+          explanation: "Tides gives the largest range to spring tides.",
+        },
+      ]),
+    );
+    expect(reported).toMatchObject({ marked: 1, unconfirmed: [], unreported: [] });
+    const client = await connectToMind(core, mindId);
+    await client.settled();
+    const [span] = claimSpans(readMind(client), null);
+    expect(span?.sentence.text).toBe("Neap\u00a0tides have the largest\u00a0range.");
+    expect(span?.check.change).toEqual({ replace: "Neap\u00a0tides", with: "Spring tides" });
+  });
+
   // protects=a change is the sentence's words only: one holding a Citation token, a line break, the object character or more than a sentence is refused, and the agent is told why in plain words (#3715); fails_when=such a change is kept on the mark, or is dropped without a word
   it("refuses a change that holds a Citation token, a line break, the object character or more than a sentence, and says so", async () => {
     const { core, agent, mindId, tides } = await paired();

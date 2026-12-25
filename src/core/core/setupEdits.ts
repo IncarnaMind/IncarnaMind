@@ -114,6 +114,23 @@ export function setupEdits(ctx: Stage9) {
     if (style === null) return;
     content.editSettings(mindId, (mindSettings) => writeMindStyle(mindSettings, style));
   };
+  /** Makes a Mind and fills it in one write, so that a stop leaves all of it or none (#5195). */
+  const madeWhole = (make: () => Mind, fill: (mind: Mind) => void): Mind => {
+    let made: Mind | undefined;
+    try {
+      return db.transaction(() => {
+        const mind = make();
+        made = mind;
+        fill(mind);
+        content.requireStored(mind.id);
+        return mind;
+      });
+    } catch (error) {
+      if (made) content.forget(made.id);
+      mindsChanged();
+      throw error;
+    }
+  };
   /** A new Mind, in the citation style last chosen for a Mind in its Folder, as its own choice (#289). */
   /**
    * With `headed`, the Mind's text starts with its title as a Heading 1 and an
@@ -129,44 +146,47 @@ export function setupEdits(ctx: Stage9) {
     }: { headed?: boolean; model?: ChatModelChoice | null; scope?: SearchScope | null } = {},
   ): Mind => {
     if (input.folderId !== null) late.library.folder(input.folderId);
-    const mind = minds.create(input);
-    if (headed) {
-      content.edit(mind.id, (note) =>
-        insertBlocks(
-          note,
-          mind.title === ""
-            ? [{ type: "heading", attrs: { level: 1 } }]
-            : [
-                {
-                  type: "heading",
-                  attrs: { level: 1 },
-                  content: [{ type: "text", text: mind.title }],
-                },
-                { type: "paragraph" },
-              ],
-        ),
-      );
-    }
-    const style = input.folderId === null ? null : late.library.citationStyle(input.folderId);
-    if (style !== null) {
-      content.editSettings(mind.id, (mindSettings) => setCitationStyle(mindSettings, style));
-    }
-    const keepModel =
-      model !== null &&
-      chat.exists(model.providerId) &&
-      !sameModel(model, settings.get().user.chatModel);
-    const keepScope = scope !== null && hasSearchScope(scope);
-    if (keepModel || keepScope) {
-      content.editSettings(mind.id, (mindSettings) => {
-        if (!mindSettings.doc) return;
-        if (keepModel) setMindModel(mindSettings.doc, model);
-        if (keepScope) setMindScope(mindSettings.doc, scope);
-      });
-    }
-    startInWritingStyle(mind.id);
-    mindsChanged();
-    usageData.record({ event: "mind_created", fields: {} });
-    return mind;
+    return madeWhole(
+      () => minds.create(input),
+      (mind) => {
+        if (headed) {
+          content.edit(mind.id, (note) =>
+            insertBlocks(
+              note,
+              mind.title === ""
+                ? [{ type: "heading", attrs: { level: 1 } }]
+                : [
+                    {
+                      type: "heading",
+                      attrs: { level: 1 },
+                      content: [{ type: "text", text: mind.title }],
+                    },
+                    { type: "paragraph" },
+                  ],
+            ),
+          );
+        }
+        const style = input.folderId === null ? null : late.library.citationStyle(input.folderId);
+        if (style !== null) {
+          content.editSettings(mind.id, (mindSettings) => setCitationStyle(mindSettings, style));
+        }
+        const keepModel =
+          model !== null &&
+          chat.exists(model.providerId) &&
+          !sameModel(model, settings.get().user.chatModel);
+        const keepScope = scope !== null && hasSearchScope(scope);
+        if (keepModel || keepScope) {
+          content.editSettings(mind.id, (mindSettings) => {
+            if (!mindSettings.doc) return;
+            if (keepModel) setMindModel(mindSettings.doc, model);
+            if (keepScope) setMindScope(mindSettings.doc, scope);
+          });
+        }
+        startInWritingStyle(mind.id);
+        mindsChanged();
+        usageData.record({ event: "mind_created", fields: {} });
+      },
+    );
   };
   /** The schedules last given as changes, by token, for the next to be given as what differs. */
   const givenSchedules = new Map<string, { mindId: string; rows: FigureSchedule["rows"] }>();
@@ -246,6 +266,7 @@ export function setupEdits(ctx: Stage9) {
     figureScheduleChangeFor,
     gatedAutoTitle,
     libraryListsOf,
+    madeWhole,
     makeMind,
     mayLeaveOut,
     newNoteStyle,

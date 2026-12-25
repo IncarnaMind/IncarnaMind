@@ -435,11 +435,15 @@ function installLook(strings: [string, string, string][]): void {
       else if (/^[a-z]\w+(?:\.[\w-]+)+$/.test(said) && keys.has(said))
         say("not words for a person", element, said);
       else if (
-        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open)$/.test(
+        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading)$/.test(
           named(element),
         ) ||
-        // A Note made from the scripted reply ("Done: …") and cut to its first word.
-        (said === "Done" && /^(?:mind-tab|tab-title|note-ask-note-chip)$/.test(named(element))) ||
+        // A Note made from the scripted reply ("Done: …") and cut to its first word; the transcript
+        // of an untitled Note, which keeps the name it was made with.
+        (/^(?:Done|Transcript|转写稿)$/.test(said) &&
+          /^(?:mind-tab|document-tab|tab-title|tab-rename|note-ask-note-chip|palette-item|home-recent-open|row-text|show-all-tabs-row|all-open|all-card)$/.test(
+            named(element),
+          )) ||
         // A font keeps its own name, such as Symbol.
         named(element) === "mind-style-font-option-label" ||
         // A copied template is the User's own file, in the words it was written in.
@@ -491,13 +495,17 @@ function installLook(strings: [string, string, string][]): void {
         if (ends) break;
         const hidesX = style.overflowX === "hidden" || style.overflowX === "clip";
         const hidesY = style.overflowY === "hidden" || style.overflowY === "clip";
+        // A full-width mark that ends a line is drawn in its left half: the empty half may stand out.
+        const empty = /[”’」』）》】。，、；：！？]/.test(element.textContent ?? "")
+          ? Number.parseFloat(getComputedStyle(element).fontSize) / 2
+          : 0;
         const apart =
           text.left >= box.right ||
           text.right <= box.left ||
           text.top >= box.bottom ||
           text.bottom <= box.top;
         if ((hidesX || hidesY) && apart) break;
-        if (hidesX && (text.right > box.right + 2 || text.left < box.left - 2)) {
+        if (hidesX && (text.right > box.right + 2 + empty || text.left < box.left - 2)) {
           say("text cut off at the side", element);
           break;
         }
@@ -517,7 +525,8 @@ function installLook(strings: [string, string, string][]): void {
             break;
           }
         }
-        if (up.matches(LAYERS) || up === document.body) {
+        // What is fixed to the window is not cut by the dialog it stands in.
+        if (up.matches(LAYERS) || style.position === "fixed" || up === document.body) {
           if (text.right > innerWidth + 1) say("text past the window's edge", element);
           break;
         }
@@ -544,9 +553,6 @@ function installLook(strings: [string, string, string][]): void {
     }
     for (const each of document.querySelectorAll('[aria-busy="true"], [data-check="checking"]'))
       if (seen(each)) working.add(named(each));
-    // Documents wait to be read while a meeting records (#135).
-    if (document.querySelector('[data-testid="mind-tab-recording"]'))
-      working.delete("embedding-rebuild-notice");
 
     const notes: Record<string, string> = {};
     const marks: Mark[] = [];
@@ -556,7 +562,16 @@ function installLook(strings: [string, string, string][]): void {
       const id = dom.closest<HTMLElement>("[data-mind-id]")?.dataset.mindId;
       if (!editor || !id || !seen(dom)) continue;
       const { doc } = editor.state;
-      notes[id] = doc.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ");
+      const raw = doc.textBetween(0, doc.content.size, "\n", "￼");
+      // No Note here starts with one, and no step types or pastes one.
+      const odd = raw.match(/.{0,20}\u00a0.{0,20}/g);
+      if (odd)
+        wrong.push({
+          kind: "a no-break space nobody typed",
+          where: "note",
+          text: odd.join(" … ").replaceAll("\u00a0", "~"),
+        });
+      notes[id] = raw.replace(/\u00a0/g, " ");
       (dom as unknown as { firstWords?: string }).firstWords ??= notes[id];
       const pane = dom.closest('[data-testid="mind-pane"]') ?? document;
       const states = new Map(
@@ -609,6 +624,13 @@ function installLook(strings: [string, string, string][]): void {
   const keys = new Set(strings.map((each) => each[2]));
   (globalThis as unknown as { walk: WalkInWindow }).walk = { look, bring };
 }
+
+/** Whether every letter of `before` is still in `after`, in its order. */
+const onlyAdds = (before: string, after: string): boolean => {
+  let at = 0;
+  for (const letter of after) if (letter === before[at]) at += 1;
+  return at === before.length;
+};
 
 /** Names and requests the app wrote for the User: they stay in the language of the day. */
 const KEPT_AS_WRITTEN =
@@ -669,15 +691,11 @@ async function savedNotes(window: Page): Promise<Record<string, string>> {
 
 /** Whether `after` is `before` with `typed` put in at one place. */
 function putIn(before: string, after: string, typed: string): boolean {
-  // The space typed first may meet one that stands there, and be the same to a reader.
-  const met = after.length === before.length + typed.length - 1 && typed.startsWith(" ");
-  const words = met ? typed.slice(1) : typed;
-  if (after.length !== before.length + words.length) return false;
+  if (after.length !== before.length + typed.length) return false;
   let same = 0;
   while (same < before.length && before[same] === after[same]) same += 1;
-  for (let at = Math.max(0, same - words.length); at <= same; at += 1)
-    if (before.slice(0, at) + words + before.slice(at) === after)
-      return !met || before[at - 1] === " " || before[at] === " ";
+  for (let at = Math.max(0, same - typed.length); at <= same; at += 1)
+    if (before.slice(0, at) + typed + before.slice(at) === after) return true;
   return false;
 }
 
@@ -946,7 +964,9 @@ async function makeLibrary(places: Places, language: Language): Promise<void> {
 }
 
 const plain = (text: string) => text.replace(/[0-9a-f-]{16,}|\d+/g, "#").slice(0, 90);
-const signature = (wrong: Wrong) => `${wrong.kind} | ${wrong.where} | ${plain(wrong.text)}`;
+/** A fault's own name; one about the Note's words is the same fault whichever words it met. */
+const signature = ({ kind, where, text }: Wrong) =>
+  `${kind} | ${where}${where === "note" ? "" : ` | ${plain(text)}`}`;
 
 class Walk {
   readonly faults = new Map<string, Fault>();
@@ -1044,6 +1064,8 @@ class Walk {
 
   private pending: Promise<unknown>[] = [];
   private lastPage: Page | null = null;
+  /** The menus and ⌘K each window had open as the language changed, while one of them still is. */
+  private oldWords = new Map<Page, string[]>();
 
   private found(wrong: Wrong): void {
     const key = signature(wrong);
@@ -1087,14 +1109,18 @@ class Walk {
   /** What is wrong now and still wrong a moment later, so nothing is caught half drawn. */
   private async judge(page: Page, step: Step | null): Promise<Look> {
     const before = this.lastPage === page && step?.kind !== "language" ? this.last : null;
+    if (step?.kind === "language")
+      for (const each of this.windows()) this.oldWords.set(each, (await this.look(each)).layers);
     let now = await this.look(page);
+    const keepsOld = (look: Look) =>
+      look.layers.some((each) => this.oldWords.get(page)?.includes(each));
     const reading = (look: Look): Wrong[] => [
       // A menu or ⌘K left open as another window changes the language keeps its words until it
       // closes, and what had failed by then stays as it was said until the next try.
       ...look.wrong.filter(
         ({ kind, where }) =>
           kind !== "in the other language" ||
-          ((step?.kind !== "language" || !look.layers.length) &&
+          (!keepsOld(look) &&
             !(
               /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
               this.steps.some((each) => each.kind === "language")
@@ -1127,6 +1153,7 @@ class Walk {
       const still = new Set(reading(now).map(signature));
       for (const each of first) if (still.has(signature(each))) this.found(each);
     }
+    if (!keepsOld(now)) this.oldWords.delete(page);
     if (now.controls.some((each) => each.key.startsWith("note-check-stop"))) this.judged.clear();
     for (const mark of now.marks)
       if (mark.state === "checking") this.judged.delete(mark.id);
@@ -1154,11 +1181,11 @@ class Walk {
         !(line.includes("agents.ownCheckEnded") && this.stoppedCheck()) &&
         // The sentence's card says that this AI may not read what it was checked against.
         !line.includes("agents.ownCheckEnded problem=beyond-reach") &&
-        // The Note was undone or deleted while its check or a reply ran.
+        // The Note was undone or deleted, or the AI disconnected, while its check or a reply ran.
         !(
           /agents\.(?:ownCheck(?:Progress|Ended)|ownAiConversation\.ended) .*(?:NotFoundError|problem=access)/.test(
             line,
-          ) && this.lately(/undo-action|delete/)
+          ) && this.lately(/undo-action|delete|agent-disconnect/)
         ) &&
         // The User took away this AI's leave to write, and the conversation says so.
         !(
@@ -1211,6 +1238,8 @@ class Walk {
         !now.aiWorks &&
         !this.last?.aiWorks &&
         !this.last?.working.length &&
+        // A recording's name and first line go into its Note a while after it is stopped.
+        !(this.lately(/^meeting-stop/) && onlyAdds(kept, said)) &&
         !this.steps.at(-2)?.hurries
       )
         this.found({
@@ -1429,6 +1458,34 @@ class Walk {
     }, id);
   }
 
+  /** Every change to a Note's words from here on, for a report; a non-breaking space shows as ~. */
+  private hearChanges(page: Page, id: string): Promise<void> {
+    return page.evaluate((mindId) => {
+      const dom = document.querySelector(`[data-mind-id="${mindId}"] [data-testid="mind-editor"]`);
+      const editor = (dom as unknown as { editor?: Editor } | null)?.editor;
+      if (!editor) return;
+      const heard: string[] = [];
+      (globalThis as unknown as { heard: string[] }).heard = heard;
+      const copies = document.querySelectorAll(`[data-mind-id="${mindId}"] .ProseMirror`).length;
+      heard.push(`${copies} open, “${editor.state.doc.textContent.slice(0, 200)}”`);
+      const hear: Parameters<typeof editor.on<"transaction">>[1] = ({ transaction }) => {
+        if ((globalThis as unknown as { heard: string[] }).heard !== heard)
+          editor.off("transaction", hear);
+        else if (transaction.docChanged && heard.length < 80)
+          heard.push(
+            transaction.steps
+              .map((each) => {
+                const { from, to, slice } = each.toJSON() as Record<string, unknown>;
+                return `${from}-${to} ${JSON.stringify(slice ?? "")}`;
+              })
+              .join(" + ")
+              .slice(0, 200),
+          );
+      };
+      editor.on("transaction", hear);
+    }, id);
+  }
+
   private async write(page: Page, step: Step): Promise<void> {
     const id = await this.intoNote(page, step.place ?? 0);
     if (!id) return;
@@ -1437,6 +1494,7 @@ class Walk {
     if (before === null) return;
     const caret = await this.caret(page, id);
     const erased = step.size?.[0] ?? 0;
+    await this.hearChanges(page, id);
     if (typed) await page.keyboard.type(typed);
     for (let at = 0; at < erased; at += 1) await page.keyboard.press("Backspace");
     // A meeting's notes are written under what the User types meanwhile.
@@ -1450,10 +1508,13 @@ class Walk {
     await page.waitForTimeout(500);
     after = await this.noteWords(page, id, !typed);
     if (after === null || right(after) || this.last?.aiWorks || this.last?.working.length) return;
+    const heard = await page.evaluate(() =>
+      (globalThis as unknown as { heard?: string[] }).heard?.join("\n").replaceAll("\u00a0", "~"),
+    );
     this.found({
       kind: typed ? "typed words are not in the Note as typed" : "erasing took other words",
       where: "note",
-      text: `${typed || erased} ${caret}: ${difference(before, after)}`,
+      text: `${typed || erased} ${caret}: ${difference(before, after)}\n${heard}`,
     });
   }
 
@@ -1535,12 +1596,27 @@ class Walk {
 
   private async settled(page: Page): Promise<void> {
     const until = Date.now() + WORK_ENDS_WITHIN_MS;
-    let look = await this.look(page);
-    while (look.working.length > 0 && Date.now() < until) {
+    const recording = await page.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).some((each) => each.recordingSince !== null);
+    });
+    const working = async () => {
+      const look = await this.look(page);
+      // An export waits for the User's answer about its folder.
+      const asks = look.layers.some((each) => each.startsWith("file-write-dialog"));
+      return look.working.filter(
+        (each) =>
+          !(asks && each === "export-mind") &&
+          // Documents wait to be read while a meeting records (#135).
+          !(recording && each === "embedding-rebuild-notice"),
+      );
+    };
+    let left = await working();
+    while (left.length > 0 && Date.now() < until) {
       await page.waitForTimeout(500);
-      look = await this.look(page);
+      left = await working();
     }
-    for (const each of look.working)
+    for (const each of left)
       this.found({ kind: "still says it is working", where: each, text: "" });
     const saved = await savedNotes(page);
     const shown = (await this.look(page)).notes;

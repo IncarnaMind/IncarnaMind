@@ -2,6 +2,7 @@ import { NO_SCOPE } from "../../shared/searchScope";
 import { silentLogger } from "../activityLog";
 import { isMemo, linkTranscript, meetingRecord } from "../meetings";
 import { listParts, meetingFolder } from "../meetings/audioFiles";
+import { linkedTranscriptOf } from "../meetings/oneItem";
 import { createSharedScreens } from "../meetings/screens";
 import { createTranscripts } from "../meetings/transcript";
 import { givenLinesOf, meetingWords } from "../meetings/words";
@@ -84,6 +85,7 @@ export function setupTranscripts(ctx: Stage21) {
             return null;
           }
         },
+        ofMeeting: (meetingId) => linkedTranscriptOf(db, meetingId),
         setSpeakers: (id, speakers) => {
           const updated = documents.setToldApart(id, speakers);
           if (updated) events.emit("documents.speakersChanged", [updated]);

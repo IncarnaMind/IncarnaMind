@@ -20,4 +20,5 @@ export const messages = {
   "export.leftFigures.table": "一个嵌套表格",
   "export.leftFigures.textBox": "一个文本框",
   "export.leftFigures.title": "文件属性的标题",
+  "export.leftFigures.total": "一个表格的合计",
 } satisfies Record<keyof typeof english, string>;

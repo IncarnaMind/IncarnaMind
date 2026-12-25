@@ -120,7 +120,7 @@ import {
   WordIds,
   XML_DECLARATION,
 } from "./wordml";
-import { Review, type ReviewChoices, trackBlocks, trackInline } from "./wordReview";
+import { Review, type ReviewChoices, trackInline } from "./wordReview";
 
 export { piecesOf };
 
@@ -542,12 +542,20 @@ interface Context {
   note?: boolean;
   /** In a Block a change still waiting gives or takes away, whose Citations share no note. */
   pending?: boolean;
+  /** In one a change gives that isn't all its own: the words the User typed stay theirs (#5192). */
+  typed?: boolean;
 }
 
 /** The context of a Block a change still waiting gives or takes away: its Citations share no note. */
 function pendingContext(block: Block, context: Context): Context {
-  return block.inserted || block.deleted ? { ...context, pending: true } : context;
+  if (!block.inserted && !block.deleted) return context;
+  const typed = block.inserted ? block.inserted.keepsTyped : context.typed;
+  return { ...context, pending: true, typed };
 }
+
+/** What a change still waiting does to a table's row as a whole: the same to each of its cells. */
+const rowChange = (row: readonly TableCell[]): Pendings =>
+  row.every((each) => changeKey(each) === changeKey(row[0])) ? (row[0] ?? {}) : {};
 
 /**
  * Writes Blocks as WordprocessingML into a target: a new document's body, or
@@ -611,14 +619,7 @@ export class DocxWriter {
 
   /** XML written for content that changes still waiting add or remove: their tracked changes. */
   private tracked(xml: string, change: Pendings, blocks: boolean): string {
-    const { review } = this;
-    if (!review) return xml;
-    const track = blocks ? trackBlocks : trackInline;
-    let out = xml;
-    if (change.deleted) out = track(out, review.pending("delete", change.deleted), this.target.ids);
-    if (change.inserted)
-      out = track(out, review.pending("insert", change.inserted), this.target.ids);
-    return out;
+    return this.review?.waiting(xml, change, blocks) ?? xml;
   }
 
   body(blocks: readonly Block[]): string {
@@ -628,7 +629,7 @@ export class DocxWriter {
   }
 
   /** Blocks at the top of the text, at its full width. */
-  render(blocks: readonly Block[]): string {
+  render(blocks: readonly Block[], typed = false): string {
     return this.blocks(blocks, {
       indent: 0,
       style: null,
@@ -636,6 +637,7 @@ export class DocxWriter {
       bold: false,
       width: this.textWidth,
       align: null,
+      typed,
     });
   }
 
@@ -1077,11 +1079,12 @@ export class DocxWriter {
     let xml = openXml;
     layout.rows.forEach((slots, index) => {
       const header = (rows[index] as TableCell[]).every((each) => each.header);
-      xml += `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index], dimensions?.rowHeightRules?.[index])}`;
+      const change = rowChange(rows[index] as TableCell[]);
+      let rowXml = `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index], dimensions?.rowHeightRules?.[index])}`;
       let at = 0;
       for (const { cell: each, continued } of slots) {
         if (!each) {
-          xml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
+          rowXml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
           at++;
           continue;
         }
@@ -1098,9 +1101,10 @@ export class DocxWriter {
               width: cellWidth,
               align: each.align,
               pending: context.pending,
+              typed: context.typed,
             });
         // A cell ends with a paragraph.
-        xml += tableXml.docxTableCellXml(
+        rowXml += tableXml.docxTableCellXml(
           content.endsWith("</w:p>") ? content : `${content}<w:p/>`,
           sizes,
           at,
@@ -1111,24 +1115,30 @@ export class DocxWriter {
         at += each.colspan;
       }
       for (; at < columns; at++)
-        xml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
-      xml += "</w:tr>";
+        rowXml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
+      xml += this.tracked(`${rowXml}</w:tr>`, change, true);
     });
     return `${xml}</w:tbl>`;
   }
 
   /** Inline content, each stretch that changes still waiting do the same to as its tracked change. */
   private inline(content: readonly Inline[], context: Context): string {
+    const users = (item: Inline | undefined) =>
+      context.typed && item?.kind === "text" && !item.ai && !item.inserted;
     let xml = "";
     for (let from = 0; from < content.length; ) {
       const key = changeKey(content[from]);
+      const typed = users(content[from]);
       let to = from + 1;
-      while (to < content.length && changeKey(content[to]) === key) to++;
-      xml += this.tracked(
+      while (to < content.length && changeKey(content[to]) === key && users(content[to]) === typed)
+        to++;
+      const range = this.tracked(
         this.inlineRange(content, from, to, context),
         content[from] as Inline,
         false,
       );
+      xml +=
+        typed && this.review ? trackInline(range, this.review.typed(), this.target.ids) : range;
       from = to;
     }
     return xml;

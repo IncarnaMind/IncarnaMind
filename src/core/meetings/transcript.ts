@@ -42,7 +42,6 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { messageOf } from "../../shared/errorMessage";
 import {
@@ -86,10 +85,10 @@ import type { CloudAudioMeter, CloudTranscription } from "../transcription/cloud
 import { transientSonioxLoss } from "../transcription/cloud/soniox";
 import type { TranscriptionModel } from "../transcription/model";
 import { whileOpen } from "../whileOpen";
-import type { AudioPart } from "./audioFiles";
+import { type AudioPart, samplesOf } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
-import { addRange, partsIn, type Range } from "./ranges";
+import { addRange, notInFile, partsIn, type Range } from "./ranges";
 import { replaceFile } from "./replaceFile";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
@@ -127,7 +126,6 @@ const PARTIAL_EVERY_MS = 250;
 const COUNTED_AHEAD_MS = 10_000;
 
 const SAMPLE_RATE_MS = 16;
-const WAV_HEADER_BYTES = 44;
 
 /** What is kept in "<meeting>.json". */
 interface Saved {
@@ -247,7 +245,8 @@ interface State extends Saved {
   lastSwitch: (Pick<EngineSwitch, "from" | "to" | "reason"> & { atMs: number }) | null;
   fellBack: MeetingTranscript["fellBack"];
   probe: { audioMs: number; decodeMs: number; recorded: boolean };
-  written: boolean;
+  /** The lines its file holds. */
+  inFile: readonly Cue[];
   separating: Promise<void> | null;
   lastIndexed: number;
   indexWait: AbortController | null;
@@ -283,6 +282,8 @@ export interface TranscriptDocuments {
   refresh(documentId: string, path: string, waitForPassages?: boolean): Promise<string | null>;
   /** The live Document, or null once deleted. */
   find(id: string): Document | null;
+  /** The Document `add` made for the Meeting, as its own row says it. */
+  ofMeeting(meetingId: string): string | null;
   /**
    * Sets who's who in the Transcript, as the User's choices are kept, in Recently deleted too,
    * unless one is set already: its file and versions stay.
@@ -368,15 +369,6 @@ type Leaving = "dropped" | "refused" | "credit" | "cap" | "user" | "local-mode" 
 /** The engine couldn't start, or stopped, while what was left was being transcribed. */
 class EngineError extends Error {}
 
-/** A part's samples, from our own WAV files. */
-async function samplesOf(part: AudioPart): Promise<Int16Array> {
-  const bytes = await readFile(part.path);
-  const body = bytes.subarray(WAV_HEADER_BYTES);
-  const copy = new Uint8Array(body.byteLength - (body.byteLength % 2));
-  copy.set(body.subarray(0, copy.byteLength));
-  return new Int16Array(copy.buffer);
-}
-
 export function createTranscripts(options: TranscriptsOptions) {
   const { transcriber, model, documents, health, log, timers } = options;
   const folder = join(options.dataDir, "Transcripts");
@@ -411,6 +403,8 @@ export function createTranscripts(options: TranscriptsOptions) {
       unreadable = true;
       log.error("transcript.unreadable", { meetingId, message: messageOf(error) });
     }
+    // Made, but the app stopped before this Transcript's own file said so (#5195).
+    saved.documentId ??= documents.ofMeeting(meetingId);
     const state: State = {
       ...saved,
       // A Transcript begun before #2305 has no mark: its Me and Them lines, or a voice the service
@@ -439,7 +433,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       lastSwitch: null,
       fellBack: null,
       probe: { audioMs: 0, decodeMs: 0, recorded: false },
-      written: cues.length > 0,
+      inFile: [...cues],
       separating: null,
       lastIndexed: 0,
       indexWait: null,
@@ -491,7 +485,9 @@ export function createTranscripts(options: TranscriptsOptions) {
     const saved: Saved = {
       documentId: state.documentId,
       doneMs: state.doneMs,
-      pending: state.pending,
+      // The last lines of a stream that ended are lost with the engine, however the app ends: the
+      // next start reads their stretch from the recording (#2957, #5195).
+      pending: [...state.unfinished, ...notInFile(state)].reduce(addRange, state.pending),
       savedPath: state.savedPath,
       ...(state.state === "empty" && { empty: true }),
       ...(state.voices && { voices: state.voices }),
@@ -518,9 +514,10 @@ export function createTranscripts(options: TranscriptsOptions) {
         meetingId: state.meetingId,
         message: messageOf(error),
       });
+      persist(state);
       return;
     }
-    state.written = true;
+    state.inFile = [...state.cues];
     persist(state);
     if (!state.documentId) {
       const id = randomUUID();
@@ -1285,6 +1282,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     state.catchUps.set(own.stream, reading);
     const stretch = { fromMs: reading.doneMs, toMs: atMs, source: reading.source };
     state.unfinished.push(stretch);
+    persist(state);
     let drop = () => {};
     const dropped = new Promise<void>((resolve) => {
       drop = resolve;
@@ -1447,6 +1445,13 @@ export function createTranscripts(options: TranscriptsOptions) {
   });
 
   // ---- Finishing ----
+
+  function nothingSaid(state: State): boolean {
+    if (state.cues.length > 0 || state.pending.length > 0 || state.ending) return false;
+    state.state = "empty";
+    persist(state);
+    return true;
+  }
 
   function startFinish(state: State): void {
     const started = Promise.resolve();
@@ -1656,6 +1661,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       options.saved?.(state.meetingId);
       return;
     }
+    if (!state.documentId) writeLines(state);
     const file = writeWhole(vttPath(state.meetingId), transcriptOf(state));
     state.savedPath = file.path;
     state.state = "saved";
@@ -2093,9 +2099,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     stop(meetingId: string): void {
       const state = load(meetingId);
       if (state.savedPath || state.finishing) return;
-      if (state.cues.length === 0 && state.pending.length === 0 && !state.ending) {
-        state.state = "empty";
-        persist(state);
+      if (nothingSaid(state)) {
         options.changed();
         return;
       }
@@ -2139,7 +2143,9 @@ export function createTranscripts(options: TranscriptsOptions) {
       const state = load(meetingId);
       if (state.speakers === "due") separate(state);
       if (state.savedPath || state.state === "empty") return;
-      if (state.cues.length === 0 && state.pending.length === 0) return;
+      // Written now, its file would lose the lines it has: they may be readable at the next start.
+      if (state.unreadable) return;
+      if (nothingSaid(state)) return;
       state.state = "finishing";
       startFinish(state);
     },
@@ -2218,13 +2224,11 @@ export function createTranscripts(options: TranscriptsOptions) {
     },
 
     close(): void {
+      for (const state of states.values()) if (notInFile(state).length > 0) writeLines(state);
       closed = true;
       for (const state of states.values()) {
         stopWaiting(state);
         if (state.partialTimer) clearTimeout(state.partialTimer);
-        // Streams still finishing lose their last lines with the engine: those stretches are read
-        // from the recording at the next start instead (#2957).
-        for (const stretch of state.unfinished) state.pending = addRange(state.pending, stretch);
         if (state.live || state.unfinished.length > 0) persist(state);
       }
       model.close();

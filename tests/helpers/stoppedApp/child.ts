@@ -1,0 +1,163 @@
+/**
+ * One start of the app's core in a process of its own (#5195), told what to do by one JSON argument:
+ * `work` follows a plan, writing each step it was told is done to its notes, and may be stopped or
+ * refused at one of its writes; `look` opens the folder again, waits for what a start finishes by
+ * itself, and says what is there; `update` brings an older version's data to this one, as the app
+ * does before its core opens it.
+ */
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { DATABASE_FILE } from "../../../src/core";
+import {
+  armFault,
+  countWrites,
+  type Fault,
+  faultMet,
+  liftFault,
+  untouched,
+  writesSoFar,
+} from "./faults";
+import { goOn } from "./goOn";
+import { planOf } from "./plan";
+import { catchingUp, rowsIn, settled, type View, viewOf, wrongIn } from "./view";
+import { workIn } from "./work";
+import { placesIn, setUpWorld, startWorld } from "./world";
+
+export interface Job {
+  mode: "work" | "look" | "update";
+  folder: string;
+  shim: string;
+  /** The migration thread's own file. */
+  updateThread: string;
+  /** Which start of this folder it is. */
+  run: number;
+  seed: number;
+  steps: number;
+  /** Looks at everything after each step, once nothing is at work: the run others are compared with. */
+  watched?: boolean;
+  /** Waits for nothing between steps; otherwise for what the step started. */
+  hurried?: boolean;
+  fault?: Fault;
+  /** Works on after looking, as the User would. */
+  goesOn?: boolean;
+  notes: string;
+}
+
+export type Said =
+  | { said: "started"; writes: number }
+  | { said: "begin"; step: number }
+  /** `lines`: how many lines each call's Transcript showed by then. */
+  | { said: "done"; step: number; writes: number; lines: number[]; view?: View }
+  | { said: "refused"; step: number; why: string }
+  | { said: "met"; what: string }
+  | { said: "stuck"; what: string[] }
+  | {
+      said: "looked";
+      view: View;
+      rows: Record<string, number>;
+      wrong: string[];
+      lost: number | null;
+      log: string[];
+    }
+  | { said: "over"; writes: number };
+
+const job = JSON.parse(process.argv[2] ?? "") as Job;
+const tell = (said: Said) =>
+  untouched.writeFileSync(job.notes, `${JSON.stringify(said)}\n`, { flag: "a" });
+const words = (error: unknown) =>
+  error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+
+process.on("unhandledRejection", (error) => {
+  tell({
+    said: "stuck",
+    what: [`unhandled: ${error instanceof Error ? error.stack : String(error)}`],
+  });
+});
+
+const places = placesIn(job.folder);
+countWrites(places.root);
+const met = (what: string) => tell({ said: "met", what });
+
+async function look(): Promise<void> {
+  armFault(job.fault ?? null, met);
+  const world = await startWorld(places, job.shim, job.run);
+  const lost = await world.core.takeLostChanges();
+  const working = await settled(world.core, places);
+  if (working.length === 0) working.push(...(await catchingUp(places)));
+  if (working.length === 0) working.push(...(await settled(world.core, places)));
+  if (working.length > 0) tell({ said: "stuck", what: working });
+  const view = await viewOf(world);
+  const next = job.goesOn ? await goOn(world) : [];
+  await world.core.close();
+  liftFault();
+  const log = world.logged.filter((line) => !line.startsWith("info"));
+  tell({
+    said: "looked",
+    view,
+    rows: rowsIn(world),
+    wrong: [...wrongIn(world), ...next],
+    lost,
+    log,
+  });
+  tell({ said: "over", writes: writesSoFar() });
+}
+
+async function update(): Promise<void> {
+  const thread = new Worker(job.updateThread, {
+    workerData: {
+      file: join(places.dataDir, DATABASE_FILE),
+      root: places.root,
+      notes: job.notes,
+      fault: job.fault ?? null,
+    },
+  });
+  await new Promise<void>((resolve, reject) => {
+    thread.once("error", reject);
+    thread.once("exit", () => resolve());
+  });
+}
+
+async function work(): Promise<void> {
+  const world = await startWorld(places, job.shim, job.run);
+  await setUpWorld(world);
+  const { run } = workIn(world);
+  const seen = async (step: number) => {
+    const working = await settled(world.core);
+    if (working.length > 0) tell({ said: "stuck", what: [`after step ${step}`, ...working] });
+    return viewOf(world);
+  };
+  armFault(job.fault ?? null, met);
+  tell({ said: "started", writes: 0 });
+  if (job.watched) tell({ said: "done", step: -1, writes: 0, lines: [], view: await seen(-1) });
+  for (const [at, step] of planOf(job.seed, job.steps).entries()) {
+    tell({ said: "begin", step: at });
+    try {
+      await run(step);
+    } catch (error) {
+      tell({ said: "refused", step: at, why: words(error) });
+      break;
+    }
+    if (!job.watched && !job.hurried) await settled(world.core);
+    tell({
+      said: "done",
+      step: at,
+      writes: writesSoFar(),
+      lines: (await world.core.listMeetings()).map((each) => each.transcript?.lines ?? 0),
+      ...(job.watched && { view: await seen(at) }),
+    });
+    if (faultMet() !== null) break;
+  }
+  liftFault();
+  await settled(world.core);
+  await world.core.close();
+  tell({ said: "over", writes: writesSoFar() });
+}
+
+// Not awaited here: the core's parts loaded on demand wait for this file to have run to its end.
+({ look, work, update })[job.mode]().then(
+  () => process.exit(0),
+  (error: unknown) => {
+    tell({ said: "stuck", what: [error instanceof Error ? `${error.stack}` : String(error)] });
+    process.exit(1);
+  },
+);

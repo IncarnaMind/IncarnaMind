@@ -2660,6 +2660,22 @@ describe("#4637 the program names the words its Update replaces", () => {
     ).toMatchObject(outside);
   });
 
+  // fails_when=named words are compared letter by letter, so text pasted from Word never matches (#5175)
+  test("named words match a sentence whose spaces are no-break ones", () => {
+    const pasted = paragraph(
+      "Sales held. Costs\u00a0were approx.",
+      "Costs were approx. US$40m in 2025.",
+      " US$40m in\u00a02025. Prices stayed.",
+    );
+    expect(
+      propose(
+        pasted,
+        "Sales held. Costs\u00a0were approx. US$45m in\u00a02025[cite:v2tok]. Prices stayed.",
+        "Costs were approx.[kept:1] US$40m in 2025.",
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
   // fails_when=named words that leave the Citation out let a rewrite of other words through
   test("named words that don't hold the Citation are refused, even when only they change", () => {
     expect(

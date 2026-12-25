@@ -41,3 +41,12 @@ export function readLooked(value: unknown): LookedPlace | null {
   const { checkId, rank, at } = value;
   return isCount(rank) && isCount(at) ? { checkId, rank, at } : null;
 }
+
+const WINDOW_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function parseWindowId(value: unknown): string {
+  if (typeof value !== "string" || !WINDOW_ID.test(value)) {
+    throw new InvalidInputError("A window is named by a short ID.");
+  }
+  return value;
+}

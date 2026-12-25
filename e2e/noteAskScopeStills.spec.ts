@@ -1257,8 +1257,8 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
 
     await verifyVariant("two-left-out");
 
-    // Move back to the full-width foot box and sweep every integer box width from 212 px, the box of
-    // the narrowest group (#5175), to 900 px in steps of 1 (both 900 -> 212 and 212 -> 900) for both
+    // Move back to the full-width foot box and sweep every integer box width from 196 px, the box of
+    // the narrowest group with its outline open (#5175), to 900 px in steps of 1, down and up, for both
     // a fixed left-out scope and a long flex Document scope: one answer per width, zero flips on
     // settle, and zero overflow (#4392).
     const column = window.getByTestId("note-column");
@@ -1268,92 +1268,109 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
     await expect(footAsk).toBeVisible();
     await setLanguage(window, "en");
 
-    const NARROWEST = 212;
-    const sweepTo900 = async (label: string) => {
-      const result = await footAsk.evaluate(async (askEl, narrowest) => {
-        const box = askEl.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
-        const under = askEl.querySelector<HTMLElement>('[data-testid="note-ask-under"]');
-        if (!box || !under) throw new Error("Missing note-ask-box or note-ask-under");
-        const prevW = box.style.width;
-        const prevMax = box.style.maxWidth;
-        const prevMin = box.style.minWidth;
-        const nextFrame = () =>
-          new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        const stateOf = () =>
-          [
-            under.dataset.rows ?? "1",
-            under.dataset.fit ?? "",
-            under.dataset.fitTrim ?? "",
-            under.dataset.fitR1 ?? "",
-            under.dataset.fitR1Trim ?? "",
-            under.dataset.fitR2 ?? "",
-          ].join("|");
-        const setBoxWidth = async (w: number) => {
-          box.style.width = `${w}px`;
-          box.style.maxWidth = `${w}px`;
-          box.style.minWidth = `${w}px`;
-          await nextFrame();
-          await nextFrame();
-        };
-        const down = new Map<number, string>();
-        const amiss: string[] = [];
-        const lookAt = (w: number) => {
-          const said = under.querySelector<HTMLElement>(".note-ask-scope-text");
-          if (under.clientHeight > 72) {
-            const parts = [...under.children].map(
-              (part) => `${part.getAttribute("data-testid")} ${part.getBoundingClientRect().width}`,
-            );
-            amiss.push(`${w}: ${under.clientHeight} high, ${stateOf()}, ${parts.join(", ")}`);
-          }
-          if (said && said.scrollWidth > said.clientWidth + 1) amiss.push(`${w}: scope cut off`);
-        };
-        const flips: string[] = [];
-        const overflows: string[] = [];
-        const mismatches: string[] = [];
-        try {
-          let prev = "";
-          for (let w = 900; w >= narrowest; w -= 1) {
-            await setBoxWidth(w);
-            const s1 = stateOf();
-            if (s1 !== prev) {
-              await nextFrame();
-              const s2 = stateOf();
-              await nextFrame();
-              const s3 = stateOf();
-              if (s1 !== s2 || s2 !== s3) {
-                flips.push(`down@${w}: ${s1} -> ${s2} -> ${s3}`);
+    const NARROWEST = 196;
+    const sweepTo = async (label: string, widest = 900) => {
+      const result = await footAsk.evaluate(
+        async (askEl, [narrowest, widest]) => {
+          const box = askEl.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
+          const under = askEl.querySelector<HTMLElement>('[data-testid="note-ask-under"]');
+          if (!box || !under) throw new Error("Missing note-ask-box or note-ask-under");
+          const prevW = box.style.width;
+          const prevMax = box.style.maxWidth;
+          const prevMin = box.style.minWidth;
+          const nextFrame = () =>
+            new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          const stateOf = () =>
+            [
+              under.dataset.rows ?? "1",
+              under.dataset.fit ?? "",
+              under.dataset.fitTrim ?? "",
+              under.dataset.fitR1 ?? "",
+              under.dataset.fitR1Trim ?? "",
+              under.dataset.fitR2 ?? "",
+            ].join("|");
+          const setBoxWidth = async (w: number) => {
+            box.style.width = `${w}px`;
+            box.style.maxWidth = `${w}px`;
+            box.style.minWidth = `${w}px`;
+            await nextFrame();
+            await nextFrame();
+          };
+          const down = new Map<number, string>();
+          const amiss: string[] = [];
+          const lookAt = (w: number) => {
+            const said = under.querySelector<HTMLElement>(".note-ask-scope-text");
+            if (under.clientHeight > 72) {
+              const parts = [...under.children].map(
+                (part) =>
+                  `${part.getAttribute("data-testid")} ${part.getBoundingClientRect().width}`,
+              );
+              amiss.push(`${w}: ${under.clientHeight} high, ${stateOf()}, ${parts.join(", ")}`);
+            }
+            const [chip, words] = [
+              said?.closest(".note-ask-scope-chip"),
+              said?.getBoundingClientRect(),
+            ];
+            if (
+              said &&
+              chip &&
+              words &&
+              (said.scrollWidth > said.clientWidth + 1 ||
+                words.right > chip.getBoundingClientRect().right + 1)
+            )
+              amiss.push(`${w}: scope cut off`);
+          };
+          const flips: string[] = [];
+          const overflows: string[] = [];
+          const mismatches: string[] = [];
+          try {
+            let prev = "";
+            for (let w = widest; w >= narrowest; w -= 1) {
+              await setBoxWidth(w);
+              const s1 = stateOf();
+              if (s1 !== prev) {
+                await nextFrame();
+                const s2 = stateOf();
+                await nextFrame();
+                const s3 = stateOf();
+                if (s1 !== s2 || s2 !== s3) {
+                  flips.push(`down@${w}: ${s1} -> ${s2} -> ${s3}`);
+                }
+                prev = s3;
               }
-              prev = s3;
-            }
-            down.set(w, prev);
-            lookAt(w);
-            if (under.scrollWidth > under.clientWidth + 1) {
-              overflows.push(`down@${w}: scroll=${under.scrollWidth} client=${under.clientWidth}`);
-            }
-          }
-          for (let w = narrowest; w <= 900; w += 1) {
-            await setBoxWidth(w);
-            const s = stateOf();
-            const expected = down.get(w);
-            if (s !== expected) {
-              await nextFrame();
-              const s2 = stateOf();
-              if (s2 !== expected) {
-                mismatches.push(`w=${w}: down=${expected} up=${s2}`);
+              down.set(w, prev);
+              lookAt(w);
+              if (under.scrollWidth > under.clientWidth + 1) {
+                overflows.push(
+                  `down@${w}: scroll=${under.scrollWidth} client=${under.clientWidth}`,
+                );
               }
             }
-            if (under.scrollWidth > under.clientWidth + 1) {
-              overflows.push(`up@${w}: scroll=${under.scrollWidth} client=${under.clientWidth}`);
+            for (let w = narrowest; w <= widest; w += 1) {
+              await setBoxWidth(w);
+              const s = stateOf();
+              const expected = down.get(w);
+              if (s !== expected) {
+                await nextFrame();
+                const s2 = stateOf();
+                if (s2 !== expected) {
+                  mismatches.push(`w=${w}: down=${expected} up=${s2}`);
+                }
+              }
+              if (under.scrollWidth > under.clientWidth + 1) {
+                overflows.push(`up@${w}: scroll=${under.scrollWidth} client=${under.clientWidth}`);
+              }
             }
+            return { count: down.size, flips, overflows, mismatches, amiss };
+          } finally {
+            box.style.width = prevW;
+            box.style.maxWidth = prevMax;
+            box.style.minWidth = prevMin;
           }
-          return { count: down.size, flips, overflows, mismatches, amiss };
-        } finally {
-          box.style.width = prevW;
-          box.style.maxWidth = prevMax;
-          box.style.minWidth = prevMin;
-        }
-      }, NARROWEST);
-      expect(result.count, `${label} tested every width`).toBe(901 - NARROWEST);
+        },
+        [NARROWEST, widest] as const,
+      );
+      expect(result.count, `${label} tested every width`).toBe(widest + 1 - NARROWEST);
       expect(result.amiss, `${label} two lines at most, the scope whole or ending in …`).toEqual(
         [],
       );
@@ -1364,7 +1381,10 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
       expect(result.overflows, `${label} zero overflow across the widths`).toEqual([]);
     };
 
-    await sweepTo900("two-left-out-en");
+    await sweepTo("two-left-out-en");
+    await setLanguage(window, "zh-CN");
+    await sweepTo("two-left-out-zh", 360);
+    await setLanguage(window, "en");
 
     await saveNoteScope(window, noteTop, {
       folderIds: [],
@@ -1372,7 +1392,7 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
       documentIds: [longDocId],
     });
     await expect(footAsk.getByTestId("note-ask-scope-chip")).toContainText("Annual Maritime");
-    await sweepTo900("long-doc-en");
+    await sweepTo("long-doc-en");
     await saveNoteScope(window, noteTop, null);
   } finally {
     await app.close();

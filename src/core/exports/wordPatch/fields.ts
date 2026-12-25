@@ -438,9 +438,9 @@ export type Track = (xml: string, kind: "insert" | "delete") => string;
  * complex field's result that is one run of text right in its paragraph can carry it; any other
  * is left as it was, marked for Word to refresh.
  */
-function trackedRewrite(
+export function trackedRewrite(
   text: string,
-  reading: Reading,
+  reading: Pick<Reading, "parentOf">,
   field: Field,
   written: string,
   track: Track,
@@ -467,7 +467,7 @@ function trackedRewrite(
  * Each field of the part after the change, with the same field before it: the one with its
  * instruction at its place among those, when the change left as many of them.
  */
-function earlierFields(then: readonly Field[], now: readonly Field[]): Map<Field, Field> {
+export function earlierFields(then: readonly Field[], now: readonly Field[]): Map<Field, Field> {
   const grouped = (fields: readonly Field[]) => {
     const groups = new Map<string, Field[]>();
     for (const field of fields) {
@@ -552,7 +552,7 @@ function numberResult(
 const DIRTY = /\sw:dirty\s*=\s*(["'])(.*?)\1/;
 
 /** Marks a field dirty, as Word marks one whose result is out of date: on its begin, or its simple field. */
-function markDirty(text: string, begin: XmlElement): Splice[] {
+export function markDirty(text: string, begin: XmlElement): Splice[] {
   const tag = text.slice(startOf(begin), begin.openEnd ?? endOf(begin));
   const found = DIRTY.exec(tag);
   if (found && ["true", "1", "on"].includes(found[2] ?? "")) return [];

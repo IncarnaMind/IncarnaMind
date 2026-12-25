@@ -18,7 +18,7 @@ import {
   PICTURE_NODE,
   type RetainedFigureAnalysis,
 } from "../../src/core";
-import { picturesBeside } from "../../src/core/exports/markdown";
+import { picturesBeside } from "../../src/core/exports/markdownPictures";
 import type { Block, Inline } from "../../src/core/mindText";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
@@ -391,7 +391,7 @@ describe("exporting a Mind", () => {
           `- [${checked ? "x" : " "}] 核查清单项`,
           "  - [ ] Check sources",
           "  - [x] 已核对",
-          "  - Supporting note",
+          "  + Supporting note",
           "- [ ] 交付报告",
           "- [x] ",
           "- [x] ",

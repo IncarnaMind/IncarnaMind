@@ -84,6 +84,8 @@ export interface LeftFigures {
     | "textBox"
     | "control"
     | "table"
+    /** What a table's formula worked out before its cells changed. */
+    | "total"
     | "chart"
     | "diagram"
     | "footnote"

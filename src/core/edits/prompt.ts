@@ -512,9 +512,11 @@ export function readRemovals(text: string, done = true): { text: string; quoted:
   return { text: out + text.slice(at), quoted };
 }
 
+/** Its spaces made alike, but for a full-width one (U+3000) between words, which a reader sees. */
+const alikeSpaces = (text: string) => text.trim().replace(/[^\S\u3000]+/g, " ");
+
 /** Two texts that read the same once their spaces are made alike: the model changed nothing. */
-export const sameText = (a: string, b: string) =>
-  a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+export const sameText = (a: string, b: string) => alikeSpaces(a) === alikeSpaces(b);
 
 /**
  * The passage's new text so far, as the model writes it (#202): without

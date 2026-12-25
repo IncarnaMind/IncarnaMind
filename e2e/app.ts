@@ -3091,6 +3091,14 @@ function shownMiddle(target: Locator): Promise<{ x: number; y: number; whole: bo
   );
 }
 
+/** Presses a control that closes its own window, which can be gone before the press is answered. */
+export async function pressToClose(page: Page, target: Locator): Promise<void> {
+  await pointAndClick(page, target).catch((error: unknown) => {
+    if (!page.isClosed()) throw error;
+  });
+  await expect.poll(() => page.isClosed()).toBe(true);
+}
+
 /**
  * Slides the mouse onto an element, in steps, as a person does, and clicks it:
  * with the left button, or the right to open its menu.

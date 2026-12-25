@@ -13,6 +13,7 @@ import {
   pointAndClick,
   pressHelp,
   pressHelpPrompt,
+  pressToClose,
   recordMeeting,
   removeDataFolder,
   setLanguage,
@@ -124,10 +125,7 @@ async function shownAgain(
   panel: Page,
   call: (typeof CALLS)[number],
 ): Promise<Page> {
-  const close = panel.getByTestId("panel-close");
-  await close.hover();
-  // The window goes as the click lands, which a click Playwright waits on would call a failure.
-  await close.evaluate((button) => setTimeout(() => (button as HTMLElement).click(), 0));
+  await pressToClose(panel, panel.getByTestId("panel-close"));
   await expect.poll(() => panelOpen(app)).toBe(false);
   await window.keyboard.press("ControlOrMeta+k");
   await window.keyboard.type(call.showPanel);

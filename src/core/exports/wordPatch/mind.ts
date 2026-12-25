@@ -11,7 +11,7 @@ import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
 import { withoutInertBrackets } from "../../../shared/inertBrackets";
 import { markValueOf } from "../../../shared/markKeys";
 import { readTextColor, readTextFont, readTextSize } from "../../../shared/paragraphFormat";
-import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
+import { readProposalAttribute, readProposalRef, TABLE_PARTS } from "../../../shared/proposals";
 import { readWordAtom } from "../../../shared/wordFiles";
 import { marksOfRun } from "../../answers/blocks";
 import { type ListPlace, listPlaceOf } from "./lists";
@@ -181,7 +181,8 @@ export function importedChangesWithin(node: NodeJSON): Map<string, string> {
 /**
  * A Mind's node as JSON, as the Mind reads it: what a Proposal adds, which
  * isn't the Mind's until it is accepted, is left out (ADR-0003), unless read
- * for review (#107), when only what a change out of date adds is. `elements`
+ * for review (#107), when only what a change out of date adds is. A row or a
+ * cell's change (`rowChange`) is also on the Blocks it holds. `elements`
  * maps each node back to its element, for what reads the Mind's own way
  * (Citations, footnotes).
  */
@@ -189,8 +190,10 @@ export function mindJson(
   element: Y.XmlElement,
   elements: Map<NodeJSON, Y.XmlElement>,
   review?: ReviewReading,
+  rowChange?: unknown,
 ): NodeJSON | null {
-  const attribute = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
+  const own = element.getAttribute(PROPOSAL_ATTRIBUTE);
+  const attribute = readProposalAttribute(own);
   if (attribute?.kind === "insert" && !pendingOf(attribute, review)) return null;
   const content: NodeJSON[] = [];
   for (const child of element.toArray()) {
@@ -209,13 +212,17 @@ export function mindJson(
         content.push({ type: "text", text, ...(marks.length > 0 && { marks }) });
       }
     } else if (child instanceof Y.XmlElement) {
-      const node = mindJson(child, elements, review);
+      const inRow = TABLE_PARTS.has(element.nodeName);
+      const node = mindJson(child, elements, review, inRow ? (own ?? rowChange) : null);
       if (node) content.push(node);
     }
   }
   const node: NodeJSON = {
     type: element.nodeName,
-    attrs: element.getAttributes() as Record<string, unknown>,
+    attrs: {
+      ...element.getAttributes(),
+      ...(!attribute && rowChange ? { [PROPOSAL_ATTRIBUTE]: rowChange } : {}),
+    },
     content,
   };
   elements.set(node, element);

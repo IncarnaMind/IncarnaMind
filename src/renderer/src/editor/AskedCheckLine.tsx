@@ -1,9 +1,11 @@
 import type { AgentPairing, OwnAiCheckProblem } from "../../../core/api";
 import { forgetAsked, useAskedAgent } from "../askedAgent";
-import { askAgent, useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
+import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
+import { useChecks } from "../checks";
 import { OtherAgents } from "../components/AskAgentLine";
 import { CheckWithOther, useCheckWithWords } from "../components/CheckWithOther";
 import { MetaLine } from "../components/MetaLine";
+import { NoteCantReadLine } from "../components/noteAsk/NoteCantReadLine";
 import { LineAction } from "../components/ProblemLine";
 import { countItAction } from "../countIt";
 import { useFixFirst } from "../fixFirst";
@@ -14,6 +16,7 @@ import { useOtherCheckers } from "../otherCheckers";
 import { useNoteAskShown } from "../ownAiInNote";
 import { anotherCanCheck, mendedElsewhere } from "../ownCheckWords";
 import { useAppStore } from "../store";
+import { CheckNotReady } from "./CheckNotReady";
 
 /** A run that ended for one of these goes again as it is: "Try again", not "Check again". */
 const TRIES_AGAIN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
@@ -57,8 +60,12 @@ export function AskedCheckLine({
   const readiness = useAppStore((state) => state.chatReadiness);
   const asked = useAskedAgent({ kind: "check", mindId });
   useReadAgentsToAsk(mindId);
+  useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(mindId);
+  const noteAgents = useNoteAgents(mindId);
+  const connected = useConnectedAgentsRead(null);
   const inNote = useNoteAskShown(mindId);
+  const saidAbove = useChecks((state) => state.problems[mindId]?.kind === "not-ready");
   const running = asked?.asked.background === true && asked.asked.state === "working";
   const checkers = useOtherCheckers(
     { kind: "note", mindId },
@@ -115,9 +122,15 @@ export function AskedCheckLine({
   const byApp = (agents ?? []).filter(
     (each) => each.id !== agent.id && !can.some((one) => one.client === each.client),
   );
-  const offered = background === true && anotherCanCheck(problem) && can.length > 0;
-  const onContinue = inNote ? undefined : () => inItsApp(agent, true);
-  const sharedText = state === "failed" ? asked.asked.problem?.sharedText : undefined;
+  // Its Folders changed, the Note moved or it was disconnected since it was asked: asking it again
+  // would be refused.
+  const cantAsk =
+    agents !== null &&
+    connected !== null &&
+    ![...agents, ...noteAgents].some((each) => each.id === agent.id);
+  const offered = (cantAsk || (background === true && anotherCanCheck(problem))) && can.length > 0;
+  const onContinue = inNote || cantAsk ? undefined : () => inItsApp(agent, true);
+  const sharedText = state === "failed" && !cantAsk ? asked.asked.problem?.sharedText : undefined;
   const before = sharedText
     ? countItAction(sharedText, t, () => void ask(agent))
     : problem === "no-documents"
@@ -128,7 +141,18 @@ export function AskedCheckLine({
         }
       : fixFirst.before;
   const elsewhere = mendedElsewhere(problem);
-  const again = fixFirst.instead ? (
+  const [instead, ...lessInstead] = cantAsk && !offered ? byApp : [];
+  const again = cantAsk ? (
+    instead && (
+      <LineAction
+        action={{
+          label: t("agents.ask.action", { agent: instead.name }),
+          testId: "checks-asked-line-ask",
+          onClick: () => void ask(instead),
+        }}
+      />
+    )
+  ) : fixFirst.instead ? (
     <LineAction action={fixFirst.instead} />
   ) : (
     fixFirst.instead !== null &&
@@ -147,7 +171,20 @@ export function AskedCheckLine({
       />
     )
   );
-  const others = [...can, ...byApp];
+  const others = instead ? lessInstead : [...can, ...byApp];
+  if (cantAsk && !offered && !instead) {
+    if (saidAbove) return null;
+    const still = connected.find((each) => each.id === agent.id);
+    if (!still) return <CheckNotReady mindId={mindId} readiness={readiness} />;
+    return (
+      <NoteCantReadLine
+        mindId={mindId}
+        connected={[still]}
+        testId="checks-asked-cant-read"
+        className="mind-health-line"
+      />
+    );
+  }
   return (
     <div className="mind-health-line">
       <p role="status" data-testid="checks-asked" data-state={state}>
@@ -162,7 +199,7 @@ export function AskedCheckLine({
         <MetaLine
           as="div"
           parts={[
-            before && <LineAction key="before" action={before} />,
+            before && !cantAsk && <LineAction key="before" action={before} />,
             again && (
               <span key="again" className="inline-flex items-center gap-0.5">
                 {again}
@@ -195,6 +232,7 @@ export function AskedCheckLine({
             // Its app may be signed in where its command line isn't.
             background === true &&
               agent.client === "codex" &&
+              !cantAsk &&
               (problem === "signed-out" || problem === "too-old") && (
                 <LineAction
                   key="app"

@@ -154,6 +154,9 @@ function setUp(db: DatabaseSync): void {
   db.exec(WAL);
   // Each commit is on disk before it returns: a Task's journal must survive a force-quit (#126).
   db.exec("PRAGMA synchronous = FULL");
+  // macOS leaves what it was told to sync in the disk's own cache: without this, a power cut while
+  // the journal goes into the database file can damage it (#5195). Other systems ignore it.
+  db.exec("PRAGMA checkpoint_fullfsync = ON");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA busy_timeout = 5000");
 }
