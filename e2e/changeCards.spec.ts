@@ -27,15 +27,19 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  firstTranscriptLine,
   frontMind,
   launchApp,
   newMind,
   pointAndClick,
+  recordMeeting,
   removeDataFolder,
   runCommandNamed,
   setLanguage,
   setWindowSize,
   slideSelect,
+  stopMeeting,
+  transcriptSaved,
   writeNote,
 } from "./app";
 import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiCheckConfig } from "./ownAiStandIn";
@@ -384,6 +388,65 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
     expect(mindId).not.toBe("");
   } finally {
     await second.app.close();
+  }
+});
+
+// protects=in a narrow window an applied change's card stands above a call's control and the line
+// that offers to connect an AI, with the AI disconnected since; fails_when=the card lies over
+// either; no_claim=its place with the input there, which the test above presses on.
+test("in a narrow window an applied change's card leaves a call's control in reach once the AI is disconnected (#5175)", async () => {
+  test.setTimeout(150_000);
+  await writeMode("change");
+  const launchOpts = {
+    home,
+    ownAi: programAt(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  };
+  const first = await launchApp(dataDir, launchOpts);
+  try {
+    const { app, window } = first;
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await setupClaudeNote(window, "Before the call", ["Nothing here yet."]);
+    await recordMeeting(window);
+    await firstTranscriptLine(window);
+    await stopMeeting(window);
+    await transcriptSaved(window);
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor.locator(":scope > p").first());
+    await window.keyboard.type("Tides rise twice a day along the pier.");
+    await slideSelect(window, editor.locator(":scope > p").first(), "twice");
+    const input = window.getByTestId("note-ask-input");
+    await input.fill("Make this louder");
+    await input.press("Enter");
+    await expect(window.getByTestId("applied-change-card")).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await first.app.close();
+  }
+
+  const { app, window } = await launchApp(dataDir, launchOpts);
+  try {
+    const card = window.getByTestId("applied-change-card");
+    await setWindowSize(app, window, 900, 660);
+    await expect(card).toBeVisible();
+    await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const { pairings } = await core.getAgents();
+      for (const pairing of pairings) await core.disconnectAgent(pairing.id);
+    });
+    const connect = window.getByTestId("note-ask-connect");
+    await expect(connect).toBeVisible();
+    await expect(card).toBeVisible();
+    for (const part of [window.getByTestId("meeting-foot"), connect])
+      await expect
+        .poll(async () => {
+          const [[over], [under]] = await Promise.all([rectsOf(card), rectsOf(part)]);
+          return over && under ? boxesOverlap(over, under) : "not drawn";
+        })
+        .toBe(false);
+    await shot(window, "applied-card-over-a-call-900");
+  } finally {
+    await app.close();
   }
 });
 

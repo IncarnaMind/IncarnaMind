@@ -11,7 +11,7 @@ import { flushSync } from "react-dom";
 import type { LayoutGroup } from "../../../../core/api";
 import { pruneCardRooms } from "../../editor/cardRoom";
 import { useExportDialog } from "../../exportDialog";
-import { GROUP_MIN_WIDTH } from "../../groupWidths";
+import { GROUP_MIN_WIDTH, sharesWithLeast } from "../../groupWidths";
 import { useT } from "../../i18n";
 import { activeTabOf, currentTabOf, focusedGroupOf, useCardWidth } from "../../layoutSlice";
 import { useShareDialog } from "../../shareDialog";
@@ -92,7 +92,13 @@ export function TabGroups() {
         room,
         scrollbar,
       )
-    : kept;
+    : merged
+      ? kept
+      : sharesWithLeast(
+          kept,
+          kept.map(() => GROUP_MIN_WIDTH),
+          room,
+        );
 
   return (
     <>

@@ -474,6 +474,16 @@ export function openPersistentJsonProcess(
     if (active) failActive(new Error(`${agent} could not complete the request.`));
     else void close();
   };
+  // It can say nothing more, even where it runs on: waiting would only end at the stall limit (#5179).
+  const onOutputEnd = () => {
+    if (active)
+      failActive(
+        active.turn.signal.aborted
+          ? active.turn.signal.reason
+          : new Error(`${agent} could not complete the request.`),
+      );
+    else void close();
+  };
 
   child.on("error", onChildError);
   stdin.on("error", onStdinError);
@@ -577,6 +587,7 @@ export function openPersistentJsonProcess(
   };
 
   stdout.on("data", onData);
+  stdout.once("end", onOutputEnd);
 
   return {
     child,

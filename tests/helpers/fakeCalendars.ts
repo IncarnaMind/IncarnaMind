@@ -443,6 +443,26 @@ export async function createFakeCalendars(
     return params.toString();
   };
 
+  const redirectFor: FakeCalendarsServer["redirectFor"] = (authorizeUrl, decision = "approve") => {
+    const url = new URL(authorizeUrl);
+    const name: ServiceName = url.pathname.startsWith("/google/") ? "google" : "microsoft";
+    const redirectUri = url.searchParams.get("redirect_uri") ?? "";
+    const back = new URL(redirectUri);
+    back.searchParams.set("state", url.searchParams.get("state") ?? "");
+    if (decision === "decline") {
+      back.searchParams.set("error", "access_denied");
+      return back;
+    }
+    const code = token(`${name}-code`);
+    grants.set(code, {
+      service: name,
+      challenge: url.searchParams.get("code_challenge") ?? "",
+      redirectUri,
+    });
+    back.searchParams.set("code", code);
+    return back;
+  };
+
   let offline = false;
   const server = createServer((request, response) => {
     if (offline) {
@@ -465,6 +485,14 @@ export async function createFakeCalendars(
       tokenEndpoint(name, request, response).catch((error: unknown) => {
         send(response, 500, { error: String(error) });
       });
+      return;
+    }
+    if (rest === "/authorize") {
+      response.writeHead(302, {
+        location: redirectFor(url.href).href,
+        connection: "close",
+      });
+      response.end();
       return;
     }
     if (rest === "/revoke" && request.method === "POST") {
@@ -509,25 +537,7 @@ export async function createFakeCalendars(
     set offline(value) {
       offline = value;
     },
-    redirectFor(authorizeUrl, decision = "approve") {
-      const url = new URL(authorizeUrl);
-      const name: ServiceName = url.pathname.startsWith("/google/") ? "google" : "microsoft";
-      const redirectUri = url.searchParams.get("redirect_uri") ?? "";
-      const back = new URL(redirectUri);
-      back.searchParams.set("state", url.searchParams.get("state") ?? "");
-      if (decision === "decline") {
-        back.searchParams.set("error", "access_denied");
-        return back;
-      }
-      const code = token(`${name}-code`);
-      grants.set(code, {
-        service: name,
-        challenge: url.searchParams.get("code_challenge") ?? "",
-        redirectUri,
-      });
-      back.searchParams.set("code", code);
-      return back;
-    },
+    redirectFor,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());

@@ -55,9 +55,25 @@ function periodOfDocument(deps: Named, documentId: string): Period | null {
     ? periodOfFile(
         document.name,
         deps.placed?.foldersOf(documentId) ?? [],
-        deps.placed?.foldersOfAlike(documentId) ?? [],
+        () => deps.placed?.foldersOfAlike(documentId) ?? [],
       )
     : null;
+}
+
+const periodsKept = new WeakMap<object, Map<string, Period | null>>();
+
+/** `periodOfDocument`, worked out once for all the parts of a check while no Document changes. */
+function documentPeriods(deps: Named): (documentId: string) => Period | null {
+  const now = deps.placed?.now() ?? {};
+  const kept = periodsKept.get(now) ?? new Map<string, Period | null>();
+  periodsKept.set(now, kept);
+  return (documentId) => {
+    const known = kept.get(documentId);
+    if (known !== undefined) return known;
+    const period = periodOfDocument(deps, documentId);
+    kept.set(documentId, period);
+    return period;
+  };
 }
 
 /** Whether `documentIds` are one workbook of several months, one for each: "Sales Jan", "Sales Feb". */
@@ -102,10 +118,7 @@ export function textPeriods(
       return isSheetFile(kind) ? [{ id, name, ...(folder && { folder }) }] : [];
     });
   return {
-    own: periodsOfText(
-      mindName(mind),
-      checked ? foldersOf(checked) : [],
-      begins,
+    own: periodsOfText(mindName(mind), checked ? foldersOf(checked) : [], begins, () =>
       checked ? alikeOf(checked) : [],
     ),
     year: yearOfText(begins),
@@ -117,7 +130,7 @@ export function textPeriods(
         return { ...file, reading: own !== undefined && BEING_READ.has(own) };
       });
     },
-    periodOf: (documentId) => periodOfDocument(deps, documentId),
+    periodOf: documentPeriods(deps),
   };
 }
 

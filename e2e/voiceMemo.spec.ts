@@ -4,6 +4,7 @@ import { FAKE_LINES } from "../src/core/transcription/fake";
 import {
   createDataFolder,
   dismissChatSetup,
+  emit,
   frontMindName,
   launchApp,
   leaveText,
@@ -254,6 +255,40 @@ for (const [language, width] of [
     }
   });
 }
+
+test("in a narrow group, the line under a memo's bar shows whole (#5175)", async () => {
+  const { app, window } = await launchApp(dataDir);
+  await setWindowSize(app, window, 1440, 820);
+  await dismissChatSetup(window);
+  try {
+    await pointAndClick(window, window.getByTestId("plus-menu"));
+    await pointAndClick(window, window.getByTestId("plus-record-memo"));
+    const groups = window.getByTestId("tab-group");
+    for (const count of [2, 3]) {
+      await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+      await expect(groups).toHaveCount(count);
+    }
+    const bar = groups.nth(2).getByTestId("meeting-bar");
+    // Paused, so no event of the engine's replaces what the test shows.
+    await pointAndClick(window, bar.getByTestId("meeting-pause"));
+    await expect(bar).toHaveAttribute("data-status", "paused");
+    const [memo] = await memosOf(window);
+    await emit(app, "meetings.changed", [
+      { ...memo, transcript: { ...memo?.transcript, state: "behind", problem: null } },
+    ]);
+    const line = bar.getByTestId("meeting-transcript-line");
+    await expect(line).toHaveText("Not all transcribed yet; it catches up when you stop.");
+    const cut = await line.evaluate((element) =>
+      [element, ...element.querySelectorAll("*")].some(
+        (each) =>
+          each.scrollWidth > each.clientWidth && getComputedStyle(each).display !== "inline",
+      ),
+    );
+    expect(cut).toBe(false);
+  } finally {
+    await app.close();
+  }
+});
 
 test("with no model, Stop writes the Transcript in as it is, under a dated title line, and says why", async () => {
   const words = WORDS.en;

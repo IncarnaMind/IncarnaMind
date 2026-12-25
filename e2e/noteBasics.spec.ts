@@ -6,6 +6,7 @@ import * as Y from "yjs";
 import { CONTENT_SCHEMA_VERSION, type CoreBridge } from "../src/core/api";
 import { openFromAll } from "./all";
 import {
+  addDocuments,
   blocksUpdate,
   createDataFolder,
   dismissChatSetup,
@@ -677,6 +678,49 @@ test("Whole word is off for a Chinese query, and the hint says why, in both lang
     );
     await window.getByTestId("find-field").fill("tide");
     await expect(window.getByTestId("find-whole-word")).toBeEnabled();
+  } finally {
+    await app.close();
+  }
+});
+
+test("Find stays in its Note's corner as a file opened beside it slides the sidebar away (#5175)", async () => {
+  const { app, window } = await startMind("en", 1440);
+  try {
+    await addDocuments(window, [
+      join(__dirname, "../tests/fixtures/formats/Coastal Flood Risk Review.docx"),
+    ]);
+    const groups = window.getByTestId("tab-group");
+    await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+    await expect(groups).toHaveCount(2);
+    await motionSettled(window);
+    const note = groups.nth(1);
+    await pointAndClick(window, note.getByTestId("mind-editor"));
+    await window.keyboard.press("ControlOrMeta+f");
+    const bar = window.getByTestId("find-bar");
+    await expect(bar).toBeVisible();
+    const sidebar = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    await expect(sidebar).toHaveCount(0);
+    await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const documentId = (await core.listDocuments())[0]?.id ?? "";
+      const groupId = (await core.getLayout("main")).groups[0]?.id ?? "";
+      await core.changeLayout("main", {
+        type: "open",
+        item: { kind: "document", documentId },
+        where: { in: "group", groupId },
+      });
+    });
+    await expect(sidebar).toHaveCount(1);
+    await motionSettled(window);
+    const gap = async () => {
+      const [over, page] = await Promise.all([
+        bar.boundingBox(),
+        note.locator(".mind-scroller").boundingBox(),
+      ]);
+      if (!over || !page) throw new Error("Not drawn.");
+      return Math.round(page.x + page.width - (over.x + over.width));
+    };
+    await expect.poll(gap).toBe(16);
   } finally {
     await app.close();
   }

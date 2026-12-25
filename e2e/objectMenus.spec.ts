@@ -141,6 +141,19 @@ async function expectReachable(menu: Locator): Promise<void> {
   }
 }
 
+/** The rows of a menu whose words run out of them, over the row above or below. */
+function wordsPastTheirRow(menu: Locator): Promise<string[]> {
+  return menu.locator('[role^="menuitem"]').evaluateAll((rows) =>
+    rows.flatMap((row) => {
+      const words = document.createRange();
+      words.selectNodeContents(row);
+      const said = words.getBoundingClientRect();
+      const box = row.getBoundingClientRect();
+      return said.top < box.top - 1 || said.bottom > box.bottom + 1 ? [row.textContent ?? ""] : [];
+    }),
+  );
+}
+
 /**
  * Right-clicks an object, reads its menu, closes it, then opens the ⋯ button of the
  * same object and reads that: they are one menu. Returns the commands.
@@ -155,6 +168,7 @@ async function sameFromBothWays(
   await rightClick(window, hit);
   const byRightClick = await menuCommands(menu);
   await expectReachable(menu);
+  expect(await wordsPastTheirRow(menu)).toEqual([]);
   await window.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await slideTo(window, hit);

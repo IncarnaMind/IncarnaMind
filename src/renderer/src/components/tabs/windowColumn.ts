@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import { sharesWithLeast } from "../../groupWidths";
 
 /**
  * The window's one column for a Note's conversation, the tab area's full height left of every tab
@@ -100,23 +101,9 @@ export function sharesBeside(
   room: number,
   scrollbar = 0,
 ): number[] {
-  const total = shares.reduce((sum, share) => sum + share, 0);
+  if (at < 0) return [...shares];
   const least = shares.map((_, index) => (index === at ? NOTE_PANE + scrollbar : OTHER_PANE));
-  if (at < 0 || total <= 0 || least.reduce((sum, each) => sum + each, 0) > room) {
-    return [...shares];
-  }
-  const widths = shares.map((share) => (share / total) * room);
-  const short = widths.reduce(
-    (sum, width, index) => sum + Math.max(0, (least[index] ?? 0) - width),
-    0,
-  );
-  if (short <= 0) return [...shares];
-  const spare = widths.map((width, index) => Math.max(0, width - (least[index] ?? 0)));
-  const all = spare.reduce((sum, each) => sum + each, 0);
-  return widths.map(
-    (width, index) =>
-      (Math.max(width, least[index] ?? 0) - (short * (spare[index] ?? 0)) / all) / room,
-  );
+  return sharesWithLeast(shares, least, room);
 }
 
 /**
