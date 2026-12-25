@@ -10,6 +10,7 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
+  WORD_ATOM_NODE,
   WORD_CHANGE_ID,
 } from "../../../core/api";
 import { LIST_ITEMS, LISTS } from "../../../shared/emptiedLists";
@@ -38,6 +39,7 @@ export const PROPOSAL_NODE_TYPES = [
   "inlineMath",
   "hardBreak",
   CALCULATED_FIGURE_NODE,
+  WORD_ATOM_NODE,
 ] as const;
 
 /**

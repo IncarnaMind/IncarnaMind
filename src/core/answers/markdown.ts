@@ -95,7 +95,7 @@ export function markdownBlockRanges(source: string): MarkdownBlockRanges {
 }
 
 /** A line break written into a table cell, where a row can't break. */
-const BREAK_TAG = /<br[ \t]*\/?>/gi;
+const BREAK_TAG = /(?<=(?<!\\)(?:\\\\)*)<br[ \t]*\/?>/gi;
 /** Holding back an unclosed formula or link stops after this many characters: it was plain text after all. */
 const MAX_PENDING = 300;
 
@@ -370,16 +370,18 @@ function tableRow(
       type: header ? "tableHeader" : "tableCell",
       attrs: { colspan: 1, rowspan: 1, ...(columnAlign ? { align: columnAlign } : {}) },
       // The cell being written is the last one there is.
-      content: [paragraph(withLineBreaks(cells[column] ?? ""), open && column === written - 1)],
+      content: [paragraph(cellMarkdown(cells[column] ?? ""), open && column === written - 1)],
     })),
   };
 }
 
-/** A cell's "<br>"s as line breaks, outside its code. */
-const withLineBreaks = (cell: string) =>
+/** A cell's "<br>"s as line breaks, outside its code, where a "\|" is the "|" a cell can't hold bare. */
+const cellMarkdown = (cell: string) =>
   cell
     .split(/(`+[^`]*`+)/)
-    .map((part, index) => (index % 2 === 0 ? part.replace(BREAK_TAG, "\n") : part))
+    .map((part, index) =>
+      index % 2 === 0 ? part.replace(BREAK_TAG, "\n") : part.replaceAll("\\|", "|"),
+    )
     .join("");
 
 /** Fence names models use for languages that highlight.js knows by another name. */
@@ -711,7 +713,8 @@ function tokenize(source: string, open: boolean, depth: number): Token[] {
       if (close < 0) {
         if (holdBack(i) && !source.includes("\n", i)) break;
       } else if (source[close + 1] === "(") {
-        const end = scan.next(")", close + 2);
+        // An address may hold brackets of its own, as in "…/Tide_(disambiguation)".
+        const end = scan.destination(close + 2, source.length)?.close ?? scan.next(")", close + 2);
         if (end >= 0) {
           flush();
           const href = (

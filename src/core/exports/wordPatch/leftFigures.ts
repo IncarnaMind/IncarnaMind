@@ -113,3 +113,15 @@ export async function leftFiguresOf(
   places.push(...(await propertyPlaces(writer)));
   return leftFigures(changed, () => now.map(wordsOf), places);
 }
+
+/** The totals that still add up the figures a table had, said with the figures left elsewhere. */
+export function withTotals(
+  left: LeftFigures | null | false,
+  totals: readonly string[],
+): LeftFigures | null {
+  if (totals.length === 0) return left || null;
+  return {
+    figures: [...new Set([...(left ? left.figures : []), ...totals])],
+    places: [...(left ? left.places : []), "total"],
+  };
+}

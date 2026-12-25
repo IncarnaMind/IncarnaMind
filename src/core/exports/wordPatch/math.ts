@@ -16,7 +16,8 @@ import { type Namespaces, openTag, rescoped, scopeOf, sliceOf } from "../package
 import { escapeXml, type WordIds } from "../wordml";
 import { type Review, trackInline } from "../wordReview";
 import type { Counterpart } from "./mind";
-import { special, type Token, withWordChanges } from "./paragraph";
+import { special, type Token } from "./paragraph";
+import { withWordChanges } from "./wholeChanges";
 
 interface BasedRef {
   counterpart: Counterpart;

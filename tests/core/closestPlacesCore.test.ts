@@ -1324,7 +1324,7 @@ describe("closest-places end-to-end through core (#4854)", () => {
         ["b-bullet", "- Bullet item on bismuth bearings."],
         ["b-ordered", "1. Numbered step for tantalum smelting."],
         ["b-nested", "- Outer antimony item"],
-        ["b-checked", "- [x] Verify scandium customs clearance."],
+        ["b-checked", "+ [x] Verify scandium customs clearance."],
         ["b-quote", "> Quoted remark on hafnium cladding."],
         ["b-code", "```ts"],
         ["b-math", "$$"],

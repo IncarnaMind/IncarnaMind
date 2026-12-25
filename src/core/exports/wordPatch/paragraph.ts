@@ -278,28 +278,6 @@ export function currentTokens(
   return tokens;
 }
 
-/**
- * Tokens with someone's change to their whole paragraph from the file
- * (#108): kept as it was there, or resolved, word by word like the others.
- */
-export function withWordChanges(tokens: Token[], pending: Pendings): Token[] {
-  const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
-  const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
-  if (!inserted && !deleted) return tokens;
-  return tokens.map((token) =>
-    token.kind === "special"
-      ? token
-      : {
-          ...token,
-          pending: {
-            ...(inserted && { inserted }),
-            ...(deleted && { deleted }),
-            ...token.pending,
-          },
-        },
-  );
-}
-
 /** Someone's changes from the file on a token, as one key. */
 const wordChangesOf = (pending: Pendings) =>
   `${isWordChange(pending.inserted) ? pending.inserted.id : ""}\u0000${isWordChange(pending.deleted) ? pending.deleted.id : ""}`;

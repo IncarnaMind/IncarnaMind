@@ -286,11 +286,36 @@ jobs:
           INCARNAMIND_QWEN_PACKAGE: ${{ runner.temp }}/cli-harnesses/node_modules/@qwen-code/qwen-code
           INCARNAMIND_QWEN_REQUIRED: "1"
 
+  # New files each night, corrected and sent in random order, and opened in LibreOffice (#5189).
+  # A failure names its seeds: SENT_FILES="<seed>:1" runs one again.
+  sent-files:
+    name: Files corrected and sent (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: libreoffice-writer libreoffice-impress
+      - run: SENT_FILES="$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000)):400" npx vitest run tests/core/sentFiles.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          SENT_FILES_OFFICE: "1"
+
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

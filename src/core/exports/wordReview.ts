@@ -502,6 +502,16 @@ export class Review {
     return tracking;
   }
 
+  /** Whether a tracked change this file holds is one of the User's edits, tracked as it is written. */
+  readonly isUsers = (change: XmlElement): boolean => {
+    const { trackAs, now } = this.choices;
+    return (
+      trackAs !== null &&
+      change.attrs["w:author"] === trackAs &&
+      dateAttribute(now) === ` w:date="${change.attrs["w:date"]}"`
+    );
+  };
+
   /**
    * The part's text with no comment's range left open, of AI text or of a
    * sentence: one whose end wasn't written (it fell where the text couldn't
