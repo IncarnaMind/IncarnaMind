@@ -193,13 +193,6 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
           }, 50);
           return false;
         },
-        // The window's own history, which Undo in a text box reaches once the box has no step left.
-        beforeinput(view, event) {
-          if (event.target !== view.dom || !/^history(?:Undo|Redo)$/.test(event.inputType))
-            return false;
-          event.preventDefault();
-          return true;
-        },
         keydown() {
           compositionEnds.get(editor)?.();
           return false;

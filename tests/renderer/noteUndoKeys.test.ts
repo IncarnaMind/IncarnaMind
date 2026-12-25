@@ -32,6 +32,7 @@ const { pressesShortcut } = await import("../../src/renderer/src/commands/keymap
 const { clearFieldUndoPending, editCommands, markFieldUndoPending, placeAt } = await import(
   "../../src/renderer/src/commands/edit"
 );
+const { keepUndoInItsBox } = await import("../../src/renderer/src/commands/fieldUndo");
 const { commands } = await import("../../src/renderer/src/commands/registry");
 const { useUndo } = await import("../../src/renderer/src/undo");
 
@@ -229,19 +230,37 @@ describe("Undo and Redo keys in a Note's text", () => {
   });
 
   // protects=Undo stays routed to each focused text place (conversation input, rename field, search field, palette from a Note) without leaking to Library Undo, while Library focus still runs Library Undo (#4166); fails_when=any text input or Note-opened palette falls through to Library Undo, or Library Undo stops working outside text.
-  test("refuses the window's own Undo, which would take back typing its history never hears of", () => {
-    const editor = noteWith("Neap tides");
-    const asks = (target: Element) => {
+  test("the window's own Undo changes the focused text box alone, never a Note, a footnote or another box", () => {
+    const [note, box, other] = [
+      document.createElement("div"),
+      document.createElement("textarea"),
+      document.createElement("input"),
+    ];
+    Object.defineProperty(note, "isContentEditable", { value: true });
+    document.body.append(note, box, other);
+    const previousActive = Object.getOwnPropertyDescriptor(document, "activeElement");
+    const refused = (target: Element, focused: Element, inputType = "historyUndo") => {
+      Object.defineProperty(document, "activeElement", { configurable: true, value: focused });
       const event = new window.Event("beforeinput", { bubbles: true, cancelable: true });
-      Object.assign(event, { inputType: "historyUndo" });
+      Object.assign(event, { inputType });
       target.dispatchEvent(event);
       return event.defaultPrevented;
     };
-    const field = document.createElement("input");
-    editor.view.dom.append(field);
-    expect(asks(editor.view.dom)).toBe(true);
-    expect(asks(field)).toBe(false);
-    editor.destroy();
+    const stop = keepUndoInItsBox();
+    try {
+      expect(refused(box, box)).toBe(false);
+      expect(refused(other, box)).toBe(true);
+      expect(refused(note, box)).toBe(true);
+      expect(refused(note, note, "historyRedo")).toBe(true);
+      expect(refused(note, note, "insertText")).toBe(false);
+    } finally {
+      stop();
+      if (previousActive) Object.defineProperty(document, "activeElement", previousActive);
+      else Reflect.deleteProperty(document, "activeElement");
+      note.remove();
+      box.remove();
+      other.remove();
+    }
   });
 
   test("undo routing isolates text inputs and palette-from-Note while keeping Library Undo outside text", async () => {

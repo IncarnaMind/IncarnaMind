@@ -1,21 +1,61 @@
+import { files } from "../core";
+
+/*
+ * Chromium keeps one Undo history for every text in the window. Past a text box's own steps it
+ * would take back typing in another box, a footnote or a Note, and move the cursor there; a Note's
+ * and a footnote's own Undo would never hear of it.
+ */
+
+/** Refuses that history's Undo and Redo in any text but the focused box; returns what ends it. */
+export function keepUndoInItsBox(): () => void {
+  const refuse = (event: InputEvent) => {
+    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
+    const { target } = event;
+    if (
+      target !== document.activeElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    )
+      event.preventDefault();
+  };
+  document.addEventListener("beforeinput", refuse, true);
+  return () => document.removeEventListener("beforeinput", refuse, true);
+}
+
 /**
- * A text box's own Undo or Redo. The window keeps one history for every text in it, so past the
- * box's own steps it would change what was typed in a Note, whose own undo wouldn't know of it.
- * `execCommand` fires no `beforeinput` a Note could refuse (`noteUndoKeys.ts`): the Note takes no
- * edits meanwhile.
+ * The focused box's own Undo or Redo, for the menu and ⌘K. `execCommand` sends no `beforeinput` to
+ * refuse, so every other text takes no edits meanwhile, and a step of its own passes it by.
  */
 export function undoInField(step: "undo" | "redo"): void {
   const field = document.activeElement;
   const box =
     field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
   const { value, selectionStart, selectionEnd } = box ?? {};
-  const notes = [...document.querySelectorAll<HTMLElement>('[contenteditable="true"]')].filter(
-    (each) => each !== field,
+  const others = <T extends HTMLElement>(selector: string) =>
+    [...document.querySelectorAll<T>(selector)].filter((each) => each !== field);
+  const texts = others<HTMLElement>('[contenteditable="true"]');
+  const boxes = others<HTMLInputElement | HTMLTextAreaElement>(
+    "input:not([readonly]), textarea:not([readonly])",
   );
-  for (const note of notes) note.contentEditable = "false";
+  for (const each of texts) each.contentEditable = "false";
+  for (const each of boxes) each.readOnly = true;
   document.execCommand(step);
-  for (const note of notes) note.contentEditable = "true";
-  // A Note's step passed over leaves the box without its caret.
+  for (const each of texts) each.contentEditable = "true";
+  for (const each of boxes) each.readOnly = false;
+  // Another text's step passed over leaves the box without its caret.
   if (box && box.value === value && typeof selectionStart === "number")
     box.setSelectionRange(selectionStart, selectionEnd ?? selectionStart);
+}
+
+/** Undo and Redo in a window that has text boxes and nothing else to undo; returns what ends it. */
+export function undoInFieldsAlone(): () => void {
+  const stopRefusing = keepUndoInItsBox();
+  const stopMenu = files.onMenuCommand((command) => {
+    if (!(document.activeElement instanceof HTMLTextAreaElement)) return;
+    if (command === "edit.undo") undoInField("undo");
+    if (command === "edit.redo") undoInField("redo");
+  });
+  return () => {
+    stopRefusing();
+    stopMenu();
+  };
 }
