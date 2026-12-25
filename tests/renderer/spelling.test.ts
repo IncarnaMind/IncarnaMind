@@ -2,6 +2,7 @@
 import type { Editor, JSONContent } from "@tiptap/core";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
+import { GENERATED_MARK, PROPOSAL_INSERT_MARK } from "../../src/core/api";
 import { undoStackOf } from "../../src/renderer/src/editor/editorUndo";
 import { correctInNote, wordAt } from "../../src/renderer/src/spelling";
 import { boundEditorTo, clickIn, typeText } from "../helpers/editor";
@@ -70,6 +71,18 @@ describe("a correction in a Note", () => {
     expect(read(editor)).toEqual(["Tides ", "receive|bold|highlight|link", " light daily"]);
     editor.commands.undo();
     expect(read(editor)).toEqual(["Tides ", "recieve|bold|highlight|link", " light daily"]);
+  });
+
+  // protects=#5207: a corrected word is the User's, as one typed over it is: no longer AI text, nor a waiting suggestion's word; fails_when=a word the User put right still counts as the AI's, or a Reject takes it
+  test("makes the word the User's, as typing over it does", () => {
+    for (const mark of [
+      { type: GENERATED_MARK },
+      { type: PROPOSAL_INSERT_MARK, attrs: { id: "one", request: "one" } },
+    ]) {
+      const editor = note(line(words("Tides recieve light", [mark])));
+      correctInNote(editor, "recieve", 7, "receive");
+      expect(read(editor)).toEqual([`Tides |${mark.type}`, "receive", ` light|${mark.type}`]);
+    }
   });
 
   // protects=words written above the word while its menu was open don't send the correction to another place; fails_when=the correction overwrites other words
