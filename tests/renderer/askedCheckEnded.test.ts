@@ -89,7 +89,10 @@ vi.stubGlobal("navigator", {
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useAppStore } = await import("../../src/renderer/src/store");
-const { rememberAsked, useAgentAsked } = await import("../../src/renderer/src/askedAgent");
+const { heardOwnAiStart, rememberAsked, useAgentAsked } = await import(
+  "../../src/renderer/src/askedAgent"
+);
+const { useAskable } = await import("../../src/renderer/src/askYourAiStore");
 const { setCheckProblem } = await import("../../src/renderer/src/checks");
 const { setMotionPreference } = await import("../../src/renderer/src/motion");
 setMotionPreference("off");
@@ -386,6 +389,40 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
       }),
     );
     expect(host.querySelector('[data-testid="checks-connect-ai"]')).toBeNull();
+  });
+
+  // protects=a check whose program is gone from the computer says so on the Note's card and leads to Settings while that AI is connected, and once it isn't, how to connect one (#5185); fails_when=the card takes a program that is gone for an AI the User disconnected, or the other way round
+  test("says the program of the AI asked is gone, until that AI is disconnected", async () => {
+    const { core, mind, host } = await setup();
+    vi.spyOn(core, "listAgentsToAsk").mockResolvedValue([]);
+    vi.spyOn(core, "listNoteAgents").mockResolvedValue([]);
+    const { pairing } = await act(() =>
+      core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+      }),
+    );
+    await vi.waitFor(() => expect(useAskable.getState().connectedByMind[mind.id]).toEqual([]));
+    await act(async () => {
+      heardOwnAiStart(mind.id, { kind: "problem", pairing, problem: "missing" });
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-asked"]')?.textContent).toBe(
+        translate("en", "noteAsk.problem.missing", { agent: "Claude Code" }),
+      ),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-open-settings"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="checks-connect-ai"]')).toBeNull();
+
+    await act(async () => {
+      await core.disconnectAgent(pairing.id);
+    });
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-connect-ai"]')).not.toBeNull(),
+    );
+    expect(host.querySelector('[data-testid="checks-asked"]')).toBeNull();
   });
 
   // protects=another AI goes on with the check of one the User disconnected (#5175); fails_when=the card still asks the disconnected one, or offers none
