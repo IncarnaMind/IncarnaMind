@@ -5,7 +5,8 @@ import { random } from "../random";
 import type { Said } from "./child";
 import { differences } from "./compare";
 import type { Fault } from "./faults";
-import { type Built, newFolder, start } from "./run";
+import { type Built, newFolder, REFUSED_WRITE, start, withoutSaid } from "./run";
+import type { View } from "./view";
 
 type Looked = Extract<Said, { said: "looked" }>;
 
@@ -100,12 +101,16 @@ export async function stoppedUpdate(
     problems.push(...stuckIn(again.said), ...stuckIn(last.said));
     const looked = lookedOf(last.said);
     if (!looked) problems.push(`It didn't open: ${last.errors}`);
-    else {
-      problems.push(
-        ...looked.wrong,
-        ...differences(looked.view, reference.looked?.view),
-        ...differences(counted(looked.rows), counted(reference.looked?.rows), "rows"),
-      );
+    else if (reference.looked) {
+      const { view } = looked;
+      const told = (each: View) =>
+        fault.kind === "stop" ? each : withoutSaid(each, view, [REFUSED_WRITE]);
+      const said = JSON.stringify(told(view)) !== JSON.stringify(view);
+      problems.push(...looked.wrong, ...differences(told(view), told(reference.looked.view)));
+      // A file that says it wasn't read has fewer rows until Retry reads it.
+      if (!said) {
+        problems.push(...differences(counted(looked.rows), counted(reference.looked.rows), "rows"));
+      }
     }
     return {
       at,

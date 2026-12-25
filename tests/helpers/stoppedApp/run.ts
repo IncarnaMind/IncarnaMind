@@ -254,14 +254,14 @@ export async function stoppedOnce(
 }
 
 /** A file whose reading a failing write ended says so, and Retry reads it. */
-const REFUSED_WRITE = /^failed: \S+ .*(?:disk is full|no space left|is locked|busy)/;
+export const REFUSED_WRITE = /^failed: \S+ .*(?:disk is full|no space left|is locked|busy)/;
 /** So does the one file being read, for the second time, as the app was stopped for the second time. */
 const STOPPED_TWICE = /^failed: app-stopped /;
 /** A request that couldn't go on says why, in the Note's conversation. */
 const FAILED_REQUEST = /^(.*) → failed \(\S+\): /;
 
 /** A view without what the app says went wrong, and rightly so, taken out of what is `there`. */
-function withoutSaid(view: View, there: View, said: readonly RegExp[]): View {
+export function withoutSaid(view: View, there: View, said: readonly RegExp[]): View {
   const files = Object.entries(there.documents)
     .filter(([, { status }]) => said.some((each) => each.test(status)))
     .map(([name]) => name);
