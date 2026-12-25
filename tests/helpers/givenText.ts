@@ -202,7 +202,9 @@ export async function openedFindings(
       documentIds: [documentId],
       limit: 20,
     });
-    const holds = passages.find((passage) => passage.text.split("\n").includes(own.raw));
+    const holds = passages.find((passage) =>
+      passage.text.split("\n").some((each) => each.trim() === own.raw.trim()),
+    );
     if (!holds) {
       say("not found", `${passages.length} Passages`);
       continue;

@@ -193,13 +193,14 @@ export function givenWorkbook(rng: Random): GivenSheets {
     ): { bottom: number; right: number } => {
       const regions = chance(0.2);
       const left = corner + (regions ? 1 : 0);
-      const years = chance(0.25);
       const width = 1 + upTo(4);
       const two = width >= 4 && chance(0.4);
       const kinds = Array.from({ length: width }, () =>
         pick(["figure", "figure", "figure", "figure", "date", "time", "words"] as const),
       );
       kinds[0] = "figure";
+      // One year above one column may be a row's own value (#2373): only two or more head columns.
+      const years = chance(0.25) && kinds.filter((kind) => kind === "figure").length > 1;
       const heads = kinds.map((kind, at) =>
         kind === "date"
           ? words.dates
