@@ -3941,7 +3941,9 @@
       [data-scope-kind="all"] .note-ask-scope-name {
         min-width: min(2em, 100%);
       }
-      .note-ask-scope-tail {
+      /* Of the words left once the noun is gone, the last give way: no other part of it can. */
+      .note-ask-scope-tail,
+      .note-ask-scope-suffix:nth-last-child(1 of .note-ask-scope-suffix) {
         flex: 0 1 auto;
         min-width: 0;
         overflow: hidden;
