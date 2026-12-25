@@ -1,10 +1,24 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { SecretsFileDamagedError } from "../../src/core";
 import { createFileKeychain, SECRETS_FILE } from "../../src/main/secretsFile";
+import { settingSaveMessage } from "../../src/renderer/src/errors";
+import { translate } from "../../src/shared/i18n";
 import { createFakeCipher, createLegacyCipher } from "../helpers/cipher";
 import { createTempDataFolder } from "../helpers/core";
+
+const held = vi.hoisted(() => ({ reads: 0 }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const readFile = (...args: Parameters<typeof real.readFile>) => {
+    if (held.reads === 0) return real.readFile(...args);
+    held.reads -= 1;
+    const words = `EBUSY: resource busy or locked, open '${String(args[0])}'`;
+    return Promise.reject(Object.assign(new Error(words), { code: "EBUSY" }));
+  };
+  return { ...real, readFile };
+});
 
 const SECRET = "sk-test-0123456789-very-secret";
 
@@ -141,5 +155,22 @@ describe("The secrets file behind the Keychain adapter", () => {
 
     await expect(keychain.get("token")).rejects.toBeInstanceOf(SecretsFileDamagedError);
     await expect(keychain.set("token", SECRET)).rejects.toBeInstanceOf(SecretsFileDamagedError);
+  });
+
+  // protects=a secrets file another program has open for a moment is said to be in use, and keeps its secrets (#5195); fails_when=it is called damaged, so that the User deletes it, or a save writes over what couldn't be read
+  test("one another program holds is in use, not damaged", async () => {
+    const file = join(await createTempDataFolder(), SECRETS_FILE);
+    const keychain = createFileKeychain(file, createFakeCipher());
+    await keychain.set("token", SECRET);
+
+    held.reads = 2;
+    await expect(keychain.get("token")).rejects.toThrow(/^EBUSY/);
+    const refused = await keychain.set("other", "sk-other").catch((error: unknown) => error);
+    expect(
+      settingSaveMessage(refused, "API key", (key, params) => translate("en", key, params)),
+    ).toBe(`Couldn’t save “API key”: another program is using ${file}.`);
+
+    await keychain.set("other", "sk-other");
+    expect(await keychain.get("token")).toBe(SECRET);
   });
 });
