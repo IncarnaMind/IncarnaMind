@@ -124,11 +124,9 @@ export function AskedCheckLine({
     agents !== null &&
     ![...agents, ...noteAgents].some((each) => each.id === agent.id) &&
     connected?.find((each) => each.id === agent.id);
-  const offered =
-    (cantRead || (background === true && anotherCanCheck(problem))) && can.length > 0;
+  const offered = (cantRead || (background === true && anotherCanCheck(problem))) && can.length > 0;
   const onContinue = inNote || cantRead ? undefined : () => inItsApp(agent, true);
-  const sharedText =
-    state === "failed" && !cantRead ? asked.asked.problem?.sharedText : undefined;
+  const sharedText = state === "failed" && !cantRead ? asked.asked.problem?.sharedText : undefined;
   const before = sharedText
     ? countItAction(sharedText, t, () => void ask(agent))
     : problem === "no-documents"
