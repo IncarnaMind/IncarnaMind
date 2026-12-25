@@ -2786,12 +2786,12 @@ export function createDocuments(options: DocumentsOptions) {
   const checkHybrid = hybridSearch(checkKeywordSearch);
 
   /** The live Document whose file is to be opened, checked against the disk first. */
-  async function openablePath(idInput: unknown): Promise<DocumentRow> {
+  async function openablePath(idInput: unknown, inBackground = false): Promise<DocumentRow> {
     const id = parseId(idInput);
     const before = find(id);
     if (!before) throw new NotFoundError({ key: "error.document.notFound" });
     // A file is looked at again when it is opened: it may have changed, moved or gone.
-    await library.lookAgain(id);
+    await library.lookAgain(id, inBackground);
     const row = find(id);
     if (!row) throw new NotFoundError({ key: "error.document.notFound" });
     if (row.file_status === "missing")
@@ -4314,8 +4314,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /** The path of a live Document's file, checked to be there, to open in another app. */
-    async filePath(idInput: unknown): Promise<string> {
-      return (await openablePath(idInput)).path;
+    async filePath(idInput: unknown, inBackground = false): Promise<string> {
+      return (await openablePath(idInput, inBackground)).path;
     },
 
     /**

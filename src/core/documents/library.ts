@@ -1830,9 +1830,10 @@ export function createLibrary(options: LibraryOptions) {
 
     /**
      * Compares one Document's file with what was read of it, beside any pass under way: a changed
-     * one is queued to be read. One gone, or in a paused Linked folder, is left to a pass.
+     * one is queued to be read. One gone, or in a paused Linked folder, is left to a pass. With
+     * `inBackground`, for work the User doesn't wait for, its writes are such ones too.
      */
-    async lookAgain(documentId: string): Promise<void> {
+    async lookAgain(documentId: string, inBackground = false): Promise<void> {
       const row = documentById(documentId);
       if (!row) return;
       const owner = ownerOf(row.path) ?? null;
@@ -1842,6 +1843,7 @@ export function createLibrary(options: LibraryOptions) {
       try {
         const changes: Changes = {
           ...noChanges(),
+          ...(inBackground && { write: (run) => db.background(run) }),
           notQueued: (path) => request({ paths: [path] }),
         };
         const file = await foundAt(row.path, row.kind as DocumentKind, info, owner, row.vault_root);

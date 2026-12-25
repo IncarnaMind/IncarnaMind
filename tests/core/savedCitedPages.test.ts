@@ -8,7 +8,7 @@ import { cpSync, readdirSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   type CapturePage,
   CITED_PAGE_SLICES_FOLDER,
@@ -24,6 +24,7 @@ import { answerEnded, citingModel } from "../helpers/citations";
 import { PNG, savedPage } from "../helpers/citedPages";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, sha256, writeSourceFile } from "../helpers/documents";
+import { lock, standing } from "../helpers/lockedDatabase";
 import { transcribingCore } from "../helpers/transcription";
 
 const SPRING = "Spring tides happen at new moon and at full moon.";
@@ -323,6 +324,43 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
     await next.reconcileDocuments();
     await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ image_type: "image/png" }]));
     next.close();
+  });
+
+  // protects=a cited page whose file has to be looked at again is drawn once another program lets go of the database, the app going on meanwhile; fails_when=each try to draw it holds the app for five seconds, or it isn't drawn in that start
+  test("a page of a file looked at again waits for another program without holding the app (#5195)", async () => {
+    const viewer = fakeViewer();
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    viewer.hold();
+    const { core, dataDir, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage: viewer.capturePage },
+    );
+    await askInCall(core, meeting.id, "When are spring tides?");
+    await vi.waitFor(() => expect(viewer.asked).toHaveLength(1));
+    core.close();
+    viewer.release();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run("UPDATE documents SET file_mtime_ms = NULL");
+    db.close();
+
+    const next = startCore(dataDir, { capturePage: viewer.capturePage });
+    onTestFinished(() => next.close());
+    const free = lock(join(dataDir, DATABASE_FILE));
+    const stood = standing();
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(liveRows(dataDir)).toMatchObject([{ image_type: null }]);
+    expect(stood()).toBeLessThan(3_000);
+    free();
+    await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ image_type: "image/png" }]), {
+      timeout: 20_000,
+    });
   });
 
   // protects=a cited page whose drawing stops the app is drawn at one more start, and then its file waits for Retry; fails_when=its file is opened at every start

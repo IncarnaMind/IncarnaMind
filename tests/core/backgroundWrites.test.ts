@@ -1,7 +1,6 @@
 /** Writes nobody waits for, while another program holds the database locked (#5195). */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import { heldByAnotherProcess, openDatabase } from "../../src/core/storage";
@@ -13,33 +12,12 @@ import {
   watchFoldersForReal,
 } from "../helpers/core";
 import { shortRests } from "../helpers/fullDisk";
+import { lock, standing } from "../helpers/lockedDatabase";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { paragraph, wordFile } from "../helpers/word";
 
 afterEach(() => vi.restoreAllMocks());
-
-/** Holds the database locked, as another program does, until the answer is called. */
-function lock(file: string): () => void {
-  const other = new DatabaseSync(file);
-  onTestFinished(() => {
-    if (other.isOpen) other.close();
-  });
-  other.exec("BEGIN IMMEDIATE");
-  return () => other.close();
-}
-
-/** The longest the app has given nothing else a turn, in milliseconds. */
-function standing(): () => number {
-  let last = performance.now();
-  let longest = 0;
-  const beat = setInterval(() => {
-    longest = Math.max(longest, performance.now() - last);
-    last = performance.now();
-  }, 20);
-  onTestFinished(() => clearInterval(beat));
-  return () => longest;
-}
 
 function refused(write: () => unknown): { byLock: boolean; ms: number } {
   const began = performance.now();

@@ -181,7 +181,7 @@ export function setupDocuments(ctx: Stage3) {
       retention,
       background,
       document: (id) => documents.getMany([id])[0] ?? null,
-      filePath: (id) => documents.filePath(id),
+      filePath: (id) => documents.filePath(id, true),
       openings: documents.openings,
       drawPdf: async (documentId, file, contentHash, pages, signal) =>
         documentCitedPages(file, contentHash, pages, signal, await pdfPasswords.of(documentId)),
