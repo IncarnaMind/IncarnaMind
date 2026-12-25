@@ -179,6 +179,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(button).toHaveAttribute("aria-label", words.menu);
     expect(await inside(button, cell)).toBe(true);
     const clickCell = async (target: Locator) => {
+      // Presses on one place within half a second would be a triple click, which selects the cell.
+      await pointAndClick(window, table.locator("tr").last().locator("td").first());
       await pointAndClick(window, target);
       await expect.poll(() => inside(button, target)).toBe(true);
     };
