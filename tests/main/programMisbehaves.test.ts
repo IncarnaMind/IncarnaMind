@@ -93,7 +93,7 @@ describe.each(PROGRAMS)("%s", (program) => {
 type Befalls = [on: string | number, what: Fault["what"], pick?: number];
 
 describe("what broke it once, or may never", () => {
-  // protects=an answer whose whole message Codex sent damaged, or without its words, is the words that came as it wrote them once Codex says the turn is complete, and those of a request that failed where it never does; a program that closes its output while it runs on ends its request at once; a check whose file is deleted before the program's first word gives the press its answer; and a check's result cut on its way is never taken; fails_when=an answer the User watched come turns empty, or half of one reads as finished, a request waits out the minutes of a silent program, a press of Check never ends, or half a report marks a sentence
+  // protects=an answer whose whole message Codex sent damaged, or without its words, is the words that came as it wrote them once Codex says the turn is complete, and those of a request that failed where it never does; a program that closes its output while it runs on ends its request at once; a check whose file is deleted before the program's first word gives the press its answer; a check's result cut on its way is never taken; and words the User rewrote after the program read them stay theirs; fails_when=an answer the User watched come turns empty, or half of one reads as finished, a request waits out the minutes of a silent program, a press of Check never ends, half a report marks a sentence, or a change replaces words its program never read
   it.each<[Program, Work, Befalls[], string, string | null, string?]>([
     ["codex", "question", [["says", "leaves a field out", 0]], "landed", null, REPLY],
     ["codex", "question", [["says", "leaves a field out", 6]], "landed", null, REPLY],
@@ -112,6 +112,7 @@ describe("what broke it once, or may never", () => {
     ["codex", "file check", [["thread", "has its Note deleted"]], "failed", "access"],
     ["codex", "file check", [[1, "dies with a call half sent"]], "failed", "failed"],
     ["claude-code", "note check", [[1, "dies with a call half sent"]], "failed", "failed"],
+    ["codex", "writing", [[1, "calls for a changed Note"]], "landed", null, REPLY],
   ])("%s, %s: %j ends as %s, %s", async (program, work, befalls, state, problem, reply) => {
     await expect(broken(program, work, befalls)).resolves.toMatchObject({
       state,

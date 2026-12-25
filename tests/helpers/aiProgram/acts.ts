@@ -16,6 +16,8 @@ export const REPLY = "Station 1 logged 11 high tides — 十一次。";
 
 /** What one check's program said, over all its runs. */
 export class Said {
+  /** It has read the Note it is to change. */
+  read = false;
   reports = 0;
   refusals = 0;
   /** The sentences it reported as supported, with a Citation. */
@@ -32,21 +34,24 @@ const question = (): Act => async (talk) => {
   await talk.end();
 };
 
-const writing = (): Act => async (talk) => {
-  const mindId = mindIdIn(talk.prompt);
-  const { given } = await talk.call("read_mind", { mindId, named: true });
-  const second = String(given.markdown ?? "")
-    .split("\n")
-    .find((line) => line.includes("station 2"));
-  const paragraph = second?.match(/¶\d+/)?.[0] ?? "¶2";
-  await talk.call("propose_changes", {
-    mindId,
-    version: given.version,
-    changes: [{ paragraph, text: NEW_LINE }],
-  });
-  await talk.say(REPLY);
-  await talk.end();
-};
+const writing =
+  (said: Said): Act =>
+  async (talk) => {
+    const mindId = mindIdIn(talk.prompt);
+    const { given } = await talk.call("read_mind", { mindId, named: true });
+    said.read = true;
+    const second = String(given.markdown ?? "")
+      .split("\n")
+      .find((line) => line.includes("station 2"));
+    const paragraph = second?.match(/¶\d+/)?.[0] ?? "¶2";
+    await talk.call("propose_changes", {
+      mindId,
+      version: given.version,
+      changes: [{ paragraph, text: NEW_LINE }],
+    });
+    await talk.say(REPLY);
+    await talk.end();
+  };
 
 const check =
   (said: Said): Act =>

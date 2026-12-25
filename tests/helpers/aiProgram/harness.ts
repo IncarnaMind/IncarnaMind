@@ -336,6 +336,8 @@ export async function startWorld(program: Program) {
     /** Its paragraphs, as the User last wrote them. */
     text: string[];
     deleted: boolean;
+    /** They rewrote the paragraph the program had read: nothing of its own may land on that. */
+    held: boolean;
   }
 
   /** One request typed at the Note's foot, and what the window hears until it ends. */
@@ -408,13 +410,14 @@ export async function startWorld(program: Program) {
       });
       await mind.client.settled();
       const written = textOf(mind.client);
-      const whole = mind.text.map((text, at) => (at === 1 ? NEW_LINE : text));
+      const whole = mind.text.map((text, at) => (at === 1 && !mind.held ? NEW_LINE : text));
       if (work !== "writing" || written.join("\n") !== whole.join("\n"))
         broken.push(`the Note holds part of a change: ${JSON.stringify(written)}`);
       await app.core.undoAskedChanges(done?.undoId ?? "");
       await mind.client.settled();
     }
-    if (!asWritten(shownWithChanges(mind.client), mind.text, mind.waits || mind.deleted))
+    const mayWait = (mind.waits || mind.deleted) && !mind.held;
+    if (!asWritten(shownWithChanges(mind.client), mind.text, mayWait))
       broken.push(`the User's words changed: ${JSON.stringify(shownWithChanges(mind.client))}`);
     return { broken, end, problem: end.problem };
   }
@@ -427,7 +430,7 @@ export async function startWorld(program: Program) {
       LINES.map((line) => note(line)),
     );
     await client.settled();
-    return { mindId: mind.id, client, text: [...LINES], waits: false, deleted: false };
+    return { mindId: mind.id, client, text: [...LINES], waits: false, deleted: false, held: false };
   }
 
   /** The User writes another line of the Note while the program works. */
@@ -503,14 +506,19 @@ export async function startWorld(program: Program) {
         mind.deleted = true;
         await app.core.deleteMind(mind.mindId);
       },
-      change: () => writeOver(mind, 2, `${SECRET} station 3 was moved inland.`),
+      async change() {
+        mind.held = said.read;
+        await writeOver(mind, 1, `${SECRET} station 2 was moved inland.`);
+      },
       async stop() {
         const turn = [...turns.values()].findLast(({ mindId }) => mindId === mind.mindId);
         if (turn) await app.core.stopInNote(turn.conversationId);
       },
     });
-    reset(faults, ACTS[work](new Said()));
+    const said = new Said();
+    reset(faults, ACTS[work](said));
     const { broken, end, problem } = await asked(mind, work);
+    mind.held = false;
     const met = request;
     broken.push(...afterChange(end?.state ?? "refused", problem));
     broken.push(...rightReason(met, end?.state ?? "refused", problem));
