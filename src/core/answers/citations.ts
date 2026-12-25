@@ -56,7 +56,7 @@ import { readableQuote, readableQuoteText } from "../../shared/readableQuote";
 import { type LinePart, markWords, partsOf, speakerMark, speakerOf } from "../../shared/speakers";
 import { foldRadicals, normaliseText } from "../../shared/text";
 import { TURN_PAUSE_MS } from "../../shared/transcriptTurns";
-import { parseCueTarget, sameRun, transcriptCueLines } from "../../shared/units";
+import { parseCueTarget, repeatedLines, sameRun, transcriptCueLines } from "../../shared/units";
 import {
   type ChangedQuote,
   type Citation,
@@ -78,7 +78,7 @@ import {
 } from "../api";
 import type { CitationSource, DocumentDate } from "../documents";
 import { BOILERPLATE_PARAMETERS } from "../documents/boilerplate";
-import { HEADER_ROWS } from "../documents/formats/grid";
+import { HEADER_ROWS } from "../documents/formats/sheetHeadings";
 import { laidOut, type PageText } from "../documents/passages";
 import { unsureSpansIn } from "../documents/scan/layout";
 import type { WindowedPassage } from "../documents/search";
@@ -2180,7 +2180,7 @@ export function createCitationSession(
           unit.kind === "rows" &&
           (unit.label?.sheet ?? null) === sheet &&
           (unit.label?.rows ?? [])
-            .slice(unit.label?.header ? 1 : 0)
+            .slice(repeatedLines(unit.label))
             .some((row) => row <= HEADER_ROWS),
       );
     heads.set(key, units);

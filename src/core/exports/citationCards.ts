@@ -28,6 +28,7 @@ import { shownSpeaker } from "../../shared/speakers";
 import {
   anchorsOf,
   columnName,
+  headingRows,
   parseCellRef,
   parseCueTarget,
   type UnitText,
@@ -41,7 +42,7 @@ import type {
 } from "../api";
 import { gateCitation, type WallGate } from "../checkRecord/wallGate";
 import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
-import { looksLikeHeader } from "../documents/formats/grid";
+import { looksLikeHeader } from "../documents/formats/sheetHeadings";
 import type { Language } from "../language";
 import { readFrom } from "./readFrom";
 
@@ -340,7 +341,7 @@ function cellsOf(
     for (const anchor of anchorsOf(unit)) {
       values.set(anchor.target, unit.text.slice(anchor.start, anchor.end));
     }
-    if (unit.label?.header) header = unit.label.rows?.[0] ?? null;
+    header = headingRows(unit.label).at(-1) ?? header;
   }
   const cited = new Set(anchorsCovered(units, ranges).map((covered) => covered.target));
   const cells = [...cited].flatMap((target) => {

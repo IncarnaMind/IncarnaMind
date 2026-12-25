@@ -20,7 +20,7 @@ import { extractCsv, parseCsv } from "../../src/core/documents/formats/csv";
 import { extractDocx, MAX_SECTION_CHARS } from "../../src/core/documents/formats/docx";
 import { ExtractionError } from "../../src/core/documents/formats/errors";
 import { BLOCK_CHARACTERS, holdsFigure, MAX_ROWS } from "../../src/core/documents/formats/grid";
-import { formatNumber } from "../../src/core/documents/formats/numbers";
+import { formatNumber } from "../../src/core/documents/formats/numberText";
 import { extractPptx, imageDataUrl } from "../../src/core/documents/formats/pptx";
 import { lineUnits, markdownUnits } from "../../src/core/documents/formats/text";
 import { extractXlsx, readWorkbook } from "../../src/core/documents/formats/xlsx";

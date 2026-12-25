@@ -77,8 +77,13 @@ export interface UnitLabel {
   rows?: number[];
   /** rows: the sheet's first column (from 0): each line lists the cells from it, tab-separated. */
   column?: number;
-  /** rows: the Unit's first line repeats the sheet's header row, for context. */
+  /**
+   * rows: the Unit's first line repeats its table's header row, for context. Lines before the
+   * Unit's own rows may also repeat a merged cell that names the first of them (`repeatedLines`).
+   */
   header?: boolean;
+  /** rows: the rows that head its table's columns, outermost first, repeated in it or its own. */
+  headings?: number[];
   /** page: a scanned page, whose text was read from its picture (#397), not taken from the PDF. */
   scan?: UnitScan;
   /**
@@ -370,6 +375,22 @@ export function parseCellRef(ref: string): { column: number; row: number } | nul
   }
   return { column: column - 1, row: Number(match[2]) };
 }
+
+/** How many lines at the start of a block of rows repeat rows above it: headings and merged cells. */
+export function repeatedLines(label: UnitLabel | null | undefined): number {
+  const from = label?.from ?? 0;
+  const own = (label?.rows ?? []).findIndex((row) => row >= from);
+  return Math.max(own, 0);
+}
+
+/** The rows that head the columns of a block of rows, outermost first. */
+export function headingRows(label: UnitLabel | null | undefined): readonly number[] {
+  return label?.headings ?? (label?.header ? (label.rows ?? []).slice(0, 1) : []);
+}
+
+/** Whether a line of a block of rows repeats only the merged cells of a row above it. */
+export const repeatsMerged = (label: UnitLabel | null | undefined, line: number): boolean =>
+  line < repeatedLines(label) && !headingRows(label).includes(label?.rows?.[line] ?? 0);
 
 /**
  * The anchors of a block of rows: one per non-empty cell, from its text. Each

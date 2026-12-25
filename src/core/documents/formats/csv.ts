@@ -1,7 +1,7 @@
 /**
  * CSV → one sheet of cells, and Units of blocks of rows (see ./grid).
  * RFC 4180: quoted fields, doubled quotes, CRLF or LF line ends; the
- * delimiter is a comma, or a tab or semicolon when the first line says so.
+ * delimiter is a comma, tab, semicolon or bar, whichever parts its first rows alike.
  * Values stay as written. Past `MAX_ROWS` rows or `MAX_CELLS` cells, reading
  * stops and the sheet says it was cut short. Ported from the office-formats spike.
  */
@@ -12,11 +12,30 @@ import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Workbook } from "./grid
 
 const NUMBER = /^[-+]?[£$€¥]?\(?\d[\d,]*(?:\.\d+)?\)?%?$/;
 
+const DELIMITERS = ["\t", ";", "|", ","];
+/** How much of a file its delimiter is read from. */
+const SAMPLE_ROWS = 20;
+const SAMPLE_CHARACTERS = 65_536;
+
+/**
+ * The delimiter that parts the most of the first rows into the same number of cells, the more cells
+ * the better: a title above the header has one, and a cell may hold another's character (#5198).
+ */
 function delimiterOf(text: string): string {
-  const first = text.slice(0, text.indexOf("\n") >>> 0);
-  if (first.includes("\t")) return "\t";
-  if (first.includes(";") && !first.includes(",")) return ";";
-  return ",";
+  const sample = text.slice(0, SAMPLE_CHARACTERS);
+  let best = { delimiter: ",", rows: 0, cells: 1 };
+  for (const delimiter of DELIMITERS) {
+    if (!sample.includes(delimiter)) continue;
+    const rowsOf = new Map<number, number>();
+    for (const row of splitRows(sample, delimiter, SAMPLE_ROWS, SAMPLE_CHARACTERS).rows)
+      if (row.some((cell) => cell !== ""))
+        rowsOf.set(row.length, (rowsOf.get(row.length) ?? 0) + 1);
+    const [cells = 1, rows = 0] =
+      [...rowsOf].sort((one, other) => other[1] - one[1] || other[0] - one[0])[0] ?? [];
+    if (cells > 1 && (rows > best.rows || (rows === best.rows && cells > best.cells)))
+      best = { delimiter, rows, cells };
+  }
+  return best.delimiter;
 }
 
 /** The rows of a CSV text, at most `maxRows` (and about `maxCells` cells), and whether there were more. */
@@ -25,7 +44,18 @@ export function parseCsv(
   maxRows = MAX_ROWS,
   maxCells = MAX_CELLS,
 ): { rows: string[][]; truncated: boolean } {
-  const delimiter = delimiterOf(text);
+  // Excel reads the delimiter from such a first line, and doesn't show it.
+  const said = /^"?sep=([^"\r\n])"?(?:\r\n?|\n)/i.exec(text);
+  const body = said ? text.slice(said[0].length) : text;
+  return splitRows(body, said?.[1] ?? delimiterOf(body), maxRows, maxCells);
+}
+
+function splitRows(
+  text: string,
+  delimiter: string,
+  maxRows: number,
+  maxCells: number,
+): { rows: string[][]; truncated: boolean } {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";

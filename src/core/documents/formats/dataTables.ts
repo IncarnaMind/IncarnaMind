@@ -1,12 +1,22 @@
 /** The tables of a page that hold its data (#5152): an article found without one of them isn't all the page says. */
 import type { parseHTML } from "linkedom";
+import { CJK } from "../../../shared/text";
+
+const CJK_LETTER = new RegExp(`[${CJK}]`, "u");
 
 type Page = Pick<ReturnType<typeof parseHTML>["document"], "querySelectorAll">;
 
 export const squeezed = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, "");
 
+/** Letters and digits; a CJK character counts as three. */
+export function letters(text: string): number {
+  let count = 0;
+  for (const letter of text.match(/[\p{L}\p{N}]/gu) ?? []) count += CJK_LETTER.test(letter) ? 3 : 1;
+  return count;
+}
+
 /** Its menus, its footer, a list of its cookies, a calendar of its posts. */
-const ABOUT_THE_SITE = [
+export const ABOUT_THE_SITE = [
   "nav, footer, dialog, [role=navigation], [role=dialog], [role=alertdialog], #wp-calendar",
   ...["cookie", "consent"].flatMap((name) => [`[id*=${name} i]`, `[class*=${name} i]`]),
 ].join(", ");
@@ -28,7 +38,7 @@ export function dataTables(page: Page): string[] {
   });
 }
 
-const HIDDEN = [
+export const HIDDEN = [
   "[hidden]",
   ...["display:none", "display: none", "visibility:hidden", "visibility: hidden"].map(
     (style) => `[style*="${style}" i]`,

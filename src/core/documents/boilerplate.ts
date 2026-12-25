@@ -1,8 +1,11 @@
 /**
- * Running headers, footers and page numbers: lines repeated at the top or the
- * bottom of many pages of a PDF. They are removed from each page before the
- * pages are joined, so a sentence that runs across a page break reads on
- * without them. Processing removes them before building Passages and stores
+ * Running headers, footers and page numbers: lines at the top or the bottom of
+ * many pages of a PDF, the same on each but for the page's own number, which
+ * goes up with the pages. A line whose other figures differ is the page's own
+ * text ("Total 1,204.50" at the foot of every invoice). They are removed from
+ * each page before the pages are joined, so a sentence that runs across a page
+ * break reads on without them, and each is still read once: its words may
+ * stand nowhere else (#5198). Processing removes them before building Passages and stores
  * the pages as they are then (see `document_pages`), and the Citation check
  * reads those stored pages: both join the same text. Pure: it runs in the
  * processing worker and in tests.
@@ -34,30 +37,127 @@ export const BOILERPLATE_PARAMETERS: BoilerplateParameters = {
 };
 
 const ROMAN_NUMERAL = /^[ivxlcdm]+\.?$/;
+const ROMAN_DIGITS: Readonly<Record<string, number>> = {
+  i: 1,
+  v: 5,
+  x: 10,
+  l: 50,
+  c: 100,
+  d: 500,
+  m: 1000,
+};
 
-/**
- * What a line is compared by: normalised, lowercased, with every number as
- * "#", so "Page 3 of 40" and "Page 4 of 40" are the same line, as are the bare
- * page numbers "3" and "iv". Null for an empty or a long line.
- */
-function keyOf(line: string, maxLength: number): string | null {
-  const normalised = normaliseText(line).toLowerCase();
-  if (!normalised || normalised.length > maxLength) return null;
-  return ROMAN_NUMERAL.test(normalised) ? "#" : normalised.replace(/\p{N}+/gu, "#");
+/** The least pages one running line stands on, chapter by chapter. */
+const LEAST_REPEATS = 3;
+/** How many pages on that hold the line it is compared with: a table's figure may stand between. */
+const PAGES_COMPARED = 2;
+
+function romanNumber(text: string): number {
+  const digits = [...text.replace(".", "")].map((digit) => ROMAN_DIGITS[digit] ?? 0);
+  return digits.reduce(
+    (sum, digit, at) => (digit < (digits[at + 1] ?? 0) ? sum - digit : sum + digit),
+    0,
+  );
 }
 
-/** The non-empty lines at each end of a page: up to `count` from the top and from the bottom. */
-function edgeLinesOf(lines: readonly string[], count: number): string[] {
-  const filled = lines.filter((line) => line.trim() !== "");
+/** A line at a page's edge: its words with every number as "#", and its numbers in order. */
+interface EdgeLine {
+  page: number;
+  words: string;
+  numbers: number[];
+  /** Its numbers that go up with the pages; null until it is found to repeat. */
+  counting: Set<number> | null;
+}
+
+/** Null for an empty or a long line. */
+function edgeLineOf(line: string, page: number, maxLength: number): EdgeLine | null {
+  const normalised = normaliseText(line).toLowerCase();
+  if (!normalised || normalised.length > maxLength) return null;
+  if (ROMAN_NUMERAL.test(normalised))
+    return { page, words: "#", numbers: [romanNumber(normalised)], counting: null };
+  return {
+    page,
+    words: normalised.replace(/\p{N}+/gu, "#"),
+    numbers: (normalised.match(/\p{N}+/gu) ?? []).map(Number),
+    counting: null,
+  };
+}
+
+/**
+ * Marks two lines of the same words as one running line, when each number is the same in both or
+ * goes up with the pages: by one a page, or by two where a sheet holds two pages.
+ */
+function compare(one: EdgeLine, next: EdgeLine): void {
+  const pages = next.page - one.page;
+  const steps = one.numbers.map((number, at) => (next.numbers[at] ?? Number.NaN) - number);
+  const counting = steps.flatMap((step, at) => (step === 0 ? [] : [at]));
+  const step = steps[counting[0] ?? 0] ?? 0;
+  if (counting.some((at) => steps[at] !== step)) return;
+  if (step !== 0 && step !== pages && !(step === 2 * pages && counting.length > 1)) return;
+  for (const line of [one, next]) line.counting = new Set([...(line.counting ?? []), ...counting]);
+}
+
+/** What a running line says apart from the page's own number. */
+const saidBy = ({ words, numbers, counting }: EdgeLine): string => {
+  let at = 0;
+  return words.replace(/#/g, () => {
+    const index = at++;
+    return counting?.has(index) ? "#" : `${numbers[index]}`;
+  });
+};
+
+/** A running line that is only the page's number: "- 3 -", "Page 3 of 40", "第 3 页 共 40 页". */
+const ONLY_NUMBERS = /^(?:page|p|of|第|页|頁|共|[^\p{L}])*$/u;
+const isOnlyNumber = (line: EdgeLine): boolean =>
+  (line.counting?.size ?? 0) > 0 && ONLY_NUMBERS.test(line.words);
+
+/** The running lines among the lines at the pages' edges. */
+function runningLines(lines: readonly EdgeLine[], needed: number): Set<EdgeLine> {
+  const byWords = Map.groupBy(lines, (line) => line.words);
+  const running = new Set<EdgeLine>();
+  for (const same of byWords.values()) {
+    const byPage = [...Map.groupBy(same, (line) => line.page).values()];
+    if (byPage.length < needed) continue;
+    byPage.forEach((own, at) => {
+      for (const later of byPage.slice(at + 1, at + 1 + PAGES_COMPARED))
+        for (const one of own) for (const next of later) compare(one, next);
+    });
+    const repeated = same.filter((line) => line.counting !== null);
+    const pagesOf = (each: readonly EdgeLine[]) => new Set(each.map((line) => line.page)).size;
+    if (pagesOf(repeated) < needed) continue;
+    for (const said of Map.groupBy(repeated, saidBy).values())
+      if (pagesOf(said) >= LEAST_REPEATS) for (const line of said) running.add(line);
+  }
+  return running;
+}
+
+/** The non-empty lines at each end of a page, by index: up to `count` from the top and from the bottom. */
+function edgesOf(lines: readonly string[], count: number): number[] {
+  const filled = lines.flatMap((line, at) => (line.trim() !== "" ? [at] : []));
   if (filled.length <= count * 2) return filled;
   return [...filled.slice(0, count), ...filled.slice(-count)];
 }
 
+/** Whether a line is the "Page N" a deposition's printed lines are cited by. */
+function isDepositionMarker(page: PageText, line: string): boolean {
+  const match = /^Page\s+(\d+)$/i.exec(line.trim());
+  if (!match) return false;
+  const target = `deposition:page:${Number(match[1])}`;
+  return (page.anchors ?? []).some(
+    (anchor) =>
+      anchor.target === target && page.text.slice(anchor.start, anchor.end).trim() === line.trim(),
+  );
+}
+
+/** Whether a page's text stops inside a sentence, so that a line read after it would cut it. */
+const stopsMidSentence = (text: string): boolean => /[\p{L},，、-]\s*$/u.test(text);
+
 /**
  * The pages without their running headers, footers and page numbers: lines,
- * peeled from each edge of a page inwards, that repeat (numbers aside) at the
- * edges of enough of the Document's pages. A page made only of such lines
- * keeps them. Documents without pages are returned as they are.
+ * peeled from each edge of a page inwards, that run at the edges of enough of
+ * the Document's pages. Each stays on the first page where it cuts no sentence,
+ * a page's own number aside, and a page made only of such lines keeps them.
+ * Documents without pages are returned as they are.
  *
  * `starts`, when given, receives for each page it cuts where the kept text
  * begins in the page's own text, so a caller that holds offsets into it can
@@ -82,62 +182,78 @@ export function stripBoilerplate<Page extends PageText>(
   const withText = split.filter((lines) => lines.some((line) => line.trim() !== "")).length;
   const needed = Math.max(minPages, Math.ceil(withText * minShare));
 
-  // On how many pages each line appears at an edge.
-  const counts = new Map<string, number>();
-  for (const lines of split) {
-    const keys = new Set<string>();
-    for (const line of edgeLinesOf(lines, edgeLines)) {
-      const key = keyOf(line, maxLineLength);
-      if (key) keys.add(key);
+  const edges = split.map((lines, index) => {
+    const own = new Map<number, EdgeLine>();
+    for (const at of edgesOf(lines, edgeLines)) {
+      const line = edgeLineOf(lines[at] as string, pages[index]?.page ?? 0, maxLineLength);
+      if (line) own.set(at, line);
     }
-    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const boilerplate = new Set(
-    [...counts].filter(([, count]) => count >= needed).map(([key]) => key),
+    return own;
+  });
+  const running = runningLines(
+    edges.flatMap((own) => [...own.values()]),
+    needed,
   );
-  if (boilerplate.size === 0) return copy();
+  if (running.size === 0) return copy();
 
-  const isBoilerplate = (line: string) => {
-    const key = keyOf(line, maxLineLength);
-    return key !== null && boilerplate.has(key);
-  };
-  return pages.map((page, index) => {
-    const lines = split[index] as string[];
-    const isDepositionPageMarker = (line: string) => {
-      const match = /^Page\s+(\d+)$/i.exec(line.trim());
-      if (!match) return false;
-      const target = `deposition:page:${Number(match[1])}`;
-      return (page.anchors ?? []).some(
-        (anchor) =>
-          anchor.target === target &&
-          page.text.slice(anchor.start, anchor.end).trim() === line.trim(),
-      );
+  const kept = split.map((lines, index) => {
+    const page = pages[index] as Page;
+    const runs = (at: number) => {
+      const line = edges[index]?.get(at);
+      return line !== undefined && running.has(line) && !isDepositionMarker(page, lines[at] ?? "");
     };
     let start = 0;
     let end = lines.length;
-    for (let peeled = 0; start < end && peeled < edgeLines; ) {
-      const line = lines[start] as string;
-      if (line.trim() === "") start++;
-      else if (isBoilerplate(line) && !isDepositionPageMarker(line)) {
-        start++;
-        peeled++;
-      } else break;
+    for (let peeled = 0; start < end && peeled < edgeLines; start++) {
+      if (lines[start]?.trim() === "") continue;
+      if (!runs(start)) break;
+      peeled++;
     }
-    for (let peeled = 0; end > start && peeled < edgeLines; ) {
-      const line = lines[end - 1] as string;
-      if (line.trim() === "") end--;
-      else if (isBoilerplate(line) && !isDepositionPageMarker(line)) {
-        end--;
-        peeled++;
-      } else break;
+    for (let peeled = 0; end > start && peeled < edgeLines; end--) {
+      if (lines[end - 1]?.trim() === "") continue;
+      if (!runs(end - 1)) break;
+      peeled++;
     }
-    const kept = lines.slice(start, end).join("\n");
     // A page with nothing but such lines keeps them: they may be all it says ("Page 3 of 40").
-    if (kept.trim() === "") return { ...page };
+    return start < end
+      ? { start, end, whole: false }
+      : { start: 0, end: lines.length, whole: true };
+  });
+
+  const midSentence = kept.map(({ start, end }, index) =>
+    stopsMidSentence((split[index] ?? []).slice(start, end).join("\n")),
+  );
+  const places = edges.flatMap((own, index) =>
+    [...own].flatMap(([at, line]) =>
+      running.has(line) ? [{ index, at, said: saidBy(line), line }] : [],
+    ),
+  );
+  for (const same of Map.groupBy(places, (place) => place.said).values()) {
+    const read = ({ index, at }: (typeof same)[number]) => {
+      const { start = 0, end = 0 } = kept[index] ?? {};
+      return start <= at && at < end;
+    };
+    if (isOnlyNumber((same[0] as (typeof same)[number]).line) || same.some(read)) continue;
+    const cuts = ({ index, at }: (typeof same)[number]) => {
+      const { start = 0 } = kept[index] ?? {};
+      const before = at < start ? index - 1 : index;
+      const last = index === pages.length - 1 && at >= start;
+      return !last && midSentence[before] === true;
+    };
+    const { index, at } = same.find((place) => !cuts(place)) ?? (same[0] as (typeof same)[number]);
+    const { start, end } = kept[index] as (typeof kept)[number];
+    kept[index] = { start: Math.min(start, at), end: Math.max(end, at + 1), whole: false };
+  }
+
+  return pages.map((page, index) => {
+    const lines = split[index] as string[];
+    const { start, end, whole } = kept[index] as (typeof kept)[number];
+    if (whole) return { ...page };
+    const text = lines.slice(start, end).join("\n");
     // Where what is kept starts in the page's text, so a scanned page's anchors move with it.
     const from = lines.slice(0, start).reduce((sum, line) => sum + line.length + 1, 0);
-    const leading = kept.length - kept.trimStart().length;
+    const leading = text.length - text.trimStart().length;
     if (starts) starts[index] = from + leading;
-    return cutUnit(page, from + leading, from + kept.trimEnd().length);
+    return cutUnit(page, from + leading, from + text.trimEnd().length);
   });
 }

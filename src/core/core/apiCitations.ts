@@ -247,8 +247,7 @@ export function apiCitations(
         throw new InvalidInputError({ key: "error.cite.passage" });
       }
       const text = typeof input.text === "string" ? input.text : "";
-      const quote = citing.quoteFor(input.passageId, text);
-      return quote === null ? null : citing.citeQuote(input.passageId, quote);
+      return citing.citeBest(input.passageId, text);
     },
     searchEvidence: async (query, options) => {
       if (typeof query !== "string") throw new InvalidInputError("A search query must be text.");

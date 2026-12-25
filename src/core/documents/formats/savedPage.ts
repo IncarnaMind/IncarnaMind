@@ -7,28 +7,33 @@ import { Readability } from "@mozilla/readability";
 // The build with no canvas to look for, for the viewer's window too.
 import { parseHTML } from "linkedom/worker";
 import { escapeXml } from "../../../shared/escaping";
-import { CJK } from "../../../shared/text";
-import { dataTables, leavesOutTable, squeezed } from "./dataTables";
+import { dataTables, HIDDEN, leavesOutTable, letters, squeezed, withoutHidden } from "./dataTables";
 import { htmlTitle } from "./htmlTitle";
+import { openParts } from "./openParts";
 
-/** Less than this isn't an article; a CJK character counts as three letters. */
+/** Less than this isn't an article. */
 const LEAST_ARTICLE = 300;
 /** Of an article there is at least this part of the page's text. */
 const LEAST_SHARE = 0.25;
 
-const CJK_LETTER = new RegExp(`[${CJK}]`, "u");
 const NOT_TEXT = "script, style, noscript, template, svg";
 
-function letters(text: string): number {
-  let count = 0;
-  for (const letter of text.match(/[\p{L}\p{N}]/gu) ?? []) count += CJK_LETTER.test(letter) ? 3 : 1;
-  return count;
+/** The page as its reader sees it (#5198); null for one that hides nothing. */
+export function shownPage(source: string): string | null {
+  const page = parseHTML(/<html[\s>]/i.test(source) ? source : `<html><body>${source}`).document;
+  const opened = openParts(page);
+  const hidden = page.querySelectorAll(HIDDEN).length;
+  if (!opened && hidden === 0) return null;
+  return withoutHidden(page).toString();
 }
+
+export const savedPage = (source: string): string | null => articleOf(source) ?? shownPage(source);
 
 /** Null where the page is better read whole: hardly an article, or one that leaves out a table. */
 export function articleOf(source: string): string | null {
   const page = parseHTML(source).document;
   for (const element of Array.from(page.querySelectorAll(NOT_TEXT))) element.remove();
+  openParts(page);
   const whole = letters(page.body?.textContent ?? "");
   const tables = dataTables(page);
   const article = new Readability(page).parse();

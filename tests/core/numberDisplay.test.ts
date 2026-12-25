@@ -10,7 +10,7 @@ import {
   displayText,
   shortDatePattern,
 } from "../../src/core/documents/formats/numberDisplay";
-import { formatNumber } from "../../src/core/documents/formats/numbers";
+import { formatNumber } from "../../src/core/documents/formats/numberText";
 
 const show = (value: number, code: string | undefined, shortDate?: string) =>
   displayNumber(value, code, { shortDate }).text;

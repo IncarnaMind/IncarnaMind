@@ -24,13 +24,8 @@ import { putWorkedValues } from "../../workbooks/worked";
 import { ExtractionError } from "./errors";
 import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Sheet, type Workbook } from "./grid";
 import { displayNumber, displayText } from "./numberDisplay";
-import {
-  builtInFormat,
-  formatNumber,
-  generalNumber,
-  isDateFormat,
-  isoDateToSerial,
-} from "./numbers";
+import { builtInFormat, generalNumber, isDateFormat, isoDateToSerial } from "./numbers";
+import { formatNumber } from "./numberText";
 import { mainRootOf, OfficePackage, partOfType, relationshipOfType } from "./officePackage";
 import {
   cellIndex,
@@ -70,12 +65,21 @@ export const MAX_STREAMED_BYTES = 256 * 1024 * 1024;
 /** The furthest column the preview's layout follows formatting to. */
 const MAX_LAYOUT_COLUMNS = 512;
 
+/** A character XML can't hold as itself, or a line break some programs write: "_x000D_" (ECMA-376 22.9.2.19). */
+const unescaped = (text: string) =>
+  text.replace(/_x([0-9A-Fa-f]{4})_/g, (_, code: string) => {
+    const character = String.fromCharCode(Number.parseInt(code, 16));
+    return character < " " && !/\s/.test(character) ? "" : character;
+  });
+
 /** A rich-text string item's text: plain <t>, or runs <r><t>; phonetic hints (<rPh>) aren't text. */
 const stringItem = (si: XmlElement) =>
-  elements(si)
-    .filter((each) => is(each, "t") || is(each, "r"))
-    .map((each) => (is(each, "t") ? textOf(each) : textOf(child(each, "t") ?? each)))
-    .join("");
+  unescaped(
+    elements(si)
+      .filter((each) => is(each, "t") || is(each, "r"))
+      .map((each) => (is(each, "t") ? textOf(each) : textOf(child(each, "t") ?? each)))
+      .join(""),
+  );
 
 /** A string item's runs, when they have fonts of their own; undefined for plain text. */
 function stringRuns(si: XmlElement, styles: WorkbookStyles): TextRun[] | undefined {
@@ -83,7 +87,7 @@ function stringRuns(si: XmlElement, styles: WorkbookStyles): TextRun[] | undefin
   if (!runs.some((run) => child(run, "rPr"))) return undefined;
   return runs.map((run) => {
     const properties = child(run, "rPr");
-    const text = textOf(child(run, "t") ?? run);
+    const text = unescaped(textOf(child(run, "t") ?? run));
     return properties ? { text, font: readFont(properties, styles.color) } : { text };
   });
 }
@@ -584,12 +588,11 @@ function readCell(
       const format = formats[Number(c.attrs.s ?? 0)];
       value = format ? formatNumber(parsed, format, date1904) : generalNumber(parsed);
       const isDate = format !== undefined && isDateFormat(format);
-      numeric = !isDate;
+      numeric = true;
       if (isDate) date = true;
       // Excel computes with the stored number; a date stays its ISO text.
       if (!isDate && value.trim() !== generalNumber(parsed)) stored = parsed;
     }
-    numeric = numeric || /^\d{4}-\d\d-\d\d/.test(value);
   } else if (type === "d") {
     value = raw;
     const serial = isoDateToSerial(raw, date1904);
@@ -597,7 +600,7 @@ function readCell(
       number = serial;
       date = true;
     }
-  } else value = raw; // str (a formula's text), e (an error)
+  } else value = unescaped(raw); // str (a formula's text), e (an error)
   value = value.trim();
   if (value === "") return null;
   return {

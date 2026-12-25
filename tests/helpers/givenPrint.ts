@@ -1,0 +1,136 @@
+/**
+ * A made Word file or workbook printed to PDF by LibreOffice, against what the core reads of it.
+ * A PDF keeps places on a page, not cells or paragraphs, so what is asked is each figure once,
+ * whole, on its page and in its line, or its row of the page's tables, with its row's label,
+ * wherever Poppler finds it so too.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { convertFile } from "../../eval/word/libreoffice";
+import type { Core, DocumentText } from "../../src/core";
+import type { TextFinding } from "./givenText";
+
+export interface GivenPrinted {
+  /** A figure as the page shows it. */
+  figure: string;
+  /** The words that name its row, or stand before it in its sentence. */
+  label: string;
+  how: string;
+}
+
+interface Seen {
+  given: GivenPrinted;
+  page: number;
+  line: string;
+  /** The line as it was read. */
+  raw: string;
+}
+
+export async function printed(soffice: string, name: string, bytes: Buffer): Promise<Buffer> {
+  const file = join(await mkdtemp(join(tmpdir(), "given-print-")), name);
+  await writeFile(file, bytes);
+  const { data, problem } = await convertFile(soffice, file, "pdf", ".pdf");
+  if (!data) throw new Error(`LibreOffice didn't print ${name}: ${problem}`);
+  return data;
+}
+
+/** A raised digit is no part of the figure before it, though compatibility forms make it one. */
+const plain = (text: string) =>
+  text.replace(/[\u00b2\u00b3\u00b9\u2070-\u2079]+/g, " ").normalize("NFKC");
+const spaced = (text: string) => plain(text).replace(/\s+/g, " ").trim();
+const tight = (text: string) => plain(text).replace(/\s+/g, "");
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The pages as Poppler lays them out, each as its lines. */
+async function popplerPages(pdf: Buffer): Promise<string[][]> {
+  const file = join(await mkdtemp(join(tmpdir(), "given-poppler-")), "printed.pdf");
+  await writeFile(file, pdf);
+  return execFileSync("pdftotext", ["-layout", "-enc", "UTF-8", file, "-"], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  })
+    .split("\f")
+    .map((page) => page.split("\n"));
+}
+
+/** Where a figure stands whole: not as part of a longer number. */
+function holding(pages: readonly (readonly string[])[], figure: string): Omit<Seen, "given">[] {
+  const whole = new RegExp(`(?<![\\d.,])${escaped(spaced(figure))}(?![\\d]|[.,]\\d)`, "g");
+  return pages.flatMap((lines, page) =>
+    lines.flatMap((raw) => {
+      const line = spaced(raw);
+      return [...line.matchAll(whole)].map(() => ({ page: page + 1, line, raw }));
+    }),
+  );
+}
+
+export async function printFindings(
+  pdf: Buffer,
+  given: readonly GivenPrinted[],
+  pages: DocumentText["pages"],
+): Promise<{ findings: TextFinding[]; seen: Seen[]; printed: number }> {
+  const reference = await popplerPages(pdf);
+  const ours = pages.map((page) => page.text.split("\n"));
+  const findings: TextFinding[] = [];
+  const seen: Seen[] = [];
+  let count = 0;
+  for (const each of given) {
+    const there = holding(reference, each.figure);
+    const [first] = there;
+    if (!first) continue;
+    count++;
+    const read = holding(ours, each.figure);
+    const say = (fault: string, text: string) =>
+      findings.push({
+        fault,
+        how: each.how,
+        where: `page ${first.page}: ${first.line}`,
+        given: each.figure,
+        read: text,
+      });
+    const [own] = read;
+    if (!own) {
+      const near = ours.flat().find((line) => tight(line).includes(tight(each.figure)));
+      say(near === undefined ? "lost" : "joined or cut", near ?? "");
+      continue;
+    }
+    if (read.length > there.length) say("doubled", `${read.length} times, not ${there.length}`);
+    if (read.length < there.length) say("lost", `${read.length} times, not ${there.length}`);
+    if (!there.some(({ page }) => page === own.page)) say("wrong page", `${own.page}`);
+    const label = tight(each.label);
+    if (label === "" || !tight(first.line).includes(label)) continue;
+    const rows = (pages[own.page - 1]?.label?.tables ?? []).flatMap((table) =>
+      table.rows
+        .map((row) => row.join(" "))
+        .filter((row) => holding([[row]], each.figure).length > 0),
+    );
+    if ([...read.map(({ line }) => line), ...rows].some((line) => tight(line).includes(label)))
+      seen.push({ given: each, ...own });
+    else say("row label", own.line);
+  }
+  return { findings, seen, printed: count };
+}
+
+/** A Citation of a printed line opens its page. */
+export async function printedPlaces(
+  core: Core,
+  documentId: string,
+  picked: readonly Seen[],
+): Promise<TextFinding[]> {
+  const found: TextFinding[] = [];
+  for (const { given, page, raw } of picked) {
+    const cited = await core.citeSelection({ documentId, parts: [{ unit: page, text: raw }] });
+    const { location } = cited;
+    if (cited.check !== "found" || location?.kind !== "page" || location.from !== page)
+      found.push({
+        fault: "place",
+        how: given.how,
+        where: `page ${page}: ${raw}`,
+        given: given.figure,
+        read: `${cited.check} ${JSON.stringify(location)}`,
+      });
+  }
+  return found;
+}

@@ -11,6 +11,7 @@ import { parseHTML } from "linkedom";
 import { CJK } from "../../../shared/text";
 import { escapeXml } from "../../exports/wordml";
 import { dataTables, leavesOutTable, withoutHidden } from "../formats/dataTables";
+import { openParts } from "../formats/openParts";
 import { BLOCK_ELEMENTS, readWebPage } from "../formats/web";
 import { isCookieNotice } from "./cookieNotice";
 import { WebPageError } from "./errors";
@@ -427,6 +428,12 @@ function siteInTitle(pageTitle: string | null, title: string): string | null {
   return site && site.length <= 60 ? site : null;
 }
 
+function wholeOf(html: string): DomNode {
+  const page = parseHTML(html).document;
+  openParts(page);
+  return withoutHidden(page.body);
+}
+
 /** An ISO 8601 date stays as given, so its offset and its year are kept. */
 function publishedDate(value: string | null): string | null {
   if (!value || /^\d{4}-\d{2}/.test(value)) return value;
@@ -448,6 +455,7 @@ export function snapshotOf(html: string, url: string, address: string): Snapshot
   const fallbackTitle = clean(meta(document, "og:title")) ?? clean(document.title);
   // Edit links beside MediaWiki's headings.
   for (const element of Array.from(document.querySelectorAll(".mw-editsection"))) element.remove();
+  openParts(page);
   const tables = dataTables(page);
 
   const article = new Readability(page, { serializer: (node) => node }).parse();
@@ -461,9 +469,7 @@ export function snapshotOf(html: string, url: string, address: string): Snapshot
   const found: DomNode | null | undefined = article?.content;
   if (!article || !found) return refuse(0);
   // Finding the article takes the page apart, so the whole of it is read anew.
-  const content: DomNode = leavesOutTable(tables, found.textContent)
-    ? withoutHidden(parseHTML(html).document.body)
-    : found;
+  const content: DomNode = leavesOutTable(tables, found.textContent) ? wholeOf(html) : found;
 
   let title = clean(article.title) ?? fallbackTitle ?? host ?? address;
   // A first heading that repeats the title is the title, without the site's name after it.

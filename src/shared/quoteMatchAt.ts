@@ -24,6 +24,17 @@ const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 export const matches = (unit: string, wanted: string): boolean =>
   unit === wanted || (wanted === FOOTNOTE_MARK_CHAR && DIGIT.test(unit));
 
+/**
+ * Whether the unit `at` is formatting of the number at its neighbour `beside`. A space dropped
+ * beside Chinese parts the two: a match from "合计" on doesn't take in the last zero of the
+ * "4.50" that ends the row above (#5198).
+ */
+export function joined(units: Units, at: number, beside: number): boolean {
+  const [unit, next] = [units[at], units[beside]];
+  if (!unit?.removed || unit.optional) return false;
+  return unit.end === next?.start || next?.end === unit.start;
+}
+
 /** Whether `first` is past the start of a paragraph's number: "5.2" is no quote of clause 15.2. */
 function cutsNumber(units: Units, first: number, inspect?: Inspect): boolean {
   if (!units[first]?.listNumber || units[first]?.char === " ") return false;

@@ -18,7 +18,7 @@ const BODIES = [
 ];
 
 describe("Running headers, footers and page numbers", () => {
-  test("lines repeated at the edges of enough pages are removed, page numbers included", () => {
+  test("lines repeated at the edges of enough pages are read once, and page numbers not at all", () => {
     const pages = [1, 2, 3, 4].map((number) => ({
       page: number,
       text: [
@@ -33,7 +33,7 @@ describe("Running headers, footers and page numbers", () => {
     expect(stripBoilerplate(pages)).toEqual(
       [1, 2, 3, 4].map((number) => ({
         page: number,
-        text: `${BODIES[number]}\nEvery page has this line in its middle.\n${BODIES[number + 4]}`,
+        text: `${number === 1 ? "Annual Report 2026\n" : ""}${BODIES[number]}\nEvery page has this line in its middle.\n${BODIES[number + 4]}`,
       })),
     );
   });
@@ -52,7 +52,10 @@ describe("Running headers, footers and page numbers", () => {
       ].join("\n"),
     }));
 
-    expect(stripBoilerplate(pages).map((each) => each.text)).toEqual(BODIES.slice(0, 4));
+    expect(stripBoilerplate(pages).map((each) => each.text)).toEqual([
+      `ACME Corp\nConfidential\n${BODIES[0]}\nINTRODUCTION\nAPPENDICES`,
+      ...BODIES.slice(1, 4),
+    ]);
   });
 
   test("nothing is removed from Documents with too few pages, long lines, or text without pages", () => {
@@ -89,6 +92,52 @@ describe("Running headers, footers and page numbers", () => {
       "Page 5 of 6",
       "Page 6 of 6",
     ]);
+  });
+
+  const read = (texts: readonly string[]) =>
+    stripBoilerplate(texts.map((text, index) => ({ page: index + 1, text }))).map(
+      (each) => each.text,
+    );
+
+  // protects=a figure at a page's edge is read, though every page has one after the same words (#5198); fails_when=any two lines that differ only in their numbers are taken for one running line
+  test("a line whose other figures differ is the page's own text", () => {
+    const texts = [1204.5, 88.2, 9310, 455.75].map((total, index) =>
+      [
+        `Invoice no. ${4410 + index * 7}`,
+        BODIES[index],
+        `Total £${total.toFixed(2)}`,
+        `${index + 1}`,
+      ].join("\n"),
+    );
+    expect(read(texts)).toEqual(texts.map((text) => text.replace(/\n\d$/, "")));
+    const dated = ["2026年3月4日", "2026年3月18日", "2026年4月2日"].map(
+      (day, index) => `${BODIES[index]}\n${day}\n合计 ${52_033 + index * 911}`,
+    );
+    expect(read(dated)).toEqual(dated);
+  });
+
+  // protects=a running line's words and figures are read once, and cut no sentence that runs over a page (#5198); fails_when=every copy is dropped, or the one kept stands between a sentence's two halves
+  test("a running line stays on the first page where it cuts no sentence", () => {
+    const foot = "Total 500.00 for the year";
+    expect(
+      read([
+        `The harbour was closed\n${foot}\nPage 1 of 4`,
+        `for the winter.\n${foot}\nPage 2 of 4`,
+        `${BODIES[2]}\n${foot}\nPage 3 of 4`,
+        `${BODIES[3]}\n${foot}\nPage 4 of 4`,
+      ]),
+    ).toEqual(["The harbour was closed", `for the winter.\n${foot}`, BODIES[2], BODIES[3]]);
+  });
+
+  test("a running line goes on through chapters and over facing pages", () => {
+    const texts = BODIES.map((body, index) => {
+      const number = index + 41;
+      const chapter = index < 6 ? 3 : 4;
+      return `${index % 2 === 0 ? `${number} Tides` : `Chapter ${chapter} ${number}`}\n${body}`;
+    });
+    expect(read(texts)).toEqual(
+      texts.map((text, index) => ([0, 1, 7].includes(index) ? text : BODIES[index])),
+    );
   });
 
   test("a line repeated on only a few of many pages stays", () => {

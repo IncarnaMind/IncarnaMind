@@ -121,13 +121,25 @@ export function xlsxPackage(input: {
     input.theme ? rel("rIdT", "theme", "theme/theme1.xml") : "",
     input.sharedStrings ? rel("rIdSS", "sharedStrings", "sharedStrings.xml") : "",
   ].join("");
+  const overrides = [
+    ["workbook", "sheet.main"],
+    ...input.sheets.map((_, index) => [`worksheets/sheet${index + 1}`, "worksheet"]),
+    ...(input.styles ? [["styles", "styles"]] : []),
+    ...(input.sharedStrings ? [["sharedStrings", "sharedStrings"]] : []),
+  ]
+    .map(
+      ([part, type]) =>
+        `<Override PartName="/xl/${part}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.${type}+xml"/>`,
+    )
+    .join("");
   const workbookPr = input.date1904 ? `<workbookPr date1904="1"/>` : "";
   const view =
     input.activeTab === undefined
       ? ""
       : `<bookViews><workbookView activeTab="${input.activeTab}"/></bookViews>`;
   const entries: { name: string; data: string | Buffer }[] = [
-    { name: "[Content_Types].xml", data: CONTENT_TYPES("") },
+    { name: "[Content_Types].xml", data: CONTENT_TYPES(overrides) },
+    { name: "_rels/.rels", data: relationships(rel("rId1", "officeDocument", "xl/workbook.xml")) },
     {
       name: "xl/workbook.xml",
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook ${ns}>${workbookPr}${view}<sheets>${input.sheets

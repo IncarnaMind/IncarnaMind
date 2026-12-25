@@ -17,13 +17,13 @@ import {
   type WordImportReport,
   type WordRefusalReason,
 } from "../../src/core/api";
-import { textIn } from "../../src/core/documents/formats/docx";
 import { readWordStructure } from "../../src/core/documents/formats/docxImport";
 import {
   openWordPackage,
   reviewOf,
   WordRefusedError,
 } from "../../src/core/documents/formats/docxPackage";
+import { textIn } from "../../src/core/documents/formats/docxRuns";
 import {
   child,
   descendants,

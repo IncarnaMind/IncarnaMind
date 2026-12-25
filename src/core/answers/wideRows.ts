@@ -1,5 +1,5 @@
 /**
- * A sheet so wide that each row fills a Unit of its own, under its header row repeated
+ * A sheet so wide that each row fills a Unit of its own, under its heading rows repeated
  * (../documents/formats/grid), as it is given out (#3963). Cut into Passages, such a row lost its
  * labels: a part read gave the header again above every row, and a Passage or a search result cut
  * from inside a row gave its figures under no label, or under another column's. Given out, each
@@ -8,7 +8,7 @@
  * marks, never a quote's: a quote copied with them is found without them (`withoutCellLabels`).
  */
 import { cleanQuote } from "../../shared/quotedSpans";
-import type { UnitText } from "../../shared/units";
+import { repeatedLines, repeatsMerged, type UnitText } from "../../shared/units";
 import { laidOut } from "../documents/passages";
 import { withSheetRowMarks } from "./sheetRows";
 import { workedValuesIn } from "./workedCells";
@@ -16,11 +16,34 @@ import { workedValuesIn } from "./workedCells";
 /** A label as a mark gives it: its brackets made round, so the mark ends where it should. */
 const asMark = (cell: string) => cell.replace(/\[/g, "(").replace(/\]/g, ")").trim();
 
-/** The labels of a Unit that holds one row under its header row repeated; null for any other. */
+/** The lines a Unit repeats above its own rows, those of heading rows or those of merged cells. */
+const repeatedCells = (unit: UnitText, merged: boolean): string[][] =>
+  unit.text
+    .split("\n")
+    .slice(0, repeatedLines(unit.label))
+    .filter((_, line) => repeatsMerged(unit.label, line) === merged)
+    .map((line) => line.split("\t"));
+
+/** The labels of a Unit that holds one row under its heading rows repeated; null for any other. */
 export function wideRowLabels(unit: UnitText): string[] | null {
   const label = unit.kind === "rows" ? unit.label : undefined;
-  if (!label?.header || label.from !== label.to || label.rows?.length !== 2) return null;
-  return (unit.text.split("\n")[0] ?? "").split("\t").map(asMark);
+  if (!label?.header || label.from !== label.to) return null;
+  const headings = repeatedCells(unit, false);
+  return Array.from({ length: Math.max(...headings.map((cells) => cells.length)) }, (_, column) =>
+    [...new Set(headings.map((cells) => asMark(cells[column] ?? "")))]
+      .filter((name) => name !== "")
+      .join(" · "),
+  );
+}
+
+/** A wide row's cells from its cell `first` on, a merged cell of a row above in its own column. */
+function withMerged(unit: UnitText, cells: readonly string[], first: number): string[] {
+  const merged = repeatedCells(unit, true);
+  return cells.map((cell, index) =>
+    cell.trim() === ""
+      ? (merged.map((each) => each[first + index] ?? "").find((each) => each.trim() !== "") ?? cell)
+      : cell,
+  );
 }
 
 /**
@@ -58,8 +81,8 @@ function setAsideMark(unit: UnitText): string {
 export function wideUnitText(unit: UnitText): string | null {
   const labels = wideRowLabels(unit);
   if (!labels) return null;
-  const cells = (unit.text.split("\n")[1] ?? "").split("\t");
-  return `${setAsideMark(unit)}${labelled(cells, labels, 0)
+  const cells = (unit.text.split("\n").at(-1) ?? "").split("\t");
+  return `${setAsideMark(unit)}${labelled(withMerged(unit, cells, 0), labels, 0)
     .map((cell) => cell.said)
     .join(" ")}`;
 }
@@ -108,9 +131,13 @@ function wideLines(units: readonly UnitText[]): Map<number, WideLine> {
       at += 2;
     }
     const own = trimmed.split("\n");
-    if (wideRowLabels(unit) && own.length === 2) {
-      lines.set(line, { unit, at, part: "header" });
-      lines.set(line + 1, { unit, at: at + (own[0]?.length ?? 0) + 1, part: "row" });
+    if (wideRowLabels(unit) && own.length === repeatedLines(unit.label) + 1) {
+      let start = at;
+      own.forEach((text, index) => {
+        const part = index === own.length - 1 ? "row" : "header";
+        lines.set(line + index, { unit, at: start, part });
+        start += text.length + 1;
+      });
     }
     line += own.length - 1;
     at += trimmed.length;
@@ -191,7 +218,8 @@ function labelledAndMarked(
     }
     const last = index === shownLines.length - 1;
     const end = last && endsInCell(cells, first, start, wideLine.at);
-    const given = labelled(cells, wideRowLabels(wideLine.unit) ?? [], first, { start, end });
+    const labels = wideRowLabels(wideLine.unit) ?? [];
+    const given = labelled(withMerged(wideLine.unit, cells, first), labels, first, { start, end });
     const focusColumn =
       firstLine + index === focusLine
         ? laid.slice(wideLine.at, focusAt).split("\t").length - 1

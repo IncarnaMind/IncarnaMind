@@ -21,6 +21,18 @@ export function isSavedPage(bytes: Uint8Array): boolean {
   return FILES_BESIDE.test(source) && !WRITTEN_AS_A_FILE.test(source.slice(0, 20_000));
 }
 
-/** What reads the article of a page a browser saved; undefined for any other .html file. */
-export const savedPageReader = async (bytes: Uint8Array): Promise<ArticleOf | undefined> =>
-  isSavedPage(bytes) ? (await import("./savedPage")).articleOf : undefined;
+/** What hides or opens a part of a page (#5198): a page without any is read as it is written. */
+const MAY_HIDE =
+  /\shidden\b|display\s*:\s*none|visibility\s*:\s*hidden|\saria-(?:controls|labelledby)\s*=|\sdata-(?:bs-)?target\s*=/i;
+
+/**
+ * What picks the part of an .html file that is read: the article of a page a browser saved, and of
+ * any other what its reader sees. Undefined for a file that is read as it is written.
+ */
+export async function pageReader(bytes: Uint8Array): Promise<ArticleOf | undefined> {
+  if (bytes.byteLength > MOST_BYTES) return undefined;
+  if (isSavedPage(bytes)) return (await import("./savedPage")).savedPage;
+  return MAY_HIDE.test(new TextDecoder("latin1").decode(bytes))
+    ? (await import("./savedPage")).shownPage
+    : undefined;
+}
