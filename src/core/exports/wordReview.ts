@@ -275,7 +275,7 @@ function paragraphSplices(text: string, p: XmlElement, tracking: Tracking, ids: 
 }
 
 /** CT_TrPr's changes come last: an insertion, a deletion, then a change to its properties. */
-function rowSplice(tr: XmlElement, tracking: Tracking, ids: WordIds): Splice | null {
+export function rowSplice(tr: XmlElement, tracking: Tracking, ids: WordIds): Splice | null {
   const name = tracking.kind === "insert" ? "w:ins" : "w:del";
   const trPr = elements(tr).find((each) => each.name === "w:trPr");
   if (!trPr) {

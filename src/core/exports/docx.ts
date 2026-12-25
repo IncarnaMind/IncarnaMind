@@ -553,6 +553,10 @@ function pendingContext(block: Block, context: Context): Context {
   return { ...context, pending: true, typed };
 }
 
+/** What a change still waiting does to a table's row as a whole: the same to each of its cells. */
+const rowChange = (row: readonly TableCell[]): Pendings =>
+  row.every((each) => changeKey(each) === changeKey(row[0])) ? (row[0] ?? {}) : {};
+
 /**
  * Writes Blocks as WordprocessingML into a target: a new document's body, or
  * Blocks added to an imported one (#105). The `<w:footnote>` of each Citation
@@ -1082,11 +1086,12 @@ export class DocxWriter {
     let xml = openXml;
     layout.rows.forEach((slots, index) => {
       const header = (rows[index] as TableCell[]).every((each) => each.header);
-      xml += `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index], dimensions?.rowHeightRules?.[index])}`;
+      const change = rowChange(rows[index] as TableCell[]);
+      let rowXml = `<w:tr>${tableXml.docxRowPrXml(header, dimensions?.rowHeights?.[index], dimensions?.rowHeightRules?.[index])}`;
       let at = 0;
       for (const { cell: each, continued } of slots) {
         if (!each) {
-          xml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
+          rowXml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
           at++;
           continue;
         }
@@ -1106,7 +1111,7 @@ export class DocxWriter {
               typed: context.typed,
             });
         // A cell ends with a paragraph.
-        xml += tableXml.docxTableCellXml(
+        rowXml += tableXml.docxTableCellXml(
           content.endsWith("</w:p>") ? content : `${content}<w:p/>`,
           sizes,
           at,
@@ -1117,8 +1122,8 @@ export class DocxWriter {
         at += each.colspan;
       }
       for (; at < columns; at++)
-        xml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
-      xml += "</w:tr>";
+        rowXml += tableXml.docxTableCellXml("<w:p/>", sizes, at, 1, false, "");
+      xml += this.tracked(`${rowXml}</w:tr>`, change, true);
     });
     return `${xml}</w:tbl>`;
   }
