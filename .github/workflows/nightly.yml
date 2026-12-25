@@ -127,7 +127,7 @@ jobs:
 
   # The way of a new User on Windows, from the first run to a checked Word file. The Linux shards
   # above can't see what only Windows does: its file locks, PowerShell, window buttons and fonts
-  # (#4983). Every spec there takes 8 hours, so the rest runs before a release (windows-sweep.yml).
+  # (#4983). Every spec there takes 8 hours, so the rest runs before a release (smoke-sweep.yml).
   # The last four are here for the meeting panel's field, which Linux doesn't show (#2925).
   specs-windows:
     name: Smoke specs (Windows)
