@@ -36,7 +36,7 @@ import {
   showSourceLocations,
   tabMenu,
 } from "./app";
-import { connectOwnAiStandIn } from "./ownAiStandIn";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Undo, the remaining gaps (#606): a Mind made from a Document, in a Folder, with ⌘N or the
@@ -308,7 +308,7 @@ async function linkPapers(window: Page, app: ElectronApplication) {
 }
 
 test("Undo in the input with nothing of its own left never takes words out of a Note, a footnote or another box", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchWithOwnAi(dataDir);
   await dismissChatSetup(window);
   await connectOwnAiStandIn(window);
   await newMind(window);

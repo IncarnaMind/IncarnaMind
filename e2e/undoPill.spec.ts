@@ -518,7 +518,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await newMind(window);
       await nameMind(window, "Tides");
       await fillPage(window, words.page);
-      await setSidebarShown(window, false);
+      // The sidebar stays open and holds its own button, so the first group is as narrow as any.
       const groups = window.getByTestId("tab-group");
       await window.keyboard.press("ControlOrMeta+Alt+Backslash");
       await expect(groups).toHaveCount(2);
@@ -530,7 +530,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const divider = window.getByTestId("group-divider").nth(index);
         await divider.focus();
         for (let press = 0; press < 30; press++) await window.keyboard.press("Shift+ArrowLeft");
-        // At the least width a group takes, the first's with the sidebar's button before its tabs.
+        // At the least width a group takes.
         const least = await divider.getAttribute("aria-valuemin");
         expect(Number(least)).toBeGreaterThanOrEqual(GROUP_MIN_WIDTH);
         await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(least);
