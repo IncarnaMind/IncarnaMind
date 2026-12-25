@@ -68,7 +68,6 @@ const typed = (text: string) => [...text].map(plain);
 export class DeckWalk {
   readonly faults: string[] = [];
   readonly steps: string[] = [];
-  readonly refusals: string[] = [];
   readonly deck: SentDeck;
   private readonly rng: Random;
   private readonly handed: boolean;
@@ -431,7 +430,7 @@ export class DeckWalk {
       },
     });
     if (answer.isError) {
-      this.refusals.push(`${change.kind}: ${JSON.stringify(answer.content).slice(0, 300)}`);
+      this.faults.push(`refused: ${change.kind}: ${JSON.stringify(answer.content).slice(0, 300)}`);
       return;
     }
     this.suggestions.push({ id: structured<{ proposalId: string }>(answer).proposalId, expect });
@@ -446,7 +445,7 @@ export class DeckWalk {
     try {
       accepted = await this.at.core.acceptDeckProposal(one.id);
     } catch (error) {
-      this.refusals.push(`accept: ${(error as Error).message}`);
+      this.faults.push(`refused: accept: ${(error as Error).message}`);
       return;
     }
     this.bytes = accepted.bytes;

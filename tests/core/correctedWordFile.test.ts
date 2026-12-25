@@ -77,6 +77,25 @@ describe("a corrected Word file", () => {
     expect(averaged.word?.leftFigures).toMatchObject({ figures: ["1,000"], places: ["total"] });
   });
 
+  // protects=a total adds the column it stands under where rows begin further in (#5189); fails_when=it adds the column beside it, which came to the same before
+  test("adds the column above a total where rows are set in", async () => {
+    const [first, second, total] = [
+      ["100", "170"],
+      ["200", "130"],
+      ["Total", "TOTAL"],
+    ].map((row) => table([row]).match(/<w:tr>.*<\/w:tr>/s)?.[0] ?? "");
+    const setIn = [first, second].map((row) =>
+      row?.replace("<w:tr>", '<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>'),
+    );
+    const body = table([["", "", ""]]).replace(
+      /<w:tr>.*<\/w:tr>/s,
+      setIn.join("") + total?.replace(run("TOTAL"), field("=SUM(ABOVE)", "300")),
+    );
+    const { document } = await sent({ body }, reworded("170", "220"));
+    expect(document).toContain("220");
+    expect(JSON.stringify(fieldsOf(document)[0])).toContain("300");
+  });
+
   // protects=a total written with units, in brackets or as European files write figures is added again when that is certain, and said when not (#5189); fails_when=an old total stays with no word, or a wrong one is written
   test.each([
     { cells: ["1,200 元", "800 元"], saved: "2,000 元", to: "1,500 元", now: "2,300 元" },
