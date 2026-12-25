@@ -325,8 +325,8 @@ describe("a file that stops the app in two of its jobs", { timeout: 60_000 }, ()
         [first, second].filter((job, at) => at === 0 || job !== "cited"),
       );
       const once = await stopIn(library, first);
-      // Cited after the first stop, its page still waits at the next.
-      if (second === "cited" && first !== "cited") change(once, library.bad.id, ["cited"]);
+      // The first start may have done it before the stop.
+      if (second !== first) change(once, library.bad.id, [second]);
       const twice = await stopIn({ ...library, dataDir: once }, second);
       await isAside({ ...library, dataDir: twice });
     },
