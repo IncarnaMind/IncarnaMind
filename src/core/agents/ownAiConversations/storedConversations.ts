@@ -11,6 +11,7 @@ import {
 } from "../readCoverage";
 import { CONVERSATION_ENDED_COLUMN, CONVERSATION_ENDED_IN_COLUMN } from "../unseenEnd";
 import { MAX_WORDS, toCheckDoc, words } from "./constants";
+import type { EndRecords } from "./endRecords";
 import { parseProblemDetail } from "./problemDetail";
 import { parseReplyCitations } from "./replyCitations";
 import type { Preflighting, Running } from "./runtimeTypes";
@@ -23,6 +24,7 @@ export interface StoredConversationsContext {
   preflighting: Map<string, Preflighting>;
   chosenModes: Map<string, string>;
   pendingModes: Map<string, Map<string, string>>;
+  asEnded: EndRecords["asEnded"];
   readonly typing: ReturnType<typeof convFiles.createConversationFilesTyping>;
   readonly heldIds: (conversationId: string) => string[];
 }
@@ -150,7 +152,7 @@ export function createStoredConversations(ctx: StoredConversationsContext) {
         parseProblemDetail: (raw) => parseProblemDetail(raw, options.log),
         toCheckDoc,
       },
-      rows,
+      rows.map(ctx.asEnded),
       pairingIdByConversation,
     );
 

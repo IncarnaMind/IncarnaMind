@@ -42,6 +42,13 @@ export const isRacilyClean = (mtimeMs: number, hashedAtMs: number): boolean =>
   Number.isFinite(hashedAtMs) && mtimeMs >= hashedAtMs - RACILY_CLEAN_MS;
 
 /**
+ * Whether the app stopped once while this version was being read (#5195), and it is read again by
+ * itself: the reason waits with the Document until a reading ends, and only a second stop shows it.
+ */
+export const stoppedOnce = (status: string, failureReason: string | null): boolean =>
+  failureReason === "app-stopped" && (status === "queued" || status === "extracting");
+
+/**
  * True when a file returned to its indexed bytes after a newer version failed to read, clearing
  * that failure. Partial-read notices (`pages-unread`, `forms-unread`) belong to the indexed version.
  */
@@ -53,6 +60,7 @@ export const isRecoveredFromFailure = (
   !newVersion &&
   status !== "failed" &&
   failureReason !== null &&
+  !stoppedOnce(status, failureReason) &&
   failureReason !== "pages-unread" &&
   failureReason !== "forms-unread";
 

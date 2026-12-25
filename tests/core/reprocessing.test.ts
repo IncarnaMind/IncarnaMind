@@ -719,8 +719,8 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     expect(embedder.texts).toHaveLength(total - 2);
   });
 
-  // protects=a Document whose reading stopped the app isn't read again at every start, which could stop it again each time; fails_when=it is queued at start; no_claim=what stopped the app.
-  test("one being read when the app stopped, not closed in good order, waits for Retry, what was read before still found", async () => {
+  // protects=a Document being read when the app stopped is read again by itself (#5195), but not at every start, which could stop the app each time: stopped there twice, it waits for Retry; fails_when=the first stop asks for Retry, or the second is read again at the next start; no_claim=what stopped the app.
+  test("one being read when the app stopped, not closed in good order, is read again once, then waits for Retry, what was read before still found", async () => {
     const dataDir = await createTempDataFolder();
     const sources = await createSourceFolder();
     const first = startCore(dataDir);
@@ -729,13 +729,29 @@ describe("Re-processing", { timeout: 30_000 }, () => {
       await writeSourceFile(sources, "Goals.md", GOALS),
     ])) as [Document, Document];
     first.close();
-    const db = openDatabase(join(dataDir, DATABASE_FILE));
-    try {
-      db.run("UPDATE documents SET status = 'extracting' WHERE id = ?", [notes.id]);
-    } finally {
-      db.close();
-    }
+    const stopWhileRead = (change = "") => {
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        db.run(`UPDATE documents SET status = 'extracting'${change} WHERE id = ?`, [notes.id]);
+      } finally {
+        db.close();
+      }
+    };
 
+    stopWhileRead();
+    const once = startCore(dataDir);
+    expect((await waitForProcessing(once, [notes.id]))[0]).toMatchObject({
+      status: "ready",
+      failure: null,
+    });
+    once.close();
+    // A reading that ended leaves no mark: a stop during a later one is the first again.
+    stopWhileRead();
+    const later = startCore(dataDir);
+    expect((await waitForProcessing(later, [notes.id]))[0]?.failure).toBeNull();
+    later.close();
+
+    stopWhileRead(", failure_reason = 'app-stopped'");
     const second = startCore(dataDir);
     const stopped = (await second.listDocuments()).find((each) => each.id === notes.id);
     expect(stopped).toMatchObject({

@@ -283,7 +283,8 @@ export function createProcessor(
     return handle;
   }
 
-  const take = (): WorkerJob | undefined => takeNextJob(queue, held);
+  const take = (): WorkerJob | undefined =>
+    takeNextJob(queue, held, [...scansWaiting, ...running.values()]);
 
   function start(queued: WorkerJob, lane: "queue" | "scan" | "table", headRead = false): void {
     const id = nextId++;
