@@ -235,7 +235,7 @@ export function createRequestTraceStore(
       const group = groupFor(conversationId);
       group.deleted = true;
       const removal = group.tail.then(() =>
-        rm(join(directory, conversationId), { recursive: true, force: true }),
+        rm(join(directory, conversationId), { recursive: true, force: true, maxRetries: 3 }),
       );
       const settled = removal.catch(() => undefined);
       group.tail = settled;
@@ -257,7 +257,11 @@ export function createRequestTraceStore(
         const entries = await readdir(directory, { withFileTypes: true });
         for (const entry of entries) {
           if (entry.isDirectory() && ID.test(entry.name)) {
-            await rm(join(directory, entry.name, pairingId), { recursive: true, force: true });
+            await rm(join(directory, entry.name, pairingId), {
+              recursive: true,
+              force: true,
+              maxRetries: 3,
+            });
           }
         }
       } catch (error) {

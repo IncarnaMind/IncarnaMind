@@ -192,6 +192,7 @@ test("an export's message stands over the conversation opened upward, its action
     await expect(said).toHaveAttribute("data-state", "saved", { timeout: 30_000 });
     await pointAndClick(window, box.getByTestId("note-ask-handle-toggle"));
     await expect(box).toHaveAttribute("data-upward-open", /.*/);
+    await expect(said.locator("button:visible")).not.toHaveCount(0);
     const covered = () =>
       said.locator("button:visible").evaluateAll((buttons) =>
         buttons

@@ -105,7 +105,7 @@ import {
   undoMoves,
 } from "./moves";
 import { onReadAgain, reapplyPendingOverlays } from "./mutate";
-import { untitledFolderName } from "./newFolder";
+import { makeUntitledFolder } from "./newFolder";
 import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
@@ -1341,17 +1341,19 @@ export const useAppStore = create<AppState>()((set, get) => {
         if (chosen && !hasRowsOfTheirOwn(chosen.documentIds)) {
           throw errorForWindow(new TranslatableError({ key: "error.transcript.withNote" }));
         }
-        const name =
-          named?.trim() ||
-          untitledFolderName(
-            t,
-            (library?.groups ?? []).map((group) => group.name),
-          );
-        const folder = await core.createLibraryGroup({
-          name,
-          description: "",
-          ...(parentId && { parentId }),
-        });
+        const make = async (name: string) => {
+          const input = { name, description: "", ...(parentId && { parentId }) };
+          return { id: (await core.createLibraryGroup(input)).id, name };
+        };
+        const folder = named?.trim()
+          ? await make(named.trim())
+          : await makeUntitledFolder(
+              t,
+              () => (get().library?.groups ?? []).map((group) => group.name),
+              make,
+              get().refreshLibrary,
+            );
+        const { name } = folder;
         await get().refreshLibrary();
         const going =
           chosen && chosen.mindIds.length + chosen.documentIds.length > 0 ? chosen : null;

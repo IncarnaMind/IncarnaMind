@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   GROUP_MIN_WIDTH,
   groupsMergedAt,
+  leastOfPair,
   sharesWithLeast,
 } from "../../src/renderer/src/groupWidths";
 
@@ -26,6 +27,13 @@ describe("the groups", () => {
     expect(groupsMergedAt(1440, three + 134, 3, 42, 134)).toBe(false);
     // Two always fit a card that keeps them apart.
     expect(groupsMergedAt(1000, 736, 2, 110)).toBe(false);
+  });
+
+  test("side by side are dragged down to each one's own least width, or to half where both don't fit (#5175)", () => {
+    expect(leastOfPair(348, 306, 654)).toEqual([348, 306]);
+    expect(leastOfPair(348, 306, 900)).toEqual([348, 306]);
+    expect(leastOfPair(348, 306, 640)).toEqual([320, 306]);
+    expect(leastOfPair(348, 306, 500)).toEqual([250, 250]);
   });
 
   test("are never drawn under their least width where the card holds them all, however the kept shares divide it (#5175)", () => {
