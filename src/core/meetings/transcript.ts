@@ -53,17 +53,9 @@ import {
   SPEAKER_UNKNOWN,
 } from "../../shared/speakers";
 import { alignWords } from "../../shared/wordTimes";
-import type {
-  CloudLoss,
-  CloudStream,
-  EngineSwitch,
-  Logger,
-  SpeechSegment,
-  Transcriber,
-} from "../adapters";
+import type { CloudLoss, EngineSwitch, Logger, SpeechSegment, Transcriber } from "../adapters";
 import type {
   AudioSource,
-  CloudTranscriptionRoute,
   Document,
   MeetingTranscript,
   TranscriptionModelStatus,
@@ -82,20 +74,23 @@ import {
 } from "../documents/formats/vtt";
 import type { SnapshotFile } from "../documents/web";
 import type { PaceTimers } from "../sources/pace";
-import type { CloudAudioMeter, CloudTranscription } from "../transcription/cloud/routes";
+import type { CloudTranscription } from "../transcription/cloud/routes";
 import { transientSonioxLoss } from "../transcription/cloud/soniox";
 import type { TranscriptionModel } from "../transcription/model";
 import { whileOpen } from "../whileOpen";
 import type { AudioPart } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
+import { addFailed, type FailedSpeech, missingStretches, tryAgain } from "./failedSpeech";
+import { withGap, withoutAudio } from "./gaps";
 import type { CaptureHealthRecords } from "./health";
 import { addRange, partsIn, type Range } from "./ranges";
 import { replaceFile } from "./replaceFile";
 import { alreadySaid, sentAlready } from "./saidAlready";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
-import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
+import { createTracks, type TrackedAudio } from "./tracks";
 import { afterStop, unfinishedAfterStop } from "./transcriptState";
+import type { Heard, Live, LiveStream, Reading } from "./transcriptStreams";
 import type { MeetingWords } from "./words";
 
 /** Live text this far behind the audio has fallen behind. */
@@ -139,6 +134,8 @@ interface Saved {
   doneMs: number;
   /** Stretches to transcribe once the Meeting stops. */
   pending: Range[];
+  /** Speech the engine failed on, read once more after Stop (#5203). */
+  failed?: FailedSpeech[];
   savedPath: string | null;
   /** Stopped with nothing transcribed. */
   empty?: boolean;
@@ -153,83 +150,6 @@ interface Saved {
   callHeard?: boolean;
 }
 
-interface LiveStream {
-  stream: string;
-  baseMs: number;
-  doneMs: number;
-  heardMs: number;
-  /** A cloud stream's audio held in the core until its connection opens; absent once it has. */
-  waiting?: Int16Array[];
-  replay?: SonioxReplay;
-  separateAfterStop?: boolean;
-  retryTimeout?: ReturnType<typeof setTimeout>;
-}
-
-interface Finishing {
-  stream: string;
-  reading: Reading;
-  /** Settles once its last lines are in, or it is dropped. */
-  done: Promise<void>;
-  drop(): void;
-}
-
-interface Live {
-  stream: string;
-  engine: "local" | CloudTranscriptionRoute;
-  /** `aheadMs`: audio counted against the cap and not sent yet. */
-  cloud: { stream: CloudStream; meter: CloudAudioMeter; aheadMs: number; openMs: number } | null;
-  /** Where to transcribe is being worked out: the audio waits meanwhile. */
-  choosing: boolean;
-  tracks: Tracks;
-  /** The streams opened, each with its source's first audio: the computer's sound may come later, or never. */
-  streams: Partial<Record<AudioSource, LiveStream>>;
-  /** The microphone's streams opened since `stream` began: each pause ends one and the next audio starts another. */
-  microphoneStreams: number;
-  /** Microphone streams a pause ended, until their last lines are in: a closed gate drops them too. */
-  finishing: Finishing[];
-  started: boolean;
-  /** The engine let its models go while idle: the next audio starts it again (#2673). */
-  unloaded: boolean;
-  /** Audio waiting for the engine to start. */
-  held: TrackedAudio[];
-  /** How far audio has gone to the engine, and how far its text is final on every stream, in the Meeting's time. */
-  pushedMs: number;
-  doneMs: number;
-  /**
-   * How far the engine has answered for on every stream: at least `doneMs`. A cloud service that
-   * answers while nothing is final yet (a long silence, a long sentence) is keeping up, and so is
-   * this computer's engine while a long turn is still being said (#2902).
-   */
-  heardMs: number;
-  /** Audio from here on isn't transcribed live: it is transcribed after Stop. Null while it is. */
-  pendingFrom: number | null;
-  waitedForModel: boolean;
-  /**
-   * Where the audio that waited for the engine to start ends: until the engine
-   * is done with it, only audio after it counts towards falling behind.
-   */
-  backlogEnd: number;
-  callSound(): boolean;
-}
-
-interface Reading {
-  baseMs: number;
-  source: AudioSource;
-  speaker(): string | null;
-  separateAfterStop?: boolean;
-  doneMs?: number;
-  /** A cloud stream lost before its last lines came. */
-  lost?: boolean;
-}
-
-interface Heard {
-  startMs: number;
-  endMs: number;
-  text: string;
-  id: number | null;
-  speaker: string | null;
-}
-
 interface State extends Saved {
   meetingId: string;
   cues: Cue[];
@@ -242,6 +162,8 @@ interface State extends Saved {
   ending: Promise<void> | null;
   /** The stretches of streams a pause or Stop ended, until their last lines are in. */
   unfinished: Range[];
+  /** `failed` as it is kept if the app closes now, while a second try runs. */
+  failedIfClosed: FailedSpeech[] | null;
   /** Streams reading audio back from disk, and live streams ending. */
   catchUps: Map<string, Reading>;
   restarts: number[];
@@ -436,6 +358,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       live: null,
       ending: null,
       unfinished: [],
+      failedIfClosed: null,
       catchUps: new Map(),
       restarts: [],
       firstVoice: new Set(),
@@ -495,6 +418,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       documentId: state.documentId,
       doneMs: state.doneMs,
       pending: state.pending,
+      ...(state.failed?.length && { failed: state.failed }),
       savedPath: state.savedPath,
       ...(state.state === "empty" && { empty: true }),
       ...(state.voices && { voices: state.voices }),
@@ -739,11 +663,10 @@ export function createTranscripts(options: TranscriptsOptions) {
       if (label && speaker === SPEAKER_THEM) state.firstVoice.add(cue);
     }
     if (segment.failed) {
-      health.add(state.meetingId, {
-        kind: "notTranscribed",
-        atMs: startMs,
-        durationMs: segment.endMs - segment.startMs,
-      });
+      const speech = { fromMs: startMs, toMs: endMs, source: found.source };
+      if (found.reading?.again) found.reading.again.push(speech);
+      else state.failed = addFailed(state.failed ?? [], speech);
+      persist(state);
     } else if (live && state.live?.engine === "local") {
       probe(state, segment);
     }
@@ -1436,6 +1359,9 @@ export function createTranscripts(options: TranscriptsOptions) {
 
   // ---- Finishing ----
 
+  const nothingToRead = (state: State) =>
+    state.cues.length === 0 && state.pending.length === 0 && !state.failed?.length;
+
   function startFinish(state: State): void {
     const started = Promise.resolve();
     state.finishing = started;
@@ -1444,26 +1370,11 @@ export function createTranscripts(options: TranscriptsOptions) {
     if (state.finishing === started) state.finishing = running;
   }
 
-  /** Adds a gap, merging one that overlaps a gap of its reason: a stall both sources saw is one gap. */
-  function addGap(state: State, gap: TranscriptGap): void {
-    const overlapping = state.gaps.filter(
-      (each) => each.reason === gap.reason && each.fromMs <= gap.toMs && gap.fromMs <= each.toMs,
-    );
-    if (overlapping.length === 0) {
-      state.gaps.push(gap);
-      return;
-    }
-    const fromMs = Math.min(gap.fromMs, ...overlapping.map((each) => each.fromMs));
-    const toMs = Math.max(gap.toMs, ...overlapping.map((each) => each.toMs));
-    state.gaps = state.gaps.filter((each) => !overlapping.includes(each));
-    state.gaps.push({ fromMs, toMs, reason: gap.reason });
-  }
-
   function recordGap(meetingId: string, gap: TranscriptGap): void {
     const state = load(meetingId);
     if (state.savedPath) return;
     if (gap.reason === "muted") state.gaps.push(gap);
-    else addGap(state, gap);
+    else state.gaps = withGap(state.gaps, gap);
     writeLines(state, { now: true });
     options.changed();
   }
@@ -1473,37 +1384,27 @@ export function createTranscripts(options: TranscriptsOptions) {
     const fromMs = state.waitingFrom;
     if (fromMs === null) return;
     state.waitingFrom = null;
-    if (toMs - fromMs >= MIN_GAP_MS) addGap(state, { fromMs, toMs, reason: "permission" });
+    if (toMs - fromMs < MIN_GAP_MS) return;
+    state.gaps = withGap(state.gaps, { fromMs, toMs, reason: "permission" });
   }
 
   /** Transcribes a stretch from the audio on disk, each source on its own; the part with no audio left is a gap. */
-  async function catchUp(state: State, range: Range): Promise<void> {
-    const parts = partsIn(options.partsOf(state.meetingId), range);
+  async function catchUp(state: State, range: Range, again?: FailedSpeech[]): Promise<void> {
+    const recorded = options.partsOf(state.meetingId);
+    const parts = partsIn(recorded, range);
     // Microphone recovery still needs the computer's audio to cancel its echo.
     const toTranscribe =
       range.source === "microphone" ? parts.filter((part) => part.source === "microphone") : parts;
-    let covered: Range[] = [];
-    for (const part of toTranscribe) {
-      covered = addRange(covered, { fromMs: part.offsetMs, toMs: part.offsetMs + part.durationMs });
-    }
-    // These stretches had no audio to transcribe, for a reason its own gap already says.
-    for (const gap of state.gaps) {
-      if (gap.reason === "muted" || gap.reason === "permission" || gap.reason === "stalled") {
-        covered = addRange(covered, gap);
-      }
-    }
-    const pauses = state.gaps.filter((gap) => gap.reason === "muted");
     const reason = options.audioDeleted(state.meetingId) ? "lost" : "uncaptured";
-    let at = range.fromMs;
-    for (const each of [...covered, { fromMs: range.toMs, toMs: range.toMs }]) {
-      const toMs = Math.min(each.fromMs, range.toMs);
-      if (toMs - at >= MIN_GAP_MS) state.gaps.push({ fromMs: at, toMs, reason });
-      at = Math.max(at, each.toMs);
+    const sides = state.callHeard ? SOURCES : SOURCES.filter((side) => side === "microphone");
+    for (const { fromMs, toMs } of withoutAudio(range, recorded, state.gaps, sides)) {
+      state.gaps = withGap(state.gaps, { fromMs, toMs, reason });
     }
     if (toTranscribe.length === 0) return;
     if (options.prepareLineText && !(await options.prepareLineText())) {
       throw new EngineError("Couldn't load the Chinese script converter.");
     }
+    const pauses = state.gaps.filter((gap) => gap.reason === "muted");
     const prefix = `${state.meetingId}:catch-up:${++streams}`;
     const opened: string[] = [];
     let microphoneStreams = 0;
@@ -1557,6 +1458,7 @@ export function createTranscripts(options: TranscriptsOptions) {
               baseMs: audio.atMs,
               source,
               speaker: () => speakerOf(source, state.callHeard === true, state.memo),
+              ...(again && { again }),
             });
             opened.push(stream);
             tellWords(state, stream);
@@ -1579,10 +1481,60 @@ export function createTranscripts(options: TranscriptsOptions) {
     (gap.reason === "restarted" || gap.reason === "cloud") &&
     done.some((range) => range.fromMs <= gap.fromMs && range.toMs >= gap.toMs);
 
+  const untried = (state: State) => (state.failed ?? []).filter((each) => !each.tried);
+
+  async function loadEngine(): Promise<void> {
+    if (await whileOpen(isClosed, model.load())) return;
+    throw new EngineError(model.status().error?.message ?? "");
+  }
+
+  /** Reads the speech the engine failed on once more: what fails again is a gap (#5203). */
+  async function readFailed(state: State, run: number): Promise<void> {
+    const { meetingId } = state;
+    await tryAgain({
+      failed: () => state.failed ?? [],
+      over: () => closed || state.reopened !== run,
+      keep(failed, ifClosed = null) {
+        if (closed) return;
+        state.failed = failed;
+        state.failedIfClosed = ifClosed;
+        writeLines(state);
+        persist(state);
+        options.changed();
+      },
+      ready: async (speech) => {
+        if (partsIn(options.partsOf(meetingId), speech).length > 0) await loadEngine();
+      },
+      async read(speech) {
+        const again: FailedSpeech[] = [];
+        try {
+          await whileOpen(isClosed, catchUp(state, speech, again));
+          return again;
+        } catch (error) {
+          if (closed || !(error instanceof EngineError)) throw error;
+          log.warn("transcript.secondTryStopped", { meetingId, message: messageOf(error) });
+          return null;
+        }
+      },
+    });
+    if (closed || state.reopened !== run || !state.failed?.length) return;
+    if (state.cues.length === 0) throw new EngineError("None of the speech could be read.");
+    for (const { fromMs, toMs } of missingStretches(
+      state.failed,
+      state.cues,
+      hasCallAudio(state),
+    )) {
+      state.gaps = withGap(state.gaps, { fromMs, toMs, reason: "unread" });
+      health.add(meetingId, { kind: "notTranscribed", atMs: fromMs, durationMs: toMs - fromMs });
+    }
+    state.failed = [];
+    writeLines(state);
+  }
+
   /**
    * After Stop: the live stream's last lines, then what was left to
-   * transcribe, then the WebVTT file saved to the Output location, where the
-   * Document follows it.
+   * transcribe, then once more the speech the engine failed on, then the
+   * WebVTT file saved to the Output location, where the Document follows it.
    */
   async function finish(state: State, run: number): Promise<void> {
     // A Stop's last lines can come in after the core closed: what is left is finished at the next
@@ -1590,19 +1542,18 @@ export function createTranscripts(options: TranscriptsOptions) {
     const reopened = () => state.reopened !== run;
     if (closed || reopened()) return;
     try {
-      if (state.pending.length > 0) {
+      const left = [...state.pending, ...untried(state)];
+      if (left.length > 0) {
         // With no audio left to read, what is left becomes gaps without the engine (#687).
         const audio = options.partsOf(state.meetingId);
-        const heard = state.pending.some((range) => partsIn(audio, range).length > 0);
+        const heard = left.some((range) => partsIn(audio, range).length > 0);
         if (heard && model.status().state !== "ready") {
           model.ensure();
           state.finishing = null;
           options.changed();
           return; // goes on when the model is ready (`onReady`)
         }
-        if (heard && !(await whileOpen(isClosed, model.load()))) {
-          throw new EngineError(model.status().error?.message ?? "");
-        }
+        if (heard) await loadEngine();
         const done: Range[] = [];
         for (const range of [...state.pending]) {
           if (reopened()) return;
@@ -1615,6 +1566,7 @@ export function createTranscripts(options: TranscriptsOptions) {
           options.changed();
         }
       }
+      await readFailed(state, run);
       if (reopened()) return;
       await save(state, run);
     } catch (error) {
@@ -2099,7 +2051,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     stop(meetingId: string): void {
       const state = load(meetingId);
       if (state.savedPath || state.finishing) return;
-      if (state.cues.length === 0 && state.pending.length === 0 && !state.ending) {
+      if (nothingToRead(state) && !state.ending) {
         state.state = "empty";
         persist(state);
         options.changed();
@@ -2121,7 +2073,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       if (afterStop(state) && !reopen(state)) return;
       const fromMs = Math.max(state.doneMs, state.cues.at(-1)?.endMs ?? 0);
       state.pending = addRange(state.pending, { fromMs, toMs: recordedMs });
-      if (state.cues.length > 0 || state.pending.length > 0) state.state = "behind";
+      if (!nothingToRead(state)) state.state = "behind";
       persist(state);
     },
 
@@ -2145,7 +2097,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       const state = load(meetingId);
       if (state.speakers === "due") separate(state);
       if (state.savedPath || state.state === "empty") return;
-      if (state.cues.length === 0 && state.pending.length === 0) return;
+      if (nothingToRead(state)) return;
       state.state = "finishing";
       startFinish(state);
     },
@@ -2189,6 +2141,7 @@ export function createTranscripts(options: TranscriptsOptions) {
         startEngine(state);
       } else if ((state.state === "failed" || state.state === "finishing") && !state.finishing) {
         state.state = "finishing";
+        state.failed = state.failed?.map(({ tried: _tried, ...speech }) => speech);
         startFinish(state);
       }
       options.changed();
@@ -2231,7 +2184,9 @@ export function createTranscripts(options: TranscriptsOptions) {
         // Streams still finishing lose their last lines with the engine: those stretches are read
         // from the recording at the next start instead (#2957).
         for (const stretch of state.unfinished) state.pending = addRange(state.pending, stretch);
-        if (state.live || state.unfinished.length > 0) persist(state);
+        const { failedIfClosed } = state;
+        if (failedIfClosed) state.failed = failedIfClosed;
+        if (state.live || state.unfinished.length > 0 || failedIfClosed) persist(state);
       }
       model.close();
     },

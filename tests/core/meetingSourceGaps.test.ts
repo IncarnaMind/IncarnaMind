@@ -2,11 +2,14 @@
  * What a Meeting keeps when one of its sources skips, goes, or runs on a clock of its own (#5203).
  * Calls by seed, with all of it at once, are in keptCalls.test.ts.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { Cue } from "../../src/core/documents/formats/vtt";
 import { readVtt } from "../../src/core/documents/formats/vtt";
+import { meetingFolder } from "../../src/core/meetings/audioFiles";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
+import { withoutAudio } from "../../src/core/meetings/gaps";
 import { alreadySaid, sentAlready } from "../../src/core/meetings/saidAlready";
 import { createTracks, type TrackedAudio } from "../../src/core/meetings/tracks";
 import { createTempDataFolder, manualClock } from "../helpers/core";
@@ -203,6 +206,40 @@ const line = (startMs: number, endMs: number, text: string, speaker = "Them"): C
   endMs,
   text,
   speaker,
+});
+
+// protects=a part of one side that couldn't be saved while the other side's was is said in the Transcript; fails_when=that side's words are gone with nothing to say so, as the other side has audio there
+test("one side's lost part is a gap, though the other side has audio", async () => {
+  const loads = Promise.withResolvers<void>();
+  const dataDir = await createTempDataFolder();
+  const { core, record } = await transcribingCore(dataDir, { loads: loads.promise });
+  const { id } = await core.createMeeting();
+  await core.startMeeting({ meetingId: id });
+  record(90 * SECOND);
+  await core.stopMeeting(id);
+  rmSync(join(meetingFolder(dataDir, id), "microphone-0000010000.wav"));
+  loads.resolve();
+  const { savedPath } = await until(core, id, ({ state }) => state === "saved");
+  const { gaps } = readVtt(readFileSync(savedPath as string, "utf8"));
+  expect(gaps).toEqual([{ fromMs: 10_000, toMs: 20_000, reason: "uncaptured" }]);
+});
+
+// protects=a side with no audio before it was first recorded, or in a stretch a gap explains already, is no loss; fails_when=a computer's sound that starts late is listed as missing from the start
+test("only a hole in a side's own recording is a loss", () => {
+  const part = (source: "microphone" | "system", offsetMs: number) => ({
+    source,
+    offsetMs,
+    durationMs: 10_000,
+  });
+  const microphone = [0, 10_000, 20_000, 30_000].map((at) => part("microphone", at));
+  const whole = { fromMs: 0, toMs: 40_000 };
+  const late = [...microphone, part("system", 20_000), part("system", 30_000)];
+  expect(withoutAudio(whole, late, [], BOTH)).toEqual([]);
+  const holed = [...microphone, part("system", 0), part("system", 20_000)];
+  const hole = { fromMs: 10_000, toMs: 20_000 };
+  expect(withoutAudio(whole, holed, [], BOTH)).toEqual([hole]);
+  expect(withoutAudio(whole, holed, [], ["microphone"])).toEqual([]);
+  expect(withoutAudio(whole, holed, [{ ...hole, reason: "stalled" }], BOTH)).toEqual([]);
 });
 
 // protects=a line read again after the call is there once, and two people who say the same are both there; fails_when=a one-word line is doubled when its second reading starts a little earlier, the end of a line is there twice after a crash, or a service's second copy of a line is kept

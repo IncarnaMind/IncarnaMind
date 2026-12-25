@@ -213,31 +213,36 @@ describe("A Meeting's capture health", { timeout: 60_000 }, () => {
     ]);
   });
 
-  test("speech the engine can't read is marked as not transcribed, and the stream goes on", async () => {
+  test("speech the engine can't read twice is marked as not transcribed, and the stream goes on", async () => {
     const dataDir = await createTempDataFolder();
     const { log, entries } = recordingLog();
-    const { core, record } = await transcribingCore(dataDir, { engine: { failing: [2] }, log });
+    const { core, record } = await transcribingCore(dataDir, { engine: { failing: [2, 5] }, log });
     const meeting = await core.createMeeting();
     await core.startMeeting({ meetingId: meeting.id });
     record(7 * SECOND, ["microphone"]);
 
     await until(core, meeting.id, (transcript) => transcript.lines >= 2);
+    expect((await meetingOf(core, meeting.id)).health.events).toEqual([]);
+    await core.stopMeeting(meeting.id);
+    await until(core, meeting.id, (transcript) => transcript.state === "saved");
     const health = await untilHealth(core, meeting.id, (each) => each.events.length > 0);
-    // The second stretch: from a quarter of a second before the detector heard it, at 2 s, to 4 s.
-    expect(health.events).toEqual([
-      { kind: "notTranscribed", at: AT, atMs: 1750, durationMs: 2250 },
+    // Of the second stretch, 1.75 to 4 s, what the second try couldn't read either: its last half second was read.
+    const missing = { atMs: 1750, durationMs: 2000 };
+    expect(health.events.filter((event) => event.kind === "notTranscribed")).toEqual([
+      { kind: "notTranscribed", at: expect.any(String), ...missing },
     ]);
     expect(fieldsOf(entries, "capture.notTranscribed")).toEqual([
-      { meetingId: meeting.id, atMs: 1750, durationMs: 2250 },
+      { meetingId: meeting.id, ...missing },
     ]);
   });
 
   test("waits with the Meeting's Note in Recently deleted, and goes once it is deleted permanently", async () => {
     const dataDir = await createTempDataFolder();
-    const { core, record } = await transcribingCore(dataDir, { engine: { failing: [1] } });
+    const { core, record } = await transcribingCore(dataDir, { engine: { failing: [1, 5] } });
     const meeting = await core.createMeeting();
     await core.startMeeting({ meetingId: meeting.id });
     record(3 * SECOND);
+    await core.stopMeeting(meeting.id);
     await untilHealth(core, meeting.id, (each) => each.events.length > 0);
     const path = join(dataDir, "meetings", `${meeting.id}.health.json`);
     expect(JSON.parse(readFileSync(path, "utf8")).events).toHaveLength(1);

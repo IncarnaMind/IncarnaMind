@@ -191,6 +191,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
   const hearing: Hearing = {
     slowness: plan.slowness,
     fails: false,
+    forGood: plan.seed % 2 === 0,
     unloadable: 0,
     unread: [],
     readings: [],

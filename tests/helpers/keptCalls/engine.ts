@@ -71,9 +71,11 @@ export interface Hearing {
   slowness: number;
   /** Speech it can't read, though it hears it. */
   fails: boolean;
+  /** What it fails on now it can't read later either. */
+  forGood: boolean;
   /** How many more times its models won't load. */
   unloadable: number;
-  /** The words of the speech it couldn't read. */
+  /** The words of the speech it couldn't read, each time it couldn't. */
   unread: Word[];
   /** Every reading so far. */
   readings: Reading[];
@@ -87,6 +89,7 @@ export async function hearingEngine(
     hearing.unloadable--;
     throw new Error("The model couldn't be loaded.");
   }
+  const never = new Set<Word>();
   return {
     detector,
     longestMs: LONGEST_MS,
@@ -95,7 +98,8 @@ export async function hearingEngine(
         const ms = (hearing.slowness * samples.length * 1000) / MEETING_SAMPLE_RATE;
         if (ms >= 1) await new Promise((resolve) => setTimeout(resolve, ms));
         const heard = wordsIn(samples).flatMap(({ id }) => words[id] ?? []);
-        if (hearing.fails) {
+        if (hearing.fails && hearing.forGood) for (const word of heard) never.add(word);
+        if (hearing.fails || heard.some((word) => never.has(word))) {
           hearing.unread.push(...heard);
           throw new Error("The model couldn't read this.");
         }

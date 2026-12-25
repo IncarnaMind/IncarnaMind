@@ -10,7 +10,7 @@ export type Fault =
   | "left in a gap"
   /** One word, where one reading of the speech stops and the next starts: neither has it whole. */
   | "cut in two"
-  /** The engine failed on it, and nothing in the Transcript says so. */
+  /** The engine failed on it, and it wasn't read again, or nothing in the Transcript says so. */
   | "couldn't be read"
   | "doubled"
   | "wrong side"
@@ -67,6 +67,11 @@ function held(kept: Kept): { found: Found[]; said: number } {
     add("not saved", 0, `${meeting.transcript?.state} ${meeting.transcript?.problem?.message}`);
   for (const { atMs, said } of kept.untrue) add("the screen", atMs, said);
 
+  const failedTwice = new Set(
+    kept.unread.filter((word, at) => kept.unread.indexOf(word) !== at).map(({ id }) => id),
+  );
+  const inUnread = (ms: number) =>
+    gaps.some((gap) => gap.reason === "unread" && gap.fromMs - 500 <= ms && gap.toMs + 500 >= ms);
   const unsaved = ({ at }: Word) => kept.unsaved.some(({ from, to }) => at >= from && at <= to);
   const timeOf = (word: Word) => meetingMs(recorded, word.at) ?? Number.NaN;
   const readAs = readAgain(readings);
@@ -150,13 +155,20 @@ function held(kept: Kept): { found: Found[]; said: number } {
         sourceOf(cue) === word.source &&
         (Math.abs(cue.startMs - ms - 70) < 130 || Math.abs(cue.endMs - ms - 70) < 130),
     );
+    if (failedTwice.has(word.id) && inUnread(ms)) continue;
     const unread = kept.unread.includes(word);
     group(
-      inGap ? "left in a gap" : unread ? "couldn't be read" : cut ? "cut in two" : "lost",
+      unread ? "couldn't be read" : inGap ? "left in a gap" : cut ? "cut in two" : "lost",
       word,
     );
   }
   for (const key of [...groups.keys()]) close(key);
+  for (const gap of gaps) {
+    if (gap.reason !== "unread") continue;
+    const inIt = (word: Word) => timeOf(word) >= gap.fromMs - 500 && timeOf(word) <= gap.toMs;
+    if (!words.some((word) => failedTwice.has(word.id) && inIt(word)))
+      add("said to be missing, and it isn't", gap.fromMs, `unread to ${gap.toMs} ms`);
+  }
   const secret = new Set(
     words.filter(
       ({ source, at }) =>
@@ -242,7 +254,7 @@ function missed(kept: Kept, add: (fault: Fault, atMs: number, says: string) => v
   for (const gap of gaps) {
     // While the disk was full, only what was read as it was said is left.
     const unsaved = gap.reason === "uncaptured" && kept.unsaved.length > 0;
-    if (gap.reason === "muted" || unsaved) continue;
+    if (gap.reason === "muted" || gap.reason === "unread" || unsaved) continue;
     const least = Math.min(
       ...given.map((each) =>
         each.in.reduce(
