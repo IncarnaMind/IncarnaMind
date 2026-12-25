@@ -67,7 +67,7 @@ const chooseInAppMenu = (app: ElectronApplication, label: string) =>
       (each) => each.label === words,
     );
     if (!item?.enabled) throw new Error(`"${words}" can't be chosen.`);
-    item.click();
+    item.click({ triggeredByAccelerator: false });
   }, label);
 
 async function closeEveryWindow(app: ElectronApplication) {
@@ -222,10 +222,9 @@ test("full screen from the View menu gives the traffic lights' room to the page,
   await newMind(window);
   const native = await app.browserWindow(window);
   const toggle = async () => {
-    await native.evaluate((each) => {
-      each.show();
-      each.focus();
-    });
+    await app.evaluate(({ app: electron }) => electron.focus({ steal: true }));
+    await native.evaluate((each) => each.focus());
+    await expect.poll(() => native.evaluate((each) => each.isFocused())).toBe(true);
     await app.evaluate(({ BrowserWindow, Menu }) => {
       const front = BrowserWindow.getFocusedWindow() ?? undefined;
       const item = Menu.getApplicationMenu()
