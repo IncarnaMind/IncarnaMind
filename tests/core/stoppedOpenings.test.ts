@@ -48,7 +48,8 @@ interface Row {
   metadata_version: number;
   processing_version: number;
   pictures_read: string | null;
-  openings: number;
+  opened: number;
+  stops: number;
 }
 
 const CASES: Case[] = [
@@ -99,7 +100,7 @@ const change = (dataDir: string, sql: string, id: string) => {
 const rowOf = (dataDir: string, id: string) =>
   queryDatabase<Row>(
     dataDir,
-    "SELECT metadata_version, processing_version, pictures_read, openings FROM documents WHERE id = ?",
+    "SELECT metadata_version, processing_version, pictures_read, opened, stops FROM documents WHERE id = ?",
     [id],
   )[0] as Row;
 
@@ -154,7 +155,7 @@ describe("a file that stops the app when it is opened", { timeout: 60_000 }, () 
     cpSync(once.stop as string, afterOne, { recursive: true });
     const again = opened(startCore(afterOne, made.adapters()));
     await vi.waitFor(() => expect(done(afterOne, bad)).toBe(true), 20_000);
-    expect(rowOf(afterOne, bad.id).openings).toBe(0);
+    await vi.waitFor(() => expect(rowOf(afterOne, bad.id)).toMatchObject({ opened: 0, stops: 0 }));
     expect(await now(again, bad.id)).toMatchObject({ status: "ready", failure: null });
     again.close();
 
