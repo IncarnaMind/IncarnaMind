@@ -81,7 +81,6 @@ import {
   sourceOf,
   special,
   type Token,
-  withWordChanges,
   writeParagraph,
 } from "./paragraph";
 import type { DocumentStyles, PatchTarget } from "./parts";
@@ -92,6 +91,7 @@ import {
   rebuiltRowProperties,
   rebuiltTableProperties,
 } from "./tableSize";
+import { withWordChanges } from "./wholeChanges";
 
 export interface DocumentPatchInput {
   base: WordDocument;
@@ -503,7 +503,9 @@ export class DocumentPatch {
       plan.copied(node);
       return asCharacters(token, copiedText(node));
     });
-    const result = based ? withWordChanges(tokens, counterpart.pending) : tokens;
+    const result = based
+      ? withWordChanges(tokens, counterpart.pending, () => this.baseTokensOf(based))
+      : tokens;
     this.writtenTokens.set(counterpart, result);
     return result;
   }

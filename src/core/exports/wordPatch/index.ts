@@ -90,9 +90,10 @@ import { Review, type ReviewChoices, trackInline } from "../wordReview";
 import { AtomPlan, copiedText } from "./atoms";
 import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRoundTrip";
 import { styleWritten, type Written } from "./citations";
+import { mendPairs, unmarkedComments } from "./cutPairs";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
-import { leftFiguresOf } from "./leftFigures";
+import { leftFiguresOf, withTotals } from "./leftFigures";
 import {
   type Counterpart,
   changesWithin,
@@ -121,6 +122,7 @@ import {
   keptFurniture,
   unknownParts,
 } from "./report";
+import { refreshTotals } from "./tableTotals";
 import { takeOutComments } from "./takeOutComments";
 import { prepareWordToc } from "./toc";
 
@@ -453,7 +455,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   let keptFootnotes = new Set<string>();
   let addedFootnotes = 0;
   try {
-    text = comments.placeReplies(docxWriter.finish(patch.write()), input.comments ?? [], review);
+    const trackedIds = input.review.trackAs === null ? null : () => target.ids.take("annotation");
+    text = mendPairs(base, docxWriter.finish(patch.write()), trackedIds);
+    text = comments.placeReplies(text, input.comments ?? [], review);
     ({ text, keptFootnotes, addedFootnotes } = repairOrphanedNoteRefs(
       base,
       text,
@@ -522,7 +526,15 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   await comments.flush(review.comments);
   await commentsExtended.flush(review.extended);
   await target.flush();
+  let leftTotals: string[] = [];
   if (text !== base.text) {
+    const track =
+      input.review.trackAs === null
+        ? undefined
+        : (xml: string, kind: "insert" | "delete") => {
+            const tracking = review.user(kind);
+            return tracking ? trackInline(xml, tracking, target.ids) : xml;
+          };
     // Read after the lists and styles new Blocks needed are written: the numbers are the file's now.
     const writtenStyles = readStyleTable((await writer.part(styles.name))?.root);
     const refreshed = refreshFields(
@@ -532,21 +544,20 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
         numbering: readWordNumbering((await writer.part(numbering.name))?.root, writtenStyles),
         styles: writtenStyles,
       },
-      input.review.trackAs === null
-        ? undefined
-        : (xml, kind) => {
-            const tracking = review.user(kind);
-            return tracking ? trackInline(xml, tracking, target.ids) : xml;
-          },
+      track,
     );
-    if (refreshed !== text) writer.set(pkg.part, refreshed);
-    text = refreshed;
+    const totals = refreshTotals(base.root, refreshed, track, review.isUsers);
+    if (totals.text !== text) writer.set(pkg.part, totals.text);
+    text = totals.text;
+    leftTotals = totals.left;
   }
+  const unmarked = unmarkedComments(base.root, text);
   const takenOut = await takeOutComments(
     writer,
     pkg.part,
     documentRelationships,
     input.takeOut ?? new Set(),
+    unmarked,
   );
   if (placedWatermark) await enableDisplayBackgroundShape(writer, pkg.part);
   // With the User's edits tracked, the file still reads the old words until they are accepted.
@@ -557,22 +568,24 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   if (reworded) await rewordRepeatedTitles(writer, pkg.part, documentRelationships, reworded);
   await updateProperties(writer, reworded);
   // Tracked or not: accepting the changes leaves a header as it is.
-  const leftFigures =
+  const leftFigures = withTotals(
     text !== base.text &&
-    (await leftFiguresOf(
-      writer,
-      pkg.part,
-      documentRelationships,
-      importedByPlace,
-      current,
-      (node) => sourceOf(node)?.n ?? null,
-    ));
+      (await leftFiguresOf(
+        writer,
+        pkg.part,
+        documentRelationships,
+        importedByPlace,
+        current,
+        (node) => sourceOf(node)?.n ?? null,
+      )),
+    leftTotals,
+  );
 
   const report: WordExportReport = {
     notKept: [
       ...plan.losses,
       ...patch.losses,
-      ...commentLosses(current, input.comments ?? [], input.review.trackAs !== null),
+      ...commentLosses(current, input.comments ?? [], input.review.trackAs !== null, unmarked),
     ],
     unknownParts: await unknownParts(writer),
     keptFurniture: keptFurniture(base.structure.blocks, current),
