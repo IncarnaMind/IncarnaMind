@@ -7,8 +7,64 @@ import type { Answer } from "./toolLine";
 
 const LIMIT = "You've hit your usage limit. Try again at 9:50 PM.";
 const SIGNED_OUT = "Unauthorized: invalid_api_key";
-const OFFLINE = "stream disconnected before completion: error sending request";
-const WORDS = { limit: LIMIT, "signed-out": SIGNED_OUT, offline: OFFLINE } as const;
+const WORDS = { limit: LIMIT, "signed-out": SIGNED_OUT } as const;
+
+/** What 0.170.0 says without a network and signed out, as recorded (#5179). */
+const NO_DNS =
+  "stream disconnected before completion: failed to lookup address information: nodename nor servname provided, or not known";
+const EXEC_TRIES = [
+  { type: "error", message: `Reconnecting... 2/5 (${NO_DNS})` },
+  {
+    type: "item.completed",
+    item: {
+      id: "item_0",
+      type: "error",
+      message: `Falling back from WebSockets to HTTPS transport. ${NO_DNS}`,
+    },
+  },
+  ...[1, 2].map(() => ({
+    type: "error",
+    message: "Reconnecting... waiting for network (Connection failed: error sending request)",
+  })),
+];
+const REFUSED =
+  "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header";
+const tries = (turn: Turn, message: string, status: number | null, additionalDetails: string) => ({
+  method: "error",
+  params: {
+    error: {
+      message,
+      codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: status } },
+      additionalDetails,
+      misalignment: null,
+    },
+    willRetry: true,
+    ...turn,
+  },
+});
+const WAITS = [
+  "Reconnecting... waiting for network",
+  null,
+  "Connection failed: error sending request",
+] as const;
+const offline = (turn: Turn) => [
+  tries(turn, "Reconnecting... 2/5", null, NO_DNS),
+  tries(turn, ...WAITS),
+  tries(turn, ...WAITS),
+];
+function signedOut(turn: Turn): object[] {
+  const error = {
+    message: REFUSED,
+    codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } },
+    additionalDetails: null,
+    misalignment: null,
+  };
+  return [
+    ...[2, 3, 4, 5].map((n) => tries(turn, `Reconnecting... ${n}/5`, 401, REFUSED)),
+    { method: "error", params: { error, willRetry: false, ...turn } },
+    turnEnds(turn, "failed", error),
+  ];
+}
 
 const CATALOG = {
   models: [
@@ -67,10 +123,19 @@ function promptInput({ args, cwd }: Started): object[] {
 }
 
 const EXEC_EVENTS: Pick<WireEvents, "service" | "stranger"> = {
-  service: (what) => [
-    { type: "error", message: WORDS[what] },
-    { type: "turn.failed", error: { message: WORDS[what] } },
-  ],
+  service(what, message) {
+    if (what === "offline") {
+      const starts = "type" in message && /^(thread|turn)\.started$/.test(String(message.type));
+      return starts ? null : { says: EXEC_TRIES, triesOn: true };
+    }
+    const error = { message: WORDS[what] };
+    return {
+      says: [
+        { type: "error", ...error },
+        { type: "turn.failed", error },
+      ],
+    };
+  },
   stranger: (words) => ({ type: "rate_limits.updated", words }),
 };
 
@@ -130,14 +195,7 @@ class ExecTalk extends Talk {
   }
 }
 
-const ERRORS = {
-  limit: { message: LIMIT, codexErrorInfo: "usageLimitExceeded" },
-  "signed-out": { message: SIGNED_OUT, codexErrorInfo: "unauthorized" },
-  offline: {
-    message: OFFLINE,
-    codexErrorInfo: { httpConnectionFailed: { httpStatusCode: null } },
-  },
-} as const;
+const AT_LIMIT = { message: LIMIT, codexErrorInfo: "usageLimitExceeded" };
 
 /** The ids of the turn under way on one app-server. */
 interface Turn {
@@ -269,9 +327,14 @@ function startAppServer(desk: Desk): ProgramProcess {
   const wire = wireFor(desk, child, {
     service(what, message) {
       if ("id" in message && !("method" in message))
-        return [{ id: message.id, error: { code: -32603, message: WORDS[what] } }];
+        return what === "limit"
+          ? { says: [{ id: message.id, error: { code: -32603, message: LIMIT } }] }
+          : null;
+      if (what === "offline") return { says: offline(turn), triesOn: true };
       if (talking) talking.over = true;
-      return [turnEnds(turn, "failed", ERRORS[what])];
+      return {
+        says: what === "signed-out" ? signedOut(turn) : [turnEnds(turn, "failed", AT_LIMIT)],
+      };
     },
     stranger: (words) => ({ method: "tides/changed", params: { words } }),
   });

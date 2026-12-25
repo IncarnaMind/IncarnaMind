@@ -46,10 +46,11 @@ import {
   serializeCodexProviderConfig,
   stringField,
 } from "./codexProvider";
-import { codexFailureSaid } from "./codexSaid";
+import { codexExecTries, codexFailureSaid } from "./codexSaid";
 import { keptBytes, told } from "./keptBytes";
 import { traceProgram } from "./requestProgramTrace";
 import { bareNames, codexStrayItem } from "./sealedRunCalls";
+import { followTries } from "./serviceTries";
 import { setAddressInSettings } from "./systemProxy";
 
 /**
@@ -815,11 +816,11 @@ async function execute(
   let begun = false;
   let reply = "";
   let notice = "";
-  let toldHeard = 0;
   // The calls of IncarnaMind's Tools under way: the run waits on them silently.
   const calls = new Set<string>();
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
+  const tries = followTries(progress, codexExecTries);
   const bare = bareNames("Codex", run.tools, run.trace);
   const allowed = (item: Record<string, unknown>) =>
     item.type === "mcp_tool_call" &&
@@ -839,6 +840,8 @@ async function execute(
         (message.type === "item.started" && object(message.item).type === "mcp_tool_call") ||
         (message.type === "item.completed" && object(message.item).type === "agent_message"),
       stallMs: run.stallMs,
+      progressed: tries.progressed,
+      stuck: tries.stuck,
       busy: () => calls.size > 0,
       begin(stdin) {
         program?.send({ prompt: run.prompt });
@@ -846,10 +849,6 @@ async function execute(
       },
       onMessage(message) {
         program?.receive(message);
-        if (performance.now() - toldHeard >= 1_000) {
-          toldHeard = performance.now();
-          progress?.({ kind: "heard" });
-        }
         switch (message.type) {
           case "thread.started":
             return undefined;

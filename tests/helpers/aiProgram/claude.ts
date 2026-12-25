@@ -15,14 +15,29 @@ const streams = (event: object) => ({ type: "stream_event", event });
 
 const SERVICE = {
   limit: ["rate_limit", 429, "You've hit your limit · resets 9:50pm (Europe/London)"],
-  "signed-out": ["authentication_failed", 401, "Please run /login"],
+  "signed-out": ["authentication_failed", 401, "Not logged in · Please run /login"],
   offline: [null, null, "API Error: Connection error. (ECONNREFUSED)"],
 } as const;
 
+const RETRIES = [1, 2, 3].map((attempt) => ({
+  type: "system",
+  subtype: "api_retry",
+  attempt,
+  max_retries: 10,
+  retry_delay_ms: 500 * 2 ** attempt,
+  error_status: null,
+  error: "unknown",
+}));
+
 const EVENTS: Pick<WireEvents, "service" | "stranger"> = {
-  service(what) {
+  service(what, message) {
+    // Recorded on 2.1.348 (#5179): it starts as ever, and only then asks its service.
+    const starts =
+      "type" in message &&
+      (message.type === "control_response" || ("subtype" in message && message.subtype === "init"));
+    if (starts && what !== "limit") return null;
     const [error, status, words] = SERVICE[what];
-    return [
+    const told = [
       says([{ type: "text", text: words }], {
         is_api_error_message: true,
         ...(error && { error }),
@@ -36,6 +51,7 @@ const EVENTS: Pick<WireEvents, "service" | "stranger"> = {
         result: words,
       },
     ];
+    return what === "offline" ? { says: RETRIES, gaveUp: told } : { says: told };
   },
   stranger: (words) => ({ type: "tide_table", words }),
 };

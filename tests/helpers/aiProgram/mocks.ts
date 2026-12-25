@@ -19,14 +19,35 @@ export const computer: { spawn: Spawn; environment: Record<string, string> } = {
   environment: { PATH: "" },
 };
 
-const stalls = new Set<{ busy: () => boolean | undefined; stalled: () => void }>();
+interface Watched {
+  busy: () => boolean | undefined;
+  stalled: () => void;
+  /** Heard since minutes last passed, and how often in a row that was so. */
+  heard: boolean;
+  held: number;
+  /** Given up on, and its run is still ending. */
+  ending: boolean;
+}
+const stalls = new Set<Watched>();
+/** So many times three minutes are the longest one request may take. */
+const HELD_FOR = 5;
 const budgets = new Set<{ waiting: () => boolean; over: AbortController }>();
 
 /** Minutes pass without a word from any program: what gave up on it, or "nothing" when nobody did. */
 export function minutesPass(): "stall" | "budget" | "nothing" {
-  const quiet = [...stalls].filter(({ busy }) => !busy());
-  for (const { stalled } of quiet) stalled();
+  if ([...stalls].some(({ ending }) => ending)) return "nothing";
+  const waiting = [...stalls].filter(({ busy }) => !busy());
+  const quiet = waiting.filter(({ heard }) => !heard);
+  for (const watch of quiet) {
+    watch.ending = true;
+    watch.stalled();
+  }
   if (quiet.length > 0) return "stall";
+  for (const watch of waiting) {
+    watch.heard = false;
+    watch.held++;
+  }
+  if (stalls.size === 0 || waiting.some(({ held }) => held < HELD_FOR)) return "nothing";
   const spent = [...budgets].filter(({ waiting }) => !waiting());
   for (const { over } of spent) over.abort();
   return spent.length > 0 ? "budget" : "nothing";
@@ -46,9 +67,14 @@ export const stallWatch = () => ({
     busy: () => boolean | undefined,
     stalled: () => void,
   ): StallWatch {
-    const watch = { busy, stalled };
+    const watch: Watched = { busy, stalled, heard: false, held: 0, ending: false };
     if (stallMs !== undefined) stalls.add(watch);
-    return { heard: () => undefined, end: () => void stalls.delete(watch) };
+    return {
+      heard: () => {
+        watch.heard = true;
+      },
+      end: () => void stalls.delete(watch),
+    };
   },
 });
 

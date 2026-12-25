@@ -23,7 +23,7 @@ import {
   processes,
   wholeTree,
 } from "./agentCommand";
-import { backgroundWork } from "./claudeBackgroundWork";
+import { backgroundWork, joinedResult } from "./claudeBackgroundWork";
 import {
   buildClaudeCodeArgs,
   ClaudeCodeHookError,
@@ -708,9 +708,7 @@ export function createWarmClaudePool(
             }
             const replies = [...replied, words].filter(Boolean);
             const whole =
-              failed && kept !== null
-                ? { ...kept, failedAfter: true }
-                : { ...msg, result: replies.join("\n\n"), replies };
+              failed && kept !== null ? { ...kept, failedAfter: true } : joinedResult(msg, replies);
             if (untaken.length > 0) {
               const nextId = untaken[0];
               if (origin.kind !== "task-notification") {

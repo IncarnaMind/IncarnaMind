@@ -11,6 +11,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
+import type { OwnAiFailure } from "../core/adapters";
 import { stopProcessTree } from "../core/execution";
 import { pathFolders } from "./agentPlaces";
 import type { ProcessTreeHandle } from "./agentProcessTree";
@@ -241,6 +242,8 @@ export interface JsonLines<T> {
    * again; every message does unless it says no (a heartbeat or a retry doesn't).
    */
   progressed?(message: Record<string, unknown>): boolean;
+  /** Why it got nowhere, once it is stopped as stalled. */
+  stuck?(): OwnAiFailure;
   /** Whether it waits on something that may take long without a word, which doesn't count towards `stallMs`. */
   busy?(): boolean;
   /** Written to its input before the first line is read. */
@@ -338,7 +341,7 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
       if (end !== undefined) return end;
     }
     signal.throwIfAborted();
-    if (stalled) throw new StalledError(agent);
+    if (stalled) throw new StalledError(agent, run.stuck?.());
     if (tooMuch) throw new OutputTooLargeError(agent);
     throw new Error(`${agent} could not complete the request.`);
   } finally {
@@ -358,6 +361,7 @@ export interface PersistentJsonTurn<T> {
   startsRequest?(message: Record<string, unknown>): boolean;
   stallMs?: number;
   progressed?(message: Record<string, unknown>): boolean;
+  stuck?(): OwnAiFailure;
   busy?(): boolean;
   begin?(stdin: Writable): void;
   onMessage(message: Record<string, unknown>, stdin: Writable): T | undefined;
@@ -615,7 +619,7 @@ export function openPersistentJsonProcess(
           watch: stallWatch(
             turn.stallMs,
             () => turn.busy?.(),
-            () => failActive(new StalledError(agent)),
+            () => failActive(new StalledError(agent, turn.stuck?.())),
           ),
           onAbort,
           resolve: resolve as (value: unknown) => void,

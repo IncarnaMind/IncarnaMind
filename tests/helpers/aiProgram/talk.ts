@@ -23,6 +23,7 @@ export interface Desk {
   request(): Request;
   host(what: string): Promise<void>;
   silent(now: boolean): void;
+  minutes(again: () => void): void;
   /** Something passed between it and IncarnaMind, or a call of a Tool is under way. */
   heard(calling?: 1 | -1): void;
   started(process: ProgramProcess, wire: Wire): void;
@@ -85,8 +86,12 @@ export abstract class Talk {
   protected abstract callStarts(id: string, name: string, args: object): Promise<void>;
   protected abstract callEnds(id: string, name: string, args: object, got: Answer): Promise<void>;
 
-  /** Calls one of IncarnaMind's Tools; `sent` is told once the whole call is on its way. */
-  async call(name: string, args: Record<string, unknown>, sent?: () => void): Promise<Answer> {
+  /** Calls one of IncarnaMind's Tools; `sent` is told what it is given once all of it is on its way. */
+  async call(
+    name: string,
+    args: Record<string, unknown>,
+    sent?: (given: Record<string, unknown>) => void,
+  ): Promise<Answer> {
     const id = `call-${this.nextCall++}`;
     const fault = this.desk.request().call();
     const what: CallFault | undefined = fault?.what;
@@ -107,7 +112,7 @@ export abstract class Talk {
       this.wire.child.exit(1);
       return never();
     }
-    sent?.();
+    sent?.(given);
     this.desk.heard(1);
     const answered = line.call(name, given).finally(() => this.desk.heard(-1));
     if (what === "dies in a call") {
@@ -116,6 +121,8 @@ export abstract class Talk {
     }
     if (what === "hangs in a call") {
       await answered;
+      // Stopped meanwhile, it took the Stop: what hangs is the turn, not the program.
+      if (this.over) return never();
       return this.wire.halt();
     }
     const again = what === "calls twice" ? line.call(name, given) : null;
@@ -149,6 +156,7 @@ export function wireFor(
       request: () => desk.request(),
       host: (what) => desk.host(what),
       silent: (now) => desk.silent(now),
+      minutes: (again) => desk.minutes(again),
       heard: () => desk.heard(),
     },
     MAX_LINE_BYTES,

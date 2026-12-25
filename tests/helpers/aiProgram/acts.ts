@@ -22,6 +22,8 @@ export class Said {
   refusals = 0;
   /** The sentences it reported as supported, with a Citation. */
   readonly supported = new Set<string>();
+  /** Those whose result IncarnaMind took. */
+  readonly taken = new Set<string>();
 }
 
 const mindIdIn = (prompt: string) => prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
@@ -64,10 +66,15 @@ const check =
       const texts = new Map(
         (given.sentences as { n: number; text: string }[]).map(({ n, text }) => [n, text]),
       );
-      const got = await talk.call("report_check", { mindId, task: given.task, results }, () => {
-        for (const { n, verdict } of results)
-          if (verdict === "supported") said.supported.add(texts.get(n) ?? "");
-      });
+      const got = await talk.call(
+        "report_check",
+        { mindId, task: given.task, results },
+        ({ results: sent }) => {
+          for (const { n, verdict } of Array.isArray(sent) ? (sent as typeof results) : [])
+            if (verdict === "supported") said.supported.add(texts.get(n) ?? "");
+        },
+      );
+      if (!got.refused) for (const { n } of results) said.taken.add(texts.get(n) ?? "");
       if (got.refused && ++said.refusals > 3) break;
       given = got.refused ? (await talk.call("check_mind_yourself", { mindId })).given : got.given;
     }

@@ -26,17 +26,36 @@ export function faultsIn(clean: Request): Fault[] {
   return faults;
 }
 
+/** Every field of every message, left out and then of each of the five other types JSON has. */
+export function fieldFaultsIn(clean: Request): Fault[] {
+  return clean.fields.flatMap((fields, at) =>
+    fields.flatMap((_, field) => [
+      { on: "message" as const, at, what: "leaves a field out" as const, pick: field },
+      ...[0, 1, 2, 3, 4].map((type) => ({
+        on: "message" as const,
+        at,
+        what: "sends a field of another type" as const,
+        pick: field + type * fields.length,
+      })),
+    ]),
+  );
+}
+
 /** `count` of them, picked anew by the seed, each `size` faults together. */
 export function someOf(
   faults: readonly Fault[],
-  { pick }: ReturnType<typeof random>,
+  { next, pick }: ReturnType<typeof random>,
   count: number,
   size: 1 | 2,
 ): Fault[][] {
   return Array.from({ length: count }, () => {
-    const together = Array.from({ length: size }, () => pick(faults));
+    const first = pick(faults);
+    // Two at one place would be one: only the first of them comes to pass.
+    const others = faults.filter(({ on, at }) => on !== first.on || at !== first.at);
+    const together = size === 1 || others.length === 0 ? [first] : [first, pick(others)];
+    // Far enough for any field of the longest message, and each type it can turn into.
     return together.map(
-      (fault) => ({ ...fault, pick: fault.pick + pick([0, 1, 2, 3, 4]) }) as Fault,
+      (fault) => ({ ...fault, pick: fault.pick + Math.floor(next() * 1000) }) as Fault,
     );
   });
 }

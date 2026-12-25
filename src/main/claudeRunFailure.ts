@@ -5,12 +5,13 @@ import {
   claudeEndedOf,
   claudeFailureOf,
   claudeUnansweredOf,
-  createReach,
+  claudeUnreached,
   failedRequestOf,
   failedWordsOf,
 } from "./claudeFailures";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { programSaid } from "./programSaid";
+import { createReach } from "./serviceTries";
 
 /** What the stream of one run of Claude Code says of its requests that failed, for how the run ends. */
 export function createRunFailure(tell: (step: OwnAiProgress) => void) {
@@ -33,7 +34,7 @@ export function createRunFailure(tell: (step: OwnAiProgress) => void) {
     reason: (): OwnAiFailure | null => failure,
     limit: (): OwnAiLimit | undefined => limit,
     /** Why a run that got nowhere was stopped: stuck retrying, the User reads what it retried for. */
-    stuck: (): OwnAiFailure => failure ?? (reach.lost() ? "offline" : "stalled"),
+    stuck: (): OwnAiFailure => failure ?? reach.why() ?? "stalled",
     end,
     /** The end of a run whose result is an error. */
     ended(result: Record<string, unknown>): OwnAiEnd {
@@ -45,7 +46,7 @@ export function createRunFailure(tell: (step: OwnAiProgress) => void) {
       if (object(message.rate_limit_info).status === "rejected") failure = "plan-limit";
     },
     retries(message: Record<string, unknown>) {
-      reach.retries(message);
+      reach.failed(claudeUnreached(message) ? "offline" : null);
       if (named(message)) limit = mergeOwnAiLimit(limit, extractOwnAiLimit([message]));
     },
     /** The service answers: words come from it. */
