@@ -18,6 +18,7 @@ export interface RootSweepDeps {
   readonly knownFolders: Map<string, string>;
   folderOf(key: string): Promise<string | null> | string | null;
   currentRoot(): Promise<string | null>;
+  readonly enqueueFolder: KeyedQueue;
   readonly loggedUnverifiedFolders?: Set<string>;
   readonly logAmbiguousOrphans?: boolean;
   readonly log?: Logger;
@@ -112,7 +113,6 @@ export async function evictUnrecordedRootFolders(
   options: ConversationFilesEvictOptions,
   protectedNow: (key: string) => boolean,
   enqueue: KeyedQueue,
-  enqueueFolder: KeyedQueue,
 ): Promise<number> {
   if (await deps.state.wasCorrupt()) return 0;
   const root = await deps.currentRoot();
@@ -167,8 +167,8 @@ export async function evictUnrecordedRootFolders(
       };
       const folderKey = folderQueueKey(realChild);
       const didRemove = matchedKey
-        ? await enqueue(matchedKey, () => enqueueFolder(folderKey, runWork))
-        : await enqueueFolder(folderKey, runWork);
+        ? await enqueue(matchedKey, () => deps.enqueueFolder(folderKey, runWork))
+        : await deps.enqueueFolder(folderKey, runWork);
       if (didRemove) {
         deps.loggedUnverifiedFolders?.delete(`evict-failed:${realChild}`);
         removed += 1;

@@ -16,6 +16,7 @@ import {
   type ConversationFilesState,
   createConversationFilesState,
 } from "../../src/main/conversationFilesState";
+import { createKeyedQueue } from "../../src/main/conversationFilesVerify";
 
 const made: string[] = [];
 
@@ -56,6 +57,7 @@ async function laidOut() {
         knownFolders: new Map<string, string>(),
         folderOf: () => own,
         currentRoot: async () => root,
+        enqueueFolder: createKeyedQueue(),
         log,
       },
       "c1",

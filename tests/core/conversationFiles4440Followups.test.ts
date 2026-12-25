@@ -42,6 +42,7 @@ import {
   removeVerifiedSubfolder,
   verifyManifestOwnsDirWithIds,
 } from "../../src/main/conversationFilesVerifiedRemove";
+import { createKeyedQueue } from "../../src/main/conversationFilesVerify";
 import { activityWords } from "../../src/renderer/src/components/agents/agentWords";
 import { translate } from "../../src/shared/i18n";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -677,6 +678,7 @@ describe("PR #4440 review follow-ups (#4392)", () => {
             knownFolders: new Map([["conv-race", join(root, "conv-race")]]),
             folderOf: (key) => join(root, key),
             currentRoot: async () => root,
+            enqueueFolder: createKeyedQueue(),
           },
           "conv-race",
           {

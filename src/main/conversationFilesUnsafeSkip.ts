@@ -14,6 +14,7 @@ import {
   type VerifiedMirroredFolder,
   verifyManifestOwnsDirWithIds,
 } from "./conversationFilesVerifiedRemove";
+import { folderQueueKey, type KeyedQueue } from "./conversationFilesVerify";
 
 /** Consecutive safety-skip failures before an un-clearable record is verified or settled (#4392). */
 export const MAX_UNSAFE_RECORD_SKIPS = 3;
@@ -167,6 +168,7 @@ async function tryClearVerifiedUnsafeFolder(
     readonly state: ConversationFilesState;
     readonly knownKeys: Set<string>;
     readonly knownFolders: Map<string, string>;
+    readonly enqueueFolder: KeyedQueue;
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly log?: Logger;
   },
@@ -204,36 +206,38 @@ async function tryClearVerifiedUnsafeFolder(
   ) {
     return keepVisible("unverified");
   }
-  const read = await unsafeTarget.readManifest(realTarget, recorded);
-  if (read.kind === "error") return keepVisible("unreachable");
-  if (
-    read.kind !== "ok" ||
-    read.manifest.libraryDir !== recorded.libraryDir ||
-    (read.manifest.conversationKey !== undefined && read.manifest.conversationKey !== key)
-  ) {
-    return keepVisible("unverified");
-  }
-  const verify = unsafeTarget.verify ?? verifyManifestOwnsDirWithIds;
-  const verified = await verify(realTarget, read.manifest);
-  if (!verified) return keepVisible("unverified");
-  if (shouldAbort?.()) {
-    if (params.alreadyDeleted) await deps.state.set(key, recorded);
-    return "skipped";
-  }
-  // Persist record removal BEFORE deleting the verified folder so a failed save deletes nothing (#4392).
-  if (!params.alreadyDeleted) await deps.state.delete(key);
-  const removeVerified = unsafeTarget.removeVerified ?? removeVerifiedSubfolder;
-  const outcome = await removeVerified(realTarget, verified);
-  if (outcome === "skipped") return keepVisible("unverified", true);
-  deps.knownKeys.delete(key);
-  deps.knownFolders.delete(key);
-  deps.log?.warn("agents.conversationFiles.droppedUnsafeRecord", {
-    reason:
-      dirReason === "outside-root"
-        ? "outside-root-verified-removed"
-        : "unsafe-folder-verified-removed",
+  return deps.enqueueFolder(folderQueueKey(realTarget), async () => {
+    const read = await unsafeTarget.readManifest(realTarget, recorded);
+    if (read.kind === "error") return keepVisible("unreachable");
+    if (
+      read.kind !== "ok" ||
+      read.manifest.libraryDir !== recorded.libraryDir ||
+      (read.manifest.conversationKey !== undefined && read.manifest.conversationKey !== key)
+    ) {
+      return keepVisible("unverified");
+    }
+    const verify = unsafeTarget.verify ?? verifyManifestOwnsDirWithIds;
+    const verified = await verify(realTarget, read.manifest);
+    if (!verified) return keepVisible("unverified");
+    if (shouldAbort?.()) {
+      if (params.alreadyDeleted) await deps.state.set(key, recorded);
+      return "skipped";
+    }
+    // Persist record removal BEFORE deleting the verified folder so a failed save deletes nothing (#4392).
+    if (!params.alreadyDeleted) await deps.state.delete(key);
+    const removeVerified = unsafeTarget.removeVerified ?? removeVerifiedSubfolder;
+    const outcome = await removeVerified(realTarget, verified);
+    if (outcome === "skipped") return keepVisible("unverified", true);
+    deps.knownKeys.delete(key);
+    deps.knownFolders.delete(key);
+    deps.log?.warn("agents.conversationFiles.droppedUnsafeRecord", {
+      reason:
+        dirReason === "outside-root"
+          ? "outside-root-verified-removed"
+          : "unsafe-folder-verified-removed",
+    });
+    return outcome === "removed" || params.anyRemoved ? "removed" : "already-absent";
   });
-  return outcome === "removed" || params.anyRemoved ? "removed" : "already-absent";
 }
 
 /**
@@ -247,6 +251,7 @@ export async function settleUnsafeRecordedSkip(
     readonly state: ConversationFilesState;
     readonly knownKeys: Set<string>;
     readonly knownFolders: Map<string, string>;
+    readonly enqueueFolder: KeyedQueue;
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly log?: Logger;
   },

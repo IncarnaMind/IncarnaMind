@@ -70,7 +70,6 @@ export async function clearAllConversationFolders(
   deps: RootSweepDeps,
   bump: (key: string) => number,
   enqueue: KeyedQueue,
-  enqueueFolder: KeyedQueue,
 ): Promise<void> {
   const root = await deps.currentRoot();
   const errors: unknown[] = [];
@@ -107,7 +106,7 @@ export async function clearAllConversationFolders(
         attemptedFolders,
         persisted,
         (key) => deps.state.delete(key),
-        enqueueFolder,
+        deps.enqueueFolder,
         deps.log,
         deps.loggedUnverifiedFolders,
         (key, entry) => deps.state.set(key, entry),

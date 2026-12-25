@@ -4,7 +4,7 @@ import {
   canSafelyClearDir,
   type MirrorRemovalResult,
   readManifestStatus,
-  removeMirroredFolder,
+  removeMirroredFolderInTurn,
   verifySafeConversationDir,
 } from "./conversationFilesDirs";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
@@ -77,13 +77,14 @@ export async function clearOneConversationFolder(
     log: deps.log,
     onLeft: options?.onLeft,
   };
+  const remove = removeMirroredFolderInTurn.bind(null, deps.enqueueFolder);
   if (recorded && !sameFolder) options?.attemptedFolders?.add(recorded.folder);
   if (ownFolder) options?.attemptedFolders?.add(ownFolder);
 
   if (recorded === null) {
     let outcome: MirrorRemovalResult = "already-absent";
     if (ownFolder) {
-      outcome = await removeMirroredFolder(ownFolder, null, {
+      outcome = await remove(ownFolder, null, {
         ...removeOpts,
         manifestOnly: stateError !== null,
       });
@@ -104,7 +105,7 @@ export async function clearOneConversationFolder(
   const canClearRecorded = await canSafelyClearDir(recorded.folder, root, expectedFolder);
   if (!canClearRecorded) {
     const dirCheck = await verifySafeConversationDir(recorded.folder, root);
-    await removeMirroredFolder(recorded.folder, recorded, removeOpts);
+    await remove(recorded.folder, recorded, removeOpts);
     let ownRemoved = false;
     if (
       !sameFolder &&
@@ -113,7 +114,7 @@ export async function clearOneConversationFolder(
       !options?.shouldAbort?.() &&
       (await canSafelyClearDir(ownFolder, root, expectedFolder))
     ) {
-      ownRemoved = (await removeMirroredFolder(ownFolder, null, removeOpts)) === "removed";
+      ownRemoved = (await remove(ownFolder, null, removeOpts)) === "removed";
     }
     const settled = await settleUnsafeRecordedSkip(deps, {
       key,
@@ -157,16 +158,12 @@ export async function clearOneConversationFolder(
     let recordedSkipped = false;
     let ownSkipped = false;
     if (!sameFolder) {
-      const outcome = await removeMirroredFolder(recorded.folder, recorded, removeOpts);
+      const outcome = await remove(recorded.folder, recorded, removeOpts);
       if (outcome === "skipped") recordedSkipped = true;
       else if (outcome === "removed") anyRemoved = true;
     }
     if (ownFolder) {
-      const outcome = await removeMirroredFolder(
-        ownFolder,
-        sameFolder ? recorded : null,
-        removeOpts,
-      );
+      const outcome = await remove(ownFolder, sameFolder ? recorded : null, removeOpts);
       if (outcome === "skipped") {
         if (sameFolder) recordedSkipped = true;
         else ownSkipped = true;
