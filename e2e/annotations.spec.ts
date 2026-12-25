@@ -793,24 +793,34 @@ test("a PDF zoom closes a selection's menu with its words", async () => {
   await app.close();
 });
 
-/** The viewer's own width, through the layout's split: a Mind must be beside it for two groups. */
-async function viewerWidth(window: Page, wanted: number): Promise<void> {
-  await window.evaluate(async (width) => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const layout = await bridge.getLayout("main");
-    const groups = document.querySelector('[data-testid="tab-groups"]');
-    if (!groups) throw new Error("No groups.");
-    const room = groups.getBoundingClientRect().width - 1;
-    if (room - width <= 0) throw new Error(`The viewer width ${width} leaves no room in ${room}.`);
-    const viewerAt = layout.groups.findLastIndex((group) =>
-      group.tabs.some((tab) => tab.item.kind === "document"),
-    );
-    const widths = viewerAt === 0 ? [width, room - width] : [room - width, width];
-    await bridge.changeLayout("main", { type: "resize", widths });
-  }, wanted);
-  await expect
-    .poll(async () => (await window.getByTestId("viewer").last().boundingBox())?.width ?? 0)
-    .toBeCloseTo(wanted, 0);
+/**
+ * The width of the last viewer, or of the one in the first group, through the layout's split: a
+ * Mind or another viewer must be beside it for two groups. The window buttons' room keeps the last
+ * group from being narrower than 439 on Windows, and the first than 416 on a Mac.
+ */
+async function viewerWidth(window: Page, wanted: number, first = false): Promise<void> {
+  await window.evaluate(
+    async ([width, first]) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const layout = await bridge.getLayout("main");
+      const groups = document.querySelector('[data-testid="tab-groups"]');
+      if (!groups) throw new Error("No groups.");
+      const room = groups.getBoundingClientRect().width - 1;
+      if (room - width <= 0)
+        throw new Error(`The viewer width ${width} leaves no room in ${room}.`);
+      const viewerAt = first
+        ? 0
+        : layout.groups.findLastIndex((group) =>
+            group.tabs.some((tab) => tab.item.kind === "document"),
+          );
+      const widths = viewerAt === 0 ? [width, room - width] : [room - width, width];
+      await bridge.changeLayout("main", { type: "resize", widths });
+    },
+    [wanted, first] as const,
+  );
+  const viewers = window.getByTestId("viewer");
+  const viewer = first ? viewers.first() : viewers.last();
+  await expect.poll(async () => (await viewer.boundingBox())?.width ?? 0).toBeCloseTo(wanted, 0);
 }
 
 test("the list takes the page's place below 760 and sits beside it from 760, in English and Chinese", async () => {
@@ -1005,18 +1015,18 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
     await expect(menu).toBeFocused();
 
     // A narrow copy never disables or closes the wide viewer's list.
-    await viewerWidth(window, 405);
-    await openPanel(window, left);
-    await expect(left.getByTestId("annotations-panel")).toBeVisible();
-    await expect(right.getByTestId("annotations-panel")).toHaveCount(0);
+    await viewerWidth(window, 418, true);
+    await openPanel(window, right);
+    await expect(right.getByTestId("annotations-panel")).toBeVisible();
+    await expect(left.getByTestId("annotations-panel")).toHaveCount(0);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
 
     // The focused wide viewer's menu and ⌘K open its own list, not the narrow one's.
-    await pointAndClick(window, left);
-    await pointAndClick(window, left.getByTestId("document-file-menu").first());
+    await pointAndClick(window, right);
+    await pointAndClick(window, right.getByTestId("document-file-menu").first());
     await pointAndClick(window, window.getByTestId("document.showAnnotations").first());
-    await expect(left.getByTestId("annotations-panel")).toBeVisible();
+    await expect(right.getByTestId("annotations-panel")).toBeVisible();
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
     await runCommand(
@@ -1026,13 +1036,13 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
         ? "Show this Document’s highlights and comments"
         : "显示这个文档的高亮和批注",
     );
-    await expect(left.getByTestId("annotations-panel")).toBeVisible();
+    await expect(right.getByTestId("annotations-panel")).toBeVisible();
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
 
     // The narrow viewer's menu says why its list cannot open.
-    await pointAndClick(window, right.getByTestId("viewer-header"));
-    await pointAndClick(window, right.getByTestId("document-file-menu").first());
+    await pointAndClick(window, left.getByTestId("viewer-header"));
+    await pointAndClick(window, left.getByTestId("document-file-menu").first());
     const item = window.getByTestId("document.showAnnotations").first();
     await expect(item).toHaveAttribute("aria-disabled", "true");
     await expect(item).toHaveAttribute("title", /too narrow|窗口太窄/i);
