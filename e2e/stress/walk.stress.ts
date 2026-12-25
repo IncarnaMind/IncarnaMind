@@ -622,6 +622,13 @@ function installLook(strings: [string, string, string][]): void {
   (globalThis as unknown as { walk: WalkInWindow }).walk = { look, bring };
 }
 
+/** Whether every letter of `before` is still in `after`, in its order. */
+const onlyAdds = (before: string, after: string): boolean => {
+  let at = 0;
+  for (const letter of after) if (letter === before[at]) at += 1;
+  return at === before.length;
+};
+
 /** Names and requests the app wrote for the User: they stay in the language of the day. */
 const KEPT_AS_WRITTEN =
   /^(?:meetings\.transcript\.name|folder\.untitled|mind\.untitled|memos\.title|mindSource\.fileLine|share\.page\.shared|checkRecord\.|meetings\.foot\.writeNotesR|aiStatement\.)/;
@@ -1054,6 +1061,8 @@ class Walk {
 
   private pending: Promise<unknown>[] = [];
   private lastPage: Page | null = null;
+  /** Windows with a menu or ⌘K still open from before another window changed the language. */
+  private oldWords = new Set<Page>();
 
   private found(wrong: Wrong): void {
     const key = signature(wrong);
@@ -1097,6 +1106,7 @@ class Walk {
   /** What is wrong now and still wrong a moment later, so nothing is caught half drawn. */
   private async judge(page: Page, step: Step | null): Promise<Look> {
     const before = this.lastPage === page && step?.kind !== "language" ? this.last : null;
+    if (step?.kind === "language") for (const each of this.windows()) this.oldWords.add(each);
     let now = await this.look(page);
     const reading = (look: Look): Wrong[] => [
       // A menu or ⌘K left open as another window changes the language keeps its words until it
@@ -1104,7 +1114,7 @@ class Walk {
       ...look.wrong.filter(
         ({ kind, where }) =>
           kind !== "in the other language" ||
-          ((step?.kind !== "language" || !look.layers.length) &&
+          (!(this.oldWords.has(page) && look.layers.length) &&
             !(
               /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
               this.steps.some((each) => each.kind === "language")
@@ -1137,6 +1147,7 @@ class Walk {
       const still = new Set(reading(now).map(signature));
       for (const each of first) if (still.has(signature(each))) this.found(each);
     }
+    if (!now.layers.length) this.oldWords.delete(page);
     if (now.controls.some((each) => each.key.startsWith("note-check-stop"))) this.judged.clear();
     for (const mark of now.marks)
       if (mark.state === "checking") this.judged.delete(mark.id);
@@ -1222,7 +1233,7 @@ class Walk {
         !this.last?.aiWorks &&
         !this.last?.working.length &&
         // A recording's name and first line go into its Note a while after it is stopped.
-        !this.lately(/^meeting-stop/) &&
+        !(this.lately(/^meeting-stop/) && onlyAdds(kept, said)) &&
         !this.steps.at(-2)?.hurries
       )
         this.found({
