@@ -6,9 +6,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
-import { withViewsKept } from "../../src/core/answers/checks/landingKeep";
+import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
+import { takeViewsBack, withViewsKept } from "../../src/core/answers/checks/landingKeep";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { keepCheckAsView } from "../../src/shared/claimParts";
+import { checkWithParts, keepCheckAsView, pendingPart } from "../../src/shared/claimParts";
 import { buildAgentShim } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
@@ -162,6 +163,24 @@ describe("Keep as my view, pressed while the User's own AI checks the sentence",
     expect((await checksIn(it.client))[FERRY]).toBe("kept");
   }, 60_000);
 
+  // protects=#5185: Check again on a kept figure, which the User's own AI answers with a check of the whole Note, shows what it finds, and what else they keep stays kept; fails_when=the figure stays kept whatever the check finds, or the other keep goes
+  test("in a check asked again for one figure", async () => {
+    const it = await checkedByOwnAi();
+    await keep(it.client, FERRY);
+    await keep(it.client, MARKET);
+    const figure = figuresInMind(it.client.blocks).find((each) => each.reading.chars === "412");
+    if (!figure) throw new Error("The Note has no figure of the ferry's.");
+    it.next((agent, mindId) => reportsAll(agent, mindId, true, "not found"));
+    const ended = new Promise((resolve) => it.core.on("agents.ownCheck", resolve));
+    await it.core.checkItem({
+      item: { kind: "note", mindId: it.mindId },
+      again: true,
+      figureIds: [figure.id],
+    });
+    await ended;
+    expect(await checksIn(it.client)).toEqual({ [FERRY]: "unsupported", [MARKET]: "kept" });
+  }, 60_000);
+
   // protects=#5185: a check that ends with no result leaves the sentence kept if it was kept meanwhile; fails_when=the sentence reads Not checked
   test("in a check that ends without a result", async () => {
     const it = await checkedByOwnAi();
@@ -259,4 +278,25 @@ test("a keep of one figure doesn't hide a result on the whole sentence", async (
   const onto = (kept: readonly boolean[]) =>
     withViewsKept({ ...landed, figures: figures(kept) as never }, landed).kept === true;
   expect([onto([true, true]), onto([true, false]), onto([false])]).toEqual([true, false, false]);
+}, 60_000);
+
+// protects=#5185: a sentence judged in parts, checked again for a figure of it, shows what those parts found; fails_when=a part, or the sentence, still reads as kept
+test("taking a view back leaves what each part of the sentence found", async () => {
+  const it = await checkedByOwnAi([FERRY]);
+  const figures = figuresInMind(it.client.blocks).map((each) => each.id);
+  rewriteChecks(it.client, (check) =>
+    checkWithParts(check, [
+      {
+        ...pendingPart({ span: { start: 0, end: FERRY.length }, kind: "fact" }),
+        verdict: "contradicted",
+        says: "The ferry carries 214.",
+      },
+    ]),
+  );
+  const found = await checksIn(it.client);
+  await keep(it.client, FERRY);
+  expect(await checksIn(it.client)).toEqual({ [FERRY]: "kept" });
+  it.client.doc.transact(() => takeViewsBack(it.client.blocks, figures));
+  expect(await checksIn(it.client)).toEqual(found);
+  expect(JSON.stringify(claimSpans(readMind(it.client), null)[0]?.check)).not.toContain('"kept"');
 }, 60_000);

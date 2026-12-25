@@ -1,13 +1,17 @@
+import type * as Y from "yjs";
 import { keepRecordCites } from "../../../shared/claimChecks";
-import { judgedWhole, keepCheckAsView } from "../../../shared/claimParts";
+import { checkWithParts, judgedWhole, keepCheckAsView } from "../../../shared/claimParts";
 import { sameWords } from "../../../shared/raisedWords";
 import type { ClaimCheckAttributes } from "../../api";
 import { askedOf } from "./checkingMark";
 import {
+  everySentence,
   type MarkedSentence,
+  markedSentences,
   markSentence,
   marksOfElement,
   type SelectedSentence,
+  updateChecks,
 } from "./sentences";
 
 type Place = Pick<SelectedSentence, "element" | "from" | "to">;
@@ -43,10 +47,55 @@ export function landResult({ element, from, to }: Place, result: ClaimCheckAttri
   );
 }
 
+const holdsView = (check: ClaimCheckAttributes): boolean =>
+  check.kept === true || check.figures?.some((figure) => figure.kept) === true;
+
 /** Whether the User keeps the sentence as it reads now, or a figure of it, as their own view. */
 export const viewKept = (sentence: SelectedSentence): boolean =>
-  marksAt(sentence).some(
-    ({ check }) =>
-      askedOf(check, sentence) &&
-      (check.kept === true || check.figures?.some((figure) => figure.kept) === true),
+  marksAt(sentence).some(({ check }) => askedOf(check, sentence) && holdsView(check));
+
+function unkept<T extends { kept?: true }>(judged: T): T {
+  const rest = { ...judged };
+  delete rest.kept;
+  return rest;
+}
+
+function withoutViews(check: ClaimCheckAttributes): ClaimCheckAttributes {
+  const { parts } = check;
+  if (parts)
+    return keepRecordCites(
+      checkWithParts(
+        unkept(check),
+        parts.map((part) => ({
+          ...unkept(part),
+          ...(part.figures && {
+            figures: part.figures.map((figure) => ({ ...figure, result: unkept(figure.result) })),
+          }),
+          ...(part.remainder && { remainder: unkept(part.remainder) }),
+        })),
+      ),
+      check.recordCites,
+    );
+  return {
+    ...unkept(check),
+    ...(check.figures && { figures: check.figures.map(unkept) }),
+    ...(check.remainder && { remainder: unkept(check.remainder) }),
+  };
+}
+
+/**
+ * Check again on chosen figures where the User's own AI checks the whole Note, which starts no
+ * mark of theirs first: their sentences are kept no more (#5185).
+ */
+export function takeViewsBack(blocks: Y.XmlFragment, figureIds: readonly string[]): void {
+  const chosen = everySentence(blocks).filter((sentence) =>
+    sentence.figures?.some((figure) => figureIds.includes(figure.id)),
   );
+  const kept = markedSentences(blocks).filter(
+    ({ check, element, from, to }) =>
+      holdsView(check) &&
+      (check.figures?.some((figure) => figureIds.includes(figure.id)) ||
+        chosen.some((each) => each.element === element && each.from < to && each.to > from)),
+  );
+  updateChecks(blocks, new Set(kept.map(({ check }) => check.id)), withoutViews);
+}
