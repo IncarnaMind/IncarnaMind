@@ -27,16 +27,22 @@ import { computer, minutesPass } from "./mocks";
 import { type AskFault, type Fault, HARMLESS, ProgramProcess, Request, type Wire } from "./process";
 import type { Act, Desk, Started } from "./talk";
 
-/**
- * What the User reads where the program's service ended the work. A lost connection that a program
- * gives no kind for is its service's failure, or no more than its own; nothing reached the model of
- * a check that Codex hands on ("ask").
- */
-const SERVICE_TOLD: Partial<Record<string, string[]>> = {
-  "reaches its limit": ["plan-limit"],
-  "is signed out": ["signed-out"],
-  "loses the network": ["offline", "service", "failed", "ask"],
+/** What the User reads where the program's service ended the work. */
+const SERVICE_TOLD: Partial<Record<string, string>> = {
+  "reaches its limit": "plan-limit",
+  "is signed out": "signed-out",
 };
+
+/**
+ * What they read without a network, on a computer that has one: that the service couldn't be
+ * reached only where the program says so by a type, never by its words. Qwen Code and a check's
+ * Codex give none and try on until they are stopped; Goose gives up, in words of its own.
+ */
+function offlineTold(program: Program, work: Work): string {
+  if (program === "goose") return "service";
+  const checks = work === "note check" || work === "file check";
+  return program === "qwen-code" || (program === "codex" && checks) ? "stalled" : "offline";
+}
 
 interface Way {
   command: string;
@@ -93,6 +99,8 @@ export interface Outcome {
 const WAIT_MS = 30_000;
 /** Nothing passed for so long, though neither side is known to be done: each waits for the other. */
 const STUCK_MS = 1_500;
+/** The window hears of a request's progress no more often than now and then. */
+const TOLD_MS = 1_000;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
 
 type CheckOutcome = Pick<OwnAiCheckEnd, "outcome"> & { problem: string | null };
@@ -132,6 +140,10 @@ export async function startWorld(program: Program) {
   let silent = false;
   let heardAt = 0;
   let calling = 0;
+  /** What the program says again each time minutes pass, still trying. */
+  let again: (() => void) | null = null;
+  /** The User was told it can't reach its service. */
+  let unreached = false;
   let change: Change | null = null;
   let host: (what: string) => Promise<void> = async () => undefined;
   let wire: Wire | null = null;
@@ -144,6 +156,9 @@ export async function startWorld(program: Program) {
     silent: (now) => {
       silent = now;
     },
+    minutes(says) {
+      again = says;
+    },
     heard(call) {
       heardAt = Date.now();
       calling += call ?? 0;
@@ -151,6 +166,10 @@ export async function startWorld(program: Program) {
     started(process, its) {
       running.push(process);
       wire = its;
+      process.once("exit", () => {
+        silent = false;
+        again = null;
+      });
     },
     version: () =>
       change === "is too old" ? "0.0.9" : change?.startsWith("is updated") ? way.newer : null,
@@ -196,7 +215,13 @@ export async function startWorld(program: Program) {
       "consent.requested",
       ({ requestId }) => void started.core.respondToConsent(requestId, true),
     );
-    started.core.on("agents.noteTurn", (turn) => turns.set(turn.turnId, turn));
+    started.core.on("agents.noteTurn", (turn) => {
+      turns.set(turn.turnId, turn);
+      unreached ||= turn.quiet === "unreached";
+    });
+    started.core.on("agents.ownCheckQuiet", ({ quiet }) => {
+      unreached ||= quiet === "unreached";
+    });
     started.core.on("agents.ownCheck", (end) => ends.push(end));
     return { ...started, real };
   };
@@ -230,7 +255,15 @@ export async function startWorld(program: Program) {
         request.done.some(({ what }) => !HARMLESS.has(what)) &&
         calling === 0 &&
         Date.now() - heardAt > STUCK_MS;
-      if (quiet > 5 || stuck) minutesPass();
+      // What it tells the User shows long before minutes pass.
+      const untold = again !== null && !unreached && Date.now() - heardAt < TOLD_MS;
+      if ((quiet > 5 || stuck) && !untold) {
+        if (minutesPass() === "stall") quiet = 0;
+        if (again) {
+          again();
+          quiet = 0;
+        }
+      }
       await tick();
     }
     return true;
@@ -254,6 +287,8 @@ export async function startWorld(program: Program) {
     request = new Request(faults);
     act = what;
     silent = false;
+    again = null;
+    unreached = false;
     calling = 0;
     heardAt = Date.now();
   }
@@ -442,12 +477,15 @@ export async function startWorld(program: Program) {
 
   /** What the User, or the app, does while the program works. */
   function meanwhile(does: {
+    /** Whether the item is gone already: nobody deletes or stops it then. */
+    gone(): boolean;
     remove(): Promise<void>;
     change(): Promise<void>;
     stop(): Promise<void>;
   }) {
     const seen = { stopped: false };
     host = async (what) => {
+      if (does.gone() && !what.includes("closed")) return;
       if (what.includes("deleted")) await does.remove();
       else if (what.includes("changed")) await does.change();
       else if (what.includes("closed")) await closeApp();
@@ -480,12 +518,25 @@ export async function startWorld(program: Program) {
   }
 
   /** Where its service ended the work, why must be what is told, at the start as in the middle. */
-  function rightReason(met: Request, state: string, problem: string | null): string[] {
+  function rightReason(
+    work: Work,
+    met: Request,
+    state: string,
+    problem: string | null,
+    seen: boolean,
+  ): string[] {
     const [fault, other] = met.done;
-    const told = fault && !other ? SERVICE_TOLD[fault.what] : undefined;
+    if (!fault || other) return [];
+    const lost = fault.what === "loses the network";
+    const told = lost ? offlineTold(program, work) : SERVICE_TOLD[fault.what];
     // The settings Codex keeps on the computer are read before a check, and no service is asked.
     if (!told || state !== "failed" || problem === "settings-unreadable") return [];
-    return told.includes(problem ?? "") ? [] : [`it ${fault?.what} and the User reads ${problem}`];
+    const wrong = told === problem ? [] : [`it ${fault.what} and the User reads ${problem}`];
+    if (seen !== (lost && program !== "goose"))
+      wrong.push(
+        `it ${fault.what} and "can't reach its AI service" was ${seen ? "" : "never "}told`,
+      );
+    return wrong;
   }
 
   /** A question or a change in a new Note, broken by `faults`, then the same asked again. */
@@ -502,6 +553,7 @@ export async function startWorld(program: Program) {
       await becomes(to);
     }
     const user = meanwhile({
+      gone: () => mind.deleted,
       async remove() {
         mind.deleted = true;
         await app.core.deleteMind(mind.mindId);
@@ -518,10 +570,13 @@ export async function startWorld(program: Program) {
     const said = new Said();
     reset(faults, ACTS[work](said));
     const { broken, end, problem } = await asked(mind, work);
+    const seen = unreached;
     mind.held = false;
     const met = request;
     broken.push(...afterChange(end?.state ?? "refused", problem));
-    broken.push(...rightReason(met, end?.state ?? "refused", problem));
+    broken.push(...rightReason(work, met, end?.state ?? "refused", problem, seen));
+    if (end?.said && end.reply.replace(/\s+/g, " ").includes(end.said))
+      broken.push("the User reads the program's own error twice");
     if (to) await becomes(null);
     if (user.stopped && !mind.deleted && end?.state === "failed")
       broken.push("Stop reads as a failure");
@@ -583,14 +638,17 @@ export async function startWorld(program: Program) {
     let deleted = false;
     /** How many of its lines a finished check leaves with a result: one written since has none. */
     let toJudge = LINES.length;
+    let changed = false;
     const user = meanwhile({
+      gone: () => deleted,
       async remove() {
         deleted = true;
         await remove();
       },
       async change() {
         await change();
-        if (work === "note check") toJudge--;
+        if (work === "note check" && !changed) toJudge--;
+        changed = true;
       },
       stop: async () => void (await app.core.stopItemCheck(item)),
     });
@@ -630,9 +688,10 @@ export async function startWorld(program: Program) {
     const said = new Said();
     reset(faults, ACTS[work](said));
     const end = await pressed("");
+    const seen = unreached;
     const met = request;
     broken.push(...afterChange(end?.outcome ?? "refused", end?.problem ?? null));
-    broken.push(...rightReason(met, end?.outcome ?? "refused", end?.problem ?? null));
+    broken.push(...rightReason(work, met, end?.outcome ?? "refused", end?.problem ?? null, seen));
     if (to) await becomes(null);
     if (end?.outcome === "failed" && end.problem === null)
       broken.push("it failed and says nothing");
@@ -645,6 +704,9 @@ export async function startWorld(program: Program) {
       for (const { text, state } of landed)
         if (state === "supported" && !said.supported.has(text))
           broken.push(`marked Supported with no answer that said so: ${text}`);
+      for (const text of said.taken)
+        if (!(changed && text === LINES[3]) && !landed.some((now) => now.text === text))
+          broken.push(`a result that had landed was lost: ${text}`);
       const [state] = await app.core.checkStates([item]);
       if (state?.kind === "checking") broken.push("the check still reads as running");
       if (landed.length < toJudge && state?.kind === "checked" && !state.partly)

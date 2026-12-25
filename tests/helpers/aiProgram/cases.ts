@@ -49,7 +49,10 @@ export function someOf(
   size: 1 | 2,
 ): Fault[][] {
   return Array.from({ length: count }, () => {
-    const together = Array.from({ length: size }, () => pick(faults));
+    const first = pick(faults);
+    // Two at one place would be one: only the first of them comes to pass.
+    const others = faults.filter(({ on, at }) => on !== first.on || at !== first.at);
+    const together = size === 1 || others.length === 0 ? [first] : [first, pick(others)];
     // Far enough for any field of the longest message, and each type it can turn into.
     return together.map(
       (fault) => ({ ...fault, pick: fault.pick + Math.floor(next() * 1000) }) as Fault,

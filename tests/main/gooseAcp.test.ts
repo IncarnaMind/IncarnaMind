@@ -647,6 +647,17 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
     expect(failed).toEqual({ kind: "failed", reason: "signed-out" });
     expect(classifyGooseError({ message: "Database credentials file missing" })).toBe("service");
     expect(classifyGooseError({ message: "Provider not configured" })).toBe("signed-out");
+    // As Goose 1.61.1 answers without a provider (#5179).
+    expect(
+      classifyGooseError({
+        code: -32603,
+        message: "Internal error",
+        data: "Failed to resolve provider and model: Configuration value not found: GOOSE_PROVIDER",
+      }),
+    ).toBe("signed-out");
+    expect(classifyGooseError({ code: -32603, message: "Internal error", data: { at: 3 } })).toBe(
+      "service",
+    );
     expect(GOOSE_NOTE_SERVER).toBe(NOTE_SESSION_SERVER);
     // Standing "incarnamind" calls (both Goose's `incarnamind__` and `mcp_incarnamind_`) are NEVER
     // treated as our session server because Goose's session server is attached under NOTE_SESSION_SERVER.

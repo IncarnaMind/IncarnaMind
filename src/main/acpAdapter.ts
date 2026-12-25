@@ -43,6 +43,7 @@ import {
 import { acpToolOutput, createAcpOwnSteps, createAcpTitlePreviews } from "./acpStepPreviews";
 import { waitBounded, waitSettle } from "./acpTiming";
 import { isAcpFileSearchTool, resolveConversationOurTool } from "./acpToolNames";
+import { acpTries } from "./acpTries";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -69,6 +70,7 @@ import {
 import { acpFailedWith, acpRefusedStart } from "./programSaid";
 import { traceProgram } from "./requestProgramTrace";
 import { acpStrayCall, bareNames, StrayRunError, shown } from "./sealedRunCalls";
+import { followTries, type ServiceTry } from "./serviceTries";
 import { onHardStop } from "./stopGrace";
 import { createStreamedPart } from "./streamedPartText";
 import { createStreamedThinking } from "./streamedThinking";
@@ -96,7 +98,6 @@ const DELETE_ON_FAIL_MS = 1_000;
 /** How long deleting a session opened for a run that never prompted may take after the run ends. */
 const DELETE_AFTER_MS = 15_000;
 const STEP_MS = 10 * 60_000;
-const HEARD_EVERY_MS = 1_000;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -252,6 +253,8 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   conversationOnlyTools?: ReadonlySet<string>;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
   classifyError?(error: unknown): OwnAiFailure;
+  /** What an update says of the program's own tries at its AI service, where it tells them. */
+  tries?(update: Record<string, unknown>): ServiceTry | null;
   replyError?(reply: string): { message: string } | undefined;
   /** Optional classifier for a non-JSON stdout line; when absent or returning null, stays unreadable. */
   classifyUnreadable?(line: string): OwnAiFailure | null;
@@ -324,6 +327,7 @@ export interface AcpSealedCheckProgram {
   serverName: string;
   asks: Pick<AcpToolAsks, "mergeToolCall" | "directOurTool" | "allowOnce" | "refusal">;
   classifyError?(error: unknown): OwnAiFailure;
+  tries?(update: Record<string, unknown>): ServiceTry | null;
   isMissingSession?(error: unknown): boolean;
   prepareCheck(
     run: AcpSealedCheckRun,
@@ -591,7 +595,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         "replies",
         replies.reduce((sum, each) => sum + Buffer.byteLength(each), 0),
       );
-    let toldHeard = Number.NEGATIVE_INFINITY;
     let thoughtId: string | null = null;
     let thoughtNumber = 0;
     const finishThought = () => {
@@ -701,7 +704,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               error !== undefined
                 ? {
                     kind: "failed",
-                    ...acpFailedWith(failedReason, error),
+                    ...acpFailedWith(failedReason, error, reply),
                     ...(handOnQueued && { handOnQueued: true }),
                   }
                 : denied
@@ -1670,6 +1673,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       // update, and another session's.
       counted: () => false,
       stallMs: run.stallMs,
+      ...followTries(progress, acpTries(program.tries)),
       busy: () => {
         if (
           waitingForTools ||
@@ -1759,10 +1763,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       },
       onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
         recording?.receive(message);
-        if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
-          toldHeard = performance.now();
-          progress?.({ kind: "heard" });
-        }
         const method = text(message.method);
         if (method !== "" && "id" in message) {
           if (method === "session/request_permission") {
@@ -2010,7 +2010,6 @@ export async function runAcpSealedCheck(
     let reply = "";
     let partText = "";
     let resetPart = false;
-    let toldHeard = Number.NEGATIVE_INFINITY;
     let failedAsync: OwnAiEnd | null = null;
     const toolCalls = new Map<string, Record<string, unknown>>();
     const finished = new Set<string>();
@@ -2211,6 +2210,7 @@ export async function runAcpSealedCheck(
       ...(recording && { unreadable: recording.unreadable }),
       counted: () => false,
       stallMs: run.stallMs,
+      ...followTries(progress, acpTries(program.tries)),
       busy: () => {
         if (waitingForTools || deletingSession) return true;
         const since = performance.now() - (run.stepMs ?? STEP_MS);
@@ -2265,10 +2265,6 @@ export async function runAcpSealedCheck(
       },
       onMessage(message) {
         recording?.receive(message);
-        if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
-          toldHeard = performance.now();
-          progress?.({ kind: "heard" });
-        }
         const method = text(message.method);
         if (method !== "" && "id" in message) {
           if (method === "session/request_permission") {
