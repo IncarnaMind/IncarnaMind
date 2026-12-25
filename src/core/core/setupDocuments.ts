@@ -91,7 +91,7 @@ export function setupDocuments(ctx: Stage3) {
       pdfPassword: (id) => pdfPasswords.of(id),
       readingSpeed: {
         read: () => settings.readDeviceValue(READING_SPEED),
-        write: (speed) => settings.writeDeviceValue(READING_SPEED, speed),
+        write: (speed) => db.background(() => settings.writeDeviceValue(READING_SPEED, speed)),
       },
       folders,
       emitStatus: (document, unchanged = false) => {

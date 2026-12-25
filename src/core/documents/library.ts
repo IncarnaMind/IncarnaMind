@@ -50,6 +50,7 @@ import type {
 } from "../api";
 import { InvalidInputError, NotFoundError } from "../errors";
 import { folderIdFor } from "../folders";
+import { isRefusedWrite } from "../refusedWrites";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
 import { type BlockedWhy, blockedWhy, createBlockedFiles, openRefusal } from "./blockedFiles";
 import { createFilePlaces, onlyVaultDiffers, type VaultChange } from "./filePlaces";
@@ -454,6 +455,8 @@ export function createLibrary(options: LibraryOptions) {
     added?: (documentId: string) => void;
     /** Documents back with their Linked folder, not announced yet. */
     back: string[];
+    /** Told of a file that couldn't be queued again, instead of ending the look at it. */
+    notQueued?: (path: string) => void;
   }
 
   const noChanges = (added?: Changes["added"]): Changes => ({
@@ -467,6 +470,17 @@ export function createLibrary(options: LibraryOptions) {
 
   /** A pass is made again when a write of it is refused: only the User's own changes wait for long. */
   const inPass = <T>(write: () => T): T => (passRunning ? db.background(write) : write());
+
+  /** Never waited for, in a pass or beside one: the file can be opened though it isn't read yet. */
+  function stillQueued(row: FileRow, changes: Changes, contentHash?: string): void {
+    try {
+      db.background(() => hooks.stillQueued(row.id, contentHash));
+    } catch (error) {
+      if (!changes.notQueued || !isRefusedWrite(error)) throw error;
+      hooks.reportError(error);
+      changes.notQueued(row.path);
+    }
+  }
 
   function setFileStatus(row: FileRow, status: string, changes: Changes): void {
     if (row.file_status === status) return;
@@ -533,7 +547,7 @@ export function createLibrary(options: LibraryOptions) {
       }
       if (placeChanged) noteMoved(row, place, changes);
       if (row.file_device === null) await noteIdentity(row);
-      if (row.status === "queued") inPass(() => hooks.stillQueued(row.id));
+      if (row.status === "queued") stillQueued(row, changes);
       return true;
     }
     const hashStartMs = Date.now();
@@ -586,7 +600,7 @@ export function createLibrary(options: LibraryOptions) {
       // Its text replaces the old one's in search once indexed.
       return newVersion ? hooks.toProcess(row.id, true, hashed.contentHash) : undefined;
     };
-    inPass(() => db.transaction(seen))?.();
+    if (seenAnew || recovered) inPass(() => db.transaction(seen))?.();
     looking.delete(row.path);
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
     const shown = placeChanged || recovered || current.file_status !== "available";
@@ -594,7 +608,7 @@ export function createLibrary(options: LibraryOptions) {
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
     if (!newVersion && (current.status === "queued" || current.status === "extracting")) {
-      inPass(() => hooks.stillQueued(row.id, hashed.contentHash));
+      stillQueued(row, changes, hashed.contentHash);
     }
     return true;
   }
@@ -1820,7 +1834,10 @@ export function createLibrary(options: LibraryOptions) {
       if (!info || owner?.paused) return this.check([row.path]);
       begin();
       try {
-        const changes = noChanges();
+        const changes: Changes = {
+          ...noChanges(),
+          notQueued: (path) => request({ paths: [path] }),
+        };
         const file = await foundAt(row.path, row.kind as DocumentKind, info, owner, row.vault_root);
         if (!(await checkKnown(row, file, changes, true))) await gone(row, owner, changes);
         await writeVaults(changes.vaults);

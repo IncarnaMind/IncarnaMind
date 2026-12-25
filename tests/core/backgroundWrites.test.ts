@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
-import { DATABASE_FILE } from "../../src/core";
+import { type Core, DATABASE_FILE } from "../../src/core";
 import { heldByAnotherProcess, openDatabase } from "../../src/core/storage";
 import { wordImportProgressOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
@@ -150,4 +150,33 @@ test("a lock of a second shows on no file being read", async () => {
     .toEqual(paths.map(() => "ready"));
   expect(performance.now() - freed).toBeLessThan(8_000);
   expect(statuses).not.toContain("failed");
+});
+
+// protects=files still waiting to be read open while another program holds the database, the app standing still for no more than a moment, and are read once it lets go; fails_when=each one opened holds the app for five seconds, fails to open, or is never read
+test("files that wait to be read open while another program holds the database", async () => {
+  shortRests();
+  const files = await createTempDataFolder();
+  const paths = Array.from({ length: 3 }, (_, at) => join(files, `Tides ${at + 1}.md`));
+  for (const path of paths) await writeFile(path, "# Tides\n\nThe tide came in at the pier.\n");
+  const dataDir = await createTempDataFolder();
+  const before = startCore(dataDir);
+  await before.addDocuments(paths);
+  const statuses = async (core: Core) => (await core.listDocuments()).map(({ status }) => status);
+  const read = paths.map(() => "ready");
+  await expect.poll(() => statuses(before), { timeout: 20_000 }).toEqual(read);
+  before.close();
+  const stored = openDatabase(join(dataDir, DATABASE_FILE));
+  stored.run("UPDATE documents SET status = 'queued'");
+  stored.close();
+
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  const free = lock(join(dataDir, DATABASE_FILE));
+  const began = performance.now();
+  for (const { id } of await core.listDocuments()) {
+    await (await core.openDocumentFile(id)).stream.cancel();
+  }
+  expect(performance.now() - began).toBeLessThan(4_000);
+  free();
+  await expect.poll(() => statuses(core), { timeout: 20_000 }).toEqual(read);
 });
