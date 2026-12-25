@@ -438,9 +438,10 @@ function installLook(strings: [string, string, string][]): void {
         /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading)$/.test(
           named(element),
         ) ||
-        // A Note made from the scripted reply ("Done: …") and cut to its first word.
-        (said === "Done" &&
-          /^(?:mind-tab|tab-title|tab-rename|note-ask-note-chip|palette-item|home-recent-open|row-text|show-all-tabs-row|all-open|all-card)$/.test(
+        // A Note made from the scripted reply ("Done: …") and cut to its first word; the transcript
+        // of an untitled Note, which keeps the name it was made with.
+        (/^(?:Done|Transcript|转写稿)$/.test(said) &&
+          /^(?:mind-tab|document-tab|tab-title|tab-rename|note-ask-note-chip|palette-item|home-recent-open|row-text|show-all-tabs-row|all-open|all-card)$/.test(
             named(element),
           )) ||
         // A font keeps its own name, such as Symbol.
@@ -524,7 +525,8 @@ function installLook(strings: [string, string, string][]): void {
             break;
           }
         }
-        if (up.matches(LAYERS) || up === document.body) {
+        // What is fixed to the window is not cut by the dialog it stands in.
+        if (up.matches(LAYERS) || style.position === "fixed" || up === document.body) {
           if (text.right > innerWidth + 1) say("text past the window's edge", element);
           break;
         }
