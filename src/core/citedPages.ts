@@ -191,6 +191,8 @@ export function createCitedPages(options: CitedPagesOptions) {
    * failed: each waits for a later chance.
    */
   const resting = new Set<string>();
+  /** The Documents whose file couldn't be drawn as their page's turn came: until they change. */
+  const outOfReach = new Set<string>();
   const refusal = createWriteRest(
     () => schedule(),
     (error) => log.error("citedPage.failed", { reason: reasonOf(error) }),
@@ -212,7 +214,7 @@ export function createCitedPages(options: CitedPagesOptions) {
         ),
         [MAX_TRIES, MAX_TRIES],
       )
-      .filter((row) => !resting.has(row.id));
+      .filter((row) => !resting.has(row.id) && !outOfReach.has(row.document_id));
   const waiting = () => allWaiting()[0];
   options.openings.addJobs((id) =>
     allWaiting().some(
@@ -323,8 +325,12 @@ export function createCitedPages(options: CitedPagesOptions) {
     const row = waiting();
     if (!row) return;
     const document = options.document(row.document_id);
-    if (!drawable(document, row.content_hash) || !options.openings.mayOpen(row.document_id)) {
+    if (document && document.contentHash !== row.content_hash) {
       resting.add(row.id);
+      return;
+    }
+    if (!drawable(document, row.content_hash) || !options.openings.mayOpen(row.document_id)) {
+      outOfReach.add(row.document_id);
       return;
     }
     // It is drawn on this computer: an Answer that starts comes first, and this goes again after.
@@ -437,6 +443,11 @@ export function createCitedPages(options: CitedPagesOptions) {
       schedule();
     },
 
+    /** A Document isn't as it was: its file may be there again. */
+    documentChanged(documentId: string): void {
+      if (outOfReach.delete(documentId)) schedule();
+    },
+
     /**
      * A Citation's saved page, read from its file; null if none is saved. One that waits for a
      * later chance is tried again.
@@ -452,7 +463,10 @@ export function createCitedPages(options: CitedPagesOptions) {
            AND area = ? AND deleted_at IS NULL`,
         [place.documentId, place.contentHash, place.pageFrom, place.pageTo, place.area],
       );
-      if (row?.image_type === null && resting.delete(row.id)) schedule();
+      if (row?.image_type === null) {
+        const rested = resting.delete(row.id);
+        if (outOfReach.delete(row.document_id) || rested) schedule();
+      }
       const type = imageType(row?.image_type ?? null);
       if (!row || !type || !row.width || !row.height) return null;
       let data: Buffer;

@@ -14,10 +14,12 @@ import {
   CITED_PAGE_SLICES_FOLDER,
   CITED_PAGES_FOLDER,
   type Core,
+  DATABASE_FILE,
   type LogFields,
   type MarkedCitation,
   type PageCaptureRequest,
 } from "../../src/core";
+import { openDatabase } from "../../src/core/storage";
 import { answerEnded, citingModel } from "../helpers/citations";
 import { PNG, savedPage } from "../helpers/citedPages";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
@@ -291,6 +293,36 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
       lasting: false,
     });
     core.close();
+  });
+
+  // protects=a cited page whose file couldn't be read when the app was last open is drawn in the next start, as the file is found again; fails_when=it is drawn one start later still, or only once the Citation is opened
+  test("a page whose file is readable again is drawn in the same start (#5195)", async () => {
+    const viewer = fakeViewer();
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    viewer.hold();
+    const { core, dataDir, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage: viewer.capturePage },
+    );
+    await askInCall(core, meeting.id, "When are spring tides?");
+    await vi.waitFor(() => expect(viewer.asked).toHaveLength(1));
+    core.close();
+    viewer.release();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run("UPDATE documents SET file_status = 'unavailable', file_mtime_ms = NULL");
+    db.close();
+
+    const next = startCore(dataDir, { capturePage: viewer.capturePage });
+    await next.reconcileDocuments();
+    await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ image_type: "image/png" }]));
+    next.close();
   });
 
   // protects=a cited page whose drawing stops the app is drawn at one more start, and then its file waits for Retry; fails_when=its file is opened at every start
