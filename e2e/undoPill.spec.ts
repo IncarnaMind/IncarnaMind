@@ -518,7 +518,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await newMind(window);
       await nameMind(window, "Tides");
       await fillPage(window, words.page);
-      // The sidebar stays open and holds its own button, so the first group is as narrow as any.
+      // The sidebar stays open: hidden, the first group on macOS is wider than the pill, by the
+      // window's buttons before its tabs.
       const groups = window.getByTestId("tab-group");
       await window.keyboard.press("ControlOrMeta+Alt+Backslash");
       await expect(groups).toHaveCount(2);
@@ -544,9 +545,13 @@ for (const language of ["en", "zh-CN"] as const) {
       const shared = (await boxOf(window.getByTestId("tab-groups"))).width;
       const firstWidth = (await boxOf(groups.nth(0))).width;
       await setWindowSize(app, window, Math.floor(1600 - shared * (1 - 300 / firstWidth)), 900);
+      const firstDivider = window.getByTestId("group-divider").first();
       await expect
-        .poll(async () => Math.round((await boxOf(groups.nth(0))).width))
-        .toBe(GROUP_MIN_WIDTH);
+        .poll(async () => {
+          const least = Number(await firstDivider.getAttribute("aria-valuemin"));
+          return Math.round((await boxOf(groups.nth(0))).width) - least;
+        })
+        .toBe(0);
 
       const second = groups.nth(1);
       await second.getByTestId("mind-tab").click();
