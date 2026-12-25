@@ -539,10 +539,19 @@ test("the menu's keys zoom, fill the screen with, minimize and close the window 
     if (process.platform === "win32" || (process.platform === "darwin" && process.env.CI)) {
       const front = await app.browserWindow(win2);
       const isFull = () => front.evaluate((window) => window.isFullScreen());
+      // macOS drops a press that comes while the window is still moving to or from full screen.
+      const entered = front.evaluate(
+        (window) => new Promise<void>((done) => window.once("enter-full-screen", () => done())),
+      );
       await pressMenuKeys(app, { role: "togglefullscreen" }, "F11", []);
-      await expect.poll(isFull).toBe(true);
+      await entered;
+      expect(await isFull()).toBe(true);
+      const left = front.evaluate(
+        (window) => new Promise<void>((done) => window.once("leave-full-screen", () => done())),
+      );
       await pressMenuKeys(app, { role: "togglefullscreen" }, "F11", []);
-      await expect.poll(isFull).toBe(false);
+      await left;
+      expect(await isFull()).toBe(false);
       await pressMenuKeys(app, { role: "minimize" }, "m", ["control"]);
       await expect.poll(() => front.evaluate((window) => window.isMinimized())).toBe(true);
       await front.evaluate((window) => window.restore());
