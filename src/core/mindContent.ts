@@ -672,10 +672,10 @@ export function createMindContent(
 
     /**
      * As `edit`, for an upgrade the User didn't make (#5003): reported as one, so the Note keeps
-     * when they last edited it. Stored before the document changes, together with what
-     * `options.upgraded` writes: when either is refused it throws, and nothing has changed.
+     * when they last edited it. Stored before the document changes, together with what `also` and
+     * `options.upgraded` write: when any is refused it throws, and nothing has changed.
      */
-    upgrade<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T {
+    upgrade<T>(mindId: string, change: (blocks: Y.XmlFragment) => T, also?: () => void): T {
       const mind = load(mindId);
       requireWritable(mind);
       flush(mindId, mind);
@@ -693,6 +693,7 @@ export function createMindContent(
         const at = now();
         db.transaction(() => {
           for (const update of updates) insert(mindId, update, at);
+          also?.();
           options.upgraded?.(mindId, mind.doc, after);
         });
         for (const update of updates) Y.applyUpdate(mind.doc, update, CORE_ORIGIN);

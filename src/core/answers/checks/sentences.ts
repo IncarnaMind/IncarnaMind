@@ -160,7 +160,11 @@ function projectedRange(
     const starts = new Map<number, number>();
     const ends = new Map<number, number>();
     for (const piece of pieces)
-      if (piece.kind === "citation" || piece.kind === "removed") {
+      if (
+        piece.kind === "citation" ||
+        piece.kind === "removed" ||
+        (piece.kind === "atom" && piece.shown === "")
+      ) {
         starts.set(piece.from, piece.to);
         ends.set(piece.to, piece.from);
       }

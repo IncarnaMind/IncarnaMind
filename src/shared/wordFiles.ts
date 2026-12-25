@@ -35,6 +35,7 @@ export const INVISIBLE_WORD_ATOMS: ReadonlySet<WordAtomKind> = new Set([
   "bookmark",
   "range",
   "columnBreak",
+  "hidden",
 ]);
 
 /** Atoms drawn as a line across the text, as Word draws them with its marks shown (#746). */
@@ -64,6 +65,7 @@ const KINDS: ReadonlySet<string> = new Set<WordAtomKind>([
   "comment",
   "insertion",
   "deletion",
+  "hidden",
   "bookmark",
   "range",
   "sectionBreak",
@@ -99,6 +101,7 @@ export function readWordAtom(attributes: Record<string, unknown>): WordAtomAttri
       ...(info.display === true && { display: true }),
       ...(info.prompt === true && { prompt: true }),
       ...(info.choice === true && { choice: true }),
+      ...(typeof info.hidden === "string" && { hidden: info.hidden }),
       ...(typeof info.name === "string" && { name: info.name }),
       ...(looks.length > 0 && { looks }),
     },
@@ -127,18 +130,19 @@ const MOVE_MARKER = /w:(?:m|customXmlM)ove(?:From|To)Range(?:Start|End)#/;
 
 /**
  * What an atom inside a sentence adds to it, its tracked changes accepted: a control's, a field's or
- * an insertion's words, nothing for a deletion; null for an atom that holds no words of the
+ * an insertion's words, nothing for a deletion or hidden text; null for an atom that holds no words of the
  * sentence, as a check box's sign isn't one.
  */
 export function wordAtomInSentence(attributes: Record<string, unknown>): string | null {
   const atom = readWordAtom(attributes);
-  if (atom.kind === "deletion" || MOVE_MARKER.test(atom.source ?? "")) return "";
+  if (atom.kind === "deletion" || atom.kind === "hidden") return "";
+  if (MOVE_MARKER.test(atom.source ?? "")) return "";
   if (atom.kind !== "control" && atom.kind !== "insertion" && atom.kind !== "field") return null;
   const words = wordAtomText(atom);
   if (atom.info?.field === "TOC" || showsPrompt(atom)) return null;
   // Word keeps an insertion someone else then deleted as an insertion with no words left.
   if (atom.kind === "insertion") return words;
-  if (words.trim() === "") return null;
+  if (words.trim() === "") return atom.info?.hidden ? "" : null;
   if (wordBoxSign(attributes) !== null) return null;
   return atom.kind === "control" && !/[\p{L}\p{N}]/u.test(words) ? null : words;
 }

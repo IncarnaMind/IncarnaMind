@@ -23,7 +23,8 @@ function wordsOf(node: ProseMirrorNode): string {
     const atom = readWordAtom(node.attrs);
     if (showsPrompt(atom)) return "";
     const words = wordBoxSign(node.attrs) ?? wordAtomText(atom);
-    return words || (unreadKindOf(node.type.name, node.attrs) ? INLINE_NODE : "");
+    const unread = unreadKindOf(node.type.name, node.attrs);
+    return words || (unread && unread !== "hiddenText" ? INLINE_NODE : "");
   }
   if (node.type.name === "hardBreak") return "\n";
   if (node.isLeaf) return node.isTextblock ? "" : INLINE_NODE;

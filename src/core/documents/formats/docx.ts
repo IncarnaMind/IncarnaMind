@@ -10,7 +10,8 @@
  * a paragraph's text boxes, on lines of their own after it. The number Word
  * draws before a paragraph ("5.2", "第五条") is read before it, outside tables
  * (./docxNumbers, #5023). Left out: deleted text, the place text was
- * moved from, field instructions, the reading above a Chinese or Japanese word, and bullets. Headings
+ * moved from, field instructions, hidden text (./wordHidden), the reading above a Chinese or
+ * Japanese word, and bullets. Headings
  * are found from styles.xml, by name ("heading N") or outline level, so
  * localised style ids work. Ported from the office-formats spike.
  *
@@ -28,8 +29,9 @@
  */
 
 import { LIST_NUMBER_END, withListNumber } from "../../../shared/listNumbers";
-import { type TextUnit, UnitBuilder, type UnitComment } from "../../../shared/units";
+import { type TextUnit, UnitBuilder } from "../../../shared/units";
 import { cellTable, headingRowsOf, isFigure } from "../tableCells";
+import { addComments, commentAnchors, commentsAt, type DocxComment } from "./docxCommentAnchors";
 import { rowsOf } from "./docxControls";
 import { drawnNumbers } from "./docxNumbers";
 import { type RunMarks, runText } from "./docxRuns";
@@ -37,6 +39,7 @@ import { type DocxStyles, docxStyles } from "./docxStyles";
 import { type WordPicture, wordPicturesIn } from "./drawnPicture";
 import { mainRootOf, OfficePackage, partOfType, type Relationships } from "./officePackage";
 import { type ReadTable, tablesIn } from "./unitTables";
+import { type HidesRun, hidesRuns } from "./wordHidden";
 import { readStyleTable } from "./wordStyleTable";
 import { child, descendants, elements, local, parseXml, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
@@ -83,9 +86,21 @@ export function gridCount(element: XmlElement | undefined, none: number): number
 const spanOf = (cell: XmlElement) =>
   Math.max(1, gridCount(child(child(cell, "w:tcPr") ?? cell, "w:gridSpan"), 1));
 
+/** What a file's text is read with, and the paragraphs met that hold hidden words, those shown. */
+interface Reading extends DocxStyles {
+  hides: HidesRun;
+  hidden: string[];
+}
+
+/** A paragraph as it reads with its hidden words shown. */
+const shownWhole = (paragraph: XmlElement, { raised }: Reading, number?: string): string => {
+  const text = runText(paragraph, { references: [], starts: [] }, raised).trim();
+  return number ? withListNumber(number, text) : text;
+};
+
 function readBlocks(
   container: XmlElement,
-  styles: DocxStyles,
+  styles: Reading,
   out: Paragraph[],
   tables = { count: 0 },
 ): void {
@@ -96,7 +111,9 @@ function readBlocks(
       const outline = pPr && child(pPr, "w:outlineLvl")?.attrs["w:val"];
       const boxes: XmlElement[] = [];
       const marks: RunMarks = { references: [], starts: [], drawings: [] };
-      const text = runText(element, { ...marks, boxes }, styles.raised).trim();
+      const hides = (rPr: XmlElement | undefined) => styles.hides(rPr, styleId);
+      const hidden: string[] = [];
+      const text = runText(element, { ...marks, boxes, hides, hidden }, styles.raised).trim();
       const level =
         styleId !== undefined && styles.levels.has(styleId)
           ? (styles.levels.get(styleId) as number)
@@ -106,6 +123,7 @@ function readBlocks(
       const sectionEnd = pPr && child(pPr, "w:sectPr");
       const ends = sectionEnd ? { sectionEnd } : {};
       const number = styles.numbers?.get(element);
+      if (hidden.length > 0) styles.hidden.push(shownWhole(element, styles, number));
       if (text) out.push({ text, level, ...marks, ...ends, ...(number && { number }) });
       else if (holdsMarks(marks) || sectionEnd) out.push({ text, level: null, ...marks, ...ends });
       for (const box of boxes) {
@@ -128,6 +146,7 @@ function readBlocks(
           const cells: string[] = [];
           const covered: boolean[] = [];
           const continued: boolean[] = [];
+          const hiddenBefore = styles.hidden.length;
           for (const cell of held) {
             const inner: Paragraph[] = [];
             readBlocks(cell, styles, inner);
@@ -150,6 +169,12 @@ function readBlocks(
               continued.push(false);
             }
           }
+          if (styles.hidden.length > hiddenBefore)
+            styles.hidden.push(
+              descendants(row, "w:p")
+                .map((each) => shownWhole(each, styles))
+                .join(" "),
+            );
           const before = skipped("w:gridBefore");
           cells.unshift(...before);
           covered.unshift(...before.map(() => false));
@@ -204,14 +229,8 @@ function readBlocks(
   }
 }
 
-/** A comment of the Document: its author, if the file names one, and its text. */
-interface DocxComment {
-  author: string | null;
-  text: string;
-}
-
 /** The Document's comments with text, by id, from its comments part. */
-function readComments(xml: string | undefined, styles: DocxStyles): Map<string, DocxComment> {
+function readComments(xml: string | undefined, styles: Reading): Map<string, DocxComment> {
   const comments = new Map<string, DocxComment>();
   if (!xml) return comments;
   for (const comment of elements(parseXml(xml)).filter((each) => each.name === "w:comment")) {
@@ -227,46 +246,6 @@ function readComments(xml: string | undefined, styles: DocxStyles): Map<string, 
 }
 
 /**
- * Where each comment is anchored, by id: the index of the paragraph that
- * holds its reference mark, or else the one where its range starts.
- */
-function commentAnchors(paragraphs: readonly Paragraph[]): Map<string, number> {
-  const anchors = new Map<string, number>();
-  for (const marks of ["references", "starts"] as const) {
-    paragraphs.forEach((paragraph, index) => {
-      for (const id of paragraph[marks]) if (!anchors.has(id)) anchors.set(id, index);
-    });
-  }
-  return anchors;
-}
-
-/** The comments anchored at a paragraph (see `commentAnchors`), in the order it refers to them. */
-const commentsAt = (paragraph: Paragraph, index: number, anchors: ReadonlyMap<string, number>) =>
-  [...new Set([...paragraph.references, ...paragraph.starts])].filter(
-    (id) => anchors.get(id) === index,
-  );
-
-/**
- * Adds comments to a Unit's text, after what it has, each after a blank line
- * and anchored as "comment" and its id; returns them for the Unit's label.
- */
-function addComments(
-  builder: UnitBuilder,
-  ids: readonly string[],
-  comments: ReadonlyMap<string, DocxComment>,
-): UnitComment[] {
-  const added: UnitComment[] = [];
-  for (const id of ids) {
-    const comment = comments.get(id);
-    if (!comment) continue;
-    const target = `comment${id}`;
-    builder.add(comment.text, target, "\n\n");
-    added.push({ target, author: comment.author });
-  }
-  return added;
-}
-
-/**
  * The text of each Word section's headers and footers, in the order the sections run: the last
  * section's properties are the body's own. A section without a header or footer of a kind (first
  * page, even pages, the rest) keeps the one before it, as Word shows it. A header or footer
@@ -276,7 +255,7 @@ async function runningTexts(
   zip: ZipArchive,
   rels: Relationships,
   sections: readonly (XmlElement | undefined)[],
-  styles: DocxStyles,
+  styles: Reading,
 ): Promise<string[]> {
   const parts = new Map<string, string>();
   const textOfPart = async (part: string) => {
@@ -355,6 +334,8 @@ export interface DocxResult {
    * own workbook isn't one: its relationship is the chart's, not the text's.
    */
   embedded: string[];
+  /** The paragraphs that hold hidden words, whole: no Unit has those words (#5198). */
+  hidden: string[];
   /** The pictures its text shows, in order, each with the Unit it stands in. */
   pictures: (WordPicture & { unit: number })[];
 }
@@ -370,7 +351,11 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
   const rels = await pkg.relationships(main);
   const stylesXml = await zip.readText(partOfType(rels, "/styles", "word/styles.xml"));
   const styleTable = readStyleTable(stylesXml ? parseXml(stylesXml) : undefined);
-  const styles = docxStyles(styleTable);
+  const styles: Reading = {
+    ...docxStyles(styleTable),
+    hides: hidesRuns(styleTable),
+    hidden: [],
+  };
   const body = child(document, "w:body");
   const paragraphs: Paragraph[] = [];
   if (body) {
@@ -526,6 +511,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     headings,
     headingStyles: [...styles.levels].filter(([, level]) => level > 0).map(([id]) => id),
     unreadable: pkg.unreadable,
+    hidden: styles.hidden,
     // One after the last of the text stands in the last section.
     paragraphs: body ? descendants(body, "w:p").length : 0,
     pictures: pictures.map((each) => ({ ...each, unit: Math.min(each.unit, sections) })),

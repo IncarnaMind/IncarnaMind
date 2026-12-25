@@ -45,6 +45,13 @@ export function fixSymbols(styles: HTMLElement, body: HTMLElement): void {
   }
 }
 
+/** Leaves the file's hidden text, which docx-preview draws unseen, out of what is quoted and found. */
+export function skipHidden(body: HTMLElement): void {
+  for (const run of body.querySelectorAll<HTMLElement>("span")) {
+    if (getComputedStyle(run).display === "none") run.dataset.quoteSkip = "";
+  }
+}
+
 /** A comment taken out of the pages, to be shown in the margin. */
 export interface DocxComment {
   /** Its `w:id` in the file; empty when docx-preview left none. */

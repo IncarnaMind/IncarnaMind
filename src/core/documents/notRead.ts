@@ -107,6 +107,7 @@ function otherPartsLine(parts: UnreadParts): string | null {
       sentences.push(`The file "${shortName(names[0] ?? "")}" ${where} wasn't read.`);
     } else if (names.length > 1) sentences.push(`${names.length} files ${where} weren't read.`);
   }
+  if (parts.hiddenText) sentences.push("Its hidden text wasn't read.");
   return sentences.length > 0 ? sentences.join(" ") : null;
 }
 

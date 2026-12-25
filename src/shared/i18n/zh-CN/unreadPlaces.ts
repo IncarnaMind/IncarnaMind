@@ -24,6 +24,8 @@ export const messages = {
   "unreadPlaces.heading": "核对未读取的内容",
   "unreadPlaces.hiddenSheet": "{count} 个隐藏工作表",
   "unreadPlaces.hiddenSheet.one": "1 个隐藏工作表",
+  "unreadPlaces.hiddenText": "隐藏文字",
+  "unreadPlaces.hiddenText.one": "隐藏文字",
   "unreadPlaces.notRead": "未读取：{places}",
   "unreadPlaces.page": "{count} 页",
   "unreadPlaces.page.one": "第 {page} 页",

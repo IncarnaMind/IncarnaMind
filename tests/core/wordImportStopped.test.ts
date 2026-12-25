@@ -8,10 +8,13 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
+import { MIND_WORD_FIELD, MIND_WORD_LOOK_FIELD } from "../../src/core/api";
+import { WORD_LOOK_VERSION } from "../../src/core/documents/formats/docxLook";
 import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
-import { wordImportProgressOf } from "../../src/shared/wordFiles";
+import { wordImportProgressOf, wordNoteNumberingOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, nextTurn, queryDatabase, startCore } from "../helpers/core";
 import { unzip } from "../helpers/docx";
+import { fillDisk } from "../helpers/fullDisk";
 import { recordingLog } from "../helpers/log";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -107,6 +110,24 @@ describe.each(CASES)("a Word file whose import stops the app, in $language", (ea
     const xml = exported.get("word/document.xml")?.toString("utf8") ?? "";
     expect(written.filter((line) => xml.includes(line))).toEqual(written.slice(0, 200));
   });
+
+  // protects=Remove on a full disk is refused and the line stays with its buttons, and pressed again once there is space the import is over for good; fails_when=the line goes though the import isn't over, and the rest of the file comes in at a later start
+  test("Remove keeps the line until it is stored that the import is over", async () => {
+    const { dataDir, mindId, written } = await stoppedTwice(each);
+    const core = start(dataDir);
+    const client = await connectToMind(core, mindId);
+    const free = fillDisk(dataDir, ["word_packages"]);
+    await expect(core.removeWordImport(mindId)).rejects.toThrow(/disk is full/);
+    expect(wordImportProgressOf(client.doc)).toMatchObject({ done: 200, stopped: true });
+    expect(await progressOf(core, mindId)).toMatchObject({ done: 200, stopped: true });
+    free();
+    await core.removeWordImport(mindId);
+    expect(wordImportProgressOf(client.doc)).toBeNull();
+    core.close();
+    const later = start(dataDir);
+    await turns();
+    expect(linesOf(await connectToMind(later, mindId))).toEqual(written.slice(0, 200));
+  });
 });
 
 // protects=an import that fails without stopping the app, its kept copy gone, says so in the Note too, and Retry says it again; fails_when=the Note says for good that the import goes on
@@ -172,3 +193,58 @@ test("a kept package that stopped the app twice isn't read for its look", async 
   expect(await lookAfter(2)).toEqual([{ had: 0, openings: 2 }]);
   expect(await lookAfter(1)).toEqual([{ had: 1, openings: 0 }]);
 });
+
+// protects=a Note from an older version, opened at any moment of the start in which its kept package is read for its look, is opened with its notes its own and gets its look in that start, one stop earlier or none, and one stop then counts as one; fails_when=the two readings of one package are taken for two stops, so that one of them waits for the next start
+test.each([0, 1])(
+  "a Note opened as its look is read misses nothing, after %i stops",
+  async (stops) => {
+    const [, each] = CASES;
+    if (!each) throw new Error("No case.");
+    const path = join(await createTempDataFolder(), each.name);
+    const body = Array.from({ length: PARAGRAPHS }, (_, at) => paragraph(each.line(at + 1)));
+    await writeFile(path, wordFile({ body: body.join("") }));
+    const made = await createTempDataFolder();
+    const first = start(made);
+    const result = await first.importWordFile({ path, origin: "own" });
+    if (!result.ok) throw new Error(result.refusal);
+    const mindId = result.mind.id;
+    const before = await connectToMind(first, mindId);
+    await expect.poll(() => wordImportProgressOf(before.doc)).toBeNull();
+    before.doc.transact(() => {
+      before.doc.getMap(MIND_WORD_FIELD).delete("notes");
+      before.doc.getMap(MIND_WORD_LOOK_FIELD).set("version", 0);
+    });
+    await before.settled();
+    first.close();
+    queryDatabase(made, "UPDATE word_packages SET look_version = 0, openings = ?", [BigInt(stops)]);
+
+    for (const delay of [0, 1, 2, 3, 4, 6, 8, 12]) {
+      const dataDir = await createTempDataFolder();
+      cpSync(made, dataDir, { recursive: true });
+      const { log, entries } = recordingLog();
+      const core = startCore(dataDir, { log });
+      cores.push(core);
+      for (let turn = 0; turn < delay; turn++) await nextTurn();
+      let most = 0;
+      const watch = setInterval(() => {
+        const [row] = queryDatabase<{ openings: number }>(
+          dataDir,
+          "SELECT openings FROM word_packages",
+        );
+        most = Math.max(most, row?.openings ?? 0);
+      });
+      const opened = await connectToMind(core, mindId);
+      expect(wordNoteNumberingOf(opened.doc), `after ${delay} turns`).not.toBeNull();
+      await vi.waitFor(() =>
+        expect(entries).toContainEqual(expect.objectContaining({ event: "word.look.done" })),
+      );
+      expect(
+        queryDatabase(dataDir, "SELECT look_version, openings FROM word_packages"),
+        `after ${delay} turns`,
+      ).toEqual([{ look_version: WORD_LOOK_VERSION, openings: 0 }]);
+      clearInterval(watch);
+      expect(most, `after ${delay} turns`).toBeLessThanOrEqual(stops + 1);
+      core.close();
+    }
+  },
+);

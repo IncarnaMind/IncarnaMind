@@ -58,6 +58,7 @@ import type {
 } from "../api";
 import { writeZip } from "../documents/formats/zip";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
+import { inTurn } from "../turns";
 import { AGENT_CLIENT_DEFINITIONS } from "./clientDefinitions";
 import { installOf } from "./clientInstalls";
 import {
@@ -174,20 +175,6 @@ async function settingsTarget(path: string): Promise<string> {
   );
   if (dangling) throw new Error("The settings file is a link to a file that isn't there.");
   return path;
-}
-
-/** Runs `run` once what waits under `key` before it has settled, whether it succeeded or not. */
-function inTurn<T>(turns: Map<string, Promise<void>>, key: string, run: () => Promise<T>) {
-  const turn = (turns.get(key) ?? Promise.resolve()).then(run);
-  const tail = turn.then(
-    () => undefined,
-    () => undefined,
-  );
-  turns.set(key, tail);
-  void tail.then(() => {
-    if (turns.get(key) === tail) turns.delete(key);
-  });
-  return turn;
 }
 
 /** The updates of each settings file waiting their turn, by where the file really is. */

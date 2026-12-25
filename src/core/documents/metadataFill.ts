@@ -4,8 +4,13 @@ import { createWriteRest, isRefusedWrite } from "../refusedWrites";
 import type { Database } from "../storage";
 import { storedFileProperties } from "./fileProperties";
 import { NOT_STOPPED } from "./libraryHelpers";
-import { METADATA_CURRENT_SINCE, METADATA_VERSION } from "./metadataVersion";
-import type { MetadataJob, MetadataResult } from "./processing";
+import {
+  HTML_METADATA_CURRENT_SINCE,
+  METADATA_CURRENT_SINCE,
+  METADATA_VERSION,
+} from "./metadataVersion";
+import { type MetadataJob, type MetadataResult, PROCESSING_VERSION } from "./processing";
+import { writeQueued } from "./queuedStatus";
 
 interface Waiting {
   id: string;
@@ -16,8 +21,8 @@ interface Waiting {
 }
 
 /** As SQL: a Document `d` whose metadata an older version read. */
-const OLDER = "d.metadata_version < CASE d.kind WHEN 'html' THEN ? ELSE ? END";
-const CURRENT = [BigInt(METADATA_VERSION), BigInt(METADATA_CURRENT_SINCE)];
+const OLDER = "d.metadata_version < CASE d.kind WHEN 'docx' THEN ? WHEN 'html' THEN ? ELSE ? END";
+const CURRENT = [METADATA_VERSION, HTML_METADATA_CURRENT_SINCE, METADATA_CURRENT_SINCE].map(BigInt);
 
 export interface MetadataFillOptions {
   db: Database;
@@ -26,8 +31,8 @@ export interface MetadataFillOptions {
   enqueue(job: MetadataJob): void;
   /** The own text of a version's first Unit, as stored. */
   firstUnit(documentId: string, contentHash: string): string | null;
-  /** A Document has its file's metadata now. */
-  written(documentId: string): void;
+  /** A Document has its file's metadata now; `again`: and is to be processed again. */
+  written(documentId: string, again: boolean): void;
   reportError(error: unknown): void;
 }
 
@@ -37,7 +42,8 @@ export interface MetadataFillOptions {
  * `METADATA_VERSION`; every Document from before migration 24), most
  * recently added first. Its text isn't extracted again and nothing is
  * embedded: the job reads the creation date in the file's metadata, and
- * the year written in the stored first Unit. One job at a time, each
+ * the year written in the stored first Unit; of a Word file, also whether it may
+ * hide text, and then its text is read again. One job at a time, each
  * queued when the last is done, so processing jobs queued meanwhile go
  * first. Documents being processed (which reads their date), in a paused
  * Linked folder, whose file isn't there, or skipped this session wait for
@@ -75,6 +81,14 @@ export function createMetadataFill(options: MetadataFillOptions) {
       ...(row.stops > 0 && { alone: true as const }),
     });
   }
+
+  /** Whether its Passages are of a version before this one, which left hidden text in (#5198). */
+  const readEarlier = (documentId: string): boolean =>
+    db.get(
+      `SELECT 1 FROM documents WHERE id = ? AND processing_version < ?
+         AND status IN ('ready', 'embedding', 'waiting-for-model')`,
+      [documentId, BigInt(PROCESSING_VERSION)],
+    ) !== undefined;
 
   function refused(): void {
     queued = false;
@@ -114,10 +128,13 @@ export function createMetadataFill(options: MetadataFillOptions) {
               BigInt(METADATA_VERSION),
             ],
           );
-          if (updated) writeFileReference(db, job.documentId, result.reference, at);
-          return updated !== undefined;
+          if (!updated) return null;
+          writeFileReference(db, job.documentId, result.reference, at);
+          // Queued with its metadata, so a quit loses neither.
+          const again = result.mayHideText === true && readEarlier(job.documentId);
+          return { again: again && writeQueued(db, now, job.documentId) };
         };
-        let written: boolean;
+        let written: ReturnType<typeof store>;
         try {
           written = db.transaction(store);
         } catch (error) {
@@ -126,7 +143,7 @@ export function createMetadataFill(options: MetadataFillOptions) {
         }
         rest.written();
         // Its reference record is new, whatever else was found.
-        if (written) options.written(job.documentId);
+        if (written) options.written(job.documentId, written.again);
       } else {
         // The file changed (processing the new version reads its date), can't
         // be read now, or stopped the worker: tried again at the next start.

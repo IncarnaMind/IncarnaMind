@@ -12,6 +12,7 @@ import { type PagePart, pdfTablePages } from "../../documents/extract";
 import { readWordDocument, type WordStructure } from "../../documents/formats/docxImport";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
+import { HIDDEN_KEPT } from "../../documents/formats/wordControls";
 import { wordHeadingNumbers } from "../../documents/formats/wordHeadingNumbers";
 import { type UnreadWordPicture, wordPictures } from "../../documents/formats/wordPictures";
 import { type SheetLeftOut, sheetsLeftOut } from "../../documents/formats/xlsxLeftOut";
@@ -102,7 +103,7 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
       document(documentId).kind === "docx"
         ? readAgain(documentId, "verify.word_unread", async (bytes) => {
             const pkg = await openWordPackage(bytes);
-            const read = await readWordDocument(pkg, await reviewOf(pkg));
+            const read = await readWordDocument(pkg, await reviewOf(pkg), HIDDEN_KEPT);
             return {
               structure: read.structure,
               pictures: wordPictures(read),
