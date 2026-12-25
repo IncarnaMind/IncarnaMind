@@ -132,6 +132,7 @@ import { routeCheckContent, withFileChecks } from "./fileChecks";
 import type { FileShapes } from "./fileShapes";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { byTheUser, checkWrites } from "./keptApplied";
+import { withViewsKept } from "./landingKeep";
 import { noSourceOf } from "./leftOutCites";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { createNamedClauses, withClausesRead } from "./namedClauses";
@@ -551,7 +552,7 @@ function withResult(
   if (result.parts) {
     // A mark holds no key without a value: with one, Tie out figures never saw its checks end.
     const { recordCites: _earlier, figures: _figures, remainder: _remainder, ...basis } = check;
-    return keepRecordCites(
+    const landed = keepRecordCites(
       checkWithParts(
         { ...basis, checkedAt: at },
         // Bounded before their ids are matched: every receipt's quote is cut the same way wherever
@@ -560,9 +561,10 @@ function withResult(
       ),
       result.recordCites,
     );
+    return withViewsKept(check, landed);
   }
   const { figures: _figures, remainder: _remainder, ...basis } = check;
-  return withJudgment(basis, result, at);
+  return withViewsKept(check, withJudgment(basis, result, at));
 }
 
 const stopped = (check: ClaimCheckAttributes): ClaimCheckAttributes => {

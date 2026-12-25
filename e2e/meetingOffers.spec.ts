@@ -351,7 +351,7 @@ test("ignoring or declining an offer never records, and Don't ask turns that app
   await app.close();
 });
 
-test("with the tray icon on, closing the window keeps IncarnaMind running, and its menu opens the window and quits", async () => {
+test("with the tray icon on, closing the window keeps IncarnaMind running, and its menu opens the window, or Settings, and quits", async () => {
   const { app, window } = await launch();
   await dismissChatSetup(window);
   // On from a new data folder's first start (#3758).
@@ -368,6 +368,12 @@ test("with the tray icon on, closing the window keeps IncarnaMind running, and i
   await clickTray(app, "tray.open");
   const window2 = await reopened;
   await expect(window2.getByTestId("plus-menu")).toBeVisible();
+
+  // Settings from the icon's menu, with no window open, opens one on Settings (#5185).
+  await closeVisibleWindows(app, window2);
+  const forSettings = app.waitForEvent("window");
+  await clickTray(app, "tray.settings");
+  await expect((await forSettings).getByTestId("settings")).toBeVisible({ timeout: 20_000 });
 
   const exited = new Promise<void>((resolve) => app.process().once("exit", () => resolve()));
   await clickTray(app, "tray.quit");

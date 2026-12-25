@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const PEEK = "citation-peek";
 const SHIFT_PRESS_TAKEN = "citation-shift-press-taken";
 const PRESS = "citation-press";
+const OPEN_MENU = '[aria-haspopup="menu"][aria-expanded="true"]';
 
 export function useCitationPeek() {
   const [peeking, setPeeking] = useState(false);
@@ -18,10 +19,13 @@ export function useCitationPeek() {
   const timer = useRef<number | undefined>(undefined);
   const settle = useCallback(() => {
     const asked = [...askers.current];
-    setPeeking(asked.length > 0);
-    setByKeyboard(
-      asked.length > 0 && asked.every((each) => each === "focus" || each === "card-focus"),
-    );
+    const keyboardOnly =
+      asked.length > 0 && asked.every((each) => each === "focus" || each === "card-focus");
+    // On a Mac a menu opened by a right-click doesn't end the hover under it, and a card shown
+    // then would lie over the menu and take its presses (#5185).
+    const overMenu = !keyboardOnly && document.querySelector(OPEN_MENU) !== null;
+    setPeeking((shown) => asked.length > 0 && (shown || !overMenu));
+    setByKeyboard(keyboardOnly);
   }, []);
   /** `now`: the keyboard's focus shows or hides the card at once; the pointer waits (#3102). */
   const hold = useCallback(

@@ -337,8 +337,8 @@ async function assertRowOrderAndFloors(
   }
   expect(layout.overflowsBox, `${tag} no overflow`).toBe(false);
   expect(layout.rowOverflowsScroll, `${tag} row scrollWidth <= clientWidth`).toBe(false);
-  // The step a width reaches depends on how wide the system's font is, and Windows' is narrower.
-  if (options.expectedFit !== undefined && process.platform !== "win32") {
+  // The step a width reaches depends on how wide the system's font is: these are Linux's.
+  if (options.expectedFit !== undefined && process.platform === "linux") {
     expect(layout.fit, `${tag} keeps expected data-fit`).toBe(options.expectedFit);
   }
   // Program is never a cut stub ("Cl…"); whole name or mark alone.

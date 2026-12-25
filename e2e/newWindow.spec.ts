@@ -12,6 +12,7 @@ import {
   acceptPlainTextKeys,
   addDocuments,
   askInNote,
+  chooseMacMenuRole,
   claudeCodeInHome,
   connectClaudeCode,
   coreOf,
@@ -21,6 +22,7 @@ import {
   frontMindName,
   importWordFromMenu,
   interceptOpenDialog,
+  isMacMenuRole,
   launchApp,
   nameMind,
   newMind,
@@ -201,6 +203,10 @@ async function pressMenuKeys(
   keyCode: string,
   modifiers: ("control" | "alt" | "shift")[],
 ): Promise<void> {
+  if (process.platform === "darwin" && isMacMenuRole(item.role)) {
+    await chooseMacMenuRole(app, item.role);
+    return;
+  }
   await app.evaluate(
     ({ BrowserWindow, Menu }, { item: wanted, keyCode: key, modifiers: held }) => {
       const window = BrowserWindow.getFocusedWindow();
@@ -509,7 +515,7 @@ test("Quit and restart restores both windows with their tabs and sidebars; secon
   await restarted.app.close();
 });
 
-// protects=Zoom In, Zoom Out, Actual Size and Close Window act on the window they are pressed in alone, on Windows Full Screen and Minimize too, and Close All closes every window, by their keys off macOS; fails_when=a key does nothing, acts on the other window too, or leaves a window open
+// protects=Zoom In, Zoom Out, Actual Size and Close Window act on the window they are pressed in alone, on Windows and macOS Full Screen and Minimize too, and Close All closes every window, by their keys off macOS; fails_when=a key does nothing, acts on the other window too, or leaves a window open
 test("the menu's keys zoom, fill the screen with, minimize and close the window in front alone, and Close All closes every window", async () => {
   test.setTimeout(120_000);
   const { app, window: win1 } = await launchApp(dataDir);
@@ -528,14 +534,24 @@ test("the menu's keys zoom, fill the screen with, minimize and close the window 
     await expect.poll(() => ratio(win2)).toBeLessThan(second);
     await saveStill(win2, test.info(), "zoomed-out");
     expect(await ratio(win1)).toBe(first);
-    // Without a window manager, the Linux test machine has neither of these.
-    if (process.platform === "win32") {
+    // Without a window manager, the Linux test machine has neither of these. On a Mac they take the
+    // screen from the User's other apps, so there they run on CI's machine only.
+    if (process.platform === "win32" || (process.platform === "darwin" && process.env.CI)) {
       const front = await app.browserWindow(win2);
       const isFull = () => front.evaluate((window) => window.isFullScreen());
+      // macOS drops a press that comes while the window is still moving to or from full screen.
+      const entered = front.evaluate(
+        (window) => new Promise<void>((done) => window.once("enter-full-screen", () => done())),
+      );
       await pressMenuKeys(app, { role: "togglefullscreen" }, "F11", []);
-      await expect.poll(isFull).toBe(true);
+      await entered;
+      expect(await isFull()).toBe(true);
+      const left = front.evaluate(
+        (window) => new Promise<void>((done) => window.once("leave-full-screen", () => done())),
+      );
       await pressMenuKeys(app, { role: "togglefullscreen" }, "F11", []);
-      await expect.poll(isFull).toBe(false);
+      await left;
+      expect(await isFull()).toBe(false);
       await pressMenuKeys(app, { role: "minimize" }, "m", ["control"]);
       await expect.poll(() => front.evaluate((window) => window.isMinimized())).toBe(true);
       await front.evaluate((window) => window.restore());
