@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { gradientPng } from "../tests/helpers/png";
@@ -145,6 +145,23 @@ const copiedPictures = (window: Page) =>
       (globalThis as { copiedPictures?: { type: string; bytes: number[] }[] }).copiedPictures ?? [],
   );
 
+/** Wheel events as a trackpad's pinch sends them: Ctrl set, though no key is down. */
+const pinch = (picture: Locator, deltas: number[]) =>
+  picture.evaluate((element, each) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    for (const deltaY of each)
+      element.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY,
+          ctrlKey: true,
+          clientX: x + width / 2,
+          clientY: y + height / 2,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+  }, deltas);
+
 /** The picture's own size, as the viewer shows it. */
 async function shownWidth(window: Page): Promise<number> {
   return Math.round((await viewerImage(window).boundingBox())?.width ?? 0);
@@ -194,6 +211,12 @@ test("a Note's two pictures open from the keyboard, step, zoom, copy, save and c
     await window.keyboard.press("ControlOrMeta+=");
     await expect.poll(() => shownWidth(window)).toBeGreaterThan(128);
     await window.keyboard.press("ControlOrMeta+0");
+    await expect.poll(() => shownWidth(window)).toBe(128);
+
+    // Two fingers opened on a trackpad zoom it too, and closed again bring it back.
+    await pinch(viewerImage(window), Array(8).fill(-3));
+    await expect.poll(() => shownWidth(window)).toBe(163);
+    await pinch(viewerImage(window), Array(8).fill(3));
     await expect.poll(() => shownWidth(window)).toBe(128);
 
     // → steps to the Note's next picture and stops at the end; ← comes back.

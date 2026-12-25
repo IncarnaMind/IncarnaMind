@@ -528,8 +528,9 @@ test("the menu's keys zoom, fill the screen with, minimize and close the window 
     await expect.poll(() => ratio(win2)).toBeLessThan(second);
     await saveStill(win2, test.info(), "zoomed-out");
     expect(await ratio(win1)).toBe(first);
-    // Without a window manager, the Linux test machine has neither of these.
-    if (process.platform === "win32") {
+    // Without a window manager, the Linux test machine has neither of these. On a Mac they take the
+    // screen from the User's other apps, so there they run on CI's machine only.
+    if (process.platform === "win32" || (process.platform === "darwin" && process.env.CI)) {
       const front = await app.browserWindow(win2);
       const isFull = () => front.evaluate((window) => window.isFullScreen());
       await pressMenuKeys(app, { role: "togglefullscreen" }, "F11", []);
