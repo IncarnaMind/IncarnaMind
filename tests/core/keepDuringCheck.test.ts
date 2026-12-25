@@ -7,9 +7,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
-import { withViewsKept } from "../../src/core/answers/checks/landingKeep";
+import { takeViewsBack, withViewsKept } from "../../src/core/answers/checks/landingKeep";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { keepCheckAsView } from "../../src/shared/claimParts";
+import { checkWithParts, keepCheckAsView, pendingPart } from "../../src/shared/claimParts";
 import { buildAgentShim } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
@@ -278,4 +278,25 @@ test("a keep of one figure doesn't hide a result on the whole sentence", async (
   const onto = (kept: readonly boolean[]) =>
     withViewsKept({ ...landed, figures: figures(kept) as never }, landed).kept === true;
   expect([onto([true, true]), onto([true, false]), onto([false])]).toEqual([true, false, false]);
+}, 60_000);
+
+// protects=#5185: a sentence judged in parts, checked again for a figure of it, shows what those parts found; fails_when=a part, or the sentence, still reads as kept
+test("taking a view back leaves what each part of the sentence found", async () => {
+  const it = await checkedByOwnAi([FERRY]);
+  const figures = figuresInMind(it.client.blocks).map((each) => each.id);
+  rewriteChecks(it.client, (check) =>
+    checkWithParts(check, [
+      {
+        ...pendingPart({ span: { start: 0, end: FERRY.length }, kind: "fact" }),
+        verdict: "contradicted",
+        says: "The ferry carries 214.",
+      },
+    ]),
+  );
+  const found = await checksIn(it.client);
+  await keep(it.client, FERRY);
+  expect(await checksIn(it.client)).toEqual({ [FERRY]: "kept" });
+  it.client.doc.transact(() => takeViewsBack(it.client.blocks, figures));
+  expect(await checksIn(it.client)).toEqual(found);
+  expect(JSON.stringify(claimSpans(readMind(it.client), null)[0]?.check)).not.toContain('"kept"');
 }, 60_000);
