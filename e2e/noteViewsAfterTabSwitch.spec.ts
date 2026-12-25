@@ -275,3 +275,30 @@ test("a Note's spaces stay as typed when another Note's tab closes while it is h
     await app.close();
   }
 });
+
+test("the cursor beside a Block that holds no text has the text's colour on the light and the dark theme", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await newMind(window);
+    const note = shownEditor(window);
+    await note.evaluate((dom) => {
+      const { editor } = dom as unknown as { editor: Editor };
+      editor.chain().setContent("<hr><p>High water at noon.</p>").focus("end").run();
+    });
+    await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+    const cursor = note.locator(".ProseMirror-gapcursor");
+    // It has no size of its own: the line is drawn after it.
+    await expect(cursor).toHaveCSS("display", "block");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await window.emulateMedia({ colorScheme });
+      const [line, text] = await cursor.evaluate((el) => {
+        const { color } = getComputedStyle(el.parentElement?.querySelector("p") ?? el);
+        return [getComputedStyle(el, "::after").borderTopColor, color];
+      });
+      expect(line, colorScheme).toBe(text);
+    }
+  } finally {
+    await app.close();
+  }
+});
