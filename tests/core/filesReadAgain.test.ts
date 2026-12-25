@@ -1,0 +1,468 @@
+/**
+ * A Library whose files a newer reader reads again (#5198): the same bytes, read into other words.
+ * What the User made of the earlier reading, its Citations, highlights and marks, keeps its place.
+ */
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+import { type Core, DATABASE_FILE, type Document } from "../../src/core";
+import { PROCESSING_VERSION } from "../../src/core/documents/processing";
+import { openDatabase } from "../../src/core/storage";
+import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { claimCheckShown } from "../../src/shared/claimChecks";
+import { versionsNow } from "../../src/shared/readAlike";
+import { startAgentsCore } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { checkedResult, citationOf } from "../helpers/citations";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
+import { createControlledEmbedder, turnOnEmbeddings } from "../helpers/embedding";
+import { connectToMind } from "../helpers/mindClient";
+import { note, readMind, writeMind } from "../helpers/minds";
+import { xlsxPackage } from "../helpers/office";
+import { called, citeOf, mindIdOf, runner } from "../helpers/ownRunShared";
+import { buildPdf } from "../helpers/pdf";
+
+const EARLIER_VERSION = 42;
+
+const cell = (ref: string, value: string | number) =>
+  typeof value === "number"
+    ? `<c r="${ref}" s="1"><v>${value}</v></c>`
+    : `<c r="${ref}" t="inlineStr"><is><t>${value}</t></is></c>`;
+
+/** A sheet of rows whose numbers are times, shown as hours and minutes. */
+const timetable = (sheet: string, rows: readonly (readonly (string | number)[])[]) =>
+  xlsxPackage({
+    sheets: [
+      {
+        name: sheet,
+        xml: `<sheetData>${rows
+          .map(
+            (cells, row) =>
+              `<row r="${row + 1}">${cells.map((value, column) => cell(`${"ABC"[column]}${row + 1}`, value)).join("")}</row>`,
+          )
+          .join("")}</sheetData>`,
+      },
+    ],
+    styles: `<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="20" applyNumberFormat="1"/></cellXfs>`,
+  });
+
+const time = (hours: number, minutes: number) => (hours * 60 + minutes) / 1440;
+
+const TIMETABLES = [
+  {
+    language: "English",
+    name: "Ferries.xlsx",
+    sheet: "Ferries",
+    rows: [
+      ["Ferry", "Leaves", "Crew"],
+      ["Northern Star", time(14, 3), "Six deckhands"],
+      ["Southern Cross", time(9, 41), "Four deckhands"],
+    ],
+    row: "Northern Star",
+    other: "Southern Cross",
+    crew: "Four deckhands",
+    sentences: ["The Northern Star leaves at 14:03.", "The Southern Cross has four deckhands."],
+  },
+  {
+    language: "Chinese",
+    name: "渡轮时刻表.xlsx",
+    sheet: "渡轮",
+    rows: [
+      ["渡轮", "开船时间", "船员"],
+      ["北极星号", time(14, 3), "六名水手"],
+      ["南十字号", time(9, 41), "四名水手"],
+    ],
+    row: "北极星号",
+    other: "南十字号",
+    crew: "四名水手",
+    sentences: ["北极星号 14:03 开船。", "南十字号有四名水手。"],
+  },
+] as const;
+
+const open: Core[] = [];
+const opened = (core: Core) => {
+  open.push(core);
+  return core;
+};
+afterEach(() => {
+  for (const core of open.splice(0)) core.close();
+});
+
+/** Leaves a Document as an earlier version of the app read it: the text `words` give for now's. */
+function asReadBefore(
+  dataDir: string,
+  document: Document,
+  words: Readonly<Record<string, string>>,
+  added: { page: number; line: string }[] = [],
+): void {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  const before = (text: string) =>
+    Object.entries(words).reduce((read, [now, was]) => read.replaceAll(now, was), text);
+  try {
+    for (const { page, text, anchors } of db.all<{
+      page: number;
+      text: string;
+      anchors: string | null;
+    }>("SELECT page, text, anchors FROM document_pages WHERE document_id = ?", [document.id])) {
+      const line = added.find((each) => each.page === page)?.line;
+      const moved = (JSON.parse(anchors ?? "null") as { start: number; end: number }[] | null)?.map(
+        (anchor) => ({
+          ...anchor,
+          start: before(text.slice(0, anchor.start)).length,
+          end: before(text.slice(0, anchor.end)).length,
+        }),
+      );
+      db.run("UPDATE document_pages SET text = ?, anchors = ? WHERE document_id = ? AND page = ?", [
+        line ? `${before(text)}\n${line}` : before(text),
+        moved ? JSON.stringify(moved) : null,
+        document.id,
+        BigInt(page),
+      ]);
+    }
+    for (const { id, text, page_to } of db.all<{ id: string; text: string; page_to: number }>(
+      "SELECT id, text, page_to FROM passages WHERE document_id = ?",
+      [document.id],
+    )) {
+      const line = added.find((each) => each.page === page_to)?.line;
+      db.run("UPDATE passages SET text = ? WHERE id = ?", [
+        line ? `${before(text)}\n${line}` : before(text),
+        id,
+      ]);
+    }
+    db.run("UPDATE documents SET processing_version = ? WHERE id = ?", [
+      BigInt(EARLIER_VERSION),
+      document.id,
+    ]);
+  } finally {
+    db.close();
+  }
+}
+
+const versionOf = (dataDir: string, { id }: Document) =>
+  queryDatabase<{ processing_version: number }>(
+    dataDir,
+    "SELECT processing_version FROM documents WHERE id = ?",
+    [id],
+  )[0]?.processing_version;
+
+/** Keeps a Library from being read again while a test cites the earlier reading. */
+function readAgainFrom(dataDir: string, { id }: Document, version: number): void {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  db.run("UPDATE documents SET processing_version = ? WHERE id = ?", [BigInt(version), id]);
+  db.close();
+}
+
+const WAS = { "14:03": "1899-12-30 14:03:00", "9:41": "1899-12-30 09:41:00" };
+
+describe.each(TIMETABLES)("a workbook read again, $language", (made) => {
+  const file = async () =>
+    writeSourceFile(await createSourceFolder(), made.name, timetable(made.sheet, made.rows));
+
+  // protects=a Citation and a highlight of a cell whose words read otherwise once its file is read again keep the cell and take its new words; fails_when=the Citation says its words aren't there, or the highlight is lost
+  test("a Citation and a highlight keep their cell and read as it does now", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [await file()])) as [Document];
+    first.close();
+    asReadBefore(dataDir, document, WAS);
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+
+    const quote = `${made.row}\t1899-12-30 14:03:00`;
+    const second = opened(startCore(dataDir));
+    const cited = (await citationOf(second, document, quote)).attrs as {
+      quote: string;
+      pageFrom: number;
+      pageTo: number;
+      location: never;
+    };
+    expect(cited.quote).toContain("1899-12-30 14:03:00");
+    const mind = await second.createMind({ title: "Ferries" });
+    const client = await connectToMind(second, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: made.sentences[0] },
+          await citationOf(second, document, quote),
+        ],
+      },
+    ]);
+    await client.settled();
+    const highlight = await second.createAnnotation({
+      documentId: document.id,
+      parts: [{ unit: null, text: quote }],
+      colour: "yellow",
+    });
+    second.close();
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+    const recheck = checkedResult(
+      await third.recheckCitation({
+        documentId: document.id,
+        quote: cited.quote,
+        pageFrom: cited.pageFrom,
+        pageTo: cited.pageTo,
+        location: cited.location,
+        mindId: mind.id,
+      }),
+    );
+    expect(recheck.check).toBe("found");
+    const now = (await third.listDocuments()).find(({ id }) => id === document.id);
+    expect(now?.restated).toEqual([
+      expect.objectContaining({
+        quote: cited.quote,
+        now: expect.objectContaining({ quote: `${made.row} 14:03` }),
+      }),
+    ]);
+    const [kept] = await third.listAnnotations(document.id);
+    expect(kept).toMatchObject({ id: highlight.id, check: "found" });
+    expect(kept?.quote).toContain("14:03");
+    expect(kept?.quote).not.toContain("1899");
+  });
+
+  // protects=a mark holds while the words it rests on read the same, and asks for a new check where they read otherwise; fails_when=every mark on the file falls, or one on changed words still shows Supported
+  test("the mark on changed words may be out of date, the other stays", async () => {
+    const [leaves, crew] = made.sentences;
+    const words: Record<string, string> = { [leaves]: made.row, [crew]: made.other };
+    const own = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const { given } = await called(agent, "check_mind_yourself", { mindId });
+      const results = (given.sentences ?? []).map(({ n, text, passages }) => ({
+        n,
+        verdict: "supported",
+        cites: (given.passages ?? [])
+          .filter(({ ref }) => passages?.includes(ref))
+          .flatMap((passage) => citeOf(passage.text, words[text] ?? "") ?? [])
+          .slice(0, 1),
+      }));
+      const reported = await called(agent, "report_check", { mindId, task: given.task, results });
+      if (reported.refused) throw new Error(reported.text);
+      return { kind: "finished", reply: "" };
+    });
+    const started = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: own.adapter },
+      { modelSetUp: false },
+    );
+    const { dataDir } = started;
+    const first = opened(started.core);
+    const [document] = (await addAndProcess(first, [await file()])) as [Document];
+    const harbour = await first.createLibraryGroup({ name: "Harbour", description: "The port." });
+    await first.assignDocumentGroup(document.id, harbour.id);
+    await first.setAgentsEnabled(true);
+    await first.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [harbour.id],
+      propose: false,
+    });
+    const mind = await first.createMind({ title: "Ferries", folderId: harbour.id });
+    first.close();
+    asReadBefore(dataDir, document, WAS);
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+
+    const second = opened(
+      (
+        await startAgentsCore(
+          checkingModel({}, []),
+          { ownAi: own.adapter },
+          { modelSetUp: false, dataDir },
+        )
+      ).core,
+    );
+    const states = async (core: Core) => {
+      const client = await connectToMind(core, mind.id);
+      const versions = versionsNow(await core.listDocuments());
+      return claimSpans(readMind(client), null).map(({ sentence, check }) => {
+        const shown = claimCheckShown(check, {
+          footing: "not-yet-known",
+          text: sentence.text,
+          versions,
+          folderId: harbour.id,
+          scope: null,
+        });
+        return [sentence.text, shown.state, "why" in shown ? shown.why : null];
+      });
+    };
+    const client = await connectToMind(second, mind.id);
+    writeMind(client, [note(leaves), note(crew)]);
+    await client.settled();
+    const ended = new Promise((resolve) => second.on("agents.ownCheck", resolve));
+    await second.checkItem({ item: { kind: "note", mindId: mind.id } });
+    await ended;
+    await client.settled();
+    expect(await states(second)).toEqual([
+      [leaves, "supported", null],
+      [crew, "supported", null],
+    ]);
+    const passagesBefore = queryDatabase<{ id: string }>(
+      dataDir,
+      "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+      [document.id],
+    );
+    second.close();
+    // Only the first ferry's time reads otherwise now.
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+    asReadBefore(dataDir, document, { "1899-12-30 09:41:00": "9:41" });
+
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+    expect(await states(third)).toEqual([
+      [leaves, "needs-recheck", "new-version"],
+      [crew, "supported", null],
+    ]);
+    expect(
+      queryDatabase<{ id: string }>(
+        dataDir,
+        "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [document.id],
+      ),
+    ).toEqual(passagesBefore);
+  });
+});
+
+describe("a Library read again", () => {
+  // protects=a search vector, which an online model is sent the text for and paid for, is made again only for a Passage that reads otherwise; fails_when=the whole Document is embedded again
+  test("only the Passages whose text changed are embedded again", async () => {
+    const dataDir = await createTempDataFolder();
+    const embedder = createControlledEmbedder();
+    const rows = Array.from({ length: 240 }, (_, at) => [
+      `Ferry ${at + 1}`,
+      at === 120 ? time(14, 3) : `Berth ${at + 1}`,
+      `Crew of the ferry ${at + 1}, on duty the whole week`,
+    ]);
+    const first = opened(startCore(dataDir, { embedder }));
+    await turnOnEmbeddings(first);
+    const [document] = (await addAndProcess(first, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Berths.xlsx",
+        timetable("Berths", [["Ferry", "Berth", "Crew"], ...rows]),
+      ),
+    ])) as [Document];
+    first.close();
+    const passages = () =>
+      queryDatabase<{ id: string; text: string; embedded: number }>(
+        dataDir,
+        `SELECT id, text, embedding IS NOT NULL AS embedded FROM passages
+         WHERE document_id = ? AND deleted_at IS NULL ORDER BY position`,
+        [document.id],
+      );
+    const before = passages();
+    expect(before.length).toBeGreaterThan(3);
+    asReadBefore(dataDir, document, WAS);
+    const embedded = embedder.texts.length;
+
+    const second = opened(startCore(dataDir, { embedder }));
+    await waitForProcessing(second, [document.id]);
+    expect(versionOf(dataDir, document)).toBe(PROCESSING_VERSION);
+    expect(passages()).toEqual(before);
+    const again = embedder.texts.slice(embedded);
+    expect(again.length).toBe(before.filter(({ text }) => text.includes("14:03")).length);
+    expect(again.every((text) => text.includes("14:03"))).toBe(true);
+  });
+
+  // protects=a file that can't be found when its Library is read again keeps its text and isn't shown as failed; fails_when=the Document says it can't be read, or its words can't be found
+  test("a file that is gone keeps the text it had", async () => {
+    const dataDir = await createTempDataFolder();
+    const [made] = TIMETABLES;
+    const path = await writeSourceFile(
+      await createSourceFolder(),
+      made.name,
+      timetable(made.sheet, made.rows),
+    );
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [path])) as [Document];
+    first.close();
+    asReadBefore(dataDir, document, WAS);
+    await rm(path);
+
+    const second = opened(startCore(dataDir));
+    await waitForProcessing(second, [document.id]);
+    await second.reconcileDocuments();
+    const [now] = await second.listDocuments();
+    expect(now?.status).toBe("ready");
+    expect(now?.failure).toBeNull();
+    expect((await second.readDocumentText(document.id)).pages[0]?.text).toContain(
+      "1899-12-30 14:03:00",
+    );
+  });
+
+  // protects=a line of a page that is read once now, as a running line is, stays cited where it stood; fails_when=the Citation says its words aren't in the file, or opens another page
+  test("a Citation of a running line stays on its page", async () => {
+    const dataDir = await createTempDataFolder();
+    const line = "Harbour board, draft for comment";
+    const pages = [
+      "The ferry terminal opens in the spring.",
+      "The second berth is dredged every other year.",
+      "Night crossings end when the bridge opens.",
+    ].map((text) => ({ lines: [line, text] }));
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [
+      await writeSourceFile(await createSourceFolder(), "Berths.pdf", buildPdf(pages)),
+    ])) as [Document];
+    const read = (await first.readDocumentText(document.id)).pages.map(({ text }) => text);
+    expect(read.filter((text) => text.includes(line))).toHaveLength(1);
+    first.close();
+    asReadBefore(dataDir, document, {}, [{ page: 3, line }]);
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+
+    const second = opened(startCore(dataDir));
+    const mind = await second.createMind({ title: "Berths" });
+    const client = await connectToMind(second, mind.id);
+    const cited = {
+      passageId: null,
+      documentId: document.id,
+      documentName: document.name,
+      contentHash: document.contentHash,
+      quote: line,
+      pageFrom: 3,
+      pageTo: 3,
+      location: { kind: "page", page: 3 },
+      check: "found",
+    };
+    writeMind(client, [{ type: "paragraph", content: [{ type: "citation", attrs: cited }] }]);
+    await client.settled();
+    second.close();
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+    expect((await third.readDocumentText(document.id)).pages[2]?.text).not.toContain(line);
+    const recheck = checkedResult(
+      await third.recheckCitation({
+        documentId: document.id,
+        quote: line,
+        pageFrom: 3,
+        pageTo: 3,
+        mindId: mind.id,
+      }),
+    );
+    expect(recheck.check).toBe("found");
+  });
+
+  // protects=a PDF the new rule can't read otherwise isn't read again; fails_when=a short PDF is read again at every User's next start
+  test("a PDF of two pages is taken as read", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = opened(startCore(dataDir));
+    const path = await writeSourceFile(
+      await createSourceFolder(),
+      "Letter.pdf",
+      buildPdf([{ lines: ["Dear harbour master"] }, { lines: ["Yours, the board"] }]),
+    );
+    const [document] = (await addAndProcess(first, [path])) as [Document];
+    first.close();
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+    const second = opened(startCore(dataDir));
+    expect((await second.listDocuments())[0]?.status).toBe("ready");
+    expect(versionOf(dataDir, document)).toBe(PROCESSING_VERSION);
+  });
+});

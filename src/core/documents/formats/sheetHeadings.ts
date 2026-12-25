@@ -129,6 +129,19 @@ function headsGroups(
   return over.filter((count) => count >= 2).length >= 2;
 }
 
+/** Rows' cells below the merged groups of a row alone: a table beside theirs can have begun its data. */
+function underGroups(
+  rows: Rows,
+  below: readonly number[],
+  upper: number,
+  merges: readonly Merge[],
+): Rows {
+  const groups = merges.filter((merge) => merge.top === upper && merge.right > merge.left);
+  const isUnder = ({ column }: Cell) =>
+    groups.some((group) => group.left <= column && column <= group.right);
+  return new Map(below.map((row) => [row, (rows.get(row) ?? []).filter(isUnder)]));
+}
+
 /** A table's heading rows, outermost first, from the one row found to head its figures. */
 function headingsFrom(
   rows: Rows,
@@ -138,9 +151,15 @@ function headingsFrom(
 ): number[] {
   const grouped = (upper: number) =>
     headsGroups(rows.get(upper) ?? [], rows.get(upper + 1) ?? [], upper, merges);
+  const headsNext = (upper: number) => {
+    const below = run.slice(run.indexOf(upper) + 1);
+    return [rows, underGroups(rows, below, upper, merges)].some(
+      (each) => provenHeader(each, below) === upper + 1,
+    );
+  };
   let last = found;
   // Groups over years ("Plan" over 2025 and 2026) look like the header of the years.
-  while (grouped(last) && provenHeader(rows, run.slice(run.indexOf(last) + 1)) === last + 1) last++;
+  while (grouped(last) && headsNext(last)) last++;
   const headings = [last];
   while (headings.length < MOST_HEADINGS && grouped((headings[0] ?? 0) - 1)) {
     headings.unshift((headings[0] ?? 0) - 1);

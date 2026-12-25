@@ -1,270 +1,112 @@
 import { writeFileSync } from "node:fs";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { findLibreOffice } from "../../eval/word/libreoffice";
-import type { CitationLocation } from "../../src/core";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { cellFindings, type Finding, labelFindings, placeFindings } from "../helpers/givenBack";
-import { givenCsv } from "../helpers/givenCsv";
-import { givenDeck } from "../helpers/givenDeck";
-import { givenHtml, givenMarkdown, givenPlainText } from "../helpers/givenPage";
-import { type GivenPrinted, printed, printedPlaces, printFindings } from "../helpers/givenPrint";
 import {
-  FIGURES,
-  type GivenLine,
-  type GivenText,
-  headFindings,
-  lineFindings,
-  type Normal,
-  openedFindings,
-  type TextFinding,
-} from "../helpers/givenText";
-import { givenWord } from "../helpers/givenWord";
-import { givenWorkbook } from "../helpers/givenWorkbook";
-import { random } from "../helpers/random";
+  addAndProcess,
+  createSourceFolder,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
+import {
+  GIVEN_KINDS,
+  givenFile,
+  givenRound,
+  PRINTED_KINDS,
+  printedRound,
+  type Round,
+  withOneFigureChanged,
+} from "../helpers/givenRounds";
 
-const [first = 0, count = 0] = (process.env.GIVEN_FILES ?? "0:20").split(":").map(Number);
-const seeds = Array.from({ length: count }, (_, at) => first + at);
+/*
+ * Every word and figure of a file is read, once and in its place (#5198): files made by seed from
+ * the parts real ones hold, half of them in Chinese, each compared with what its maker put in it,
+ * never with an earlier reading. GIVEN_FILES="<first seed>:<count>" runs other seeds, and with
+ * GIVEN_FILES_OFFICE LibreOffice prints one in ten to PDF. GIVEN_FILES_KEEP=<folder> keeps what
+ * was found there.
+ */
 
-const KINDS = { xlsx: givenWorkbook, csv: givenCsv } as const;
-
-test.each(["xlsx", "csv"] as const)("%s", { timeout: 3_600_000 }, async (kind) => {
-  const out: string[] = [];
-  const found: (Finding & { seed: number })[] = [];
-  let figures = 0;
-  let cellsSeen = 0;
-  for (let at = 0; at < seeds.length; at += 20) {
-    const batch = seeds
-      .slice(at, at + 20)
-      .map((seed) => ({ seed, file: KINDS[kind](random(seed)) }));
-    const core = startCore(await createTempDataFolder());
-    const folder = await createSourceFolder();
-    const paths = await Promise.all(
-      batch.map(({ seed, file }) => writeSourceFile(folder, `given-${seed}.${kind}`, file.bytes)),
-    );
-    const documents = await addAndProcess(core, paths, 120_000);
-    for (const [index, { seed, file }] of batch.entries()) {
-      const document = documents[index];
-      if (!document || document.status !== "ready") {
-        out.push(`${seed}: ${document?.status}`);
-        continue;
-      }
-      const { pages } = await core.readDocumentText(document.id);
-      const given = file.cells.filter((cell) => !file.hiddenSheets.includes(cell.sheet));
-      const numbers = given.filter((cell) => cell.columnHeads);
-      figures += numbers.length;
-      cellsSeen += given.length;
-      const pick = random(seed + 1);
-      const picked = Array.from({ length: 3 }, () => pick.pick(numbers));
-      for (const finding of [
-        ...cellFindings(given, pages),
-        ...labelFindings(given, pages),
-        ...(await placeFindings(core, document.id, picked, pages)),
-      ])
-        found.push({ seed, ...finding });
-    }
-    await core.close();
-  }
-  report(kind, out, found, `${cellsSeen} cells, ${figures} figures`);
-});
-
-const inSection = (location: CitationLocation, { at }: GivenLine) =>
-  location.kind === "section" &&
-  (location.notes ? "notes" : (location.heading ?? "").replaceAll("\u205f", " ")) ===
-    (at.split(" > ").at(-1) ?? "");
-
-/** A web page's or Markdown's table row as its cells a tab apart, and a page's heading as its words. */
-const cellsApart: Normal = (line) =>
-  line
-    .replaceAll("\u00a0", " ")
-    .replace(/^#+\t/, "")
-    .replace(/^\| ?/, "")
-    .split(/ ?\| ?/)
-    .join("\t")
-    .replace(/\t+$/, "");
-
-const TEXTS: Record<
-  string,
-  {
-    make: (rng: ReturnType<typeof random>) => GivenText;
-    isAt: (location: CitationLocation, line: GivenLine) => boolean;
-    normal?: Normal;
-  }
-> = {
-  docx: {
-    make: givenWord,
-    isAt: inSection,
-  },
-  pptx: {
-    make: givenDeck,
-    isAt: (location, line) =>
-      location.kind === "slide" && `${location.from}` === line.at && location.from === location.to,
-  },
-  html: {
-    make: givenHtml,
-    isAt: inSection,
-    normal: cellsApart,
-  },
-  md: { make: givenMarkdown, isAt: inSection, normal: cellsApart },
-  txt: {
-    make: givenPlainText,
-    isAt: (location, line) =>
-      location.kind === "lines" && `${location.from}` === line.at && location.from === location.to,
-  },
-};
-
-test.each(Object.keys(TEXTS))("%s", { timeout: 3_600_000 }, async (kind) => {
-  const { make, isAt, normal } = TEXTS[kind] as (typeof TEXTS)[string];
-  const out: string[] = [];
-  const found: (TextFinding & { seed: number })[] = [];
-  let lines = 0;
-  let figures = 0;
-  for (let at = 0; at < seeds.length; at += 20) {
-    const batch = seeds.slice(at, at + 20).map((seed) => ({ seed, file: make(random(seed)) }));
-    const core = startCore(await createTempDataFolder());
-    const folder = await createSourceFolder();
-    const paths = await Promise.all(
-      batch.map(({ seed, file }) => writeSourceFile(folder, `given-${seed}.${kind}`, file.bytes)),
-    );
-    const documents = await addAndProcess(core, paths, 120_000);
-    for (const [index, { seed, file }] of batch.entries()) {
-      const document = documents[index];
-      if (!document || document.status !== "ready") {
-        out.push(`${seed}: ${document?.status}`);
-        continue;
-      }
-      const { pages } = await core.readDocumentText(document.id);
-      lines += file.lines.length;
-      figures += file.lines.flatMap((line) => line.text.match(FIGURES) ?? []).length;
-      const pick = random(seed + 1);
-      const own = file.lines.filter(
-        (line) => line.text.length < 600 && /\d{2},\d{3}/.test(line.text),
-      );
-      const picked = Array.from({ length: 3 }, () => pick.pick(own));
-      for (const finding of [
-        ...lineFindings(file, pages, normal),
-        ...headFindings(file.lines, pages, normal),
-        ...(await openedFindings(core, document.id, file.lines, picked, pages, isAt, normal)),
-      ])
-        found.push({ seed, ...finding });
-    }
-    await core.close();
-  }
-  report(kind, out, found, `${lines} lines, ${figures} figures`);
-});
-
-export const PRINTED: Record<
-  string,
-  (rng: ReturnType<typeof random>) => { name: string; bytes: Buffer; given: GivenPrinted[] }
-> = {
-  "printed Word": (rng) => {
-    const { bytes, lines } = givenWord(rng);
-    return {
-      name: "given.docx",
-      bytes,
-      given: lines.flatMap(({ text, how }) =>
-        (text.match(/\d{2},\d{3}(?!,|\.\d)/g) ?? []).map((figure) => ({
-          figure,
-          how,
-          label: text.includes("\t")
-            ? (text.split("\t").find((cell) => /^\D+ \d{1,3}$/.test(cell)) ?? "")
-            : (text.slice(0, text.indexOf(figure)).match(/[^\d,.。]+$/)?.[0] ?? "").trim(),
-        })),
-      ),
-    };
-  },
-  "printed Excel": (rng) => {
-    const { bytes, cells, hiddenSheets } = givenWorkbook(rng);
-    const shown = cells.filter((cell) => !hiddenSheets.includes(cell.sheet));
-    const at = new Map(
-      shown.map((cell) => [`${cell.sheet}!${cell.row}:${cell.column}`, cell.shown]),
-    );
-    return {
-      name: "given.xlsx",
-      bytes,
-      given: shown
-        .filter((cell) => cell.columnHeads && /\d{4}|\d,\d{3}/.test(cell.shown))
-        .map((cell) => ({
-          figure: cell.shown,
-          how: cell.how,
-          label: at.get(`${cell.sheet}!${cell.rowHead?.row}:${cell.rowHead?.column}`) ?? "",
-        })),
-    };
-  },
-};
-
+const [FIRST = 1, COUNT = 24] = (process.env.GIVEN_FILES ?? "1:24").split(":").map(Number);
+if (!(FIRST >= 0 && COUNT > 0)) throw new Error('GIVEN_FILES is "<first seed>:<count>"');
+const seeds = Array.from({ length: COUNT }, (_, at) => FIRST + at);
+const printedSeeds = seeds.filter((_, at) => at % 10 === 0);
+const TIMEOUT = 60_000 + COUNT * 2_000;
 const keep = process.env.GIVEN_FILES_KEEP;
-const office = process.env.GIVEN_FILES_OFFICE ? findLibreOffice() : undefined;
 
-test.runIf(office).each(Object.keys(PRINTED))("%s", { timeout: 3_600_000 }, async (kind) => {
-  if (!office) return;
-  const make = PRINTED[kind] as (typeof PRINTED)[string];
-  const out: string[] = [];
-  const found: (TextFinding & { seed: number })[] = [];
-  let figures = 0;
-  let onPages = 0;
-  const core = startCore(await createTempDataFolder());
-  const folder = await createSourceFolder();
-  for (let at = 0; at < seeds.length; at += 4) {
-    const batch = await Promise.all(
-      seeds.slice(at, at + 4).map(async (seed) => {
-        const { name, bytes, given } = make(random(seed));
-        return { seed, given, pdf: await printed(office, name, bytes) };
-      }),
-    );
-    const paths = await Promise.all(
-      batch.map(({ seed, pdf }) => writeSourceFile(folder, `given-${seed}.pdf`, pdf)),
-    );
-    const documents = await addAndProcess(core, paths, 120_000);
-    for (const [index, { seed, given, pdf }] of batch.entries()) {
-      const document = documents[index];
-      if (!document || document.status !== "ready") {
-        out.push(`${seed}: ${document?.status}`);
-        continue;
-      }
-      const { pages } = await core.readDocumentText(document.id);
-      const { findings, seen, printed: count } = await printFindings(pdf, given, pages);
-      figures += given.length;
-      onPages += count;
-      if (findings.length > 0 && keep) {
-        writeFileSync(`${keep}/given-${kind.replace(" ", "-")}-${seed}.pdf`, pdf);
-        writeFileSync(
-          `${keep}/given-${kind.replace(" ", "-")}-${seed}-read.txt`,
-          pages.map((page) => page.text).join("\f"),
-        );
-      }
-      const pick = random(seed + 1);
-      const picked = seen.length > 0 ? Array.from({ length: 3 }, () => pick.pick(seen)) : [];
-      for (const finding of [...findings, ...(await printedPlaces(core, document.id, picked))])
-        found.push({ seed, ...finding });
-    }
+/** What a round found, the first few of each fault, to read in a failed test. */
+function told(kind: string, { figures, findings }: Round): string[] {
+  if (keep) {
+    const file = `${keep}/given-${kind.replace(" ", "-")}-${FIRST}`;
+    writeFileSync(`${file}.jsonl`, findings.map((each) => JSON.stringify(each)).join("\n"));
+    writeFileSync(`${file}.txt`, `${seeds.length} seeds, ${figures} figures`);
   }
-  await core.close();
-  report(kind.replace(" ", "-"), out, found, `${figures} figures, ${onPages} on the pages`);
-});
-
-function report(
-  kind: string,
-  out: string[],
-  found: readonly (Omit<TextFinding, "fault"> & { fault: string; seed: number })[],
-  seen: string,
-) {
-  const by = new Map<string, typeof found>();
-  for (const each of found) {
-    const key = `${each.fault} · ${kind === "xlsx" && each.fault.endsWith("label") ? "" : each.how}`;
-    by.set(key, [...(by.get(key) ?? []), each]);
-  }
-  out.push(
-    `${seeds.length} files, ${seen}, ${found.length} findings in ${new Set(found.map((f) => f.seed)).size} files`,
-  );
-  for (const [key, list] of [...by].sort((a, b) => b[1].length - a[1].length))
-    out.push(
-      `${list.length}\t${key}\t${list
+  const faults = Map.groupBy(findings, ({ fault, how }) => `${fault}, ${how}`);
+  return [...faults].map(([fault, all]) =>
+    [
+      `${all.length} × ${fault}`,
+      ...all
         .slice(0, 3)
-        .map((f) => `[${f.seed} ${f.where}] ${f.given} -> ${f.read}`)
-        .join(" ;; ")}`,
-    );
-  writeFileSync(`/tmp/given-${kind}.txt`, out.join("\n"));
-  writeFileSync(`/tmp/given-${kind}.jsonl`, found.map((each) => JSON.stringify(each)).join("\n"));
-  expect(true).toBe(true);
+        .map((each) => `  seed ${each.seed} ${each.where}: ${each.given} -> ${each.read}`),
+    ].join("\n"),
+  );
 }
+
+describe("a file is read as its maker made it", () => {
+  // protects=every word and figure of a file is read once, whole, with its row's and columns' names, and a Citation of it opens its place (#5198); fails_when=a figure is lost, doubled, joined to its neighbour, written another way, under another heading, or its Citation opens another row, section or slide
+  test.each(GIVEN_KINDS)("%s", { timeout: TIMEOUT }, async (kind) => {
+    const round = await givenRound(kind, seeds);
+    expect(round.figures).toBeGreaterThan(0);
+    expect(told(kind, round)).toEqual([]);
+  });
+
+  // protects=a file read twice reads the same, and one saved again with one figure changed reads otherwise there alone (#5198); fails_when=the order or the cut of a file's text changes from one reading to the next, or another figure moves with the changed one
+  test.each(GIVEN_KINDS)("%s, read again and saved again", { timeout: TIMEOUT }, async (kind) => {
+    const core = startCore(await createTempDataFolder());
+    const other = startCore(await createTempDataFolder());
+    const folder = await createSourceFolder();
+    let changed = 0;
+    for (const seed of seeds.slice(0, 4)) {
+      const bytes = givenFile(kind, seed);
+      const path = await writeSourceFile(folder, `given-${seed}.${kind}`, bytes);
+      const [document] = await addAndProcess(core, [path]);
+      const [twin] = await addAndProcess(other, [path]);
+      if (!document || !twin) throw new Error(`Seed ${seed} wasn't added.`);
+      const { pages } = await core.readDocumentText(document.id);
+      expect((await other.readDocumentText(twin.id)).pages).toEqual(pages);
+
+      const read = pages.map(({ text }) => text).join("\n");
+      const saved = withOneFigureChanged(bytes, read);
+      if (!saved) continue;
+      changed++;
+      await writeSourceFile(folder, `given-${seed}.${kind}`, saved.bytes);
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+      const now = await core.readDocumentText(document.id);
+      expect(now.pages.map(({ text }) => text).join("\n"), `seed ${seed}`).toBe(
+        read.replace(saved.was, saved.now),
+      );
+    }
+    core.close();
+    other.close();
+    expect(changed).toBeGreaterThan(0);
+  });
+
+  /** A row's label set on another line than its figures, and Chinese lines run together (#3702). */
+  const isKnown = ({ fault, given, read }: Round["findings"][number]) =>
+    fault === "row label" ||
+    (fault === "joined or cut" && /\p{Script=Han}/u.test(`${given}${read}`));
+
+  // protects=a printed Word file's or workbook's figures are all read, once and on their page; fails_when=a line is dropped as a running header, a figure is read twice, or a Citation opens another page
+  test.runIf(process.env.GIVEN_FILES_OFFICE).each(PRINTED_KINDS)(
+    "%s",
+    { timeout: TIMEOUT },
+    async (kind) => {
+      const office = findLibreOffice();
+      if (!office) throw new Error("LibreOffice isn't installed.");
+      const round = await printedRound(office, kind, printedSeeds, keep);
+      const findings = round.findings.filter((finding) => !isKnown(finding));
+      told(`${kind} known`, round);
+      expect(told(kind, { ...round, findings })).toEqual([]);
+    },
+  );
+});

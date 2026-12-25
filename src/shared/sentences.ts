@@ -10,6 +10,7 @@ import { recordCiteSpans } from "../core/recordCites/parser";
 import { citedCases } from "./caseCitations";
 import { CHINESE, closingMarks, createSignFinder, LETTER, PAIRED_MARKS } from "./pairedMarks";
 import {
+  errorValuesAsWords,
   NAME_REACH,
   ONLY_IN_BRACKETS,
   SOURCE_NUMBER,
@@ -219,7 +220,8 @@ export const sentenceSpans = (written: string, figures: readonly number[] = []):
   spansOf(wrapsAsSpaces(written), figures, false);
 
 /** `sentenceSpans` of a Document's own text, a PDF's say, whose line breaks its reader has judged. */
-export const sentenceSpansByLine = (written: string): SentenceSpan[] => spansOf(written, [], false);
+export const sentenceSpansByLine = (written: string): SentenceSpan[] =>
+  spansOf(errorValuesAsWords(written), [], false);
 
 /** `sentenceSpans` as checks cut before #5013, #5021 and #5028: where the results they left are. */
 export const earlierSentenceSpans = (

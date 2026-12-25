@@ -1,5 +1,6 @@
 /** The sentences of a Passage, which its Citation handles number and a search tells its place by. */
 import { listNumberSpans, onlyListNumber } from "../../shared/listNumbers";
+import { errorValuesAsWords } from "../../shared/sentenceStops";
 import { printedWrapsAsSpaces } from "../answers/wholeSentences";
 import type { DocumentKind } from "../api";
 
@@ -30,7 +31,9 @@ export function sentenceSpansOf(
   const spans: PassageSentenceSpan[] = [];
   const kind = options?.documentKind;
   const printed = kind === "pdf" || kind === "text";
-  const flow = printed ? printedWrapsAsSpaces(fullText.replace(MIDDLE_INITIAL, "$1 ")) : fullText;
+  const flow = printed
+    ? printedWrapsAsSpaces(fullText.replace(MIDDLE_INITIAL, "$1 "))
+    : errorValuesAsWords(fullText);
   /** Where a clause's number starts that the line's next sentence is read with: "13. The Buyer …" (#5125). */
   let numberAt: number | null = null;
   const add = (part: string, at: number) => {

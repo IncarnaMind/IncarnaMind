@@ -243,7 +243,8 @@ export function givenWorkbook(rng: Random): GivenSheets {
         if (regions && count % 3 === 0) {
           region = { row, column: corner };
           text(row, corner, words.regions[(count / 3) % 3] ?? "");
-          if (count + 2 < rowCount) merges.push(`${ref(row, corner)}:${ref(row + 2, corner)}`);
+          if (count + 2 >= rowCount) region = undefined;
+          else merges.push(`${ref(row, corner)}:${ref(row + 2, corner)}`);
         }
         if (!regions && rowCount > 4 && chance(0.05)) {
           text(row, left, pick(words.groups));

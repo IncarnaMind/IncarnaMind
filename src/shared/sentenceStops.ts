@@ -157,3 +157,10 @@ export const ONLY_IN_BRACKETS =
 /** A source's number right after a full stop: "…的稳定性。[77] 最大的模型". */
 export const SOURCE_NUMBER =
   /(?<=[.!?。！？]["'”’)）」』]?)(?:\[\p{Nd}{1,3}(?:[-–,，、]\s?\p{Nd}{1,3})*\])+/gu;
+
+/** A workbook's error value, whose mark ends no sentence: a row reads on past "#DIV/0!" (#5198). */
+const ERROR_VALUE = /#(?:DIV\/0|VALUE|REF|NUM|NULL|SPILL|CALC)!|#NAME\?/g;
+
+/** `text`, as long as it was, with its error values as plain words. */
+export const errorValuesAsWords = (text: string): string =>
+  text.replace(ERROR_VALUE, (value) => `${value.slice(0, -1)}_`);
