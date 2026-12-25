@@ -164,6 +164,10 @@ function fieldsOf(value: unknown, path: string[] = []): string[][] {
   ]);
 }
 
+const kindOf = (value: unknown) =>
+  value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+
+/** `pick` counts through the message's fields, and then again for each other type one can have. */
 function changed(message: object, pick: number, how: "gone" | "other"): object {
   const copy = structuredClone(message) as Record<string, unknown>;
   const paths = fieldsOf(copy);
@@ -174,11 +178,11 @@ function changed(message: object, pick: number, how: "gone" | "other"): object {
   const last = path.at(-1) ?? "";
   if (how === "gone") delete holder[last];
   else {
-    const was = holder[last];
+    const was = kindOf(holder[last]);
     const others = [null, 7, "seven", ["seven"], { seven: 7 }, true].filter(
-      (other) => typeof other !== typeof was || Array.isArray(other) !== Array.isArray(was),
+      (other) => kindOf(other) !== was,
     );
-    holder[last] = others[pick % others.length];
+    holder[last] = others[Math.floor(pick / paths.length) % others.length];
   }
   return copy;
 }
@@ -193,6 +197,8 @@ export class Request {
   /** The faults that came to pass. */
   readonly done: Fault[] = [];
   readonly labels: string[] = [];
+  /** What each message holds, as the paths a fault can break. */
+  readonly fields: string[][][] = [];
 
   constructor(readonly faults: readonly Fault[] = []) {}
 
@@ -202,8 +208,9 @@ export class Request {
     return fault;
   }
 
-  message(label: string) {
+  message(label: string, message: object) {
     this.labels.push(label);
+    this.fields.push(fieldsOf(message));
     return this.take("message", this.sent++) as (Fault & { on: "message" }) | undefined;
   }
 
@@ -266,7 +273,7 @@ export class Wire {
 
   async send(message: object, label = ""): Promise<void> {
     if (this.halted || this.child.over) await never();
-    const fault = this.events.request().message(label);
+    const fault = this.events.request().message(label, message);
     const text = line(message);
     const before = this.held;
     if (before) this.events.silent(false);
