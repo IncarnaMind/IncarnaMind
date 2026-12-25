@@ -443,7 +443,7 @@ function DocxPages({
       />
       <QuoteStepsLine stepper={stepper} />
       {rendered === "yes" && <EarlierCommentsLine {...earlier} className="shrink-0 px-4 py-2" />}
-      <div className="relative flex min-h-0 flex-1">
+      <div className="outline-row relative flex min-h-0 flex-1">
         {find.bar}
         {fileCheck && <ExportResultLine mindId={fileCheck.checkDoc.targetId} />}
         {outlineOpen && (

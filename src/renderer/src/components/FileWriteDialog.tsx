@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FileWriteRequest } from "../../../core/api";
 import { core } from "../core";
 import { errorMessage } from "../errors";
 import { useT } from "../i18n";
 import { folderName } from "../linkedFolders";
 import { chooseOutputLocation, defaultFolderLabel } from "../outputFiles";
+import { repeatedClick } from "../repeatedClick";
 import { useAppStore } from "../store";
 import { PathText } from "./PathText";
 import { ProblemLine } from "./ProblemLine";
@@ -54,7 +55,13 @@ export function FileWriteDialog() {
   }, []);
 
   const request = queue[0];
-  const dialog = useModal(request !== undefined);
+  const decline = useRef<HTMLButtonElement>(null);
+  const dialog = useModal(request !== undefined, { initialFocus: decline });
+  // As in ConsentDialog: a second press never allows the next question unread (#5175).
+  const asked = request?.requestId;
+  useLayoutEffect(() => {
+    if (asked) decline.current?.focus();
+  }, [asked]);
 
   // Closes at once, before the save goes on, so the focus is back where the save was asked from.
   const respond = async (accept: boolean) => {
@@ -112,6 +119,7 @@ export function FileWriteDialog() {
           )}
           <div className={dialogActionsClass}>
             <button
+              ref={decline}
               type="button"
               data-testid="file-write-cancel"
               onClick={() => void respond(false)}
@@ -146,6 +154,7 @@ export function FileWriteDialog() {
           <p className={hintClass}>{t("fileWrite.linked.note")}</p>
           <div className={dialogActionsClass}>
             <button
+              ref={decline}
               type="button"
               data-testid="file-write-deny"
               onClick={() => void respond(false)}
@@ -156,7 +165,9 @@ export function FileWriteDialog() {
             <button
               type="button"
               data-testid="file-write-allow"
-              onClick={() => void respond(true)}
+              onClick={(event) => {
+                if (!repeatedClick(event)) void respond(true);
+              }}
               className={primaryButtonClass}
             >
               {t("fileWrite.linked.allow")}

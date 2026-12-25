@@ -5,14 +5,19 @@
  * - Menus and submenus with a checked item opened by pointer while an input holds the keyboard
  *   draw no focus ring on their checked item — initially or while hovered — while keyboard
  *   navigation restores it.
+ * - An export's message stands over the conversation opened upward, its actions in reach (#5175).
  */
+import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import {
+  askInNote,
   closeSettings,
   createDataFolder,
   dismissChatSetup,
+  exportFromMenu,
   frontMind,
+  interceptSaveDialog,
   launchApp,
   nameMind,
   newMind,
@@ -23,7 +28,7 @@ import {
   showCountWhileWriting,
   splitFromPageMenu,
 } from "./app";
-import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 let dataDir: string;
 test.beforeEach(async () => {
@@ -165,6 +170,38 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
     await pointAndClick(window, group.getByTestId("show-all-tabs"));
     await expectNoPointerFocusRing(window, group.getByTestId("show-all-tabs-menu"));
     await window.keyboard.press("Escape");
+  } finally {
+    await app.close();
+  }
+});
+
+test("an export's message stands over the conversation opened upward, its actions in reach (#5175)", async () => {
+  const { app, window } = await launchWithOwnAi(dataDir);
+  try {
+    await setWindowSize(app, window, 1280, 800);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await newMind(window);
+    await nameMind(window, "Harbour brief");
+    await window.keyboard.type("The ferry runs daily at dawn.");
+    const { box } = await askInNote(window, "When does the ferry run?");
+    await expect(box.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 30_000 });
+    await interceptSaveDialog(app, join(dataDir, "Harbour brief.docx"));
+    await exportFromMenu(window, "docx");
+    const said = window.getByTestId("export-result");
+    await expect(said).toHaveAttribute("data-state", "saved", { timeout: 30_000 });
+    await pointAndClick(window, box.getByTestId("note-ask-handle-toggle"));
+    await expect(box).toHaveAttribute("data-upward-open", /.*/);
+    const covered = () =>
+      said.locator("button:visible").evaluateAll((buttons) =>
+        buttons
+          .filter((button) => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return !button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+          })
+          .map((button) => button.textContent),
+      );
+    expect(await covered()).toEqual([]);
   } finally {
     await app.close();
   }

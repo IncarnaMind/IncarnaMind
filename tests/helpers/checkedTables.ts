@@ -216,6 +216,7 @@ export async function checkTotals(
     leftOut,
     printer,
     after = [],
+    source = { name: "Sales log.md", text: LOG },
   }: {
     headed?: boolean;
     verdict?: Verdicts;
@@ -225,6 +226,8 @@ export async function checkTotals(
     leftOut?: LeftOut;
     printer?: Printer;
     after?: readonly string[];
+    /** The Document the figures are checked against. */
+    source?: { name: string; text: string };
   } = {},
 ): Promise<Checked> {
   let told = flags;
@@ -246,7 +249,9 @@ export async function checkTotals(
     { modelSetUp: false },
   );
   const sources = await createSourceFolder();
-  const [log] = await addAndProcess(core, [await writeSourceFile(sources, "Sales log.md", LOG)]);
+  const [log] = await addAndProcess(core, [
+    await writeSourceFile(sources, source.name, source.text),
+  ]);
   if (!log) throw new Error("The log wasn't added.");
   const folder = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
   await core.assignDocumentGroup(log.id, folder.id);

@@ -1140,7 +1140,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       {banner}
       <UnreadPagesLine document={document} />
       <QuoteStepsLine stepper={stepper} />
-      <div className="relative flex min-h-0 flex-1">
+      <div className="outline-row relative flex min-h-0 flex-1">
         {findOpen && (
           <PdfFindBar
             query={findQuery}

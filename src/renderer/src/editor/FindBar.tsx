@@ -1,5 +1,6 @@
+import { autoUpdate } from "@floating-ui/dom";
 import { type Editor, useEditorState } from "@tiptap/react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useFindHandle } from "../commands/handles";
 import { ChevronDownLineIcon, ChevronUpLineIcon, CloseLineIcon } from "../components/icons";
@@ -26,25 +27,20 @@ function selectedWords(editor: Editor): string {
   return text.length <= 100 ? text : "";
 }
 
-/** Where the bar sits: the top right of what shows of the Mind. */
-function useCorner(editor: Editor) {
+/**
+ * Where the bar sits: the top right of what shows of the Mind, followed as that moves too. Opening
+ * a file beside it slides the sidebar away, and its size is the same before and after (#5175).
+ */
+function useCorner(editor: Editor, bar: RefObject<HTMLElement | null>) {
   const [corner, setCorner] = useState({ top: 0, right: 0 });
   useEffect(() => {
     const scroller = editor.view.dom.closest(".mind-scroller");
-    if (!scroller) return;
-    const place = () => {
+    if (!scroller || !bar.current) return;
+    return autoUpdate(scroller, bar.current, () => {
       const box = scroller.getBoundingClientRect();
       setCorner({ top: box.top + 8, right: window.innerWidth - box.right + 16 });
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(scroller);
-    window.addEventListener("resize", place);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, [editor]);
+    });
+  }, [editor, bar]);
   return corner;
 }
 
@@ -70,7 +66,7 @@ export function FindBar({ editor, onClose }: { editor: Editor; onClose(): void }
   const readOnly = !editor.isEditable;
   const cjk = useMemo(() => /\p{Script=Han}/u.test(query), [query]);
   const wholeWordOn = wholeWord && !cjk;
-  const corner = useCorner(editor);
+  const corner = useCorner(editor, bar);
   const requests = useMindTools((state) => state.findRequests);
   const withReplace = useMindTools((state) => state.findReplace);
   const { count, current } = useEditorState({

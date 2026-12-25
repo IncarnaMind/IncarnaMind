@@ -210,6 +210,28 @@ for (const language of ["en", "zh-CN"] as const) {
         await setTheme(window, "light");
       }
 
+      // In a group at its least width the line keeps each of its buttons inside it (#5175).
+      const groups = window.getByTestId("tab-group");
+      await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+      await expect(groups).toHaveCount(2);
+      await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const room = document.querySelector('[data-testid="tab-groups"]')?.clientWidth ?? 0;
+        await core.changeLayout("main", { type: "resize", widths: [306, room - 307] });
+      });
+      await expect
+        .poll(async () => Math.round((await groups.first().boundingBox())?.width ?? 0))
+        .toBe(306);
+      for (const button of ["compare", "put-back", "back"]) {
+        const box = await topBar.getByTestId(`version-bar-${button}`).boundingBox();
+        const group = await groups.first().boundingBox();
+        if (!box || !group) throw new Error("Not drawn.");
+        expect(box.x + box.width, button).toBeLessThanOrEqual(group.x + group.width);
+      }
+      await shot(window, `old-version-narrow-${language}`);
+      await window.keyboard.press("ControlOrMeta+w");
+      await expect(groups).toHaveCount(1);
+
       // The pencil in the top line renames it there; the ⋯ menu puts it back, and Undo returns.
       await expect(topBar.getByTestId("version-bar-title")).toContainText("Committee draft");
       await pointAndClick(window, topBar.getByTestId("version-bar-rename"));
