@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -179,14 +180,17 @@ for (const language of ["en", "zh-CN"] as const) {
       await openDocumentBeside(window, "Harbour guide");
       await expect(window.getByTestId("tab-group")).toHaveCount(2);
       await motionSettled(window);
-      await window.evaluate(async () => {
+      // As narrow as the divider goes: the first group also holds the sidebar's button.
+      const least = Number(await window.getByTestId("group-divider").getAttribute("aria-valuemin"));
+      expect(least).toBeGreaterThanOrEqual(GROUP_MIN_WIDTH);
+      await window.evaluate(async (first) => {
         const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         const groups = document.querySelector('[data-testid="tab-groups"]');
         if (!groups) throw new Error("No groups.");
         const room = groups.getBoundingClientRect().width - 1;
-        await core.changeLayout("main", { type: "resize", widths: [320, room - 320] });
-      });
-      await expect.poll(() => widthOf(viewer)).toBeLessThan(325);
+        await core.changeLayout("main", { type: "resize", widths: [first, room - first] });
+      }, least);
+      await expect.poll(() => widthOf(viewer)).toBeCloseTo(least, 0);
       await expect(viewer.getByTestId("pdf-zoom-in")).toBeHidden();
       const fromMore = async (id: string) => {
         await pointAndClick(window, viewer.getByTestId("document-file-menu"));

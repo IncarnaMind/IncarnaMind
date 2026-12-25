@@ -13,6 +13,7 @@ import {
   openMeetingSheet,
   panelOf,
   pointAndClick,
+  pressToClose,
   recordMeeting,
   removeDataFolder,
   runCommand,
@@ -139,8 +140,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // The floating panel closes by its ×, and folded, its level bars stop the call.
       let panel = await panelOf(app);
-      await pointAndClick(panel, panel.getByTestId("panel-close"));
-      await expect.poll(() => panel.isClosed()).toBe(true);
+      await pressToClose(panel, panel.getByTestId("panel-close"));
       await runCommand(window, "meeting.panel", t("meetings.callHelp.show"));
       panel = await panelOf(app);
       await pointAndClick(panel, panel.getByTestId("panel-collapse"));
