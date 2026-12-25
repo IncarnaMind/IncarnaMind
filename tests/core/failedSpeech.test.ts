@@ -166,6 +166,44 @@ test("a second try that stops the engine is a gap, and the next stretch is still
   expect(cues.map((cue) => cue.startMs)).toEqual([0, 3750, 5750, 7500, 7750, 9750]);
 });
 
+// protects=when the engine's process stops while a call's recording is still being handed to it, and another call has it started again, the reading fails as a whole and the next one gives every line at its time; fails_when=the reading goes on in the new process, its first words lost and its later lines too early; no_claim=when the app tries again by itself.
+test("a reading whose engine stopped halfway is not carried on by the next engine", async () => {
+  let crash = () => {};
+  let crashedInReading = false;
+  const { core, record, engineHost, dataDir, meetingId } = await recorded(
+    {
+      onRead: ({ stream }) => {
+        if (!stream.includes("catch-up") || crashedInReading) return undefined;
+        crashedInReading = true;
+        crash();
+        return undefined;
+      },
+    },
+    4,
+  );
+  crash = engineHost.crash;
+  await until(core, meetingId, (transcript) => transcript.lines >= 1);
+  // Stopped too often, the engine is left alone until Stop: the rest of the call is read then.
+  for (const state of ["live", "live", "live", "behind"]) {
+    engineHost.crash();
+    await until(core, meetingId, (transcript) => transcript.state === state);
+  }
+  record(196 * SECOND);
+  await core.stopMeeting(meetingId);
+  const next = await core.createMeeting();
+  await core.startMeeting({ meetingId: next.id });
+  record(4 * SECOND);
+
+  await until(core, meetingId, ({ state }) => state === "failed" || state === "saved");
+  expect(crashedInReading).toBe(true);
+  await core.retryTranscript(meetingId);
+  const { cues, gaps } = await finished(core, dataDir, meetingId);
+  expect(gaps).toEqual([]);
+  const holes = cues.slice(1).filter((cue, at) => cue.startMs - (cues[at]?.endMs ?? 0) > SECOND);
+  expect(holes).toEqual([]);
+  expect(cues.at(-1)?.endMs).toBe(200 * SECOND);
+});
+
 // protects=a failed stretch outlives a quit before or during its second try and is read at the next start; one whose second try had begun when the app died is a gap then and isn't read again; one whose audio is gone by then says its audio is gone; fails_when=the words are lost with no gap, a stretch that stops the app is read at every start, or the gap gives the wrong reason; no_claim=how the app's own crash looks to macOS.
 test.each([
   { what: "a quit", tried: false, audio: true, reasons: [], reads: 2 },

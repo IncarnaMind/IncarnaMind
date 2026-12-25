@@ -72,9 +72,11 @@ function held(kept: Kept): { found: Found[]; said: number } {
     add("not saved", 0, `${meeting.transcript?.state} ${meeting.transcript?.problem?.message}`);
   for (const { atMs, said } of kept.untrue) add("the screen", atMs, said);
 
-  const switchedAt = kept.log.flatMap((line) => {
-    const at = line.includes("capture.switched") && /"atMs":(\d+)/.exec(line)?.[1];
-    return at ? [Number(at)] : [];
+  // Where the engine was changed, or crashed and was started again.
+  const engineEdges = kept.log.flatMap((line) => {
+    if (!line.includes("capture.switched") && !line.includes("capture.restarted")) return [];
+    const at = Number(/"atMs":(\d+)/.exec(line)?.[1]);
+    return [at, at + Number(/"gapMs":(\d+)/.exec(line)?.[1] ?? 0)];
   });
   // A second try the engine crashed in was its second try too.
   const crashed = kept.log.some((line) => line.includes("transcript.secondTryStopped"));
@@ -190,7 +192,7 @@ function held(kept: Kept): { found: Found[]; said: number } {
     // second of it beside a gap has no line of its own.
     if (within(MIN_GAP_MS) && unsaved(word)) continue;
     const cut =
-      switchedAt.some((at) => Math.abs(at - ms - 70) < 130) ||
+      engineEdges.some((at) => Math.abs(at - ms - 70) < 130) ||
       cues.some(
         (cue) =>
           sourceOf(cue) === word.source &&

@@ -300,6 +300,7 @@ export function createTranscripts(options: TranscriptsOptions) {
   const states = new Map<string, State>();
   let streams = 0;
   let closed = false;
+  let engineStops = 0;
   const isClosed = () => closed;
 
   const vttPath = (meetingId: string) => join(folder, `${meetingId}.vtt`);
@@ -740,6 +741,7 @@ export function createTranscripts(options: TranscriptsOptions) {
   /** The engine's process stopped: started again, the stretch it lost marked, unless it keeps stopping. */
   function engineStopped(reason: string): void {
     if (closed) return;
+    engineStops++;
     log.warn("transcript.engineStopped", { reason });
     for (const state of states.values()) {
       const live = state.live;
@@ -1397,6 +1399,7 @@ export function createTranscripts(options: TranscriptsOptions) {
 
   /** Transcribes a stretch from the audio on disk, each source on its own; the part with no audio left is a gap. */
   async function catchUp(state: State, range: Range, again?: FailedSpeech[]): Promise<void> {
+    const stopsBefore = engineStops;
     const recorded = options.partsOf(state.meetingId);
     const parts = partsIn(recorded, range);
     // Microphone recovery still needs the computer's audio to cancel its echo.
@@ -1441,6 +1444,9 @@ export function createTranscripts(options: TranscriptsOptions) {
             );
           }
         }
+        // Another recording may have started the engine again: it would read on as from the start.
+        if (engineStops !== stopsBefore)
+          throw new EngineError("The transcription process stopped.");
         const audio = tracks.flush();
         if (range.source !== "microphone" && audio?.system?.some((sample) => sample !== 0)) {
           heardCall(state);
