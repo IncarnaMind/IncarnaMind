@@ -12,7 +12,7 @@ import { readVtt } from "../../src/core/documents/formats/vtt";
 import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { withoutAudio } from "../../src/core/meetings/gaps";
-import { alreadySaid, sentAlready } from "../../src/core/meetings/saidAlready";
+import { alreadySaid, piecesOf, sentAlready } from "../../src/core/meetings/saidAlready";
 import { createTracks, type TrackedAudio } from "../../src/core/meetings/tracks";
 import { createTempDataFolder, manualClock } from "../helpers/core";
 import { random } from "../helpers/random";
@@ -314,7 +314,7 @@ test("only a hole in a side's own recording is a loss", () => {
   expect(withoutAudio(whole, holed, [{ ...hole, reason: "stalled" }], BOTH)).toEqual([]);
 });
 
-// protects=a line read again after the call is there once, and two people who say the same are both there; fails_when=a one-word line is doubled when its second reading starts a little earlier, the end of a line is there twice after a crash, one line's words are there again as the two they first came in, or a service's second copy of a line is kept
+// protects=a line read again after the call is there once, and two people who say the same are both there; fails_when=a one-word line is doubled when its second reading starts a little earlier, the end of a line is there twice after a crash, one line's words are there again as the two they first came in, its end stays beside the whole of it, or a service's second copy of a line is kept
 test("a line said already is known by its words and its time", () => {
   const said = [line(5000, 5200, "Exactly.")];
   expect(alreadySaid(said, line(4750, 5200, "Exactly."))).toBe(true);
@@ -329,6 +329,13 @@ test("a line said already is known by its words and its time", () => {
   const whole = "They paid for draft 17. The office asked";
   expect(alreadySaid(two, line(1500, 6000, whole))).toBe(true);
   expect(alreadySaid(two, line(1500, 7500, `${whole} twice about room 18.`))).toBe(false);
+  const pieces = [
+    line(1800, 2000, "agree."),
+    line(2600, 2800, "agree."),
+    line(1800, 2000, "agree.", "Me"),
+  ];
+  expect(piecesOf(line(1500, 2000, "I agree."), pieces)).toEqual(pieces.slice(0, 1));
+  expect(piecesOf(line(1500, 2000, "I see."), pieces)).toEqual([]);
   expect(sentAlready(said, line(5000, 5200, "Exactly."))).toBe(true);
   expect(sentAlready(said, line(5000, 5200, "Exactly.", "Speaker 2"))).toBe(false);
   expect(sentAlready(said, line(5100, 5300, "Exactly."))).toBe(false);

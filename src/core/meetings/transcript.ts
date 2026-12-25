@@ -84,7 +84,7 @@ import { withGap, withoutAudio } from "./gaps";
 import type { CaptureHealthRecords } from "./health";
 import { addRange, notInFile, partsIn, type Range } from "./ranges";
 import { replaceFile } from "./replaceFile";
-import { alreadySaid, sentAlready } from "./saidAlready";
+import { alreadySaid, piecesOf, sentAlready } from "./saidAlready";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio } from "./tracks";
@@ -656,6 +656,8 @@ export function createTranscripts(options: TranscriptsOptions) {
       ...(words.length > 0 && { words }),
     };
     if (text && !(live ? sentAlready : alreadySaid)(state.cues, cue)) {
+      const pieces = live ? [] : piecesOf(cue, state.cues);
+      if (pieces.length > 0) state.cues = state.cues.filter((each) => !pieces.includes(each));
       addCue(state, cue);
       if (label && speaker === SPEAKER_THEM) state.firstVoice.add(cue);
     }

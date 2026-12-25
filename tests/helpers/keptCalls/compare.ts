@@ -92,8 +92,9 @@ function held(kept: Kept): { found: Found[]; said: number } {
       if (first?.source !== "microphone") return [];
       const startMs = timeOf(first);
       const endMs = startMs + ((spoken.at(-1)?.at ?? 0) - first.at + WORD_SOUND) / PER_MS;
+      // The engine's line starts a moment before its first word.
       const cue = {
-        startMs,
+        startMs: startMs - 300,
         endMs,
         text: lineOf(spoken.map(({ text }) => text)),
         speaker: SPEAKER_ME,

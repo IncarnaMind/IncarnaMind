@@ -34,6 +34,21 @@ export function alreadySaid(cues: readonly Cue[], cue: Cue): boolean {
   );
 }
 
+/**
+ * The lines that are a piece of `cue`, a stretch read again that starts before they do: a reading
+ * that began in the middle of a sentence has only the end of it.
+ */
+export function piecesOf(cue: Cue, cues: readonly Cue[]): Cue[] {
+  return cues.filter((each) => {
+    const shared = Math.min(each.endMs, cue.endMs) - Math.max(each.startMs, cue.startMs);
+    return (
+      (each.speaker === SPEAKER_ME) === (cue.speaker === SPEAKER_ME) &&
+      shared > (each.endMs - each.startMs) / 2 &&
+      holds(cue.text, each.text)
+    );
+  });
+}
+
 /** A line a cloud service sent twice. Two people may say the same words at once. */
 export function sentAlready(cues: readonly Cue[], cue: Cue): boolean {
   return cues.some(

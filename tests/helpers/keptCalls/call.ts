@@ -348,6 +348,8 @@ export async function keptCall(plan: Plan): Promise<Kept> {
       async pauseMicrophone(paused) {
         if (status === "stopped" || (muted.at(-1)?.to === Number.POSITIVE_INFINITY) === paused)
           return;
+        // A busy app takes the press after the sound that was there before it.
+        made.free();
         await core.setMeetingMicrophone({ meetingId, paused });
         const open = muted.at(-1);
         if (paused) muted.push({ from: made.at, to: Number.POSITIVE_INFINITY });
@@ -451,6 +453,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
         away = false;
       },
       async record(on) {
+        made.free();
         if (on === "resume") {
           if (status === "recording" || elsewhere || away) return;
           await core.resumeMeeting(meetingId);
@@ -513,7 +516,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
       const again = await core.recheckCitation({ ...citation, mindId: created.mindId });
       const at = "location" in again && again.location?.kind === "time" && again.location.from;
       if (!("check" in again) || again.check !== "found" || at !== startMs)
-        wrong(`the Citation of ${startMs} ms no longer opens it: ${citation.quote}`);
+        wrong(`the Citation of ${startMs} ms no longer opens it: ${JSON.stringify(again)}`);
     }
     const text = readMind(client).textContent;
     for (const line of typed) if (!text.includes(line)) wrong(`the Note lost ${line}`);

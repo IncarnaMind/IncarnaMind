@@ -115,7 +115,7 @@ import {
 } from "./quotedWords";
 import { readDocumentPages } from "./readDocumentPages";
 import { toldOfPicture } from "./readFromPicture";
-import { notOnPages, type RecheckDocuments } from "./recheckDocuments";
+import { notOnPages, type RecheckDocuments, recheckAtItsTime } from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
 
@@ -866,7 +866,7 @@ export function recheckCitation(
   documents: RecheckDocuments,
   input: Rechecked & Pick<CitationToRecheck, "contentHash" | "quotedWords">,
 ): CitationRecheck {
-  const quoteOnly = recheckInCurrent(documents, input);
+  const quoteOnly = recheckAtItsTime(documents, input, recheckInCurrent);
   const now =
     quoteOnly.contentHash === null
       ? quoteOnly
