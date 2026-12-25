@@ -7437,15 +7437,18 @@
       white-space: normal;
     }
   }
-  /* A space before a marker, as an outside agent writes one, never lets the marker start a line. */
+  /*
+   * A space before a marker, as an outside agent writes one, never lets the marker start a line.
+   * Kept as a space: a collapsed one goes with the letter before it on one Backspace (#5175).
+   */
   .citation-lead-space {
-    white-space: nowrap;
+    white-space: pre;
   }
   /* Spaces between side-by-side markers (including across hidden joined ones) take no room. */
   .citation-gap-space {
     font-size: 0;
     line-height: 0;
-    white-space: nowrap;
+    white-space: pre;
   }
   /* ProseMirror puts a separator image between two markers side by side. */
   :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
