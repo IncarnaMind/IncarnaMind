@@ -624,7 +624,8 @@
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
+    /* Not `hidden`: a caret past its edge would scroll the whole card aside, with no way back. */
+    overflow: clip;
     border-radius: 10px;
     background: var(--color-sheet);
 
@@ -1648,6 +1649,12 @@
   .pdf-outline.note-outline {
     padding-top: 52px;
   }
+  /* Above the page of a narrow group, it starts beside the button. */
+  @container group (width < 480px) {
+    .mind-tab-row:not([data-review="beside"]) .pdf-outline.note-outline {
+      padding: 14px 8px 8px 40px;
+    }
+  }
   /* Tabs in a Note (#3414): the page draws the open tab only, and never a tab's own Block. */
   .mind-editor .note-tab-hidden,
   .mind-editor div[data-type="noteTab"] {
@@ -2268,7 +2275,8 @@
     position: absolute;
     bottom: 8px;
     left: 8px;
-    z-index: 20;
+    /* Over the conversation opened upward (30), as an export's message is. */
+    z-index: 32;
     max-width: min(360px, calc(100% - 16px));
     pointer-events: none;
   }
@@ -2854,11 +2862,19 @@
   .meeting-foot-row {
     position: relative;
     display: flex;
-    align-items: flex-end;
+    /* In a narrow group the input goes above the control, so it keeps the text's whole width. */
+    flex-wrap: wrap-reverse;
+    align-items: end;
     gap: 8px;
   }
+  /* In a short window a second row would push the Transcript's own buttons out of its sheet. */
+  @media (max-height: 560px) {
+    .meeting-foot-row {
+      flex-wrap: nowrap;
+    }
+  }
   .meeting-foot-ask {
-    flex: 1 1 auto;
+    flex: 1 1 240px;
     min-width: 0;
   }
   /* Hide the empty Note hint while the Transcript sheet covers it so no letter tip peeks above the sheet. */
@@ -3011,7 +3027,8 @@
     align-items: flex-start;
     gap: 8px;
     width: max-content;
-    max-width: min(480px, 100vw - 32px);
+    /* The text's width: past it, a narrow group cut the line and hid its action (#5175). */
+    max-width: min(480px, 100cqi - 80px);
     .meeting-foot-card {
       padding: 6px 8px;
       border-radius: 10px;
@@ -3652,8 +3669,6 @@
     flex: none;
   }
   .note-ask-agent-chevron {
-    width: 12px;
-    height: 12px;
     flex: none;
     transform: rotate(90deg);
   }
@@ -3922,6 +3937,10 @@
         flex-shrink: 1000;
         min-width: min(4em, 100%);
       }
+      /* "All Documents" says less than how many Folders are left out after it. */
+      [data-scope-kind="all"] .note-ask-scope-name {
+        min-width: min(2em, 100%);
+      }
       .note-ask-scope-tail {
         flex: 0 1 auto;
         min-width: 0;
@@ -3960,7 +3979,8 @@
     &[data-fit-r2="cut-model"] {
       .note-ask-model:not([data-mode]):not(.note-ask-agent) {
         flex: 0 1 auto;
-        min-width: var(--note-ask-model-min, 34px);
+        min-width: 0;
+        max-width: var(--note-ask-model-max, 100%);
       }
     }
   }
@@ -6045,6 +6065,14 @@
     }
   }
   @container meeting-bar (width < 440px) {
+    /* One line can't hold it here, and two would cover the note's first words. */
+    .meeting-bar .meeting-line-over {
+      position: static;
+      height: auto;
+      margin: 0;
+      padding: 0 4px 2px;
+      white-space: normal;
+    }
     :root:not(:lang(zh)) [data-fold="help"] {
       display: none;
     }
@@ -10689,7 +10717,7 @@
       box-shadow: none;
     }
   }
-  .format-menu-sizes {
+  .editor-popover.format-menu-sizes {
     width: 120px;
     max-height: min(360px, 60vh);
     overflow-y: auto;

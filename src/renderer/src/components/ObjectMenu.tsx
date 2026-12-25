@@ -43,7 +43,6 @@ import {
   menuItemClass,
   menuItemUnavailableClass,
   menuRuleClass,
-  tallMenuItemClass,
 } from "./ui";
 import { openMenuFromRightClick, usePopoverMenu, useSubmenu } from "./usePopoverMenu";
 
@@ -304,7 +303,6 @@ export function ObjectMenu({
     const keys = menuKeysLabel(command);
     const reason = enabled === true ? undefined : t(enabled.reason);
     const hint = command.hint ? t(command.hint) : undefined;
-    const long = menuLabelOf(command, ctx, t).length > 40;
     const red = isDestructive(command);
     return (
       // biome-ignore lint/a11y/useAriaPropsSupportedByRole: only a toggle's item takes aria-checked.
@@ -318,7 +316,7 @@ export function ObjectMenu({
         aria-description={hint}
         title={reason ?? hint}
         onClick={() => run(item)}
-        className={`${long ? tallMenuItemClass : menuItemClass} ${menuItemUnavailableClass} pl-2${red ? ` ${dangerItemClass}` : ""}`}
+        className={`${menuItemClass} ${menuItemUnavailableClass} pl-2${red ? ` ${dangerItemClass}` : ""}`}
       >
         <MenuItemParts
           icon={commandIcon(command)}

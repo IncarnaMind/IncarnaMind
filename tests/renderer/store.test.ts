@@ -13,6 +13,7 @@ import {
   type MovedDocument,
   type WindowLayout,
 } from "../../src/core/api";
+import { InvalidInputError } from "../../src/core/errors";
 import { speakerLabels } from "../../src/core/meetings/speakerPass";
 import { saidInLine } from "../../src/renderer/src/lineNames";
 import type { Translate } from "../../src/renderer/src/objects";
@@ -1423,6 +1424,19 @@ describe("making a Folder", () => {
     expect(method("deleteLibraryGroup")).toHaveBeenCalledWith("n");
     await useUndo.getState().redo();
     expect(method("restore")).toHaveBeenCalledWith([{ kind: "folder", id: "n" }]);
+  });
+
+  test("a second New Folder pressed while the first is on its way takes the next name", async () => {
+    const held = { ...researchGroup(), id: "first", name: "Untitled Folder" };
+    useAppStore.setState({ library: snapshot([]) });
+    method("createLibraryGroup").mockImplementation(async (input: { name: string }) => {
+      if (input.name !== held.name) return { ...made, name: input.name };
+      method("getLibrary").mockResolvedValue({ ...snapshot([]), groups: [held] });
+      throw new InvalidInputError({ key: "error.folder.nameTaken" });
+    });
+    expect(await useAppStore.getState().createFolder()).toBe("n");
+    expect(said(top())).toBe("Made “Untitled Folder 2”");
+    expect(method("createLibraryGroup")).toHaveBeenCalledTimes(2);
   });
 
   test("createFolder waits for a superseding library.changed refresh before moving so the new Folder and its Documents stay in the Library (#1741)", async () => {

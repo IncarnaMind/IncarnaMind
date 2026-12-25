@@ -205,14 +205,14 @@ export function Popover({
     if (followed) resized?.observe(followed);
     if (askBox && askBox !== followed) resized?.observe(askBox);
     registerNativePopover(element);
+    const openedLater = () => openPopovers.slice(openPopovers.indexOf(element) + 1);
     /**
      * Whether an event happened in a popover opened after this one, such as
      * the card of a Citation in a footnote's text: from inside this one, so
-     * not outside it. Esc there closes that one, the innermost, first.
+     * not outside it.
      */
     const inLater = (target: EventTarget | null) =>
-      target instanceof Node &&
-      openPopovers.slice(openPopovers.indexOf(element) + 1).some((later) => later.contains(target));
+      target instanceof Node && openedLater().some((later) => later.contains(target));
     const dismissOnPressOutside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || element.contains(target) || inLater(target)) return;
@@ -233,7 +233,8 @@ export function Popover({
         dismiss.current("escape");
         return;
       }
-      if (inLater(event.target)) return;
+      // Wherever the focus is, Esc closes the innermost: a submenu opened with the mouse has none (#5175).
+      if (openedLater().some((later) => !later.hasAttribute("inert"))) return;
       // Esc in a dialog on top closes that dialog, the innermost thing open, not this popover behind it.
       const dialog = event.target instanceof Element ? event.target.closest("dialog[open]") : null;
       if (dialog && !dialog.contains(element)) return;

@@ -16,10 +16,15 @@ import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
 import { canUndoAppliedRecord } from "../appliedChangePersist";
 import { actOnAppliedEdit, hasLiveUndoForRecord, undoAppliedChange } from "../appliedEdits";
 import { ChevronLeftLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../components/icons";
-import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
+import {
+  drawnNoteAskBox,
+  noteFootTop,
+  watchDrawnNoteAskBox,
+} from "../components/noteAsk/noteAskBox";
 import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { afterMotion } from "../motion";
+import { repeatedClick } from "../repeatedClick";
 import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
@@ -88,7 +93,7 @@ export function ProposalBars({
     };
     const click = (event: MouseEvent) => {
       const button = buttonOf(event);
-      if (!button || repeated(event)) return;
+      if (!button || repeatedClick(event)) return;
       event.preventDefault();
       const original = button.dataset.changeOriginal;
       if (original) {
@@ -149,8 +154,6 @@ export function ProposalControls({
   );
 }
 
-const repeated = (event: MouseEvent) => event.detail > 1;
-
 interface Theirs {
   count: number;
   authors: (string | null)[];
@@ -190,7 +193,7 @@ function InlineAppliedPart({
       canUndoAppliedRecord(doc, record, hasLiveUndoForRecord(current, record.id)),
   });
   const onUndo = async (event: ReactMouseEvent) => {
-    if (repeated(event.nativeEvent) || undoing) return;
+    if (repeatedClick(event.nativeEvent) || undoing) return;
     setUndoing(true);
     try {
       await undoAppliedChange(editor, mindId, doc);
@@ -306,7 +309,7 @@ function TheirChangesLine({
         data-testid="their-changes-review"
         aria-label={t("review.title")}
         onClick={(event) => {
-          if (!repeated(event.nativeEvent)) useReviewPanes.getState().open(mindId);
+          if (!repeatedClick(event.nativeEvent)) useReviewPanes.getState().open(mindId);
         }}
         className="proposal-action"
       >
@@ -337,17 +340,11 @@ function useFootBarPlace(
     const place = () => {
       if (editor.isDestroyed) return;
       const pageOf = editor.view.dom.closest(".mind-tab-page");
-      const page = pageOf?.getBoundingClientRect();
-      if (!page) return;
-      // Where the input can't show, the foot holds the pill or a line in its place: the bar stands
-      // above all of it.
-      const footAsk = pageOf
-        ?.querySelector(".note-ask-foot > .note-foot-ask")
-        ?.getBoundingClientRect();
-      const bottom =
-        footAsk && footAsk.height > 0 ? Math.min(page.bottom, footAsk.top) : page.bottom;
-      const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
+      if (!pageOf) return;
+      const page = pageOf.getBoundingClientRect();
+      const inputRect = drawnNoteAskBox(pageOf)?.getBoundingClientRect();
       const inputBox: ChangeBarBox | null = inputRect ? boxOf(inputRect) : null;
+      const bottom = noteFootTop(pageOf);
       const columnRect = pageOf
         ?.querySelector(".note-ask-foot > .mind-measure")
         ?.getBoundingClientRect();
@@ -582,7 +579,7 @@ function WaitingChangesFootBar({
   };
 
   const resolveCurrent = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
-    if (repeated(event.nativeEvent)) return;
+    if (repeatedClick(event.nativeEvent)) return;
     const target = state.cards[activeIndex];
     if (!target) return;
     const waitingIds = new Set(state.waiting.map((each) => each.id));
@@ -599,7 +596,7 @@ function WaitingChangesFootBar({
   };
 
   const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
-    if (repeated(event.nativeEvent)) return;
+    if (repeatedClick(event.nativeEvent)) return;
     resolveProposalsIn(
       editor,
       mindId,

@@ -72,3 +72,15 @@ export function backgroundWork(kept: KeptBytes) {
     goesOn: () => running.size > 0 || unanswered.size > 0,
   };
 }
+
+/**
+ * A result with the words of those before it that were read on past (#3897). One whose own words
+ * can't be read stays as it came, for its reader to fall back on what the User watched (#5179).
+ */
+export const joinedResult = (
+  result: Record<string, unknown>,
+  replies: string[],
+): Record<string, unknown> =>
+  replies.length === 0 && typeof result.result !== "string"
+    ? result
+    : { ...result, result: replies.join("\n\n"), replies };

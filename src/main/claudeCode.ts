@@ -13,7 +13,7 @@ import type { Writable } from "node:stream";
 import { deliverTurnPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/ownAiPrompt";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
-import { backgroundWork } from "./claudeBackgroundWork";
+import { backgroundWork, joinedResult } from "./claudeBackgroundWork";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
 import type { KeptBytes } from "./keptBytes";
 import type { Places } from "./ownPlaces";
@@ -629,9 +629,7 @@ function readOwnTurn(
         }
         const replies = [...replied, words].filter(Boolean);
         const whole =
-          failed && kept !== null
-            ? { ...kept, failedAfter: true }
-            : { ...msg, result: replies.join("\n\n"), replies };
+          failed && kept !== null ? { ...kept, failedAfter: true } : joinedResult(msg, replies);
         // With a request still to be taken, a non-notification result ends the one before once so
         // Claude Code runs it next; a task-notification result or a later result after a missed echo
         // never re-answers or resets limits (#3815).

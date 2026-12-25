@@ -119,7 +119,9 @@ export function mutationProblem(
   return {
     place,
     message: (t) => errorLine(t, described),
-    ...(described.message && !described.programError ? { title: described.message } : {}),
+    ...(described.message && !described.wording && !described.programError
+      ? { title: described.message }
+      : {}),
     action: canRetry
       ? {
           label: (t) => t("undo.tryAgain"),

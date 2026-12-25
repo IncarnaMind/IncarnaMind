@@ -19,13 +19,7 @@ import { useNoteEvent } from "../../noteEvents";
 import { type SpeakersStep, useAppStore } from "../../store";
 import { CheckLineIcon, PlusLineIcon } from "../icons";
 import { ProblemMark } from "../ProblemLine";
-import {
-  menuFrameClass,
-  menuItemClass,
-  menuRuleClass,
-  menuTitleClass,
-  tallMenuItemClass,
-} from "../ui";
+import { menuFrameClass, menuItemClass, menuRuleClass, menuTitleClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
 
 const sameWords = (a: string, b: string) =>
@@ -281,7 +275,7 @@ export function SpeakerMenu({
               aria-checked={all}
               data-testid="speaker-all"
               onClick={() => setAll((on) => !on)}
-              className={`${tallMenuItemClass} pl-2`}
+              className={`${menuItemClass} pl-2`}
             >
               <span className="min-w-0 flex-1">
                 <span className="block">{t("transcript.speaker.all")}</span>

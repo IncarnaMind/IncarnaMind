@@ -161,7 +161,9 @@ export function NoteOutline({
         });
       }
     };
-    measure();
+    // Not here and now: typed fast, a heading's own words would set the state again in every commit,
+    // which React stops at 50 (#5175).
+    later();
     scroller.addEventListener("scroll", later, { passive: true });
     const resized = new ResizeObserver(later);
     resized.observe(scroller);
