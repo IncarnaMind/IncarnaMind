@@ -26,6 +26,7 @@ import {
   runAcpSealedCheck,
   sweepAcpRuns,
 } from "./acpAdapter";
+import { opencodeTries } from "./acpTries";
 import { object, realPathOf } from "./agentCommand";
 import {
   hasOpenCodeSubstitution,
@@ -284,6 +285,7 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
   permissionModes: { actsModes: new Set(["never"]), inspectsActsMode: true },
   conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
   classifyError: classifyOpenCodeError,
+  tries: opencodeTries,
   isMissingSession: isMissingOpenCodeSession,
   asks: {
     mergeToolCall: mergeOpenCodeToolCall,
@@ -481,6 +483,7 @@ export const OPENCODE_SEALED_CHECK_PROGRAM: AcpSealedCheckProgram = {
   serverName: SERVER,
   asks: OPENCODE_ACP_PROGRAM.asks,
   classifyError: classifyOpenCodeError,
+  tries: opencodeTries,
   isMissingSession: isMissingOpenCodeSession,
   prepareCheck: prepareOpenCodeSealedCheck,
 };

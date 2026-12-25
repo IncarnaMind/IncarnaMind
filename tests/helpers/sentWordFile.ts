@@ -168,24 +168,24 @@ export function sentWordFile(rng: Random): SentFile {
       const values = [figure(), figure(), figure()];
       const sum = values.reduce((total, each) => total + Number(each.replace(",", "")), 0);
       const summed = next() < 0.5;
+      const merged = next() < 0.5;
+      const wide = (inside: string) =>
+        merged ? cell(inside, '<w:gridSpan w:val="2"/>') : cell(inside) + cell("");
       const manner = pick(MANNERS);
       const total = inManner(manner, sum.toLocaleString("en-US"));
       return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
-        row(cell(text(), '<w:gridSpan w:val="2"/>') + cell(run(figure()))),
+        row(wide(text()) + cell(run(figure()))),
         ...values.map((value, at) =>
           row(
             cell(
-              at === 0 ? run(figure()) : "",
-              `<w:vMerge${at === 0 ? ' w:val="restart"' : ""}/>`,
+              at === 0 || !merged ? run(figure()) : "",
+              merged ? `<w:vMerge${at === 0 ? ' w:val="restart"' : ""}/>` : "",
             ) +
               cell(run(pick(words.subjects))) +
               cell(run(inManner(manner, value))),
           ),
         ),
-        row(
-          cell(run(words.total), '<w:gridSpan w:val="2"/>') +
-            cell(summed ? field("=SUM(ABOVE)", total) : run(total)),
-        ),
+        row(wide(run(words.total)) + cell(summed ? field("=SUM(ABOVE)", total) : run(total))),
       ].join("")}</w:tbl>`;
     },
     textBox: () => paragraph(textBox([sentence()]).replace('id="2"', `id="${id()}"`) + text()),

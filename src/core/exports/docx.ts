@@ -120,7 +120,7 @@ import {
   WordIds,
   XML_DECLARATION,
 } from "./wordml";
-import { Review, type ReviewChoices, trackBlocks, trackInline } from "./wordReview";
+import { Review, type ReviewChoices, trackInline } from "./wordReview";
 
 export { piecesOf };
 
@@ -619,14 +619,7 @@ export class DocxWriter {
 
   /** XML written for content that changes still waiting add or remove: their tracked changes. */
   private tracked(xml: string, change: Pendings, blocks: boolean): string {
-    const { review } = this;
-    if (!review) return xml;
-    const track = blocks ? trackBlocks : trackInline;
-    let out = xml;
-    if (change.deleted) out = track(out, review.pending("delete", change.deleted), this.target.ids);
-    if (change.inserted)
-      out = track(out, review.pending("insert", change.inserted), this.target.ids);
-    return out;
+    return this.review?.waiting(xml, change, blocks) ?? xml;
   }
 
   body(blocks: readonly Block[]): string {

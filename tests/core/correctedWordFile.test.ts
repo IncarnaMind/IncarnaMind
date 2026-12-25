@@ -1,7 +1,8 @@
 /** What a corrected Word file held wrong before the walks in sentFiles.test.ts (#5189), one case each. */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import { type NamedChange, namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
 import {
   COMMENT_MARK,
   type ExportMindOptions,
@@ -13,7 +14,7 @@ import { optionsWith } from "../helpers/agentChanges";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { fieldsOf, rejectedParagraphs, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { editMind } from "../helpers/minds";
+import { editMind, writeMind } from "../helpers/minds";
 import { packageFaults } from "../helpers/sentPackage";
 import {
   commented,
@@ -100,6 +101,25 @@ describe("a corrected Word file", () => {
     expect(corrected.word?.leftFigures).toMatchObject({ figures: ["2,000"], places: ["total"] });
     const renamed = await sent(file, reworded("North", "West"), { trackChanges });
     expect(renamed.word?.leftFigures).toBeUndefined();
+  });
+
+  // protects=a total adds the column it stands under where rows begin further in (#5189); fails_when=it adds the column beside it, which came to the same before
+  test("adds the column above a total where rows are set in", async () => {
+    const [first, second, total] = [
+      ["100", "170"],
+      ["200", "130"],
+      ["Total", "TOTAL"],
+    ].map((row) => table([row]).match(/<w:tr>.*<\/w:tr>/s)?.[0] ?? "");
+    const setIn = [first, second].map((row) =>
+      row?.replace("<w:tr>", '<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>'),
+    );
+    const body = table([["", "", ""]]).replace(
+      /<w:tr>.*<\/w:tr>/s,
+      setIn.join("") + total?.replace(run("TOTAL"), field("=SUM(ABOVE)", "300")),
+    );
+    const { document } = await sent({ body }, reworded("170", "220"));
+    expect(document).toContain("220");
+    expect(JSON.stringify(fieldsOf(document)[0])).toContain("300");
   });
 
   // protects=a total written with units, in brackets or as European files write figures is added again when that is certain, and said when not (#5189); fails_when=an old total stays with no word, or a wrong one is written
@@ -288,8 +308,8 @@ describe("a corrected Word file", () => {
 | --- | --- |
 | North | Codex counts ten tugs |`;
 
-  /** Codex's suggestion after the first paragraph, its "ten" changed to "twelve" by the User. */
-  const suggestedThenCorrected = (client: MindClient) => {
+  /** Codex's changes, still waiting. */
+  const suggested = (client: MindClient, changes: NamedChange[]) => {
     const { blocks, doc } = client;
     const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
     const request = crypto.randomUUID();
@@ -300,11 +320,15 @@ describe("a corrected Word file", () => {
         pairingId: "pairing",
         createdAt: "2026-12-01T09:00:00Z",
       });
-      proposeNamed(blocks, note, [{ kind: "add", after: 0, text: SUGGESTED }], {
+      proposeNamed(blocks, note, changes, {
         ...optionsWith(() => crypto.randomUUID()),
         request,
       });
     });
+  };
+  /** Codex's suggestion after the first paragraph, its "ten" changed to "twelve" by the User. */
+  const suggestedThenCorrected = (client: MindClient) => {
+    suggested(client, [{ kind: "add", after: 0, text: SUGGESTED }]);
     const typedOver = (node: JSONContent): JSONContent[] => {
       if (node.content) return [{ ...node, content: node.content.flatMap(typedOver) }];
       const [before, after] = node.text?.split("ten ") ?? [];
@@ -367,5 +391,69 @@ describe("a corrected Word file", () => {
     expect(signed(document, "Codex")).not.toContain("twelve");
     expect(signed(document, "Codex")).toContain("tugs");
     expect(document).not.toContain("w:typed");
+  });
+
+  const QUAYS = [
+    ["Quay", "Cost"],
+    ["North", "1,200"],
+    ["South", "800"],
+  ];
+  const markdownOf = ([head = [], ...rows]: string[][]) =>
+    [head, head.map(() => "---"), ...rows].map((row) => `| ${row.join(" | ")} |`).join("\n");
+  const rowOf = (document: string, words: string) =>
+    document.match(/<w:tr>.*?<\/w:tr>/gs)?.find((row) => plain(row).includes(words)) ?? "";
+  const withEast = markdownOf([...QUAYS.slice(0, 2), ["East", "55"], ["South", "800"]]);
+  const withoutSouth = markdownOf(QUAYS.slice(0, 2));
+
+  // protects=a table row an AI program suggests adding or taking out is its waiting change in the Word file, and in no other export until it is accepted (#5192); fails_when=the row is in the file as if accepted, or under the User's name
+  test.each([false, true])(
+    "keeps a suggested row a suggestion, tracked %s",
+    async (trackChanges) => {
+      const body = table(QUAYS) + paragraph("After.");
+      const rewrite = (text: string) => (client: MindClient) =>
+        suggested(client, [{ kind: "rewrite", at: 0, text }]);
+      const added = await sent({ body }, rewrite(withEast), { trackChanges });
+      const east = rowOf(added.document, "East");
+      expect(east).toMatch(/<w:trPr>.*?<w:ins [^>]*w:author="Codex"/s);
+      expect(plain(signed(east, "Codex"))).toBe("East 55");
+      expect(added.document).not.toContain(`w:author="${USER}"`);
+      const gone = await sent({ body }, rewrite(withoutSouth), { trackChanges });
+      const south = rowOf(gone.document, "South");
+      expect(south).toMatch(/<w:trPr>.*?<w:del [^>]*w:author="Codex"/s);
+      expect(south.match(/<w:delText/g)).toHaveLength(2);
+      expect(gone.document.replace(south, "")).not.toContain("w:author=");
+    },
+  );
+
+  // protects=the same in a Note that never was a Word file (#5192); fails_when=the suggested row is in the clean copy or the Markdown, or in the Word file with no change on it
+  test("leaves a suggested row out of a clean copy and Markdown", async () => {
+    const core = startCore(await createTempDataFolder());
+    const { id } = await core.createMind();
+    const client = await connectToMind(core, id);
+    writeMind(
+      client,
+      (markdownToBlocks(markdownOf(QUAYS)) as JSONContent[]).map((block) =>
+        mapped(block, (node) =>
+          /^(?:table|paragraph)$/.test(node.type ?? "")
+            ? { ...node, attrs: { ...node.attrs, id: crypto.randomUUID() } }
+            : node,
+        ),
+      ),
+    );
+    suggested(client, [{ kind: "rewrite", at: 0, text: withEast }]);
+    await client.settled();
+    const word = async (options: Partial<ExportMindOptions>) => {
+      const { data } = await core.exportMind(id, { format: "docx", ...options });
+      return unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+    };
+    const reviewed = await word({});
+    const clean = await word({ cleanCopy: true });
+    const markdown = Buffer.from((await core.exportMind(id, { format: "markdown" })).data);
+    core.close();
+    expect(rowOf(reviewed, "East")).toMatch(/<w:trPr>.*?<w:ins [^>]*w:author="Codex"/s);
+    expect(clean).not.toContain("East");
+    expect(clean).toContain("South");
+    expect(markdown.toString("utf8")).not.toContain("East");
+    expect(markdown.toString("utf8")).toContain("South");
   });
 });

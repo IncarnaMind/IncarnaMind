@@ -168,13 +168,12 @@ const RUN_MS = 15 * 60_000;
  */
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
 
-/** A result's words, joining multiple results when background work produced more than one (#3897). */
-const replyOf = (result: Record<string, unknown>) => {
-  const replies = Array.isArray(result.replies)
-    ? result.replies.map(String)
-    : [String(result.result ?? "")];
-  return replies.join("\n\n");
-};
+/**
+ * A result's words, joining multiple results when background work produced more than one (#3897),
+ * or `words`, the last that came, where the result holds none that can be read (#5179).
+ */
+const replyOf = ({ replies, result }: Record<string, unknown>, words: string) =>
+  Array.isArray(replies) ? replies.join("\n\n") : typeof result === "string" ? result : words;
 /** Of a reply that joins the words of several results, the last's, which the line shows (#3947). */
 const newestOf = (result: Record<string, unknown>) =>
   Array.isArray(result.replies) && result.replies.length > 1
@@ -839,7 +838,7 @@ export function createOwnAi({
         : await runCodexConversation(codexArgs);
     } catch (error) {
       if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (error instanceof StalledError) return { kind: "failed", reason: error.reason };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       request.trace?.current()?.record("error", traceError(error));
@@ -895,7 +894,7 @@ export function createOwnAi({
       };
     } catch (error) {
       if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (error instanceof StalledError) return { kind: "failed", reason: error.reason };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       request.trace?.current()?.record("error", traceError(error));
       console.warn(
@@ -1145,7 +1144,7 @@ export function createOwnAi({
         : await runOpenCodeConversation(openCodeArgs);
     } catch (error) {
       if (request.signal.aborted) throw error;
-      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (error instanceof StalledError) return { kind: "failed", reason: error.reason };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
       if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       request.trace?.current()?.record("error", traceError(error));
@@ -1983,6 +1982,7 @@ export function createOwnAi({
       };
       const failure = createRunFailure((step) => progress?.(step));
       let begun = false;
+      let lastWords = "";
       const written = createStreamedPart();
       /** The limit that ended the run with `error`, or null for an error that is no limit. */
       const limitOf = (error: unknown): OwnAiFailure | null =>
@@ -2000,7 +2000,7 @@ export function createOwnAi({
         result.subtype === "success" && result.is_error === false
           ? {
               kind: "finished",
-              reply: replyOf(result),
+              reply: replyOf(result, lastWords),
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
@@ -2302,7 +2302,7 @@ export function createOwnAi({
                 progress?.({ kind: "answered", end });
               },
               readOn: (result: Record<string, unknown>) =>
-                progress?.({ kind: "background", reply: replyOf(result) }),
+                progress?.({ kind: "background", reply: replyOf(result, lastWords) }),
             }
           : undefined;
         let configFile = "";
@@ -2481,11 +2481,13 @@ export function createOwnAi({
                 typeof part.text === "string" &&
                 part.text.trim() !== ""
               ) {
+                lastWords = part.text;
                 progress?.({ kind: "said", text: part.text });
               }
               if (!own) strays.call(part);
               const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
               if (!isToolUse) continue;
+              lastWords = "";
               if (part.type === "tool_use") whole(part);
               if (part.type === "tool_use" && ours(part.name)) {
                 running.add(String(part.id));

@@ -7,6 +7,8 @@ import type { Core } from "../../src/core";
 import {
   ChangeRefused,
   HeldParagraph,
+  type NamedChange,
+  type NamedNote,
   namedNote,
   proposeNamed,
 } from "../../src/core/agents/proposals";
@@ -381,6 +383,7 @@ export class WordWalk {
         if ((table?.content?.length ?? 0) > 2) table?.content?.pop();
       }),
     "a suggestion": () => this.suggest(this.rng.pick(["rewrite", "add", "remove"])),
+    "a row suggested": () => this.suggestRow(),
     "a suggestion corrected": async () => {
       this.suggest("add");
       await this.client.settled();
@@ -445,25 +448,50 @@ export class WordWalk {
   }
 
   private suggest(kind: "rewrite" | "add" | "remove") {
+    const text = this.file.sentence();
+    this.propose((note) => {
+      const at = Math.floor(this.rng.next() * note.paragraphs.length);
+      if (kind === "add") return { kind, after: at, text };
+      return kind === "remove" ? { kind, at } : { kind, at, text };
+    });
+  }
+
+  /** A row added to a table, or its last taken out, as an AI program sends the whole table again. */
+  private suggestRow() {
+    const tables = blocksOf(this.client).filter(({ type }) => type === "table");
+    const table = this.rng.pick(tables);
+    const rows = (table?.content ?? []).map((row) =>
+      (row.content ?? []).map((cell) =>
+        textsIn([cell])
+          .map(({ node }) => node.text)
+          .join(""),
+      ),
+    );
+    const [head = []] = rows;
+    const added = head.map((_, at) => (at === 0 ? "East" : this.file.figure()));
+    const now = this.rng.next() < 0.7 ? [...rows, added] : rows.slice(0, -1);
+    const [first = [], ...rest] = now;
+    const text = [first, first.map(() => "---"), ...rest]
+      .map((row) => `| ${row.join(" | ")} |`)
+      .join("\n");
+    this.propose((note) => {
+      const at = note.paragraphs.findIndex(({ blockId }) => blockId === table?.attrs?.id);
+      return at < 0 ? null : { kind: "rewrite", at, text };
+    });
+  }
+
+  private propose(changeOf: (note: NamedNote) => NamedChange | null) {
     const { doc, blocks } = this.client;
     const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
     if (note.paragraphs.length === 0) return;
-    const at = Math.floor(this.rng.next() * note.paragraphs.length);
-    const text = this.file.sentence();
+    const change = changeOf(note);
+    if (!change) return;
     doc.transact(() => {
       try {
-        proposeNamed(
-          blocks,
-          note,
-          [
-            kind === "add"
-              ? { kind, after: at, text }
-              : kind === "remove"
-                ? { kind, at }
-                : { kind, at, text },
-          ],
-          { ...optionsWith(() => crypto.randomUUID()), request: crypto.randomUUID() },
-        );
+        proposeNamed(blocks, note, [change], {
+          ...optionsWith(() => crypto.randomUUID()),
+          request: crypto.randomUUID(),
+        });
       } catch (error) {
         if (!(error instanceof ChangeRefused || error instanceof HeldParagraph)) throw error;
       }
@@ -616,6 +644,17 @@ export class WordWalk {
     )) {
       const own = figuresIn(plainText(words)).filter((each) => this.typed.has(each));
       if (author !== USER && own.length > 0) say(`the User's ${own.join(" ")} signed ${author}`);
+    }
+    const main = parts.get("word/document.xml")?.toString("utf8") ?? "";
+    if (!options.cleanCopy && !this.people.has(USER)) {
+      const theirs = [
+        ...main.matchAll(/<w:ins\b[^>]*w:author="([^"]*)"[^/>]*>(.*?)<\/w:ins>/gs),
+      ].flatMap(([, author, words = ""]) => (author === USER ? [] : figuresIn(plainText(words))));
+      const standing = figuresIn(plainText(main));
+      const unmarked = [...shown(this.client).added].filter(
+        (each) => !this.typed.has(each) && standing.includes(each) && !theirs.includes(each),
+      );
+      if (unmarked.length > 0) say(`suggested ${unmarked.join(" ")} without its change`);
     }
     for (const each of authors)
       if (!known.has(each)) say(`a change or comment by ${each || "nobody"}`);

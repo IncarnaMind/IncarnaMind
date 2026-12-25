@@ -86,7 +86,8 @@ function rowsOf(table: XmlElement, own: Own): Cell[][] {
       return !trPr || elements(trPr).every((each) => !isChange(each) || isRead(each, own));
     })
     .map((row) => {
-      let column = 0;
+      const before = child(child(row, "w:trPr") ?? row, "w:gridBefore")?.attrs["w:val"];
+      let column = Math.max(Number(before) || 0, 0);
       return inside(row, "w:tc").map((element) => {
         const at = column;
         const span = child(child(element, "w:tcPr") ?? element, "w:gridSpan")?.attrs["w:val"];

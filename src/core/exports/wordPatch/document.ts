@@ -62,7 +62,7 @@ import { changedElement, formatChanges } from "../paragraphFormat";
 import type { Authorship, Piece } from "../passages";
 import { commentedPiecesOf } from "../pieces";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
-import { type Review, rowSplice, type Tracking, trackBlocks } from "../wordReview";
+import { type Review, type Tracking, trackBlocks } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
 import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
@@ -333,17 +333,9 @@ export class DocumentPatch {
         : counterpart.pending.inserted;
     const deleted =
       counterpart.pending.deleted?.id === was.deleted?.id ? undefined : counterpart.pending.deleted;
-    const out = this.trackedAs(xml, { inserted, deleted });
+    const out = review.waiting(xml, { inserted, deleted });
     const user = review.user("insert");
     return added && user && !counterpart.pending.inserted ? trackBlocks(out, user, ids) : out;
-  }
-
-  private trackedAs(xml: string, { inserted, deleted }: Pendings): string {
-    const { review, ids } = this.input;
-    let out = xml;
-    if (deleted) out = trackBlocks(out, review.pending("delete", deleted), ids);
-    if (inserted) out = trackBlocks(out, review.pending("insert", inserted), ids);
-    return out;
   }
 
   /**
@@ -1286,11 +1278,10 @@ export class DocumentPatch {
           })
         );
       });
-    const { review, ids } = this.input;
     const pendings = rows.map((row) => nodePendings(row, this.input.reading));
     if (!sameShape || pendings.some((each) => each.inserted)) {
-      const xml = this.rebuiltTable(counterpart, based);
-      return [{ from: startOf(element), to: endOf(element), text: xml }];
+      const text = this.rebuiltTable(counterpart, based);
+      return [{ from: startOf(element), to: endOf(element), text }];
     }
     const splices: Splice[] = patchSameShapeTableSizes(
       this.text,
@@ -1302,18 +1293,13 @@ export class DocumentPatch {
     );
     rows.forEach((row, r) => {
       const baseRow = baseRows[r] as NodeJSON;
-      const tr = this.input.base.origins.get(baseRow);
-      const deleted = pendings[r]?.deleted;
-      const gone = tr && deleted && rowSplice(tr, review.pending("delete", deleted), ids);
-      if (gone) splices.push(gone);
+      const { origins } = this.input.base;
+      splices.push(...this.input.review.rowTakenOut(origins.get(baseRow), pendings[r] ?? {}));
       (row.content ?? []).forEach((cell, c) => {
         const baseCell = (baseRow.content ?? [])[c] as NodeJSON;
-        const tc = this.input.base.origins.get(baseCell);
-        if (!tc) {
-          this.paddingLost(cell);
-          return;
-        }
-        splices.push(...this.cell(tc, baseCell, cell));
+        const tc = origins.get(baseCell);
+        if (tc) splices.push(...this.cell(tc, baseCell, cell));
+        else this.paddingLost(cell);
       });
     });
     if (inPlace) return splices;
@@ -1491,8 +1477,7 @@ export class DocumentPatch {
         rowXml += cellWrappers.to(cellChain) + this.rebuiltCell(node, fresh, slot.cell, width);
       }
       const whole = `${rowXml}${cellWrappers.to([])}</w:tr>`;
-      const pending = nodePendings(row, this.input.reading);
-      const changed = this.trackedAs(whole, pending);
+      const changed = this.input.review.waiting(whole, nodePendings(row, this.input.reading));
       xml += !tr && userInsert ? trackBlocks(changed, userInsert, this.input.ids) : changed;
     });
     xml += removedRows(baseRows.length);

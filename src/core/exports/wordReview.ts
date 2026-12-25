@@ -16,7 +16,7 @@
 import { INCARNAMIND } from "../../shared/checkComments";
 import type { MindComment } from "../api";
 import { elements, parseXml, type XmlElement } from "../documents/formats/xml";
-import type { FailedSentence, Footnote, Pending } from "../mindText";
+import type { FailedSentence, Footnote, Pending, Pendings } from "../mindText";
 import type { ExportLabels } from "./labels";
 import {
   applySplices,
@@ -275,7 +275,7 @@ function paragraphSplices(text: string, p: XmlElement, tracking: Tracking, ids: 
 }
 
 /** CT_TrPr's changes come last: an insertion, a deletion, then a change to its properties. */
-export function rowSplice(tr: XmlElement, tracking: Tracking, ids: WordIds): Splice | null {
+function rowSplice(tr: XmlElement, tracking: Tracking, ids: WordIds): Splice | null {
   const name = tracking.kind === "insert" ? "w:ins" : "w:del";
   const trPr = elements(tr).find((each) => each.name === "w:trPr");
   if (!trPr) {
@@ -496,6 +496,21 @@ export class Review {
       this.trackings.set(key, tracking);
     }
     return tracking;
+  }
+
+  /** Blocks' XML, or a paragraph's, with what changes still waiting do to all of it. */
+  waiting(xml: string, { inserted, deleted }: Pendings, blocks = true): string {
+    const track = blocks ? trackBlocks : trackInline;
+    let out = xml;
+    if (deleted) out = track(out, this.pending("delete", deleted), this.ids);
+    if (inserted) out = track(out, this.pending("insert", inserted), this.ids);
+    return out;
+  }
+
+  /** The mark on a table's row that a change still waiting takes out. */
+  rowTakenOut(tr: XmlElement | undefined, { deleted }: Pendings): Splice[] {
+    const splice = tr && deleted && rowSplice(tr, this.pending("delete", deleted), this.ids);
+    return splice ? [splice] : [];
   }
 
   /** The User's tracked change, when their edits are tracked; one object for each kind. */

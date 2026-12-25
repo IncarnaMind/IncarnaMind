@@ -71,9 +71,13 @@ export function acpRefusedStart(
 export function acpFailedWith(
   reason: OwnAiFailure,
   error: unknown,
+  reply = "",
 ): Pick<Extract<OwnAiEnd, { kind: "failed" }>, "reason" | "limit" | "said"> {
   const limit = reason === "plan-limit" ? extractOwnAiLimit([error]) : undefined;
-  const said =
-    reason === "service" || reason === "other" ? programSaid(object(error).message) : null;
+  const { message } = object(error);
+  const words = typeof message === "string" ? message.trim() : "";
+  // Goose 1.61.1 sends its error as the AI's words first (#5179): once is enough.
+  const read = words !== "" && reply.trimEnd().endsWith(words);
+  const said = !read && (reason === "service" || reason === "other") ? programSaid(words) : null;
   return { reason, ...(limit && { limit }), ...(said && { said }) };
 }

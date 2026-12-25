@@ -12,16 +12,61 @@ interface Dialect {
   ourCall(tool: string): object;
   /** What a session is opened with, besides its id. */
   session(started: Started): object;
+  /** Recorded without a network (#5179): what it says in a request, and whether it ever gives up. */
+  offline(): { updates: object[]; error?: object };
+  /** Why it opens no session, signed out, where that was recorded. */
+  signedOut?: object;
   /** What its other commands print. */
   prints?(started: Started): object | null;
 }
 
-const NOT_WIRE = {
+/** Assumed: no program was recorded at its limit, nor signed out in the middle of its work. */
+const ASSUMED = {
   limit: "Rate limit exceeded (429)",
   "signed-out": "Authentication required",
-  offline: "connect ECONNREFUSED",
 };
-const OFFLINE_CODE = -32603;
+
+const OPENCODE_TRIES = [2, 3, 4].flatMap((attempt) =>
+  [
+    {
+      attempt,
+      nextRetryAt: "2026-12-25T01:04:27.989Z",
+      error: {
+        type: "provider.transport",
+        message:
+          "Can't reach opencode.ai. Check the network connection. (getaddrinfo ENOTFOUND opencode.ai)",
+      },
+    },
+    null,
+  ].map((retry) => ({
+    sessionUpdate: "session_info_update",
+    _meta: { "opencode/retry": retry },
+  })),
+);
+
+const QWEN_TRY = {
+  v: 1,
+  kind: "request",
+  executionId: "execution-1",
+  sessionId: "session-1",
+  promptId: "session-1########1",
+  model: "gpt-5.5",
+  startedAt: 1798160711348,
+};
+const QWEN_ENDS = { endedAt: 1798160714861, durationMs: 3513, outcome: "error" };
+const QWEN_TRIES = [1, 2, 3].flatMap(() =>
+  [
+    { ...QWEN_TRY, phase: "started" },
+    { ...QWEN_TRY, phase: "ended", ...QWEN_ENDS },
+  ].map((executionLifecycle) => ({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "" },
+    _meta: { executionLifecycle },
+  })),
+);
+
+const GOOSE_OFFLINE =
+  "Network error: Could not connect to api.openai.com — check your network connection and try again.\n\nPlease resend your message to try again.";
 
 const RULES = [
   { action: "*", resource: "*", effect: "allow" },
@@ -41,6 +86,7 @@ const DIALECTS = {
       sessionCapabilities: { resume: {}, delete: {} },
       _meta: { "opencode/child-session-updates": true },
     },
+    offline: () => ({ updates: OPENCODE_TRIES }),
     ourCall: (tool) => ({
       name: `incarnamind_note_${tool}`,
       title: `incarnamind_note_${tool}`,
@@ -102,6 +148,8 @@ const DIALECTS = {
     version: "0.29.1",
     info: "qwen-code",
     capabilities: { loadSession: true },
+    offline: () => ({ updates: QWEN_TRIES }),
+    signedOut: { code: -32000, message: "Authentication required" },
     ourCall: (tool) => ({ name: `mcp__incarnamind-note__${tool}`, title: tool, kind: "other" }),
     session: () => ({
       models: {
@@ -115,6 +163,22 @@ const DIALECTS = {
     version: "1.61.1",
     info: "goose",
     capabilities: { loadSession: true },
+    offline: () => ({
+      updates: [
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: GOOSE_OFFLINE },
+          messageId: "msg_1",
+          _meta: { goose: { created: 1798160715, messageId: "msg_1" } },
+        },
+      ],
+      error: { code: -32603, message: GOOSE_OFFLINE, data: { reason: "turn_failed" } },
+    }),
+    signedOut: {
+      code: -32603,
+      message: "Internal error",
+      data: "Failed to resolve provider and model: Configuration value not found: GOOSE_PROVIDER",
+    },
     ourCall: (tool) => ({
       title: tool,
       kind: "other",
@@ -146,7 +210,7 @@ class AcpTalk extends Talk {
     desk: Desk,
     tools: Tools,
     private readonly dialect: Dialect,
-    private readonly sessionId: string,
+    readonly sessionId: string,
     private readonly promptId: unknown,
     private readonly asks: Asks,
   ) {
@@ -251,9 +315,26 @@ export const startAcp = (program: keyof typeof DIALECTS) =>
     const asked = new Map<unknown, (answer: Said) => void>();
     const wire = wireFor(desk, child, {
       service(what, message) {
-        const id = "id" in message && !("method" in message) ? message.id : prompting;
-        if (id === prompting && talking) talking.over = true;
-        return [rpc({ id, error: { code: OFFLINE_CODE, message: NOT_WIRE[what] } })];
+        const answers = "id" in message && !("method" in message);
+        const id = answers ? message.id : prompting;
+        const starts = id !== prompting;
+        const opens = "result" in message && "sessionId" in Object(message.result);
+        const { signedOut } = dialect;
+        if (starts && (what === "offline" || (what === "signed-out" && signedOut && !opens)))
+          return null;
+        if (what === "offline") {
+          const { updates, error } = dialect.offline();
+          if (error && talking) talking.over = true;
+          const sessionId = talking?.sessionId;
+          const told = updates.map((update) =>
+            rpc({ method: "session/update", params: { sessionId, update } }),
+          );
+          return error ? { says: [...told, rpc({ id, error })] } : { says: told, triesOn: true };
+        }
+        if (!starts && talking) talking.over = true;
+        const assumed = { code: -32603, message: ASSUMED[what] };
+        const error = starts && what === "signed-out" ? (signedOut ?? assumed) : assumed;
+        return { says: [rpc({ id, error })] };
       },
       stranger: (words) => rpc({ method: "tides/changed", params: { words } }),
     });
