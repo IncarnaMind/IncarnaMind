@@ -77,6 +77,7 @@ export function createConversationFilesStore(
     knownFolders,
     folderOf: options.folderOf,
     currentRoot,
+    enqueueFolder,
     loggedUnverifiedFolders,
     logAmbiguousOrphans: options.logAmbiguousOrphans,
     log: options.log,
@@ -270,7 +271,7 @@ export function createConversationFilesStore(
     },
 
     clearAll() {
-      const cleared = clearAllConversationFolders(clearDeps, bump, enqueue, enqueueFolder);
+      const cleared = clearAllConversationFolders(clearDeps, bump, enqueue);
       return work.track(cleared, EVERY_CONVERSATION);
     },
 
@@ -295,7 +296,7 @@ export function createConversationFilesStore(
               ),
             ),
           sweepUnrecordedRoot: (opts, protectedNow) =>
-            evictUnrecordedRootFolders(clearDeps, opts, protectedNow, enqueue, enqueueFolder),
+            evictUnrecordedRootFolders(clearDeps, opts, protectedNow, enqueue),
           loggedUnverifiedFolders,
           log: options.log,
         },

@@ -14,6 +14,7 @@ import {
   type VerifiedMirroredFolder,
   verifyManifestOwnsDirWithIds,
 } from "./conversationFilesVerifiedRemove";
+import { canonicalFolderKey, type KeyedQueue } from "./conversationFilesVerify";
 
 /** Consecutive safety-skip failures before an un-clearable record is verified or settled (#4392). */
 export const MAX_UNSAFE_RECORD_SKIPS = 3;
@@ -247,6 +248,7 @@ export async function settleUnsafeRecordedSkip(
     readonly state: ConversationFilesState;
     readonly knownKeys: Set<string>;
     readonly knownFolders: Map<string, string>;
+    readonly enqueueFolder: KeyedQueue;
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly log?: Logger;
   },
@@ -272,7 +274,7 @@ export async function settleUnsafeRecordedSkip(
       (dirCheck.reason === "outside-root" || dirCheck.reason === "not-directory") &&
       params.unsafeTarget
     ) {
-      return tryClearVerifiedUnsafeFolder(deps, {
+      const clearing = {
         key,
         recorded,
         root: params.root,
@@ -281,7 +283,10 @@ export async function settleUnsafeRecordedSkip(
         shouldAbort: params.shouldAbort,
         anyRemoved,
         unsafeTarget: params.unsafeTarget,
-      });
+      };
+      return deps.enqueueFolder(await canonicalFolderKey(recorded.folder), () =>
+        tryClearVerifiedUnsafeFolder(deps, clearing),
+      );
     }
     if (!params.alreadyDeleted) await state.delete(key);
     knownKeys.delete(key);
