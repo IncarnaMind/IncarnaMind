@@ -30,7 +30,7 @@ import { editMind, readMind, resolveChanges } from "./minds";
 import { random } from "./random";
 import { allParts, type Parts, packageFaults, tellsAdded } from "./sentPackage";
 import { type SentFile, sentWordFile } from "./sentWordFile";
-import { FIGURE, figuresIn } from "./sentWords";
+import { amountOf, FIGURE, figuresIn, inManner, MANNERS, mannerOf } from "./sentWords";
 import { importWordBytes } from "./wordMinds";
 
 const USER = "Robin Vale";
@@ -349,7 +349,10 @@ export class WordWalk {
         blocks.forEach(visit);
         if (cells.length === 0) return;
         const paragraph = this.rng.pick(cells).content?.find((each) => each.type === "paragraph");
-        if (paragraph) paragraph.content = [{ type: "text", text: this.write("figure") }];
+        if (!paragraph) return;
+        const old = (paragraph.content ?? []).map((each) => each.text ?? "").join("");
+        const manner = this.rng.next() < 0.7 ? MANNERS.find((each) => each === mannerOf(old)) : "#";
+        paragraph.content = [{ type: "text", text: inManner(manner ?? "#", this.write("figure")) }];
       }),
     "a row taken out": () =>
       this.edit((blocks) => {
@@ -646,15 +649,17 @@ export class WordWalk {
       const result = last.at(-1) ?? "";
       const above = rows
         .slice(0, -1)
-        .map((cells) => Number((cells.at(-1) ?? "").replaceAll(",", "")))
+        .map((cells) => cells.at(-1) ?? "")
         .slice(1);
       const waits = [...descendants(table, "w:ins"), ...descendants(table, "w:del")].some(
         (each) => each.attrs["w:author"] !== USER,
       );
-      if (waits || above.some((each) => Number.isNaN(each))) continue;
-      const sum = above.reduce((total, each) => total + each, 0);
-      if (Number(result.replaceAll(",", "")) !== sum && !told.includes(result)) {
-        say(`a sum of ${sum} still says ${result}`);
+      if (waits || above.some((each) => Number.isNaN(amountOf(each))) || told.includes(result))
+        continue;
+      const sum = above.reduce((total, each) => total + amountOf(each), 0);
+      const alike = above.every((each) => mannerOf(each) === mannerOf(result));
+      if (amountOf(result) !== sum || !alike) {
+        say(`a sum of ${above.join(" + ")} says ${result}`);
       }
     }
   }

@@ -9,7 +9,7 @@
 import { unzip } from "./docx";
 import { fileProperties } from "./fileProperties";
 import { xlsxOf } from "./office";
-import { type Random, type SentLanguage, sentWords } from "./sentWords";
+import { inManner, MANNERS, type Random, type SentLanguage, sentWords } from "./sentWords";
 import {
   field,
   NUMBERING,
@@ -168,6 +168,8 @@ export function sentWordFile(rng: Random): SentFile {
       const values = [figure(), figure(), figure()];
       const sum = values.reduce((total, each) => total + Number(each.replace(",", "")), 0);
       const summed = next() < 0.5;
+      const manner = pick(MANNERS);
+      const total = inManner(manner, sum.toLocaleString("en-US"));
       return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${[
         row(cell(text(), '<w:gridSpan w:val="2"/>') + cell(run(figure()))),
         ...values.map((value, at) =>
@@ -177,16 +179,12 @@ export function sentWordFile(rng: Random): SentFile {
               `<w:vMerge${at === 0 ? ' w:val="restart"' : ""}/>`,
             ) +
               cell(run(pick(words.subjects))) +
-              cell(run(value)),
+              cell(run(inManner(manner, value))),
           ),
         ),
         row(
           cell(run(words.total), '<w:gridSpan w:val="2"/>') +
-            cell(
-              summed
-                ? field("=SUM(ABOVE)", sum.toLocaleString("en-US"))
-                : run(sum.toLocaleString("en-US")),
-            ),
+            cell(summed ? field("=SUM(ABOVE)", total) : run(total)),
         ),
       ].join("")}</w:tbl>`;
     },

@@ -77,6 +77,52 @@ describe("a corrected Word file", () => {
     expect(averaged.word?.leftFigures).toMatchObject({ figures: ["1,000"], places: ["total"] });
   });
 
+  // protects=a total written with units, in brackets or as European files write figures is added again when that is certain, and said when not (#5189); fails_when=an old total stays with no word, or a wrong one is written
+  test.each([
+    { cells: ["1,200 元", "800 元"], saved: "2,000 元", to: "1,500 元", now: "2,300 元" },
+    { cells: ["1.2万", "0.8万"], saved: "2万", to: "1.5万", now: "2.3万" },
+    { cells: ["(1,200)", "(800)"], saved: "(2,000)", to: "(1,500)", now: "(2,300)" },
+    { cells: ["(1,200)", "800"], saved: "(400)", to: "(100)", now: "700" },
+    { cells: ["1.234", "2.500"], saved: "3.734", to: "1.334", now: "3.834" },
+    { cells: ["1.234", "2.500"], saved: "3.734", to: "998.234" },
+    { cells: ["1.234", "2.500"], saved: "3.734", to: "900" },
+    { cells: ["1.234,50", "765,50"], saved: "2.000,00", to: "1.534,50" },
+    { cells: ["1,50", "2,50"], saved: "4,00", to: "1,75" },
+    { cells: ["1 200", "800"], saved: "2 000", to: "1 500" },
+    { cells: ["1.2万", "0.8万"], saved: "2万", to: "15,000" },
+    { cells: ["1,200", "800"], saved: "2,000", to: "1,500", locked: true },
+  ])("adds $saved again from $to, or says it is old", async ({ cells, saved, to, now, locked }) => {
+    const [north = "", south = ""] = cells;
+    const total = field("=SUM(ABOVE)", saved);
+    const body = `${table([
+      ["Quay", "Income"],
+      ["North", north],
+      ["South", south],
+      ["Total", "TOTAL"],
+    ]).replace(
+      run("TOTAL"),
+      locked ? total.replace('"begin"', '"begin" w:fldLock="1"') : total,
+    )}${paragraph("After the table.")}`;
+    const { document, word } = await sent({ body }, reworded(north, to));
+    const [shown] = fieldsOf(document);
+    expect(JSON.stringify(shown)).toContain(JSON.stringify(now ?? saved));
+    expect(word?.leftFigures?.figures ?? []).toEqual(now ? [] : [saved]);
+    expect(document.includes("w:dirty=")).toBe(!now && !locked);
+  });
+
+  // protects=a grand total never adds an old subtotal (#5189); fails_when=it is written from a subtotal that couldn't be
+  test("says a grand total above an average that couldn't be worked out", async () => {
+    const body = `${table([
+      ["North", "1,200"],
+      ["Average", "AVERAGE"],
+      ["Total", "TOTAL"],
+    ])
+      .replace(run("AVERAGE"), field("=AVERAGE(ABOVE)", "1,200"))
+      .replace(run("TOTAL"), field("=SUM(ABOVE)", "2,400"))}${paragraph("After the table.")}`;
+    const { word } = await sent({ body }, reworded("1,200", "1,500"));
+    expect(word?.leftFigures?.figures).toEqual(["1,200", "2,400"]);
+  });
+
   // protects=words the User types in a paragraph a colleague added are the User's own tracked change (#5189); fails_when=they carry the colleague's name, or no name
   test("signs words typed in a colleague's paragraph as the User's", async () => {
     const body = `${paragraph("Terms.")}<w:p><w:pPr><w:rPr><w:ins w:id="1" w:author="Lars Berg" w:date="2026-10-05T16:20:00Z"/></w:rPr></w:pPr>${tracked("ins", 2, "Lars Berg", "The Landlord insures the building.")}</w:p>${paragraph("End.")}`;

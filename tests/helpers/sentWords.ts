@@ -27,6 +27,19 @@ const WORDS = {
   },
 } as const;
 
+/** How a table writes its figures: "12,345", "12,345 元", "12,345万" or, as in Germany, "12.345,00". */
+export const MANNERS = ["#", "#", "# 元", "#万", "#,00"] as const;
+export const inManner = (manner: string, figure: string): string =>
+  manner.replace("#", manner === "#,00" ? figure.replace(",", ".") : figure);
+export const mannerOf = (text: string): string =>
+  text.replace(/\d[\d.,]*\d/, (digits) => (/\.\d{3},00$/.test(digits) ? "#,00" : "#"));
+export const amountOf = (text: string): number =>
+  Number(
+    mannerOf(text) === "#,00"
+      ? text.slice(0, -3).replaceAll(".", "")
+      : text.replace(/[^\d.]/g, "") || Number.NaN,
+  );
+
 export const FIGURE = /\d{2},\d{3}/g;
 export const figuresIn = (text: string): string[] => text.match(FIGURE) ?? [];
 

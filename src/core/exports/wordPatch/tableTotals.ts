@@ -2,7 +2,8 @@
  * The totals a table's formulas worked out (`=SUM(ABOVE)`), after an export changed its cells. Word
  * shows a formula's result as saved until the User updates it, so an old total would stand under
  * new figures. A sum that added up as the file had it is written again; any other formula in a
- * table whose numbers changed is marked for Word and said (`LeftFigures`, "total").
+ * table whose numbers changed is said (`LeftFigures`, "total"), whatever keeps it from being
+ * written, and marked for Word unless it is locked.
  */
 import { child, elements, parseXml, type XmlElement } from "../../documents/formats/xml";
 import { applySplices, parentsOf, type Splice } from "../packagePatch/text";
@@ -35,12 +36,17 @@ function cellText(cell: XmlElement, own: Own): string {
   return text.trim();
 }
 
-const NUMBER = /^([^\d(+\-.]{0,3}\s?)(\(?)([+-]?)(\d[\d,]*(?:\.\d+)?|\.\d+)(\)?)(\s?%?)$/;
+/** A figure with its currency before it and its unit after: "$1,200", "(3,400)", "1.2万", "800 元". */
+const NUMBER =
+  /^([^\d\s(（+\-−–.]{0,3}\s?)(\(?)([+-]?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(\)?)(\s?[^\d\s()（）,.+\-−–]{0,6})$/;
 
 interface Shown {
   value: number;
   decimals: number;
   grouped: boolean;
+  bracketed: boolean;
+  /** "3.734", which a German file means as thousands. */
+  maybeThousands: boolean;
   before: string;
   after: string;
 }
@@ -55,6 +61,8 @@ function readNumber(text: string): Shown | null {
     value: open || sign === "-" ? -value : value,
     decimals: digits.split(".")[1]?.length ?? 0,
     grouped: digits.includes(","),
+    bracketed: open === "(",
+    maybeThousands: /^[1-9]\d{0,2}\.\d{3}$/.test(digits),
     before,
     after,
   };
@@ -111,14 +119,34 @@ const adds = (cells: readonly (Shown | null)[]) => ({
 const same = (a: number, b: number, decimals: number) =>
   Math.abs(a - b) < 0.5 * 10 ** -decimals + Math.abs(a) * 1e-12;
 
-const written = (shown: Shown, sum: { value: number; decimals: number }, formatted: boolean) =>
-  shown.before +
-  sum.value.toLocaleString("en-US", {
-    useGrouping: shown.grouped,
+function written(
+  shown: Shown,
+  sum: { value: number; decimals: number },
+  cells: readonly (Shown | null)[],
+  formatted: boolean,
+): string {
+  const like = [shown, ...cells];
+  const bracketed = sum.value < 0 && like.some((each) => each?.bracketed);
+  const digits = (bracketed ? -sum.value : sum.value).toLocaleString("en-US", {
+    useGrouping: like.some((each) => each?.grouped),
     minimumFractionDigits: shown.decimals,
     maximumFractionDigits: formatted ? shown.decimals : Math.max(shown.decimals, sum.decimals),
-  }) +
-  shown.after;
+  });
+  return shown.before + (bracketed ? `(${digits})` : digits) + shown.after;
+}
+
+/** "3.734" from "1.234" and "2.500" adds up as thousands too, and only while the new total reads alike. */
+function readsTwoWays(
+  shown: Shown,
+  was: readonly (Shown | null)[],
+  now: readonly (Shown | null)[],
+  value: number,
+): boolean {
+  const alike = (cells: readonly (Shown | null)[]) =>
+    cells.every((each) => !each || each.maybeThousands);
+  if (!shown.maybeThousands || !alike(was)) return false;
+  return !alike(now) || Math.abs(value) < 1 || Math.abs(value) >= 1000;
+}
 
 const isFormula = (field: Field) => /^\s*=/.test(field.instruction);
 
@@ -142,18 +170,52 @@ function around(side: Side, element: XmlElement, name: string): XmlElement | nul
   return null;
 }
 
-/** The numbers of a table's cells, those of its formulas left out. */
+/** The numbers of a table's cells, those of its formulas left out; one that can't be read is its text. */
 function numbersIn(side: Side, table: XmlElement): string {
   const formulas = new Set(side.formulas.map((each) => around(side, each.begin, "w:tc")));
+  const numberOf = (text: string) => readNumber(text)?.value ?? (/\d/.test(text) ? text : "");
   return rowsOf(table, side.own)
     .map((cells) =>
       cells
-        .map(({ element }) =>
-          formulas.has(element) ? "" : (readNumber(cellText(element, side.own))?.value ?? ""),
-        )
+        .map(({ element }) => (formulas.has(element) ? "" : numberOf(cellText(element, side.own))))
         .join("\t"),
     )
     .join("\n");
+}
+
+/** How a cell's figure is written: its currency and unit, or all of it when it can't be read. */
+const mannerOf = (text: string): string | null => {
+  const shown = readNumber(text);
+  return shown ? `${shown.before.trim()}#${shown.after.trim()}` : /\d/.test(text) ? text : null;
+};
+
+/**
+ * A `SUM(ABOVE)` and the like added again; null when it can't be told for certain: it didn't add up
+ * as the file had it, a cell is in another unit now or can't be read, or it adds a total not known.
+ */
+function addedAgain(
+  field: Field,
+  result: string,
+  [was, wasCells]: [Side, readonly XmlElement[]],
+  [now, nowCells]: [Side, readonly XmlElement[]],
+  totals: ReadonlyMap<XmlElement, string>,
+): string | null {
+  const shown = readNumber(result);
+  if (!shown || field.nested) return null;
+  const formulas = new Set(now.formulas.map((each) => around(now, each.begin, "w:tc")));
+  if (nowCells.some((each) => formulas.has(each) && !totals.has(each))) return null;
+  const old = wasCells.map((each) => cellText(each, was.own));
+  const texts = nowCells.map((each) => totals.get(each) ?? cellText(each, now.own));
+  const manners = new Set([result, ...old].map(mannerOf));
+  if (texts.map(mannerOf).some((each) => each !== null && !manners.has(each))) return null;
+  const [before, after] = [old.map(readNumber), texts.map(readNumber)];
+  const sums = SUMS.flatMap((sum) =>
+    same(adds(sum(before)).value, shown.value, shown.decimals) ? [adds(sum(after))] : [],
+  );
+  const [first] = sums;
+  if (!first || !sums.every((each) => same(each.value, first.value, shown.decimals))) return null;
+  if (readsTwoWays(shown, before, after, first.value)) return null;
+  return written(shown, first, after, field.switches.has("#"));
 }
 
 /** The main part with its tables' totals worked out again, and those that still say an old one. */
@@ -168,8 +230,8 @@ export function refreshTotals(
   if (now.formulas.length === 0) return { text, left: [] };
   const was = sideOf(before, () => false);
   const earlier = earlierFields(was.formulas, now.formulas);
-  /** The totals written here, which a total below them adds. */
-  const totals = new Map<XmlElement, Shown>();
+  /** The totals known to be right as written here, which another total adds. */
+  const totals = new Map<XmlElement, string>();
   const splices: Splice[] = [];
   const left: string[] = [];
   for (const field of now.formulas) {
@@ -178,41 +240,41 @@ export function refreshTotals(
     const then = earlier.get(field);
     const oldCell = then && around(was, then.begin, "w:tc");
     const oldTable = then && around(was, then.begin, "w:tbl");
-    if (field.locked || !cell || !table) continue;
+    if (!cell || !table) continue;
     if (oldTable && numbersIn(was, oldTable) === numbersIn(now, table)) continue;
-    const result = field.result.map(textIn).join("");
-    const shown = readNumber(result);
-    if (!shown) continue;
+    const result = field.result.map(textIn).join("").trim();
+    if (!result) continue;
     const way = /^\s*=\s*SUM\s*\(\s*(ABOVE|BELOW|LEFT|RIGHT)\s*\)\s*(?:\\|$)/i
       .exec(field.instruction)?.[1]
       ?.toUpperCase();
-    const read = (side: Side, tableOf: XmlElement, cellOf: XmlElement) =>
-      cellsToward(rowsOf(tableOf, side.own), cellOf, way ?? "").map(
-        ({ element }) => totals.get(element) ?? readNumber(cellText(element, side.own)),
-      );
-    const sums =
-      way && oldCell && oldTable && !field.nested
-        ? SUMS.flatMap((sum) =>
-            same(adds(sum(read(was, oldTable, oldCell))).value, shown.value, shown.decimals)
-              ? [adds(sum(read(now, table, cell)))]
-              : [],
+    const summed = (side: Side, tableOf: XmlElement, cellOf: XmlElement, to: string) =>
+      cellsToward(rowsOf(tableOf, side.own), cellOf, to).map(({ element }) => element);
+    const next =
+      way && oldCell && oldTable
+        ? addedAgain(
+            field,
+            result,
+            [was, summed(was, oldTable, oldCell, way)],
+            [now, summed(now, table, cell, way)],
+            totals,
           )
-        : [];
-    const [first] = sums;
-    if (first && sums.every((each) => same(each.value, first.value, shown.decimals))) {
-      const next = written(shown, first, field.switches.has("#"));
-      if (next === result) continue;
+        : null;
+    if (next === result) {
+      totals.set(cell, next);
+      continue;
+    }
+    if (next !== null && !field.locked) {
       const rewrite = track
         ? trackedRewrite(text, { parentOf: (each) => now.parents.get(each) }, field, next, track)
         : rewritten(text, field.result, next);
       if (rewrite.length > 0) {
         splices.push(...rewrite);
-        totals.set(cell, { ...shown, value: first.value });
+        totals.set(cell, next);
         continue;
       }
     }
-    splices.push(...markDirty(text, field.begin));
-    left.push(result.trim());
+    if (!field.locked) splices.push(...markDirty(text, field.begin));
+    left.push(result);
   }
   return { text: splices.length > 0 ? applySplices(text, splices) : text, left };
 }
