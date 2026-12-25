@@ -65,6 +65,31 @@ describe("a Check the User's own program can't finish (#4995)", { timeout: 90_00
     await buildAgentShim();
   }, 60_000);
 
+  // protects=the windows read their lists of AIs again when a program goes from this computer or comes back (#5185); fails_when=a Note says its AI can't read it once that AI's program is back, until something else changes
+  it("tells the windows when the program asked has gone, and when it is back", async () => {
+    const { adapter } = runner(judging({ drawn: [], bytes: [] }));
+    let here = true;
+    const { core, mindId } = await written(
+      { ...adapter, installed: async () => here },
+      LINES.slice(0, 2),
+    );
+    const item = { kind: "note", mindId } as const;
+    expect(await core.listNoteAgents(mindId)).toHaveLength(1);
+    const lists: Promise<number>[] = [];
+    core.on("agents.changed", () => {
+      lists.push(core.listNoteAgents(mindId).then((agents) => agents.length));
+    });
+
+    here = false;
+    await core.checkItem({ item });
+    expect(await Promise.all(lists)).toEqual([0]);
+
+    here = true;
+    for (const { id } of await core.listDocuments()) await core.deleteDocument(id);
+    expect(await core.checkItem({ item })).toMatchObject({ start: { problem: "no-documents" } });
+    expect(await Promise.all(lists)).toEqual([0, 1]);
+  });
+
   // protects=a check a plan's limit cut is finished by another program the User presses: it is asked about what is left alone, the check record names each program beside its own results, and the User's default stays the program it was; fails_when=a result is asked twice or lost, the record names one program for all, or one press changes who checks the next Note
   it("is finished by the program pressed, each named in the check record, the default unchanged", async () => {
     const resetsAt = "2026-12-26T21:51:00.000Z";

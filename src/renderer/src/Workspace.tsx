@@ -30,6 +30,7 @@ import { ResizeRod } from "./components/ResizeRod";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
+import { SpellingMenu } from "./components/SpellingMenu";
 import { useUndoEscape } from "./components/UndoLine";
 import { WordImportDialog } from "./components/WordImportDialog";
 import { Workbench } from "./components/Workbench";
@@ -315,6 +316,7 @@ export function Workspace() {
           <OldConversationSheet />
           <Peek />
           <PictureViewer />
+          <SpellingMenu />
           <AddWebPageDialog />
           <FeedbackDialog />
           <WordImportDialog />
