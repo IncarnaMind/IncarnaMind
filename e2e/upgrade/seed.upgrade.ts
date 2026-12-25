@@ -8,7 +8,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
-import type { Citation, Document } from "../../src/core/api";
+import type { Citation } from "../../src/core/api";
 import { wordImportProgressOf } from "../../src/shared/wordFiles";
 import { wordLookOf } from "../../src/shared/wordLook";
 import { gradientPng } from "../../tests/helpers/png";
@@ -184,7 +184,6 @@ async function withAgents(
   notes: { title: string }[],
   mindIds: string[],
   citations: Citation[],
-  documents: readonly Document[],
 ): Promise<void> {
   await setUpAgents(window, home);
   const [, first, second, third] = mindIds;
@@ -200,18 +199,10 @@ async function withAgents(
       pairingId: codexPairingId,
     }),
   ).toMatchObject({ outcome: "landed", client: "codex" });
-  const citedIds = new Set(citations.map((citation) => citation.documentId));
-  const evidenceDocumentId = citations[0]?.documentId;
-  const checkedDoc = documents.find(
-    (doc) =>
-      doc.status === "ready" &&
-      citedIds.has(doc.id) &&
-      doc.id !== evidenceDocumentId &&
-      (doc.kind === "pdf" || doc.kind === "markdown" || doc.kind === "text"),
-  );
-  if (!checkedDoc) throw new Error("No suitable Document for a saved file check.");
-  await waitingChangeAndCanvas(window, citations[0]?.quote ?? "");
-  await seedSavedFileCheck(window, checkedDoc.id, citations[0]?.quote ?? "");
+  const [cited] = citations;
+  if (!cited) throw new Error("No Citation for a saved file check.");
+  await waitingChangeAndCanvas(window, cited.quote);
+  await seedSavedFileCheck(window, home, cited);
   const picture = Array.from(
     noteUpdate([
       {
@@ -321,7 +312,7 @@ async function fillProfile(profile: ProfileName): Promise<void> {
 
     await noteFromWord(window, dirs.home, zh ? "供货合同.docx" : "Supply agreement.docx");
 
-    if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations, documents);
+    if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations);
 
     // Tags, Folders and highlights a month of use leaves.
     await viaCore(
