@@ -110,6 +110,15 @@ function pictureOf(app: ElectronApplication, file: string) {
   }, file);
 }
 
+/** Holds each font of a hidden window back for a second, as a slow disk does (#5185). */
+const fontsComeLate = (app: ElectronApplication) =>
+  app.evaluate(({ session }) => {
+    session.defaultSession.webRequest.onBeforeRequest((details, give) => {
+      const late = details.url.includes(".woff2") && details.webContents?.isOffscreen();
+      setTimeout(() => give({}), late ? 1000 : 0);
+    });
+  });
+
 /** The core's bridge, as the window has it. */
 const bridge = (window: Page) =>
   window.evaluateHandle(() => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind);
@@ -142,6 +151,7 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
     ownAi: claudeBin,
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
+  await fontsComeLate(app);
   await dismissChatSetup(window);
   await connectOwnAiStandIn(window);
   await linkFolderFromSidebar(app, window, library);
