@@ -5,8 +5,8 @@
 import { parseCellRef } from "../../../shared/units";
 import { type Cell, looksLikeFigure } from "./grid";
 
-/** A value a half-filled sheet leaves where a figure would be: N/A, or a dash. */
-const MISSING = /^(?:n\/a|[-–—]+)$/i;
+/** A value a half-filled sheet leaves where a figure would be: N/A, a dash, or a formula's error. */
+const MISSING = /^(?:#?n\/a|#[a-z]+(?:\/0)?[!?]|[-–—]+)$/i;
 
 const isMissing = (cell: Pick<Cell, "value">): boolean => {
   const value = cell.value.trim();

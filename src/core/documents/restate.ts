@@ -60,9 +60,10 @@ export function restate(readings: Readings, cited: QuotePlace): Restated | null 
   const units = unitsAt(readings.was, cited);
   const found = quoteInUnits(units, cleanQuote(cited.quote));
   if (!found) return null;
-  return units[0]?.kind === "rows"
-    ? restateCells(readings.now, units, found, cited)
-    : restateText(readings, units, found, cited);
+  if (units[0]?.kind !== "rows") return restateText(readings, units, found, cited);
+  return units[0].label?.sheet === undefined
+    ? restateLines(readings, units, found, cited)
+    : restateCells(readings.now, units, found, cited);
 }
 
 interface QuotedCell {
@@ -146,6 +147,57 @@ function restateCells(
   });
   if (pieces.length < quoted.length) return null;
   const read = placed(at, pieces.join(" … "));
+  return read && { now: read, reworded: true, leftOut: false };
+}
+
+const readRows = new WeakMap<readonly PageText[], ReadonlyMap<number, string>>();
+
+/** Each own row of a CSV: its words alone, whatever parted them into cells. */
+function wordsByRow(units: readonly PageText[]): ReadonlyMap<number, string> {
+  const read = readRows.get(units);
+  if (read) return read;
+  const rows = new Map<number, string>();
+  for (const { row, repeated, text } of cellsOf(units))
+    if (!repeated) rows.set(row, (rows.get(row) ?? "") + text.replace(/[^\p{L}\p{N}]+/gu, ""));
+  readRows.set(units, rows);
+  return rows;
+}
+
+/**
+ * A CSV's rows have no numbers of their own: they shift where a line break in a cell ended a row,
+ * or its first line only names the separator. A row is the one that has its words.
+ */
+function restateLines(
+  readings: Readings,
+  units: readonly PageText[],
+  found: readonly TextRange[],
+  cited: QuotePlace,
+): Restated | null {
+  const touched = cellsOf(units).filter((cell) =>
+    found.some((range) => cell.start < range.end && cell.end > range.start),
+  );
+  const own = touched.filter((cell) => !cell.repeated);
+  const quoted = [...new Set((own.length > 0 ? own : touched).map((cell) => cell.row))];
+  const [was, now] = [wordsByRow(readings.was), wordsByRow(readings.now)];
+  const rows = quoted.map((row) => {
+    const words = was.get(row) ?? "";
+    if (words === "") return undefined;
+    const holding = (among: ReadonlyMap<number, string>) =>
+      [...among].filter(([, each]) => each.includes(words)).map(([number]) => number);
+    const [before, after] = [holding(was), holding(now)];
+    return before.length === after.length ? after[before.indexOf(row)] : undefined;
+  });
+  const [first, last] = [rows[0], rows.at(-1)];
+  if (first === undefined || last === undefined || rows.includes(undefined)) return null;
+  const at = readings.now.filter(({ label }) =>
+    (label?.rows ?? []).slice(repeatedLines(label)).some((row) => row >= first && row <= last),
+  );
+  const kept = placed(at, cited.quote);
+  if (kept?.location?.kind === "rows" && kept.location.from === first && kept.location.to === last)
+    return { now: kept, reworded: false, leftOut: false };
+  const cells = cellsOf(at).filter(({ row, repeated }) => !repeated && row >= first && row <= last);
+  const text = joinUnits(at).text.slice(cells[0]?.start, cells.at(-1)?.end);
+  const read = placed(at, readableQuoteText(text));
   return read && { now: read, reworded: true, leftOut: false };
 }
 

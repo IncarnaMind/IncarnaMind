@@ -174,6 +174,21 @@ describe("a workbook", () => {
     });
     expect(cited?.quote).toBe("Crane 12 起重机\t#DIV/0!\t24284");
   });
+
+  // protects=each part of a long table names its columns; fails_when=a first row of data that holds an error is taken for the headings and repeated in their place
+  test("an error in the first row under the headings", async () => {
+    const parts = await read(
+      "First error.xlsx",
+      sheet([
+        ["", "Forecast 预测", "Note 备注"],
+        ["Crane 1 起重机", { error: "#DIV/0!" }, FILLER],
+        ...Array.from({ length: 80 }, (_, at) => [`Crane ${at + 2} 起重机`, 24284 + at, FILLER]),
+      ]),
+    );
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts)
+      expect(part.split("\n")[0]?.split("\t").slice(1, 3)).toEqual(["Forecast 预测", "Note 备注"]);
+  });
 });
 
 describe("a CSV", () => {

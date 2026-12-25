@@ -290,8 +290,11 @@ export function givenWorkbook(rng: Random): GivenSheets {
           rowAttributes.set(at, ` hidden="1"${how === "group" ? ' outlineLevel="1"' : ""}`);
           if (how === "hand" && filter === "")
             hiddenRows[sheet] = [...(hiddenRows[sheet] ?? []), at];
-          if (how === "filter" && filter === "")
+          if (how === "filter" && filter === "") {
+            // A file doesn't say which rows of a filtered table were hidden by hand.
+            hiddenRows[sheet] = (hiddenRows[sheet] ?? []).filter((r) => r < headRow || r > last);
             filter = `<autoFilter ref="${ref(headRow, left)}:${ref(last, left + width)}"><filterColumn colId="0"><filters><filter val="x"/></filters></filterColumn></autoFilter>`;
+          }
         }
       }
       if (chance(0.1)) columnsHidden.push(left + width);

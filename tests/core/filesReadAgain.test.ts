@@ -396,6 +396,59 @@ describe("a Library read again", () => {
     );
   });
 
+  // protects=a row of a CSV cited while its cells ran together, and its rows were counted otherwise, is still that row; fails_when=the highlight is lost, or marks the row that has its old number now
+  test("a CSV's row keeps its highlight though its number and cells changed", async () => {
+    const dataDir = await createTempDataFolder();
+    const folder = await createSourceFolder();
+    const first = opened(startCore(dataDir));
+    const [document, earlier] = (await addAndProcess(first, [
+      await writeSourceFile(
+        folder,
+        "Berths.csv",
+        'sep=|\nItem|Amount\nCrane 起重机|"two\nlines"\nQuay 码头|9,5\nFerry 渡轮|7,5\nShed 仓库|4,5\n',
+      ),
+      await writeSourceFile(
+        folder,
+        "As read before.csv",
+        '"sep=|"\n"Item|Amount"\n"Crane 起重机|""two"\n"lines"""\n"Quay 码头|9,5"\n"Ferry 渡轮|7,5"\n"Shed 仓库|4,5"\n'.replace(
+          "sep",
+          "Sep ",
+        ),
+      ),
+    ])) as [Document, Document];
+    first.close();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    for (const [table, columns] of [
+      ["document_pages", "text, label, anchors"],
+      ["passages", "text, window_from, window_to"],
+    ]) {
+      db.run(
+        `UPDATE ${table} SET (${columns}) = (SELECT ${columns} FROM ${table} WHERE document_id = ?) WHERE document_id = ?`,
+        [earlier.id, document.id],
+      );
+    }
+    db.close();
+
+    const second = opened(startCore(dataDir));
+    const highlight = await second.createAnnotation({
+      documentId: document.id,
+      parts: [{ unit: null, text: "Quay 码头|9,5" }],
+      colour: "yellow",
+    });
+    expect(highlight.location).toMatchObject({ kind: "rows", from: 5, to: 5 });
+    second.close();
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+    const [kept] = await third.listAnnotations(document.id);
+    expect(kept).toMatchObject({
+      check: "found",
+      quote: "Quay 码头 9,5",
+      location: { kind: "rows", from: 3, to: 3 },
+    });
+  });
+
   // protects=a line of a page that is read once now, as a running line is, stays cited where it stood; fails_when=the Citation says its words aren't in the file, or opens another page
   test("a Citation of a running line stays on its page", async () => {
     const dataDir = await createTempDataFolder();
