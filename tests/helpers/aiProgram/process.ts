@@ -310,6 +310,8 @@ export class Wire {
     else if (later) await this.service(later, message, label);
     else this.write(text);
     if (before) this.write(line(before));
+    // Stopped meanwhile, as with the app that closed: it does nothing more.
+    if (this.child.over) await never();
   }
 
   private async broken(
