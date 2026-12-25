@@ -103,6 +103,27 @@ describe("A change the app is stopped in", { timeout: 60_000 }, () => {
     ]);
   });
 
+  // protects=a folder unlinked goes with its files and its Folder, or is all still there, wherever the app stopped; fails_when=the Folder is unbound or taken away in a write after the one that unlinked it
+  test("a folder unlinked goes with its Folder", async () => {
+    const dataDir = await createTempDataFolder();
+    const folder = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    await writeSourceFile(folder, join("Harbour", "2026", "Fees.md"), "The fee is 4 crowns.");
+    const core = startCore(dataDir, { keychain });
+    const { id } = await core.addLinkedFolder(join(folder, "Harbour"));
+    await read(core);
+    const all = async (next: Core) => ({
+      linked: (await next.listLinkedFolders()).length,
+      folders: (await next.getLibrary()).groups.map(({ name }) => name).sort(),
+      files: (await next.listDocuments()).length,
+    });
+    const before = await all(core);
+    expect(before).toMatchObject({ linked: 1, files: 1 });
+    const stops = await stopsDuring(dataDir, keychain, () => core.removeLinkedFolder(id));
+    core.close();
+    expect(await found(stops, all)).toEqual([before, { linked: 0, folders: [], files: 0 }]);
+  });
+
   // protects=a new Note and a Note's copy are there whole or not at all after a stop; fails_when=its words, or its style, are stored in a write after the one that made it
   test("a new Note, and a copy of it, are there whole or not at all", async () => {
     const dataDir = await createTempDataFolder();

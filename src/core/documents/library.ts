@@ -1521,15 +1521,14 @@ export function createLibrary(options: LibraryOptions) {
     /**
      * Unlinks a folder: its Documents and Folders leave the index, but for
      * the text their Citations quote, and for the Documents in `keep`, which
-     * stay as files added on their own. Nothing on disk changes.
+     * stay as files added on their own. Nothing on disk changes. `written` as in `add`.
      */
-    remove(idInput: unknown, keepInput: unknown = []): void {
+    remove(idInput: unknown, keepInput: unknown = [], written?: () => void): void {
       const row = getRow(idInput);
       if (!Array.isArray(keepInput) || !keepInput.every((id) => typeof id === "string")) {
         throw new InvalidInputError({ key: "error.linkedFolder.keep" });
       }
       const keep = new Set<string>(keepInput);
-      stopWatcher(row.id);
       const at = now();
       const live = db.all<Pick<FileRow, "id" | "path" | "vault_root">>(
         "SELECT id, path, vault_root FROM documents WHERE linked_folder_id = ? AND deleted_at IS NULL",
@@ -1549,14 +1548,13 @@ export function createLibrary(options: LibraryOptions) {
           movePlace(document, null, at);
         }
         foldersChanged = folders.removeAll(row.id, at);
+        written?.();
       });
+      stopWatcher(row.id);
       if (kept.length > 0) hooks.moved(kept.map((each) => each.id));
-      statuses.delete(row.id);
+      for (const known of [statuses, onlineOnly, unsupported, downloading]) known.delete(row.id);
       access.forget(row.id);
       reach.forget(row.id);
-      onlineOnly.delete(row.id);
-      unsupported.delete(row.id);
-      downloading.delete(row.id);
       for (const path of unreadable) if (ownsPath(row, path)) unreadable.delete(path);
       watchSingles(); // a file added on its own inside it is watched by itself now
       if (foldersChanged) hooks.foldersChanged();
