@@ -13,7 +13,14 @@ import { markAnnotationsInDom, unmarkAnnotationsInDom } from "./annotationMarks"
 import { useCitedArea, useCitedAreaFailure } from "./citedArea";
 import { type DrawnWord, renderWord } from "./docxDraw";
 import { useDocxNotes } from "./docxEarlierNotes";
-import { type DocxComment, fitZoom, fixSymbols, PADDING, takeComments } from "./docxPages";
+import {
+  type DocxComment,
+  fitZoom,
+  fixSymbols,
+  PADDING,
+  skipHidden,
+  takeComments,
+} from "./docxPages";
 import { useQuotedPictures } from "./docxPictureQuote";
 import { readWordFile, type WordFile } from "./docxRead";
 import {
@@ -183,6 +190,7 @@ function DocxPages({
         }
         mapOfficeFontNames(style, body);
         fixSymbols(style, body);
+        if (docx.hidden.length > 0) skipHidden(body);
         // An area picked over a page is cited by its words; the core works out their section (#118).
         for (const page of body.querySelectorAll<HTMLElement>(`section.${CLASS_NAME}`)) {
           page.dataset.areaUnit = "";
@@ -226,7 +234,9 @@ function DocxPages({
       .map((id) => `section.${CLASS_NAME} > article p.${CSS.escape(styleClass(id))}`)
       .join(",");
     return [...body.querySelectorAll<HTMLElement>(selector)].filter(
-      (element) => (element.textContent ?? "").trim() !== "" && element.closest("table") === null,
+      (element) =>
+        textNodes(element).some((node) => node.data.trim() !== "") &&
+        element.closest("table") === null,
     );
   }, [docx]);
   const { current, setCurrent, goTo, onScroll } = useHeadingInView(scroller, () =>

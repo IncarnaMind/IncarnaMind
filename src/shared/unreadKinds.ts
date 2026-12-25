@@ -17,6 +17,7 @@ export const UNREAD_KINDS = [
   "field",
   "footnote",
   "endnote",
+  "hiddenText",
   "cellNote",
 ] as const;
 
@@ -55,6 +56,7 @@ const CLOSED: Partial<Record<string, UnreadPlaceKind>> = {
   insertion: "change",
   footnote: "footnote",
   endnote: "endnote",
+  hidden: "hiddenText",
 };
 
 /** What a node whose words stand closed to checks is called; null for any other. */

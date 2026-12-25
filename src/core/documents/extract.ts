@@ -22,6 +22,7 @@ import { refuseMisnamed } from "./formats/sniff";
 import { type FigureReading, readWebPage, webUnits } from "./formats/web";
 import { extractXlsx } from "./formats/xlsx";
 import { unreadPartsOf } from "./formats/xlsxRows";
+import { withHiddenWords } from "./hiddenWords";
 import { joinCjkLineWraps, joinPrintedLines, type PrintedText, pageMeasures } from "./lineWrap";
 import { type FileAnnotation, readFileAnnotations } from "./pdfAnnotations";
 import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
@@ -211,12 +212,12 @@ export async function extractText(
     return { pageCount: null, units, unread: null, parts, textEncoding: encoding };
   }
   if (kind === "docx") {
-    const { units, unreadable, embedded } = await extractDocx(bytes);
+    const { units, unreadable, embedded, hidden } = await extractDocx(bytes);
     return {
       pageCount: null,
       units,
       unread: null,
-      parts: partsWith(null, { embedded }),
+      parts: withHiddenWords(partsWith(null, { embedded }), hidden),
       unreadable,
     };
   }

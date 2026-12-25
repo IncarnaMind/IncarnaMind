@@ -91,6 +91,7 @@ export const messages = {
   "citation.reason.checking": "正在核对引文，以及它是否支持这句话。",
   "citation.reason.document-removed": "这个文档已删除。",
   "citation.reason.hidden-sheet": "所引工作表在工作簿中已隐藏，而隐藏工作表未被读取。",
+  "citation.reason.hidden-text": "所引文字在文件中已隐藏，而隐藏文字未被读取。",
   "citation.reason.in-several-places": "这些文字出现在多处，周围的文字无法确定是哪一处。",
   "citation.reason.kept-inside": "仅在“{folder}”内使用",
   "citation.reason.monthly-limit": "未核对：核对到这句之前，已达每月上限。",

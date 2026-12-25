@@ -101,6 +101,7 @@ import { type Relationship, relationshipOfType, relationshipsOf } from "./office
 import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
 import { type KeptWhole, opensControl } from "./wordControls";
+import { holdsOnlyWords } from "./wordHidden";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -285,7 +286,7 @@ export function kindAt(file: PlaceFile, source: string, kind: WordAtomKind): boo
   }
 }
 
-/** `closed`: the content controls and tables to keep as one Block each, as the Note read for has them (`keptWholeIn`). */
+/** `closed`: the content controls, tables and hidden runs to keep as is, as the Note read for has them (`keptWholeIn`). */
 export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
@@ -1735,7 +1736,22 @@ class Reader {
     ];
   }
 
+  /** Whether a run is hidden text to keep as is; not one in a field or a tracked change, kept with it. */
+  private keepsHidden(run: XmlElement, marks: readonly MarkJSON[]): boolean {
+    return (
+      !this.field &&
+      holdsOnlyWords(run) &&
+      this.keptWhole.has(this.place(run)) &&
+      this.look.run(child(run, "w:rPr"), this.paragraphLook, 0).look.hidden === true &&
+      !marks.some(({ type }) => type === PROPOSAL_INSERT_MARK || type === PROPOSAL_DELETE_MARK)
+    );
+  }
+
   private run(run: XmlElement, marks: MarkJSON[], out: NodeJSON[]): void {
+    if (this.keepsHidden(run, marks)) {
+      out.push(this.atom("hidden", this.place(run), { text: textIn(run) }));
+      return;
+    }
     const own = [...marks, ...this.marksOfRun(run)];
     this.currentRun = run;
     for (const element of elements(run)) {

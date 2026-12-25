@@ -12,5 +12,6 @@ export const QUOTE_REASONS = [
   "in-several-places",
   "no-text",
   "hidden-sheet",
+  "hidden-text",
   "document-removed",
 ] as const satisfies readonly CitationCheckReason[];

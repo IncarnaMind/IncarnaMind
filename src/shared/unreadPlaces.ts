@@ -66,6 +66,7 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
   if (kind === null) return null;
   if (kind === "equation" || kind === "chart" || kind === "diagram") return { kind, at, words: "" };
   const atom = readWordAtom(attributes);
+  if (kind === "hiddenText") return saidIn(atom.text) === null ? null : { kind, at, words: "" };
   // A drawing's label is its alt text, which isn't on the page, and a note's is its number.
   const isNote = kind === "footnote" || kind === "endnote";
   const own = kind === "textBox" || isNote ? atom.text : atom.text || atom.label;
@@ -154,6 +155,16 @@ function readInSentences(
 const isAskedWhole = (node: PlaceNode, children: readonly PlaceNode[]) =>
   node.name === "tableRow" && children.length > 1 && textOf(node).trim() !== "";
 
+const isHiddenText = (node: PlaceNode | undefined) =>
+  node !== undefined && unreadKindOf(node.name, node.attributes) === "hiddenText";
+
+/** The one place that hidden text from here on is, however many runs Word cut it into. */
+function hiddenPlace(children: readonly PlaceNode[], from: number): UnreadPlace[] {
+  const end = children.findIndex((child, index) => index > from && !isHiddenText(child));
+  const runs = children.slice(from, end < 0 ? undefined : end);
+  return runs.flatMap((run) => placeOf(run) ?? []).slice(0, 1);
+}
+
 function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[] {
   if (node.change === "removed") return [];
   const place = placeOf(node, around);
@@ -162,7 +173,9 @@ function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[
   if (!children.some((child) => child.text === null)) return [];
   const { read, around: broken, holes } = readInSentences(children, node.name === FOOTNOTE_NODE);
   const asked = (inRow && node.name !== "table") || isAskedWhole(node, children);
-  return children.flatMap((child): UnreadPlace[] => {
+  return children.flatMap((child, index): UnreadPlace[] => {
+    if (isHiddenText(child))
+      return isHiddenText(children[index - 1]) ? [] : hiddenPlace(children, index);
     if (read.has(child)) return [];
     const hole = holes.get(child);
     if (hole) return [hole];

@@ -135,6 +135,8 @@ export type CitationCheckReason =
   | "unsure-word"
   /** Can't check: the cited sheet is hidden in the workbook, and its hidden sheets aren't read (#2338). */
   | "hidden-sheet"
+  /** Can't check: the Word file hides the cited words, and hidden text isn't read (#5198). */
+  | "hidden-text"
   /** Can't check from this Note: the Document stays inside a walled Folder. */
   | "kept-inside"
   /** Can't check: the Document was deleted. */
@@ -173,6 +175,7 @@ export const CITATION_CHECK_REASONS = [
   "picture",
   "unsure-word",
   "hidden-sheet",
+  "hidden-text",
   "kept-inside",
   "document-removed",
   "answer-limit",

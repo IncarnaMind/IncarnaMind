@@ -119,6 +119,7 @@ const REASONS = [
   "small-model",
   "unsure-word",
   "hidden-sheet",
+  "hidden-text",
   "other-call",
 ] as const satisfies readonly CitationCheckReason[];
 

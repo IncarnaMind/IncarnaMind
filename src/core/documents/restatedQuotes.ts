@@ -9,6 +9,7 @@ import {
 } from "../../shared/restated";
 import type { CitationLocation } from "../api";
 import type { Database } from "../storage";
+import { quotesHidden } from "./hiddenWords";
 import type { PageText } from "./passages";
 import { restate } from "./restate";
 import type { Readings } from "./restatePlace";
@@ -111,6 +112,7 @@ export function restateQuotes(
   now: readonly PageText[],
   cited: readonly RestatedPlace[],
   at: string,
+  hidden: readonly string[] = [],
 ): RestatedQuote[] {
   const was = db
     .all<{
@@ -144,7 +146,10 @@ export function restateQuotes(
     seen.add(key);
     const before = restatedOf(earlier, each);
     const from = before?.now ?? each;
-    const found = restate(readings, from);
+    const read = restate(readings, from);
+    // Read without the words its file hides, it would stand as if it never rested on them.
+    const rests = (read?.reworded || read?.leftOut) && quotesHidden(from.quote, hidden);
+    const found = rests ? null : read;
     if (!found) {
       if (before) kept.push(before);
       continue;

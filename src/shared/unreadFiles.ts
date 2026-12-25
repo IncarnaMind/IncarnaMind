@@ -176,6 +176,7 @@ export function unreadPartsText(
       }),
     );
   }
+  if (parts.hiddenText) segments.push(t("unread.parts.hiddenText"));
   if (parts.hiddenSheets.length > 0) {
     segments.push(
       t(
@@ -271,6 +272,7 @@ export function partsOf(value: unknown): UnreadParts | null {
     ...(encoding && { encoding }),
     ...(attachments && attachments.length > 0 && { attachments }),
     ...(embedded && embedded.length > 0 && { embedded }),
+    ...(value.hiddenText === true && { hiddenText: true as const }),
   };
 }
 
@@ -310,7 +312,8 @@ export const unreadOfParts = (parts: UnreadParts): boolean =>
   parts.characters === true ||
   (typeof parts.encoding === "string" && parts.encoding !== "") ||
   (parts.attachments?.length ?? 0) > 0 ||
-  (parts.embedded?.length ?? 0) > 0;
+  (parts.embedded?.length ?? 0) > 0 ||
+  parts.hiddenText === true;
 
 export { unreadPartsCounts } from "./unreadPartsCounts";
 
@@ -400,6 +403,7 @@ export function recordCheckUnread(
             ...(parts.encoding && { encoding: parts.encoding }),
             ...(parts.attachments && { attachments: [...parts.attachments] }),
             ...(parts.embedded && { embedded: [...parts.embedded] }),
+            ...(parts.hiddenText && { hiddenText: true }),
           },
         }),
         ...(linked && { linked: true }),

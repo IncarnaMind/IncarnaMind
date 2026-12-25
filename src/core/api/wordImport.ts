@@ -44,7 +44,8 @@ export const PICTURE_NODE = "picture";
  * their own. "pageBreak", "footnote" and "endnote" are what a Note imported
  * before #746 holds until it is converted (`PAGE_BREAK_NODE`, `FOOTNOTE_NODE`),
  * and a note the Note's footnote can't hold (a table, someone's tracked
- * change) stays one.
+ * change) stays one. "hidden" is a run of hidden text in the check of a Word
+ * file, whose words no check reads (#5198); a Note reads them as text.
  */
 export type WordAtomKind =
   | "field"
@@ -62,6 +63,7 @@ export type WordAtomKind =
   | "comment"
   | "insertion"
   | "deletion"
+  | "hidden"
   | "bookmark"
   | "range"
   | "sectionBreak"

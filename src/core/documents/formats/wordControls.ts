@@ -49,15 +49,23 @@ export const takesOneParagraph = (sdt: XmlElement): boolean =>
 
 export type KeptWhole = Pick<ReadonlySet<string>, "has">;
 
-/** The controls and tables a Note holds as kept-as-is Blocks, by place: one imported before they opened keeps them so. */
+/** For a check of a file: each run of its hidden text is kept as is, so no check reads its words (#5198). */
+export const HIDDEN_KEPT: KeptWhole = { has: (place) => place.startsWith("w:r#") };
+
+/**
+ * The controls and tables a Note holds as kept-as-is Blocks, by place: one imported before they
+ * opened keeps them so. The runs of hidden text it holds as such, too.
+ */
 export function keptWholeIn(blocks: Y.XmlFragment): KeptWhole {
   const closed = new Set<string>();
   const visit = (node: Y.XmlFragment) => {
     for (const each of node.toArray()) {
       if (!(each instanceof Y.XmlElement)) continue;
       const source: unknown =
-        each.nodeName === WORD_BLOCK_NODE ? each.getAttribute("source") : undefined;
-      if (typeof source === "string" && /^w:(?:sdt|tbl)#/u.test(source)) closed.add(source);
+        each.nodeName === WORD_BLOCK_NODE || each.getAttribute("kind") === "hidden"
+          ? each.getAttribute("source")
+          : undefined;
+      if (typeof source === "string" && /^w:(?:sdt|tbl|r)#/u.test(source)) closed.add(source);
       visit(each);
     }
   };
@@ -67,4 +75,6 @@ export function keptWholeIn(blocks: Y.XmlFragment): KeptWhole {
 
 /** The controls to keep closed so an import goes on by the count it began with. */
 export const closedToResume = (blocks: Y.XmlFragment): KeptWhole =>
-  blocks.doc && begunWithControlsClosed(blocks.doc) ? { has: () => true } : keptWholeIn(blocks);
+  blocks.doc && begunWithControlsClosed(blocks.doc)
+    ? { has: (place) => !HIDDEN_KEPT.has(place) }
+    : keptWholeIn(blocks);

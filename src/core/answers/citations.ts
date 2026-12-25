@@ -80,6 +80,7 @@ import {
 import type { CitationSource, DocumentDate } from "../documents";
 import { BOILERPLATE_PARAMETERS } from "../documents/boilerplate";
 import { HEADER_ROWS } from "../documents/formats/sheetHeadings";
+import { quotesHidden } from "../documents/hiddenWords";
 import { laidOut, type PageText } from "../documents/passages";
 import { unsureSpansIn } from "../documents/scan/layout";
 import type { WindowedPassage } from "../documents/search";
@@ -1117,7 +1118,8 @@ function recheckInCurrent(
   const result = (check: CheckResult, range: PageRange, found?: readonly TextRange[]) =>
     version.result(check, range, quote, found, location);
   if (units.every((unit) => unit.text.trim() === "")) {
-    return result({ check: "cant-check", checkReason: "no-text" }, cited);
+    const hidden = quotesHidden(quote, documents.hiddenWords?.(input.documentId) ?? []);
+    return result({ check: "cant-check", checkReason: hidden ? "hidden-text" : "no-text" }, cited);
   }
   const range = inRange(cited);
   const [first, second] = range;
