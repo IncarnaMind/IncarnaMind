@@ -88,7 +88,7 @@ export function workIn(world: World) {
       const off = core.on(event, (each) => {
         if ("state" in each && each.state === "working") return;
         off();
-        resolve("state" in each ? each.state : "over");
+        resolve("state" in each ? each.state : each.outcome);
       });
     });
     const started = await start();
