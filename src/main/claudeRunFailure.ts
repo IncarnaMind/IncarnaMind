@@ -61,6 +61,7 @@ export function createRunFailure(tell: (step: OwnAiProgress) => void) {
       return words !== null;
     },
     reset() {
+      reach.answered();
       failure = null;
       words = null;
       limit = undefined;
