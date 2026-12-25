@@ -42,6 +42,7 @@ import { mindName } from "../../shared/naming";
 import type { PrintPaper } from "../../shared/printDocument";
 import { pendingProposals, proposalRequestOf } from "../../shared/proposals";
 import { versionsNow } from "../../shared/readAlike";
+import { asReadNow } from "../../shared/restated";
 import { sentWords } from "../../shared/sentWords";
 import { citationMarksNow, signOffsOf } from "../../shared/signOffs";
 import { type SourceContext, type SourceDocument, sourcesOf } from "../../shared/sources";
@@ -323,14 +324,14 @@ export function createExports(deps: ExportsDependencies) {
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
     let checkedOf: (attributes: Partial<CitationAttributes>) => string[] = () => [];
     const footnote = (attributes: Record<string, unknown>): Footnote => {
-      const cited = attributes as Partial<CitationAttributes>;
+      const cited = asReadNow(attributes as Partial<CitationAttributes>, documents);
       if (typeof cited.documentId === "string" && cited.documentId !== "") {
         // The Document its note names: one with the same content added again once it was deleted.
         named?.add(liveDocumentOf(cited, documents)?.id ?? cited.documentId);
       }
+      const checked = checkedOf(attributes);
       const found = footnoteOf(cited, documents, kept, language, deps, gate);
-      const checked = checkedOf(cited);
-      const note = checked.length > 0 ? { ...found, checked } : found;
+      const note = { ...found, ...(checked.length > 0 && { checked }) };
       attributesOf.set(note, cited);
       return note;
     };
@@ -469,9 +470,8 @@ export function createExports(deps: ExportsDependencies) {
         read: readBlocks(fragment, readOptions),
         questions: countQuestions(fragment),
         hiddenColumns: fragment.toArray().reduce((count, child) => {
-          if (!(child instanceof Y.XmlElement) || child.nodeName !== COMPARISON_TABLE_NODE) {
+          if (!(child instanceof Y.XmlElement) || child.nodeName !== COMPARISON_TABLE_NODE)
             return count;
-          }
           return (
             count +
             comparisonQuestionsOf(child.getAttributes()).filter(

@@ -785,6 +785,7 @@ function basisShown(check: ClaimCheckBasis, now: Omit<ClaimCheckNow, "footing">)
         check.outside === true &&
         check.state === "not-checked" &&
         check.reason === "library-unsettled",
+      checkedAt: check.checkedAt,
     },
   );
   if (stale) return { state: "needs-recheck", why: stale };
@@ -1124,6 +1125,7 @@ function opinionShown(
       quoted: isBacked(verdict) && !part.readDocuments?.length,
       fromAnswer: false,
       grantLibrary: false,
+      checkedAt: part.checkedAt,
     },
   );
   if (stale) return { state: "needs-recheck", why: stale };

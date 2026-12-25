@@ -6,7 +6,9 @@ import {
   eachOwnAiReplyCitation,
 } from "../agents/ownAiConversations";
 import { createAnnotations } from "../annotations";
+import { restateAnnotations } from "../annotations/restate";
 import { citeSelection } from "../answers/citations";
+import { citedQuotes } from "../answers/citedQuotes";
 import {
   addCitedUnits,
   addCitedVersions,
@@ -146,6 +148,11 @@ export function setupDocuments(ctx: Stage3) {
         addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
         retention.addRetainedUnits(wanted, cited);
         return cited;
+      },
+      citedQuotes: (documentId) => citedQuotes(db, documentId),
+      quotesRestated: (version, pages, restated) => {
+        if (restateAnnotations(db, version, pages, restated, now()))
+          events.emit("annotations.changed", { documentId: version.documentId });
       },
       // iCloud Drive before macOS 14 downloads a stub's file when asked by its command-line tool.
       ...(platform === "darwin" && {

@@ -53,6 +53,7 @@ import {
   type TextRange,
 } from "../../shared/quoteMatch";
 import { readableQuote, readableQuoteText } from "../../shared/readableQuote";
+import { type RestatedQuote, restatedOf } from "../../shared/restated";
 import { type LinePart, markWords, partsOf, speakerMark, speakerOf } from "../../shared/speakers";
 import { foldRadicals, normaliseText } from "../../shared/text";
 import { TURN_PAUSE_MS } from "../../shared/transcriptTurns";
@@ -84,7 +85,7 @@ import { unsureSpansIn } from "../documents/scan/layout";
 import type { WindowedPassage } from "../documents/search";
 import { writtenInCjk } from "../documents/textLanguage";
 import { asAttribute, fromData, type PromptTag, tagged } from "../promptData";
-import { diffSteps, splitWords } from "../proposals/diff";
+import { changedParts, wordCount } from "./changedWords";
 import {
   type ContextCitation,
   type ContextCitations,
@@ -866,9 +867,16 @@ export function recheckCitation(
   documents: RecheckDocuments,
   input: Rechecked & Pick<CitationToRecheck, "contentHash" | "quotedWords">,
 ): CitationRecheck {
-  const quoteOnly = recheckInCurrent(documents, input);
+  const quoted = input.contentHash ?? "";
+  const { cited, restated } = citedNow(documents, input);
+  const quoteOnly =
+    restated?.leftOut && ["", documents.currentVersion(input.documentId)].includes(quoted)
+      ? leftOutOf(documents, cited)
+      : recheckInCurrent(documents, cited);
+  // The words an Answer quoted are the ones its file read as then.
+  const reworded = restated !== undefined && cited.quote !== input.quote;
   const now =
-    quoteOnly.contentHash === null
+    quoteOnly.contentHash === null || reworded || restated?.leftOut
       ? quoteOnly
       : {
           ...quoteOnly,
@@ -877,14 +885,13 @@ export function recheckCitation(
             input.documentId,
             quoteOnly.contentHash,
             quoteOnly,
-            input.location,
+            cited.location,
             input.quotedWords,
             quoteOnly,
           ),
         };
-  const quoted = input.contentHash ?? "";
   if (quoted === "" || now.contentHash === null || now.contentHash === quoted) return now;
-  const inQuoted = checkInVersion(documents, input, quoted);
+  const inQuoted = restated?.leftOut ? FOUND : checkInVersion(documents, cited, quoted);
   const grew =
     now.check === "found" &&
     input.location?.kind === "time" &&
@@ -893,21 +900,43 @@ export function recheckCitation(
     ...now,
     ...(grew && { grew: true as const }),
     inQuotedVersion:
-      inQuoted &&
-      withQuotedWords(
-        documents,
-        input.documentId,
-        quoted,
-        input,
-        input.location,
-        input.quotedWords,
-        inQuoted,
-      ),
+      inQuoted && !reworded && !restated?.leftOut
+        ? withQuotedWords(
+            documents,
+            input.documentId,
+            quoted,
+            cited,
+            cited.location,
+            input.quotedWords,
+            inQuoted,
+          )
+        : inQuoted,
     changed:
       quoteOnly.check === "not-found"
-        ? changedQuote(documents, input, quoted, now.contentHash)
+        ? changedQuote(documents, cited, quoted, now.contentHash)
         : null,
   };
+}
+
+/** The Citation as the version it quotes reads now, where its file was read again since (#5198). */
+function citedNow<T extends Rechecked & { contentHash?: string | null }>(
+  documents: RecheckDocuments,
+  input: T,
+): { cited: T; restated: RestatedQuote | undefined } {
+  const version = input.contentHash || documents.currentVersion(input.documentId);
+  const restated = version
+    ? restatedOf(documents.restated?.(input.documentId, version), input)
+    : undefined;
+  return { cited: restated ? { ...input, ...restated.now } : input, restated };
+}
+
+/** A running line its file gives once now: it stands at the page it was cited on, as the file shows it. */
+function leftOutOf(documents: RecheckDocuments, cited: Rechecked): CitationRecheck {
+  const contentHash = documents.currentVersion(cited.documentId);
+  if (contentHash === null) return removedFrom(cited);
+  const { result } = versionOf(documents, cited.documentId, contentHash);
+  const found = result(FOUND, { pageFrom: cited.pageFrom, pageTo: cited.pageTo }, cited.quote);
+  return { ...found, location: cited.location ?? found.location };
 }
 
 /**
@@ -1004,9 +1033,6 @@ function checkInVersion(
     : result;
 }
 
-const holdsWord = (token: string) => /[\p{L}\p{N}]/u.test(token);
-const wordCount = (text: string) => splitWords(text).filter(holdsWord).length;
-
 /** At least this share of a quote's words stays at its place for the words there now to be its words, changed. */
 const LEAST_KEPT = 0.5;
 
@@ -1055,98 +1081,6 @@ function changedQuote(
     .trim();
   const now = words === "" ? null : recheckInCurrent(documents, { ...input, quote: words });
   return now?.check === "found" ? { parts, now: { ...now, quote: words } } : null;
-}
-
-type Segment = { same: string } | { removed: string; added: string };
-
-function changedParts(
-  oldText: string,
-  newText: string,
-  start: number,
-  end: number,
-): ChangedQuote["parts"] {
-  const a = splitWords(oldText);
-  const b = splitWords(newText);
-  const steps = diffSteps(a, b);
-  const segments: Segment[] = [];
-  const keep = (text: string) => {
-    const last = segments.at(-1);
-    if (last && "same" in last) last.same += text;
-    else if (text !== "") segments.push({ same: text });
-  };
-  const inQuote = (token: string, at: number) =>
-    token.slice(Math.max(0, start - at), Math.max(0, Math.min(token.length, end - at)));
-  let x = 0;
-  let i = 0;
-  let j = 0;
-  for (let step = 0; step < steps.length; ) {
-    if (steps[step] === "equal") {
-      const token = a[i++] ?? "";
-      j++;
-      keep(inQuote(token, x));
-      x += token.length;
-      step++;
-      continue;
-    }
-    const from = x;
-    let removed = "";
-    let added = "";
-    for (; step < steps.length && steps[step] !== "equal"; step++) {
-      if (steps[step] === "insert") {
-        added += b[j++] ?? "";
-        continue;
-      }
-      const token = a[i++] ?? "";
-      removed += inQuote(token, x);
-      x += token.length;
-    }
-    // Words put in where nothing was taken out belong to the quote only inside it.
-    const touches = from === x ? start < from && from < end : from < end && x > start;
-    if (touches) segments.push({ removed, added });
-  }
-  // Changes with only spaces and marks kept between them read as one: "sixty (60)" became
-  // "forty-five (45)", not "sixty" became "forty-five" and "60" became "45".
-  const joined: Segment[] = [];
-  for (const [index, segment] of segments.entries()) {
-    const before = joined.at(-1);
-    const next = segments[index + 1];
-    const between = "same" in segment && next && "removed" in next && !holdsWord(segment.same);
-    const change = "same" in segment ? { removed: segment.same, added: segment.same } : segment;
-    if (before && "removed" in before && (between || "removed" in segment)) {
-      joined[joined.length - 1] = {
-        removed: before.removed + change.removed,
-        added: before.added + change.added,
-      };
-    } else joined.push(segment);
-  }
-  // A bracket or quotation mark against a change goes with it: "(60)", not "(60" and ")".
-  for (const [index, segment] of joined.entries()) {
-    const before = joined[index - 1];
-    const after = joined[index + 1];
-    if (!("removed" in segment)) continue;
-    const lead =
-      before && "same" in before ? (/[\p{Ps}\p{Pi}"]+$/u.exec(before.same)?.[0] ?? "") : "";
-    const tail = after && "same" in after ? (/^[\p{Pe}\p{Pf}"]+/u.exec(after.same)?.[0] ?? "") : "";
-    if (before && "same" in before)
-      before.same = before.same.slice(0, before.same.length - lead.length);
-    if (after && "same" in after) after.same = after.same.slice(tail.length);
-    segment.removed = lead + segment.removed + tail;
-    segment.added = lead + segment.added + tail;
-  }
-  const first = joined[0];
-  const last = joined.at(-1);
-  if (first && "same" in first) first.same = first.same.trimStart();
-  if (last && "same" in last) last.same = last.same.trimEnd();
-  return joined.flatMap((segment): ChangedQuote["parts"] =>
-    "same" in segment
-      ? segment.same === ""
-        ? []
-        : [{ kind: "same", text: segment.same }]
-      : [
-          ...(segment.removed ? [{ kind: "removed" as const, text: segment.removed }] : []),
-          ...(segment.added ? [{ kind: "added" as const, text: segment.added }] : []),
-        ],
-  );
 }
 
 function recheckInCurrent(

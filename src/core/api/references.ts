@@ -1,4 +1,5 @@
 import type { CitationStyleId } from "../../shared/citationStyles";
+import type { RestatedQuote } from "../../shared/restated";
 import type { Language } from "../language";
 import type { CitationCheck, CitationCheckReason } from "./citationBasics";
 import type {
@@ -148,6 +149,8 @@ export interface Document {
   readAlike?: readonly string[];
   /** A Transcript's own: see `TranscriptVersions`. */
   transcript?: TranscriptVersions;
+  /** Quotes of it that stand elsewhere, or read otherwise, since the same file was read again. */
+  restated?: readonly RestatedQuote[];
   /**
    * The file, where the User keeps it on this computer: an absolute path.
    * IncarnaMind never changes the file. A web page's is its snapshot, in the

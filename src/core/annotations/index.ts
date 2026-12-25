@@ -30,12 +30,12 @@ import type {
   CreateAnnotationInput,
   SelectedPart,
 } from "../api";
-import { keywordText } from "../documents/keywords";
 import type { FileAnnotation } from "../documents/pdfAnnotations";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { Language } from "../language";
 import type { Database } from "../storage";
 import { excerptOf, holdsNumbers, searchTerms, termQuery } from "../wordSearch";
+import { indexAnnotation } from "./restate";
 
 /** Where re-anchoring reads a Document's current version (see `citeSelection`). */
 export interface AnnotationCiter {
@@ -214,16 +214,9 @@ const nearlySame = (
   collapsed(a.before).slice(-NEAR) === collapsed(b.before).slice(-NEAR) &&
   collapsed(a.after).slice(0, NEAR) === collapsed(b.after).slice(0, NEAR);
 
-const wordsOf = (quote: string, note: string | null) =>
-  keywordText(note === null || note === "" ? quote : `${quote}\n${note}`);
-
 export function createAnnotations(db: Database, now: () => string, citer: AnnotationCiter) {
-  const index = (seq: number, quote: string, note: string | null) => {
-    db.run("DELETE FROM annotation_text_fts WHERE rowid = ?", [BigInt(seq)]);
-    const words = wordsOf(quote, note);
-    if (words !== "")
-      db.run("INSERT INTO annotation_text_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), words]);
-  };
+  const index = (seq: number, quote: string, note: string | null) =>
+    indexAnnotation(db, seq, quote, note);
   const reindex = (id: string, quote: string, note: string | null) => {
     const seq = db.get<{ seq: number }>("SELECT seq FROM document_annotations WHERE id = ?", [
       id,

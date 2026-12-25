@@ -1,6 +1,6 @@
 /**
- * The last store of a version first stored while its scanned pages were read (#3289): only what
- * reading them changed is written. A page or Passage that reads as it did keeps its row, its id,
+ * The last store of a version first stored while its scanned pages were read (#3289), and of one
+ * whose same bytes a newer reader read again (#5198): only what the reading changed is written. A page or Passage that reads as it did keeps its row, its id,
  * its index entries and its vector, so a Citation of it, and the AI's handle on it, stay as they
  * were. Run in a transaction.
  */
@@ -13,20 +13,12 @@ import { METADATA_VERSION } from "./metadataVersion";
 import type { PageText } from "./passages";
 import { PROCESSING_VERSION, type ProcessedPassage, type ProcessingResult } from "./processing";
 import type { StillReading } from "./stillReading";
+import { type StoreChangesDeps, storeChangedPassages } from "./storeChangedPassages";
 import type { createTextCopies } from "./textCopies";
 import { unreadMessage } from "./unreadMessage";
 
-interface StoreChangesDeps {
-  db: Database;
-  at: string;
-  insertPages(pages: readonly PageText[]): void;
-  insertPassages(passages: ProcessedPassage[]): void;
-  /** Writes a kept Passage's index entries again, from its words as built now. */
-  indexAgain(seq: number, passage: ProcessedPassage): void;
-}
-
 /**
- * Stores the rest of a version stored early: its changed pages and Passages, its fingerprint, the
+ * Stores the rest of a version stored early, or a new reading of one: its changed pages and Passages, its fingerprint, the
  * pages it still couldn't read and its metadata as read now. Returns its status, and whether any
  * of its Passages was dropped or added.
  */
@@ -143,88 +135,21 @@ function storeChangedUnits(
   deps.insertPages(changed);
 }
 
-interface StoredPassage {
-  seq: number;
-  position: number;
-  page_from: number | null;
-  page_to: number | null;
-  window_from: number;
-  window_to: number;
-  text: string;
-}
-
-const passageKey = (text: string, from: number | null, to: number | null) =>
-  JSON.stringify([text, from, to]);
-
-/**
- * Keeps each live Passage that `passages` still holds, in the same order, moving it to its new
- * position and window; drops the rest and adds the new ones. Returns whether any was dropped or
- * added.
- */
-function storeChangedPassages(
-  deps: StoreChangesDeps,
+/** What else a new reading of the same bytes says of a Document (#5198). Run in a transaction. */
+export function recordReadAgain(
+  db: Database,
   documentId: string,
-  passages: readonly ProcessedPassage[],
-): boolean {
-  const { db, at } = deps;
-  const stored = db.all<StoredPassage>(
-    `SELECT seq, position, page_from, page_to, window_from, window_to, text FROM passages
-     WHERE document_id = ? AND deleted_at IS NULL ORDER BY position`,
-    [documentId],
+  read: { size: number; textEncoding?: string | null; readHiddenSheets: boolean },
+): void {
+  db.run(
+    `UPDATE documents SET size = ?, file_status = 'available', text_encoding = ?,
+       indexed_read_hidden_sheets = ?, keywords_version = ? WHERE id = ?`,
+    [
+      read.size,
+      read.textEncoding ?? null,
+      read.readHiddenSheets ? 1 : 0,
+      BigInt(PROCESSING_VERSION),
+      documentId,
+    ],
   );
-  const waiting = new Map<string, number[]>();
-  stored.forEach((row, index) => {
-    const key = passageKey(row.text, row.page_from, row.page_to);
-    const indexes = waiting.get(key);
-    if (indexes) indexes.push(index);
-    else waiting.set(key, [index]);
-  });
-  const kept = new Set<number>();
-  const added: ProcessedPassage[] = [];
-  let last = -1;
-  // The stored index of the Passage before this one, as kept; null after an added one.
-  let before: number | null = -1;
-  for (const passage of passages) {
-    const indexes = waiting.get(passageKey(passage.text, passage.pageFrom, passage.pageTo));
-    while (indexes && indexes.length > 0 && (indexes[0] as number) <= last) indexes.shift();
-    const index = indexes?.shift();
-    if (index === undefined) {
-      added.push(passage);
-      before = null;
-      continue;
-    }
-    const row = stored[index] as StoredPassage;
-    kept.add(index);
-    if (
-      row.position !== passage.position ||
-      row.window_from !== passage.windowFrom ||
-      row.window_to !== passage.windowTo
-    ) {
-      db.run(
-        `UPDATE passages SET position = ?, window_from = ?, window_to = ?, updated_at = ?
-         WHERE seq = ?`,
-        [
-          BigInt(passage.position),
-          BigInt(passage.windowFrom),
-          BigInt(passage.windowTo),
-          at,
-          BigInt(row.seq),
-        ],
-      );
-    }
-    // Its own words are those past what it repeats of the Passage before it, which changed.
-    if (before !== index - 1) deps.indexAgain(row.seq, passage);
-    last = index;
-    before = index;
-  }
-  const dropped = stored.filter((_, index) => !kept.has(index)).map((row) => row.seq);
-  if (dropped.length > 0) {
-    db.run(
-      `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
-       WHERE seq IN (SELECT value FROM json_each(?))`,
-      [at, at, JSON.stringify(dropped)],
-    );
-  }
-  deps.insertPassages(added);
-  return dropped.length > 0 || added.length > 0;
 }

@@ -167,6 +167,13 @@ import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { createRefusedReads } from "./refusedReads";
+import {
+  forgetRestatedQuotes,
+  type RestatedHooks,
+  restatedQuotesOf,
+  restateQuotes,
+} from "./restatedQuotes";
+import { keepPdfsWithoutRunningLines } from "./runningLinesRead";
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
@@ -200,7 +207,7 @@ import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createStillReading } from "./stillReading";
-import { storeChanges } from "./storeChanges";
+import { recordReadAgain, storeChanges } from "./storeChanges";
 import { createStoredText } from "./storedText";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -496,7 +503,7 @@ export interface DocumentImage {
   type: string;
 }
 
-export interface DocumentsOptions {
+export interface DocumentsOptions extends RestatedHooks {
   db: Database;
   dataDir: string;
   /** Folders of IncarnaMind's own outside the data folder (`Paths.ownFolders`). */
@@ -1097,7 +1104,7 @@ export function createDocuments(options: DocumentsOptions) {
   /** Stored early, its file still there: a moved file's pages aren't being read. */
   const readingOn = (row: DocumentRow) => stillReading.early(row) && row.file_status !== "missing";
 
-  /** The last store of a version stored early (#3289). Run in a transaction. */
+  /** The last store of a version stored early (#3289), or read again (#5198). Run in a transaction. */
   function storeTheRest(
     row: DocumentRow,
     result: Extract<ProcessingResult, { outcome: "ready" }>,
@@ -1117,6 +1124,24 @@ export function createDocuments(options: DocumentsOptions) {
       status: () => indexedStatus(row) ?? "ready",
     });
     return { status: changed.status, replaced: false, changed: changed.passages };
+  }
+
+  /** Stores what the bytes a Document was read from read as now (#5198). Run in a transaction. */
+  function storeReadAgain(
+    row: DocumentRow,
+    result: Extract<ProcessingResult, { outcome: "ready" }>,
+    readHiddenSheets: boolean,
+    at: string,
+  ): Recorded {
+    const { contentHash, pages } = result;
+    const version = { documentId: row.id, contentHash };
+    const restated = restateQuotes(db, version, pages, options.citedQuotes?.(row.id) ?? [], at);
+    if (row.keywords_version < OWN_INDEX_CURRENT_SINCE) reindexPassages(row.id);
+    const recorded = storeTheRest(row, result, at);
+    recordReadAgain(db, row.id, { ...result, readHiddenSheets });
+    if (row.kind === "markdown") syncVaultAliases(db, row.id);
+    if (restated.length > 0) options.quotesRestated?.(version, pages, restated);
+    return recorded;
   }
 
   /**
@@ -1221,25 +1246,27 @@ export function createDocuments(options: DocumentsOptions) {
       if (result.outcome === "crashed" || result.outcome === "failed") {
         const kept = indexedStatus(row);
         if (kept !== null) {
-          const textKind =
-            row.kind === "text" ||
-            row.kind === "markdown" ||
-            row.kind === "csv" ||
-            row.kind === "html";
+          const same = result.outcome === "failed" && result.contentHash === row.content_hash;
           // On an upgrade of the exact same bytes, a ready text Document never fails or drops its
           // Passages due to a binary or misnamed refusal (#4032); advance its version so the
           // upgrade does not repeat.
           const sameBytesTextRefusal =
-            textKind &&
-            result.outcome === "failed" &&
-            (result.reason === "binary" || result.reason === "misnamed") &&
-            result.contentHash === row.content_hash;
-          if (sameBytesTextRefusal) {
+            ["text", "markdown", "csv", "html"].includes(row.kind) &&
+            same &&
+            (result.reason === "binary" || result.reason === "misnamed");
+          // Read again of the app's own accord, it keeps what it had: nobody asked (#5198).
+          const readAgain = job.unasked && row.processing_version < PROCESSING_VERSION;
+          if (sameBytesTextRefusal || readAgain) {
+            if (!sameBytesTextRefusal)
+              log.warn("documents.readAgainFailed", {
+                documentId: row.id,
+                outcome: result.outcome,
+              });
             db.run(
-              `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
-                 processing_version = ?, updated_at = ?
+              `UPDATE documents SET status = ?, processing_version = ?, updated_at = ?
+                 ${sameBytesTextRefusal ? ", failure_reason = NULL, failure_message = NULL" : ""}
                WHERE id = ?`,
-              [kept, BigInt(PROCESSING_VERSION), at, row.id],
+              [kept, BigInt(same ? PROCESSING_VERSION : row.processing_version), at, row.id],
             );
             return { status: kept, replaced: false };
           }
@@ -1314,15 +1341,22 @@ export function createDocuments(options: DocumentsOptions) {
           reindexPassages(row.id);
         }
       }
+      if (!unchanged || staged) reembedding.delete(job.documentId);
+      if (
+        result.outcome === "ready" &&
+        reread &&
+        !unchanged &&
+        !staged &&
+        row.processing_version >= HAN_CURRENT_SINCE
+      ) {
+        return storeReadAgain(row, result, job.readHiddenSheets === true, at);
+      }
       if (!unchanged && !staged) {
-        reembedding.delete(job.documentId);
         db.run(
           `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
            WHERE document_id = ? AND deleted_at IS NULL`,
           [at, at, job.documentId],
         );
-      } else if (staged) {
-        reembedding.delete(job.documentId);
       }
       if (result.outcome === "crashed") {
         db.run(
@@ -2401,6 +2435,7 @@ export function createDocuments(options: DocumentsOptions) {
   // name, which this version moved out of each Passage's keyword row (see
   // `NAME_INDEX_CURRENT_SINCE`), and that is rewritten in place below.
   db.transaction(() => {
+    keepPdfsWithoutRunningLines(db, now());
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL
@@ -3720,6 +3755,8 @@ export function createDocuments(options: DocumentsOptions) {
     rows,
     names,
     speakersOf,
+    restated: (documentId: string, contentHash: string) =>
+      restatedQuotesOf(db, documentId, contentHash),
     ids,
     hasDocumentOutside,
     upgradeKeywordIndex,
@@ -4425,6 +4462,7 @@ export function createDocuments(options: DocumentsOptions) {
           );
           collected++;
         }
+        forgetRestatedQuotes(db);
       });
       return collected;
     },
@@ -4457,6 +4495,7 @@ export function createDocuments(options: DocumentsOptions) {
           ]);
           textCopies.forgetDocument(id);
         }
+        forgetRestatedQuotes(db);
       });
       options.emitKept?.(keptCitationTexts());
     },
