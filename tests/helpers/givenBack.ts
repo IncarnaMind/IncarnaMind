@@ -16,6 +16,7 @@ export type Fault =
   | "no row group"
   | "not worked out"
   | "not found"
+  | "not named"
   | "place";
 
 export interface Finding {
@@ -199,4 +200,31 @@ export async function placeFindings(
       say("place", `quoted: ${citation?.check} ${JSON.stringify(citation?.location)}`);
   }
   return found;
+}
+
+/** What a workbook hides, against what the app names: its hidden sheets, and its rows hidden by hand. */
+export function hiddenFindings(
+  file: { hiddenSheets: readonly string[]; hiddenRows: Readonly<Record<string, number[]>> },
+  named: readonly string[],
+  pages: readonly Page[],
+): Finding[] {
+  const rows = (sheet: string) => [
+    ...new Set(
+      pages.flatMap(({ label }) => (label?.sheet === sheet ? (label.hiddenRows ?? []) : [])),
+    ),
+  ];
+  const say = (where: string, given: string, read: string): Finding[] =>
+    given === read ? [] : [{ fault: "not named", how: "hidden", where, given, read }];
+  return [
+    ...say("sheets", file.hiddenSheets.join(", "), named.join(", ")),
+    ...Object.entries(file.hiddenRows)
+      .filter(([sheet]) => !file.hiddenSheets.includes(sheet))
+      .flatMap(([sheet, hidden]) =>
+        say(
+          `${sheet}, rows`,
+          `${[...hidden].sort((a, b) => a - b)}`,
+          `${rows(sheet).sort((a, b) => a - b)}`,
+        ),
+      ),
+  ];
 }

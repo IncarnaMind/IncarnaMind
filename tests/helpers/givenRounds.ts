@@ -4,7 +4,7 @@ import type { CitationLocation, Core, Document } from "../../src/core";
 import { createTempDataFolder, startCore } from "./core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "./documents";
 import { unzip } from "./docx";
-import { cellFindings, labelFindings, placeFindings } from "./givenBack";
+import { cellFindings, hiddenFindings, labelFindings, placeFindings } from "./givenBack";
 import { givenCsv } from "./givenCsv";
 import { givenDeck } from "./givenDeck";
 import { givenHtml, givenMarkdown, givenPlainText } from "./givenPage";
@@ -102,6 +102,7 @@ const sheetRound = (kind: keyof typeof SHEETS, seeds: readonly number[]) =>
         findings: [
           ...cellFindings(given, pages),
           ...labelFindings(given, pages),
+          ...hiddenFindings(file, document.unreadParts?.hiddenSheets ?? [], pages),
           ...(await placeFindings(core, document.id, three(seed, numbers), pages)),
         ],
       };

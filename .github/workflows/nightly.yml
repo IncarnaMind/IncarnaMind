@@ -311,11 +311,37 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SENT_FILES_OFFICE: "1"
 
+  # New files each night, compared with what their maker put in them, one in ten of the Word files
+  # and workbooks printed to PDF by LibreOffice too (#5198). A failure names its seeds:
+  # GIVEN_FILES="<seed>:1" runs one again.
+  given-files:
+    name: Files read whole (${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: libreoffice-writer libreoffice-calc poppler-utils fonts-noto-cjk
+      - run: GIVEN_FILES="$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000)):400" npx vitest run tests/core/givenFiles.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          GIVEN_FILES_OFFICE: "1"
+
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
