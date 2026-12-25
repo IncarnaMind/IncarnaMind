@@ -116,6 +116,8 @@ const RESTARTS_WITHIN_MS = 5 * 60_000;
 const SWITCH_TOGETHER_MS = 10_000;
 /** Audio read back from disk goes to the engine this much at a time. */
 const CATCH_UP_CHUNK_MS = 20_000;
+/** Nothing from either source for longer than this ends a stretch of live transcription. */
+const NOTHING_CAME_MS = 60_000;
 /** The speed probe counts once this much audio has been decoded live. */
 const PROBE_MS = 30_000;
 /**
@@ -1818,6 +1820,37 @@ export function createTranscripts(options: TranscriptsOptions) {
     state.ending = done;
   }
 
+  function beginLive(state: State, offsetMs: number, callSound: () => boolean): void {
+    const live: Live = {
+      stream: `${state.meetingId}:${++streams}`,
+      engine: "local",
+      cloud: null,
+      choosing: options.cloud !== undefined,
+      tracks: createTracks(offsetMs),
+      streams: {},
+      microphoneStreams: 0,
+      finishing: [],
+      started: false,
+      unloaded: false,
+      held: [],
+      pushedMs: offsetMs,
+      doneMs: offsetMs,
+      heardMs: offsetMs,
+      pendingFrom: null,
+      waitedForModel: false,
+      backlogEnd: offsetMs,
+      callSound,
+    };
+    state.live = live;
+    state.fellBack = null;
+    state.problem = state.problem?.kind === "engine" ? state.problem : null;
+    state.state = "preparing";
+    options.speakers?.prepare();
+    if (options.cloud) choose(state, live, options.cloud);
+    else startEngine(state);
+    options.changed();
+  }
+
   function endLive(state: State, endMs: number): void {
     const live = state.live;
     if (!live) return;
@@ -1980,41 +2013,20 @@ export function createTranscripts(options: TranscriptsOptions) {
      */
     begin(meetingId: string, offsetMs: number, callSound: () => boolean): void {
       const state = load(meetingId);
-      if (afterStop(state) && !reopen(state)) return;
-      const live: Live = {
-        stream: `${meetingId}:${++streams}`,
-        engine: "local",
-        cloud: null,
-        choosing: options.cloud !== undefined,
-        tracks: createTracks(offsetMs),
-        streams: {},
-        microphoneStreams: 0,
-        finishing: [],
-        started: false,
-        unloaded: false,
-        held: [],
-        pushedMs: offsetMs,
-        doneMs: offsetMs,
-        heardMs: offsetMs,
-        pendingFrom: null,
-        waitedForModel: false,
-        backlogEnd: offsetMs,
-        callSound,
-      };
-      state.live = live;
-      state.fellBack = null;
-      state.problem = state.problem?.kind === "engine" ? state.problem : null;
-      state.state = "preparing";
-      options.speakers?.prepare();
-      if (options.cloud) choose(state, live, options.cloud);
-      else startEngine(state);
-      options.changed();
+      if (!afterStop(state) || reopen(state)) beginLive(state, offsetMs, callSound);
     },
 
     /** Samples from a source, starting at `atMs` in the Meeting's time. */
     hear(meetingId: string, source: AudioSource, samples: Int16Array, atMs: number): void {
       const state = states.get(meetingId);
       if (!state?.live) return;
+      const { tracks, callSound } = state.live;
+      // An hour nothing came in isn't read as an hour of silence: what comes after it is read on
+      // its own, as after a sleep.
+      if (atMs - tracks.endMs > NOTHING_CAME_MS && !tracks.microphonePaused) {
+        endLive(state, tracks.endMs);
+        beginLive(state, atMs, callSound);
+      }
       feed(state, state.live.tracks.add(source, samples, atMs));
       if (state.live?.callSound()) heardCall(state);
     },

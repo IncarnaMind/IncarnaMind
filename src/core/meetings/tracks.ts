@@ -175,6 +175,15 @@ export function createTracks(startMs: number) {
     get atMs(): number {
       return msAt(out);
     },
+
+    /** Where the newest audio ends, in the Meeting's time. */
+    get endMs(): number {
+      return msAt(newest);
+    },
+
+    get microphonePaused(): boolean {
+      return microphonePaused;
+    },
   };
 }
 

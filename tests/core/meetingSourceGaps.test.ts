@@ -13,7 +13,8 @@ import { createTempDataFolder, manualClock } from "../helpers/core";
 import { audioPartsOf, meetingNow, transcribingCore, until } from "../helpers/transcription";
 
 const SECOND = 1000;
-const DAY = 24 * 3600 * SECOND;
+const HOUR = 3600 * SECOND;
+const DAY = 24 * HOUR;
 const BOTH: ("microphone" | "system")[] = ["microphone", "system"];
 
 async function recordingCall() {
@@ -90,6 +91,33 @@ test.each([
     record(4 * SECOND);
   }
   expect(await gaps()).toEqual([{ fromMs: 6000, toMs: 11_000, reason: "stalled" }]);
+});
+
+// protects=a microphone plugged in again after hours is transcribed on, at its time; fails_when=the hours are read as silence, a gigabyte of it, or the lines after them are put before them
+test("what is said after two hours without any sound is at its time", async () => {
+  const dataDir = await createTempDataFolder();
+  const { core, clock, capture, record } = await transcribingCore(dataDir);
+  const { id } = await core.createMeeting();
+  await core.startMeeting({ meetingId: id, systemAudio: false });
+  record(6 * SECOND, ["microphone"]);
+  await until(core, id, (transcript) => transcript.lines >= 2);
+  capture.report("microphone", "ended");
+  clock.advance(2 * HOUR);
+  capture.report("microphone", "recording");
+  record(6 * SECOND, ["microphone"]);
+  await core.stopMeeting(id);
+  const { savedPath } = await until(core, id, ({ state }) => state === "saved");
+  const { cues, gaps } = readVtt(readFileSync(savedPath as string, "utf8"));
+  const back = 6 * SECOND + 2 * HOUR;
+  expect(gaps).toEqual([{ fromMs: 6 * SECOND, toMs: back, reason: "stalled" }]);
+  expect(cues.map(({ startMs }) => startMs >= back)).toEqual([
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+  ]);
 });
 
 // protects=a Meeting is as long as it lasted, and its audio is kept for the day that was promised, whatever the computer's clock is set to; fails_when=a clock set a day on during a call adds a day of silence to it, or its audio goes at once
