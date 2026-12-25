@@ -27,15 +27,17 @@ export function createWordPackageOpenings({
     log.error("word.package.openingNotStored", { mindId, reason: unsavedReason(error) });
   };
 
+  const setBack = (mindId: string): void => {
+    db.run(
+      "UPDATE word_packages SET openings = 0 WHERE mind_id = ? AND deleted_at IS NULL AND openings > 0",
+      [mindId],
+    );
+    open.delete(mindId);
+  };
+
   const countFromStart = (mindId: string): void => {
     try {
-      db.background(() =>
-        db.run(
-          "UPDATE word_packages SET openings = 0 WHERE mind_id = ? AND deleted_at IS NULL AND openings > 0",
-          [mindId],
-        ),
-      );
-      open.delete(mindId);
+      db.background(() => setBack(mindId));
     } catch (error) {
       notStored(mindId, error);
     }
@@ -64,9 +66,19 @@ export function createWordPackageOpenings({
         return false;
       }
     },
-    /** The app ends in good order: no package open now is what stopped it. */
+    /**
+     * The app ends in good order: no package open now is what stopped it. No later try can say so,
+     * so these writes wait for another program as long as the User's own.
+     */
     putAllOff(): void {
-      for (const mindId of [...open]) countFromStart(mindId);
+      for (const mindId of [...open]) {
+        try {
+          setBack(mindId);
+        } catch (error) {
+          notStored(mindId, error);
+          return;
+        }
+      }
     },
     /** Has the Note say that its import has stopped, or that it goes on. */
     sayStopped(mindId: string, stopped: boolean): void {

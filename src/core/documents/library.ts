@@ -53,7 +53,7 @@ import { folderIdFor } from "../folders";
 import { isRefusedWrite } from "../refusedWrites";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
 import { type BlockedWhy, blockedWhy, createBlockedFiles, openRefusal } from "./blockedFiles";
-import { createFilePlaces, onlyVaultDiffers, type VaultChange } from "./filePlaces";
+import { createFilePlaces, onlyVaultDiffers } from "./filePlaces";
 import {
   createIgnore,
   type FileIdentity,
@@ -95,7 +95,14 @@ import {
   savedAgain,
   suggestLayout,
 } from "./libraryHelpers";
-import { FILE_COLUMNS, type FileExchange, type FileRow, type LibraryOptions } from "./libraryTypes";
+import {
+  type Changes,
+  FILE_COLUMNS,
+  type FileExchange,
+  type FileRow,
+  type LibraryOptions,
+  noChanges,
+} from "./libraryTypes";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { createLinkedAgain } from "./linkedAgain";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
@@ -445,31 +452,6 @@ export function createLibrary(options: LibraryOptions) {
   };
 
   type StoredFile = { id: string; linkedFolderId: string | null };
-
-  /** Records what changed about a Document; the pass pushes it once at the end. */
-  interface Changes {
-    announced: Set<string>;
-    moved: Set<string>;
-    folders: Set<string>;
-    vaults: VaultChange[];
-    added?: (documentId: string) => void;
-    /** Documents back with their Linked folder, not announced yet. */
-    back: string[];
-    /** Runs a write. A pass is made again when one is refused: only the User's own wait for long. */
-    write: <T>(run: () => T) => T;
-    /** Told of a file that couldn't be queued again, instead of ending the look at it. */
-    notQueued?: (path: string) => void;
-  }
-
-  const noChanges = (added?: Changes["added"]): Changes => ({
-    announced: new Set(),
-    moved: new Set(),
-    folders: new Set(),
-    vaults: [],
-    back: [],
-    write: (run) => run(),
-    ...(added && { added }),
-  });
 
   /** Never waited for, in a pass or beside one: the file can be opened though it isn't read yet. */
   function stillQueued(row: FileRow, changes: Changes, contentHash?: string): void {
@@ -834,7 +816,9 @@ export function createLibrary(options: LibraryOptions) {
   }
 
   function announceBack(changes: Changes): void {
-    if (changes.back.length > 0) hooks.restored(changes.back.splice(0));
+    if (changes.back.length === 0) return;
+    changes.write(() => hooks.restored(changes.back));
+    changes.back = [];
   }
 
   /**
@@ -1002,8 +986,7 @@ export function createLibrary(options: LibraryOptions) {
 
   /** The Folders, events and statuses at the end of a pass. */
   function finish(changes: Changes, scanned: Set<string>): void {
-    let foldersChanged = false;
-    for (const id of changes.folders) if (syncFolders(id)) foldersChanged = true;
+    for (const id of changes.folders) if (syncFolders(id)) changes.refolded = true;
     for (const id of scanned) {
       const row = folderRow(id);
       if (!row) continue;
@@ -1035,18 +1018,22 @@ export function createLibrary(options: LibraryOptions) {
       }
     }
     watchSingles();
-    if (foldersChanged) hooks.foldersChanged();
+    if (changes.refolded) hooks.foldersChanged();
     for (const id of changes.announced) hooks.announce(id);
     if (changes.moved.size > 0) hooks.moved([...changes.moved]);
     announceFolders();
   }
+
+  /** What passes that were refused had stored and not told of: the next one tells of it. */
+  let untold: Changes | null = null;
 
   async function runPass(request: PassRequest): Promise<void> {
     if (closed) return;
     readAppsFolders();
     missingBefore = missingNow;
     missingNow = new Set();
-    const changes: Changes = { ...noChanges(), write: (run) => db.background(run) };
+    const changes = untold ?? { ...noChanges(), write: (run) => db.background(run) };
+    untold = changes;
     const linked = liveFolders();
     /** Documents looked at, by path, and files found there, by path. */
     const known = new Map<string, FileRow>();
@@ -1263,6 +1250,7 @@ export function createLibrary(options: LibraryOptions) {
     await writeVaults(changes);
     if (closed) return;
     changes.write(() => finish(changes, scanned));
+    untold = null;
   }
 
   // --- Trying again -----------------------------------------------------------

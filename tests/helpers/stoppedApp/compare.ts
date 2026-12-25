@@ -130,8 +130,12 @@ function partlyChecked(there: View, before: View, after: View | undefined, step?
   if (!note || !had) return there;
   const known = new Set([...had, ...(after?.notes[step.note]?.marks ?? [])]);
   const sentence = (mark: string) => mark.slice(mark.indexOf(": "));
-  const marked = new Set(note.marks.map(sentence));
-  const kept = had.every((each) => marked.has(sentence(each)));
+  const marked = note.marks.map(sentence);
+  const kept = had.every((each) => {
+    const at = marked.indexOf(sentence(each));
+    if (at >= 0) marked.splice(at, 1);
+    return at >= 0;
+  });
   if (!kept || !note.marks.every((each) => known.has(each))) return there;
   return { ...there, notes: { ...there.notes, [step.note]: { ...note, marks: had } } };
 }

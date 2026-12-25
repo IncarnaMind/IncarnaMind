@@ -14,6 +14,9 @@ interface Row {
   failure_message: string | null;
 }
 
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 export function createRefusedReads(deps: {
   db: Database;
   now: () => string;
@@ -26,8 +29,22 @@ export function createRefusedReads(deps: {
   /** What each is told to have failed with; null while the refusal may pass in a moment. */
   const refused = new Map<string, string | null>();
   const rest = createWriteRest(() => {
-    for (const id of [...refused.keys()]) deps.db.background(() => deps.readAgain(id));
+    try {
+      for (const id of [...refused.keys()]) deps.db.background(() => deps.readAgain(id));
+    } catch (error) {
+      if (!rest.passing()) sayFailed(error);
+      throw error;
+    }
   }, deps.reportError);
+
+  /** The refusal didn't pass in a moment: each it was held back for says so now. */
+  function sayFailed(error: unknown): void {
+    for (const [id, told] of refused) {
+      if (told !== null) continue;
+      refused.set(id, messageOf(error));
+      deps.announce(id);
+    }
+  }
 
   return {
     add(documentId: string, error: unknown): void {
@@ -37,7 +54,7 @@ export function createRefusedReads(deps: {
         rest.begin();
         return;
       }
-      const message = error instanceof Error ? error.message : String(error);
+      const message = messageOf(error);
       try {
         deps.db.run(
           `UPDATE documents SET status = ?, failure_reason = 'processing-error',

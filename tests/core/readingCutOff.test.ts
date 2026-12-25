@@ -18,6 +18,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { lockFor } from "../helpers/lockedDatabase";
 import { docxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 import { pptxOf } from "../helpers/pptx";
@@ -239,6 +240,24 @@ describe("A file being read as the app ends (#5195)", { timeout: 60_000 }, () =>
     const { core } = await reading(dataDir);
     await states(core, { Lease: "app-stopped" });
     core.close();
+  });
+
+  // protects=quitting as another program holds the database for a moment never counts against the file being read, however often; fails_when=the mark that it was open stays, and after two such quits it waits for Retry
+  test("goes on after quits during which another program holds the database", async () => {
+    const folder = await createSourceFolder();
+    let files = [await writeSourceFile(folder, "Lease.pdf", scanPdf())];
+    const dataDir = await createTempDataFolder();
+    for (const _ of [1, 2, 3]) {
+      const { core } = await reading(dataDir, files);
+      files = [];
+      await states(core, { Lease: "extracting" });
+      await lockFor(join(dataDir, DATABASE_FILE), 1_500);
+      core.close();
+    }
+    const again = await reading(dataDir);
+    again.release();
+    await states(again.core, { Lease: "ready" });
+    again.core.close();
   });
 
   // protects=files read together when the app crashed are read again one after another, after the others, so a second crash fails only the one at fault; fails_when=two of them are read at once, or before a file that was waiting; no_claim=a file that crashes the app only as its later scanned pages are read.

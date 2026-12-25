@@ -209,6 +209,22 @@ test("a lock of a second shows on no file being read", async () => {
   expect(statuses).not.toContain("failed");
 });
 
+// protects=files that can't be read because another program keeps hold of the database say so after some seconds, and are read once it lets go; fails_when=they stay "being read" for as long as it lasts, or wait for Retry afterwards
+test("a lock that lasts is said on the files it keeps from being read", async () => {
+  const files = await createTempDataFolder();
+  const paths = Array.from({ length: 3 }, (_, at) => join(files, `Tides ${at + 1}.md`));
+  for (const path of paths) await writeFile(path, "# Tides\n\nThe tide came in at the pier.\n");
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  const statuses = async () => (await core.listDocuments()).map(({ status }) => status);
+  await core.addDocuments(paths);
+  const free = lock(join(dataDir, DATABASE_FILE));
+  await expect.poll(statuses, { timeout: 20_000 }).toContain("failed");
+  free();
+  await expect.poll(statuses, { timeout: 20_000 }).toEqual(paths.map(() => "ready"));
+});
+
 // protects=files still waiting to be read open while another program holds the database, the app standing still for no more than a moment, and are read once it lets go; fails_when=each one opened holds the app for five seconds, fails to open, or is never read
 test("files that wait to be read open while another program holds the database", async () => {
   shortRests();
@@ -262,4 +278,39 @@ test("a folder's new files wait for another program without holding the app", as
       },
     )
     .toBe(names.length);
+}, 60_000);
+
+// protects=a file that is there again is shown so though the look at the files was refused a write after it; fails_when=it is shown as out of reach until something else about it changes
+test("what a refused look at the files had stored is told once the next one is over", async () => {
+  shortRests();
+  const files = await createTempDataFolder();
+  const paths = ["Neap", "Spring"].map((name) => join(files, `${name}.md`));
+  for (const path of paths) await writeFile(path, `# Tides\n\n${path} came in at the pier.\n`);
+  const dataDir = await createTempDataFolder();
+  const before = startCore(dataDir);
+  await before.addDocuments(paths);
+  const read = paths.map(() => "ready");
+  await expect
+    .poll(async () => (await before.listDocuments()).map(({ status }) => status))
+    .toEqual(read);
+  await before.close();
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  onTestFinished(() => db.close());
+  db.run("UPDATE documents SET file_status = 'unavailable'");
+  const order = db.all<{ id: string }>("SELECT id FROM documents WHERE deleted_at IS NULL");
+  const [first, last] = order.map(({ id }) => id);
+  db.exec(`CREATE TRIGGER refused BEFORE UPDATE ON documents WHEN NEW.id = '${last}'
+    BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+  const available = () =>
+    db
+      .all<{ id: string }>("SELECT id FROM documents WHERE file_status = 'available'")
+      .map(({ id }) => id);
+
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  const told = new Set<string>();
+  core.on("document.status", ({ id }) => told.add(id));
+  await expect.poll(available, { timeout: 20_000 }).toEqual([first]);
+  db.exec("DROP TRIGGER refused");
+  await expect.poll(() => [...told].sort(), { timeout: 20_000 }).toEqual([first, last].sort());
 }, 60_000);

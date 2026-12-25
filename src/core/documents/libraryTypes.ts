@@ -1,6 +1,7 @@
 import type { LinkedFolder } from "../api";
 import type { Folders } from "../folders";
 import type { Database } from "../storage";
+import type { VaultChange } from "./filePlaces";
 import type { FoundFile, OnlineOnlyCheck, StatIdentity } from "./files";
 import type { WatchFolder } from "./watcher";
 
@@ -114,3 +115,31 @@ export interface LibraryOptions extends OnlineOnlyCheck {
    */
   readsTimedByWriter(path: string): boolean;
 }
+
+/** What a look at files changed, told of once it is over. */
+export interface Changes {
+  announced: Set<string>;
+  moved: Set<string>;
+  folders: Set<string>;
+  /** Whether a Folder was made or taken away, not told yet. */
+  refolded: boolean;
+  vaults: VaultChange[];
+  added?: (documentId: string) => void;
+  /** Documents back with their Linked folder, not announced yet. */
+  back: string[];
+  /** Runs a write. A pass is made again when one is refused: only the User's own wait for long. */
+  write: <T>(run: () => T) => T;
+  /** Told of a file that couldn't be queued again, instead of ending the look at it. */
+  notQueued?: (path: string) => void;
+}
+
+export const noChanges = (added?: Changes["added"]): Changes => ({
+  announced: new Set(),
+  moved: new Set(),
+  folders: new Set(),
+  refolded: false,
+  vaults: [],
+  back: [],
+  write: (run) => run(),
+  ...(added && { added }),
+});
