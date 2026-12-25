@@ -79,7 +79,15 @@ export async function start(
     ],
     {
       stdio: ["ignore", "ignore", "pipe"],
-      env: { PATH: process.env.PATH, HOME: job.folder, TMPDIR: tmpdir(), NODE_NO_WARNINGS: "1" },
+      env: {
+        PATH: process.env.PATH,
+        HOME: job.folder,
+        USERPROFILE: job.folder,
+        TMPDIR: tmpdir(),
+        TEMP: tmpdir(),
+        SystemRoot: process.env.SystemRoot,
+        NODE_NO_WARNINGS: "1",
+      },
     },
   );
   let errors = "";
