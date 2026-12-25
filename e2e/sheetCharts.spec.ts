@@ -40,13 +40,18 @@ async function snap(window: Page, name: string): Promise<void> {
  */
 async function gridAlmostFits(app: ElectronApplication, window: Page): Promise<void> {
   const grid = window.getByTestId("viewer-grid");
-  const at = await grid.evaluate((element) => ({
+  const at = await grid.evaluate((element: HTMLElement) => ({
     width: innerWidth - ((element.offsetWidth - 48) % 64) + 2,
     height: innerHeight - ((element.offsetHeight - 24) % 20) + 2,
   }));
   await setWindowSize(app, window, at.width, at.height);
   await expect
-    .poll(() => grid.evaluate((element) => [element.offsetWidth % 64, element.offsetHeight % 20]))
+    .poll(() =>
+      grid.evaluate((element: HTMLElement) => [
+        element.offsetWidth % 64,
+        element.offsetHeight % 20,
+      ]),
+    )
     .toEqual([(48 + 2) % 64, (24 + 2) % 20]);
   const sizesDrawn = () =>
     grid.evaluate(async (element) => {
