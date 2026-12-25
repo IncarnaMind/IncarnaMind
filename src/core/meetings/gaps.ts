@@ -17,6 +17,9 @@ export function withGap(gaps: readonly TranscriptGap[], gap: TranscriptGap): Tra
   ];
 }
 
+/** Two devices' clocks part by up to this: after hours, one side's sound ends seconds before the other's. */
+const CLOCKS_APART = 3e-4;
+
 type Part = { source: AudioSource; offsetMs: number; durationMs: number };
 
 /**
@@ -55,8 +58,11 @@ function uncovered(range: Range, parts: readonly Part[], gaps: readonly Transcri
   }
   const without: Range[] = [];
   let at = range.fromMs;
-  for (const each of [...covered, { fromMs: range.toMs, toMs: range.toMs }]) {
-    const toMs = Math.min(each.fromMs, range.toMs);
+  const endMs = Math.max(...parts.map((part) => part.offsetMs + part.durationMs));
+  const apart = range.toMs - endMs < MIN_GAP_MS + range.toMs * CLOCKS_APART;
+  const end = apart ? Math.min(endMs, range.toMs) : range.toMs;
+  for (const each of [...covered, { fromMs: end, toMs: end }]) {
+    const toMs = Math.min(each.fromMs, end);
     if (toMs - at >= MIN_GAP_MS) without.push({ fromMs: at, toMs });
     at = Math.max(at, each.toMs);
   }

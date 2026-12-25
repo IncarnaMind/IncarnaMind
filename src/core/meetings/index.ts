@@ -121,8 +121,13 @@ const MAX_STRETCH_MS = 30_000;
 const DISCONTINUITY_MS = 1000;
 /** As much at once, by the capture's own stamps, is a gap in the sound: devices' clocks part slowly. */
 const SKIPPED_MS = 200;
-/** A slow clock's sound starts again where it belongs from here, under the second a gap is listed at: nothing is missing. */
-const SLOW_CLOCK_MS = 500;
+/**
+ * This far behind, a slow clock's sound starts again where it belongs in its next quiet moment, or
+ * at once from `most`: under the second a gap is listed at, as nothing is missing.
+ */
+const SLOW_CLOCK_MS = { least: 400, most: 900 };
+/** Quiet, on `loudness`'s scale: a microphone's own noise, and nobody speaking. */
+const QUIET = 0.15;
 
 /** How often a recording looks for a source that is open and gives no audio at all. */
 const NOTHING_HEARD_EVERY_MS = 1000;
@@ -624,7 +629,10 @@ export function createMeetings(options: MeetingsOptions) {
       const behindMs = at - (run.startMs + msOf(run.samples + samples.length));
       const skipped = capturedAt !== undefined && behindMs - run.behindMs > SKIPPED_MS;
       run.behindMs = behindMs;
-      const slowClock = capturedAt !== undefined && !skipped && behindMs > SLOW_CLOCK_MS;
+      const slowClock =
+        capturedAt !== undefined &&
+        !skipped &&
+        behindMs > (loudness(samples) < QUIET ? SLOW_CLOCK_MS.least : SLOW_CLOCK_MS.most);
       if (behindMs > DISCONTINUITY_MS || skipped || slowClock) {
         if (behindMs > DISCONTINUITY_MS && !slowClock) {
           stalledFrom = run.startMs + msOf(run.samples);
@@ -861,15 +869,11 @@ export function createMeetings(options: MeetingsOptions) {
     });
     screens?.pause(current.meetingId);
     options.onCapturingChange(false);
-    const audioEnd = Math.max(0, ...current.ends.values());
-    const length = Math.max(
-      meetingTime(current) - current.period.offsetMs,
-      audioEnd - current.period.offsetMs,
-    );
-    const endMs = current.period.offsetMs + length;
-    for (const source of current.due.keys()) {
-      nothingCaptured(current, source, overdueFrom(current, source, endMs), endMs);
-    }
+    // A fast clock's audio ends later than now: the other source isn't late for that.
+    const at = meetingTime(current);
+    for (const source of current.due.keys()) stopWaiting(current, source, at);
+    const endMs = Math.max(at, ...current.ends.values());
+    const length = endMs - current.period.offsetMs;
     transcripts?.end(current.meetingId, endMs);
     health.ended(current.meetingId);
     return length;

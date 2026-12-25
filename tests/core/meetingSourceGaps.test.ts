@@ -6,9 +6,10 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { AudioSink } from "../../src/core/adapters";
+import type { AudioSource } from "../../src/core/api";
 import type { Cue } from "../../src/core/documents/formats/vtt";
 import { readVtt } from "../../src/core/documents/formats/vtt";
-import { meetingFolder } from "../../src/core/meetings/audioFiles";
+import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { withoutAudio } from "../../src/core/meetings/gaps";
 import { alreadySaid, sentAlready } from "../../src/core/meetings/saidAlready";
@@ -202,7 +203,7 @@ test.each([1, -1])("the clock set a day off (%i) during a call changes nothing",
   expect(Date.parse(audio.expiresAt as string)).toBe(clock.now().getTime() + DAY);
 });
 
-// protects=a call on a device whose clock runs slow says nothing is missing; fails_when=the second it is behind after hours is listed as one the capture stalled in; no_claim=a device that skips
+// protects=a call on a device whose clock runs slow says nothing is missing, and its sound is put right between words; fails_when=the second it is behind after hours is listed as one the capture stalled in, or its sound starts again in the middle of speech; no_claim=a device that skips
 test.each(BOTH)("a slow clock of the %s isn't a gap in the call", async (slow) => {
   const dataDir = await createTempDataFolder();
   const clock = manualClock();
@@ -221,16 +222,35 @@ test.each(BOTH)("a slow clock of the %s isn't a gap in the call", async (slow) =
   });
   const { id } = await core.createMeeting();
   await core.startMeeting({ meetingId: id });
-  for (let each = 0; each < 25; each++) {
+  // It is behind after seconds as it is after hours.
+  for (let second = 0; second < 25; second++) {
     clock.advance(SECOND);
     for (const source of BOTH) {
-      const samples = tone(source === slow ? 14_400 : 16_000);
-      hear(source, samples, clock.now().getTime());
+      const samples = source === slow ? 15_200 : 16_000;
+      const quiet = source === slow && second === 11;
+      hear(source, quiet ? new Int16Array(samples) : tone(samples), clock.now().getTime());
     }
   }
   await core.stopMeeting(id);
   const { savedPath } = await until(core, id, ({ state }) => state === "saved");
   expect(readVtt(readFileSync(savedPath as string, "utf8")).gaps).toEqual([]);
+  const parts = listParts(meetingFolder(dataDir, id)).filter(({ source }) => source === slow);
+  expect(parts.map(({ offsetMs }) => offsetMs)).toEqual([50, 10_050, 11_050, 21_050]);
+});
+
+// protects=hours on two devices whose clocks part end with no gap, and one side's last part that wasn't saved is still one; fails_when=the seconds between the two sides' ends are listed; no_claim=clocks further apart than 300 ppm
+test("after three hours one side's sound may end two seconds before the other's", () => {
+  const end = 3 * HOUR;
+  const ended = (source: AudioSource, durationMs: number) => ({ source, offsetMs: 0, durationMs });
+  const missing = (systemMs: number) =>
+    withoutAudio(
+      { fromMs: end - 60 * SECOND, toMs: end },
+      [ended("microphone", end), ended("system", systemMs)],
+      [],
+      BOTH,
+    );
+  expect(missing(end - 2 * SECOND)).toEqual([]);
+  expect(missing(end - 10 * SECOND)).toEqual([{ fromMs: end - 10 * SECOND, toMs: end }]);
 });
 
 const line = (startMs: number, endMs: number, text: string, speaker = "Them"): Cue => ({
