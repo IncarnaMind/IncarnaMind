@@ -444,6 +444,28 @@ describe("a corrected Word file", () => {
     },
   );
 
+  // protects=a row the User made taller while an AI program's removal of it waits goes out with both (#5192); fails_when=the Word file can't be written, or the row has two sets of properties
+  test.each(["", "<w:trPr><w:cantSplit/></w:trPr>"])(
+    "keeps the new height of a row suggested to go, its properties %s",
+    async (trPr) => {
+      const body = table(QUAYS).replaceAll("<w:tr>", `<w:tr>${trPr}`) + paragraph("After.");
+      const { document, parts } = await sent({ body }, (client) => {
+        suggested(client, [{ kind: "rewrite", at: 0, text: withoutSouth }]);
+        editMind(client, (blocks) =>
+          blocks.map((block) =>
+            mapped(block, (node) =>
+              node.type === "tableRow" ? { ...node, attrs: { ...node.attrs, height: 80 } } : node,
+            ),
+          ),
+        );
+      });
+      const south = rowOf(document, "South");
+      expect(south).toMatch(/<w:trHeight [^>]*w:val="1200".*?<w:del [^>]*w:author="Codex"/s);
+      expect(south.match(/<w:trPr>/g)).toHaveLength(1);
+      expect(packageFaults(parts)).toEqual([]);
+    },
+  );
+
   /** The User's comment on the words with `on` in them. */
   const remarked = (client: MindClient, on: string) => {
     editMind(client, (blocks) =>

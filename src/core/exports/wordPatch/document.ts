@@ -91,6 +91,7 @@ import {
   patchSameShapeTableSizes,
   rebuiltRowProperties,
   rebuiltTableProperties,
+  sameTableShape,
 } from "./tableSize";
 import { withWordChanges } from "./wholeChanges";
 
@@ -1261,41 +1262,33 @@ export class DocumentPatch {
     const { element } = based;
     const baseRows = based.counterpart.node.content ?? [];
     const rows = counterpart.node.content ?? [];
-    const span = (cell: NodeJSON, name: string) =>
-      Math.max(Math.trunc(Number(cell.attrs?.[name])) || 1, 1);
-    const sameShape =
-      rows.length === baseRows.length &&
-      rows.every((row, r) => {
-        const baseCells = baseRows[r]?.content ?? [];
-        const cells = row.content ?? [];
-        return (
-          cells.length === baseCells.length &&
-          cells.every((cell, c) => {
-            const baseCell = baseCells[c] as NodeJSON;
-            return (
-              span(cell, "colspan") === span(baseCell, "colspan") &&
-              span(cell, "rowspan") === span(baseCell, "rowspan")
-            );
-          })
-        );
-      });
+    const sameShape = sameTableShape(baseRows, rows);
+    const { origins } = this.input.base;
+    const sizes = sameShape
+      ? patchSameShapeTableSizes(
+          this.text,
+          element,
+          baseRows,
+          rows,
+          (node) => origins.get(node),
+          isHeaderRow,
+        )
+      : [];
     const pendings = rows.map((row) => nodePendings(row, this.input.reading));
-    if (!sameShape || pendings.some((each) => each.inserted)) {
+    const taken = baseRows.flatMap((row, r) =>
+      this.input.review.rowTakenOut(origins.get(row), pendings[r] ?? {}),
+    );
+    // A row both resized and waiting to go has its properties written once, not patched twice.
+    const clash = taken.some(({ from }) =>
+      sizes.some((size) => from >= size.from && from <= size.to),
+    );
+    if (!sameShape || clash || pendings.some((each) => each.inserted)) {
       const text = this.rebuiltTable(counterpart, based);
       return [{ from: startOf(element), to: endOf(element), text }];
     }
-    const splices: Splice[] = patchSameShapeTableSizes(
-      this.text,
-      element,
-      baseRows,
-      rows,
-      (node) => this.input.base.origins.get(node),
-      isHeaderRow,
-    );
+    const splices: Splice[] = [...sizes, ...taken];
     rows.forEach((row, r) => {
       const baseRow = baseRows[r] as NodeJSON;
-      const { origins } = this.input.base;
-      splices.push(...this.input.review.rowTakenOut(origins.get(baseRow), pendings[r] ?? {}));
       (row.content ?? []).forEach((cell, c) => {
         const baseCell = (baseRow.content ?? [])[c] as NodeJSON;
         const tc = origins.get(baseCell);
