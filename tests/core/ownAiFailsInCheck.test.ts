@@ -65,8 +65,8 @@ describe("a Check the User's own program can't finish (#4995)", { timeout: 90_00
     await buildAgentShim();
   }, 60_000);
 
-  // protects=the windows read their lists of AIs again when a program goes from this computer or comes back (#5185); fails_when=a Note says its AI can't read it once that AI's program is back, until something else changes
-  it("tells the windows when the program asked has gone, and when it is back", async () => {
+  // protects=the windows read their lists of AIs again when a program is back on this computer, and aren't told when it goes, which would take a Note's input away as the User types (#5185); fails_when=a Note says its AI can't read it once that AI's program is back, until something else changes, or a look for a program that is gone changes the lists
+  it("tells the windows when the program asked is back, not when it has gone", async () => {
     const { adapter } = runner(judging({ drawn: [], bytes: [] }));
     let here = true;
     const { core, mindId } = await written(
@@ -81,13 +81,13 @@ describe("a Check the User's own program can't finish (#4995)", { timeout: 90_00
     });
 
     here = false;
-    await core.checkItem({ item });
-    expect(await Promise.all(lists)).toEqual([0]);
+    expect(await core.checkItem({ item })).toMatchObject({ start: { problem: "missing" } });
+    expect(lists).toEqual([]);
 
     here = true;
     for (const { id } of await core.listDocuments()) await core.deleteDocument(id);
     expect(await core.checkItem({ item })).toMatchObject({ start: { problem: "no-documents" } });
-    expect(await Promise.all(lists)).toEqual([0, 1]);
+    expect(await Promise.all(lists)).toEqual([1]);
   });
 
   // protects=a check a plan's limit cut is finished by another program the User presses: it is asked about what is left alone, the check record names each program beside its own results, and the User's default stays the program it was; fails_when=a result is asked twice or lost, the record names one program for all, or one press changes who checks the next Note

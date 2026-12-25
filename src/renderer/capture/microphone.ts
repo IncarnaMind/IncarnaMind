@@ -84,6 +84,11 @@ export function createMicrophone(device: MicrophoneDevice) {
       return queue(settle);
     },
 
+    /** Opens it if it is wanted and isn't open: its device was gone, and may be back. */
+    openIfWanted(): Promise<void> {
+      return queue(settle);
+    },
+
     /** The default input changed, or the device went: closed and opened again, if it is open and wanted. */
     reopen(isCurrent: () => boolean): Promise<void> {
       return queue(async () => {

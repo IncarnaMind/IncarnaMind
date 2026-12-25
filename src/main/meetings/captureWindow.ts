@@ -138,10 +138,6 @@ export function createCaptureWindows({ log, rendererUrl }: CaptureWindowOptions)
           if (event.level === "error")
             log.error("meeting.captureWindow", { message: event.message });
         });
-        contents.on("render-process-gone", (_event, details) => {
-          log.error("meeting.captureGone", { reason: details.reason });
-          for (const listener of gone) listener();
-        });
         const loaded = new Promise<void>((resolve, reject) => {
           contents.once("did-finish-load", () => resolve());
           contents.once("did-fail-load", (_event, code, description) =>
@@ -152,7 +148,14 @@ export function createCaptureWindows({ log, rendererUrl }: CaptureWindowOptions)
         });
         // Each user waits for it; one that gives up mustn't leave it unhandled.
         loaded.catch(() => undefined);
-        open = { window, users: 0, loaded, gone };
+        const opened = { window, users: 0, loaded, gone };
+        contents.on("render-process-gone", (_event, details) => {
+          log.error("meeting.captureGone", { reason: details.reason });
+          // Whoever records on opens another.
+          if (open === opened) open = null;
+          for (const listener of gone) listener();
+        });
+        open = opened;
       }
       const current = open;
       current.users++;

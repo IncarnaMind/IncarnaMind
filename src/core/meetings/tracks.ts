@@ -6,8 +6,10 @@
  * (./echo, #846), with the computer's sound as the reference, so what the
  * others say is in the computer's track only. Each source's samples are
  * placed where they belong; both tracks are let out together, a moment
- * behind the newest, so a source a little late still joins in. Samples later
- * than that go to disk only. A stretch a source doesn't cover is silence.
+ * behind the newest and never past what a source still giving audio has
+ * given: a device whose clock runs slower falls further behind the other all
+ * through a long call. Samples of one that had stopped, and come later than
+ * that, go to disk only. A stretch a source doesn't cover is silence.
  *
  * While the User has paused their microphone, no block carries a microphone
  * track: nothing is sent for it, not even silence.
@@ -22,12 +24,16 @@ const DELAY_MS = 300;
 const sampleAt = (ms: number) => Math.round((ms * MEETING_SAMPLE_RATE) / 1000);
 const msAt = (sample: number) => (sample * 1000) / MEETING_SAMPLE_RATE;
 
+const energyOf = (samples: Int16Array) => samples.reduce((sum, each) => sum + each * each, 0);
+
 export interface TrackedAudio {
   /** Where both tracks start, in the Meeting's time, and how long they last. */
   atMs: number;
   lengthMs: number;
   /** Null while the User has paused it. */
   microphone: Int16Array | null;
+  /** Where the microphone's track starts: after `atMs` when the User's pause ended within this. */
+  microphoneAtMs: number;
   /** The computer's sound; null while none has been heard: a Meeting in a room has none. */
   system: Int16Array | null;
 }
@@ -44,6 +50,10 @@ export function createTracks(startMs: number) {
   /** Made when the computer's sound first comes: until then there is no echo to take out. */
   let canceller: EchoCanceller | null = null;
   let microphonePaused = false;
+  /** The first sample the microphone may have, after the User's last pause. */
+  let microphoneFrom = out;
+  /** For each source still giving audio: where its audio ends, and how much the other gave since. */
+  const giving = new Map<AudioSource, { end: number; without: number }>();
 
   function room(end: number): void {
     const needed = end - out;
@@ -67,7 +77,11 @@ export function createTracks(startMs: number) {
       for (let i = 0; i < length; i++) {
         block[i] = Math.max(-32768, Math.min(32767, microphone[at + i] as number));
       }
-      microphone.set(canceller.cancel(block, out + at).subarray(0, length), at);
+      const cleaned = canceller.cancel(block, out + at);
+      // An echo that isn't there, as when the microphone was switched off, would put the others'
+      // voices on the User's track.
+      const kept = energyOf(cleaned) > energyOf(block) ? block : cleaned;
+      microphone.set(kept.subarray(0, length), at);
     }
     return microphone;
   }
@@ -83,10 +97,12 @@ export function createTracks(startMs: number) {
   function take(until: number): TrackedAudio | null {
     if (until <= out) return null;
     const count = until - out;
+    const paused = microphonePaused ? count : Math.min(count, Math.max(0, microphoneFrom - out));
     const audio = {
       atMs: msAt(out),
       lengthMs: msAt(count),
-      microphone: microphonePaused ? null : clipped(cleanMicrophone(count), count),
+      microphone: paused === count ? null : clipped(cleanMicrophone(count), count).slice(paused),
+      microphoneAtMs: msAt(out + paused),
       system: canceller ? clipped(system, count) : null,
     };
     for (const buffer of [system, microphone]) {
@@ -124,8 +140,17 @@ export function createTracks(startMs: number) {
     /** Adds a source's samples, as `put`, and returns what is ready to go, in whole blocks. */
     add(source: AudioSource, samples: Int16Array, atMs: number): TrackedAudio | null {
       put(source, samples, atMs);
-      const ready = newest - sampleAt(DELAY_MS) - out;
-      return take(out + Math.floor(ready / ECHO_BLOCK) * ECHO_BLOCK);
+      let until = newest - sampleAt(DELAY_MS);
+      for (const [other, given] of giving) {
+        if (other === source) continue;
+        given.without += samples.length;
+        if (given.without > sampleAt(DELAY_MS)) giving.delete(other);
+        else until = Math.min(until, given.end);
+      }
+      const end = sampleAt(atMs) + samples.length;
+      giving.set(source, { end, without: 0 });
+      until = Math.min(until, end);
+      return take(out + Math.floor((until - out) / ECHO_BLOCK) * ECHO_BLOCK);
     },
 
     /** Lets out everything heard. */
@@ -142,6 +167,7 @@ export function createTracks(startMs: number) {
       // when its first frame was heard late): that goes out later, without the microphone's track.
       const audio = take(Math.max(out, Math.min(newest, sampleAt(atMs))));
       microphonePaused = true;
+      giving.delete("microphone");
       return audio;
     },
 
@@ -150,16 +176,37 @@ export function createTracks(startMs: number) {
      * out now, without its track, and its samples are placed from here.
      */
     resumeMicrophone(atMs: number): TrackedAudio | null {
+      const at = sampleAt(atMs);
+      // The computer's track goes on over a pause it gave nothing in, or all after it is early.
+      if (canceller && at - newest > sampleAt(DELAY_MS)) {
+        room(at);
+        newest = at;
+      }
       const audio = take(newest);
       microphonePaused = false;
+      microphoneFrom = at;
       // With nothing else coming, nothing waited through the pause: carry on from here.
-      out = newest = Math.max(out, sampleAt(atMs));
+      if (!canceller) out = newest = Math.max(out, at);
       return audio;
     },
 
     /** Where the audio not yet let out starts, in the Meeting's time. */
     get atMs(): number {
       return msAt(out);
+    },
+
+    /** Where the newest audio ends, in the Meeting's time. */
+    get endMs(): number {
+      return msAt(newest);
+    },
+
+    get microphonePaused(): boolean {
+      return microphonePaused;
+    },
+
+    /** Whether the computer's sound has a track: it came at least once. */
+    get hasSystem(): boolean {
+      return canceller !== null;
     },
   };
 }

@@ -67,6 +67,7 @@
     "eval:meetings:words": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs eval/meetings/pickWords.ts",
     "eval:speakers": "vitest run --config eval/speakers/vitest.config.ts",
     "eval:score": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON eval/score.ts",
+    "stress:calls:window": "playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/meetings/captureWindow.stress.ts",
     "stress:check": "playwright test -c eval/stress-check/playwright.config.ts eval/stress-check/check.stress.spec.ts",
     "stress:check:export": "playwright test -c eval/stress-check/playwright.config.ts eval/stress-check/exportAndRef.stress.spec.ts",
     "stress:check:ui": "playwright test -c eval/stress-check/playwright.config.ts eval/stress-check/uiCapture.stress.spec.ts",

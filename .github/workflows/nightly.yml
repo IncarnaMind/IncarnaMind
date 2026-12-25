@@ -257,6 +257,12 @@ jobs:
         env:
           STRAY_CASES: "60"
           STRAY_SEED: ${{ github.run_number }}
+      # Calls whose every word is known, others each night (#5203): a failure names the seed.
+      - run: npx vitest run tests/core/keptCalls.test.ts
+        if: ${{ !cancelled() }}
+        env:
+          CALLS: "110"
+          CALL_SEED: ${{ github.run_number }}
       # The app stopped at other seeded moments each night (#5195): a failure names the day and the case.
       - run: npx vitest run tests/core/stoppedApp.test.ts
         if: ${{ !cancelled() }}

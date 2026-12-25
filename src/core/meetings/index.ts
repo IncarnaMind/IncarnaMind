@@ -91,6 +91,7 @@ import { type CandidateReviewScope, candidateReviewUnavailable } from "./candida
 import type { CaptureHealthRecords } from "./health";
 import type { StoredMeetingSummary } from "./liveSummary";
 import type { StoredMeetingFill } from "./ownAiTemplate";
+import { type Run, take } from "./runs";
 import type { SharedScreens } from "./screens";
 import { OPEN, openSourceState, samplesIn } from "./sourceStates";
 import {
@@ -118,6 +119,15 @@ const MAX_STRETCH_MS = 30_000;
 
 /** Samples arriving this much later than the ones before them could have: a new run starts where they belong. */
 const DISCONTINUITY_MS = 1000;
+/** As much at once, by the capture's own stamps, is a gap in the sound: devices' clocks part slowly. */
+const SKIPPED_MS = 200;
+/**
+ * This far behind, a slow clock's sound starts again where it belongs in its next quiet moment, or
+ * at once from `most`: under the second a gap is listed at, as nothing is missing.
+ */
+const SLOW_CLOCK_MS = { least: 400, most: 900 };
+/** Quiet, on `loudness`'s scale: a microphone's own noise, and nobody speaking. */
+const QUIET = 0.15;
 
 /** How often a recording looks for a source that is open and gives no audio at all. */
 const NOTHING_HEARD_EVERY_MS = 1000;
@@ -189,22 +199,13 @@ function storedFillOf(row: Pick<MeetingRow, "fill">): StoredFill | null {
   }
 }
 
-/** One source's samples since its run began: what is saved, and what waits to fill a part. */
-interface Run {
-  /** Where the run starts, in the Meeting's time. */
-  startMs: number;
-  /** Samples in it so far, saved or waiting. */
-  samples: number;
-  saved: number;
-  waiting: Int16Array[];
-  waitingSamples: number;
-}
-
 /** The Meeting whose audio is being captured now. */
 interface Live {
   meetingId: string;
   folder: string;
   period: Period;
+  /** When the stretch began, on the capture's own clock. */
+  startedAt: number;
   session: CaptureSession | null;
   sources: Record<AudioSource, MeetingSourceState>;
   runs: Map<AudioSource, Run>;
@@ -551,32 +552,10 @@ export function createMeetings(options: MeetingsOptions) {
     );
   }
 
-  const timeOf = (current: Live, wallMs: number) =>
-    current.period.offsetMs + (wallMs - Date.parse(current.period.start));
-  const meetingTime = (current: Live) => timeOf(current, clock());
+  const elapsed = () => capture?.elapsed?.() ?? clock();
+  const meetingTime = (current: Live) => current.period.offsetMs + (elapsed() - current.startedAt);
 
   // ---- Audio to disk ----
-
-  /** Takes the first `count` samples waiting in a run. */
-  function take(run: Run, count: number): Int16Array {
-    const out = new Int16Array(count);
-    let filled = 0;
-    while (filled < count) {
-      const first = run.waiting[0] as Int16Array;
-      const needed = count - filled;
-      if (first.length <= needed) {
-        out.set(first, filled);
-        filled += first.length;
-        run.waiting.shift();
-      } else {
-        out.set(first.subarray(0, needed), filled);
-        run.waiting[0] = first.subarray(needed);
-        filled += needed;
-      }
-    }
-    run.waitingSamples -= count;
-    return out;
-  }
 
   function savePart(current: Live, source: AudioSource, run: Run, samples: Int16Array): void {
     const offsetMs = run.startMs + msOf(run.saved);
@@ -637,7 +616,8 @@ export function createMeetings(options: MeetingsOptions) {
     // as it closes the microphone), when only what was captured since counts. A stamp later than
     // the arrival is a clock that is off, so the arrival counts instead.
     const arrived = meetingTime(current);
-    const at = capturedAt === undefined ? arrived : Math.min(arrived, timeOf(current, capturedAt));
+    const waitedMs = capturedAt === undefined ? 0 : Math.max(0, clock() - capturedAt);
+    const at = arrived - waitedMs;
     const samples = source === "microphone" ? capturedSinceResumed(current, heard, at) : heard;
     if (samples.length === 0) return;
     let run = current.runs.get(source);
@@ -645,15 +625,27 @@ export function createMeetings(options: MeetingsOptions) {
     let unheard = 0;
     // Samples captured much later than the run could have produced them (a device changed, the
     // capture stalled) start a new run where they belong, so the parts keep the right times.
-    if (run && at - (run.startMs + msOf(run.samples + samples.length)) > DISCONTINUITY_MS) {
-      stalledFrom = run.startMs + msOf(run.samples);
-      endRun(current, source);
-      run = undefined;
+    if (run) {
+      const behindMs = at - (run.startMs + msOf(run.samples + samples.length));
+      const skipped = capturedAt !== undefined && behindMs - run.behindMs > SKIPPED_MS;
+      run.behindMs = behindMs;
+      const slowClock =
+        capturedAt !== undefined &&
+        !skipped &&
+        behindMs > (loudness(samples) < QUIET ? SLOW_CLOCK_MS.least : SLOW_CLOCK_MS.most);
+      if (behindMs > DISCONTINUITY_MS || skipped || slowClock) {
+        if (behindMs > DISCONTINUITY_MS && !slowClock) {
+          stalledFrom = run.startMs + msOf(run.samples);
+        }
+        endRun(current, source);
+        run = undefined;
+      }
     }
     if (!run) {
       const ends = current.ends.get(source) ?? current.period.offsetMs;
       run = {
         startMs: Math.max(ends, current.period.offsetMs, at - msOf(samples.length)),
+        behindMs: 0,
         samples: 0,
         saved: 0,
         waiting: [],
@@ -666,9 +658,6 @@ export function createMeetings(options: MeetingsOptions) {
         stalledFrom ?? overdueFrom(current, source, run.startMs),
         run.startMs,
       );
-      if (source === "system" && stalledFrom !== null && unheard > 0) {
-        transcripts?.captureStalled(current.meetingId, stalledFrom, run.startMs);
-      }
     }
     const quiet = samples.every((sample) => sample === 0);
     const silentFor = samplesIn(unheard) + samples.length;
@@ -684,7 +673,8 @@ export function createMeetings(options: MeetingsOptions) {
     run.waiting.push(samples);
     run.waitingSamples += samples.length;
     run.samples += samples.length;
-    current.due.set(source, run.startMs + msOf(run.samples));
+    const heardTo = run.startMs + msOf(run.samples);
+    current.due.set(source, capturedAt === undefined ? heardTo : Math.max(heardTo, at));
     while (run.waitingSamples >= PART_SAMPLES) {
       savePart(current, source, run, take(run, PART_SAMPLES));
     }
@@ -717,8 +707,7 @@ export function createMeetings(options: MeetingsOptions) {
       atMs: fromMs,
       durationMs: toMs - fromMs,
     });
-    // The User's own words are what a stretch without the microphone loses, at the start too.
-    if (source === "microphone") transcripts?.captureStalled(current.meetingId, fromMs, toMs);
+    transcripts?.captureStalled(current.meetingId, source, fromMs, toMs);
     return toMs - fromMs;
   }
 
@@ -774,16 +763,17 @@ export function createMeetings(options: MeetingsOptions) {
     if (live !== current) return;
     // "Recording" again is a new track (the default microphone changed): its samples start a run
     // where they arrive, however short the gap, to stay in step with the computer's sound (#846).
-    // A source that had been giving audio starts its wait again with the new track; one that
-    // never gave any keeps the wait it has.
+    // Its audio is still due from where it stopped: by the new track, by a device that comes back
+    // later, or never. The computer's sound that ends before any came was refused: nothing is due.
     const at = meetingTime(current);
-    if (current.runs.has(source) || state !== "recording") stopWaiting(current, source, at);
-    endRun(current, source);
     const microphone = source === "microphone";
+    const refused = !microphone && !current.runs.has(source) && !current.ends.has(source);
+    if (state === "waiting" || (state !== "recording" && refused)) stopWaiting(current, source, at);
+    endRun(current, source);
     const paused = microphone && microphonePausedAt.has(current.meetingId);
     if (microphone && state !== "recording") current.micWaitFrom = null;
-    if (state === "recording" && !paused && !current.due.has(source)) {
-      current.due.set(source, at);
+    if (state === "recording" && !paused) {
+      if (!current.due.has(source)) current.due.set(source, at);
       if (microphone) current.micWaitFrom ??= at;
     }
     const waiting = current.sources[source];
@@ -810,6 +800,7 @@ export function createMeetings(options: MeetingsOptions) {
       meetingId: row.id,
       folder: folderOf(row.id),
       period,
+      startedAt: elapsed() - (clock() - Date.parse(period.start)),
       session: null,
       sources: {
         microphone: "starting",
@@ -878,15 +869,11 @@ export function createMeetings(options: MeetingsOptions) {
     });
     screens?.pause(current.meetingId);
     options.onCapturingChange(false);
-    const audioEnd = Math.max(0, ...current.ends.values());
-    const length = Math.max(
-      clock() - Date.parse(current.period.start),
-      audioEnd - current.period.offsetMs,
-    );
-    const endMs = current.period.offsetMs + length;
-    for (const source of current.due.keys()) {
-      nothingCaptured(current, source, overdueFrom(current, source, endMs), endMs);
-    }
+    // A fast clock's audio ends later than now: the other source isn't late for that.
+    const at = meetingTime(current);
+    for (const source of current.due.keys()) stopWaiting(current, source, at);
+    const endMs = Math.max(at, ...current.ends.values());
+    const length = endMs - current.period.offsetMs;
     transcripts?.end(current.meetingId, endMs);
     health.ended(current.meetingId);
     return length;
@@ -897,8 +884,14 @@ export function createMeetings(options: MeetingsOptions) {
     const periods = periodsOf(row);
     const open = periods.at(-1);
     if (!open || open.durationMs !== null) return periods;
-    open.durationMs =
-      live?.meetingId === row.id ? end(live) : Math.max(0, clock() - Date.parse(open.start));
+    if (live?.meetingId === row.id) {
+      open.durationMs = end(live);
+      // The computer's clock was set meanwhile: the day the audio is kept counts from now.
+      const start = clock() - open.durationMs;
+      if (Math.abs(start - Date.parse(open.start)) > DISCONTINUITY_MS) {
+        open.start = new Date(start).toISOString();
+      }
+    } else open.durationMs = Math.max(0, clock() - Date.parse(open.start));
     open.endedBy = endedBy;
     return periods;
   }
@@ -1994,10 +1987,9 @@ export function createMeetings(options: MeetingsOptions) {
         endMicrophonePause(row.id, atMs);
         if (capturing) {
           transcripts?.microphoneResumed(row.id, atMs);
-          if (OPEN.has(capturing.sources.microphone)) {
-            capturing.due.set("microphone", atMs);
-            capturing.micWaitFrom = atMs;
-          }
+          const open = OPEN.has(capturing.sources.microphone);
+          if (open || capturing.ends.has("microphone")) capturing.due.set("microphone", atMs);
+          if (open) capturing.micWaitFrom = atMs;
           capturing.session?.setMicrophone(true);
         }
         log.info("meeting.microphoneResumed", { meetingId: row.id });

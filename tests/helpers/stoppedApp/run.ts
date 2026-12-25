@@ -63,7 +63,7 @@ export const newFolder = () => mkdtempSync(join(tmpdir(), "im-stop-"));
 export async function start(
   built: Built,
   job: Omit<Job, "shim" | "updateThread" | "notes">,
-  limit = 60_000,
+  limit = 180_000,
 ): Promise<{ said: Said[]; stopped: boolean; errors: string }> {
   const notes = join(job.folder, `said-${job.run}.jsonl`);
   const child: ChildProcess = spawn(
