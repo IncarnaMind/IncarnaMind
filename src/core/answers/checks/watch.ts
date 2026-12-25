@@ -54,7 +54,7 @@ import { currentTask } from "../../runs/current";
 import { sentencesToWatch } from "./checkedWords";
 import { askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
-import { landResult, viewKept } from "./landingKeep";
+import { landResult, takeWatchedViewsBack, viewKept } from "./landingKeep";
 import {
   type CheckOutcome,
   type CheckRuns,
@@ -655,10 +655,13 @@ export function createContradictionWatch(options: WatchOptions) {
       },
       signal: AbortSignal,
     ): Promise<CheckSentencesResult> {
-      const ready = plan(input.mindId, [{ from: input.from, to: input.to }, ...(input.more ?? [])]);
+      const stretches = [{ from: input.from, to: input.to }, ...(input.more ?? [])];
+      const ready = plan(input.mindId, stretches);
       if (ready.kind !== "ready") return ready;
       const model = await options.prepare(input.model ?? options.defaultModel());
       if (!model.ok) return model.result;
+      if (signal.aborted) return { kind: "cancelled" };
+      content.edit(input.mindId, (blocks) => takeWatchedViewsBack(blocks, stretches));
       const outcome = await check(input.mindId, input.requestId, ready, model.prepared, signal);
       if (signal.aborted) return { kind: "cancelled" };
       return {

@@ -288,12 +288,12 @@ test("taking a view back leaves what each part of the sentence found", async () 
     checkWithParts(check, [
       {
         ...pendingPart({ span: { start: 0, end: FERRY.length }, kind: "fact" }),
-        verdict: "contradicted",
-        says: "The ferry carries 214.",
+        verdict: "unsupported",
       },
     ]),
   );
   const found = await checksIn(it.client);
+  expect(found).toEqual({ [FERRY]: "unsupported" });
   await keep(it.client, FERRY);
   expect(await checksIn(it.client)).toEqual({ [FERRY]: "kept" });
   it.client.doc.transact(() => takeViewsBack(it.client.blocks, figures));

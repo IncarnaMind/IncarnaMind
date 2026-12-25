@@ -2,7 +2,7 @@ import type * as Y from "yjs";
 import { keepRecordCites } from "../../../shared/claimChecks";
 import { checkWithParts, judgedWhole, keepCheckAsView } from "../../../shared/claimParts";
 import { sameWords } from "../../../shared/raisedWords";
-import type { ClaimCheckAttributes } from "../../api";
+import type { ClaimCheckAttributes, TextStretch } from "../../api";
 import { askedOf } from "./checkingMark";
 import {
   everySentence,
@@ -11,6 +11,7 @@ import {
   markSentence,
   marksOfElement,
   type SelectedSentence,
+  selectedSentences,
   updateChecks,
 } from "./sentences";
 
@@ -83,6 +84,9 @@ function withoutViews(check: ClaimCheckAttributes): ClaimCheckAttributes {
   };
 }
 
+const dropViews = (blocks: Y.XmlFragment, marks: readonly MarkedSentence[]) =>
+  updateChecks(blocks, new Set(marks.map(({ check }) => check.id)), withoutViews);
+
 /**
  * Check again on chosen figures where the User's own AI checks the whole Note, which starts no
  * mark of theirs first: their sentences are kept no more (#5185).
@@ -97,5 +101,15 @@ export function takeViewsBack(blocks: Y.XmlFragment, figureIds: readonly string[
       (check.figures?.some((figure) => figureIds.includes(figure.id)) ||
         chosen.some((each) => each.element === element && each.from < to && each.to > from)),
   );
-  updateChecks(blocks, new Set(kept.map(({ check }) => check.id)), withoutViews);
+  dropViews(blocks, kept);
+}
+
+/** Check again on contradictions the watch found, which starts no mark first either (#5185). */
+export function takeWatchedViewsBack(blocks: Y.XmlFragment, at: readonly TextStretch[]): void {
+  const found = selectedSentences(blocks, at);
+  if (!found.ok) return;
+  const kept = found.sentences
+    .flatMap(marksAt)
+    .filter(({ check }) => check.action === "contradiction-watch" && holdsView(check));
+  dropViews(blocks, kept);
 }
