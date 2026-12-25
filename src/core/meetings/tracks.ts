@@ -24,6 +24,8 @@ const DELAY_MS = 300;
 const sampleAt = (ms: number) => Math.round((ms * MEETING_SAMPLE_RATE) / 1000);
 const msAt = (sample: number) => (sample * 1000) / MEETING_SAMPLE_RATE;
 
+const energyOf = (samples: Int16Array) => samples.reduce((sum, each) => sum + each * each, 0);
+
 export interface TrackedAudio {
   /** Where both tracks start, in the Meeting's time, and how long they last. */
   atMs: number;
@@ -71,7 +73,11 @@ export function createTracks(startMs: number) {
       for (let i = 0; i < length; i++) {
         block[i] = Math.max(-32768, Math.min(32767, microphone[at + i] as number));
       }
-      microphone.set(canceller.cancel(block, out + at).subarray(0, length), at);
+      const cleaned = canceller.cancel(block, out + at);
+      // An echo that isn't there, as when the microphone was switched off, would put the others'
+      // voices on the User's track.
+      const kept = energyOf(cleaned) > energyOf(block) ? block : cleaned;
+      microphone.set(kept.subarray(0, length), at);
     }
     return microphone;
   }

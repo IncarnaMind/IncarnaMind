@@ -10,6 +10,7 @@ import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { alreadySaid, sentAlready } from "../../src/core/meetings/saidAlready";
 import { createTracks, type TrackedAudio } from "../../src/core/meetings/tracks";
 import { createTempDataFolder, manualClock } from "../helpers/core";
+import { random } from "../helpers/random";
 import { audioPartsOf, meetingNow, transcribingCore, until } from "../helpers/transcription";
 
 const SECOND = 1000;
@@ -59,6 +60,23 @@ test("a source that stops holds the other back for a moment only", () => {
   tracks.add("microphone", tone(1600), 0);
   const out = Array.from({ length: 10 }, (_, each) => tracks.add("system", tone(1600), each * 100));
   expect(heard(out, "system")).toBeGreaterThanOrEqual(1600 * 6);
+});
+
+// protects=a microphone switched off during a call on speakers stays silent on the User's track; fails_when=the echo it no longer hears is taken out of nothing, and the others' voices are read as the User's
+test("a microphone that hears nothing any more gives nothing, whatever the others say", () => {
+  const tracks = createTracks(0);
+  const { next } = random(5203);
+  const voice = Int16Array.from({ length: 16_000 * 8 }, () => (next() - 0.5) * 8000);
+  const out: (TrackedAudio | null)[] = [];
+  for (let at = 0; at < voice.length; at += 1600) {
+    const said = voice.subarray(at, at + 1600);
+    out.push(tracks.add("system", said, at / 16));
+    const echo = said.map((sample) => (at < voice.length / 2 ? sample / 2 : 0));
+    out.push(tracks.add("microphone", echo, at / 16));
+  }
+  const after = out.filter((block) => block !== null && block.atMs >= 4000 + 16);
+  expect(heard(after, "system")).toBeGreaterThan(16_000 * 3);
+  expect(heard(after, "microphone")).toBe(0);
 });
 
 // protects=the microphone's words stay at their times and in the Transcript after a short gap in its sound; fails_when=a gap under a second moves everything the microphone hears after it
