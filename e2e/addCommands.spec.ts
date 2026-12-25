@@ -115,7 +115,7 @@ test("⌘K finds Add Documents… and Link a folder… by name, and each opens w
     await window.keyboard.press("Enter");
     const dialog = window.getByTestId("link-folder-dialog");
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
+    await expect(dialog.getByTestId("link-folder-files")).toBeVisible({ timeout: 15_000 });
     await confirmLink(dialog);
     await openLinkedFolder(window, "Carriers");
     await expect(linkedFolderRow(window, "Carriers")).toBeVisible();
@@ -139,7 +139,7 @@ test("Cancel on Link a folder… gives the focus back to the Note, so typing goe
     await expect(commandItem(window, "linkedFolder.add")).toBeVisible();
     await window.keyboard.press("Enter");
     const dialog = window.getByTestId("link-folder-dialog");
-    await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
+    await expect(dialog.getByTestId("link-folder-files")).toBeVisible({ timeout: 15_000 });
     await pointAndClick(window, dialog.getByRole("button", { name: "Cancel" }));
     await expect(dialog).toHaveCount(0);
 

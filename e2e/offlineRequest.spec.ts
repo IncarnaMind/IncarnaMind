@@ -8,6 +8,7 @@ import {
   acceptPlainTextKeys,
   checkNote,
   claudeCodeInHome,
+  coreOf,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -258,7 +259,7 @@ test("a program that quits during a request shows stopped before it finished wit
   }
 });
 
-// protects=a question to an AI program that was uninstalled offers the way to another one, as a check does (#5142); fails_when=the line only says it isn't installed, or its press opens no Settings
+// protects=a question to an AI program that was uninstalled offers the way to another one, as a check does (#5142); fails_when=the line only says it isn't installed, its press opens no Settings, or the input goes with the words typed once the app looks for the program
 test("a question to a program that was uninstalled offers Open Settings, in English and Chinese", async () => {
   await claudeCodeInHome(home);
   const { app, window } = await launchApp(dataDir, { home, ownAi: programAt(bin, "claude") });
@@ -270,6 +271,15 @@ test("a question to a program that was uninstalled offers Open Settings, in Engl
     await rm(programAt(bin, "claude"));
     await pointAndClick(window, group.getByTestId("note-ask-input"));
     await window.keyboard.type("How many ship calls were there?");
+    // The second look ends after what the window reads again because of the first.
+    const looks = await (await coreOf(window)).evaluate(async (core) => [
+      await core.ownAiRunsHere(),
+      await core.ownAiRunsHere(),
+    ]);
+    for (const here of looks) expect(here).not.toContain("claude-code");
+    await expect(group.getByTestId("note-ask-input")).toHaveValue(
+      "How many ship calls were there?",
+    );
     await window.keyboard.press("Enter");
     const open = group.getByTestId("note-ask-open-settings");
     await expect(open).toHaveText("Open Settings", { timeout: 30_000 });

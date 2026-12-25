@@ -1991,7 +1991,8 @@ export async function previewLink(
   }
   const dialog = window.getByTestId("link-folder-dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
+  // Windows is asked which small files are online-only, for up to 10 s (`cloudPlaceholders.ts`).
+  await expect(dialog.getByTestId("link-folder-files")).toBeVisible({ timeout: 15_000 });
   return dialog;
 }
 
