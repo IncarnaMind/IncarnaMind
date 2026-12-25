@@ -259,6 +259,8 @@ export const REFUSED_WRITE = /^failed: \S+ .*(?:disk is full|no space left|is lo
 const STOPPED_TWICE = /^failed: app-stopped /;
 /** A request that couldn't go on says why, in the Note's conversation. */
 const FAILED_REQUEST = /^(.*) → failed \(\S+\): /;
+/** One answered without the User's files says that they couldn't be given to the AI. */
+const WITHOUT_FILES = / → landed \(files-unavailable\): /;
 
 /** A view without what the app says went wrong, and rightly so, taken out of what is `there`. */
 export function withoutSaid(view: View, there: View, said: readonly RegExp[]): View {
@@ -278,9 +280,11 @@ export function withoutSaid(view: View, there: View, said: readonly RegExp[]): V
         files.includes(name) ? { ...each, status: "said", text: "" } : each,
       ]),
     ),
-    requests: view.requests.filter(
-      (each) => !requests.some((asked) => each.startsWith(`${asked} → `)),
-    ),
+    requests: view.requests
+      .filter((each) => !requests.some((asked) => each.startsWith(`${asked} → `)))
+      .map((each) =>
+        said.includes(REFUSED_WRITE) ? each.replace(WITHOUT_FILES, " → landed: ") : each,
+      ),
   };
 }
 
