@@ -59,9 +59,10 @@ const check =
       const texts = new Map(
         (given.sentences as { n: number; text: string }[]).map(({ n, text }) => [n, text]),
       );
-      for (const { n, verdict } of results)
-        if (verdict === "supported") said.supported.add(texts.get(n) ?? "");
-      const got = await talk.call("report_check", { mindId, task: given.task, results });
+      const got = await talk.call("report_check", { mindId, task: given.task, results }, () => {
+        for (const { n, verdict } of results)
+          if (verdict === "supported") said.supported.add(texts.get(n) ?? "");
+      });
       if (got.refused && ++said.refusals > 3) break;
       given = got.refused ? (await talk.call("check_mind_yourself", { mindId })).given : got.given;
     }

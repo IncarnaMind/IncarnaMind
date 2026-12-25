@@ -85,7 +85,8 @@ export abstract class Talk {
   protected abstract callStarts(id: string, name: string, args: object): Promise<void>;
   protected abstract callEnds(id: string, name: string, args: object, got: Answer): Promise<void>;
 
-  async call(name: string, args: Record<string, unknown>): Promise<Answer> {
+  /** Calls one of IncarnaMind's Tools; `sent` is told once the whole call is on its way. */
+  async call(name: string, args: Record<string, unknown>, sent?: () => void): Promise<Answer> {
     const id = `call-${this.nextCall++}`;
     const fault = this.desk.request().call();
     const what: CallFault | undefined = fault?.what;
@@ -101,6 +102,12 @@ export abstract class Talk {
       what === "calls for a changed Note"
     )
       await this.desk.host(what);
+    if (what === "dies with a call half sent") {
+      await line.cut(name, given);
+      this.wire.child.exit(1);
+      return never();
+    }
+    sent?.();
     this.desk.heard(1);
     const answered = line.call(name, given).finally(() => this.desk.heard(-1));
     if (what === "dies in a call") {
@@ -133,7 +140,7 @@ function wrong(args: Record<string, unknown>, pick: number): Record<string, unkn
 export function wireFor(
   desk: Desk,
   child: ProgramProcess,
-  events: Pick<WireEvents, "service" | "stranger">,
+  events: Pick<WireEvents, "service" | "serves" | "stranger">,
 ): Wire {
   const wire = new Wire(
     child,

@@ -34,7 +34,7 @@ Every push to `main` runs typecheck, lint and all eight unit test shards. A fail
 | Smoke specs (Windows) | A new User's way to a checked Word file, about 30 minutes: the first run, adding files, linking a folder, a Note, Check, a file's check, export to Word, a failed save, an outside AI's edit and Settings › AI. The specs are listed in `nightly.yml`; the rest of the suite runs there before a release ([the Windows sweep](#the-windows-sweep-before-a-release)) |
 | Packaged app (Linux) | The engines load, an outside agent connects, and the first start adds the app to the login items (#3758) |
 | Packaged startup, quit and updates (Windows) | One instance, startup, quitting and the update between two packaged versions (below) |
-| OS sandbox and bundled Python (Linux) | The OS sandbox's tests, with the sandbox required to start (the unit shards' newer image can't start it, so they skip them); and the Python and pandas the app bundles |
+| OS sandbox and bundled Python (Linux) | The OS sandbox's tests, with the sandbox required to start (the unit shards' newer image can't start it, so they skip them); the Python and pandas the app bundles; and a longer round of a User's AI program that misbehaves at points picked by a new seed each night (`programMisbehaves.test.ts`, #5179; a failure names its seed: `STRAY_SEED=<seed> STRAY_CASES=60` runs it again) |
 | A red night shows itself | Keeps the "Nightly is red" issue true (below) |
 
 No check runs the smoke specs on macOS, nor more than that small set on Windows: run the ones a change needs there with [Run named specs](#run-named-specs).

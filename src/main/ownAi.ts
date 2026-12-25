@@ -2465,13 +2465,15 @@ export function createOwnAi({
               return;
             }
             if (message.type !== "assistant") return;
-            if (!begun) throw new StrayRunError("a reply before its start");
-            compactionEnds();
-            thinking.finalize(message);
-            written.reset();
             const content = object(message.message).content;
             const parts = Array.isArray(content) ? content.map(object) : [];
             const itsError = failure.replied(message, parts);
+            // Before its start only its own error may come, which says why there is none (#5179).
+            if (!begun && !(itsError && parts.every(({ type }) => type === "text")))
+              throw new StrayRunError("a reply before its start");
+            compactionEnds();
+            thinking.finalize(message);
+            written.reset();
             for (const part of parts) {
               if (
                 !itsError &&
@@ -2547,6 +2549,7 @@ export function createOwnAi({
         if (!begun) {
           // A resume that finds no conversation ends before the session starts, with this subtype.
           const lost = conversation?.resume && result.subtype === "error_during_execution";
+          if (!lost && result.is_error === true) return failure.ended(result);
           return { kind: "failed", reason: lost ? "lost-conversation" : "other" };
         }
         // A later turn of its own that failed ends the request early: the words read on past

@@ -27,6 +27,17 @@ import { computer, minutesPass } from "./mocks";
 import { type AskFault, type Fault, HARMLESS, ProgramProcess, Request, type Wire } from "./process";
 import type { Act, Desk, Started } from "./talk";
 
+/**
+ * What the User reads where the program's service ended the work. A lost connection that a program
+ * gives no kind for is its service's failure, or no more than its own; nothing reached the model of
+ * a check that Codex hands on ("ask").
+ */
+const SERVICE_TOLD: Partial<Record<string, string[]>> = {
+  "reaches its limit": ["plan-limit"],
+  "is signed out": ["signed-out"],
+  "loses the network": ["offline", "service", "failed", "ask"],
+};
+
 interface Way {
   command: string;
   /** A version newer than the one the stand-in was read from. */
@@ -463,6 +474,15 @@ export async function startWorld(program: Program) {
     return state === "landed" || problem !== null ? [] : [`it ${change} and nothing says so`];
   }
 
+  /** Where its service ended the work, why must be what is told, at the start as in the middle. */
+  function rightReason(met: Request, state: string, problem: string | null): string[] {
+    const [fault, other] = met.done;
+    const told = fault && !other ? SERVICE_TOLD[fault.what] : undefined;
+    // The settings Codex keeps on the computer are read before a check, and no service is asked.
+    if (!told || state !== "failed" || problem === "settings-unreadable") return [];
+    return told.includes(problem ?? "") ? [] : [`it ${fault?.what} and the User reads ${problem}`];
+  }
+
   /** A question or a change in a new Note, broken by `faults`, then the same asked again. */
   async function conversation(
     work: Work,
@@ -491,6 +511,7 @@ export async function startWorld(program: Program) {
     const { broken, end, problem } = await asked(mind, work);
     const met = request;
     broken.push(...afterChange(end?.state ?? "refused", problem));
+    broken.push(...rightReason(met, end?.state ?? "refused", problem));
     if (to) await becomes(null);
     if (user.stopped && !mind.deleted && end?.state === "failed")
       broken.push("Stop reads as a failure");
@@ -601,6 +622,7 @@ export async function startWorld(program: Program) {
     const end = await pressed("");
     const met = request;
     broken.push(...afterChange(end?.outcome ?? "refused", end?.problem ?? null));
+    broken.push(...rightReason(met, end?.outcome ?? "refused", end?.problem ?? null));
     if (to) await becomes(null);
     if (end?.outcome === "failed" && end.problem === null)
       broken.push("it failed and says nothing");

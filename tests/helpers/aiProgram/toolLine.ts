@@ -103,6 +103,15 @@ export class ToolLine {
     return this.request("tools/call", { name, arguments: args });
   }
 
+  /** Half of a call, and no more. */
+  async cut(name: string, args: object): Promise<void> {
+    const params = { name, arguments: args };
+    const whole = JSON.stringify({ jsonrpc: "2.0", id: this.nextId, method: "tools/call", params });
+    if (this.lost) return;
+    await new Promise((sent) => this.socket.write(whole.slice(0, whole.length / 2), sent));
+    this.close();
+  }
+
   close(): void {
     this.socket.destroy();
   }

@@ -46,8 +46,8 @@ import {
   serializeCodexProviderConfig,
   stringField,
 } from "./codexProvider";
+import { codexFailureSaid } from "./codexSaid";
 import { keptBytes, told } from "./keptBytes";
-import { codexPlanLimitSaid, extractOwnAiLimit } from "./ownAiLimit";
 import { traceProgram } from "./requestProgramTrace";
 import { bareNames, codexStrayItem } from "./sealedRunCalls";
 import { setAddressInSettings } from "./systemProxy";
@@ -865,14 +865,9 @@ async function execute(
             return begun ? { kind: "finished", reply } : undefined;
           case "turn.failed": {
             const cause = String(object(message.error).message ?? notice).slice(0, 300);
-            if (!begun) return { kind: "failed", reason: "unsupported", cause };
-            if (codexPlanLimitSaid(cause)) {
-              const limit = extractOwnAiLimit([cause]);
-              return { kind: "failed", reason: "plan-limit", ...(limit && { limit }), cause };
-            }
-            const authError =
-              /unauthorized|invalid[_ ]api[_ ]key|authentication failed|not logged in/i.test(cause);
-            return { kind: "failed", reason: authError ? "signed-out" : "service", cause };
+            const named = codexFailureSaid(cause);
+            if (named) return { ...named, cause };
+            return { kind: "failed", reason: begun ? "service" : "unsupported", cause };
           }
           case "item.started":
           case "item.updated":

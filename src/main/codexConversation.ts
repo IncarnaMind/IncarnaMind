@@ -45,6 +45,7 @@ import {
 } from "./codexAsks";
 import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
+import { codexFailureSaid, codexRefused } from "./codexSaid";
 import { createCodexOwnSteps, createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
 import { canonicalFolder } from "./conversationsFolder";
@@ -322,9 +323,8 @@ export async function runCodexConversation(
       },
       (message) => {
         const started = object(object(message.result).turn);
-        if (message.error !== undefined || typeof started.id !== "string") {
-          throw new Error("Codex didn't start its turn.");
-        }
+        if (message.error !== undefined || typeof started.id !== "string")
+          return codexRefused(message.error, "Codex didn't start its turn.");
         turnId = started.id;
         flush();
         return undefined;
@@ -367,7 +367,7 @@ export async function runCodexConversation(
   const unopened = (error: unknown): OwnAiEnd => {
     if (missingThread(error, run.thread)) return { kind: "failed", reason: "lost-conversation" };
     run.trace?.current()?.record("error", error);
-    return { kind: "failed", reason: "service" };
+    return codexFailureSaid(object(error).message) ?? { kind: "failed", reason: "service" };
   };
 
   const deliveredPrompt = (): string =>
@@ -378,7 +378,7 @@ export async function runCodexConversation(
     const id = object(result.thread).id;
     if (message.error !== undefined || typeof id !== "string" || id === "") {
       if (run.thread !== null) return unopened(message.error);
-      throw new Error("Codex didn't start a thread.");
+      return codexRefused(message.error, "Codex didn't start a thread.");
     }
     threadId = id;
     const sandbox = object(result.sandbox).type;
@@ -389,7 +389,7 @@ export async function runCodexConversation(
     if (model !== "") progress?.({ kind: "model", model });
     rpc?.request("thread/memoryMode/set", { threadId: id, mode: "disabled" }, (set) => {
       if (set.error !== undefined)
-        throw new Error("Codex didn't keep the thread out of its memories.");
+        return codexRefused(set.error, "Codex didn't keep the thread out of its memories.");
       warm?.openThreads.set(id, {
         cwd: run.cwd,
         model: model || (run.model ?? ""),
@@ -892,7 +892,8 @@ export async function runCodexConversation(
         afterInit();
       } else {
         writer.request("initialize", initializeParams("incarnamind"), (message) => {
-          if (message.error !== undefined) throw new Error("Codex didn't take the handshake.");
+          if (message.error !== undefined)
+            return codexRefused(message.error, "Codex didn't take the handshake.");
           writer.notify("initialized");
           if (warm) warm.initialized = true;
           afterInit();

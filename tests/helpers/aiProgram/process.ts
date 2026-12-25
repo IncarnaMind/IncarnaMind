@@ -126,6 +126,7 @@ export const CALL_FAULTS = [
   "calls for a changed Note",
   "calls after Stop",
   "dies in a call",
+  "dies with a call half sent",
   "hangs in a call",
 ] as const;
 
@@ -221,6 +222,8 @@ export interface WireEvents {
   host(what: string): Promise<void>;
   /** The program's own way to say, in place of `message`, that its service ended the request. */
   service(what: "limit" | "signed-out" | "offline", message: object): object[];
+  /** A server goes on answering once a request of its ended so; any other program is silent. */
+  readonly serves?: boolean;
   /** An event of the program's that IncarnaMind doesn't know, harmless. */
   stranger(words: string): object;
   /** Whether it says and does nothing from now on, still running. */
@@ -356,7 +359,7 @@ export class Wire {
 
   private service(what: "limit" | "signed-out" | "offline", message: object): Promise<never> {
     for (const each of this.events.service(what, message)) this.write(line(each));
-    return this.halt();
+    return this.events.serves ? never() : this.halt();
   }
 
   /** Nothing more comes: a message held back to go after the next one never had a next one. */

@@ -6,7 +6,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { REPLY, type Work } from "../helpers/aiProgram/acts";
 import { faultsIn, someOf } from "../helpers/aiProgram/cases";
-import { CHANGES, type Change, PROGRAMS, startWorld, worksOf } from "../helpers/aiProgram/harness";
+import {
+  CHANGES,
+  type Change,
+  PROGRAMS,
+  type Program,
+  startWorld,
+  worksOf,
+} from "../helpers/aiProgram/harness";
 import type { Fault } from "../helpers/aiProgram/process";
 import { random } from "../helpers/random";
 
@@ -82,22 +89,73 @@ describe.each(PROGRAMS)("%s", (program) => {
   );
 });
 
-describe("what broke it once", () => {
-  // protects=an answer whose whole message Codex sent damaged, or without its words, is the words that came as it wrote them; a program that closes its output while it runs on ends its request at once; and a check whose file is deleted before the program's first word gives the press its answer; fails_when=an answer the User watched come turns empty, a request waits out the minutes of a silent program, or a press of Check never ends
-  it.each([
-    ["codex", "question", "says", "leaves a field out", 0, "landed", null, REPLY],
-    ["codex", "question", "says", "leaves a field out", 6, "landed", null, REPLY],
-    ["claude-code", "question", "init", "closes its output", 0, "failed", "failed", ""],
-    ["codex", "file check", "thread", "has its Note deleted", 0, "failed", "access", undefined],
-  ] as const)(
-    '%s, %s: at "%s" it %s (%i)',
-    async (program, work, label, what, pick, state, problem, reply) => {
-      const world = await startWorld(program);
-      const at = (await wellSent(world, work)).labels.indexOf(label);
-      const got = await world.ask(work, [{ on: "message", at, what, pick }]);
-      await world.close();
-      expect(got).toMatchObject({ state, problem, broken: [] });
-      expect(got.reply).toBe(reply);
-    },
-  );
+/** What befalls the message a label names, or the call by its number. */
+type Befalls = [on: string | number, what: Fault["what"], pick?: number];
+
+describe("what broke it once, or may never", () => {
+  // protects=an answer whose whole message Codex sent damaged, or without its words, is the words that came as it wrote them once Codex says the turn is complete, and those of a request that failed where it never does; a program that closes its output while it runs on ends its request at once; a check whose file is deleted before the program's first word gives the press its answer; and a check's result cut on its way is never taken; fails_when=an answer the User watched come turns empty, or half of one reads as finished, a request waits out the minutes of a silent program, a press of Check never ends, or half a report marks a sentence
+  it.each<[Program, Work, Befalls[], string, string | null, string?]>([
+    ["codex", "question", [["says", "leaves a field out", 0]], "landed", null, REPLY],
+    ["codex", "question", [["says", "leaves a field out", 6]], "landed", null, REPLY],
+    [
+      "codex",
+      "question",
+      [
+        ["says", "leaves a field out", 6],
+        ["result", "dies"],
+      ],
+      "failed",
+      "failed",
+      REPLY,
+    ],
+    ["claude-code", "question", [["init", "closes its output"]], "failed", "failed", ""],
+    ["codex", "file check", [["thread", "has its Note deleted"]], "failed", "access"],
+    ["codex", "file check", [[1, "dies with a call half sent"]], "failed", "failed"],
+    ["claude-code", "note check", [[1, "dies with a call half sent"]], "failed", "failed"],
+  ])("%s, %s: %j ends as %s, %s", async (program, work, befalls, state, problem, reply) => {
+    await expect(broken(program, work, befalls)).resolves.toMatchObject({
+      state,
+      problem,
+      broken: [],
+      ...(reply !== undefined && { reply }),
+    });
+  });
+
+  // protects=a plan at its limit or a sign-in that ended reads as that where the program says so before its first message, as in the middle of its work (#5179); fails_when=the User is told to try again, and gets the same; no_claim=a program that only prints it or exits
+  it.each<[Program, Work, string]>([
+    ["claude-code", "question", "init"],
+    ["claude-code", "file check", "init"],
+    ["codex", "question", "answers turn/start"],
+    ["codex", "file check", "turn"],
+    ["opencode", "question", "answers initialize"],
+    ["opencode", "file check", "answers initialize"],
+    ["qwen-code", "note check", "answers session/new"],
+    ["goose", "question", "answers initialize"],
+  ])('%s, %s: says why it ends at "%s"', async (program, work, label) => {
+    for (const [what, problem] of [
+      ["reaches its limit", "plan-limit"],
+      ["is signed out", "signed-out"],
+    ] as const)
+      await expect(broken(program, work, [[label, what]])).resolves.toMatchObject({
+        state: "failed",
+        problem,
+        broken: [],
+      });
+  });
 });
+
+async function broken(program: Program, work: Work, befalls: readonly Befalls[]) {
+  const world = await startWorld(program);
+  const { labels } = await wellSent(world, work);
+  const got = await world.ask(
+    work,
+    befalls.map(
+      ([on, what, pick = 0]) =>
+        (typeof on === "number"
+          ? { on: "call", at: on, what, pick }
+          : { on: "message", at: labels.indexOf(on), what, pick }) as Fault,
+    ),
+  );
+  await world.close();
+  return got;
+}
