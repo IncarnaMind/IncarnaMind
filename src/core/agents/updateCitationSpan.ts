@@ -1,3 +1,4 @@
+import { plainSpaces } from "../../shared/plainSpaces";
 import { isRecord } from "../../shared/record";
 import { emphasisOf, withoutEmphasisEscapes } from "../answers/markdown";
 import { unescapeNames, unescapeOpening } from "../edits/prompt";
@@ -96,10 +97,11 @@ function namedAffixes(
   if (replaces.length > MAX_REPLACES_CHARS) return null;
   const given = stripBracketJoiners(stripNoteHandles(replaces));
   const unescaped = unescapeOpening(unescapeNames(given));
-  for (const words of new Set([given, plainOf(given), withoutMarks(unescaped)])) {
+  const plain = plainSpaces(prose);
+  for (const words of new Set([given, plainOf(given), withoutMarks(unescaped)].map(plainSpaces))) {
     if (words.trim() === "") continue;
-    const start = prose.indexOf(words);
-    if (start === -1 || prose.indexOf(words, start + 1) !== -1) continue;
+    const start = plain.indexOf(words);
+    if (start === -1 || plain.indexOf(words, start + 1) !== -1) continue;
     const end = start + words.length;
     if (holdsTarget(start, end)) return { before: prose.slice(0, start), after: prose.slice(end) };
   }

@@ -556,7 +556,16 @@ function installLook(strings: [string, string, string][]): void {
       const id = dom.closest<HTMLElement>("[data-mind-id]")?.dataset.mindId;
       if (!editor || !id || !seen(dom)) continue;
       const { doc } = editor.state;
-      notes[id] = doc.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ");
+      const raw = doc.textBetween(0, doc.content.size, "\n", "￼");
+      // No Note here starts with one, and no step types or pastes one.
+      const odd = raw.match(/.{0,20}\u00a0.{0,20}/g);
+      if (odd)
+        wrong.push({
+          kind: "a no-break space nobody typed",
+          where: "note",
+          text: odd.join(" … ").replaceAll("\u00a0", "~"),
+        });
+      notes[id] = raw.replace(/\u00a0/g, " ");
       (dom as unknown as { firstWords?: string }).firstWords ??= notes[id];
       const pane = dom.closest('[data-testid="mind-pane"]') ?? document;
       const states = new Map(
