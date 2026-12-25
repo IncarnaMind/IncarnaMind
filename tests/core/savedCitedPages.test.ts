@@ -4,7 +4,7 @@
  * unreferenced pages at start-up while keeping cited/checkpointed ones, and sweeping half-written
  * files.
  */
-import { readdirSync } from "node:fs";
+import { cpSync, readdirSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
@@ -291,5 +291,48 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
       lasting: false,
     });
     core.close();
+  });
+
+  // protects=a cited page whose drawing stops the app is drawn at one more start, and then its file waits for Retry; fails_when=its file is opened at every start
+  test("a page whose drawing stops the app twice isn't drawn at the next start (#5195)", async () => {
+    const viewer = fakeViewer();
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    viewer.hold();
+    const { core, dataDir, meeting } = await setUp(
+      model,
+      [{ name: "Notes 笔记.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage: viewer.capturePage },
+    );
+    const { citations } = await askInCall(core, meeting.id, "When are spring tides?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
+    await vi.waitFor(() => expect(viewer.asked).toHaveLength(1));
+    /** What the next start finds if the process ends now. */
+    const stopped = async (from: string) => {
+      const next = await createTempDataFolder();
+      cpSync(from, next, { recursive: true, filter: (each) => !each.endsWith("-shm") });
+      return next;
+    };
+    const once = await stopped(dataDir);
+    core.close();
+
+    const second = startCore(once, { capturePage: viewer.capturePage });
+    await vi.waitFor(() => expect(viewer.asked).toHaveLength(2));
+    const twice = await stopped(once);
+    second.close();
+    const third = startCore(twice, { capturePage: viewer.capturePage });
+    await third.reconcileDocuments();
+    expect(await third.listDocuments()).toMatchObject([{ failure: { reason: "app-stopped" } }]);
+    expect(await third.citedPageImage(cited)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(viewer.asked).toHaveLength(2);
+    third.close();
+    viewer.release();
   });
 });

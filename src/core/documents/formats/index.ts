@@ -15,8 +15,9 @@ import { ExtractionError } from "./errors";
 import { readHtml } from "./html";
 import { extractPptx } from "./pptx";
 import { rtfMarkdown } from "./rtf";
-import { savedPageReader } from "./savedPageMark";
+import { pageReader } from "./savedPageMark";
 import { lineUnits, markdownUnits } from "./text";
+import type { TextTable } from "./unitTables";
 import { readVtt, transcriptUnits } from "./vtt";
 import { webUnits } from "./web";
 import { extractXlsx } from "./xlsx";
@@ -54,7 +55,10 @@ export async function readUnits(
       const units =
         kind === "text"
           ? lineUnits(read.text)
-          : markdownUnits(read.text, { literal: kind === "rtf" || kind === "html" });
+          : markdownUnits(read.text, {
+              literal: kind === "rtf" || kind === "html",
+              ...("tables" in read && { tables: read.tables }),
+            });
       const damaged =
         "damaged" in read ? read.damaged : read.unsure && read.text.includes("\ufffd");
       return {
@@ -115,14 +119,20 @@ export async function readUnits(
 async function convertedText(
   kind: "rtf" | "html",
   bytes: Uint8Array,
-): Promise<{ text: string; unsure: boolean; damaged: boolean; encoding: string | null }> {
+): Promise<{
+  text: string;
+  tables?: TextTable[];
+  unsure: boolean;
+  damaged: boolean;
+  encoding: string | null;
+}> {
   if (kind === "rtf")
     return { text: rtfMarkdown(bytes), unsure: false, damaged: false, encoding: null };
-  const { markdown, unsure, damaged, encoding } = readHtml(
+  const { markdown, tables, unsure, damaged, encoding } = readHtml(
     bytes,
     undefined,
     undefined,
-    await savedPageReader(bytes),
+    await pageReader(bytes),
   );
-  return { text: markdown, unsure, damaged, encoding };
+  return { text: markdown, tables, unsure, damaged, encoding };
 }

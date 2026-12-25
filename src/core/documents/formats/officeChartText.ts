@@ -6,6 +6,7 @@
 import { numberAttr } from "./drawingml";
 import { displayNumber } from "./numberDisplay";
 import { isDateFormat, isoDateToSerial } from "./numbers";
+import { formatNumber } from "./numberText";
 import {
   type CachedEntries,
   type ChartSourceRange,
@@ -18,6 +19,7 @@ import {
   cached,
   cachedCategoryFormat,
   cachedEntries,
+  cachedFormat,
   categoryAxisOf,
   chartTitleOf,
   completeCachedStrings,
@@ -26,6 +28,7 @@ import {
   formatCachedCategories,
   formulaIn,
   isDaySerial,
+  isGeneralFormat,
   numbersAreDates,
 } from "./officeChartXml";
 import { child, elements, local, parseXml, textOf, type XmlElement } from "./xml";
@@ -213,6 +216,18 @@ function outerLevels(cat: XmlElement): string {
   return lines.slice(1).join("\n");
 }
 
+/** A series' values as its cells' number formats show them, as a sheet's cells are read (#5198). */
+function shownValues(values: XmlElement | undefined, date1904: boolean): string[] {
+  const { values: numbers, formats } = cachedEntries(values);
+  const format = values ? cachedFormat(values) : null;
+  return numbers.map((raw, at) => {
+    const code = formats[at] ?? format;
+    const number = Number(raw);
+    const plain = !code || isGeneralFormat(code) || raw.trim() === "" || !Number.isFinite(number);
+    return plain ? raw : formatNumber(number, code, date1904).trim();
+  });
+}
+
 function readSeriesLines(xml: string): {
   title: string | null;
   axisTitles: string[];
@@ -250,7 +265,7 @@ function readSeriesLines(xml: string): {
         : [];
       if (firstLabels.length === 0 && ownLabels.length > 0) firstLabels = ownLabels;
       const labels = ownLabels.length > 0 ? ownLabels : firstLabels;
-      const numbers = cached(child(ser, "val") ?? child(ser, "yVal"));
+      const numbers = shownValues(child(ser, "val") ?? child(ser, "yVal"), date1904);
       // A category the chart saves no value for is on the slide all the same.
       const valueless = ownLabels.slice(numbers.length).filter(Boolean);
       const pairs = [

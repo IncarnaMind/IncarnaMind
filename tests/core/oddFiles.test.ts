@@ -925,7 +925,7 @@ describe("A library an older version read is put right at the next start (#4032)
           [chineseDoc.id],
         );
         expect(germanPassagesAfter).toHaveLength(1);
-        expect(germanPassagesAfter[0]?.id).not.toBe(germanPassagesBefore[0]?.id);
+        expect(germanPassagesAfter[0]?.id).toBe(germanPassagesBefore[0]?.id);
         expect(germanPassagesAfter[0]?.text).toContain("Prüfung");
         // Real Chinese GB18030 Document beside it is untouched: 0 Passages changed.
         expect(chinesePassagesAfter).toEqual(chinesePassagesBefore);
@@ -937,7 +937,7 @@ describe("A library an older version read is put right at the next start (#4032)
     }
   });
 
-  test("same-bytes upgrade refusal is kept silent only for text binary/misnamed; a failing PDF or Word re-read records its failure", async () => {
+  test("a file the same bytes of which can't be read any more after an upgrade keeps the text it had, and isn't failed", async () => {
     const folder = await createSourceFolder();
     const pdfPath = await writeSourceFile(
       folder,
@@ -1000,12 +1000,11 @@ describe("A library an older version read is put right at the next start (#4032)
         docxDoc.id,
         textDoc.id,
       ]);
-      // PDF and Word keep their last good Passages searchable, AND surface the failure (never silenced).
-      expect(pdfAfter?.status).toBe("failed");
-      expect(pdfAfter?.failure).not.toBeNull();
+      expect(pdfAfter?.status).toBe("ready");
+      expect(pdfAfter?.failure).toBeNull();
       expect(await searchedFor(second, "Harbour dues", pdfDoc.id)).toHaveLength(1);
-      expect(docxAfter?.status).toBe("failed");
-      expect(docxAfter?.failure).not.toBeNull();
+      expect(docxAfter?.status).toBe("ready");
+      expect(docxAfter?.failure).toBeNull();
       expect(await searchedFor(second, "maintenance budget", docxDoc.id)).toHaveLength(1);
 
       // Text file's same-bytes misnamed refusal keeps its Passages without failing or repeating.
@@ -1022,8 +1021,8 @@ describe("A library an older version read is put right at the next start (#4032)
             )
             .map((row) => [row.id, row.processing_version]),
         );
-        expect(versions[pdfDoc.id]).toBe(1);
-        expect(versions[docxDoc.id]).toBe(1);
+        expect(versions[pdfDoc.id]).toBe(PROCESSING_VERSION);
+        expect(versions[docxDoc.id]).toBe(PROCESSING_VERSION);
         expect(versions[textDoc.id]).toBe(PROCESSING_VERSION);
       } finally {
         dbAfter.close();

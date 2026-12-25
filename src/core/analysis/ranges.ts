@@ -1,8 +1,16 @@
 import type { AnalysisCell } from "../../shared/analysis";
-import { cellNumber, columnName, parseCellRef, type UnitText } from "../../shared/units";
+import {
+  cellNumber,
+  columnName,
+  headingRows,
+  parseCellRef,
+  repeatsMerged,
+  type UnitText,
+} from "../../shared/units";
 import { isWorkbookTextFigure } from "../../shared/workbookTable";
 import { NO_SAVED_VALUE } from "../answers/workedCells";
 import { MAX_CELLS, MAX_ROWS } from "../documents/formats/grid";
+import { headerRow } from "../documents/formats/sheetHeadings";
 import { readNumbers } from "./columnNumbers";
 
 /** Rows and columns of a sheet, from 1 and 0 as A1 references count them; null ends: to the sheet's last. */
@@ -99,7 +107,7 @@ export function shownSheetRows(
     const first = unit.label?.column ?? 0;
     unit.text.split("\n").forEach((line, index) => {
       const row = numbers[index];
-      if (row === undefined || rows.has(row)) return;
+      if (row === undefined || rows.has(row) || repeatsMerged(unit.label, index)) return;
       rows.set(row, { first, shown: line.split("\t"), label: unit.label });
     });
   }
@@ -127,6 +135,42 @@ function workedCell(label: UnitText["label"], ref: string): AnalysisCell {
   if (label && notWorkedIn(label).has(ref)) return NO_SAVED_VALUE;
   const text = label?.worked?.[ref];
   return text === undefined || text === "" ? null : text;
+}
+
+/**
+ * The row that names the columns over `row` of a sheet: the one its Unit says heads its table; for
+ * a Unit read before it did, a CSV's first row or a workbook sheet's header row.
+ */
+export function headerRowFor(
+  units: readonly UnitText[],
+  sheet: string | null,
+  row: number,
+  rows: ReadonlyMap<number, readonly AnalysisCell[]>,
+): number | null {
+  const own = units.find(
+    ({ kind, label }) =>
+      kind === "rows" &&
+      (label?.sheet ?? null) === sheet &&
+      (label?.from ?? 0) <= row &&
+      row <= (label?.to ?? 0),
+  );
+  const heading = headingRows(own?.label).at(-1);
+  if (heading !== undefined) return heading;
+  if (sheet === null)
+    return rows.size === 0 ? null : [...rows.keys()].reduce((a, b) => Math.min(a, b));
+  return headerRow(
+    new Map(
+      [...rows].map(([number, cells]) => [
+        number,
+        cells.map((value, column) => ({
+          row: number,
+          column,
+          value: value === null ? "" : String(value),
+          numeric: typeof value === "number",
+        })),
+      ]),
+    ),
+  );
 }
 
 /** Each row of a sheet (or of a CSV, `sheet` null) in a Document version's Units, by its number, cells from column A. */

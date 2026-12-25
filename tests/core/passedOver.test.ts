@@ -482,6 +482,11 @@ test.each([
   ["a power of a root", power(`<m:rad><m:deg/><m:e>${run("5")}</m:e></m:rad>`, "2"), "(√5)^2"],
   ["a unit's power", power(run("km"), "2"), "km^2"],
   ["a negative number's", power(run("-2"), "2"), "-2^2"],
+  [
+    "powers forty deep",
+    Array.from({ length: 40 }).reduce<string>((inner) => power(inner, "2"), run("3")),
+    `${"(".repeat(39)}3^2${")^2".repeat(39)}`,
+  ],
 ])("an equation says what it raises: %s", (_, omml, said) => {
   expect(mathText(parseXml(`<m:oMath ${M}>${omml}</m:oMath>`))).toBe(said);
 });

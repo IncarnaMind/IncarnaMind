@@ -12,6 +12,7 @@ import type { MindContent } from "../../mindContent";
 import type { Database } from "../../storage/database";
 import { createYjsUpdateStore } from "../../storage/yjsUpdates";
 import { createFileCheckDocs, EMPTY_CHECK_DOC, KEPT_CHECK_DOCS } from "./fileCheckDocs";
+import { dropCutOffReadings } from "./purgedChecks";
 import { changing, isUntouched, setUntouched } from "./untouchedCheck";
 
 export const fileTargetId = (checkId: string): string => `${FILE_CHECK_PREFIX}${checkId}`;
@@ -84,6 +85,7 @@ export function createFileChecks(options: FileChecksOptions) {
     table: { table: "file_check_updates", ownerColumn: "check_id" },
     newId: options.newId,
   });
+  dropCutOffReadings(db, READING, options.now());
   const meta = new Map<string, FileCheck>();
   /** The checks used since the app started, one of them perhaps before its results were kept. */
   const inUse = new Set<string>();

@@ -82,6 +82,7 @@ import type { SearchEmbedder } from "../embedding/active";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Folders } from "../folders";
 import { referenceOf, writeFileReference } from "../referenceRecords/store";
+import { isRefusedWrite } from "../refusedWrites";
 import type { Database, SqlValue } from "../storage";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
@@ -124,10 +125,11 @@ import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
-import { stoppedOnce } from "./libraryHelpers";
+import { NOT_STOPPED } from "./libraryHelpers";
 import type { FileExchange, LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
-import { METADATA_CURRENT_SINCE, METADATA_VERSION } from "./metadataVersion";
+import { createMetadataFill } from "./metadataFill";
+import { METADATA_VERSION } from "./metadataVersion";
 import {
   notReadLineOfPages,
   notReadLineOfParts,
@@ -137,6 +139,7 @@ import {
 import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
 import { openDocumentPicture } from "./obsidianVaultImages";
+import { countStops, createOpenings } from "./openings";
 import { createPassageIndex } from "./passageIndex";
 import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -168,10 +171,17 @@ import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { createRefusedReads } from "./refusedReads";
+import {
+  forgetRestatedQuotes,
+  type RestatedHooks,
+  restatedQuotesOf,
+  restateQuotes,
+} from "./restatedQuotes";
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
 import { MIN_PAGE_TEXT } from "./scan/pages";
+import { keepScannedPdfs } from "./scannedPdfsKept";
 import {
   bestPassagesOf,
   distinctPassages,
@@ -201,7 +211,7 @@ import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createStillReading } from "./stillReading";
-import { storeChanges } from "./storeChanges";
+import { recordReadAgain, storeChanges } from "./storeChanges";
 import { createStoredText } from "./storedText";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
@@ -231,6 +241,7 @@ const HAS_HAN = "*[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]*";
 
 interface DocumentRow extends DocumentMapperRow {
   indexed_read_hidden_sheets: number;
+  stops: number;
 }
 
 /**
@@ -333,7 +344,7 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
   file_created_ns, file_properties, saved_from, speakers, text_encoding, vault_root, aliases, created_at,
-  updated_at`;
+  updated_at, stops`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
 const ownFileOf = (row: Pick<DocumentRow, "own_file" | "counted_as_evidence">): OwnFile | null =>
@@ -497,7 +508,7 @@ export interface DocumentImage {
   type: string;
 }
 
-export interface DocumentsOptions {
+export interface DocumentsOptions extends RestatedHooks {
   db: Database;
   dataDir: string;
   /** Folders of IncarnaMind's own outside the data folder (`Paths.ownFolders`). */
@@ -608,7 +619,6 @@ export function createDocuments(options: DocumentsOptions) {
   const { textRecognition } = options;
   /** Where reading each Document's scanned pages is, while its job reads them (#397). */
   const scanProgress = new Map<string, DocumentScanProgress>();
-  const stillReading = createStillReading(db);
 
   /** The scanned pages of a Document's current version that couldn't be read (see "pages-unread"). */
   const unreadPages = (row: Pick<DocumentRow, "id" | "content_hash">): number[] =>
@@ -730,6 +740,23 @@ export function createDocuments(options: DocumentsOptions) {
     db.get<DocumentRow>(`SELECT ${COLUMNS} FROM documents WHERE id = ? AND deleted_at IS NULL`, [
       id,
     ]);
+
+  try {
+    countStops(db, now, (id) => {
+      const row = find(id);
+      if (row?.processing_version === 0) clearStaged(db, now, id);
+      return row ? indexedStatus(row) : null;
+    });
+  } catch (error) {
+    if (!isRefusedWrite(error)) throw error;
+    reportError(error);
+  }
+  const openings = createOpenings(db, reportError);
+  const stillReading = createStillReading(db);
+  openings.addJobs((id) => {
+    const row = find(id);
+    return row !== undefined && (underWay(row) || stillReading.early(row));
+  });
 
   function insertSnapshot(
     id: string,
@@ -937,7 +964,7 @@ export function createDocuments(options: DocumentsOptions) {
   const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
     ...(unasked && row.processing_version > 0 && { unasked: true as const }),
-    ...(stoppedOnce(row.status, row.failure_reason) && { alone: true as const }),
+    ...(unasked && row.stops > 0 && { alone: true as const }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -962,12 +989,14 @@ export function createDocuments(options: DocumentsOptions) {
    * The app ends in good order: a Document being read goes on at the next start. One still
    * "extracting" then is one whose reading may have stopped the app (see `unfinished`).
    */
-  const endReading = () =>
+  const endReading = () => {
+    openings.putAllOff();
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL AND status = 'extracting'`,
       [now()],
     );
+  };
 
   const setStatus = (id: string, status: DocumentStatus) =>
     db.run("UPDATE documents SET status = ?, updated_at = ? WHERE id = ?", [status, now(), id]);
@@ -1043,6 +1072,7 @@ export function createDocuments(options: DocumentsOptions) {
     now,
     insertPassages,
     citedUnits: options.citedUnits,
+    openings,
   });
 
   const { samePassages, pageTextChange, passagesFitPages } = createStoredText(db, pictureStore);
@@ -1110,7 +1140,7 @@ export function createDocuments(options: DocumentsOptions) {
   /** Stored early, its file still there: a moved file's pages aren't being read. */
   const readingOn = (row: DocumentRow) => stillReading.early(row) && row.file_status !== "missing";
 
-  /** The last store of a version stored early (#3289). Run in a transaction. */
+  /** The last store of a version stored early (#3289), or read again (#5198). Run in a transaction. */
   function storeTheRest(
     row: DocumentRow,
     result: Extract<ProcessingResult, { outcome: "ready" }>,
@@ -1130,6 +1160,24 @@ export function createDocuments(options: DocumentsOptions) {
       status: () => indexedStatus(row) ?? "ready",
     });
     return { status: changed.status, replaced: false, changed: changed.passages };
+  }
+
+  /** Stores what the bytes a Document was read from read as now (#5198). Run in a transaction. */
+  function storeReadAgain(
+    row: DocumentRow,
+    result: Extract<ProcessingResult, { outcome: "ready" }>,
+    readHiddenSheets: boolean,
+    at: string,
+  ): Recorded {
+    const { contentHash, pages } = result;
+    const version = { documentId: row.id, contentHash };
+    const restated = restateQuotes(db, version, pages, options.citedQuotes?.(row.id) ?? [], at);
+    if (row.keywords_version < OWN_INDEX_CURRENT_SINCE) reindexPassages(row.id);
+    const recorded = storeTheRest(row, result, at);
+    recordReadAgain(db, row.id, { ...result, readHiddenSheets });
+    if (row.kind === "markdown") syncVaultAliases(db, row.id);
+    if (restated.length > 0) options.quotesRestated?.(version, pages, restated);
+    return recorded;
   }
 
   /**
@@ -1155,12 +1203,6 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
-      if (stoppedOnce(row.status, row.failure_reason)) {
-        db.run("UPDATE documents SET failure_reason = NULL, failure_message = NULL WHERE id = ?", [
-          row.id,
-        ]);
-        row.failure_reason = null;
-      }
       const result = pictureStore.keep(
         row,
         withNewDamage(row, () => indexedStatus(row) !== null, read, job.readHiddenSheets === true),
@@ -1240,23 +1282,29 @@ export function createDocuments(options: DocumentsOptions) {
       if (result.outcome === "crashed" || result.outcome === "failed") {
         const kept = indexedStatus(row);
         if (kept !== null) {
-          const textKind =
-            row.kind === "text" ||
-            row.kind === "markdown" ||
-            row.kind === "csv" ||
-            row.kind === "html";
+          const crashed = result.outcome === "crashed";
+          const same = result.outcome === "failed" && result.contentHash === row.content_hash;
           // On an upgrade of the exact same bytes, a ready text Document never fails or drops its
           // Passages due to a binary or misnamed refusal (#4032); advance its version so the
           // upgrade does not repeat.
           const sameBytesTextRefusal =
-            textKind &&
-            result.outcome === "failed" &&
-            (result.reason === "binary" || result.reason === "misnamed") &&
-            result.contentHash === row.content_hash;
-          if (sameBytesTextRefusal) {
+            ["text", "markdown", "csv", "html"].includes(row.kind) &&
+            same &&
+            (result.reason === "binary" || result.reason === "misnamed");
+          // The same bytes read again of the app's own accord keep what they had: nobody asked
+          // (#5198). A crashed reader doesn't say which bytes, so the file is compared once more.
+          const readAgain =
+            job.unasked && row.processing_version < PROCESSING_VERSION && (same || crashed);
+          if (sameBytesTextRefusal || readAgain) {
+            if (!sameBytesTextRefusal)
+              log.warn("documents.readAgainFailed", {
+                documentId: row.id,
+                outcome: result.outcome,
+              });
             db.run(
-              `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
-                 processing_version = ?, updated_at = ?
+              `UPDATE documents SET status = ?, processing_version = ?, updated_at = ?
+                 ${sameBytesTextRefusal ? ", failure_reason = NULL, failure_message = NULL" : ""}
+                 ${crashed ? ", file_mtime_ms = NULL" : ""}
                WHERE id = ?`,
               [kept, BigInt(PROCESSING_VERSION), at, row.id],
             );
@@ -1333,15 +1381,22 @@ export function createDocuments(options: DocumentsOptions) {
           reindexPassages(row.id);
         }
       }
+      if (!unchanged || staged) reembedding.delete(job.documentId);
+      if (
+        result.outcome === "ready" &&
+        reread &&
+        !unchanged &&
+        !staged &&
+        row.processing_version >= HAN_CURRENT_SINCE
+      ) {
+        return storeReadAgain(row, result, job.readHiddenSheets === true, at);
+      }
       if (!unchanged && !staged) {
-        reembedding.delete(job.documentId);
         db.run(
           `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
            WHERE document_id = ? AND deleted_at IS NULL`,
           [at, at, job.documentId],
         );
-      } else if (staged) {
-        reembedding.delete(job.documentId);
       }
       if (result.outcome === "crashed") {
         db.run(
@@ -1712,6 +1767,17 @@ export function createDocuments(options: DocumentsOptions) {
       // A job queued again while one before it ran keeps the pages that one read meanwhile.
       return job.scan ? { ...job, scan: { ...job.scan, keep: keptScans(row) } } : undefined;
     },
+    onOpen(job) {
+      if (job.task === "process" || job.task === "metadata") openings.opened(job, job.documentId);
+    },
+    onRefused(job, error) {
+      if (job.task === "process") readRefused(job.documentId, error);
+      else {
+        if (job.task === "metadata") metadata.refused();
+        reportError(error);
+      }
+    },
+    onClosed: openings.closed,
     onWaiting(job) {
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
       // it is a scan waiting its turn. Stored already, it stays usable, its pages now waiting.
@@ -1782,6 +1848,10 @@ export function createDocuments(options: DocumentsOptions) {
     onKeywords(job, result) {
       try {
         writeKeywordUpgrade(job, result);
+      } catch (error) {
+        // The others wait for the next start, as each would be refused in its turn.
+        if (isRefusedWrite(error)) keywordUpgradeNext = null;
+        throw error;
       } finally {
         keywordUpgradeNext?.();
       }
@@ -1793,46 +1863,10 @@ export function createDocuments(options: DocumentsOptions) {
       try {
         settle(job, result, false);
       } catch (error) {
-        scanProgress.delete(job.documentId);
-        refusedReads.add(job.documentId, error);
+        readRefused(job.documentId, error);
       }
     },
-    onMetadata(job, result) {
-      metadataQueued = false;
-      if (result.outcome === "read") {
-        // Only for the version read, and unless processing it again read it meanwhile.
-        const written = db.transaction(() => {
-          const at = now();
-          const updated = db.get<{ id: string }>(
-            `UPDATE documents SET creation_date = ?, title = ?, file_properties = ?, saved_from = ?,
-               metadata_version = ?, updated_at = ?
-             WHERE id = ? AND content_hash = ? AND metadata_version < ? AND deleted_at IS NULL
-             RETURNING id`,
-            [
-              result.creationDate,
-              result.title,
-              storedFileProperties(result.properties),
-              result.savedFrom ?? null,
-              BigInt(METADATA_VERSION),
-              at,
-              job.documentId,
-              job.contentHash,
-              BigInt(METADATA_VERSION),
-            ],
-          );
-          if (updated) writeFileReference(db, job.documentId, result.reference, at);
-          return updated !== undefined;
-        });
-        // Its reference record is new, whatever else was found.
-        const row = written ? find(job.documentId) : undefined;
-        if (row) emitStatus(toDocument(row));
-      } else {
-        // The file changed (processing the new version reads its date), can't
-        // be read now, or stopped the worker: tried again at the next start.
-        metadataSkipped.add(job.documentId);
-      }
-      readNextMetadata();
-    },
+    onMetadata: (job, result) => metadata.read(job, result),
   });
 
   /**
@@ -1928,12 +1962,18 @@ export function createDocuments(options: DocumentsOptions) {
       indexedStatus(row) === null &&
       !hasLivePages(db, row.id)
     ) {
-      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, () =>
-        finishSettle(job, result, false, true),
-      );
+      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, () => {
+        finishSettle(job, result, false, true);
+        openings.rested(job.documentId);
+      });
       return;
     }
     finishSettle(job, result, early, false);
+  }
+
+  function readRefused(documentId: string, error: unknown): void {
+    scanProgress.delete(documentId);
+    refusedReads.add(documentId, error);
   }
 
   const pictures =
@@ -1957,60 +1997,37 @@ export function createDocuments(options: DocumentsOptions) {
   const observedVersions = createObservedVersionTracker({
     stateOf: (id) => processor.stateOf(id),
     prioritize: (id) => processor.prioritize(id),
-    toQueued: (id) => (writeQueued(db, now, id) ? () => announce(id) : () => {}),
+    toQueued: (id) => {
+      openings.forget(id);
+      return writeQueued(db, now, id) ? () => announce(id) : () => {};
+    },
     toProcess,
   });
-  /** Documents whose metadata job didn't read their metadata this session (see `readNextMetadata`). */
-  const metadataSkipped = new Set<string>();
-  /** Whether a metadata job is queued or under way: there is at most one. */
-  let metadataQueued = false;
   let closed = false;
 
-  /**
-   * The one-time fill of creation dates (#53): queues a metadata job for the
-   * next Document whose metadata this version hasn't read (see
-   * `METADATA_VERSION`; every Document from before migration 24), most
-   * recently added first. Its text isn't extracted again and nothing is
-   * embedded: the job reads the creation date in the file's metadata, and
-   * the year written in the stored first Unit. One job at a time, each
-   * queued when the last is done, so processing jobs queued meanwhile go
-   * first. Documents being processed (which reads their date), in a paused
-   * Linked folder, whose file isn't there, or skipped this session wait for
-   * a later turn: at the next start, or when their folder is resumed.
-   */
-  function readNextMetadata(): void {
-    if (closed || metadataQueued) return;
-    const row = db.get<Pick<DocumentRow, "id" | "kind" | "path" | "content_hash">>(
-      `SELECT d.id, d.kind, d.path, d.content_hash FROM documents d
-       WHERE d.deleted_at IS NULL AND d.metadata_version < CASE d.kind WHEN 'html' THEN ? ELSE ? END
-         AND d.status NOT IN ('queued', 'extracting') AND d.file_status = 'available'
-         AND d.id NOT IN (SELECT value FROM json_each(?))
-         AND NOT EXISTS (SELECT 1 FROM linked_folders l
-                         WHERE l.id = d.linked_folder_id AND l.paused = 1 AND l.deleted_at IS NULL)
-       ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`,
-      [
-        BigInt(METADATA_VERSION),
-        BigInt(METADATA_CURRENT_SINCE),
-        JSON.stringify([...metadataSkipped]),
-      ],
-    );
-    if (!row) return;
-    const firstUnit = db.get<UnitRow>(
-      `SELECT page, text, kind, label, anchors FROM document_pages
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
-       ORDER BY page LIMIT 1`,
-      [row.id, row.content_hash],
-    );
-    metadataQueued = true;
-    processor.enqueue({
-      task: "metadata",
-      documentId: row.id,
-      kind: row.kind as DocumentKind,
-      file: row.path,
-      contentHash: row.content_hash,
-      firstUnit: firstUnit ? ownPart(toUnitText(firstUnit)).text : null,
-    });
-  }
+  const metadata = createMetadataFill({
+    db,
+    now,
+    isClosed: () => closed,
+    enqueue: processor.enqueue,
+    firstUnit(id, contentHash) {
+      const unit = db.get<UnitRow>(
+        `SELECT page, text, kind, label, anchors FROM document_pages
+         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
+         ORDER BY page LIMIT 1`,
+        [id, contentHash],
+      );
+      return unit ? ownPart(toUnitText(unit)).text : null;
+    },
+    written: (id) => {
+      const row = find(id);
+      if (row) emitStatus(toDocument(row));
+    },
+    reportError,
+  });
+
+  openings.addJobs(metadata.waitsFor);
+  if (textRecognition) openings.addJobs((id) => pictureStore.waitsFor(id, textRecognition.reader));
 
   /**
    * Writes that a Document is to be processed. What it returns queues it, replacing a job not yet
@@ -2024,6 +2041,7 @@ export function createDocuments(options: DocumentsOptions) {
       if (row.processing_version === 0) {
         clearStaged(db, now, id, textCopies.forget, chunkedRecorder.recording(id));
       }
+      openings.forget(id);
       return writeQueued(db, now, id);
     });
     return () => {
@@ -2041,7 +2059,7 @@ export function createDocuments(options: DocumentsOptions) {
     toProcess(id, priority, keepObserved)();
 
   function readInBackground(): void {
-    readNextMetadata();
+    metadata.readNext();
     pictures?.wake();
   }
 
@@ -2420,17 +2438,18 @@ export function createDocuments(options: DocumentsOptions) {
   // name, which this version moved out of each Passage's keyword row (see
   // `NAME_INDEX_CURRENT_SINCE`), and that is rewritten in place below.
   db.transaction(() => {
+    keepScannedPdfs(db, now());
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL
          AND processing_version < coalesce(json_extract(?, '$.' || kind), ?)
-         AND status IN ('ready', 'embedding', 'waiting-for-model')`,
+         AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}`,
       [now(), JSON.stringify(CURRENT_SINCE), BigInt(PROCESSING_VERSION)],
     );
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL AND processing_version < ?
-         AND status IN ('ready', 'embedding', 'waiting-for-model')
+         AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}
          AND (name GLOB ? OR EXISTS (SELECT 1 FROM passages p
                                      WHERE p.document_id = documents.id
                                        AND p.deleted_at IS NULL AND p.text GLOB ?))`,
@@ -2470,7 +2489,7 @@ export function createDocuments(options: DocumentsOptions) {
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND kind IN ('pdf', 'image') AND processing_version < ?
-           AND status IN ('ready', 'embedding', 'waiting-for-model', 'no-text')
+           AND status IN ('ready', 'embedding', 'waiting-for-model', 'no-text') AND ${NOT_STOPPED}
            AND (status = 'no-text' OR EXISTS (
              SELECT 1 FROM document_pages dp
              WHERE dp.document_id = documents.id AND dp.content_hash = documents.content_hash
@@ -2481,7 +2500,7 @@ export function createDocuments(options: DocumentsOptions) {
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND kind = 'web' AND processing_version < ?
-           AND status IN ('ready', 'embedding', 'waiting-for-model')
+           AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}
            AND EXISTS (
              SELECT 1 FROM web_page_pictures wp
              WHERE wp.document_id = documents.id AND wp.content_hash = documents.content_hash
@@ -2545,37 +2564,8 @@ export function createDocuments(options: DocumentsOptions) {
     for (const units of options.citedUnits(upgraded)) byDocument.get(units.documentId)?.push(units);
     citedAtStart = byDocument;
   }
-  // A Document read well before, being read again for a newer pipeline, isn't what stopped the app.
-  const rereadForNewerPipeline = (row: DocumentRow) =>
-    row.processing_version <
-      (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
-        PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
     if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
-    if (row.status === "extracting") {
-      if (!rereadForNewerPipeline(row)) {
-        // Read again by itself once, alone, so that a second stop names the file at fault (#5195):
-        // that one could stop the app at every start, so it waits for Retry.
-        const again = !stoppedOnce(row.status, row.failure_reason);
-        db.run(
-          `UPDATE documents SET status = ?, failure_reason = 'app-stopped',
-             failure_message = ?, updated_at = ? WHERE id = ?`,
-          [
-            again ? "queued" : (indexedStatus(row) ?? "failed"),
-            "The app stopped while it was being read.",
-            now(),
-            row.id,
-          ],
-        );
-        if (!again) continue;
-        Object.assign(row, { status: "queued", failure_reason: "app-stopped" });
-      } else {
-        db.run("UPDATE documents SET status = 'queued', updated_at = ? WHERE id = ?", [
-          now(),
-          row.id,
-        ]);
-      }
-    }
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
@@ -2921,7 +2911,7 @@ export function createDocuments(options: DocumentsOptions) {
     /**
      * Starts watching Linked folders, and reconciles the index with the disk.
      * The creation dates of Documents from before they were read are read
-     * in the background (see `readNextMetadata`).
+     * in the background (see `createMetadataFill`).
      */
     start(): void {
       library.start();
@@ -3745,6 +3735,8 @@ export function createDocuments(options: DocumentsOptions) {
     rows,
     names,
     speakersOf,
+    restated: (documentId: string, contentHash: string) =>
+      restatedQuotesOf(db, documentId, contentHash),
     ids,
     hasDocumentOutside,
     upgradeKeywordIndex,
@@ -4450,6 +4442,7 @@ export function createDocuments(options: DocumentsOptions) {
           );
           collected++;
         }
+        forgetRestatedQuotes(db);
       });
       return collected;
     },
@@ -4482,6 +4475,7 @@ export function createDocuments(options: DocumentsOptions) {
           ]);
           textCopies.forgetDocument(id);
         }
+        forgetRestatedQuotes(db);
       });
       options.emitKept?.(keptCitationTexts());
     },
@@ -4536,6 +4530,7 @@ export function createDocuments(options: DocumentsOptions) {
     closing: (): Promise<void> | null => library.closing(),
 
     endReading,
+    openings,
 
     close(): void {
       closed = true;
@@ -4553,9 +4548,14 @@ export function createDocuments(options: DocumentsOptions) {
       embedding.close();
       processor.close();
       refusedReads.close();
+      metadata.close();
       reading.close();
-      cleanupStagedOnClose(db, now, textCopies.forget);
-      endReading();
+      try {
+        cleanupStagedOnClose(db, now, textCopies.forget);
+        endReading();
+      } catch (error) {
+        reportError(error);
+      }
     },
   };
 }

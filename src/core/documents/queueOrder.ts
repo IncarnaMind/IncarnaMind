@@ -1,6 +1,7 @@
 import type { ProcessingJob, WorkerJob } from "./processing";
 
-const isAlone = (job: WorkerJob) => job.task === "process" && job.alone === true;
+const isAlone = (job: WorkerJob) =>
+  (job.task === "process" || job.task === "metadata") && job.alone === true;
 
 /**
  * Picks the next job from the processor's queue: a text job (#2216), a web page's (#128), or a
@@ -28,6 +29,12 @@ export function takeNextJob(
   const next = queue.findIndex((job) => !isAlone(job));
   if (next !== -1) return queue.splice(next, 1)[0];
   return under.some(({ job }) => job.task !== "table") ? undefined : queue.shift();
+}
+
+/** Picks the next job that writes nothing: a text the User waits for. */
+export function takeTextJob(queue: WorkerJob[]): WorkerJob | undefined {
+  const at = queue.findIndex((job) => job.task === "text");
+  return at === -1 ? undefined : queue.splice(at, 1)[0];
 }
 
 /** Upgrades an already-queued processing job for `documentId` to priority in place (#462). */

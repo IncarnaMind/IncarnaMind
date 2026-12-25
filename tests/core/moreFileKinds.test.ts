@@ -404,7 +404,7 @@ describe("RTF and HTML are read as text with their headings (#762)", () => {
     expect(all).toContain("Berthing & mooring: 42");
     expect(all).toContain("Port | Leith");
     expect(all).toContain("Cost *estimate* only, and a [link] that is words.");
-    expect(all).toContain("Fee\nnote | 42");
+    expect(all).toContain("Fee note | 42");
     expect(all).toContain("Net income—€5 m “quoted” ©");
     for (const line of ["# not a heading.", "> not a quote.", "1. not a list.", "~~~ not code."]) {
       expect(all).toContain(line);

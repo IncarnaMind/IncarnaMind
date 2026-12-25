@@ -1,3 +1,4 @@
+import { drawnApart } from "../../shared/drawnApart";
 import type { PrintedLine } from "./lineWrap";
 import { columnGaps } from "./printedRows";
 import { shiftedDigits } from "./tableCells";
@@ -19,6 +20,7 @@ export function printedLines(items: readonly object[]): PrintedLine[] {
   let left = Number.POSITIVE_INFINITY;
   let levelBaseline: number | null = null;
   let pieces: { left: number; right: number }[] = [];
+  let before: object | undefined;
   const end = () => {
     lines.push({
       text,
@@ -37,6 +39,7 @@ export function printedLines(items: readonly object[]): PrintedLine[] {
     left = Number.POSITIVE_INFINITY;
     levelBaseline = null;
     pieces = [];
+    before = undefined;
   };
   for (const item of items) {
     // Marked-content boundaries carry no text.
@@ -53,6 +56,8 @@ export function printedLines(items: readonly object[]): PrintedLine[] {
       placed.fontSize <= size * MARK_SIZE &&
       placed.baseline - baseline >= placed.size * MARK_RAISE &&
       MARK_AFTER_NUMBER.test(text);
+    if (/\S$/.test(text) && /^\S/.test(read) && drawnApart(before, item)) text += " ";
+    if (read.trim() !== "") before = item;
     text += mark ? shiftedDigits(read, true) : read;
     // A line set at an angle has no edges to compare, but its size still tells a heading from the
     // text under it, so only the edges are left out.

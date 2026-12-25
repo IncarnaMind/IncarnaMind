@@ -42,7 +42,7 @@ import {
   signOffsOf,
 } from "../shared/signOffs";
 import { anchorsOf, cellNumber, columnName, parseCellRef, type UnitText } from "../shared/units";
-import { sheetRows } from "./analysis/ranges";
+import { headerRowFor, sheetRows } from "./analysis/ranges";
 import { nodeOf } from "./answers/blocks";
 import { documentFigureContext } from "./answers/calculations";
 import {
@@ -75,7 +75,6 @@ import {
   CITATION_NODE,
 } from "./api";
 import { scheduleModelOf } from "./chatModelNames";
-import { type Cell, headerRow } from "./documents/formats/grid";
 import { footTableAxis, horizontalSpans } from "./figureScheduleFooting";
 import {
   headersAbove,
@@ -235,18 +234,7 @@ function sourceFootingFor(
     return null;
   const rows = sheetRows(units, cell.sheet);
   const numbers = [...rows.keys()].sort((a, b) => a - b);
-  const headers = new Map<number, Cell[]>(
-    [...rows].map(([row, cells]) => [
-      row,
-      cells.map((value, column) => ({
-        row,
-        column,
-        value: value === null ? "" : String(value),
-        numeric: typeof value === "number",
-      })),
-    ]),
-  );
-  const header = cell.sheet === null ? (numbers[0] ?? null) : headerRow(headers);
+  const header = headerRowFor(units, cell.sheet, target.row, rows);
   const heading = header === null ? undefined : rows.get(header);
   const coordinate = (ref: string) => {
     const parsed = parseCellRef(ref);

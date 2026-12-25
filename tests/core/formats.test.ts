@@ -20,7 +20,7 @@ import { extractCsv, parseCsv } from "../../src/core/documents/formats/csv";
 import { extractDocx, MAX_SECTION_CHARS } from "../../src/core/documents/formats/docx";
 import { ExtractionError } from "../../src/core/documents/formats/errors";
 import { BLOCK_CHARACTERS, holdsFigure, MAX_ROWS } from "../../src/core/documents/formats/grid";
-import { formatNumber } from "../../src/core/documents/formats/numbers";
+import { formatNumber } from "../../src/core/documents/formats/numberText";
 import { extractPptx, imageDataUrl } from "../../src/core/documents/formats/pptx";
 import { lineUnits, markdownUnits } from "../../src/core/documents/formats/text";
 import { extractXlsx, readWorkbook } from "../../src/core/documents/formats/xlsx";
@@ -520,6 +520,9 @@ describe("Excel", () => {
     expect(formatNumber(1234.5, "General")).toBe("1234.5");
     expect(formatNumber(46114, "yyyy-mm-dd")).toBe("2026-04-02");
     expect(formatNumber(12345, "0.00E+00")).toBe("12345");
+    // The part of a format its condition picks decides, not the first (#5198).
+    expect(formatNumber(1.5, "[>=1]hh:mm;# ?/????????????")).toBe("12:00");
+    expect(formatNumber(0.4142, "[>=1]hh:mm;# ?/????????????")).toBe("0.4142");
     expect(formatNumber(1_200_000, '"$"#,##0.0,,"m"')).toBe("$1.2m");
     expect(formatNumber(4_500, "#,##0,")).toBe("5");
   });

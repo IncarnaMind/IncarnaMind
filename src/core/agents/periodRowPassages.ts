@@ -3,7 +3,7 @@
  * words, so "Fernway employed 146 people in March 2026" found three Documents that say "Fernway",
  * "people" and "employed", and not the workbook whose row says "Mar 2026" under "Employees".
  */
-import type { UnitText } from "../../shared/units";
+import { repeatedLines, repeatsMerged, type UnitText } from "../../shared/units";
 import { wideRowLabels } from "../answers/wideRows";
 import { looksLikeFigure } from "../documents/formats/grid";
 import { keywordTerms } from "../documents/keywords";
@@ -148,7 +148,8 @@ function rowsOfUnit(unit: UnitText, document: string): HeadedRow[] {
       counts,
       words: wordsOf(cells.filter((cell) => !looksLikeFigure(cell.trim())).join(" ")),
     };
-    const repeated = label.header === true && at === 0;
+    if (repeatsMerged(label, at)) return;
+    const repeated = at < repeatedLines(label);
     if (repeated || (!holdsFigure(row) && cells.filter((cell) => cell.trim() !== "").length > 1)) {
       head = row;
     } else headed.push({ row, head, title, year, labelled });

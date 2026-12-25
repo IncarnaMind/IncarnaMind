@@ -43,3 +43,19 @@ export function dropPurgedChecks(db: Database, itemIds: readonly string[], at: s
     [at, at, targets],
   );
 }
+
+/**
+ * Drops the readings a stop, or a full disk, left half made: one takes its check's place as it is
+ * done, so one whose version still ends in `mark` at the start never did, and is made again (#5198).
+ */
+export function dropCutOffReadings(db: Database, mark: string, at: string): void {
+  const cutOff = "SELECT id FROM file_checks WHERE version LIKE '%' || ? AND deleted_at IS NULL";
+  db.transaction(() => {
+    db.run(`DELETE FROM file_check_updates WHERE check_id IN (${cutOff})`, [mark]);
+    db.run(`UPDATE file_checks SET deleted_at = ?, updated_at = ? WHERE id IN (${cutOff})`, [
+      at,
+      at,
+      mark,
+    ]);
+  });
+}

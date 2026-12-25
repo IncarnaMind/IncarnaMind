@@ -1,17 +1,29 @@
 /** An older version's data folder, brought to this version by starts that are stopped (#5195). */
 import { cpSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { DATABASE_FILE } from "../../../src/core";
+import { openDatabase } from "../../../src/core/storage";
 import { random } from "../random";
 import type { Said } from "./child";
 import { differences } from "./compare";
 import type { Fault } from "./faults";
-import { type Built, newFolder, REFUSED_WRITE, STOPPED_TWICE, start, withoutSaid } from "./run";
+import {
+  type Built,
+  newFolder,
+  putAside,
+  REFUSED_WRITE,
+  STOPPED_TWICE,
+  start,
+  withoutSaid,
+} from "./run";
 import type { View } from "./view";
 
 type Looked = Extract<Said, { said: "looked" }>;
 
 export interface UpdateReference {
   looked: Looked | null;
+  /** The files the older version had read. */
+  read: string[];
   /** The writes of the migration thread, then of the first start after it. */
   writes: { update: number; look: number };
   problems: string[];
@@ -36,6 +48,20 @@ function copyOf(snapshot: string): string {
   return folder;
 }
 
+function filesRead(folder: string): string[] {
+  const db = openDatabase(join(folder, "data", DATABASE_FILE));
+  try {
+    return db
+      .all<{ name: string }>(
+        `SELECT name FROM documents d WHERE deleted_at IS NULL AND EXISTS
+           (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)`,
+      )
+      .map(({ name }) => name);
+  } finally {
+    db.close();
+  }
+}
+
 /** How long each reading took is written down once more for one that had to begin again. */
 const counted = (rows: Record<string, number> = {}) => ({ ...rows, ai_timings: 0 });
 
@@ -56,12 +82,14 @@ const hungIn = (said: readonly Said[]) =>
 export async function updateReference(built: Built, snapshot: string): Promise<UpdateReference> {
   const folder = copyOf(snapshot);
   try {
+    const read = filesRead(folder);
     const updated = await start(built, { ...plan, mode: "update", folder, run: 0 }, LIMIT);
     const first = await start(built, { ...plan, mode: "look", folder, run: 1 }, LIMIT);
     const looked = await start(built, { ...plan, mode: "look", folder, run: 2 }, LIMIT);
     const all = [updated, first, looked];
     return {
       looked: lookedOf(looked.said),
+      read,
       writes: { update: writesOf(updated.said), look: writesOf(first.said) },
       problems: [
         ...all.flatMap(({ said }) => stuckIn(said)),
@@ -104,24 +132,28 @@ export async function stoppedUpdate(
     const updated = await start(built, { ...common, mode: "update", run: 2 }, LIMIT);
     if (updated.stopped) problems.push(`It didn't update: ${updated.errors}`);
     const again = await start(built, { ...common, mode: "look", run: 3 }, LIMIT);
-    const last = await start(built, { ...common, mode: "look", run: 4 }, LIMIT);
+    const last = await start(built, { ...common, mode: "look", run: 4, retries: true }, LIMIT);
     problems.push(...(fault.kind === "stop" ? stuckIn : hungIn)(met.said));
     for (const each of [updated, again, last]) problems.push(...stuckIn(each.said));
     const looked = lookedOf(last.said);
     if (!looked) problems.push(`It didn't open: ${last.errors}`);
     else if (reference.looked) {
       const { view } = looked;
+      const expected = reference.looked.view;
+      const refusals = fault.kind === "stop" ? [] : [REFUSED_WRITE];
       // The older version may have been stopped while it read a file: then this is the second time.
-      const told = (each: View) =>
-        withoutSaid(
-          each,
-          view,
-          fault.kind === "stop" ? [STOPPED_TWICE] : [REFUSED_WRITE, STOPPED_TWICE],
-        );
-      const said = JSON.stringify(told(view)) !== JSON.stringify(view);
-      problems.push(...looked.wrong, ...differences(told(view), told(reference.looked.view)));
+      const told = (each: View) => withoutSaid(each, view, [...refusals, STOPPED_TWICE]);
+      problems.push(...looked.wrong, ...differences(told(view), told(expected)));
+      for (const name of putAside(view)) {
+        if (reference.read.includes(name) && view.documents[name]?.text === "[]") {
+          problems.push(`its earlier text is gone: ${name}`);
+        }
+      }
+      const whole = last.said.find((each) => each.said === "retried")?.view ?? view;
+      const after = (each: View) => withoutSaid(each, whole, refusals);
+      problems.push(...differences(after(whole), after(expected), "after Retry"));
       // A file that says it wasn't read has fewer rows until Retry reads it.
-      if (!said) {
+      if (JSON.stringify(after(whole)) === JSON.stringify(whole)) {
         problems.push(...differences(counted(looked.rows), counted(reference.looked.rows), "rows"));
       }
     }

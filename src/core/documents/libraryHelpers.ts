@@ -1,11 +1,12 @@
 import type { Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { basename, sep } from "node:path";
-import type { LinkedFolderLayout } from "../api";
+import type { DocumentKind, LinkedFolderLayout } from "../api";
 import type { Database } from "../storage";
 import { pathKey } from "./batchFound";
 import { type FileIdentity, type FoundFile, parentOf } from "./files";
 import { FILE_COLUMNS, type FileRow } from "./libraryTypes";
+import { CURRENT_SINCE } from "./processing";
 
 /** A folder is laid out flat when this share of its folders with files hold exactly one. */
 const FLAT_SHARE = 0.9;
@@ -42,27 +43,30 @@ export const isRacilyClean = (mtimeMs: number, hashedAtMs: number): boolean =>
   Number.isFinite(hashedAtMs) && mtimeMs >= hashedAtMs - RACILY_CLEAN_MS;
 
 /**
- * Whether the app stopped once while this version was being read (#5195), and it is read again by
- * itself: the reason waits with the Document until a reading ends, and only a second stop shows it.
+ * As SQL: the app may open this Document's file by itself. One it stopped twice with waits for
+ * Retry, whatever was to be done with it (`countStops`, #5195).
  */
-export const stoppedOnce = (status: string, failureReason: string | null): boolean =>
-  failureReason === "app-stopped" && (status === "queued" || status === "extracting");
+export const NOT_STOPPED = "failure_reason IS NOT 'app-stopped'";
 
 /**
  * True when a file returned to its indexed bytes after a newer version failed to read, clearing
- * that failure. Partial-read notices (`pages-unread`, `forms-unread`) belong to the indexed version.
+ * that failure. Partial-read notices (`pages-unread`, `forms-unread`) belong to the indexed version,
+ * and the app may have stopped on its very bytes: read by a newer reader (#5198), or by another job
+ * (`stops`).
  */
 export const isRecoveredFromFailure = (
   newVersion: boolean,
-  status: string,
-  failureReason: string | null,
+  row: Pick<FileRow, "kind" | "status" | "failure_reason" | "processing_version" | "stops">,
 ): boolean =>
   !newVersion &&
-  status !== "failed" &&
-  failureReason !== null &&
-  !stoppedOnce(status, failureReason) &&
-  failureReason !== "pages-unread" &&
-  failureReason !== "forms-unread";
+  row.status !== "failed" &&
+  row.failure_reason !== null &&
+  !(
+    row.failure_reason === "app-stopped" &&
+    (row.stops >= 2 || row.processing_version < CURRENT_SINCE[row.kind as DocumentKind])
+  ) &&
+  row.failure_reason !== "pages-unread" &&
+  row.failure_reason !== "forms-unread";
 
 /** A file's identity on its disk (`FileIdentity`), set together with `identityValues`. */
 export const IDENTITY_COLUMNS = "file_device = ?, file_number = ?, file_created_ns = ?";

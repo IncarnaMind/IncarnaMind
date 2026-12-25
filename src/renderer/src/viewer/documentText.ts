@@ -2,7 +2,7 @@ import type { Document } from "../../../core/api";
 import { decodeDocumentText } from "../../../core/documents/decode";
 import { htmlMarkdown } from "../../../core/documents/formats/html";
 import { rtfMarkdown } from "../../../core/documents/formats/rtf";
-import { savedPageReader } from "../../../core/documents/formats/savedPageMark";
+import { pageReader } from "../../../core/documents/formats/savedPageMark";
 import { markdownUnits } from "../../../core/documents/formats/text";
 import { findQuote } from "../../../shared/quoteMatch";
 import type { ViewerTarget } from "../store";
@@ -10,7 +10,7 @@ import { quotesOf } from "./citedPlace";
 
 export interface DocumentText {
   text: string;
-  /** All of a page a browser saved, where `text` is its article: files added before #5152 were read whole. */
+  /** All a page holds, where `text` is its article or what it shows: earlier versions read it whole. */
   whole: string | null;
 }
 
@@ -25,7 +25,7 @@ export async function readDocumentText(
     return text === null ? null : { text, whole: null };
   }
   const whole = htmlMarkdown(bytes, document.textEncoding, document.id);
-  const articleOf = await savedPageReader(bytes);
+  const articleOf = await pageReader(bytes);
   if (!articleOf) return { text: whole, whole: null };
   const text = htmlMarkdown(bytes, document.textEncoding, document.id, articleOf);
   return { text, whole: text === whole ? null : whole };

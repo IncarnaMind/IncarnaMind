@@ -8,17 +8,16 @@
  * a Markdown file. Pure: the worker indexes with it and the viewer shows what
  * it made.
  */
-import {
-  decodeDefaultOrder,
-  decodeWithEncoding,
-  type ReadText,
-  readDecoded,
-  readText,
-} from "../decode";
+import type { UnitTable } from "../../../shared/units";
+import { cellTable, shiftedDigits } from "../tableCells";
 import { ExtractionError, tooLargeToOpen } from "./errors";
+import { decodeHtml } from "./htmlEncoding";
 import { decodeHtmlEntities } from "./htmlEntities";
+import { RAW_TEXT, rawEnd } from "./htmlRaw";
 import { htmlTitle } from "./htmlTitle";
+import { type PageCell, pageRows, shownCells, spanned } from "./pageTable";
 import { savedAddress } from "./savedAddress";
+import type { TextTable } from "./unitTables";
 
 /** The HTML of a page's article alone; null to read the whole page. */
 export type ArticleOf = (source: string) => string | null;
@@ -82,74 +81,16 @@ const BLOCKS = new Set([
 
 const HEADING = /^h([1-6])$/;
 
-/** Elements whose content is raw text until their own end tag, never markup. */
-const RAW_TEXT = new Set(["script", "style", "textarea", "title"]);
-
-/** Each raw-text element's end tag but a script's, case-insensitive, at a tag boundary. */
-const RAW_ENDS: Readonly<Record<string, RegExp>> = {
-  style: /<\/style(?=[\s/>])/gi,
-  textarea: /<\/textarea(?=[\s/>])/gi,
-  title: /<\/title(?=[\s/>])/gi,
-};
-
-/** Whether `name` starts at `at`, whatever its case, and ends at a tag boundary. */
-function hasName(source: string, at: number, name: string): boolean {
-  return (
-    source.slice(at, at + name.length).toLowerCase() === name &&
-    /[\s/>]/.test(source[at + name.length] ?? "")
-  );
-}
-
-/**
- * Where a script's body ends. A `<!--` escapes it, and a `<script>` there
- * escapes it twice, where a `</script>` only leaves the twice state; the
- * script ends at the next `</script>` that neither state holds, as a
- * browser's tokenizer reads them (#2439).
- */
-function scriptEnd(source: string, from: number): number {
-  // 0: script data, 1: escaped, 2: double escaped.
-  let escaped = 0;
-  for (let at = from; at < source.length; at++) {
-    if (escaped > 0 && source.startsWith("-->", at)) {
-      escaped = 0;
-      at += 2;
-      continue;
-    }
-    if (escaped === 0 && source.startsWith("<!--", at)) {
-      escaped = 1;
-      at += 3;
-      continue;
-    }
-    if (source[at] !== "<") continue;
-    const closing = source[at + 1] === "/";
-    const nameAt = at + (closing ? 2 : 1);
-    if (!hasName(source, nameAt, "script")) continue;
-    if (closing) {
-      if (escaped < 2) return at;
-      escaped = 1;
-    } else if (escaped === 1) {
-      escaped = 2;
-    }
-    at = nameAt + 5;
-  }
-  return -1;
-}
-
-/** Where a raw-text element's own end tag starts, or -1 when it has none. */
-function rawEnd(source: string, from: number, name: string): number {
-  if (name === "script") return scriptEnd(source, from);
-  const pattern = RAW_ENDS[name];
-  if (!pattern) return -1;
-  pattern.lastIndex = from;
-  return pattern.exec(source)?.index ?? -1;
-}
-
 /** A block being read: its Markdown form, and the text gathered for it. */
 interface Block {
   kind: "paragraph" | "heading" | "listItem" | "pre";
   level: number;
-  /** A table's cells gathered from its `td` and `th`. */
-  cells?: string[];
+}
+
+/** What a page says, and the tables among it. */
+export interface HtmlText {
+  markdown: string;
+  tables: TextTable[];
 }
 
 /**
@@ -174,7 +115,7 @@ export function readHtml(
   textEncoding?: string | null,
   documentId?: string,
   articleOf?: ArticleOf,
-): { markdown: string; unsure: boolean; damaged: boolean; encoding: string } {
+): HtmlText & { unsure: boolean; damaged: boolean; encoding: string } {
   if (bytes.byteLength > MAX_HTML_BYTES) {
     throw tooLargeToOpen(MAX_HTML_BYTES / (1024 * 1024));
   }
@@ -183,97 +124,11 @@ export function readHtml(
     throw new ExtractionError("binary", "The file holds binary data, not text.");
   }
   return {
-    markdown: htmlTextToMarkdown(articleOf?.(source.text) ?? source.text),
+    ...readHtmlText(articleOf?.(source.text) ?? source.text),
     unsure: source.unsure,
     damaged: source.unsure && source.text.includes("\ufffd"),
     encoding: source.encoding,
   };
-}
-
-/** The encoding a byte-order mark names, if there is one. */
-function bomCharset(bytes: Uint8Array): string | null {
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
-  return null;
-}
-
-/**
- * A meta's charset label, with the spec's rule that a meta-declared UTF-16 is
- * UTF-8. The platform knows UTF-16 by more names than one (`unicode`,
- * `ucs-2`, `csunicode`), so the label is decoded before it is checked (#2439).
- */
-function charsetLabel(label: string): string {
-  try {
-    return new TextDecoder(label).encoding.startsWith("utf-16") ? "utf-8" : label;
-  } catch {
-    return label;
-  }
-}
-
-/**
- * The encoding the page says it is, from its first 1024 bytes: a `<meta
- * charset>` attribute, or a `Content-Type` meta whose content says so. A
- * description that happens to contain "charset=" names nothing. A browser
- * looks no further, and neither do we; a page without one is read as text is.
- */
-function declaredCharset(bytes: Uint8Array): string | null {
-  // A comment is not a tag: a commented-out `<meta charset>` names nothing.
-  const head = String.fromCharCode(...bytes.subarray(0, 1024)).replace(
-    /<!--[\s\S]*?(?:-->|$)/g,
-    "",
-  );
-  for (const match of head.matchAll(/<meta\b[^>]*>/gi)) {
-    const attributes = new Map<string, string>();
-    for (const attribute of match[0].matchAll(
-      /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g,
-    )) {
-      attributes.set(
-        (attribute[1] as string).toLowerCase(),
-        attribute[2] ?? attribute[3] ?? attribute[4] ?? "",
-      );
-    }
-    const charset = attributes.get("charset");
-    if (charset) return charsetLabel(charset.trim().toLowerCase());
-    if ((attributes.get("http-equiv") ?? "").toLowerCase() === "content-type") {
-      const inside = /charset\s*=\s*["']?\s*([a-zA-Z0-9_:.+-]+)/i.exec(
-        attributes.get("content") ?? "",
-      )?.[1];
-      if (inside) return charsetLabel(inside.toLowerCase());
-    }
-  }
-  return null;
-}
-
-/**
- * A page's bytes as its own encoding says: a byte-order mark, else the
- * `<meta charset>` (Big5, GBK, Shift_JIS, windows-1252, and the labels the
- * platform knows), else as a text file is read (`readText`). An unknown label
- * falls back the same way. Null when the bytes are binary.
- */
-function decodeHtml(
-  bytes: Uint8Array,
-  textEncoding?: string | null,
-  documentId?: string,
-): ReadText | null {
-  if (typeof textEncoding === "string") {
-    const text = decodeWithEncoding(bytes, textEncoding, documentId);
-    return text === null ? null : { text, unsure: false, encoding: textEncoding };
-  }
-  const label = bomCharset(bytes) ?? declaredCharset(bytes);
-  if (label !== null) {
-    try {
-      const decoder = new TextDecoder(label);
-      return readDecoded(decoder.decode(bytes), true, decoder.encoding);
-    } catch {
-      // A label the platform doesn't know: read as a text file is.
-    }
-  }
-  if (textEncoding === null) {
-    const text = decodeDefaultOrder(bytes);
-    return text === null ? null : { text, unsure: false, encoding: "utf-8" };
-  }
-  return readText(bytes);
 }
 
 /**
@@ -308,7 +163,26 @@ function tagEnd(source: string, lt: number): number {
 }
 
 /** As `htmlMarkdown`, from text already decoded. */
-export function htmlTextToMarkdown(source: string): string {
+export const htmlTextToMarkdown = (source: string): string => readHtmlText(source).markdown;
+
+interface OpenTable {
+  rows: PageCell[][];
+  places: number[];
+  /** The rows its groups start at. */
+  groups: Set<number>;
+}
+
+/** One with no value matches too, so a long word is never looked through again from its middle. */
+const ATTRIBUTES = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+)))?/g;
+
+/** An attribute's value in a start tag's source, as written. */
+function attribute(tag: string, name: string): string | undefined {
+  for (const [, written, double, single, bare] of tag.matchAll(ATTRIBUTES))
+    if (written?.toLowerCase() === name) return double ?? single ?? bare;
+  return undefined;
+}
+
+function readHtmlText(source: string): HtmlText {
   const out: string[] = [];
   const open: string[] = [];
   const counts = new Map<string, number>();
@@ -317,8 +191,12 @@ export function htmlTextToMarkdown(source: string): string {
   let silent = 0;
   let pre = "";
   let inPre = 0;
-  let row: string[] | null = null;
-  let cell: string | null = null;
+  let row: PageCell[] | null = null;
+  let cell: PageCell | null = null;
+  /** The tables open, and of each its rows and the blocks in `out` that wait for their words. */
+  const inTables: OpenTable[] = [];
+  const tables: { places: number[]; read: UnitTable | null }[] = [];
+  let shift: "sup" | "sub" | null = null;
 
   const push = (name: string) => {
     open.push(name);
@@ -337,6 +215,7 @@ export function htmlTextToMarkdown(source: string): string {
   const flushBlock = () => {
     const value = text.replace(/[ \t\n]+/g, " ").trim();
     text = "";
+    shift = null;
     const current = block;
     block = null;
     if (!current || value === "") return;
@@ -359,15 +238,35 @@ export function htmlTextToMarkdown(source: string): string {
 
   const endCell = () => {
     if (cell === null || row === null) return;
-    row.push(cell.replace(/[ \t]+/g, " ").trim());
+    row.push({ ...cell, text: cell.text.replace(/[ \t\n\r\f]+/g, " ").trim() });
     cell = null;
+    shift = null;
   };
   const endRow = () => {
     endCell();
     if (row === null) return;
-    const cells = row;
+    if (inTables.length === 0) inTables.push({ rows: [], places: [], groups: new Set() });
+    const table = inTables.at(-1);
+    table?.rows.push(row);
+    table?.places.push(out.push("") - 1);
     row = null;
-    if (cells.some(Boolean)) out.push(cells.join(" | "));
+  };
+  const endTable = () => {
+    endRow();
+    const table = inTables.pop();
+    if (!table) return;
+    const rows = pageRows(table.rows, table.groups);
+    const shown = rows.flatMap((each, at) =>
+      each.cells.some(Boolean) ? [{ ...each, place: table.places[at] ?? 0 }] : [],
+    );
+    for (const each of shown) out[each.place] = shownCells(each).join(" | ");
+    tables.push({
+      places: shown.map(({ place }) => place),
+      read: cellTable(
+        shown.map(({ cells }) => cells),
+        { covered: shown.map(({ covered }) => covered) },
+      ),
+    });
   };
 
   // Each element is pushed once and popped at most once, so a page of a
@@ -387,6 +286,7 @@ export function htmlTextToMarkdown(source: string): string {
         }
       }
       if (closed === "tr") endRow();
+      if (closed === "table") endTable();
       if (closed === "td" || closed === "th") endCell();
       if (closed === name) return;
     }
@@ -464,11 +364,12 @@ export function htmlTextToMarkdown(source: string): string {
       pre += value;
       return;
     }
-    if (cell !== null) cell += value;
-    else if (block) text += value;
+    const said = shift ? shiftedDigits(value, shift === "sup") : value;
+    if (cell !== null) cell.text += said;
+    else if (block) text += said;
     else if (value.trim() !== "") {
       startBlock("paragraph");
-      text += value;
+      text += said;
     }
   }
 
@@ -480,7 +381,7 @@ export function htmlTextToMarkdown(source: string): string {
     if (name === "br") {
       if (silent > 0) return;
       if (inPre > 0) pre += "\n";
-      else if (cell !== null) cell += "\n";
+      else if (cell !== null) cell.text += "\n";
       else if (block) text += "\n";
       return;
     }
@@ -495,7 +396,20 @@ export function htmlTextToMarkdown(source: string): string {
       if (inPre === 1) startBlock("pre");
       return;
     }
+    if (name === "sup" || name === "sub") {
+      if (!selfClosing) shift = name;
+      return;
+    }
+    if (name === "table") {
+      endRow();
+      inTables.push({ rows: [], places: [], groups: new Set() });
+    }
+    if (name === "thead" || name === "tbody" || name === "tfoot") {
+      endRow();
+      inTables.at(-1)?.groups.add(inTables.at(-1)?.rows.length ?? 0);
+    }
     const heading = HEADING.exec(name);
+    if (cell !== null && (heading || name === "li" || BLOCKS.has(name))) cell.text += "\n";
     if (heading) {
       startBlock("heading", Number(heading[1]));
       return;
@@ -509,7 +423,11 @@ export function htmlTextToMarkdown(source: string): string {
     if (name === "td" || name === "th") {
       endCell();
       if (row === null) row = [];
-      cell = "";
+      cell = {
+        text: "",
+        colspan: spanned(attribute(tag, "colspan"), "columns"),
+        rowspan: spanned(attribute(tag, "rowspan"), "rows"),
+      };
       return;
     }
     if (name === "li") {
@@ -525,8 +443,7 @@ export function htmlTextToMarkdown(source: string): string {
       return;
     }
     if (name === "img") {
-      const alt = /(?:^|\s)alt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-      const value = decodeHtmlEntities(alt?.[1] ?? alt?.[2] ?? "", { attribute: true }).trim();
+      const value = decodeHtmlEntities(attribute(tag, "alt") ?? "", { attribute: true }).trim();
       // Already read as an attribute: the text must not read its legacy names again.
       if (value !== "") textAfter(value, true);
     }
@@ -535,15 +452,35 @@ export function htmlTextToMarkdown(source: string): string {
   function closeTag(name: string) {
     // An end tag ends its block whether or not the element was opened (HTML leaves tags out);
     // closing up the stack also restores the silence a closed `head`, `style` or `script` had.
-    if (HEADING.test(name) || name === "li" || BLOCKS.has(name)) flushBlock();
+    if (HEADING.test(name) || name === "li" || BLOCKS.has(name)) {
+      if (cell !== null) cell.text += "\n";
+      flushBlock();
+    }
+    if (name === shift) shift = null;
     closeUntil(name);
   }
 
   flushBlock();
   if (inPre > 0) flushPre();
   endRow();
-  const markdown = out.join("\n\n").replace(/[ \t]+$/gm, "");
-  return markdown === "" ? "" : `${markdown}\n`;
+  while (inTables.length > 0) endTable();
+  const lineOf: number[] = [];
+  let line = 0;
+  for (const each of out) {
+    lineOf.push(line);
+    if (each !== "") line += (each.match(/\n/g)?.length ?? 0) + 2;
+  }
+  const markdown = out
+    .filter(Boolean)
+    .join("\n\n")
+    .replace(/[ \t]+$/gm, "");
+  return {
+    markdown: markdown === "" ? "" : `${markdown}\n`,
+    tables: tables.map(({ places, read }) => ({
+      lines: places.map((place) => lineOf[place] ?? 0),
+      read,
+    })),
+  };
 }
 
 /** A saved .html file's title, from bytes decoded as the page says it is. */

@@ -72,7 +72,7 @@ import {
 } from "../../api";
 import { emuToPixels } from "../../pageDefaults";
 import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
-import { gridCount, textIn } from "./docx";
+import { gridCount } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
 import { controlInfo, holdsUnfilled, legacyBoxIn, rowsOf, symbolBoxOf } from "./docxControls";
@@ -93,8 +93,10 @@ import {
   WordRefusedError,
   type WordReview,
 } from "./docxPackage";
+import { textIn } from "./docxRuns";
 import { paragraphHeadingLevel } from "./docxStyles";
 import { dataUrlOf, imageTypeOf } from "./images";
+import { mathText } from "./mathText";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
@@ -332,17 +334,6 @@ function blockText(container: XmlElement): string {
     }
   }
   return lines.filter(Boolean).join("\n");
-}
-
-/** The text of an equation, as its runs spell it, without what a tracked change deleted. */
-function mathText(node: XmlElement): string {
-  let text = "";
-  for (const element of walk(node, (each) => each.name !== "w:del")) {
-    if (element.name === "m:t") {
-      text += element.children.filter((part) => typeof part === "string").join("");
-    }
-  }
-  return text;
 }
 
 /** What a run of someone's change may hold for it to be accepted or rejected here: text, tabs, line breaks. */

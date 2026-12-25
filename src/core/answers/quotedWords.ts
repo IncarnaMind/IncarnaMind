@@ -16,6 +16,7 @@ import { documentWordingIn } from "../../shared/quoteMarks";
 import { findQuote, type TextRange } from "../../shared/quoteMatch";
 import { INLINE_NODE, sentenceSpans } from "../../shared/sentences";
 import { CJK as CJK_SCRIPTS } from "../../shared/text";
+import { headingRows } from "../../shared/units";
 import type { QuotedWords } from "../api";
 import { holdsFigure } from "../documents/formats/grid";
 import type { PageText } from "../documents/passages";
@@ -263,14 +264,14 @@ export function titleRowsOf(units: readonly PageText[], sheet: string | null): s
   const rowsOfSheet = units.filter(
     (unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === sheet,
   );
-  const header = rowsOfSheet.find((unit) => unit.label?.header)?.label?.rows?.[0] ?? null;
   const first = rowsOfSheet.reduce<PageText | null>(
     (earliest, unit) =>
       !earliest || (unit.label?.from ?? 0) < (earliest.label?.from ?? 0) ? unit : earliest,
     null,
   );
   const rows = first?.label?.rows ?? [];
-  if (header === null || !first) return "";
+  const [header] = [first, ...rowsOfSheet].flatMap((unit) => headingRows(unit?.label));
+  if (header === undefined || !first) return "";
   return first.text
     .split("\n")
     .filter((line, at) => {

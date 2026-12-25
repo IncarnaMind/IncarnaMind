@@ -6,7 +6,9 @@ import {
   eachOwnAiReplyCitation,
 } from "../agents/ownAiConversations";
 import { createAnnotations } from "../annotations";
+import { restateAnnotations } from "../annotations/restate";
 import { citeSelection } from "../answers/citations";
+import { citedQuotes } from "../answers/citedQuotes";
 import {
   addCitedUnits,
   addCitedVersions,
@@ -148,6 +150,11 @@ export function setupDocuments(ctx: Stage3) {
         retention.addRetainedUnits(wanted, cited);
         return cited;
       },
+      citedQuotes: (documentId) => citedQuotes(db, documentId),
+      quotesRestated: (version, pages, restated) => {
+        if (restateAnnotations(db, version, pages, restated, now()))
+          events.emit("annotations.changed", { documentId: version.documentId });
+      },
       // iCloud Drive before macOS 14 downloads a stub's file when asked by its command-line tool.
       ...(platform === "darwin" && {
         downloadStub: async (path: string) => {
@@ -175,6 +182,7 @@ export function setupDocuments(ctx: Stage3) {
       background,
       document: (id) => documents.getMany([id])[0] ?? null,
       filePath: (id) => documents.filePath(id),
+      openings: documents.openings,
       drawPdf: async (documentId, file, contentHash, pages, signal) =>
         documentCitedPages(file, contentHash, pages, signal, await pdfPasswords.of(documentId)),
       capturePage: adapters.capturePage,
@@ -269,6 +277,7 @@ export function setupDocuments(ctx: Stage3) {
   // User accepted: its page is saved in the background.
   events.on("answer.finished", (finished) => citedPages.citationsMade(finished.citations));
   events.on("suggestion.accepted", (accepted) => citedPages.citationsMade([accepted.citation]));
+  documents.openings.restAll();
   citedPages.start();
   let skills: ReturnType<typeof createSkills>;
   try {

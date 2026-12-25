@@ -354,7 +354,9 @@ export function quoteStanding(
   const from = cited.pageFrom ?? null;
   const to = cited.pageTo ?? from;
   const now = recheck.pageFrom;
-  if (now !== from || (recheck.pageTo ?? now) !== to) return "moved";
+  // A sheet's rows are the place, whatever number their Unit has once the file is read again (#5198).
+  const rows = cited.location?.kind === "rows" && recheck.location?.kind === "rows";
+  if (!rows && (now !== from || (recheck.pageTo ?? now) !== to)) return "moved";
   // The same Units, but a sheet's rows or a Word section's paragraphs can narrow to
   // another place inside them, which the Citation's own label names.
   if (cited.location && recheck.location) {

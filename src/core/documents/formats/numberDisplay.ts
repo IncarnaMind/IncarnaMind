@@ -1,13 +1,12 @@
 /**
  * A cell's value as Excel shows it, for the sheet preview (ADR-0011). What is
- * indexed and quoted stays `formatNumber`'s (./numbers: ISO dates, the plain
- * number for formats it doesn't know), so Citations keep matching; this is
- * for the eye: dates in their own pattern, times and elapsed times,
+ * indexed and quoted is `formatNumber`'s (./numberText: ISO dates, the plain
+ * number for scientific notation and fractions); this is for the eye: dates in their own pattern, times and elapsed times,
  * scientific notation, fractions, digits between literals ("000-00-0000"),
  * accounting formats with their fill, colours ("[Red]"), conditions
  * ("[>=1000]") and a format's text section. Pure.
  */
-import { generalNumber, group, splitSections } from "./numbers";
+import { ESCAPES, generalNumber, group, roundedTo, splitSections } from "./numbers";
 
 /** How a value is shown: its text, a colour its format gives it, and where a fill goes. */
 export interface DisplayValue {
@@ -78,7 +77,7 @@ export function parseSection(code: string): Section {
       const stop = end < 0 ? code.length : end;
       body += code.slice(at, stop + 1);
       at = stop;
-    } else if (char === "\\" || char === "_" || char === "*") {
+    } else if (ESCAPES.has(char)) {
       body += code.slice(at, at + 2);
       at++;
     } else if (char === "[") {
@@ -156,7 +155,7 @@ type Token =
 const DATE_PART = /^(?:\[(?:h+|m+|s+)\]|AM\/PM|A\/P|y+|m+|d+|h+|s+)/i;
 
 /** A section's body as tokens. */
-function tokenize(body: string): Token[] {
+export function tokenize(body: string): Token[] {
   const tokens: Token[] = [];
   for (let at = 0; at < body.length; at++) {
     const char = body[at] as string;
@@ -167,7 +166,7 @@ function tokenize(body: string): Token[] {
       const stop = end < 0 ? body.length : end;
       tokens.push({ kind: "literal", text: body.slice(at + 1, stop) });
       at = stop;
-    } else if (char === "\\") {
+    } else if (char === "\\" || char === "!") {
       tokens.push({ kind: "literal", text: body[at + 1] ?? "" });
       at++;
     } else if (char === "_") {
@@ -260,7 +259,7 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 const pad = (value: number, width: number) => String(value).padStart(width, "0");
 
 /** Whether the "m" at `index` is minutes: after an hour, or before a second. */
-function isMinute(tokens: readonly Token[], index: number): boolean {
+export function isMinute(tokens: readonly Token[], index: number): boolean {
   for (let back = index - 1; back >= 0; back--) {
     const token = tokens[back] as Token;
     if (token.kind !== "date") continue;
@@ -560,7 +559,7 @@ function showNumber(value: number, tokens: readonly Token[], generalWidth: numbe
       integerTokens.slice(index + 1).some((each) => each.kind === "digit"),
   );
   const places = decimalTokens.filter((token) => token.kind === "digit").length;
-  const [whole = "0", fraction = ""] = number.toFixed(places).split(".");
+  const [whole = "0", fraction = ""] = roundedTo(number, places).split(".");
   const intDigits = integerTokens.filter((token) => token.kind !== "comma");
   const integer =
     intDigits.length === 0 ? (whole === "0" ? "" : whole) : fillInteger(whole, intDigits, grouped);
