@@ -21,12 +21,15 @@ const KNOWN_TYPES = [
 /**
  * The comments whose text is gone. Tracking keeps a deleted paragraph in the file, the file's own
  * comment's range with it; a comment made here has no range in the original, so it is reported even
- * when the edits are `tracked`.
+ * when the edits are `tracked`. `unmarked`: the original's own the export couldn't place, by `w:id`,
+ * their words having moved from the paragraph that held them.
  */
 export function commentLosses(
   blocks: readonly NodeJSON[],
   comments: readonly MindComment[],
   tracked: boolean,
+  unmarked: ReadonlySet<string>,
+  unwritten: readonly MindComment[],
 ): WordExportLoss[] {
   const marked = new Set<string>();
   const visit = (node: NodeJSON) => {
@@ -37,8 +40,13 @@ export function commentLosses(
     for (const each of node.content ?? []) visit(each);
   };
   for (const block of blocks) visit(block);
+  for (const { id } of unwritten) marked.delete(id);
   return comments
-    .filter((comment) => !marked.has(comment.id) && !(tracked && comment.word !== undefined))
+    .filter(
+      ({ id, word }) =>
+        (word && unmarked.has(String(word.id))) ||
+        (!marked.has(id) && !(tracked && word !== undefined)),
+    )
     .map((comment) => ({
       key: `comment:${comment.id}`,
       kind: "comment" as const,

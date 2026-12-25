@@ -5,7 +5,7 @@
  */
 
 import { relationshipsPartOf } from "../../documents/formats/officePackage";
-import { child, descendants, type XmlElement } from "../../documents/formats/xml";
+import { child, descendants, elements, local, type XmlElement } from "../../documents/formats/xml";
 import { PackagePartError } from "../packagePatch/package";
 import { applySplices, endOf, type Splice, startOf } from "../packagePatch/text";
 import { escapeXml } from "../wordml";
@@ -16,6 +16,8 @@ import {
   PRESENTATION_RELATIONSHIPS,
   placeholderOf,
 } from "./deck";
+import { paragraphSplices } from "./edits";
+import { editedParagraphsFor, paragraphsOfTxBody } from "./plainParagraphs";
 import { paragraphSplice } from "./shapes";
 
 const DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -135,6 +137,12 @@ async function writeNotesBody(
   // A shape's text body comes before its p:extLst.
   const extLst = child(body, "p:extLst");
   const at = extLst ? startOf(extLst) : endOf(body) - "</p:sp>".length;
+  const existing = txBody ? elements(txBody).filter((each) => local(each.name) === "p") : [];
+  if (txBody && existing.length > 0) {
+    const edited = editedParagraphsFor(paragraphsOfTxBody(txBody), paragraphs);
+    deck.pkg.set(notes, applySplices(part.text, paragraphSplices(part.text, existing, edited)));
+    return;
+  }
   const splice: Splice = txBody
     ? paragraphSplice(part.text, txBody, paragraphs)
     : {

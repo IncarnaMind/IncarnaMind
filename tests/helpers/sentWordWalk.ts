@@ -1,0 +1,894 @@
+/** A User correcting a Word file in random order, and what the file they send must hold each time. */
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { JSONContent } from "@tiptap/core";
+import * as Y from "yjs";
+import type { Core } from "../../src/core";
+import {
+  ChangeRefused,
+  HeldParagraph,
+  type NamedChange,
+  type NamedNote,
+  namedNote,
+  proposeNamed,
+} from "../../src/core/agents/proposals";
+import {
+  COMMENT_MARK,
+  type ExportMindOptions,
+  GENERATED_MARK,
+  MIND_COMMENTS_FIELD,
+  type MindExport,
+} from "../../src/core/api";
+import { descendants, parseXml, walk, type XmlElement } from "../../src/core/documents/formats/xml";
+import {
+  outOfDateProposals,
+  pendingProposals,
+  proposalRequestOf,
+} from "../../src/shared/proposals";
+import { optionsWith } from "./agentChanges";
+import { createTempDataFolder, startCore } from "./core";
+import { acceptedParagraphs, unzip } from "./docx";
+import { connectToMind, type MindClient } from "./mindClient";
+import { editMind, readMind, resolveChanges } from "./minds";
+import { random } from "./random";
+import { allParts, type Parts, packageFaults, tellsAdded } from "./sentPackage";
+import { type SentFile, sentWordFile } from "./sentWordFile";
+import { amountOf, FIGURE, figuresIn, inManner, MANNERS, mannerOf } from "./sentWords";
+import { importWordBytes } from "./wordMinds";
+
+const USER = "Robin Vale";
+const REMARK = "Ask Dana before this goes out, says";
+
+/** A row a tracked change removes: the Note shows it as any other, and a cell in it can be filled. */
+const REMOVED_ROW = /<w:tr>(?:(?!<\/w:tr>).)*?<w:trPr>(?:(?!<\/w:trPr>).)*<w:del .*?<\/w:tr>/gs;
+
+const markOf = (node: JSONContent, type: string) => node.marks?.find((mark) => mark.type === type);
+const isGone = (node: JSONContent) =>
+  markOf(node, "proposalDelete") !== undefined || node.attrs?.proposal?.kind === "delete";
+
+interface TextAt {
+  node: JSONContent;
+  block: JSONContent;
+  parents: JSONContent[];
+}
+
+/** Every text node, with the paragraph, heading or footnote it is in. */
+function textsIn(blocks: readonly JSONContent[]): TextAt[] {
+  const found: TextAt[] = [];
+  const visit = (node: JSONContent, parents: JSONContent[], gone: boolean) => {
+    for (const child of node.content ?? []) {
+      const out = gone || isGone(child);
+      if (child.type === "text") {
+        if (!out) found.push({ node: child, block: node, parents });
+      } else visit(child, [...parents, node], out);
+    }
+  };
+  visit({ type: "doc", content: [...blocks] }, [], false);
+  return found;
+}
+
+/** How an AI program reads what isn't words. */
+const NAMED = { citation: () => null, waiting: "", busy: "" };
+
+/** The words the User can write in: the editor keeps what is typed out of a change waiting. */
+const ownTextsIn = (blocks: readonly JSONContent[]) =>
+  textsIn(blocks).filter(
+    ({ node }) => !markOf(node, "proposalInsert") && !markOf(node, "proposalDelete"),
+  );
+
+/** Words typed over a stretch of text, which in an AI's words are the User's. */
+function typeOver(block: JSONContent, node: JSONContent, from: number, to: number, typed: string) {
+  const text = node.text ?? "";
+  if (!markOf(node, GENERATED_MARK)) {
+    node.text = text.slice(0, from) + typed + text.slice(to);
+    return;
+  }
+  const marks = node.marks?.filter(({ type }) => type !== GENERATED_MARK);
+  const pieces = [
+    { ...node, text: text.slice(0, from) },
+    { ...node, text: typed, marks },
+    { ...node, text: text.slice(to) },
+  ];
+  block.content = block.content?.flatMap((each) =>
+    each === node ? pieces.filter((piece) => piece.text) : [each],
+  );
+}
+
+const blocksOf = (client: MindClient): JSONContent[] => readMind(client).toJSON().content ?? [];
+
+/** Each figure's paragraphs as the Note holds them, its own ids left out: whether anyone touched them. */
+function paragraphsByFigure(blocks: readonly JSONContent[]): Map<string, string> {
+  const held = new Map<string, string>();
+  const words = (node: JSONContent): string =>
+    (node.type === "text"
+      ? (node.text ?? "")
+      : ` ${node.attrs?.label ?? ""} ${node.attrs?.text ?? ""} `) +
+    (node.content ?? []).map(words).join("");
+  const visit = (node: JSONContent, around = "") => {
+    if (!(node.content ?? []).some((each) => each.type === "text") && node.content) {
+      const proposed = `${around}${node.type}${node.attrs?.proposal ? JSON.stringify(node.attrs.proposal) : ""}`;
+      for (const each of node.content) visit(each, proposed);
+      return;
+    }
+    const json = around + JSON.stringify(node, (key, value) => (key === "id" ? undefined : value));
+    for (const figure of new Set(figuresIn(words(node)))) {
+      held.set(figure, `${held.get(figure) ?? ""}${json}`);
+    }
+  };
+  for (const each of blocks) visit(each);
+  return held;
+}
+
+/** A line's words, and the same with what its fields say: a field moved is words when read again. */
+interface Line {
+  text: string;
+  withFields: string;
+}
+
+/** The first line the two don't share; one that is only a field may be missing from either. */
+function firstDifference(mine: readonly Line[], theirs: readonly Line[]) {
+  let [at, other] = [0, 0];
+  while (at < mine.length || other < theirs.length) {
+    const [own, read] = [mine[at], theirs[other]];
+    if (own && read && (own.text === read.text || own.withFields === read.withFields)) {
+      at += 1;
+      other += 1;
+    } else if (own?.text === "") at += 1;
+    else if (read?.text === "") other += 1;
+    else return { at, own: own?.text, read: read?.text };
+  }
+  return null;
+}
+
+/** The Note's lines with every change accepted, and the figures the changes waiting strike and add. */
+function shown(client: MindClient) {
+  const stale = outOfDateProposals(client.blocks);
+  const lines: Line[] = [];
+  let struck = "";
+  let added = "";
+  const kindOf = (node: JSONContent, around: string | null): string | null => {
+    const mark = markOf(node, "proposalDelete") ?? markOf(node, "proposalInsert");
+    const ref = mark?.attrs ?? node.attrs?.proposal;
+    if (!ref) return around;
+    const kind = mark ? (mark.type === "proposalDelete" ? "delete" : "insert") : ref.kind;
+    if (!stale.has(ref.id) || String(ref.id).startsWith("word:")) return kind;
+    return kind === "insert" ? "gone" : null;
+  };
+  const visit = (node: JSONContent, around: string | null) => {
+    const kind = kindOf(node, around);
+    if (node.type !== "paragraph" && node.type !== "heading") {
+      for (const each of node.content ?? []) visit(each, kind);
+      return;
+    }
+    let line = "";
+    let withFields = "";
+    let last: string | null = null;
+    for (const each of node.content ?? []) {
+      const atom = each.type === "wordAtom" ? each.attrs?.kind : null;
+      const own =
+        atom === "deletion" ? "delete" : atom === "insertion" ? "insert" : kindOf(each, kind);
+      const held = /^(?:deletion|insertion|control)$/.test(atom ?? "") ? each.attrs?.label : "";
+      const label = atom !== "control" || /[^\d\s]/.test(held) ? held : "";
+      const text = each.type === "hardBreak" ? "\n" : (each.text ?? label);
+      const gap = own === last ? "" : " ";
+      if (own === "delete") struck += gap + text;
+      else if (own === "insert") added += gap + text;
+      if (own !== "delete" && own !== "gone") {
+        line += text;
+        withFields += atom === "field" ? each.attrs?.label : text;
+      }
+      last = own;
+    }
+    struck += " ";
+    added += " ";
+    // The number of a contents list's line or a caption shows as text once its field stands alone.
+    if (withFields.trim() && !/(?:^|\t)1$/.test(line))
+      lines.push({ text: line.trim(), withFields: withFields.trim() });
+  };
+  for (const block of blocksOf(client)) visit(block, null);
+  return {
+    lines,
+    struck: new Set(figuresIn(struck)),
+    added: new Set(figuresIn(added)),
+  };
+}
+
+/** Who made the changes still waiting, and when. */
+const changesOf = (client: MindClient) => {
+  const stale = outOfDateProposals(client.blocks);
+  const waiting = pendingProposals(client.blocks).filter(
+    ({ id }) => !stale.has(id) || id.startsWith("word:"),
+  );
+  const people = waiting.map(({ request }) => {
+    const made = proposalRequestOf(client.doc, request);
+    return made?.source === "word-change"
+      ? `${made.author} ${made.date}`
+      : made?.source === "outside-agent"
+        ? `${made.agent} ${made.createdAt.replace(/\.\d+Z$/, "Z")}`
+        : "nobody";
+  });
+  return [...new Set(people)].sort();
+};
+
+/** Whether a change is kept as it came, its words not a change the Note can decide. */
+const holdsWhole = (client: MindClient) =>
+  /"kind":"(?:insertion|deletion)"/.test(JSON.stringify(blocksOf(client)));
+
+export interface WordCase {
+  seed: number;
+  steps: string[];
+  faults: string[];
+}
+
+export class WordWalk {
+  readonly steps: string[] = [];
+  readonly faults: string[] = [];
+  private readonly rng: ReturnType<typeof random>;
+  private readonly file: SentFile;
+  private original: Parts;
+  private core: Core;
+  private dataDir = "";
+  private mindId = "";
+  private path = "";
+  private client: MindClient;
+  private undo: Y.UndoManager;
+  private first: Map<string, string> = new Map();
+  /** Undo can't reach the file as it came: the app was closed since the first change. */
+  private restarted = false;
+  sent: MindExport | null = null;
+  /** The figures the User wrote. */
+  private typed = new Set<string>();
+  private remarks = 0;
+  /** Another person's change was decided, which leaves no trace to go back by. */
+  private decidedTheirs = false;
+  private theirs: string[] = [];
+  /** Who made the changes and comments of the file this Note was made from. */
+  private readonly people: Set<string>;
+
+  private write(kind: "sentence" | "figure"): string {
+    const text = this.file[kind]();
+    for (const each of figuresIn(text)) this.typed.add(each);
+    return text;
+  }
+
+  constructor(seed: number) {
+    this.rng = random(seed);
+    this.file = sentWordFile(this.rng);
+    this.original = unzip(this.file.bytes);
+    this.people = new Set(this.file.people);
+    this.core = undefined as never;
+    this.client = undefined as never;
+    this.undo = undefined as never;
+  }
+
+  private listen() {
+    this.undo = new Y.UndoManager(this.client.blocks, {
+      trackedOrigins: new Set([null, "editor"]),
+      captureTimeout: 0,
+    });
+  }
+
+  async open() {
+    this.dataDir = await createTempDataFolder();
+    this.core = startCore(this.dataDir);
+    await this.core.updateSettings({
+      user: { authorName: USER, language: this.file.language },
+    });
+    await this.begin(this.file.bytes);
+  }
+
+  private async begin(bytes: Buffer) {
+    const folder = await createTempDataFolder();
+    this.path = join(folder, "Report.docx");
+    const { mindId, client } = await importWordBytes(this.core, folder, bytes, {
+      name: "Report.docx",
+      origin: "own",
+    });
+    this.original = unzip(bytes);
+    this.typed = new Set();
+    this.restarted = false;
+    this.decidedTheirs = [USER, "Codex", "IncarnaMind"].some((each) =>
+      bytesNamed(this.original, each),
+    );
+    this.mindId = mindId;
+    this.client = client;
+    this.listen();
+    this.first = paragraphsByFigure(blocksOf(client));
+    this.theirs = [...new Set(JSON.stringify(blocksOf(client)).match(/"id":"word:[^"]*"/g) ?? [])];
+  }
+
+  private edit(change: (blocks: JSONContent[]) => void) {
+    editMind(this.client, (blocks) => {
+      change(blocks);
+      return blocks;
+    });
+  }
+
+  private readonly acts: Record<string, () => Promise<void> | void> = {
+    "a figure corrected": () =>
+      this.edit((blocks) => {
+        const texts = ownTextsIn(blocks).filter(
+          ({ node }) => figuresIn(node.text ?? "").length > 0,
+        );
+        if (texts.length === 0) return;
+        const { node, block } = this.rng.pick(texts);
+        const text = node.text ?? "";
+        const [figure = ""] = text.match(FIGURE) ?? [];
+        const at = text.indexOf(figure);
+        typeOver(block, node, at, at + figure.length, this.write("figure"));
+      }),
+    "words typed": () =>
+      this.edit((blocks) => {
+        const texts = ownTextsIn(blocks);
+        if (texts.length === 0) return;
+        const { node, block } = this.rng.pick(texts);
+        const at = this.rng.next() < 0.5 ? (node.text?.length ?? 0) : 0;
+        typeOver(block, node, at, at, ` ${this.write("sentence")} `);
+      }),
+    "words taken out": () =>
+      this.edit((blocks) => {
+        const texts = ownTextsIn(blocks).filter(({ block }) => (block.content?.length ?? 0) > 1);
+        if (texts.length === 0) return;
+        const { node, block } = this.rng.pick(texts);
+        block.content = block.content?.filter((each) => each !== node);
+      }),
+    "a paragraph taken out": () =>
+      this.edit((blocks) => {
+        if (blocks.length < 3) return;
+        blocks.splice(Math.floor(this.rng.next() * blocks.length), 1);
+      }),
+    "a paragraph written": () =>
+      this.edit((blocks) => {
+        blocks.splice(Math.floor(this.rng.next() * (blocks.length + 1)), 0, {
+          type: "paragraph",
+          attrs: { id: crypto.randomUUID() },
+          content: [{ type: "text", text: this.write("sentence") }],
+        });
+      }),
+    "a paragraph split": () =>
+      this.edit((blocks) => {
+        const at = blocks.findIndex(
+          ({ type, content }) =>
+            type === "paragraph" && (content?.length ?? 0) > 1 && this.rng.next() < 0.5,
+        );
+        const block = blocks[at];
+        if (!block?.content) return;
+        const half = Math.ceil(block.content.length / 2);
+        const attrs = { ...block.attrs, id: crypto.randomUUID() };
+        blocks.splice(at + 1, 0, { ...block, attrs, content: block.content.slice(half) });
+        block.content = block.content.slice(0, half);
+      }),
+    "words made bold": () =>
+      this.edit((blocks) => {
+        const texts = ownTextsIn(blocks);
+        if (texts.length === 0) return;
+        const { node } = this.rng.pick(texts);
+        if (!markOf(node, "bold")) node.marks = [...(node.marks ?? []), { type: "bold" }];
+      }),
+    "a cell filled": () =>
+      this.edit((blocks) => {
+        const cells: JSONContent[] = [];
+        const visit = (node: JSONContent) => {
+          if (node.type === "tableCell" || node.type === "tableHeader") cells.push(node);
+          else node.content?.forEach(visit);
+        };
+        blocks.forEach(visit);
+        if (cells.length === 0) return;
+        const paragraph = this.rng.pick(cells).content?.find((each) => each.type === "paragraph");
+        if (!paragraph) return;
+        const old = (paragraph.content ?? []).map((each) => each.text ?? "").join("");
+        const manner = this.rng.next() < 0.7 ? MANNERS.find((each) => each === mannerOf(old)) : "#";
+        paragraph.content = [{ type: "text", text: inManner(manner ?? "#", this.write("figure")) }];
+      }),
+    "a row taken out": () =>
+      this.edit((blocks) => {
+        const table = blocks.find((each) => each.type === "table");
+        if ((table?.content?.length ?? 0) > 2) table?.content?.pop();
+      }),
+    "a suggestion": () => this.suggest(this.rng.pick(["rewrite", "add", "remove"])),
+    "a row suggested": () => this.suggestRow(),
+    "a suggestion corrected": async () => {
+      this.suggest("add");
+      await this.client.settled();
+      this.edit((blocks) => {
+        const texts = textsIn(blocks).filter(
+          ({ node, block }) => block.attrs?.proposal && markOf(node, GENERATED_MARK),
+        );
+        const text = this.rng.pick(texts);
+        if (!text) return;
+        const at = this.rng.pick([0, text.node.text?.length ?? 0]);
+        typeOver(text.block, text.node, at, at, ` ${this.write("sentence")} `);
+      });
+    },
+    "a change accepted": () => this.decide("accept"),
+    "a change refused": () => this.decide("reject"),
+    undo: () => void this.undo.undo(),
+    redo: () => void this.undo.redo(),
+    "the original saved again elsewhere": () => writeFile(this.path, "something else now"),
+    "the original taken away": () => rm(this.path, { force: true }),
+    "a remark of the User's own": () => {
+      const id = `remark-${++this.remarks}`;
+      this.edit((blocks) => {
+        const texts = ownTextsIn(blocks).filter(
+          ({ node, block }) => block.type !== "footnote" && !markOf(node, COMMENT_MARK),
+        );
+        if (texts.length === 0) return;
+        const { node } = this.rng.pick(texts);
+        node.marks = [...(node.marks ?? []), { type: COMMENT_MARK, attrs: { id } }];
+      });
+      this.client.doc.getMap(MIND_COMMENTS_FIELD).set(id, {
+        id,
+        author: null,
+        createdAt: "2026-12-01T09:00:00.000Z",
+        text: `${REMARK} ${id}.`,
+        resolvedAt: null,
+        replies: [],
+      });
+    },
+    "the file sent corrected in its turn": async () => {
+      const options = this.pickOptions();
+      const { data } = await this.core.exportMind(this.mindId, options);
+      if (options.trackChanges || options.includeMyComments) this.people.add(USER);
+      if (!options.cleanCopy) this.people.add("IncarnaMind").add("Codex");
+      await this.begin(Buffer.from(data));
+    },
+    "the app opened again": async () => {
+      await this.client.settled();
+      this.core.close();
+      this.core = startCore(this.dataDir);
+      this.client = await connectToMind(this.core, this.mindId);
+      this.listen();
+      this.restarted = true;
+    },
+  };
+
+  private async decide(outcome: "accept" | "reject") {
+    const waiting = pendingProposals(this.client.blocks);
+    if (waiting.length === 0) return;
+    const at = Math.floor(this.rng.next() * waiting.length);
+    this.decidedTheirs ||= waiting[at]?.id.startsWith("word:") ?? false;
+    await resolveChanges(this.client, outcome, (_, index) => index === at);
+  }
+
+  private suggest(kind: "rewrite" | "add" | "remove") {
+    const text = this.file.sentence();
+    this.propose((note) => {
+      const at = Math.floor(this.rng.next() * note.paragraphs.length);
+      if (kind === "add") return { kind, after: at, text };
+      return kind === "remove" ? { kind, at } : { kind, at, text };
+    });
+  }
+
+  /** A row added to a table, or its last taken out, as an AI program sends the table it read again. */
+  private suggestRow() {
+    const { tables } = namedNote(this.client.blocks, NAMED);
+    const [blockId, table] = this.rng.pick([...tables]) ?? [];
+    const rows = (table?.rows ?? []).map(({ cells }) => cells.map(({ shown }) => shown));
+    const [head = []] = rows;
+    const added = head.map((_, at) => (at === 0 ? "East" : this.file.figure()));
+    const now = this.rng.next() < 0.7 ? [...rows, added] : rows.slice(0, -1);
+    const [first = [], ...rest] = now;
+    const text = [first, first.map(() => "---"), ...rest]
+      .map((row) => `| ${row.join(" | ")} |`)
+      .join("\n");
+    this.propose((note) => {
+      const at = note.paragraphs.findIndex((each) => each.blockId === blockId);
+      return at < 0 ? null : { kind: "rewrite", at, text };
+    });
+  }
+
+  private propose(changeOf: (note: NamedNote) => NamedChange | null) {
+    const { doc, blocks } = this.client;
+    const note = namedNote(blocks, NAMED);
+    if (note.paragraphs.length === 0) return;
+    const change = changeOf(note);
+    if (!change) return;
+    doc.transact(() => {
+      try {
+        proposeNamed(blocks, note, [change], {
+          ...optionsWith(() => crypto.randomUUID()),
+          request: crypto.randomUUID(),
+        });
+      } catch (error) {
+        if (!(error instanceof ChangeRefused || error instanceof HeldParagraph)) throw error;
+      }
+    });
+  }
+
+  async step() {
+    const act = this.rng.pick(Object.keys(this.acts));
+    this.steps.push(act);
+    await this.acts[act]?.();
+    await this.client.settled();
+  }
+
+  private fault(options: ExportMindOptions, line: string) {
+    const kind = Object.entries(options)
+      .filter(([key]) => key !== "format")
+      .map(([key]) => key)
+      .join("+");
+    this.faults.push(`${line} [${kind || "as it is"}]`);
+  }
+
+  async check(options: ExportMindOptions) {
+    let sent: MindExport;
+    try {
+      sent = await this.core.exportMind(this.mindId, options);
+    } catch (error) {
+      this.fault(options, `not exported: ${(error as Error).message}`);
+      return;
+    }
+    const parts = unzip(sent.data);
+    this.sent = sent;
+    const say = (line: string) => this.fault(options, line);
+    for (const each of packageFaults(parts)) say(each);
+    for (const each of tellsAdded(this.original, parts, [this.dataDir, this.mindId]))
+      if (!options.markAiText || !each.startsWith("word/comments.xml")) say(each);
+    this.checkText(parts, sent, options, say);
+    this.checkUntouched(parts, options, say);
+    this.checkPeople(parts, sent, options, say);
+    this.checkSums(parts, sent, say);
+    if (options.trackChanges && !this.decidedTheirs && this.keepsTheirs())
+      this.checkRejected(parts, say);
+    await this.checkReadAgain(sent, options, say);
+  }
+
+  private checkText(
+    parts: Parts,
+    sent: MindExport,
+    options: ExportMindOptions,
+    say: (line: string) => void,
+  ) {
+    const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+    const blocks = blocksOf(this.client);
+    const note = shown(this.client).lines.flatMap(({ text }) => figuresIn(text));
+    const inNote = new Set(note);
+    const waiting = pendingProposals(this.client.blocks).length;
+    if (!options.cleanCopy || waiting === 0) {
+      const footnoted = new Set(
+        [...parts]
+          .filter(([name]) => /^word\/(foot|end)notes\.xml$/.test(name))
+          .flatMap(([, data]) => figuresIn(plainText(data.toString("utf8")))),
+      );
+      const body = acceptedParagraphs(unfielded(xml))
+        .filter((each) => !/\t1$/.test(each))
+        .flatMap(figuresIn);
+      const removed = figuresIn((xml.match(REMOVED_ROW) ?? []).map(plainText).join(" "));
+      const mine = note.filter((each) => !footnoted.has(each) && !removed.includes(each));
+      const theirs = body.filter((each) => inNote.has(each));
+      const missing = mine.filter((each) => !theirs.includes(each));
+      if (missing.length > 0) say(`the file lacks ${missing.join(" ")}`);
+      const once = (list: string[]) => [...new Set(list)].filter((each) => mine.includes(each));
+      if (missing.length === 0 && once(theirs).join() !== once(mine).join()) {
+        say(`the file's order: ${once(theirs).join(" ")}; the Note's: ${once(mine).join(" ")}`);
+      }
+    }
+    if (options.trackChanges || waiting > 0) return;
+    const told = JSON.stringify(sent.word ?? {});
+    const before = [...this.first.keys()].filter(
+      (each) => !inNote.has(each) && !paragraphsByFigure(blocks).has(each),
+    );
+    for (const [name, data] of allParts(parts)) {
+      const text = plainText(data.toString("utf8"));
+      const left = before.filter((each) => standsIn(text, each) && !told.includes(each));
+      if (left.length > 0 && !sent.word?.furnitureParts.includes(name))
+        say(`${name} still says ${left.join(" ")}, and nothing tells`);
+    }
+  }
+
+  /** A paragraph nobody touched is in the file as it was written, letter for letter. */
+  private checkUntouched(parts: Parts, options: ExportMindOptions, say: (line: string) => void) {
+    const now = paragraphsByFigure(blocksOf(this.client));
+    for (const [name, data] of this.original) {
+      if (!/^word\/(document|footnotes|endnotes|header1|footer1|comments)\.xml$/.test(name))
+        continue;
+      const before = data.toString("utf8");
+      const after = parts.get(name)?.toString("utf8") ?? "";
+      for (const xml of innermostParagraphs(before)) {
+        const figures = figuresIn(plainText(xml));
+        const held = figures.filter((each) => this.first.has(each));
+        if (held.length === 0 || xml.includes("instrText") || xml.includes('"TOC1"')) continue;
+        if (held.some((each) => this.first.get(each) !== now.get(each))) continue;
+        if (!uncommented(after).includes(uncommented(xml)))
+          say(
+            `${name}: an untouched paragraph changed: ${difference(
+              xml,
+              innermostParagraphs(after).find((each) =>
+                held.some((figure) => plainText(each).includes(figure)),
+              ),
+            )}`,
+          );
+      }
+    }
+    const written =
+      /^(?:word\/(?:document|comments|commentsExtended|footnotes|endnotes|numbering|styles|header1|footer1)\.xml|word\/_rels\/document\.xml\.rels|\[Content_Types\]\.xml|_rels\/\.rels|docProps\/.*)$/;
+    for (const [name, data] of this.original) {
+      if (written.test(name)) continue;
+      if (!parts.get(name)?.equals(data)) say(`${name} isn't as it was`);
+    }
+  }
+
+  private checkPeople(
+    parts: Parts,
+    sent: MindExport,
+    options: ExportMindOptions,
+    say: (line: string) => void,
+  ) {
+    const all = [...parts]
+      .filter(([name]) => /^word\/[^/]*\.xml$/.test(name))
+      .map(([, data]) => data.toString("utf8"))
+      .join("");
+    if (!options.includeMyComments && all.includes(REMARK) && !this.people.has(USER))
+      say("the User's own remark is in the file unasked");
+    const marked = new Set(
+      ownTextsIn(blocksOf(this.client)).flatMap(
+        ({ node }) => markOf(node, COMMENT_MARK)?.attrs?.id ?? [],
+      ),
+    );
+    const mine = [...marked].filter((each) => String(each).startsWith("remark-"));
+    const toldLost = JSON.stringify(sent.word?.notKept ?? []);
+    if (
+      options.includeMyComments &&
+      mine.some((each) => ![all, toldLost].some((held) => held.includes(`${REMARK} ${each}.`)))
+    )
+      say(`the User's remarks ${mine.join(" ")} aren't all in the file`);
+    const authors = new Set([...all.matchAll(/w:author="([^"]*)"/g)].map((each) => each[1] ?? ""));
+    const known = new Set(this.people);
+    if (options.trackChanges || options.includeMyComments) known.add(USER);
+    if (!options.cleanCopy) known.add("IncarnaMind").add("Codex");
+    for (const [, author, words = ""] of all.matchAll(
+      /<w:ins\b[^>]*w:author="([^"]*)"[^/>]*>(.*?)<\/w:ins>/gs,
+    )) {
+      const own = figuresIn(plainText(words)).filter((each) => this.typed.has(each));
+      if (author !== USER && own.length > 0) say(`the User's ${own.join(" ")} signed ${author}`);
+    }
+    const main = parts.get("word/document.xml")?.toString("utf8") ?? "";
+    if (!options.cleanCopy && !this.people.has(USER)) {
+      const theirs = [
+        ...main.matchAll(/<w:ins\b[^>]*w:author="([^"]*)"[^/>]*>(.*?)<\/w:ins>/gs),
+      ].flatMap(([, author, words = ""]) => (author === USER ? [] : figuresIn(plainText(words))));
+      const standing = figuresIn(plainText(main));
+      const unmarked = [...shown(this.client).added].filter(
+        (each) => !this.typed.has(each) && standing.includes(each) && !theirs.includes(each),
+      );
+      if (unmarked.length > 0) say(`suggested ${unmarked.join(" ")} without its change`);
+    }
+    for (const each of authors)
+      if (!known.has(each)) say(`a change or comment by ${each || "nobody"}`);
+    const before = commentsIn(this.original);
+    const after = commentsIn(parts);
+    if (options.cleanCopy) {
+      if (after.length > 0) say(`${after.length} comments in a clean copy`);
+      return;
+    }
+    const lost = before.filter((each) => !after.includes(each)).length;
+    const told = sent.word?.notKept.filter((each) => each.kind === "comment").length ?? 0;
+    if (lost > 0 && told === 0) say(`${lost} comments lost, ${told} told`);
+    const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+    const ids = [
+      ...(parts.get("word/comments.xml")?.toString("utf8") ?? "").matchAll(
+        /<w:comment\b[^>]*w:id="(\d+)"/g,
+      ),
+    ];
+    for (const [, id] of ids) {
+      const count = xml.split(`<w:commentReference w:id="${id}"/>`).length - 1;
+      if (count !== 1) say(`comment ${id} stands in ${count} places`);
+    }
+  }
+
+  /** Whether every change that came waiting still waits: what the User took out of it is decided. */
+  private keepsTheirs() {
+    const now = JSON.stringify(blocksOf(this.client));
+    return this.theirs.every((each) => now.includes(each));
+  }
+
+  /** Word's Reject All gives the text the file came with, its own changes rejected too. */
+  private checkRejected(parts: Parts, say: (line: string) => void) {
+    const [was, now] = [this.original, parts].map((each) =>
+      rejected(each.get("word/document.xml")?.toString("utf8") ?? "", this.file.people),
+    );
+    if (was !== now) say(`rejected in Word: ${difference(was ?? "", now)}`);
+  }
+
+  /** The file as it came already asks Word to work its totals out again, as the export before it said. */
+  private get askedToUpdate() {
+    return this.original.get("word/document.xml")?.includes("w:dirty=") ?? false;
+  }
+
+  /** Word shows a sum it saved until its fields are updated: an old one beside new cells is wrong. */
+  private checkSums(parts: Parts, sent: MindExport, say: (line: string) => void) {
+    const told = JSON.stringify(sent.word ?? {});
+    for (const table of descendants(
+      parseXml(parts.get("word/document.xml")?.toString("utf8") ?? "<a/>"),
+      "w:tbl",
+    )) {
+      const rows = descendants(table, "w:tr").map((row) =>
+        descendants(row, "w:tc").map((cell) => shownText(cell)),
+      );
+      const last = rows.at(-1);
+      const at = descendants(table, "w:tr").at(-1);
+      if (
+        !last ||
+        !at ||
+        !descendants(at, "w:instrText").some((each) => each.children.join("").includes("SUM")) ||
+        this.askedToUpdate
+      )
+        continue;
+      const result = last.at(-1) ?? "";
+      const above = rows
+        .slice(0, -1)
+        .map((cells) => cells.at(-1) ?? "")
+        .slice(1);
+      const waits = [...descendants(table, "w:ins"), ...descendants(table, "w:del")].some(
+        (each) => each.attrs["w:author"] !== USER,
+      );
+      if (waits || above.some((each) => Number.isNaN(amountOf(each))) || told.includes(result))
+        continue;
+      const sum = above.reduce((total, each) => total + amountOf(each), 0);
+      const alike = above.every((each) => mannerOf(each) === mannerOf(result));
+      if (amountOf(result) !== sum || !alike) {
+        say(`a sum of ${above.join(" + ")} says ${result}`);
+      }
+    }
+  }
+
+  private async checkReadAgain(
+    sent: MindExport,
+    options: ExportMindOptions,
+    say: (line: string) => void,
+  ) {
+    const { client, mindId } = await importWordBytes(
+      this.core,
+      await createTempDataFolder(),
+      Buffer.from(sent.data),
+      { name: "Sent.docx", origin: "own" },
+    );
+    if (!options.cleanCopy || pendingProposals(this.client.blocks).length === 0) {
+      const [mine, theirs] = [shown(this.client), shown(client)];
+      const other = firstDifference(mine.lines, theirs.lines);
+      if (other)
+        say(
+          `read again, line ${other.at}: ${JSON.stringify(other.read)} for ${JSON.stringify(other.own)}`,
+        );
+      if (options.trackChanges) return void (await this.core.deleteMind(mindId));
+      for (const kind of ["struck", "added"] as const) {
+        const not = [...mine[kind]].filter(
+          (each) => !theirs[kind].has(each) && !this.typed.has(each),
+        );
+        if (not.length > 0) say(`read again, no longer ${kind}: ${not.join(" ")}`);
+      }
+      // A suggested paragraph the User emptied and wrote in is their words with its mark alone.
+      const document = unzip(sent.data).get("word/document.xml")?.toString("utf8") ?? "";
+      const suggests = /<w:(?:ins|del) [^>]*w:author="Codex"[^>]*[^/]>/.test(document);
+      const waiting = changesOf(this.client).filter((each) => suggests || !/^Codex /.test(each));
+      const read = changesOf(client).join();
+      if (read !== waiting.join() && !holdsWhole(client)) {
+        say(`read again, changes by ${read} for ${waiting.join()}`);
+      }
+    }
+    await this.core.deleteMind(mindId);
+  }
+
+  async undoneWhole() {
+    if (this.restarted) return;
+    while (this.undo.undoStack.length > 0) this.undo.undo();
+    await this.client.settled();
+    const { data } = await this.core.exportMind(this.mindId, { format: "docx" });
+    const now = unzip(data);
+    const differ = [...this.original].filter(([name, each]) => !now.get(name)?.equals(each));
+    if (differ.length > 0 || now.size !== this.original.size) {
+      this.faults.push(
+        `everything undone, and other than it was: ${differ.map(([name, each]) => `${name} ${difference(each.toString("utf8"), now.get(name)?.toString("utf8"))}`).join(", ")}`,
+      );
+    }
+  }
+
+  close() {
+    this.core?.close();
+  }
+
+  pickOptions(): ExportMindOptions {
+    return this.rng.pick<ExportMindOptions>([
+      { format: "docx" },
+      { format: "docx" },
+      { format: "docx", trackChanges: true },
+      { format: "docx", cleanCopy: true },
+      { format: "docx", includeMyComments: true, markAiText: true },
+    ]);
+  }
+
+  get note() {
+    return this.client;
+  }
+
+  get more() {
+    return this.rng.next() < 0.88;
+  }
+}
+
+/** Whether a figure stands in the text, and not as a part of two others side by side. */
+const standsIn = (text: string, figure: string) =>
+  new RegExp(`(?<![\\d,])${figure}(?![\\d,])`).test(text);
+
+/** A paragraph that holds no other, as it is written in the part. */
+function innermostParagraphs(xml: string): string[] {
+  const root = parseXml(xml);
+  return descendants(root, "w:p")
+    .filter((each) => descendants(each, "w:p").filter((inner) => inner !== each).length === 0)
+    .map((each) => xml.slice(each.start ?? 0, each.end ?? 0));
+}
+
+function difference(was: string, now = "gone"): string {
+  let at = 0;
+  while (at < was.length && was[at] === now[at]) at++;
+  return `${was.slice(Math.max(0, at - 60), at + 160)} ==> ${now.slice(Math.max(0, at - 60), at + 160)}`;
+}
+
+const bytesNamed = (parts: Parts, author: string) =>
+  parts.get("word/document.xml")?.includes(`w:author="${author}"`) ?? false;
+
+/**
+ * The text of a part with every change rejected, but what others struck, which moves with the
+ * words around it.
+ */
+function rejected(xml: string, people: readonly string[]): string {
+  let text = "";
+  const visit = (element: XmlElement) => {
+    if (/^w:(?:ins|moveTo)$/.test(element.name)) return;
+    if (element.name === "w:del" && people.includes(element.attrs["w:author"] ?? "")) return;
+    if (/^w:(?:t|delText|instrText|delInstrText)$/.test(element.name))
+      text += element.children.join("");
+    for (const each of element.children) if (typeof each !== "string") visit(each);
+  };
+  visit(parseXml(xml));
+  return text;
+}
+
+const unfielded = (xml: string) =>
+  xml.replace(
+    /<w:fldChar w:fldCharType="separate"\/>(?:(?!<\/w:p>).)*?<w:fldChar w:fldCharType="end"\/>/gs,
+    "",
+  );
+
+const uncommented = (xml: string) =>
+  xml
+    .replace(/<w:commentRange(?:Start|End)[^>]*>/g, "")
+    .replace(/<w:r>(?:<w:rPr>(?:(?!<\/w:rPr>).)*<\/w:rPr>)?<w:commentReference[^>]*><\/w:r>/g, "");
+
+const plainText = (xml: string) =>
+  xml.replace(/<\/(?:w:p|a:p|c:v|vt:lpstr|row|c|m:oMath)>/g, "\n").replace(/<[^>]*>/g, "");
+
+const shownText = (element: XmlElement) => {
+  let text = "";
+  for (const each of walk(element)) if (each.name === "w:t") text += each.children.join("");
+  return text;
+};
+
+const commentsIn = (parts: Parts) =>
+  descendants(
+    parseXml(parts.get("word/comments.xml")?.toString("utf8") ?? "<none/>"),
+    "w:comment",
+  ).map((each) => `${each.attrs["w:author"]} ${each.attrs["w:date"]} ${shownText(each)}`);
+
+/** One file, corrected and sent: the steps taken, and what broke after which. */
+export async function walkWordFile(
+  seed: number,
+  look?: (walk: WordWalk) => void,
+): Promise<WordCase> {
+  const each = new WordWalk(seed);
+  try {
+    await each.open();
+    await each.check({ format: "docx" });
+    for (let at = 0; each.faults.length === 0 && at < 14 && each.more; at++) {
+      await each.step();
+      await each.check(each.pickOptions());
+    }
+    if (each.faults.length === 0) await each.undoneWhole();
+  } catch (error) {
+    each.faults.push(`threw: ${(error as Error).stack?.split("\n").slice(0, 6).join(" | ")}`);
+  } finally {
+    look?.(each);
+    each.close();
+  }
+  return { seed, steps: each.steps, faults: each.faults };
+}

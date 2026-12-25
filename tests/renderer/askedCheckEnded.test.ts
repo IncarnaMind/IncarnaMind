@@ -323,6 +323,45 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
     real = null;
   });
 
+  // protects=an AI that can no longer read the Note isn't offered to go on with its check (#5175); fails_when=its line still asks it again, which the core refuses
+  test("says that the AI asked can't read the Note once its Folders changed", async () => {
+    const { core, pairing, mind, host } = await setup();
+    const elsewhere = await core.createLibraryGroup({ name: "Elsewhere", description: "" });
+    await askCheck(core, pairing, mind.id);
+    expect(host.querySelector('[data-testid="checks-asked-line-others"]')).not.toBeNull();
+
+    await act(async () => {
+      await core.updateAgent(pairing.id, { folderIds: [elsewhere.id] });
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-asked-cant-read"]')?.textContent).toContain(
+        "Claude Desktop can’t read this note",
+      ),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-line"]')).toBeNull();
+  });
+
+  // protects=an AI that can no longer read the Note isn't asked again while another can (#5175); fails_when=its card still offers Ask again for it
+  test("offers another AI, not the one asked, once the one asked can't read the Note", async () => {
+    const { core, pairing, mind, host } = await setup();
+    const elsewhere = await core.createLibraryGroup({ name: "Elsewhere", description: "" });
+    await core.connectAgent({ name: "Cursor", client: "cursor", folderIds: [ALL_SHARED_ID] });
+    await askCheck(core, pairing, mind.id);
+
+    await act(async () => {
+      await core.updateAgent(pairing.id, { folderIds: [elsewhere.id] });
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-asked-line-ask"]')?.textContent).toBe(
+        translate("en", "agents.ask.action", { agent: "Cursor" }),
+      ),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-cant-read"]')).toBeNull();
+    expect(host.querySelector('[data-testid="checks-asked-line-others"]')).toBeNull();
+  });
+
   // protects=#3961 item 5: when the core ends an asked-in-chat check after a repeated refusal, the asked line immediately stops saying working and shows the plain problem message with Try again; fails_when=the line stays in state="working" after the ask ends
   test("stops saying working and shows Try again when the core ends the ask after a repeated refusal", async () => {
     const { core, pairing, mind, agent, host } = await setup();

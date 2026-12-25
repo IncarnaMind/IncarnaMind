@@ -326,7 +326,7 @@ function shrinkSplices(
 }
 
 /** The splices that write a text body's paragraphs as edited, each left as it was kept byte for byte. */
-function paragraphSplices(
+export function paragraphSplices(
   text: string,
   existing: readonly XmlElement[],
   paragraphs: readonly EditedParagraph[],

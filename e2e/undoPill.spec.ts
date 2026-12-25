@@ -8,6 +8,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
+  exportFromMenu,
   frontMindName,
   lastLineBoxOf,
   launchApp,
@@ -673,5 +674,36 @@ test("the pill at 900 px stays clear of the Note's Check button", async () => {
     await app.close();
     await removeDataFolder(sources);
     await removeDataFolder(scenarioDir);
+  }
+});
+
+test("at 1024 px an export's message stands above the pill, and comes down once the pill is gone (#5175)", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1024, 700);
+    await newMind(window);
+    await nameMind(window, "Notes for the harbour board on the winter repairs");
+    await fillPage(window, WORDS.en.page);
+    await setSidebarShown(window, false);
+    await exportFromMenu(window, "docx");
+    const message = window.getByTestId("export-result");
+    await expect(message.getByTestId("export-done")).toBeVisible({ timeout: 30_000 });
+    await motionSettled(window);
+    const alone = await boxOf(message);
+
+    await renameInTab(window, "Notes for the harbour board on the winter repairs and the lights");
+    const pill = window.getByTestId("undo-pill");
+    await expect(pill).toBeVisible();
+    await motionSettled(window);
+    const [pillBox, above] = await Promise.all([boxOf(pill), boxOf(message)]);
+    expect(pillBox.x + pillBox.width).toBeGreaterThan(above.x);
+    expect(above.y + above.height).toBeLessThan(pillBox.y);
+
+    await pointAndClick(window, pill.getByTestId("undo-action"));
+    await expect(pill).toHaveCount(0);
+    await expect.poll(async () => (await boxOf(message)).y).toBeCloseTo(alone.y, 0);
+  } finally {
+    await app.close();
   }
 });

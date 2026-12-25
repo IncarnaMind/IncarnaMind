@@ -131,6 +131,24 @@ describe("A correction from the public core", () => {
     });
   });
 
+  // protects=a sentence with a no-break space, as text pasted from Word holds, is checked whole and offers its correction though the model writes an ordinary space (#5175); fails_when=its words are compared letter by letter
+  test("is offered for words that hold a no-break space, on a mark over the whole sentence", async () => {
+    const claim = "The rate\u00a0is 36.8% this\u00a0year.";
+    const marked = await markWith(contradicted("rate is 36.8%", "rate is 38.6%"), claim);
+
+    expect(marked).toMatchObject({
+      text: claim,
+      state: "contradicted",
+      correction: { from: "rate is 36.8%", choices: [{ wording: "rate is 38.6%" }] },
+    });
+  });
+
+  test("has none for a whole sentence, whichever its spaces are", async () => {
+    const plan = contradicted("The rate is 36.8%.", "38.6%");
+
+    expect(correctionIn(await checkWith(plan, "The rate\u00a0is 36.8%."))).toBeUndefined();
+  });
+
   test.each([
     ["is absent from the claim", contradicted("37.2%")],
     ["equals the old substring", contradicted("36.8%", "36.8%")],

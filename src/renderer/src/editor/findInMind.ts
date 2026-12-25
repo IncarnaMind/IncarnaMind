@@ -2,6 +2,7 @@ import { type Editor, Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { plainSpaces } from "../../../shared/plainSpaces";
 import { focusNow } from "./footnoteSchema";
 import { myNotesHidden, myNotesToggled } from "./myNotes";
 import { openTabAt } from "./noteTabs";
@@ -47,8 +48,7 @@ const BREAK = "\u0000";
 function fold(char: string): string {
   const lower = char.toLowerCase();
   if (lower.length === 1) return lower;
-  const base = lower.normalize("NFD").replace(/\p{M}/gu, "");
-  return [...base][0] ?? char;
+  return [...lower.normalize("NFD").replace(/\p{M}/gu, "")][0] ?? char;
 }
 
 interface TextUnit {
@@ -70,7 +70,7 @@ function unitsOf(block: ProseMirrorNode, blockPos: number, matchCase: boolean): 
     if (!child.isText || !child.text) return;
     if (pos !== end) units.push({ pos: -1, char: BREAK, key: BREAK, run: -1 });
     let at = 0;
-    for (const char of child.text) {
+    for (const char of plainSpaces(child.text)) {
       units.push({ pos: pos + at, char, key: matchCase ? char : fold(char), run });
       at += char.length;
     }
@@ -82,8 +82,8 @@ function unitsOf(block: ProseMirrorNode, blockPos: number, matchCase: boolean): 
 
 /**
  * Every place `query` occurs in the document's text, in order. It matches
- * letters without regard to case unless asked to, and takes the characters as
- * they come, with no idea of words unless Whole word is asked for, so Chinese
+ * letters without regard to case unless asked to, any kind of space as any
+ * other, and takes the characters as they come, with no idea of words unless Whole word is asked for, so Chinese
  * (which has none) is found like any other text. A node in the text, a
  * Citation among them, breaks a match: a replacement can never cross one.
  * Letters whose case changes their length, such as İ, are folded one
@@ -96,7 +96,7 @@ export function findMatches(
   options: FindOptions = {},
   hidden: readonly { from: number; to: number }[] = [],
 ): FindMatch[] {
-  const wanted = [...query];
+  const wanted = [...plainSpaces(query)];
   if (wanted.length === 0) return [];
   const keys = wanted.map((char) => (options.matchCase ? char : fold(char)));
   const matches: FindMatch[] = [];

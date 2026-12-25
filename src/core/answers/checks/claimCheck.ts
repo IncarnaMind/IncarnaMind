@@ -20,6 +20,7 @@ import { partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { translate } from "../../../shared/i18n";
 import { joinUnits, locationOf, quoteInUnits } from "../../../shared/locations";
 import { workingAddsUp } from "../../../shared/plainFigures";
+import { plainSpaces } from "../../../shared/plainSpaces";
 import { isClaim } from "../../../shared/sentences";
 import type { AnalysisRuntime } from "../../adapters";
 import type {
@@ -600,7 +601,8 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   ): ClaimCorrection | null {
     const quoted = marker === null ? null : session.finalCitation(marker);
     const source = quoted?.check === "found" ? quoted : quotes[0];
-    if (!source || !claim.includes(from) || from === wording) return null;
+    const [said, old] = [plainSpaces(claim), plainSpaces(from)];
+    if (!source || !said.includes(old) || from === wording) return null;
     // Never paste a raw pipe-delimited table row into a prose sentence, nor replace an entire
     // claim sentence (which drops its subject when the model pastes a shorter quote, #3339).
     if (wording.includes("|") && !from.includes("|") && !claim.includes("|")) return null;
@@ -609,7 +611,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
         .trim()
         .replace(/[.!?。！？…]+$/u, "")
         .trim();
-    if (isClaim(claim) && stripEnd(from) === stripEnd(claim)) return null;
+    if (isClaim(claim) && stripEnd(old) === stripEnd(said)) return null;
     return { from, choices: [{ wording, evidence: source }] };
   }
 }

@@ -278,28 +278,6 @@ export function currentTokens(
   return tokens;
 }
 
-/**
- * Tokens with someone's change to their whole paragraph from the file
- * (#108): kept as it was there, or resolved, word by word like the others.
- */
-export function withWordChanges(tokens: Token[], pending: Pendings): Token[] {
-  const inserted = isWordChange(pending.inserted) ? pending.inserted : undefined;
-  const deleted = isWordChange(pending.deleted) ? pending.deleted : undefined;
-  if (!inserted && !deleted) return tokens;
-  return tokens.map((token) =>
-    token.kind === "special"
-      ? token
-      : {
-          ...token,
-          pending: {
-            ...(inserted && { inserted }),
-            ...(deleted && { deleted }),
-            ...token.pending,
-          },
-        },
-  );
-}
-
 /** Someone's changes from the file on a token, as one key. */
 const wordChangesOf = (pending: Pendings) =>
   `${isWordChange(pending.inserted) ? pending.inserted.id : ""}\u0000${isWordChange(pending.deleted) ? pending.deleted.id : ""}`;
@@ -530,6 +508,8 @@ export interface ParagraphInput {
    * a change still waiting adds, whose words are IncarnaMind's.
    */
   track: boolean;
+  /** What the User's words go in, in a paragraph a change still waiting adds that isn't all its own. */
+  typed?: Tracking;
 }
 
 /** A child of the paragraph, or several a field spans, written as one. */
@@ -790,8 +770,8 @@ export function writeParagraph(
       );
     } else {
       // Text that is still part of someone's insertion is theirs, wherever the comparison puts it.
-      const own =
-        each.step === "insert" && userInsert && !token.pending.inserted ? [userInsert] : [];
+      const users = userInsert ?? (token.kind === "char" && !token.ai && input.typed);
+      const own = each.step === "insert" && users && !token.pending.inserted ? [users] : [];
       const origin =
         token.inline?.kind === "math" && !token.run
           ? (carriedMath[index] ?? context.mathOrigin?.(token.inline.latex) ?? null)

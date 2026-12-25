@@ -49,6 +49,7 @@ import {
 } from "../../shared/markKeys";
 import { MISSING_NUMBER_WORDS } from "../../shared/missingNumbers";
 import { citesSource, linkSources, type NamedSource } from "../../shared/namedSources";
+import { plainSpaces } from "../../shared/plainSpaces";
 import {
   NODE_CHARACTER,
   readProposalAttribute,
@@ -323,11 +324,11 @@ const hasProposal = (attributes: Attributes | undefined) =>
   hasMarkIn(PROPOSAL_INSERT_MARK, attributes) || hasMarkIn(PROPOSAL_DELETE_MARK, attributes);
 
 /**
- * How a token is compared: words as they are; an inline node by what it is,
+ * How a token is compared: words as they are, any kind of space alike; an inline node by what it is,
  * after a character no text holds (`n`: a Citation's or footnote's marker).
  */
 const keyOf = {
-  text: (text: string) => text,
+  text: plainSpaces,
   citation: (n: number) => `\u0000c${n}`,
   footnote: (n: number) => `\u0000f${n}`,
   figure: (n: number) => `\u0000g${n}`,

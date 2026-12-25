@@ -612,6 +612,26 @@ describe("Change to… replaces the words and checks the sentence again", () => 
     expect(claim(editor, "one").shown.state).toBe("needs-recheck");
   });
 
+  test("corrects words that hold a no-break space, which the model wrote as an ordinary one", () => {
+    const sentence = "The rate\u00a0is 36.8% this\u00a0year.";
+    const whole: ClaimCheckAttributes = {
+      ...basis("one", sentence),
+      state: "contradicted",
+      evidence: evidence(),
+      correction: {
+        from: "rate is 36.8%",
+        choices: [{ wording: "rate is 38.6%", evidence: evidence() }],
+      },
+    };
+    const { editor, doc } = editorWith([
+      { type: "paragraph", attrs: { id: "block-one" }, content: [marked(sentence, whole)] },
+    ]);
+
+    expect(correctableCount(editor)).toBe(1);
+    expect(applyCorrection(editor, "mind", doc, claim(editor, "one"))).toBe(true);
+    expect(textOf(editor)).toBe(`The rate is 38.6% this\u00a0year${INLINE_NODE}.`);
+  });
+
   test("a sentence whose words no longer match gets a problem and no edit", () => {
     const attrs = check("one", "The rate is 36.8%.");
     const { editor, doc } = editorWith([

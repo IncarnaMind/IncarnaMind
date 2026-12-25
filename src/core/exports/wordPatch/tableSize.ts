@@ -255,6 +255,25 @@ export function rebuiltRowProperties(
   return props.toXml();
 }
 
+/** Whether a table has the rows, cells and merges it had. */
+export function sameTableShape(baseRows: readonly NodeJSON[], rows: readonly NodeJSON[]): boolean {
+  const span = (cell: NodeJSON | undefined, name: string) =>
+    Math.max(Math.trunc(Number(cell?.attrs?.[name])) || 1, 1);
+  return (
+    rows.length === baseRows.length &&
+    rows.every((row, r) => {
+      const baseCells = baseRows[r]?.content ?? [];
+      const cells = row.content ?? [];
+      return (
+        cells.length === baseCells.length &&
+        cells.every((cell, c) =>
+          ["colspan", "rowspan"].every((name) => span(cell, name) === span(baseCells[c], name)),
+        )
+      );
+    })
+  );
+}
+
 /**
  * Computes all dimension splices for a `sameShape` table in Word patch export:
  * table/grid/cell widths when `colwidth` changed (including vertically merged continuation cells
