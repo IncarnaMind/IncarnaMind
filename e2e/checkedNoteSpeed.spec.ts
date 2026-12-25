@@ -863,6 +863,9 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
       const fallbackCite = cite.get("0:0") ?? "";
 
       const ensureCardOpen = async () => {
+        // On macOS End and typing scroll the page: a Citation that comes under the resting pointer
+        // shows its card, which would take the Esc meant for this one.
+        await window.mouse.move(0, 0);
         const card = window.getByTestId("claim-card").filter({ visible: true });
         if ((await card.count()) > 0) return;
         const opened = await window.evaluate(() => {

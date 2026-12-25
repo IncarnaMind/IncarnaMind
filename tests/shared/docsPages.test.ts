@@ -145,6 +145,7 @@ const QUOTES: readonly DocQuote[] = [
   { page: "data", key: "meetings.words.title" },
   { page: "data", key: "ai.jobs.checks" },
   { page: "data", key: "ai.jobs.checkWrites" },
+  { page: "data", key: "menu.addToDictionary" },
   { page: "quickStart", key: "setupPage.work.title" },
   { page: "quickStart", key: "setupPage.continue" },
   { page: "quickStart", key: "setupPage.skip" },

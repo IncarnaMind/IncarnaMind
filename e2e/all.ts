@@ -86,6 +86,19 @@ export async function openAllItemMenu(window: Page, item: Locator): Promise<Loca
   return menu;
 }
 
+/** The rows of a menu whose words run out of them, over the row above or below. */
+export function wordsPastTheirRow(menu: Locator): Promise<string[]> {
+  return menu.locator('[role^="menuitem"]').evaluateAll((rows) =>
+    rows.flatMap((row) => {
+      const words = document.createRange();
+      words.selectNodeContents(row);
+      const said = words.getBoundingClientRect();
+      const box = row.getBoundingClientRect();
+      return said.top < box.top - 1 || said.bottom > box.bottom + 1 ? [row.textContent ?? ""] : [];
+    }),
+  );
+}
+
 /** Runs a command from an item's ⋯ in All, by its id (`mind.rename`, `document.moveTo`…). */
 export async function fromAllItemMenu(window: Page, item: Locator, command: string): Promise<void> {
   const menu = await openAllItemMenu(window, item);

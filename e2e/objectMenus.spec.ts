@@ -4,7 +4,15 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { contractFile } from "../tests/helpers/wordLookFiles";
-import { allItems, allPage, openAll, openFolderInAll, openFromAll, showAllAs } from "./all";
+import {
+  allItems,
+  allPage,
+  openAll,
+  openFolderInAll,
+  openFromAll,
+  showAllAs,
+  wordsPastTheirRow,
+} from "./all";
 import {
   addDocuments,
   coreOf,
@@ -139,19 +147,6 @@ async function expectReachable(menu: Locator): Promise<void> {
       true,
     );
   }
-}
-
-/** The rows of a menu whose words run out of them, over the row above or below. */
-function wordsPastTheirRow(menu: Locator): Promise<string[]> {
-  return menu.locator('[role^="menuitem"]').evaluateAll((rows) =>
-    rows.flatMap((row) => {
-      const words = document.createRange();
-      words.selectNodeContents(row);
-      const said = words.getBoundingClientRect();
-      const box = row.getBoundingClientRect();
-      return said.top < box.top - 1 || said.bottom > box.bottom + 1 ? [row.textContent ?? ""] : [];
-    }),
-  );
 }
 
 /**
