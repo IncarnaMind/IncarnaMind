@@ -24,13 +24,14 @@ export function differences(there: Json, expected: Json, at = ""): string[] {
 const UNDER_WAY = new Set(["recording", "paused"]);
 
 /**
- * A view as a stop leaves it: a call that recorded waits for the User. What a call was heard to say
- * comes at its own pace, so its lines are counted, and looked through for doubles, apart.
+ * What a call was heard to say comes at its own pace, so its lines are counted, and looked through
+ * for doubles, apart. `stopped`: the view as a stop leaves it, where a call that recorded waits for
+ * the User.
  */
-function opened(view: View): View {
+function opened(view: View, stopped: boolean): View {
   const calls = Object.entries(view.calls).map(([name, call]) => [
     name,
-    call.status === "recording"
+    stopped && call.status === "recording"
       ? { status: "paused", pausedBy: "interrupted", lines: 0 }
       : { ...call, lines: 0 },
   ]);
@@ -113,14 +114,24 @@ function without(view: View, step: Step | undefined): View {
   }
 }
 
+/** What says it is at work though nothing worked on it since the last start. */
+const saysAtWork = (there: View): string[] => [
+  ...there.requests.filter((each) => each.includes(" → working")),
+  ...Object.entries(there.calls)
+    .filter(([, call]) => call.status === "recording")
+    .map(([name]) => `${name} → recording`),
+];
+
 /**
  * How what is there differs from both what the User had before the step under way and what it would
  * have made; empty when it is one of them.
  */
 export function notKept(there: View, before: View, after: View | undefined, step?: Step): string[] {
-  const now = opened(there);
+  const working = saysAtWork(there);
+  if (working.length > 0) return working.map((each) => `at work: ${each}`);
+  const now = opened(there, false);
   const candidates = [before, ...(after ? [after] : [])].map((view) =>
-    differences(...unread(without(now, step), without(opened(view), step))),
+    differences(...unread(without(now, step), without(opened(view, true), step))),
   );
   return candidates.reduce((least, each) => (each.length < least.length ? each : least));
 }
