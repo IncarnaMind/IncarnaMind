@@ -142,6 +142,7 @@ export function createPictureQueue(options: PictureQueueOptions) {
         if (closed) return;
         options.reportError(error);
         dropFinder();
+        store.lose(document);
         skipped.add(document.id);
         current = null;
         continue;

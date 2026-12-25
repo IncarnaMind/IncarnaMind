@@ -58,11 +58,12 @@ export const NOT_STOPPED = "failure_reason IS NOT 'app-stopped'";
 /**
  * True when a file returned to its indexed bytes after a newer version failed to read, clearing
  * that failure. Partial-read notices (`pages-unread`, `forms-unread`) belong to the indexed version,
- * and a newer reader may have stopped the app on its very bytes (#5198).
+ * and the app may have stopped on its very bytes: read by a newer reader (#5198), or by another job
+ * (`openings`).
  */
 export const isRecoveredFromFailure = (
   newVersion: boolean,
-  row: Pick<FileRow, "kind" | "status" | "failure_reason" | "processing_version">,
+  row: Pick<FileRow, "kind" | "status" | "failure_reason" | "processing_version" | "openings">,
 ): boolean =>
   !newVersion &&
   row.status !== "failed" &&
@@ -70,7 +71,7 @@ export const isRecoveredFromFailure = (
   !stoppedOnce(row.status, row.failure_reason) &&
   !(
     row.failure_reason === "app-stopped" &&
-    row.processing_version < CURRENT_SINCE[row.kind as DocumentKind]
+    (row.openings >= 2 || row.processing_version < CURRENT_SINCE[row.kind as DocumentKind])
   ) &&
   row.failure_reason !== "pages-unread" &&
   row.failure_reason !== "forms-unread";

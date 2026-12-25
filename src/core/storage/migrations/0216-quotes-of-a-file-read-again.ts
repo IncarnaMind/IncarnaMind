@@ -2,10 +2,12 @@ import type { Migration } from "./types";
 
 export const migration: Migration = {
   version: 216,
-  description: "Keep where a cited quote stands once its file is read again by a newer reader",
+  description:
+    "Keep where a cited quote stands once its file is read again by a newer reader, and count the openings of a file that the app didn't finish",
   // A quote of a Document's version (content_hash) as a Citation has it, with its Units and
   // Location, and its words and place as the same bytes read now (#5198). left_out: the place reads
   // on without the words, which stay cited; reworded_at: when they came to read otherwise.
+  // openings: how often the app opened the file by itself and didn't come to the end of it (#5195).
   sql: `
       CREATE TABLE restated_quotes (
         id TEXT PRIMARY KEY NOT NULL,
@@ -27,5 +29,7 @@ export const migration: Migration = {
       ) STRICT;
       CREATE INDEX restated_quotes_by_document ON restated_quotes (document_id, content_hash)
         WHERE deleted_at IS NULL;
+      ALTER TABLE documents ADD COLUMN openings INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE word_packages ADD COLUMN openings INTEGER NOT NULL DEFAULT 0;
     `,
 };

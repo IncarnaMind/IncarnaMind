@@ -4,6 +4,7 @@
  * is refused before any Mind is made, whose document it is, and that the Mind
  * survives a reload, sync, and a quit halfway.
  */
+import { cpSync } from "node:fs";
 import { readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
@@ -848,6 +849,46 @@ describe("a long document", () => {
     // Every Block is someone else's, the ones written after the restart too.
     const origins = client.doc.getMap(MIND_TEXT_ORIGINS_FIELD);
     expect(origins.size).toBe(blocks.length);
+  });
+
+  // protects=an import whose file stops the app is gone on with at the next start and, stopped again, left as it is, so the app starts; quits never count; fails_when=the file is opened at every start, or a quit leaves the Note half made; no_claim=what the Note says of an import left half made
+  test("an import that stops the app twice isn't gone on with at the next start (#5195)", async () => {
+    let dataDir = await createTempDataFolder();
+    const path = await saveFile(dataDir, "租约 Lease.docx", longDocument(60));
+    const packages = () =>
+      queryDatabase<{ openings: number; completed_at: string | null }>(
+        dataDir,
+        "SELECT openings, completed_at FROM word_packages",
+      );
+    /** What a stop leaves now: the package is still open. */
+    const stop = async (core: Core) => {
+      const next = await createTempDataFolder();
+      cpSync(dataDir, next, { recursive: true, filter: (each) => !each.endsWith("-shm") });
+      core.close();
+      dataDir = next;
+    };
+    const first = startCore(dataDir);
+    const result = await first.importWordFile({ path, origin: "own" });
+    if (!result.ok) throw new Error(result.refusal);
+    first.close();
+    for (let quit = 0; quit < 3; quit++) startCore(dataDir).close();
+    expect(packages()).toEqual([{ openings: 0, completed_at: null }]);
+
+    await stop(startCore(dataDir));
+    const kept = await createTempDataFolder();
+    cpSync(dataDir, kept, { recursive: true });
+    const once = startCore(kept);
+    await importDone(await connectToMind(once, result.mind.id));
+    once.close();
+
+    await stop(startCore(dataDir));
+    expect(packages()).toEqual([{ openings: 2, completed_at: null }]);
+    const third = startCore(dataDir);
+    const client = await connectToMind(third, result.mind.id);
+    const had = blocksOf(client).length;
+    for (let turn = 0; turn < 30; turn++) await nextTurn();
+    expect(blocksOf(client)).toHaveLength(had);
+    expect(packages()).toEqual([{ openings: 2, completed_at: null }]);
   });
 });
 

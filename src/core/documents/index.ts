@@ -127,7 +127,8 @@ import { createLibrary } from "./library";
 import { NOT_STOPPED, stoppedOnce } from "./libraryHelpers";
 import type { FileExchange, LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
-import { METADATA_CURRENT_SINCE, METADATA_VERSION } from "./metadataVersion";
+import { createMetadataFill } from "./metadataFill";
+import { METADATA_VERSION } from "./metadataVersion";
 import {
   notReadLineOfPages,
   notReadLineOfParts,
@@ -137,6 +138,7 @@ import {
 import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
 import { openDocumentPicture } from "./obsidianVaultImages";
+import { createOpenings, leaveStopped } from "./openings";
 import { createPassageIndex } from "./passageIndex";
 import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -238,6 +240,7 @@ const HAS_HAN = "*[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]*";
 
 interface DocumentRow extends DocumentMapperRow {
   indexed_read_hidden_sheets: number;
+  openings: number;
 }
 
 /**
@@ -340,7 +343,7 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
   file_created_ns, file_properties, saved_from, speakers, text_encoding, vault_root, aliases, created_at,
-  updated_at`;
+  updated_at, openings`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
 const ownFileOf = (row: Pick<DocumentRow, "own_file" | "counted_as_evidence">): OwnFile | null =>
@@ -615,6 +618,8 @@ export function createDocuments(options: DocumentsOptions) {
   const { textRecognition } = options;
   /** Where reading each Document's scanned pages is, while its job reads them (#397). */
   const scanProgress = new Map<string, DocumentScanProgress>();
+  leaveStopped(db, now);
+  const openings = createOpenings(db);
   const stillReading = createStillReading(db);
 
   /** The scanned pages of a Document's current version that couldn't be read (see "pages-unread"). */
@@ -944,7 +949,9 @@ export function createDocuments(options: DocumentsOptions) {
   const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
     ...(unasked && row.processing_version > 0 && { unasked: true as const }),
-    ...(stoppedOnce(row.status, row.failure_reason) && { alone: true as const }),
+    ...((stoppedOnce(row.status, row.failure_reason) || (unasked && row.openings > 0)) && {
+      alone: true as const,
+    }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -969,12 +976,14 @@ export function createDocuments(options: DocumentsOptions) {
    * The app ends in good order: a Document being read goes on at the next start. One still
    * "extracting" then is one whose reading may have stopped the app (see `unfinished`).
    */
-  const endReading = () =>
+  const endReading = () => {
+    openings.putAllOff();
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL AND status = 'extracting'`,
       [now()],
     );
+  };
 
   const setStatus = (id: string, status: DocumentStatus) =>
     db.run("UPDATE documents SET status = ?, updated_at = ? WHERE id = ?", [status, now(), id]);
@@ -1050,6 +1059,7 @@ export function createDocuments(options: DocumentsOptions) {
     now,
     insertPassages,
     citedUnits: options.citedUnits,
+    openings,
   });
 
   const { samePassages, pageTextChange, passagesFitPages } = createStoredText(db, pictureStore);
@@ -1750,7 +1760,10 @@ export function createDocuments(options: DocumentsOptions) {
       // A job queued again while one before it ran keeps the pages that one read meanwhile.
       return job.scan ? { ...job, scan: { ...job.scan, keep: keptScans(row) } } : undefined;
     },
+    onOpen: openings.jobOpened,
+    onClosed: openings.jobClosed,
     onWaiting(job) {
+      openings.closed(job, false);
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
       // it is a scan waiting its turn. Stored already, it stays usable, its pages now waiting.
       if (find(job.documentId)?.status === "extracting") setStatus(job.documentId, "queued");
@@ -1835,42 +1848,7 @@ export function createDocuments(options: DocumentsOptions) {
         refusedReads.add(job.documentId, error);
       }
     },
-    onMetadata(job, result) {
-      metadataQueued = false;
-      if (result.outcome === "read") {
-        // Only for the version read, and unless processing it again read it meanwhile.
-        const written = db.transaction(() => {
-          const at = now();
-          const updated = db.get<{ id: string }>(
-            `UPDATE documents SET creation_date = ?, title = ?, file_properties = ?, saved_from = ?,
-               metadata_version = ?, updated_at = ?
-             WHERE id = ? AND content_hash = ? AND metadata_version < ? AND deleted_at IS NULL
-             RETURNING id`,
-            [
-              result.creationDate,
-              result.title,
-              storedFileProperties(result.properties),
-              result.savedFrom ?? null,
-              BigInt(METADATA_VERSION),
-              at,
-              job.documentId,
-              job.contentHash,
-              BigInt(METADATA_VERSION),
-            ],
-          );
-          if (updated) writeFileReference(db, job.documentId, result.reference, at);
-          return updated !== undefined;
-        });
-        // Its reference record is new, whatever else was found.
-        const row = written ? find(job.documentId) : undefined;
-        if (row) emitStatus(toDocument(row));
-      } else {
-        // The file changed (processing the new version reads its date), can't
-        // be read now, or stopped the worker: tried again at the next start.
-        metadataSkipped.add(job.documentId);
-      }
-      readNextMetadata();
-    },
+    onMetadata: (job, result) => metadata.read(job, result),
   });
 
   /**
@@ -1995,60 +1973,33 @@ export function createDocuments(options: DocumentsOptions) {
   const observedVersions = createObservedVersionTracker({
     stateOf: (id) => processor.stateOf(id),
     prioritize: (id) => processor.prioritize(id),
-    toQueued: (id) => (writeQueued(db, now, id) ? () => announce(id) : () => {}),
+    toQueued: (id) => {
+      openings.forget(id);
+      return writeQueued(db, now, id) ? () => announce(id) : () => {};
+    },
     toProcess,
   });
-  /** Documents whose metadata job didn't read their metadata this session (see `readNextMetadata`). */
-  const metadataSkipped = new Set<string>();
-  /** Whether a metadata job is queued or under way: there is at most one. */
-  let metadataQueued = false;
   let closed = false;
 
-  /**
-   * The one-time fill of creation dates (#53): queues a metadata job for the
-   * next Document whose metadata this version hasn't read (see
-   * `METADATA_VERSION`; every Document from before migration 24), most
-   * recently added first. Its text isn't extracted again and nothing is
-   * embedded: the job reads the creation date in the file's metadata, and
-   * the year written in the stored first Unit. One job at a time, each
-   * queued when the last is done, so processing jobs queued meanwhile go
-   * first. Documents being processed (which reads their date), in a paused
-   * Linked folder, whose file isn't there, or skipped this session wait for
-   * a later turn: at the next start, or when their folder is resumed.
-   */
-  function readNextMetadata(): void {
-    if (closed || metadataQueued) return;
-    const row = db.get<Pick<DocumentRow, "id" | "kind" | "path" | "content_hash">>(
-      `SELECT d.id, d.kind, d.path, d.content_hash FROM documents d
-       WHERE d.deleted_at IS NULL AND d.metadata_version < CASE d.kind WHEN 'html' THEN ? ELSE ? END
-         AND d.status NOT IN ('queued', 'extracting') AND d.file_status = 'available'
-         AND d.id NOT IN (SELECT value FROM json_each(?))
-         AND NOT EXISTS (SELECT 1 FROM linked_folders l
-                         WHERE l.id = d.linked_folder_id AND l.paused = 1 AND l.deleted_at IS NULL)
-       ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`,
-      [
-        BigInt(METADATA_VERSION),
-        BigInt(METADATA_CURRENT_SINCE),
-        JSON.stringify([...metadataSkipped]),
-      ],
-    );
-    if (!row) return;
-    const firstUnit = db.get<UnitRow>(
-      `SELECT page, text, kind, label, anchors FROM document_pages
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
-       ORDER BY page LIMIT 1`,
-      [row.id, row.content_hash],
-    );
-    metadataQueued = true;
-    processor.enqueue({
-      task: "metadata",
-      documentId: row.id,
-      kind: row.kind as DocumentKind,
-      file: row.path,
-      contentHash: row.content_hash,
-      firstUnit: firstUnit ? ownPart(toUnitText(firstUnit)).text : null,
-    });
-  }
+  const metadata = createMetadataFill({
+    db,
+    now,
+    isClosed: () => closed,
+    enqueue: processor.enqueue,
+    firstUnit(id, contentHash) {
+      const unit = db.get<UnitRow>(
+        `SELECT page, text, kind, label, anchors FROM document_pages
+         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
+         ORDER BY page LIMIT 1`,
+        [id, contentHash],
+      );
+      return unit ? ownPart(toUnitText(unit)).text : null;
+    },
+    written: (id) => {
+      const row = find(id);
+      if (row) emitStatus(toDocument(row));
+    },
+  });
 
   /**
    * Writes that a Document is to be processed. What it returns queues it, replacing a job not yet
@@ -2062,6 +2013,7 @@ export function createDocuments(options: DocumentsOptions) {
       if (row.processing_version === 0) {
         clearStaged(db, now, id, textCopies.forget, chunkedRecorder.recording(id));
       }
+      openings.forget(id);
       return writeQueued(db, now, id);
     });
     return () => {
@@ -2079,7 +2031,7 @@ export function createDocuments(options: DocumentsOptions) {
     toProcess(id, priority, keepObserved)();
 
   function readInBackground(): void {
-    readNextMetadata();
+    metadata.readNext();
     pictures?.wake();
   }
 
@@ -2932,7 +2884,7 @@ export function createDocuments(options: DocumentsOptions) {
     /**
      * Starts watching Linked folders, and reconciles the index with the disk.
      * The creation dates of Documents from before they were read are read
-     * in the background (see `readNextMetadata`).
+     * in the background (see `createMetadataFill`).
      */
     start(): void {
       library.start();
@@ -4551,6 +4503,7 @@ export function createDocuments(options: DocumentsOptions) {
     closing: (): Promise<void> | null => library.closing(),
 
     endReading,
+    openings,
 
     close(): void {
       closed = true;

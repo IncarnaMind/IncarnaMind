@@ -32,6 +32,7 @@ import type { CitationFields, CitedUnits } from "./answers/citedVersions";
 import { type CitationAttributes, type Document, RECENTLY_DELETED_DAYS } from "./api";
 import type { BackgroundCall, BackgroundJob, BackgroundQueue } from "./backgroundQueue";
 import { hashFile, isGone } from "./documents/files";
+import type { Openings } from "./documents/openings";
 import type { createVersionRetention } from "./documents/retention";
 import { InvalidInputError, isRecord, NotFoundError } from "./errors";
 import type { Database } from "./storage";
@@ -196,6 +197,8 @@ export interface CitedPagesOptions {
   background: BackgroundQueue;
   /** A live Document; null for one deleted, or not known here. */
   document(documentId: string): Document | null;
+  /** Told as a drawing opens a Document's file, and as it is over with it or gives way. */
+  openings: Pick<Openings, "opened" | "closed">;
   /** The path of a live Document's file, checked to be there. */
   filePath(documentId: string): Promise<string>;
   /** Draws a PDF's pages from its file, which must be this version; `documentId` is whose. */
@@ -236,8 +239,11 @@ export function createCitedPages(options: CitedPagesOptions) {
    */
   const resting = new Set<string>();
 
-  const drawable = (document: Document) =>
-    document.kind === "pdf" || options.capturePage !== undefined;
+  /** Whether a Document's file, as far as is known, is the version cited and can be drawn. */
+  const drawable = (document: Document | null, contentHash: string): document is Document =>
+    document?.contentHash === contentHash &&
+    document.fileStatus === "available" &&
+    (document.kind === "pdf" || options.capturePage !== undefined);
 
   const waiting = () =>
     db
@@ -351,17 +357,13 @@ export function createCitedPages(options: CitedPagesOptions) {
     const row = waiting();
     if (!row) return;
     const document = options.document(row.document_id);
-    if (
-      !document ||
-      document.contentHash !== row.content_hash ||
-      document.fileStatus !== "available" ||
-      !drawable(document)
-    ) {
+    if (!drawable(document, row.content_hash) || document.failure?.reason === "app-stopped") {
       resting.add(row.id);
       return;
     }
     // It is drawn on this computer: an Answer that starts comes first, and this goes again after.
     call.runsLocally();
+    options.openings.opened(call, row.document_id);
     drawing = { id: row.id, citedAgain: false };
     try {
       const page = checked(await draw(row, call.signal));
@@ -374,6 +376,7 @@ export function createCitedPages(options: CitedPagesOptions) {
       if (lifetime.signal.aborted || call.gaveWay) return;
       notSaved(row, error);
     } finally {
+      options.openings.closed(call, !lifetime.signal.aborted && !call.gaveWay);
       drawing = null;
     }
   }
@@ -416,14 +419,7 @@ export function createCitedPages(options: CitedPagesOptions) {
           const place = placeOf(citation);
           if (!place?.contentHash || place.area === null) continue;
           const document = options.document(place.documentId);
-          if (
-            !document ||
-            document.contentHash !== place.contentHash ||
-            document.fileStatus !== "available" ||
-            !drawable(document)
-          ) {
-            continue;
-          }
+          if (!drawable(document, place.contentHash)) continue;
           const store = storeOf(place.sliced);
           const params = [
             place.documentId,

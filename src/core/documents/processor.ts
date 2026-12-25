@@ -123,6 +123,7 @@ export function createProcessor(
     if (closed || !run) return;
     running.delete(id);
     const { job } = run;
+    call(() => handlers.onClosed(job, result));
     if (job.task === "process" && result.outcome === "ready") run.worker.kinds.add(job.kind);
     if (run.worker.alive) rest(run.worker);
     const waiting = scansWaiting.findIndex((each) => each.job === job && each.stopping);
@@ -309,6 +310,7 @@ export function createProcessor(
       }
     }
     const { job } = run;
+    call(() => handlers.onOpen(job));
     const send = (password: string | undefined) => {
       if (closed || running.get(id) !== run || !run.worker.alive) return;
       // Stopped while its password was read: it never starts.

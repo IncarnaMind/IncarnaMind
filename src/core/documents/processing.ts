@@ -355,12 +355,8 @@ export interface ScanJob {
 export const SCAN_HEAD = { pages: 12 } as const;
 
 /** Reads only a Document's metadata (its creation date): nothing is extracted or embedded. */
-export interface MetadataJob {
+export interface MetadataJob extends Pick<ProcessingJob, "documentId" | "kind" | "file" | "alone"> {
   task: "metadata";
-  documentId: string;
-  kind: DocumentKind;
-  /** The Document's file, where the User keeps it. */
-  file: string;
   /** The version indexed: the metadata is read only if the file still is that version. */
   contentHash: string;
   /** That version's first Unit, as stored: where a year is looked for if the metadata has no date. */

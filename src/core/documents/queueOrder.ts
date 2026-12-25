@@ -1,6 +1,7 @@
 import type { ProcessingJob, WorkerJob } from "./processing";
 
-const isAlone = (job: WorkerJob) => job.task === "process" && job.alone === true;
+const isAlone = (job: WorkerJob) =>
+  (job.task === "process" || job.task === "metadata") && job.alone === true;
 
 /**
  * Picks the next job from the processor's queue: a text job (#2216), a web page's (#128), or a

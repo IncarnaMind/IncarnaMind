@@ -8,6 +8,7 @@ import type {
   ProcessingResult,
   TableJob,
   TextJob,
+  WorkerJob,
   WorkerResult,
 } from "./processing";
 import type { PictureProblem } from "./web/pictures";
@@ -22,6 +23,10 @@ export interface ProcessorHandlers {
    * new worker starts up, and loads PDF.js for its first PDF).
    */
   onStart(job: ProcessingJob, warm: boolean): ProcessingJob | undefined;
+  /** A job goes to a worker, which opens its file next: the last moment to write that it is open. */
+  onOpen(job: WorkerJob): void;
+  /** A job is over, or put off: its file isn't open any more. */
+  onClosed(job: WorkerJob, result: WorkerResult): void;
   /**
    * A job that reads scanned pages goes to wait its turn in the scan lane: from now it reads
    * nothing, though its worker may still be stopping, and may still finish (`onResult`).

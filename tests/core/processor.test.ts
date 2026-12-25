@@ -11,6 +11,8 @@ const handlersWith = (
   handlers: Partial<ProcessorHandlers>,
 ): ProcessorHandlers => ({
   onStart: () => undefined,
+  onOpen() {},
+  onClosed() {},
   onWaiting() {},
   onEarly() {},
   onResult() {},
