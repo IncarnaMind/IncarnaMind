@@ -24,7 +24,7 @@ const EVERY_WORD_UP_TO = 6;
 const WORD = /\p{Script=Han}|[\p{L}\p{N}]+/gu;
 
 /** Words by case and punctuation alone: a Chinese character is a word. */
-const wordsOf = (text: string) => text.normalize("NFKC").toLowerCase().match(WORD) ?? [];
+export const wordsOf = (text: string) => text.normalize("NFKC").toLowerCase().match(WORD) ?? [];
 
 function inOrder(mine: readonly string[], theirs: readonly string[]): number {
   let before = new Array<number>(theirs.length + 1).fill(0);

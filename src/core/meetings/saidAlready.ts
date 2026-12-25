@@ -1,6 +1,13 @@
 import { SPEAKER_ME } from "../../shared/speakers";
 import type { Cue } from "../documents/formats/vtt";
-import { repeats } from "./echoLines";
+import { repeats, wordsOf } from "./echoLines";
+
+/** Whether `line` has the words of `part`, one after the other: the end of a line read once more. */
+function holds(line: string, part: string): boolean {
+  const all = wordsOf(line);
+  const own = wordsOf(part);
+  return own.length > 0 && all.some((_, at) => own.every((word, n) => word === all[at + n]));
+}
 
 /**
  * A stretch caught up after Stop can overlap what a cloud service or an engine before a restart
@@ -15,7 +22,7 @@ export function alreadySaid(cues: readonly Cue[], cue: Cue): boolean {
     return (
       (each.speaker === SPEAKER_ME) === (cue.speaker === SPEAKER_ME) &&
       shared > length / 2 &&
-      repeats(cue.text, [each.text])
+      (holds(each.text, cue.text) || repeats(cue.text, [each.text]))
     );
   });
 }

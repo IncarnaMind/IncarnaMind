@@ -494,12 +494,18 @@ export function createEchoCanceller() {
         davg1 = davg2 = dvar1 = dvar2 = 0;
       }
 
-      const cleaned = new Int16Array(ECHO_BLOCK);
+      let cleaned = new Int16Array(ECHO_BLOCK);
+      let louder = 0;
       for (let i = 0; i < ECHO_BLOCK; i++) {
+        const input = block[i] as number;
         lastEcho = (echo[i] as number) + PREEMPHASIS * lastEcho;
-        const value = Math.round((block[i] as number) - lastEcho);
-        cleaned[i] = Math.max(-32_768, Math.min(32_767, value));
+        const value = Math.max(-32_768, Math.min(32_767, Math.round(input - lastEcho)));
+        cleaned[i] = value;
+        louder += value ** 2 - input ** 2;
       }
+      // An echo that isn't there, as when the microphone was switched off, would put the others'
+      // voices on the User's track.
+      if (louder > 0) cleaned = block.slice();
       if (clipped && saturated === 0) saturated = 1;
 
       let sey = 0;

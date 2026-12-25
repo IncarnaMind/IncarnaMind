@@ -447,7 +447,10 @@ export function planOf(seed: number, minutes?: number): Plan {
   const kind = names[seed % names.length] as KindName;
   const systemAudio = kind === "system" || kind === "clocks" || next() < 0.8;
   const lengthMs = minutes === undefined ? between(90_000, 300_000) : minutes * 60_000;
-  const parted = () => (kind === "clocks" ? Math.round((next() * 2 - 1) * 5000) : 0);
+  // Up to 1.5 s from the computer's by the end, as real devices in a call of hours; more than 0.2 %
+  // moves the tones too far for the words to be read.
+  const most = Math.min(2000, 1.5e9 / lengthMs);
+  const parted = () => (kind === "clocks" ? Math.round((next() * 2 - 1) * most) : 0);
   const happenings: Happening[] = [];
   for (let atMs = between(1000, 30_000); KINDS[kind].length > 0 && atMs < lengthMs - 10_000; ) {
     const one = pick<Kind>(KINDS[kind]);

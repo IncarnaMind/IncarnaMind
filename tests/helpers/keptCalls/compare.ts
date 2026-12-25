@@ -185,15 +185,17 @@ function readAgain(readings: readonly Reading[]): (text: string) => Word[][] {
   return (line) => {
     const text = squeezed(line);
     return all.flatMap(({ words, text: said }) => {
-      const from = said.indexOf(text);
-      if (from < 0) return [];
-      let at = 0;
-      const part = words.filter((word) => {
-        const start = at;
-        at += word.text.length;
-        return start >= from && at <= from + text.length;
-      });
-      return part.length > 0 ? [part] : [];
+      const parts: Word[][] = [];
+      for (let from = said.indexOf(text); from >= 0; from = said.indexOf(text, from + 1)) {
+        let at = 0;
+        const part = words.filter((word) => {
+          const start = at;
+          at += word.text.length;
+          return start >= from && at <= from + text.length;
+        });
+        if (part.length > 0) parts.push(part);
+      }
+      return parts;
     });
   };
 }

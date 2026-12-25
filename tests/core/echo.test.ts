@@ -177,6 +177,15 @@ describe.each(["en", "zh"])("Taking the far end out of the microphone (%s)", (la
     expect(below(echo, left, from, end)).toBeGreaterThan(15);
   });
 
+  // protects=a microphone switched off during a call on speakers stays silent on the User's track; fails_when=the echo it no longer hears is taken out of nothing, and the others' words are read as the User's
+  test("a microphone that hears nothing any more gives nothing", () => {
+    const { far, spans } = turns(line, 4);
+    const [from, to] = spans[3] as readonly [number, number];
+    const microphone = added(echoOf(far, 45), noise(far.length, 6));
+    microphone.fill(0, from);
+    expect(energy(cancel(microphone, far), from + ECHO_BLOCK, to)).toBe(0);
+  });
+
   const { far: longer, spans: longerSpans } = turns(line, 9);
   test.each([
     ["stamped 50 ms before its source", () => -50],

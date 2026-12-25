@@ -161,12 +161,15 @@ const line = (startMs: number, endMs: number, text: string, speaker = "Them"): C
   speaker,
 });
 
-// protects=a line read again after the call is there once, and two people who say the same are both there; fails_when=a one-word line is doubled when its second reading starts a little earlier, or a service's second copy of a line is kept
+// protects=a line read again after the call is there once, and two people who say the same are both there; fails_when=a one-word line is doubled when its second reading starts a little earlier, the end of a line is there twice after a crash, or a service's second copy of a line is kept
 test("a line said already is known by its words and its time", () => {
   const said = [line(5000, 5200, "Exactly.")];
   expect(alreadySaid(said, line(4750, 5200, "Exactly."))).toBe(true);
   expect(alreadySaid(said, line(7000, 7200, "Exactly."))).toBe(false);
   expect(alreadySaid(said, line(5000, 5200, "Exactly.", "Me"))).toBe(false);
+  const long = [line(5000, 9200, "They still wait for order 12. Go on.")];
+  expect(alreadySaid(long, line(8800, 9200, "Go on."))).toBe(true);
+  expect(alreadySaid(long, line(8800, 9200, "On order."))).toBe(false);
   expect(sentAlready(said, line(5000, 5200, "Exactly."))).toBe(true);
   expect(sentAlready(said, line(5000, 5200, "Exactly.", "Speaker 2"))).toBe(false);
   expect(sentAlready(said, line(5100, 5300, "Exactly."))).toBe(false);
