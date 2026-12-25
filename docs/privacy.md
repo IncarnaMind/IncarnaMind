@@ -190,7 +190,7 @@ Uninstalling removes the app, its `incarnamind://` links and, on Windows, its st
 - updates the app downloaded: the `incarnamind-updater` folder in your system's cache folder (`~/Library/Caches`, `%LOCALAPPDATA%` or `~/.cache`);
 - on macOS, the keychain item "IncarnaMind Safe Storage"; on Linux, `~/.config/autostart/com.incarnamind.app.desktop`, if you had it open at login.
 
-Files you exported stay where you saved them, and your AI programs keep what the table above says.
+Files you exported stay where you saved them, and your AI programs keep what the table above says. Words you put in the Mac's own dictionary stay too: to take one out, Control-click it in an app such as TextEdit and choose **Unlearn Spelling**.
 
 ## Your keys and the logs
 
