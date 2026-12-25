@@ -34,6 +34,7 @@ describe("Running headers, footers and page numbers", () => {
       [1, 2, 3, 4].map((number) => ({
         page: number,
         text: `${number === 1 ? "Annual Report 2026\n" : ""}${BODIES[number]}\nEvery page has this line in its middle.\n${BODIES[number + 4]}`,
+        ...(number === 1 && { label: { running: ["Annual Report 2026"] } }),
       })),
     );
   });
@@ -133,7 +134,7 @@ describe("Running headers, footers and page numbers", () => {
     const texts = BODIES.map((body, index) => {
       const number = index + 41;
       const chapter = index < 6 ? 3 : 4;
-      return `${index % 2 === 0 ? `${number} Tides` : `Chapter ${chapter} ${number}`}\n${body}`;
+      return `${index % 2 === 0 ? `${number} Tidal almanac` : `Chapter ${chapter} ${number}`}\n${body}`;
     });
     expect(read(texts)).toEqual(
       texts.map((text, index) => ([0, 1, 7].includes(index) ? text : BODIES[index])),

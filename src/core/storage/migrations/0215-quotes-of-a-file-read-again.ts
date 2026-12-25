@@ -4,8 +4,8 @@ export const migration: Migration = {
   version: 215,
   description: "Keep where a cited quote stands once its file is read again by a newer reader",
   // A quote of a Document's version (content_hash) as a Citation has it, with its Units and
-  // Location, and its words and place as the same bytes read now (#5198). left_out: the place reads on without the
-  // words, which stay cited; reworded_at: when they came to read otherwise.
+  // Location, and its words and place as the same bytes read now (#5198). left_out: the place reads
+  // on without the words, which stay cited; reworded_at: when they came to read otherwise.
   sql: `
       CREATE TABLE restated_quotes (
         id TEXT PRIMARY KEY NOT NULL,
