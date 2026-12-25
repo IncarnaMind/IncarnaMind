@@ -16,6 +16,7 @@ import type {
 } from "../../../src/core/api";
 import type { Cue, TranscriptGap } from "../../../src/core/documents/formats/vtt";
 import { readVtt } from "../../../src/core/documents/formats/vtt";
+import { NotFoundError } from "../../../src/core/errors";
 import { meetingFolder } from "../../../src/core/meetings/audioFiles";
 import { SPEAKER_THEM } from "../../../src/shared/speakers";
 import { checkingModel } from "../checks";
@@ -300,10 +301,17 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     const others: { id: string; recorded: Recorded[] }[] = [];
     let other: { id: string; recorded: Recorded[] } | null = null;
     let elsewhere = false;
+    /** What the User presses, one after the other. */
+    let pressed: Promise<unknown> = Promise.resolve();
+    const press = (act: () => Promise<void>): Promise<void> => {
+      const done = pressed.then(act);
+      pressed = done.catch(() => undefined);
+      return done;
+    };
     const typed: string[] = [];
     const cited: { startMs: number; citation: CitationToRecheck }[] = [];
     const documentsAdded: string[] = [];
-    const checking: Promise<CheckMindResult>[] = [];
+    const checking: Promise<CheckMindResult | null>[] = [];
     /** Stretches no audio could be saved in, in the call's samples. */
     const unsaved: Recorded[] = [];
     const client = await connectToMind(core, created.mindId);
@@ -437,41 +445,48 @@ export async function keptCall(plan: Plan): Promise<Kept> {
         if (away) return;
         await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
         await world.type(RENT);
+        const check = core.checkMind({
+          requestId: `check-${checking.length}`,
+          mindId: created.mindId,
+          mode: "all",
+        });
         checking.push(
-          core.checkMind({
-            requestId: `check-${checking.length}`,
-            mindId: created.mindId,
-            mode: "all",
+          check.catch((error: unknown) => {
+            if (away && error instanceof NotFoundError) return null;
+            throw error;
           }),
         );
       },
       async deleteNote(ms) {
         if (away || elsewhere) return;
         away = true;
-        const open = muted.at(-1);
-        if (open?.to === Number.POSITIVE_INFINITY) open.to = made.at;
-        await core.deleteMind(created.mindId);
-        status = "stopped";
+        await press(async () => {
+          const open = muted.at(-1);
+          if (open?.to === Number.POSITIVE_INFINITY) open.to = made.at;
+          await core.deleteMind(created.mindId);
+          status = "stopped";
+        });
         await goOn(ms);
         await core.restore([{ kind: "mind", id: created.mindId }]);
         away = false;
       },
-      async record(on) {
-        made.free();
-        if (on === "resume") {
-          if (status === "recording" || elsewhere || away) return;
-          await core.resumeMeeting(meetingId);
-          status = "recording";
-          recorded.push({ from: made.at, to: made.at });
-        } else {
-          if (status === "stopped" || status === (on === "pause" ? "paused" : "stopped")) return;
-          await (on === "pause" ? core.pauseMeeting(meetingId) : core.stopMeeting(meetingId));
-          status = on === "pause" ? "paused" : "stopped";
-          const open = muted.at(-1);
-          if (on === "stop" && open?.to === Number.POSITIVE_INFINITY) open.to = made.at;
-        }
-        await settled();
-      },
+      record: (on) =>
+        press(async () => {
+          made.free();
+          if (on === "resume") {
+            if (status === "recording" || elsewhere || away) return;
+            await core.resumeMeeting(meetingId);
+            status = "recording";
+            recorded.push({ from: made.at, to: made.at });
+          } else {
+            if (status === "stopped" || status === (on === "pause" ? "paused" : "stopped")) return;
+            await (on === "pause" ? core.pauseMeeting(meetingId) : core.stopMeeting(meetingId));
+            status = on === "pause" ? "paused" : "stopped";
+            const open = muted.at(-1);
+            if (on === "stop" && open?.to === Number.POSITIVE_INFINITY) open.to = made.at;
+          }
+          await settled();
+        }),
     };
 
     await core.startMeeting({ meetingId, systemAudio: plan.systemAudio });
@@ -513,9 +528,9 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     const { cues, gaps } = await savedOf(meetingId);
     const meeting = await now();
     await waitForProcessing(core, documentsAdded);
-    for (const { kind } of await Promise.all(checking))
-      if (!["checked", "running", "no-documents"].includes(kind))
-        wrong(`the check of the Note ended ${kind}`);
+    for (const check of await Promise.all(checking))
+      if (check && !["checked", "running", "no-documents"].includes(check.kind))
+        wrong(`the check of the Note ended ${check.kind}`);
     for (const { startMs, citation } of cited) {
       const again = await core.recheckCitation({ ...citation, mindId: created.mindId });
       const at = "location" in again && again.location?.kind === "time" && again.location.from;

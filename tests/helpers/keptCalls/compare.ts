@@ -3,6 +3,7 @@ import { MEETING_SAMPLE_RATE } from "../../../src/core/adapters";
 import type { AudioSource } from "../../../src/core/api";
 import { listedGaps, MIN_GAP_MS } from "../../../src/core/documents/formats/vtt";
 import { isEcho } from "../../../src/core/meetings/echoLines";
+import { addRange } from "../../../src/core/meetings/ranges";
 import { SPEAKER_ME } from "../../../src/shared/speakers";
 import { type Kept, meetingMs, sourceOf } from "./call";
 import type { Reading } from "./engine";
@@ -72,12 +73,36 @@ function held(kept: Kept): { found: Found[]; said: number } {
     add("not saved", 0, `${meeting.transcript?.state} ${meeting.transcript?.problem?.message}`);
   for (const { atMs, said } of kept.untrue) add("the screen", atMs, said);
 
+  const logged = (event: string) =>
+    kept.log
+      .filter((line) => line.includes(event))
+      .map((line) => {
+        const field = (name: string) => Number(new RegExp(`"${name}":(\\d+)`).exec(line)?.[1] ?? 0);
+        const fromMs = field("atMs");
+        return { line, fromMs, toMs: fromMs + field("gapMs") + field("durationMs") };
+      });
   // Where the engine was changed, or crashed and was started again.
-  const engineEdges = kept.log.flatMap((line) => {
-    if (!line.includes("capture.switched") && !line.includes("capture.restarted")) return [];
-    const at = Number(/"atMs":(\d+)/.exec(line)?.[1]);
-    return [at, at + Number(/"gapMs":(\d+)/.exec(line)?.[1] ?? 0)];
-  });
+  const restarted = logged("capture.restarted");
+  const engineEdges = [...logged("capture.switched"), ...restarted].flatMap((each) => [
+    each.fromMs,
+    each.toMs,
+  ]);
+  /** In a stretch a crash took of audio that couldn't be saved: under a second has no line. */
+  const inShortLoss = (word: Word, ms: number) => {
+    const lost = logged("capture.audioLost")
+      .filter(({ line }) => line.includes(`"${word.source}"`) && line.includes('"denied"'))
+      .flatMap((part) =>
+        restarted.map(({ fromMs, toMs }) => ({
+          fromMs: Math.max(fromMs, part.fromMs),
+          toMs: Math.min(toMs, part.toMs),
+        })),
+      )
+      .filter(({ fromMs, toMs }) => toMs > fromMs)
+      .reduce(addRange, [] as { fromMs: number; toMs: number }[]);
+    return lost.some(
+      ({ fromMs, toMs }) => toMs - fromMs < MIN_GAP_MS && fromMs - 250 <= ms && toMs + 250 >= ms,
+    );
+  };
   // A second try the engine crashed in was its second try too.
   const crashed = kept.log.some((line) => line.includes("transcript.secondTryStopped"));
   const failedTwice = new Set(
@@ -190,7 +215,7 @@ function held(kept: Kept): { found: Found[]; said: number } {
     const inGap = within(500);
     // Neither read as it was said nor saved, for a full disk: nothing is left to read, and under a
     // second of it beside a gap has no line of its own.
-    if (within(MIN_GAP_MS) && unsaved(word)) continue;
+    if (unsaved(word) && (within(MIN_GAP_MS) || inShortLoss(word, ms))) continue;
     const cut =
       engineEdges.some((at) => Math.abs(at - ms - 70) < 130) ||
       cues.some(
