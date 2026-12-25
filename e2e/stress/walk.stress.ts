@@ -1061,8 +1061,8 @@ class Walk {
 
   private pending: Promise<unknown>[] = [];
   private lastPage: Page | null = null;
-  /** Windows with a menu or ⌘K still open from before another window changed the language. */
-  private oldWords = new Set<Page>();
+  /** The menus and ⌘K each window had open as the language changed, while one of them still is. */
+  private oldWords = new Map<Page, string[]>();
 
   private found(wrong: Wrong): void {
     const key = signature(wrong);
@@ -1106,15 +1106,18 @@ class Walk {
   /** What is wrong now and still wrong a moment later, so nothing is caught half drawn. */
   private async judge(page: Page, step: Step | null): Promise<Look> {
     const before = this.lastPage === page && step?.kind !== "language" ? this.last : null;
-    if (step?.kind === "language") for (const each of this.windows()) this.oldWords.add(each);
+    if (step?.kind === "language")
+      for (const each of this.windows()) this.oldWords.set(each, (await this.look(each)).layers);
     let now = await this.look(page);
+    const keepsOld = (look: Look) =>
+      look.layers.some((each) => this.oldWords.get(page)?.includes(each));
     const reading = (look: Look): Wrong[] => [
       // A menu or ⌘K left open as another window changes the language keeps its words until it
       // closes, and what had failed by then stays as it was said until the next try.
       ...look.wrong.filter(
         ({ kind, where }) =>
           kind !== "in the other language" ||
-          (!(this.oldWords.has(page) && look.layers.length) &&
+          (!keepsOld(look) &&
             !(
               /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
               this.steps.some((each) => each.kind === "language")
@@ -1147,7 +1150,7 @@ class Walk {
       const still = new Set(reading(now).map(signature));
       for (const each of first) if (still.has(signature(each))) this.found(each);
     }
-    if (!now.layers.length) this.oldWords.delete(page);
+    if (!keepsOld(now)) this.oldWords.delete(page);
     if (now.controls.some((each) => each.key.startsWith("note-check-stop"))) this.judged.clear();
     for (const mark of now.marks)
       if (mark.state === "checking") this.judged.delete(mark.id);
