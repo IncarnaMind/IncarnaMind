@@ -21,7 +21,7 @@ import {
   statSync,
   writeSync,
 } from "node:fs";
-import { open, rename, rm } from "node:fs/promises";
+import { open, readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { MEETING_SAMPLE_RATE } from "../adapters";
 import type { AudioSource } from "../api";
@@ -326,4 +326,13 @@ export function loudness(samples: Int16Array): number {
   for (const sample of samples) sum += sample * sample;
   const rms = Math.sqrt(sum / Math.max(1, samples.length)) / 32768;
   return Math.min(1, Math.sqrt(rms * 8));
+}
+
+/** A part's samples, from our own WAV files. */
+export async function samplesOf(part: AudioPart): Promise<Int16Array> {
+  const bytes = await readFile(part.path);
+  const body = bytes.subarray(WAV_HEADER_BYTES);
+  const copy = new Uint8Array(body.byteLength - (body.byteLength % 2));
+  copy.set(body.subarray(0, copy.byteLength));
+  return new Int16Array(copy.buffer);
 }

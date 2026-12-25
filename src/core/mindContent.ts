@@ -834,7 +834,13 @@ export function createMindContent(
       }
     },
 
-    /** Drops a Mind deleted for good from memory, with what of it still waits. */
+    /** Throws why the Mind's changes couldn't be stored, if some wait: what makes a Mind in one write fails with them. */
+    requireStored(mindId: string): void {
+      const waiting = loaded.get(mindId)?.unsaved;
+      if (waiting) throw waiting.failure;
+    },
+
+    /** Drops a Mind deleted for good, or never made whole, from memory, with what of it still waits. */
     forget(mindId: string): void {
       const mind = loaded.get(mindId);
       if (mind?.unsaved) {

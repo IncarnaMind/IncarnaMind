@@ -263,6 +263,14 @@ jobs:
         env:
           CALLS: "110"
           CALL_SEED: ${{ github.run_number }}
+      # The app stopped at other seeded moments each night (#5195): a failure names the day and the case.
+      - run: npx vitest run tests/core/stoppedApp.test.ts
+        if: ${{ !cancelled() }}
+        env:
+          STOP_SEED: ${{ github.run_number }}
+          STOP_DAYS: "24"
+          STOP_CASES: "12"
+          STOP_TOGETHER: "4"
 
   # Real-binary ACP isolation checks for Qwen Code 0.29.1 against localhost
   # model stubs under macOS Seatbelt: no API keys, no external provider calls (#4049, ADR-0037).

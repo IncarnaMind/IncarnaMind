@@ -76,6 +76,36 @@ export async function removeStalePartials(folder: string): Promise<void> {
 }
 
 /**
+ * A file being written in the data folder, named after the one it becomes, with a random id or the
+ * process that writes it; the first, by older versions.
+ */
+const UNFINISHED =
+  /^secrets\.json\.tmp$|\.\d+\.\d+\.tmp$|\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:part|partial|tmp)$/;
+
+/** What the app downloads: big, and looked after by what uses it. */
+const DOWNLOADED = new Set(["models", "runtimes"]);
+
+/**
+ * Takes out what an earlier run left unfinished anywhere in the data folder, stopped between
+ * writing a file and giving it its name (#5195). Told by when the file was last touched, as a
+ * version's file is dated back to its version while it is written.
+ */
+export async function removeUnfinished(dataDir: string): Promise<void> {
+  // A folder that can't be read, or went meanwhile, is left.
+  const entries = await readdir(dataDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const path = join(dataDir, entry.name);
+    if (entry.isDirectory()) {
+      if (!DOWNLOADED.has(entry.name)) await removeUnfinished(path);
+    } else if (entry.isFile() && UNFINISHED.test(entry.name)) {
+      const info = await stat(path).catch(() => null);
+      // One that can't be removed now is tried again at the next run.
+      if (info && info.ctimeMs < STARTED) await rm(path, { force: true }).catch(() => {});
+    }
+  }
+}
+
+/**
  * Writes a new file in `folder` under `name` ("Tides.docx"), or under the
  * next free name, as Finder does ("Tides 2.docx", "Tides 3.docx"), and
  * returns the name used. The bytes are written and flushed to a temporary

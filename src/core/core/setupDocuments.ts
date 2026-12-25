@@ -23,6 +23,7 @@ import { READING_SPEED } from "../documents/readingSpeed";
 import { fsWatchFolder } from "../documents/watcher";
 import { createWebPages } from "../documents/web";
 import { createPublicFetch } from "../documents/web/fetcher";
+import { removeUnfinished } from "../fileNames";
 import { documentCitedPages } from "../library/pageImages";
 import { createSkills } from "../skills";
 import type { Stage3 } from "./setupModels";
@@ -262,6 +263,7 @@ export function setupDocuments(ctx: Stage3) {
     reportError: (error) => console.error("A web page's picture or look couldn't be kept:", error),
     ...adapters.webPages,
   });
+  ctx.startupWork.track(removeUnfinished(dataDir));
   ctx.startupWork.track(webPages.dropPurged().catch((error: unknown) => console.error(error)));
   // A Citation was made, in an Answer (in a Mind or a conversation) or with a suggestion the
   // User accepted: its page is saved in the background.

@@ -107,6 +107,14 @@ export function apiLifecycle(
           reason: unsavedReason(error),
         });
       }
+      try {
+        documents.endReading();
+      } catch (error) {
+        (adapters.log ?? silentLogger).error("documents.sessionEndSaveFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+          reason: unsavedReason(error),
+        });
+      }
       return unsaved.atEnd();
     },
     systemAwake: () => {
@@ -131,6 +139,7 @@ export function apiLifecycle(
       if (closing) return closing;
       // As if each tab closed, before anything below stops (#1337).
       leftEmptyNotes.quitting();
+      layouts.close();
       lifetime.abort();
       libraryCopies.close();
       // First, so no layout reads a Document after the database below has closed.

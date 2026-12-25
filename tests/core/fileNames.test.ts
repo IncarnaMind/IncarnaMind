@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, test, vi } from "vitest";
 import {
   removeStalePartials,
@@ -9,6 +10,8 @@ import {
   writeNewFile,
 } from "../../src/core/fileNames";
 import { createTempDataFolder } from "../helpers/core";
+
+const ID = "0d9b5f4e-8a41-4c6e-9d3a-5b1f7a2c8e90";
 
 /** What a hard link finds, as it is asked: what stood in the folder, and whether links work at all. */
 const links = vi.hoisted(() => ({
@@ -152,7 +155,6 @@ describe("Writing a new file (#1388)", () => {
 
 describe("Temporary files an earlier run left (#1388)", () => {
   const old = new Date(Date.now() - 3_600_000);
-  const ID = "0d9b5f4e-8a41-4c6e-9d3a-5b1f7a2c8e90";
 
   test("are taken out of a folder the first time it is written to, and nothing else is", async () => {
     links.refuse = null;
@@ -189,6 +191,37 @@ describe("Temporary files an earlier run left (#1388)", () => {
     await removeStalePartials(folder);
     expect(await readdir(folder)).toEqual([`.${ID}.partial`]);
   });
+});
+
+// protects=what a stop left between writing a file and naming it goes at the next start, wherever it is in the data folder (#5195); fails_when=a kind of temporary name isn't known, a folder inside isn't looked in, or a download's or this run's own file goes too
+test("what an earlier run left unfinished in the data folder goes at the next start", async () => {
+  const folder = await createTempDataFolder();
+  const left = [
+    `Transcripts/a.json.${ID}.part`,
+    `converted/b/Draft.docx.${ID}.partial`,
+    `window.json.4.${ID}.tmp`,
+    "conversation-files/d/manifest.json.4711.2.tmp",
+    "secrets.json.tmp",
+  ];
+  const kept = ["Transcripts/a.json", "Notes.tmp", `models/reader.onnx.${ID}.part`, "secrets.json"];
+  const put = async (name: string) => {
+    await mkdir(dirname(join(folder, name)), { recursive: true });
+    await writeFile(join(folder, name), name);
+  };
+  for (const name of [...left, ...kept]) await put(name);
+  await sleep(20);
+  vi.resetModules();
+  const next = await import("../../src/core/fileNames");
+  await sleep(20);
+  await put(`Transcripts/c.json.${ID}.part`);
+  await next.removeUnfinished(folder);
+  const there = await readdir(folder, { recursive: true, withFileTypes: true });
+  expect(
+    there
+      .filter((each) => each.isFile())
+      .map((each) => relative(folder, join(each.parentPath, each.name)).replaceAll("\\", "/"))
+      .sort(),
+  ).toEqual([...kept, `Transcripts/c.json.${ID}.part`].sort());
 });
 
 describe("Replacing a file another reader holds open, as Windows refuses (#1741)", () => {

@@ -431,7 +431,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     clearUsage,
   } = turnEventOps;
 
-  const { endTurn } = createEndTurn({
+  const { endTurn, asEnded } = createEndTurn({
     options,
     db,
     askers,
@@ -503,6 +503,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const storedConversationOps = createStoredConversations({
     options,
     db,
+    asEnded,
     running,
     preflighting,
     chosenModes,

@@ -578,8 +578,8 @@ test("after the earlier version was killed while reading", async () => {
   const added = now.documents.filter((d) => allowedExtraDocumentIds.has(d.id));
   const addedByKind: Record<string, number> = {};
   for (const doc of added) addedByKind[doc.kind] = (addedByKind[doc.kind] ?? 0) + 1;
-  // A Document actively extracting at SIGKILL is intentionally marked `app-stopped` on the next
-  // start so a poison file cannot crash-loop the app (`src/core/documents/index.ts`).
+  // A Document extracting at SIGKILL is read again by itself (#5195); only one stopped a second time
+  // says `app-stopped`, so a poison file can't crash-loop the app (`src/core/documents/index.ts`).
   const appStopped = added
     .filter((d) => d.status === "failed" && d.failureReason === "app-stopped")
     .map((d) => d.name);

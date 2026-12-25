@@ -4,11 +4,12 @@
  * each batch in one SQLite transaction instead of issuing thousands of individual autocommit
  * flushes during a large Linked folder scan.
  */
+import { randomUUID } from "node:crypto";
 import { basename, dirname, sep } from "node:path";
 import type { DocumentKind } from "../api";
 import type { Database } from "../storage";
-import { type FileIdentity, isGone } from "./files";
-import type { placeValues } from "./libraryHelpers";
+import { type FileIdentity, isGone, nameFromPath } from "./files";
+import { identityValues, type Place, placeValues } from "./libraryHelpers";
 
 export const FRESH_BATCH_SIZE = 25;
 const PREPARE_CONCURRENCY = 8;
@@ -114,40 +115,36 @@ export function prepareFreshBatch<F extends { path: string }>(
   });
 }
 
-export interface FreshDocumentRow {
-  id: string;
-  contentHash: string;
-  name: string;
-  kind: DocumentKind;
-  size: number;
-  path: string;
-  place: ReturnType<typeof placeValues>;
-  mtimeMs: number;
-  identity: readonly [string | null, string | null, string | null];
-  at: string;
-}
-
-/** Inserts one newly discovered Document row (caller holds the transaction). */
-export function insertDocumentRow(db: Database, row: FreshDocumentRow): void {
+/** Inserts one newly discovered file's Document row (caller holds the transaction); returns its id. */
+export function insertDocumentRow(
+  db: Database,
+  file: { path: string; kind: DocumentKind; mtimeMs: number },
+  hashed: { contentHash: string; size: number },
+  identity: FileIdentity | null,
+  place: Place,
+  at: string,
+): string {
+  const id = randomUUID();
   db.run(
     `INSERT INTO documents (id, content_hash, name, kind, size, status, path, linked_folder_id,
        folder_id, source_kind, relative_path, vault_root, file_status, file_mtime_ms, file_device,
        file_number, file_created_ns, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?)`,
     [
-      row.id,
-      row.contentHash,
-      row.name,
-      row.kind,
-      row.size,
-      row.path,
-      ...row.place,
-      row.mtimeMs,
-      ...row.identity,
-      row.at,
-      row.at,
+      id,
+      hashed.contentHash,
+      nameFromPath(file.path),
+      file.kind,
+      hashed.size,
+      file.path,
+      ...placeValues(place),
+      file.mtimeMs,
+      ...identityValues(identity),
+      at,
+      at,
     ],
   );
+  return id;
 }
 
 /**
