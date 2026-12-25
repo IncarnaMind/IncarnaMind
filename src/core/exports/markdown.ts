@@ -35,10 +35,12 @@ import {
   codeSpan,
   delimiter,
   escapeLineStart,
+  listsAfterTheirLike,
   type MarkdownBlockRange,
   type MarkdownHeadingEntry,
   notCriticMarkup,
   renderTopBlocksWithRanges,
+  withoutLastBreaks,
 } from "./markdownRanges";
 import { chartCaptionMarkdown, citationSource, destination, runsMarkdown } from "./markdownSources";
 import { safeLink } from "./printSources";
@@ -117,6 +119,7 @@ export function renderMarkdown(
   const parts: string[] = [];
   const titlePart = title ? `# ${escapeMarkdownText(title, false)}` : null;
   if (titlePart !== null) parts.push(titlePart);
+  writer.tellListsApart(blocks);
   const ranged = options.blockRanges
     ? renderTopBlocksWithRanges(blocks, (each) => writer.renderTopBlock(each), titlePart)
     : null;
@@ -244,6 +247,7 @@ function decodeDataUrl(
 class MarkdownWriter {
   /** A Word file's endnotes, in the order they are written, each with its label. */
   readonly endnotes: { label: string; text: string }[] = [];
+  private otherMarker = new WeakSet<Block>();
 
   constructor(
     private readonly labels: MarkdownLabels,
@@ -259,11 +263,16 @@ class MarkdownWriter {
     private readonly agent = false,
   ) {}
 
+  tellListsApart(blocks: readonly Block[]): void {
+    for (const each of listsAfterTheirLike(blocks)) this.otherMarker.add(each);
+  }
+
   renderTopBlock(block: Block): string {
     return this.block(block, { table: false });
   }
 
   blocks(blocks: readonly Block[], context: Context): string {
+    this.tellListsApart(blocks);
     return blocks
       .map((block) => this.block(block, context))
       .filter((text) => text.trim() !== "")
@@ -277,12 +286,14 @@ class MarkdownWriter {
         : context;
     switch (block.kind) {
       case "paragraph":
-        return this.inline(changedContent(block), inner)
+        return this.inline(withoutLastBreaks(changedContent(block)), inner)
           .split("\n")
           .map(escapeLineStart)
           .join("\n");
       case "heading": {
-        const text = this.inline(changedContent(block), inner).replace(/\\\n/g, " ");
+        const text = this.inline(withoutLastBreaks(changedContent(block)), inner)
+          .replace(/\\\n/g, " ")
+          .replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
         return text ? `${"#".repeat(block.level)} ${text}` : "";
       }
       case "tab":
@@ -349,15 +360,17 @@ class MarkdownWriter {
 
   private listItems(block: Extract<Block, { kind: "list" }>, context: Context): string {
     let number = block.start;
+    const [dot, bullet] = this.otherMarker.has(block) ? [")", "+"] : [".", "-"];
     return block.items
       .map((item, at) => {
-        const marker = block.ordered ? `${number++}.` : "-";
+        const marker = block.ordered ? `${number++}${dot}` : bullet;
         const checked = block.checked?.[at];
         const prefix = checked === undefined ? marker : `${marker} [${checked ? "x" : " "}]`;
         const indent = " ".repeat(marker.length + 1);
         // A list right under the item's text stays tight; other Blocks are a paragraph apart.
         let body = "";
         let started = false;
+        this.tellListsApart(item);
         for (const child of item) {
           const text = this.block(child, context);
           if (!text.trim()) {

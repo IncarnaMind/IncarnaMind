@@ -29,6 +29,7 @@ export function commentLosses(
   comments: readonly MindComment[],
   tracked: boolean,
   unmarked: ReadonlySet<string>,
+  unwritten: readonly MindComment[],
 ): WordExportLoss[] {
   const marked = new Set<string>();
   const visit = (node: NodeJSON) => {
@@ -39,6 +40,7 @@ export function commentLosses(
     for (const each of node.content ?? []) visit(each);
   };
   for (const block of blocks) visit(block);
+  for (const { id } of unwritten) marked.delete(id);
   return comments
     .filter(
       ({ id, word }) =>

@@ -585,7 +585,13 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     notKept: [
       ...plan.losses,
       ...patch.losses,
-      ...commentLosses(current, input.comments ?? [], input.review.trackAs !== null, unmarked),
+      ...commentLosses(
+        current,
+        input.comments ?? [],
+        input.review.trackAs !== null,
+        unmarked,
+        review.lostComments,
+      ),
     ],
     unknownParts: await unknownParts(writer),
     keptFurniture: keptFurniture(base.structure.blocks, current),

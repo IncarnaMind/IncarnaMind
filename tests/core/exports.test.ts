@@ -391,7 +391,7 @@ describe("exporting a Mind", () => {
           `- [${checked ? "x" : " "}] 核查清单项`,
           "  - [ ] Check sources",
           "  - [x] 已核对",
-          "  - Supporting note",
+          "  + Supporting note",
           "- [ ] 交付报告",
           "- [x] ",
           "- [x] ",

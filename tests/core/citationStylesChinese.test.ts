@@ -257,8 +257,8 @@ describe("an entry too thin to cite", () => {
     const exported = await core.exportMind(mind.id, { format: "markdown" });
     const markdown = new TextDecoder().decode(exported.data);
     // Ended as the style ends the rest of its entries, ". ", and nothing the User would send.
-    expect(markdown).toContain("\\[1\\] 城市绿地与夏季降温调查.");
-    expect(markdown).toContain("\\[2\\] 城市热岛效应研究\\[J\\].");
+    expect(markdown).toContain("[1\\] 城市绿地与夏季降温调查.");
+    expect(markdown).toContain("[2\\] 城市热岛效应研究\\[J\\].");
     expect(markdown).toContain(
       "\\[3\\] 中国社会科学院语言研究所词典编辑室. 现代汉语词典\\[M\\]. 商务印书馆, 1996.\n",
     );

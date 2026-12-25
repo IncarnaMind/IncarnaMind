@@ -399,7 +399,12 @@ export class DocumentPatch {
    */
   private *pieces(counterparts: readonly Counterpart[]): Generator<Piece> {
     for (const counterpart of counterparts) {
-      if (counterpart.pending.inserted && !isWordChange(counterpart.pending.inserted)) continue;
+      if (counterpart.pending.inserted && !isWordChange(counterpart.pending.inserted)) {
+        // Of words only suggested, nothing is said but what the User wrote on them.
+        for (const { key, comments } of piecesOf(this.input.blocksOf(counterpart.node)))
+          if (comments) yield { key, authorship: "neither", comments };
+        continue;
+      }
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
       if (counterpart.kind === "paragraph") {
         // A new comment makes an unchanged paragraph be written again, for its range (#328):
