@@ -62,11 +62,19 @@ function filesRead(folder: string): string[] {
   }
 }
 
-/** How long each reading took is written down once more for one that had to begin again. */
-const counted = (rows: Record<string, number> = {}) => ({ ...rows, ai_timings: 0 });
+/**
+ * How long each reading took is written down once more for one that had to begin again. In how many
+ * rows a check is stored says nothing of what it holds, which is compared whole (`openedChecks`).
+ */
+const counted = (rows: Record<string, number> = {}) => ({
+  ...rows,
+  ai_timings: 0,
+  file_check_updates: 0,
+});
 
 const plan = { seed: 0, steps: 0 };
-const LIMIT = 120_000;
+/** At full size a start reads hundreds of files again. */
+const LIMIT = 600_000;
 const lookedOf = (said: readonly Said[]) =>
   said.find((each): each is Looked => each.said === "looked") ?? null;
 const writesOf = (said: readonly Said[]) =>
@@ -85,7 +93,11 @@ export async function updateReference(built: Built, snapshot: string): Promise<U
     const read = filesRead(folder);
     const updated = await start(built, { ...plan, mode: "update", folder, run: 0 }, LIMIT);
     const first = await start(built, { ...plan, mode: "look", folder, run: 1 }, LIMIT);
-    const looked = await start(built, { ...plan, mode: "look", folder, run: 2 }, LIMIT);
+    const looked = await start(
+      built,
+      { ...plan, mode: "look", folder, run: 2, opensChecks: true },
+      LIMIT,
+    );
     const all = [updated, first, looked];
     return {
       looked: lookedOf(looked.said),
@@ -132,7 +144,11 @@ export async function stoppedUpdate(
     const updated = await start(built, { ...common, mode: "update", run: 2 }, LIMIT);
     if (updated.stopped) problems.push(`It didn't update: ${updated.errors}`);
     const again = await start(built, { ...common, mode: "look", run: 3 }, LIMIT);
-    const last = await start(built, { ...common, mode: "look", run: 4, retries: true }, LIMIT);
+    const last = await start(
+      built,
+      { ...common, mode: "look", run: 4, retries: true, opensChecks: true },
+      LIMIT,
+    );
     problems.push(...(fault.kind === "stop" ? stuckIn : hungIn)(met.said));
     for (const each of [updated, again, last]) problems.push(...stuckIn(each.said));
     const looked = lookedOf(last.said);
@@ -154,7 +170,10 @@ export async function stoppedUpdate(
       problems.push(...differences(after(whole), after(expected), "after Retry"));
       // A file that says it wasn't read has fewer rows until Retry reads it.
       if (JSON.stringify(after(whole)) === JSON.stringify(whole)) {
-        problems.push(...differences(counted(looked.rows), counted(reference.looked.rows), "rows"));
+        problems.push(
+          ...differences(counted(looked.rows), counted(reference.looked.rows), "rows"),
+          ...differences(looked.checks, reference.looked.checks, "checks"),
+        );
       }
     }
     return {
