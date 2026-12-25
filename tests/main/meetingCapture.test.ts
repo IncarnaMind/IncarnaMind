@@ -138,3 +138,61 @@ for (const mac of [false, true]) {
     expect(listening()).toBe(0);
   });
 }
+
+// protects=a call goes on being recorded when its hidden window's process dies, with the microphone as the User left it; fails_when=both sides are lost for the rest of the call, or a paused microphone opens
+test("a recording whose window died is recorded by another window", async () => {
+  vi.useFakeTimers();
+  try {
+    const all: ReturnType<typeof loadingWindow>[] = [];
+    const starts: unknown[] = [];
+    let gone = () => {};
+    const windows: CaptureWindows = {
+      chooseScreen: () => undefined,
+      use() {
+        const next = loadingWindow();
+        all.push(next);
+        next.load();
+        const use = next.windows.use();
+        const send = use.contents.send.bind(use.contents);
+        use.contents.send = (channel: string, ...args: unknown[]) => {
+          if (channel === CAPTURE_CHANNELS.start) starts.push(args[0]);
+          send(channel, ...args);
+        };
+        return {
+          ...use,
+          onGone(listener) {
+            gone = listener;
+          },
+        };
+      },
+    };
+    const { sink, audio, states } = heard();
+    const session = createElectronAudioCapture(windows, recordingLog().log).start(
+      { systemAudio: true },
+      sink,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    session.setMicrophone(false);
+    gone();
+    expect(states).toEqual(["microphone ended", "system ended"]);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(all.map((each) => each.users())).toEqual([0, 1]);
+    expect(starts).toEqual([
+      { microphone: true, microphoneOn: true, systemAudio: true },
+      { microphone: true, microphoneOn: false, systemAudio: true },
+    ]);
+    all[1]?.say(CAPTURE_CHANNELS.audio, "system", new Int16Array(160), Date.now());
+    expect(audio).toEqual([160]);
+
+    // Stopped just after it died, no other opens.
+    gone();
+    await session.stop();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(all).toHaveLength(2);
+    expect(all[1]?.users()).toBe(0);
+    expect(listening()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
