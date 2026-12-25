@@ -20,7 +20,6 @@ type Call = (this: unknown, ...args: never[]) => unknown;
 
 /** The untouched calls, for this process's own notes and for what the User does to their files. */
 export const untouched = {
-  appendFileSync: fs.appendFileSync,
   writeFileSync: fs.writeFileSync,
   mkdirSync: fs.mkdirSync,
   rmSync: fs.rmSync,

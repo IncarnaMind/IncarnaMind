@@ -46,7 +46,8 @@ export type Said =
   | { said: "over"; writes: number };
 
 const job = JSON.parse(process.argv[2] ?? "") as Job;
-const tell = (said: Said) => untouched.appendFileSync(job.notes, `${JSON.stringify(said)}\n`);
+const tell = (said: Said) =>
+  untouched.writeFileSync(job.notes, `${JSON.stringify(said)}\n`, { flag: "a" });
 const words = (error: unknown) =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
