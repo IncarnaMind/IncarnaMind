@@ -112,7 +112,7 @@ export function renderMarkdown(
   const parts: string[] = [];
   const titlePart = title ? `# ${escapeMarkdownText(title, false)}` : null;
   if (titlePart !== null) parts.push(titlePart);
-  writer.tellListsApart(blocks);
+  writer.tellListsApart(blocks, true);
   const ranged = options.blockRanges
     ? renderTopBlocksWithRanges(blocks, (each) => writer.renderTopBlock(each), titlePart)
     : null;
@@ -157,8 +157,8 @@ class MarkdownWriter {
     private readonly agent = false,
   ) {}
 
-  tellListsApart(blocks: readonly Block[]): void {
-    for (const each of listsAfterTheirLike(blocks)) this.otherMarker.add(each);
+  tellListsApart(blocks: readonly Block[], levelTold: boolean): void {
+    for (const each of listsAfterTheirLike(blocks, levelTold)) this.otherMarker.add(each);
   }
 
   renderTopBlock(block: Block): string {
@@ -166,7 +166,7 @@ class MarkdownWriter {
   }
 
   blocks(blocks: readonly Block[], context: Context): string {
-    this.tellListsApart(blocks);
+    this.tellListsApart(blocks, !context.inList && !context.table);
     return blocks
       .map((block) => this.block(block, context))
       .filter((text) => text.trim() !== "")
@@ -264,7 +264,7 @@ class MarkdownWriter {
         // A list right under the item's text stays tight; other Blocks are a paragraph apart.
         let body = "";
         let started = false;
-        this.tellListsApart(item);
+        this.tellListsApart(item, false);
         for (const child of item) {
           const text = this.block(child, context);
           if (!text.trim()) {

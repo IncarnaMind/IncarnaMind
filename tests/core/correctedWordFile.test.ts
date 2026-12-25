@@ -99,6 +99,23 @@ describe("a corrected Word file", () => {
     expect(document).toMatch(/w:author="Lars Berg"[^>]*>(?:(?!<\/w:ins>).)*insures/);
   });
 
+  // protects=a sentence the User took out comes back whole on Reject, though a colleague's beside it starts alike (#5189); fails_when=the words both share are taken for the colleague's
+  test("gives a sentence taken out beside a colleague's back on Reject", async () => {
+    const body = paragraph(
+      run("The fee was agreed in March.") +
+        tracked("ins", 1, "Dana Kim", "The fee was agreed in June."),
+    );
+    const { document } = await sent(
+      { body },
+      (client) =>
+        editMind(client, (blocks) =>
+          blocks.map((block) => ({ ...block, content: block.content?.slice(1) })),
+        ),
+      { trackChanges: true },
+    );
+    expect(rejectedParagraphs(document)).toEqual(["The fee was agreed in March."]);
+  });
+
   // protects=a file with the User's comments in it opens in Word when the original had no part for replies (#5189); fails_when=a part has no content type or relationship
   test("is sound with the User's comment beside a colleague's", async () => {
     const { inline, comment } = commented(1, "Priya Nair", "Which year?", run("Sales rose 12%."));

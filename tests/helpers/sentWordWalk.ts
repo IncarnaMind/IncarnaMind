@@ -36,6 +36,9 @@ import { importWordBytes } from "./wordMinds";
 const USER = "Robin Vale";
 const REMARK = "Ask Dana before this goes out, says";
 
+/** A row a tracked change removes: the Note shows it as any other, and a cell in it can be filled. */
+const REMOVED_ROW = /<w:tr>(?:(?!<\/w:tr>).)*?<w:trPr>(?:(?!<\/w:trPr>).)*<w:del .*?<\/w:tr>/gs;
+
 const markOf = (node: JSONContent, type: string) => node.marks?.find((mark) => mark.type === type);
 const isGone = (node: JSONContent) =>
   markOf(node, "proposalDelete") !== undefined || node.attrs?.proposal?.kind === "delete";
@@ -93,9 +96,11 @@ function paragraphsByFigure(blocks: readonly JSONContent[]): Map<string, string>
 }
 
 /** The Note's lines with every change accepted, and the figures the changes waiting strike and add. */
-function shown(client: MindClient): { lines: string[]; struck: Set<string>; added: Set<string> } {
+function shown(client: MindClient) {
   const stale = outOfDateProposals(client.blocks);
   const lines: string[] = [];
+  /** What a reference says that stands alone on its line, which the file read again holds as words. */
+  const references = new Set<string>();
   let struck = "";
   let added = "";
   const kindOf = (node: JSONContent, around: string | null): string | null => {
@@ -127,13 +132,23 @@ function shown(client: MindClient): { lines: string[]; struck: Set<string>; adde
       if (own !== "delete" && own !== "gone") line += text;
       last = own;
     }
+    if (!line.trim()) {
+      for (const each of node.content ?? []) {
+        if (each.attrs?.kind === "field") references.add(each.attrs.label);
+      }
+    }
     struck += " ";
     added += " ";
     // The number of a contents list's line or a caption shows as text once its field stands alone.
     if (line.trim() && !/(?:^|\t)1$/.test(line)) lines.push(line.trim());
   };
   for (const block of blocksOf(client)) visit(block, null);
-  return { lines, struck: new Set(figuresIn(struck)), added: new Set(figuresIn(added)) };
+  return {
+    lines,
+    references,
+    struck: new Set(figuresIn(struck)),
+    added: new Set(figuresIn(added)),
+  };
 }
 
 /** Who made the changes still waiting, and when. */
@@ -459,7 +474,8 @@ export class WordWalk {
       const body = acceptedParagraphs(unfielded(xml))
         .filter((each) => !/\t1$/.test(each))
         .flatMap(figuresIn);
-      const mine = note.filter((each) => !footnoted.has(each));
+      const removed = figuresIn((xml.match(REMOVED_ROW) ?? []).map(plainText).join(" "));
+      const mine = note.filter((each) => !footnoted.has(each) && !removed.includes(each));
       const theirs = body.filter((each) => inNote.has(each));
       const missing = mine.filter((each) => !theirs.includes(each));
       if (missing.length > 0) say(`the file lacks ${missing.join(" ")}`);
@@ -638,6 +654,7 @@ export class WordWalk {
     );
     if (!options.cleanCopy || pendingProposals(this.client.blocks).length === 0) {
       const [mine, theirs] = [shown(this.client), shown(client)];
+      theirs.lines = theirs.lines.filter((line) => !mine.references.has(line));
       const at = mine.lines.findIndex((line, index) => line !== theirs.lines[index]);
       if (at >= 0 || mine.lines.length !== theirs.lines.length) {
         const where = at >= 0 ? at : mine.lines.length;

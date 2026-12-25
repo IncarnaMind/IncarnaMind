@@ -89,14 +89,18 @@ const isBlankParagraph = (block: Block) =>
 /**
  * The lists that come right after one of their own kind, blank paragraphs left out as Markdown
  * leaves them out: written with the same marker the two would be read as one, numbered through.
+ * `levelTold`: a list that starts deeper has its level written above it, which parts it already.
  */
-export function listsAfterTheirLike(blocks: readonly Block[]): Set<Block> {
+export function listsAfterTheirLike(blocks: readonly Block[], levelTold: boolean): Set<Block> {
   const after = new Set<Block>();
   let before: Block | undefined;
   for (const block of blocks) {
     if (isBlankParagraph(block)) continue;
     const alike =
-      block.kind === "list" && before?.kind === "list" && block.ordered === before.ordered;
+      block.kind === "list" &&
+      before?.kind === "list" &&
+      block.ordered === before.ordered &&
+      !(levelTold && block.numbering?.level);
     if (alike && before && !after.has(before)) after.add(block);
     before = block;
   }

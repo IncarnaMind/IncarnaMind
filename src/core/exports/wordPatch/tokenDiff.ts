@@ -36,7 +36,7 @@ export function diffTokens(a: readonly Token[], b: readonly Token[]): ReturnType
         text += next.char;
       }
       for (const word of splitWords(text))
-        words.push({ key: word, length: Array.from(word).length });
+        words.push({ key: change + word, length: Array.from(word).length });
       index = end;
     }
     return words;
