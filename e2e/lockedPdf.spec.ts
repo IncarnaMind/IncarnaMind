@@ -141,9 +141,15 @@ test("a locked PDF is unlocked in place: a wrong password says so, the right one
       ),
     )
     .toEqual([]);
-  await openDocumentMenu(item);
-  await expect(window.getByRole("menuitem", { name: "Forget password" })).toHaveCount(0);
-  await window.keyboard.press("Escape");
+  // The window is told a moment after the list is shorter, and a menu already open stays as it was.
+  await expect(async () => {
+    await openDocumentMenu(item);
+    await expect(window.getByRole("menuitem").first()).toBeVisible();
+    const offered = await window.getByRole("menuitem", { name: "Forget password" }).count();
+    await window.keyboard.press("Escape");
+    await expect(window.getByRole("menuitem")).toHaveCount(0);
+    expect(offered).toBe(0);
+  }).toPass({ timeout: 15_000 });
   await app.close();
 });
 
