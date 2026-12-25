@@ -25,6 +25,7 @@ import {
   removeDataFolder,
   runCommand,
   setLanguage,
+  setSidebarShown,
   setWindowSize,
   slideSelect,
   stubClipboard,
@@ -176,9 +177,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(viewer.getByTestId("pdf-find-bar")).toHaveCount(0);
 
       // Beside a Note, narrow: the zoom is in ⋯, and does the same there.
+      await setWindowSize(app, window, 1440, 700);
       await openFromAll(window, "Tides");
       await openDocumentBeside(window, "Harbour guide");
       await expect(window.getByTestId("tab-group")).toHaveCount(2);
+      // Folded away on macOS, the sidebar leaves the first group the traffic lights' room, and the
+      // zoom fits in the header.
+      await setSidebarShown(window, true);
       await motionSettled(window);
       // As narrow as the divider goes: the first group also holds the sidebar's button.
       const least = Number(await window.getByTestId("group-divider").getAttribute("aria-valuemin"));
