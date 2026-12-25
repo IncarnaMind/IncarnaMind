@@ -84,7 +84,7 @@ export function modelFloorPrefix(text: string): string | null {
     : prefixWithLetters(firstWord, MODEL_FLOOR_LETTERS);
 }
 
-export const computedStyleOf = (el: HTMLElement): CSSStyleDeclaration | null => {
+export const computedStyleOf = (el: Element): CSSStyleDeclaration | null => {
   const view = el.ownerDocument?.defaultView;
   if (typeof view?.getComputedStyle === "function") return view.getComputedStyle(el);
   if (typeof globalThis.getComputedStyle === "function") return globalThis.getComputedStyle(el);

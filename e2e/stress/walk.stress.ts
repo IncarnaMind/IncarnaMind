@@ -437,7 +437,13 @@ function installLook(strings: [string, string, string][]): void {
       else if (
         /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open)$/.test(
           named(element),
-        )
+        ) ||
+        // A Note made from the scripted reply ("Done: …") and cut to its first word.
+        (said === "Done" && /^(?:mind-tab|tab-title|note-ask-note-chip)$/.test(named(element))) ||
+        // A font keeps its own name, such as Symbol.
+        named(element) === "mind-style-font-option-label" ||
+        // A copied template is the User's own file, in the words it was written in.
+        element.closest('[data-testid="skill-item"][data-built-in="false"]') !== null
       )
         return;
       else if (
@@ -629,6 +635,8 @@ const REFUSED = new RegExp(
         (each) => each.split(/[“「]/)[0],
       ),
       said["noteAsk.paused.consent.one"].replace("{agent}", "").trim(),
+      // A service's calendar isn't connected while everything stays on this computer.
+      `${said["error.calendar.localMode"].split("{service}")[0]}[^:：]+[:：].*(?:is on|已开启)`,
     ]),
   ].join("|"),
 );
@@ -644,7 +652,7 @@ async function savedNotes(window: Page): Promise<Record<string, string>> {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const ids = (await core.listMinds()).map((each) => each.id);
     const contents = await core.readMindContents(ids);
-    return contents.map((each, at) => [ids[at] ?? "", Array.from(each.state)] as const);
+    return contents.map((each) => [each.mindId, Array.from(each.state)] as const);
   });
   return Object.fromEntries(
     states.map(([id, state]) => {
@@ -661,11 +669,15 @@ async function savedNotes(window: Page): Promise<Record<string, string>> {
 
 /** Whether `after` is `before` with `typed` put in at one place. */
 function putIn(before: string, after: string, typed: string): boolean {
-  if (after.length !== before.length + typed.length) return false;
+  // The space typed first may meet one that stands there, and be the same to a reader.
+  const met = after.length === before.length + typed.length - 1 && typed.startsWith(" ");
+  const words = met ? typed.slice(1) : typed;
+  if (after.length !== before.length + words.length) return false;
   let same = 0;
   while (same < before.length && before[same] === after[same]) same += 1;
-  for (let at = Math.max(0, same - typed.length); at <= same; at += 1)
-    if (before.slice(0, at) + typed + before.slice(at) === after) return true;
+  for (let at = Math.max(0, same - words.length); at <= same; at += 1)
+    if (before.slice(0, at) + words + before.slice(at) === after)
+      return !met || before[at - 1] === " " || before[at] === " ";
   return false;
 }
 
@@ -1077,10 +1089,16 @@ class Walk {
     const before = this.lastPage === page && step?.kind !== "language" ? this.last : null;
     let now = await this.look(page);
     const reading = (look: Look): Wrong[] => [
-      // A menu or ⌘K left open as another window changes the language keeps its words until it closes.
+      // A menu or ⌘K left open as another window changes the language keeps its words until it
+      // closes, and what had failed by then stays as it was said until the next try.
       ...look.wrong.filter(
-        ({ kind }) =>
-          kind !== "in the other language" || step?.kind !== "language" || !look.layers.length,
+        ({ kind, where }) =>
+          kind !== "in the other language" ||
+          ((step?.kind !== "language" || !look.layers.length) &&
+            !(
+              /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
+              this.steps.some((each) => each.kind === "language")
+            )),
       ),
       ...look.marks.flatMap((mark) => {
         const first = this.judged.get(mark.id);
@@ -1133,12 +1151,25 @@ class Walk {
         /^\S+ (?:ERROR|WARN) /.test(line) &&
         !REFUSED.test(line) &&
         // A check the User stops ends as one that failed, in the log alone.
-        !(line.includes("agents.ownCheckEnded") && this.pressed.has("note-check-stop button")) &&
+        !(line.includes("agents.ownCheckEnded") && this.stoppedCheck()) &&
         // The sentence's card says that this AI may not read what it was checked against.
         !line.includes("agents.ownCheckEnded problem=beyond-reach") &&
+        // The Note was undone or deleted while its check or a reply ran.
+        !(
+          /agents\.(?:ownCheck(?:Progress|Ended)|ownAiConversation\.ended) .*(?:NotFoundError|problem=access)/.test(
+            line,
+          ) && this.lately(/undo-action|delete/)
+        ) &&
+        // The User took away this AI's leave to write, and the conversation says so.
+        !(
+          line.includes("agents.ownAiConversation.ended problem=read-only") &&
+          this.pressed.has("agent-propose input")
+        ) &&
+        // The call's floating panel asks for something just as it goes with the call.
+        !(line.includes("Refused a call from an unknown page") && this.lately(/-stop\b/)) &&
         !(
           line.includes("agent's connection failed") &&
-          ["note-ask-stop button", "note-check-stop button"].some((each) => this.pressed.has(each))
+          (this.pressed.has("note-ask-stop button") || this.stoppedCheck())
         )
       )
         this.found({
@@ -1148,6 +1179,15 @@ class Walk {
         });
     this.logRead = log.length;
     return now;
+  }
+
+  private stoppedCheck(): boolean {
+    return this.pressed.has("note-check-stop button") || this.lately(/^figure-when/);
+  }
+
+  /** Whether one of the last six steps pressed a control like this. */
+  private lately(control: RegExp): boolean {
+    return this.steps.slice(-6).some(({ key }) => control.test(key ?? ""));
   }
 
   /** Keeps the record of each Note's words; a step that touches no words must leave them. */
@@ -1186,9 +1226,7 @@ class Walk {
   private async compareClosed(page: Page, now: Look, step: Step | null): Promise<void> {
     const before = this.lastPage === page && step ? this.last : null;
     // What the User's AI or an Undo changes comes a while after the press.
-    const asked = this.steps
-      .slice(-6)
-      .some(({ key }) => /undo|put-back|proposal|change-|write-notes|agent-notes/.test(key ?? ""));
+    const asked = this.lately(/undo|put-back|proposal|change-|write-notes|agent-notes/);
     let saved = await savedNotes(page);
     for (const [id, kept] of this.words) {
       if (saved[id] === undefined || this.windows().some((each) => this.shown.get(each)?.has(id)))
@@ -1198,7 +1236,8 @@ class Walk {
           await page.waitForTimeout(500);
           saved = await savedNotes(page);
         }
-        if (saved[id] !== undefined && saved[id] !== kept)
+        // A meeting's notes may be written into it once it is off the screen: more words, none lost.
+        if (saved[id] !== undefined && !saved[id].includes(kept))
           this.found({
             kind: "a Note left the screen without its last words",
             where: "note",
@@ -1356,12 +1395,28 @@ class Walk {
     return inside ? spot.id : null;
   }
 
-  private noteWords(page: Page, id: string): Promise<string | null> {
-    return page.evaluate((mindId) => {
-      const dom = document.querySelector(`[data-mind-id="${mindId}"] [data-testid="mind-editor"]`);
-      const doc = (dom as unknown as { editor?: Editor } | null)?.editor?.state.doc;
-      return doc ? doc.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ") : null;
-    }, id);
+  /** A Note's words; with `tablesAsOne`, a table is one character, as Backspace takes it. */
+  private noteWords(page: Page, id: string, tablesAsOne = false): Promise<string | null> {
+    return page.evaluate(
+      ([mindId, asOne]) => {
+        const dom = document.querySelector(
+          `[data-mind-id="${mindId}"] [data-testid="mind-editor"]`,
+        );
+        const doc = (dom as unknown as { editor?: Editor } | null)?.editor?.state.doc;
+        if (!doc) return null;
+        const said = asOne
+          ? doc.content.content
+              .map((block) =>
+                block.isLeaf || block.type.name === "table"
+                  ? "￼"
+                  : block.textBetween(0, block.content.size, "\n", "￼"),
+              )
+              .join("\n")
+          : doc.textBetween(0, doc.content.size, "\n", "￼");
+        return said.replace(/\u00a0/g, " ");
+      },
+      [id, tablesAsOne] as const,
+    );
   }
 
   private caret(page: Page, id: string): Promise<string> {
@@ -1377,19 +1432,23 @@ class Walk {
   private async write(page: Page, step: Step): Promise<void> {
     const id = await this.intoNote(page, step.place ?? 0);
     if (!id) return;
-    const before = await this.noteWords(page, id);
+    const typed = step.kind === "type" ? ` ${step.words}` : "";
+    const before = await this.noteWords(page, id, !typed);
     if (before === null) return;
     const caret = await this.caret(page, id);
-    const typed = step.kind === "type" ? ` ${step.words}` : "";
     const erased = step.size?.[0] ?? 0;
     if (typed) await page.keyboard.type(typed);
     for (let at = 0; at < erased; at += 1) await page.keyboard.press("Backspace");
+    // A meeting's notes are written under what the User types meanwhile.
+    const grows = this.lately(/write-notes/);
     const right = (after: string) =>
-      typed ? putIn(before, after, typed) : takenOut(before, after, erased);
-    let after = await this.noteWords(page, id);
+      typed
+        ? putIn(before, grows ? after.slice(0, before.length + typed.length) : after, typed)
+        : takenOut(before, after, erased);
+    let after = await this.noteWords(page, id, !typed);
     if (after === null || right(after)) return;
     await page.waitForTimeout(500);
-    after = await this.noteWords(page, id);
+    after = await this.noteWords(page, id, !typed);
     if (after === null || right(after) || this.last?.aiWorks || this.last?.working.length) return;
     this.found({
       kind: typed ? "typed words are not in the Note as typed" : "erasing took other words",
@@ -1740,27 +1799,14 @@ for (const seed of SEEDS) {
       const until = Date.now() + SHORTEN_FOR_MS;
       let tries = 0;
       const replay = async (steps: readonly Step[], key: string) => {
-        const folder = await realpath(await createDataFolder());
         tries += 1;
-        try {
-          for (const each of pristine) {
-            await mkdir(join(folder, each), { recursive: true });
-            cpSync(join(kept, each), join(folder, each), { recursive: true });
-          }
-          const fresh: Places = {
-            data: join(folder, "data"),
-            sources: join(folder, "sources"),
-            home: join(folder, "home"),
-            out: join(folder, "out"),
-            bin,
-            script,
-            calendars: fake.origin,
-          };
-          const again = new Walk(fresh, language, `try-${tries}`, null);
-          return (await again.again(steps, key).catch(() => null)) !== null;
-        } finally {
-          await removeDataFolder(folder).catch(() => undefined);
+        // Back where they were: the Library keeps the whole path of where exports go.
+        for (const each of pristine) {
+          await removeDataFolder(places[each]).catch(() => undefined);
+          cpSync(join(kept, each), places[each], { recursive: true });
         }
+        const again = new Walk(places, language, `try-${tries}`, null);
+        return (await again.again(steps, key).catch(() => null)) !== null;
       };
       for (const [key, fault] of walk.faults)
         if (Date.now() < until) fault.shortest = await shorten(walk, key, fault, replay, until);
@@ -1792,8 +1838,10 @@ for (const seed of SEEDS) {
       expect(faults.length, `\n${told.join("\n\n")}\n`).toBe(0);
     } finally {
       await fake.close();
+      const atTheEnd: string[] = [];
       for (const each of [data, sources, home, bin, script, out, kept])
-        await removeDataFolder(each).catch(() => undefined);
+        await removeDataFolder(each).catch((error) => atTheEnd.push(String(error)));
+      expect.soft(atTheEnd, "errors nobody caught, or a folder that stayed").toEqual([]);
     }
   });
 }

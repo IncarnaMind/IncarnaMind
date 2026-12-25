@@ -9,6 +9,7 @@ import {
   type MeetingPanelBridge,
   SAYS_HIDDEN_FROM_SHARES,
 } from "../../../shared/meetingPanel";
+import { undoInFieldsAlone } from "../commands/fieldUndo";
 import { keysHere } from "../commands/keymap";
 import {
   ChevronDownLineIcon,
@@ -128,11 +129,7 @@ export function MeetingPanel() {
     const focused = () => files.setEditMenu({ text: "field", undo: null, redo: null });
     window.addEventListener("keydown", onEscape);
     window.addEventListener("focus", focused);
-    const stop = files.onMenuCommand((command) => {
-      if (!(document.activeElement instanceof HTMLTextAreaElement)) return;
-      if (command === "edit.undo") document.execCommand("undo");
-      if (command === "edit.redo") document.execCommand("redo");
-    });
+    const stop = undoInFieldsAlone();
     return () => {
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("focus", focused);
