@@ -6,6 +6,7 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { openFromAll } from "./all";
 import {
   addDocuments,
+  chooseMacMenuRole,
   closeSettings,
   createDataFolder,
   dismissChatSetup,
@@ -225,14 +226,7 @@ test("full screen from the View menu gives the traffic lights' room to the page,
     await app.evaluate(({ app: electron }) => electron.focus({ steal: true }));
     await native.evaluate((each) => each.focus());
     await expect.poll(() => native.evaluate((each) => each.isFocused())).toBe(true);
-    await app.evaluate(({ BrowserWindow, Menu }) => {
-      const front = BrowserWindow.getFocusedWindow() ?? undefined;
-      const item = Menu.getApplicationMenu()
-        ?.items.flatMap((each) => each.submenu?.items ?? [])
-        .find((each) => each.role === "togglefullscreen");
-      if (!item) throw new Error("The menu has no full screen.");
-      item.click(undefined, front, front?.webContents);
-    });
+    await chooseMacMenuRole(app, "togglefullscreen");
   };
   const isFull = () => native.evaluate((each) => each.isFullScreen());
   const headerRoom = () =>

@@ -2309,6 +2309,31 @@ async function keepWhatTheAppWasDoing(app: ElectronApplication): Promise<string>
   ].join("");
 }
 
+const MAC_ROLE_ACTIONS = {
+  togglefullscreen: "toggleFullScreen:",
+  minimize: "performMiniaturize:",
+} as const;
+export type MacMenuRole = keyof typeof MAC_ROLE_ACTIONS;
+export const isMacMenuRole = (role: string | undefined): role is MacMenuRole =>
+  role !== undefined && role in MAC_ROLE_ACTIONS;
+
+/**
+ * Chooses a menu item that macOS carries out itself in the window in front: Electron's own
+ * `click()` does nothing for these there.
+ */
+export async function chooseMacMenuRole(app: ElectronApplication, role: MacMenuRole) {
+  await app.evaluate(
+    ({ Menu }, { wanted, action }) => {
+      const item = Menu.getApplicationMenu()
+        ?.items.flatMap((each) => each.submenu?.items ?? [])
+        .find((each) => each.role === wanted);
+      if (!item?.enabled) throw new Error(`The menu's ${wanted} can't be chosen.`);
+      Menu.sendActionToFirstResponder(action);
+    },
+    { wanted: role, action: MAC_ROLE_ACTIONS[role] },
+  );
+}
+
 function sampleMainProcess(pid: number, path: string, budgetMs: number): boolean {
   const deadline = Date.now() + budgetMs;
   const left = (cap: number) => Math.min(cap, deadline - Date.now());
