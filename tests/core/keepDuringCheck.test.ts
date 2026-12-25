@@ -3,6 +3,8 @@
  * the sentence is kept, whichever AI checks it and however the check was started.
  */
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import { withViewsKept } from "../../src/core/answers/checks/landingKeep";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -11,9 +13,19 @@ import { buildAgentShim } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
 import { rewriteChecks } from "../helpers/claimMarks";
+import { createTempDataFolder } from "../helpers/core";
 import type { MindClient } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
-import { type Agent, called, gate, mindIdOf, runner, written } from "../helpers/ownRunShared";
+import {
+  type Agent,
+  called,
+  citeOf,
+  gate,
+  LOG,
+  mindIdOf,
+  runner,
+  written,
+} from "../helpers/ownRunShared";
 
 const FERRY = "The ferry carries 412 passengers each day.";
 const MARKET = "The market has 63 stalls on the quay.";
@@ -74,8 +86,8 @@ async function reportsAll(
   }
 }
 
-/** A Note its User's own AI checked once, neither sentence found; each later check is `next`. */
-async function checkedByOwnAi() {
+/** A Note its User's own AI checked once, none of its sentences found; each later check is `next`. */
+async function checkedByOwnAi(lines = LINES) {
   let first = true;
   let next: (agent: Agent, mindId: string) => Promise<void> = async () => undefined;
   const run = runner(async (agent, request) => {
@@ -84,7 +96,7 @@ async function checkedByOwnAi() {
     else await next(agent, mindId);
     return { kind: "finished", reply: "" };
   });
-  const it = await written(run.adapter, LINES);
+  const it = await written(run.adapter, lines);
   const check = async () => {
     const ended = new Promise((resolve) => it.core.on("agents.ownCheck", resolve));
     await it.core.checkWithOwnAi(it.mindId);
@@ -92,7 +104,9 @@ async function checkedByOwnAi() {
   };
   await check();
   first = false;
-  expect(await checksIn(it.client)).toEqual({ [FERRY]: "unsupported", [MARKET]: "unsupported" });
+  expect(await checksIn(it.client)).toEqual(
+    Object.fromEntries(lines.map((line) => [line, "unsupported"])),
+  );
   return {
     ...it,
     check,
@@ -154,6 +168,34 @@ describe("Keep as my view, pressed while the User's own AI checks the sentence",
     it.next(() => keep(it.client, FERRY));
     await it.checkOne(FERRY);
     expect((await checksIn(it.client))[FERRY]).toBe("kept");
+  }, 60_000);
+
+  // protects=#5185: a kept sentence that a later check finds contradicted stays kept, and the check record says what that newest check found; fails_when=the record gives the earlier result, or leaves the sentence out
+  test("whose newest finding is in the check record", async () => {
+    const wrong = "Station 1 logged 99 high tides in March.";
+    const it = await checkedByOwnAi([wrong]);
+    await keep(it.client, wrong);
+    it.next(async (agent, mindId) => {
+      const { given } = await called(agent, "check_mind_yourself", { mindId, again: true });
+      const cite = (given.passages ?? [])
+        .map((each) => citeOf(each.text, LOG[0] ?? ""))
+        .find(Boolean);
+      const reported = await called(agent, "report_check", {
+        mindId,
+        task: given.task,
+        results: [{ n: 1, verdict: "contradicted", cites: [cite], explanation: "It logged 11." }],
+      });
+      expect(reported.refused, reported.text).toBe(false);
+    });
+    await it.check();
+    expect(await checksIn(it.client)).toEqual({ [wrong]: "kept" });
+    const out = await createTempDataFolder();
+    await it.core.setOutputLocation(out);
+    const saved = await it.core.saveCheckRecord(it.mindId);
+    if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+    const record = readFileSync(join(out, saved.file.name.replace(/\.pdf$/, ".csv")), "utf8");
+    expect(record).toContain("Contradicted, kept by the author");
+    expect(record).toContain(LOG[0]);
   }, 60_000);
 
   // protects=#5185: a keep stands for the words it was pressed on; fails_when=a sentence edited after the keep still reads kept once its new words are checked
