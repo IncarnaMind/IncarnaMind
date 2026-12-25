@@ -42,7 +42,6 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { messageOf } from "../../shared/errorMessage";
 import {
@@ -86,7 +85,7 @@ import type { CloudAudioMeter, CloudTranscription } from "../transcription/cloud
 import { transientSonioxLoss } from "../transcription/cloud/soniox";
 import type { TranscriptionModel } from "../transcription/model";
 import { whileOpen } from "../whileOpen";
-import type { AudioPart } from "./audioFiles";
+import { type AudioPart, samplesOf } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
 import { addRange, partsIn, type Range } from "./ranges";
@@ -127,7 +126,6 @@ const PARTIAL_EVERY_MS = 250;
 const COUNTED_AHEAD_MS = 10_000;
 
 const SAMPLE_RATE_MS = 16;
-const WAV_HEADER_BYTES = 44;
 
 /** What is kept in "<meeting>.json". */
 interface Saved {
@@ -368,15 +366,6 @@ type Leaving = "dropped" | "refused" | "credit" | "cap" | "user" | "local-mode" 
 /** The engine couldn't start, or stopped, while what was left was being transcribed. */
 class EngineError extends Error {}
 
-/** A part's samples, from our own WAV files. */
-async function samplesOf(part: AudioPart): Promise<Int16Array> {
-  const bytes = await readFile(part.path);
-  const body = bytes.subarray(WAV_HEADER_BYTES);
-  const copy = new Uint8Array(body.byteLength - (body.byteLength % 2));
-  copy.set(body.subarray(0, copy.byteLength));
-  return new Int16Array(copy.buffer);
-}
-
 export function createTranscripts(options: TranscriptsOptions) {
   const { transcriber, model, documents, health, log, timers } = options;
   const folder = join(options.dataDir, "Transcripts");
@@ -491,7 +480,9 @@ export function createTranscripts(options: TranscriptsOptions) {
     const saved: Saved = {
       documentId: state.documentId,
       doneMs: state.doneMs,
-      pending: state.pending,
+      // The last lines of a stream that ended are lost with the engine, however the app ends: the
+      // next start reads their stretch from the recording (#2957, #5195).
+      pending: state.unfinished.reduce((all, each) => addRange(all, each), state.pending),
       savedPath: state.savedPath,
       ...(state.state === "empty" && { empty: true }),
       ...(state.voices && { voices: state.voices }),
@@ -1285,6 +1276,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     state.catchUps.set(own.stream, reading);
     const stretch = { fromMs: reading.doneMs, toMs: atMs, source: reading.source };
     state.unfinished.push(stretch);
+    persist(state);
     let drop = () => {};
     const dropped = new Promise<void>((resolve) => {
       drop = resolve;
@@ -1447,6 +1439,13 @@ export function createTranscripts(options: TranscriptsOptions) {
   });
 
   // ---- Finishing ----
+
+  function nothingSaid(state: State): boolean {
+    if (state.cues.length > 0 || state.pending.length > 0 || state.ending) return false;
+    state.state = "empty";
+    persist(state);
+    return true;
+  }
 
   function startFinish(state: State): void {
     const started = Promise.resolve();
@@ -2093,9 +2092,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     stop(meetingId: string): void {
       const state = load(meetingId);
       if (state.savedPath || state.finishing) return;
-      if (state.cues.length === 0 && state.pending.length === 0 && !state.ending) {
-        state.state = "empty";
-        persist(state);
+      if (nothingSaid(state)) {
         options.changed();
         return;
       }
@@ -2139,7 +2136,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       const state = load(meetingId);
       if (state.speakers === "due") separate(state);
       if (state.savedPath || state.state === "empty") return;
-      if (state.cues.length === 0 && state.pending.length === 0) return;
+      if (nothingSaid(state)) return;
       state.state = "finishing";
       startFinish(state);
     },
@@ -2222,9 +2219,6 @@ export function createTranscripts(options: TranscriptsOptions) {
       for (const state of states.values()) {
         stopWaiting(state);
         if (state.partialTimer) clearTimeout(state.partialTimer);
-        // Streams still finishing lose their last lines with the engine: those stretches are read
-        // from the recording at the next start instead (#2957).
-        for (const stretch of state.unfinished) state.pending = addRange(state.pending, stretch);
         if (state.live || state.unfinished.length > 0) persist(state);
       }
       model.close();

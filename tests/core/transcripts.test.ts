@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
@@ -566,6 +566,37 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     );
     expect(linesOf(whole.savedPath)).toHaveLength(10);
     expect(linesOf(saved.savedPath)).toEqual(linesOf(whole.savedPath));
+  });
+
+  // protects=the app ended at once right after Stop, with no close, costs no line: the stretch still being finished is read from the recording at the next start (#5195); fails_when=what is on disk doesn't say that stretch is left, so the Transcript is saved where live text had got to; no_claim=an end in the middle of a write (stoppedApp.test.ts).
+  test("the app ended at once after Stop loses no line, before the first one came too", async () => {
+    const SPOKEN = 9 * SECOND;
+    const folderAfterStop = async (linesFirst: number) => {
+      const dataDir = await createTempDataFolder();
+      const { core, record } = await transcribingCore(dataDir);
+      const meeting = await core.createMeeting();
+      await core.startMeeting({ meetingId: meeting.id });
+      await until(core, meeting.id, (transcript) => transcript.state === "live");
+      if (linesFirst > 0) {
+        record(SPOKEN);
+        await until(core, meeting.id, (transcript) => transcript.lines >= linesFirst);
+      } else {
+        record(SPOKEN);
+      }
+      await core.stopMeeting(meeting.id);
+      const ended = await createTempDataFolder();
+      cpSync(dataDir, ended, { recursive: true });
+      return { ended, meeting };
+    };
+
+    for (const linesFirst of [4, 0]) {
+      const { ended, meeting } = await folderAfterStop(linesFirst);
+      const { core } = await transcribingCore(ended);
+      const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
+      const { cues } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+      expect(cues).toHaveLength(10);
+      expect(cues.at(-1)?.endMs).toBe(SPOKEN);
+    }
   });
 
   test("a Chinese interface names the Transcript 转写稿", async () => {
