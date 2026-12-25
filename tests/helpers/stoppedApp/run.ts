@@ -1,0 +1,251 @@
+/** Runs the core in processes of their own and stops them, from a test (#5195). */
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
+import { nodeWorkers } from "../../../vitest.config";
+import { random } from "../random";
+import type { Job, Said } from "./child";
+import { notKept } from "./compare";
+import type { Fault } from "./faults";
+import { planOf } from "./plan";
+import type { View } from "./view";
+
+const root = fileURLToPath(new URL("../../..", import.meta.url));
+const here = (name: string) => join(root, "tests/helpers/stoppedApp", name);
+
+export interface Built {
+  child: string;
+  shim: string;
+}
+
+/** Bundles the process and the shim its program starts, once for a test file. */
+export async function buildStoppedApp(): Promise<Built> {
+  // Inside the repository, where the packages the core imports are found.
+  const outDir = join(root, `node_modules/.cache/incarnamind-stopped-app-${process.pid}`);
+  const bundled = (entry: string, file: string, format: "es" | "cjs") =>
+    build({
+      configFile: false,
+      root,
+      logLevel: "warn",
+      plugins: [nodeWorkers()],
+      resolve: { alias: { vitest: here("outsideVitest.ts") } },
+      ssr: { noExternal: ["vitest"] },
+      build: {
+        ssr: entry,
+        outDir,
+        emptyOutDir: false,
+        minify: false,
+        rollupOptions: { output: { format, entryFileNames: file, inlineDynamicImports: true } },
+      },
+    });
+  await bundled(here("child.ts"), "child.mjs", "es");
+  await bundled(join(root, "src/main/agentShim.ts"), "agentShim.cjs", "cjs");
+  return { child: join(outDir, "child.mjs"), shim: join(outDir, "agentShim.cjs") };
+}
+
+export function removeStoppedApp({ child }: Built): void {
+  rmSync(join(child, ".."), { recursive: true, force: true });
+}
+
+export const newFolder = () => mkdtempSync(join(tmpdir(), "im-stop-"));
+
+/** One start of the core, to its end; what it said, and how it ended. */
+export async function start(
+  built: Built,
+  job: Omit<Job, "shim" | "notes">,
+  limit = 60_000,
+): Promise<{ said: Said[]; stopped: boolean; errors: string }> {
+  const notes = join(job.folder, `said-${job.run}.jsonl`);
+  const child: ChildProcess = spawn(
+    process.execPath,
+    [built.child, JSON.stringify({ ...job, shim: built.shim, notes } satisfies Job)],
+    {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { PATH: process.env.PATH, HOME: job.folder, TMPDIR: tmpdir(), NODE_NO_WARNINGS: "1" },
+    },
+  );
+  let errors = "";
+  child.stderr?.on("data", (data: Buffer) => {
+    errors = (errors + data.toString()).slice(-4_000);
+  });
+  const timer = setTimeout(() => {
+    errors += "\nIt took too long.";
+    child.kill("SIGKILL");
+  }, limit);
+  const [code, signal] = (await once(child, "exit")) as [number | null, string | null];
+  clearTimeout(timer);
+  const said = existsSync(notes)
+    ? readFileSync(notes, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Said)
+    : [];
+  return { said, stopped: signal !== null || code !== 0, errors };
+}
+
+export interface Reference {
+  /** What is there before the first step, then after each. */
+  views: View[];
+  writes: number;
+  problems: string[];
+}
+
+/** The plan followed with nothing going wrong, looked at after each step. */
+export async function referenceOf(built: Built, seed: number, steps: number): Promise<Reference> {
+  const folder = newFolder();
+  try {
+    const { said, errors } = await start(
+      built,
+      { mode: "work", folder, run: 0, seed, steps, watched: true },
+      180_000,
+    );
+    const views = said.flatMap((each) => (each.said === "done" ? [each.view as View] : []));
+    const problems = said.flatMap((each) =>
+      each.said === "refused"
+        ? [`step ${each.step}: ${each.why}`]
+        : each.said === "stuck"
+          ? each.what
+          : [],
+    );
+    const over = said.find((each) => each.said === "over");
+    if (!over) problems.push(`It ended early: ${errors}`);
+    return { views, writes: over?.writes ?? 0, problems };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+export interface Outcome {
+  seed: number;
+  at: number;
+  fault: Fault;
+  /** The write it was stopped at, and the step under way. */
+  met: string;
+  step: string;
+  /** What a User would have lost, doubled or been left with; empty for none. */
+  problems: string[];
+  /** Why the step under way was refused, as its caller heard it. */
+  refused: string | null;
+  /** What the starts after it wrote in the log as a warning or an error. */
+  log: string[];
+}
+
+/**
+ * Follows the plan until it is stopped at one of its writes, opens the folder again (stopped once
+ * more meanwhile, for some), and says how what is there differs from what the User was told is kept.
+ */
+export async function stoppedOnce(
+  built: Built,
+  reference: Reference,
+  seed: number,
+  steps: number,
+  at: number,
+): Promise<Outcome> {
+  const { next, pick } = random(seed * 100_003 + at);
+  const where = 1 + Math.floor(next() * reference.writes);
+  const kind = next();
+  const fault: Fault =
+    kind < 0.7
+      ? { kind: "stop", at: where, when: pick(["before", "half", "after"] as const) }
+      : {
+          kind: kind < 0.85 ? "full" : "held",
+          at: where,
+          writes: pick([1, 1, 4, Number.MAX_SAFE_INTEGER]),
+        };
+  const folder = newFolder();
+  const common = { folder, seed, steps };
+  try {
+    const worked = await start(built, {
+      ...common,
+      mode: "work",
+      run: 0,
+      fault,
+      hurried: next() < 0.3,
+    });
+    const problems: string[] = [];
+    const done = worked.said.filter((each) => each.said === "done").at(-1);
+    const begun = worked.said.filter((each) => each.said === "begin").at(-1);
+    const met = worked.said.find((each) => each.said === "met");
+    const refused = worked.said.find((each) => each.said === "refused");
+    for (const each of worked.said) if (each.said === "stuck") problems.push(...each.what);
+    // Only a write that failed is a reason to refuse a step.
+    if (refused && !met) problems.push(`step ${refused.step}: ${refused.why}`);
+    if (!worked.stopped && !worked.said.some((each) => each.said === "over")) {
+      problems.push(`It ended early: ${worked.errors}`);
+    }
+    if (next() < 0.4) {
+      await start(built, {
+        ...common,
+        mode: "look",
+        run: 1,
+        fault: { kind: "stop", at: 1 + Math.floor(next() * 12), when: pick(["before", "after"]) },
+      });
+    }
+    const looked = await start(built, { ...common, mode: "look", run: 2 });
+    const last = done?.step ?? -1;
+    const under = begun && begun.step > last ? planOf(seed, steps)[begun.step] : undefined;
+    const saw = looked.said.find((each) => each.said === "looked");
+    for (const each of looked.said) if (each.said === "stuck") problems.push(...each.what);
+    if (!saw) problems.push(`It didn't open: ${looked.errors}`);
+    else {
+      const there = saw.view as View;
+      const before = reference.views[last + 1] as View;
+      const after = reference.views[last + 2];
+      const told = (view: View) => (fault.kind === "stop" ? view : withoutSaid(view, there));
+      problems.push(
+        ...saw.wrong,
+        ...linesLost(there, done?.lines ?? []),
+        ...(saw.lost ? [`${saw.lost} changes said to be lost`] : []),
+        ...notKept(told(there), told(before), after && told(after), under),
+      );
+    }
+    return {
+      seed,
+      at,
+      fault,
+      met: met?.what ?? "nothing",
+      step: JSON.stringify(under ?? planOf(seed, steps)[last] ?? null).slice(0, 200),
+      problems,
+      refused: refused?.why ?? null,
+      log: saw?.log ?? [],
+    };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** A file whose reading a failing write ended says so, and Retry reads it. */
+const SAID = /^failed: \S+ .*(?:disk is full|no space left|is locked|busy)/;
+
+const withoutSaid = (view: View, there: View): View => ({
+  ...view,
+  documents: Object.fromEntries(
+    Object.entries(view.documents).map(([name, each]) => [
+      name,
+      SAID.test(there.documents[name]?.status ?? "") ? { ...each, status: "said", text: "" } : each,
+    ]),
+  ),
+});
+
+/** The lines of calls the User saw that are there no more. */
+function linesLost(there: View, shown: readonly number[]): string[] {
+  const now = Object.values(there.calls).reduce((sum, call) => sum + call.lines, 0);
+  const then = shown.reduce((sum, each) => sum + each, 0);
+  return now < then ? [`calls: ${now} lines of the ${then} shown`] : [];
+}
+
+/** Runs `tasks` a few at a time. */
+export async function inTurns<T>(tasks: readonly (() => Promise<T>)[], together: number) {
+  const results: T[] = [];
+  const left = [...tasks.entries()];
+  await Promise.all(
+    Array.from({ length: together }, async () => {
+      for (let next = left.shift(); next; next = left.shift()) results[next[0]] = await next[1]();
+    }),
+  );
+  return results;
+}

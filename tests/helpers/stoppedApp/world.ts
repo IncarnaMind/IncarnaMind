@@ -1,0 +1,142 @@
+/**
+ * The real core on a data folder a test keeps between processes (#5195): the app's own files for
+ * secrets and conversations, the scripted models, a made-up call, and one program that answers a
+ * Note's requests, changes the Note when asked to and judges what a check gives it.
+ */
+import { mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import type { Core } from "../../../src/core";
+import type { OwnAiRunner } from "../../../src/core/adapters";
+import { ALL_SHARED_ID } from "../../../src/core/api";
+import { createFakeCapture } from "../../../src/core/meetings/fakeCapture";
+import { createFileKeychain, SECRETS_FILE } from "../../../src/main/secretsFile";
+import { legacyAgentClient } from "../agentClients";
+import { checkingModel } from "../checks";
+import { startCore, watchFoldersForReal } from "../core";
+import { scriptedModels } from "../models";
+import { called, type Given, judging, mindIdOf } from "../ownRunShared";
+import { fakePrinter } from "../printer";
+import { inProcessTranscriber, NO_TRANSCRIPTION_FILES } from "../transcription";
+
+export interface Places {
+  root: string;
+  dataDir: string;
+  /** Where the User keeps files, outside the data folder. */
+  files: string;
+  /** Where IncarnaMind writes what the User exports. */
+  output: string;
+  temp: string;
+}
+
+export function placesIn(folder: string): Places {
+  mkdirSync(folder, { recursive: true });
+  const root = realpathSync(folder);
+  const places = {
+    root,
+    dataDir: join(root, "data"),
+    files: join(root, "files"),
+    output: join(root, "output"),
+    temp: join(root, "temp"),
+  };
+  for (const each of Object.values(places)) mkdirSync(each, { recursive: true });
+  return places;
+}
+
+const plainCipher = {
+  protection: () => "os" as const,
+  allowPlainText: () => undefined,
+  encrypt: async (text: string) => Buffer.from(text),
+  decrypt: async (bytes: Buffer) => bytes.toString(),
+};
+
+/** The words that ask the program to add a line to the Note. */
+export const ADD = "Add this line: ";
+
+function program(): OwnAiRunner {
+  return {
+    installed: async () => true,
+    purge: async () => true,
+    choosesModes: (client: string) => client === "claude-code",
+    status: async () => ({ kind: "ready" }),
+    async run(request) {
+      request.rules?.held();
+      request.started?.();
+      const agent = await legacyAgentClient(request.server);
+      try {
+        if (request.prompt.includes("check_mind_yourself") && !request.prompt.includes(ADD)) {
+          return await judging({ drawn: [], bytes: [] })(agent, request);
+        }
+        const added = request.prompt.split(ADD)[1]?.split("\n")[0];
+        if (added === undefined) return { kind: "finished", reply: "The log doesn't say." };
+        const mindId = mindIdOf(request);
+        const read = await called(agent, "read_mind", { mindId, named: true });
+        const { version } = read.given as Given & { version?: string };
+        const changed = await called(agent, "propose_changes", {
+          mindId,
+          version,
+          changes: [{ paragraph: "¶+", text: added }],
+        });
+        return { kind: "finished", reply: changed.refused ? changed.text : "I added the line." };
+      } finally {
+        await agent.close();
+      }
+    },
+  };
+}
+
+/** Starts the core on the folder, as the app does. `run`: which start this is, its clock an hour on. */
+export async function startWorld(places: Places, shim: string, run: number) {
+  watchFoldersForReal();
+  let ahead = run * 3_600_000;
+  const now = () => new Date(Date.now() + ahead);
+  const capture = createFakeCapture({ now: () => now().getTime() });
+  const engine = inProcessTranscriber({});
+  const logged: string[] = [];
+  const keep = (level: string) => (event: string, fields?: object) => {
+    logged.push(`${level} ${event} ${JSON.stringify(fields ?? {})}`);
+  };
+  const { dataDir, temp } = places;
+  const core: Core = startCore(dataDir, {
+    createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
+    keychain: createFileKeychain(join(dataDir, SECRETS_FILE), plainCipher),
+    printer: fakePrinter().printer,
+    log: { info: keep("info"), warn: keep("warn"), error: keep("error") },
+    ownAi: program(),
+    agents: {
+      socketPath: join(places.root, "a.sock"),
+      launcher: { command: process.execPath, args: [shim] },
+      version: "0.0.0-test",
+    },
+    audioCapture: capture,
+    transcriber: engine.transcriber,
+    transcriptionModelSource: NO_TRANSCRIPTION_FILES,
+    transcriptionKeyFetch: async () => new Response(null, { status: 200 }),
+    now,
+    paths: { tempDir: temp },
+  });
+  const talk = (ms: number) => {
+    for (let at = 0; at < ms; at += 500) {
+      ahead += 500;
+      capture.push("microphone", 500);
+      capture.push("system", 500);
+    }
+  };
+  return { core, places, logged, talk };
+}
+
+export type World = Awaited<ReturnType<typeof startWorld>>;
+
+/** What a User has before the day starts: the program connected, and where exports go. */
+export async function setUpWorld({ core, places }: World): Promise<void> {
+  await core.updateSettings({ device: { meetingNoticeAccepted: true } });
+  await core.setOutputLocation(places.output);
+  await core.setAgentsEnabled(true);
+  const { pairing } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  await core.allowDataFlow("agents", `agent:${pairing.id}`);
+  await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+}
