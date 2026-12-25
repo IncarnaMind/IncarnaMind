@@ -143,6 +143,8 @@ export function PictureViewer() {
     const bounded = Math.min(Math.max(next, MIN_ZOOM), MAX_ZOOM);
     const element = scroller.current;
     const from = zoomNow.current;
+    // A pinch sends its next wheel before the picture is drawn at this zoom.
+    zoomNow.current = bounded;
     if (!element || !pointer) {
       setZoom(bounded);
       return;
