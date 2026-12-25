@@ -270,8 +270,7 @@ export function createCheckItems(options: CheckItemsOptions) {
               .inConversation()
               ?.checkWhole(item.mindId, pairingId, again, start, allDocuments);
         const went = asked ?? start;
-        if (figureIds && (went.kind === "started" || went.kind === "link"))
-          options.takeViewsBack(item.mindId, figureIds);
+        if (figureIds && went.kind === "started") options.takeViewsBack(item.mindId, figureIds);
         return withOwnAi(item.mindId, went);
       });
     },

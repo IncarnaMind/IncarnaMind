@@ -169,7 +169,6 @@ export function fitStripLayout(
   const lead = shown === 0 ? START_GAP : 0;
   const least = SHOWN_LEAST_PX + END_GAP + lead;
   const controls = band.querySelector<HTMLElement>('[data-testid="note-controls"]');
-  const runWidth = ghostWidthOf(controls);
   const check = controls?.querySelector<HTMLElement>(".note-head-badge:has(.note-check)");
   const checkHeld = Boolean(controls?.querySelector(".note-check:is([data-running], [data-held])"));
   const roomNow = () =>
@@ -199,8 +198,8 @@ export function fitStripLayout(
   // Asked with the ⌄ a hidden tab needs, and with the Check as wide as a run makes it, so a press
   // finds Version and Export where they stay (#3765, #4163).
   const cramped = (asRunning = true) => {
-    if (runWidth > 0 && asRunning)
-      controls?.style.setProperty("--note-check-reserve", `${runWidth}px`);
+    const runWidth = asRunning ? ghostWidthOf(controls) : 0;
+    if (runWidth > 0) controls?.style.setProperty("--note-check-reserve", `${runWidth}px`);
     else controls?.style.removeProperty("--note-check-reserve");
     reservedRoom = roomNow();
     if (shown < 0) return false;
