@@ -5,13 +5,19 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { type AgentPairing, ALL_SHARED_ID, type ConsentRequest } from "../../src/core/api";
+import {
+  type AgentPairing,
+  ALL_SHARED_ID,
+  type ConsentRequest,
+  type FileWriteRequest,
+} from "../../src/core/api";
 
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
 let mockPairings: AgentPairing[] = [];
 let mockRequests: ConsentRequest[] = [];
 const responded: { id: string; accepted: boolean }[] = [];
+let mockFileWrites: FileWriteRequest[] = [];
 const consentListeners: { requested?: (request: ConsentRequest) => void } = {};
 
 beforeAll(async () => {
@@ -34,6 +40,10 @@ beforeAll(async () => {
         checksOnly: [],
       }),
       respondToConsent: async (id: string, accepted: boolean) => {
+        responded.push({ id, accepted });
+      },
+      listFileWriteRequests: async () => mockFileWrites,
+      respondToFileWrite: async (id: string, accepted: boolean) => {
         responded.push({ id, accepted });
       },
     },
@@ -89,6 +99,7 @@ afterEach(async () => {
   container = null;
   mockPairings = [];
   mockRequests = [];
+  mockFileWrites = [];
   responded.length = 0;
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({ settings: { language: "en" }, consentQueue: [] } as never);
@@ -109,6 +120,16 @@ async function renderConsent(request: ConsentRequest, language: "en" | "zh-CN" =
     await Promise.resolve();
   });
   return container;
+}
+
+/** The `detail`th click of a multi-click, as a browser counts them. */
+async function clickOn(el: HTMLElement, testId: string, detail: number) {
+  const event = Object.assign(new window.Event("click", { bubbles: true, cancelable: true }), {
+    detail,
+  });
+  await act(async () => {
+    el.querySelector(`[data-testid="${testId}"]`)?.dispatchEvent(event);
+  });
 }
 
 describe("short hosted-agents ConsentDialog (#4850)", () => {
@@ -170,6 +191,51 @@ describe("short hosted-agents ConsentDialog (#4850)", () => {
     expect(el.textContent).toContain("PubMed");
     expect(focused).toEqual(["consent-decline"]);
     focus.mockRestore();
+  });
+
+  it("allows one service with a double click on Allow, not the next one that asks (#5175)", async () => {
+    const asks = (requestId: string, name: string): ConsentRequest => ({
+      requestId,
+      flow: { id: "find-sources", service: { id: name, name }, sends: ["queries"] },
+      newKinds: ["queries"],
+    });
+    const el = await renderConsent(asks("req-arxiv", "arXiv"));
+    await act(async () => consentListeners.requested?.(asks("req-pubmed", "PubMed")));
+    await clickOn(el, "consent-allow", 1);
+    await clickOn(el, "consent-allow", 2);
+    expect(responded).toEqual([{ id: "req-arxiv", accepted: true }]);
+    expect(el.textContent).toContain("PubMed");
+    await clickOn(el, "consent-allow", 1);
+    expect(responded.at(-1)).toEqual({ id: "req-pubmed", accepted: true });
+  });
+
+  it("allows files in one Linked folder with a double click, not in the next one asked about (#5175)", async () => {
+    const asks = (requestId: string, folder: string): FileWriteRequest => ({
+      requestId,
+      kind: "linked-folder",
+      fileName: "Lease.docx",
+      linkedFolderId: folder,
+      linkedFolderPath: `/work/${folder}`,
+    });
+    mockFileWrites = [asks("req-leases", "Leases"), asks("req-bids", "Bids")];
+    const { FileWriteDialog } = await import("../../src/renderer/src/components/FileWriteDialog");
+    const el = document.createElement("div");
+    container = el;
+    document.body.append(el);
+    root = createRoot(el);
+    await act(async () => root?.render(createElement(FileWriteDialog)));
+    const focused: (string | undefined)[] = [];
+    const focus = vi.spyOn(window.HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      focused.push(this.dataset.testid);
+    });
+    await clickOn(el, "file-write-allow", 1);
+    await clickOn(el, "file-write-allow", 2);
+    focus.mockRestore();
+    expect(responded).toEqual([{ id: "req-leases", accepted: true }]);
+    expect(el.textContent).toContain("Bids");
+    expect(focused).toEqual(["file-write-deny"]);
   });
 
   it("renders the short hosted-agents dialog in Simplified Chinese as well", async () => {
