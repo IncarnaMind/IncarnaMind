@@ -19,6 +19,19 @@ export const isRefusedWrite = (error: unknown): boolean =>
   (error.code === "ENOSPC" ||
     (typeof error.errcode === "number" && unsavedReason(error) !== "other"));
 
+/**
+ * Runs `write`, which only tidies what is stored, as a Note opens: refused, it is left for the next
+ * time and the Note opens all the same. Not inside a transaction: half of it would be kept.
+ */
+export function unlessRefused(db: Database, write: () => void): void {
+  try {
+    db.background(write);
+  } catch (error) {
+    if (!isRefusedWrite(error)) throw error;
+    console.error("Tidying a Note as it opened was refused:", error);
+  }
+}
+
 const LOOK_AGAIN_MS = 1_000;
 
 /**

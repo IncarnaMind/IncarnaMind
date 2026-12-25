@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { InvalidInputError, MindReadOnlyError } from "./errors";
 import { readContentVersion } from "./mindAccess";
+import { unlessRefused } from "./refusedWrites";
 import type { Database } from "./storage";
 import {
   COMPACT_AFTER_UPDATES,
@@ -246,16 +247,21 @@ export function createMindContent(
       mind.stored = false;
     });
     loaded.set(mindId, mind);
-    // A Mind a newer version wrote is left exactly as stored.
-    if (contentVersionOf(doc) <= CONTENT_SCHEMA_VERSION) compact(mindId, mind);
     return mind;
+  };
+
+  /** A Mind a newer version wrote is left exactly as stored. */
+  const compactLoaded = (mindId: string, mind: LoadedMind) => {
+    if (contentVersionOf(mind.doc) <= CONTENT_SCHEMA_VERSION) compact(mindId, mind);
   };
 
   const load = (mindId: string): LoadedMind => {
     const existing = loaded.get(mindId);
     if (existing) return existing;
     const { doc, rows, singleRow } = fromStorage(mindId);
-    return adopt(mindId, doc, rows, singleRow);
+    const mind = adopt(mindId, doc, rows, singleRow);
+    compactLoaded(mindId, mind);
+    return mind;
   };
 
   /**
@@ -429,7 +435,8 @@ export function createMindContent(
           doc.destroy();
         }
       }
-      adopt(mindId, doc, rows, singleRow);
+      const mind = adopt(mindId, doc, rows, singleRow);
+      unlessRefused(db, () => compactLoaded(mindId, mind));
       return { access };
     },
 
@@ -783,8 +790,7 @@ export function createMindContent(
       if (!mind || mind.deletedAt !== null) return;
       flush(mindId, mind);
       if (!store(mindId, mind, [])) return;
-      // A Mind a newer version wrote is left exactly as stored.
-      if (contentVersionOf(mind.doc) <= CONTENT_SCHEMA_VERSION) compact(mindId, mind);
+      compactLoaded(mindId, mind);
       unload(mindId);
     },
 
