@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import * as Y from "yjs";
 import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD } from "../../../src/core";
+import { readVtt } from "../../../src/core/documents/formats/vtt";
 import { openDatabase } from "../../../src/core/storage";
 import { claimSpans } from "../../../src/renderer/src/editor/claimChecks";
 import { part, textOf, unzip } from "../docx";
@@ -233,6 +234,17 @@ export function rowsIn({ places }: Pick<World, "places">): Record<string, number
   }
 }
 
+/** The lines a Transcript holds twice: read from the recording again though they were there. */
+const saidTwice = (places: World["places"]): string[] =>
+  filesUnder(join(places.dataDir, "Transcripts"))
+    .filter((path) => path.endsWith(".vtt"))
+    .flatMap((path) => {
+      const lines = readVtt(readFileSync(path, "utf8")).cues.map(
+        ({ speaker, startMs, text }) => `${speaker} at ${startMs}: ${text}`,
+      );
+      return lines.filter((line, at) => lines.indexOf(line) !== at).map((line) => `twice: ${line}`);
+    });
+
 /** What must never be so in a data folder nothing works on, in words. */
 export function wrongIn({ places }: Pick<World, "places">): string[] {
   const wrong: string[] = [];
@@ -247,5 +259,5 @@ export function wrongIn({ places }: Pick<World, "places">): string[] {
   } finally {
     db.close();
   }
-  return [...wrong, ...leftOver(places)];
+  return [...wrong, ...saidTwice(places), ...leftOver(places)];
 }

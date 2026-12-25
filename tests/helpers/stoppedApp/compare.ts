@@ -24,39 +24,42 @@ export function differences(there: Json, expected: Json, at = ""): string[] {
 const UNDER_WAY = new Set(["recording", "paused"]);
 
 /**
- * A view as a stop leaves it: a call that recorded waits for the User. What a call under way was
- * heard to say comes at its own pace, so its lines are counted apart.
+ * A view as a stop leaves it: a call that recorded waits for the User. What a call was heard to say
+ * comes at its own pace, so its lines are counted, and looked through for doubles, apart.
  */
 function opened(view: View): View {
   const calls = Object.entries(view.calls).map(([name, call]) => [
     name,
     call.status === "recording"
       ? { status: "paused", pausedBy: "interrupted", lines: 0 }
-      : UNDER_WAY.has(call.status)
-        ? { ...call, lines: 0 }
-        : call,
+      : { ...call, lines: 0 },
   ]);
-  const onACall = Object.values(view.calls).some((call) => UNDER_WAY.has(call.status));
-  if (!onACall) return view;
-  const documents = Object.entries(view.documents).map(([name, each]) => [
-    name,
-    name.startsWith("Transcript · ") ? { ...each, status: "live", text: "" } : each,
-  ]);
+  const underWay = (name: string) => UNDER_WAY.has(view.calls[name]?.status ?? "");
+  // A call's Transcript is made with the first words heard.
+  const documents = Object.entries(view.documents).flatMap(([name, each]) => {
+    const [, call] = name.match(/^Transcript · (.*)/) ?? [];
+    if (call === undefined) return [[name, each]];
+    return underWay(call) ? [] : [[name, { ...each, text: "" }]];
+  });
   return {
     ...view,
     calls: Object.fromEntries(calls),
     documents: Object.fromEntries(documents),
     // A folder's files wait too while a call records, and are read once a stop ended it.
-    linked: view.linked.map((each) => each.replace(/ \d+\/(\d+)$/, " $1")),
+    linked: Object.keys(view.calls).some(underWay)
+      ? view.linked.map((each) => each.replace(/ \d+\/(\d+)$/, " $1"))
+      : view.linked,
   };
 }
 
 /**
- * Both views without what was read of the files that waited: a file waits while a call records, and
- * is read once a stop ended the call.
+ * Both views without what was read of the files that waited in one of them: a file waits while a
+ * call records, and is read once a stop ended the call.
  */
 function unread(there: View, expected: View): [View, View] {
-  const waiting = Object.entries(expected.documents).filter(([, each]) => each.status === "queued");
+  const waiting = [there, expected].flatMap((view) =>
+    Object.entries(view.documents).filter(([, each]) => each.status === "queued"),
+  );
   const drop = (view: View): View => ({
     ...view,
     documents: {

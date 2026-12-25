@@ -88,7 +88,7 @@ import { whileOpen } from "../whileOpen";
 import { type AudioPart, samplesOf } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
-import { addRange, partsIn, type Range } from "./ranges";
+import { addRange, notInFile, partsIn, type Range } from "./ranges";
 import { replaceFile } from "./replaceFile";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
@@ -245,7 +245,8 @@ interface State extends Saved {
   lastSwitch: (Pick<EngineSwitch, "from" | "to" | "reason"> & { atMs: number }) | null;
   fellBack: MeetingTranscript["fellBack"];
   probe: { audioMs: number; decodeMs: number; recorded: boolean };
-  written: boolean;
+  /** The lines its file holds. */
+  inFile: readonly Cue[];
   separating: Promise<void> | null;
   lastIndexed: number;
   indexWait: AbortController | null;
@@ -432,7 +433,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       lastSwitch: null,
       fellBack: null,
       probe: { audioMs: 0, decodeMs: 0, recorded: false },
-      written: cues.length > 0,
+      inFile: [...cues],
       separating: null,
       lastIndexed: 0,
       indexWait: null,
@@ -486,7 +487,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       doneMs: state.doneMs,
       // The last lines of a stream that ended are lost with the engine, however the app ends: the
       // next start reads their stretch from the recording (#2957, #5195).
-      pending: state.unfinished.reduce((all, each) => addRange(all, each), state.pending),
+      pending: [...state.unfinished, ...notInFile(state)].reduce(addRange, state.pending),
       savedPath: state.savedPath,
       ...(state.state === "empty" && { empty: true }),
       ...(state.voices && { voices: state.voices }),
@@ -513,9 +514,10 @@ export function createTranscripts(options: TranscriptsOptions) {
         meetingId: state.meetingId,
         message: messageOf(error),
       });
+      persist(state);
       return;
     }
-    state.written = true;
+    state.inFile = [...state.cues];
     persist(state);
     if (!state.documentId) {
       const id = randomUUID();
@@ -2220,6 +2222,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     },
 
     close(): void {
+      for (const state of states.values()) if (notInFile(state).length > 0) writeLines(state);
       closed = true;
       for (const state of states.values()) {
         stopWaiting(state);

@@ -600,6 +600,34 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     }
   });
 
+  // protects=lines the User saw while the disk was full are kept once there is space: written as the app quits, and read from the recording after a sudden end (#5195); fails_when=how far the text got is kept without the lines the file refused, or a quit doesn't try them again; no_claim=audio the disk refused too.
+  test("lines the disk refused are kept, after a quit and after a sudden end", async () => {
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await transcribingCore(dataDir);
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    await until(core, meeting.id, (transcript) => transcript.state === "live");
+    const fileIn = (folder: string) => join(folder, "Transcripts", `${meeting.id}.vtt`);
+    mkdirSync(fileIn(dataDir), { recursive: true });
+    record(9 * SECOND);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+    await core.pauseMeeting(meeting.id);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 10);
+
+    const ended = await createTempDataFolder();
+    cpSync(dataDir, ended, { recursive: true });
+    for (const folder of [dataDir, ended]) rmSync(fileIn(folder), { recursive: true });
+    core.close();
+    const afterQuit = await transcribingCore(dataDir);
+    expect((await transcriptOf(afterQuit.core, meeting.id)).lines).toBe(10);
+
+    const afterEnd = await transcribingCore(ended);
+    await afterEnd.core.stopMeeting(meeting.id);
+    const saved = await until(afterEnd.core, meeting.id, ({ state }) => state === "saved");
+    const { cues } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+    expect(cues).toHaveLength(10);
+  });
+
   // protects=a call has one Transcript Document wherever the app stopped while its first line was stored (#5195); fails_when=the Document's id is known only to the Transcript's own file, written after it, so the next line makes a second one; no_claim=a stop between two file writes (stoppedApp.test.ts).
   test("a call has one Transcript, wherever the app stopped while it was made", async () => {
     const dataDir = await createTempDataFolder();
