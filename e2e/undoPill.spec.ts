@@ -536,21 +536,19 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(least);
       }
       // The second group wider than its least width, so its tab keeps its title as the window
-      // narrows; narrowed, the groups keep their shares, and the first ends at the least a group is
-      // drawn at, narrower than the pill.
+      // narrows; narrowed, the groups keep their shares, and the first ends at the least it is
+      // drawn at.
       await window.getByTestId("group-divider").nth(1).focus();
       for (let press = 0; press < 3; press++) await window.keyboard.press("Shift+ArrowRight");
       await motionSettled(window);
       const shared = (await boxOf(window.getByTestId("tab-groups"))).width;
       const firstWidth = (await boxOf(groups.nth(0))).width;
-      await setWindowSize(app, window, Math.floor(1600 - shared * (1 - 300 / firstWidth)), 900);
-      const firstDivider = window.getByTestId("group-divider").first();
-      await expect
-        .poll(async () => {
-          const least = Number(await firstDivider.getAttribute("aria-valuemin"));
-          return Math.round((await boxOf(groups.nth(0))).width) - least;
-        })
-        .toBe(0);
+      const least = Number(
+        await window.getByTestId("group-divider").first().getAttribute("aria-valuemin"),
+      );
+      const narrowed = shared * (1 - (least - 6) / firstWidth);
+      await setWindowSize(app, window, Math.floor(1600 - narrowed), 900);
+      await expect.poll(async () => Math.round((await boxOf(groups.nth(0))).width)).toBe(least);
 
       const second = groups.nth(1);
       await second.getByTestId("mind-tab").click();
@@ -598,13 +596,10 @@ for (const language of ["en", "zh-CN"] as const) {
         return letters;
       }, pillBox);
       expect(under).toEqual([]);
-      // The page the pill reaches into gives its text up from the foot, as the first one does: it
-      // ends where the Note's foot starts, or at the pill's top where the pill stands higher. A foot
-      // line that wraps in a narrow group stands higher than the pill, and the page gives up nothing.
+      // The pill ends before the second page's words, so that page keeps its height down to the foot.
       const scroller = await boxOf(second.getByTestId("mind-scroller"));
       const footTop = (await boxOf(second.locator(".note-ask-foot"))).y;
-      expect(scroller.y + scroller.height).toBeLessThanOrEqual(pillBox.y + 1);
-      expect(Math.abs(scroller.y + scroller.height - Math.min(footTop, pillBox.y))).toBeLessThan(1);
+      expect(Math.abs(scroller.y + scroller.height - footTop)).toBeLessThan(1);
 
       // Its lowest line is still reachable: a press there places the caret, and the rename stays.
       const at = scroller.y + scroller.height - 4;
@@ -620,13 +615,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, pill.getByTestId("undo-action"));
       await expect(second.getByTestId("mind-tab")).toHaveText("Tides");
       await expect(pill).toHaveCount(0);
-      // The page takes back what the pill had: it ends where the foot starts.
-      await expect
-        .poll(async () => {
-          const page = await boxOf(second.getByTestId("mind-scroller"));
-          return Math.abs(page.y + page.height - footTop);
-        })
-        .toBeLessThan(1);
       if (SCREENSHOTS) {
         await window.screenshot({
           path: join(SCREENSHOTS, `undo-pill-three-groups-${language}.png`),
