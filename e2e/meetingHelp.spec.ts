@@ -19,6 +19,7 @@ import {
   pressHelp,
   pressHelpPrompt,
   pressHeldKeys as pressKeys,
+  pressToClose,
   recordMeeting,
   removeDataFolder,
   setLanguage,
@@ -349,9 +350,7 @@ test("help during the call: the panel folds to level bars that become Stop, ⌘K
   await expect(window.getByTestId("mind-editor")).not.toContainText(firstLine);
 
   // Closed, it stays closed for this meeting until ⌘K shows it again with its latest suggestion.
-  const close = panel.getByTestId("panel-close");
-  await close.hover();
-  await close.evaluate((button) => setTimeout(() => (button as HTMLElement).click(), 0));
+  await pressToClose(panel, panel.getByTestId("panel-close"));
   await expect.poll(() => panelOpen(app)).toBe(false);
   await expect(window.getByTestId("help-strip")).toHaveCount(0);
   await window.keyboard.press("ControlOrMeta+k");

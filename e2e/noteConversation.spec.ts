@@ -2479,9 +2479,10 @@ test("the conversation is one column left of every group, and follows the Note i
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         return (await bridge.getLayout("main")).groups.map((group) => group.width);
       });
+    // Not under what the last group takes on Windows once the column has gone.
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.changeLayout("main", { type: "resize", widths: [0.8, 0.2] });
+      await bridge.changeLayout("main", { type: "resize", widths: [0.72, 0.28] });
     });
     await expect.poll(async () => (await kept())[1] ?? 1).toBeLessThan(0.3);
     const stored = await kept();
