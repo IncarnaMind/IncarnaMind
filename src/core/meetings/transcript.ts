@@ -2143,8 +2143,8 @@ export function createTranscripts(options: TranscriptsOptions) {
       const state = load(meetingId);
       if (state.speakers === "due") separate(state);
       if (state.savedPath || state.state === "empty") return;
-      // Its lines may be readable at the next start.
-      if (state.unreadable && state.pending.length === 0) return;
+      // Written now, its file would lose the lines it has: they may be readable at the next start.
+      if (state.unreadable) return;
       if (nothingSaid(state)) return;
       state.state = "finishing";
       startFinish(state);

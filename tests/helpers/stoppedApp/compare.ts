@@ -79,7 +79,7 @@ function unread(there: View, expected: View): [View, View] {
 }
 
 /** What a step may leave half done without the User losing or doubling anything, taken out of both. */
-function without(view: View, step: Step | undefined): View {
+function without(view: View, step: Step | undefined, before: View): View {
   switch (step?.do) {
     case "addFiles": {
       const added = new Set(step.files.map((each) => each.name));
@@ -89,7 +89,7 @@ function without(view: View, step: Step | undefined): View {
     // A Markdown file is written, then the pictures it links, and only then is it said to be saved.
     case "export": {
       const output = Object.entries(view.output).filter(
-        ([name]) => !/picture-\w+\.png$/.test(name),
+        ([name]) => name in before.output || !/picture-\w+\.png$/.test(name),
       );
       return { ...view, output: Object.fromEntries(output) };
     }
@@ -138,7 +138,7 @@ export function notKept(there: View, before: View, after: View | undefined, step
   if (working.length > 0) return working.map((each) => `at work: ${each}`);
   const now = opened(there, false);
   const candidates = [before, ...(after ? [after] : [])].map((view) =>
-    differences(...unread(without(now, step), without(opened(view, true), step))),
+    differences(...unread(without(now, step, before), without(opened(view, true), step, before))),
   );
   return candidates.reduce((least, each) => (each.length < least.length ? each : least));
 }

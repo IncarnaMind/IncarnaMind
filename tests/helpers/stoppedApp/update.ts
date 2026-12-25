@@ -5,7 +5,7 @@ import { random } from "../random";
 import type { Said } from "./child";
 import { differences } from "./compare";
 import type { Fault } from "./faults";
-import { type Built, newFolder, REFUSED_WRITE, start, withoutSaid } from "./run";
+import { type Built, newFolder, REFUSED_WRITE, STOPPED_TWICE, start, withoutSaid } from "./run";
 import type { View } from "./view";
 
 type Looked = Extract<Said, { said: "looked" }>;
@@ -47,6 +47,10 @@ const writesOf = (said: readonly Said[]) =>
   said.find((each): each is Extract<Said, { said: "over" }> => each.said === "over")?.writes ?? 0;
 const stuckIn = (said: readonly Said[]) =>
   said.flatMap((each) => (each.said === "stuck" ? each.what : []));
+
+/** A start refused a write may say so and end, or leave its work to the next; it never hangs. */
+const hungIn = (said: readonly Said[]) =>
+  stuckIn(said).filter((each) => /^(?:It took over|unhandled:)/.test(each));
 
 /** The update with nothing going wrong. */
 export async function updateReference(built: Built, snapshot: string): Promise<UpdateReference> {
@@ -92,19 +96,28 @@ export async function stoppedUpdate(
   const common = { ...plan, folder };
   try {
     const problems: string[] = [];
-    if (part === "look") await start(built, { ...common, mode: "update", run: 0 }, LIMIT);
+    if (part === "look") {
+      const { said } = await start(built, { ...common, mode: "update", run: 0 }, LIMIT);
+      problems.push(...stuckIn(said));
+    }
     const met = await start(built, { ...common, mode: part, run: 1, fault }, LIMIT);
     const updated = await start(built, { ...common, mode: "update", run: 2 }, LIMIT);
     if (updated.stopped) problems.push(`It didn't update: ${updated.errors}`);
     const again = await start(built, { ...common, mode: "look", run: 3 }, LIMIT);
     const last = await start(built, { ...common, mode: "look", run: 4 }, LIMIT);
-    for (const each of [met, updated, again, last]) problems.push(...stuckIn(each.said));
+    problems.push(...(fault.kind === "stop" ? stuckIn : hungIn)(met.said));
+    for (const each of [updated, again, last]) problems.push(...stuckIn(each.said));
     const looked = lookedOf(last.said);
     if (!looked) problems.push(`It didn't open: ${last.errors}`);
     else if (reference.looked) {
       const { view } = looked;
+      // The older version may have been stopped while it read a file: then this is the second time.
       const told = (each: View) =>
-        fault.kind === "stop" ? each : withoutSaid(each, view, [REFUSED_WRITE]);
+        withoutSaid(
+          each,
+          view,
+          fault.kind === "stop" ? [STOPPED_TWICE] : [REFUSED_WRITE, STOPPED_TWICE],
+        );
       const said = JSON.stringify(told(view)) !== JSON.stringify(view);
       problems.push(...looked.wrong, ...differences(told(view), told(reference.looked.view)));
       // A file that says it wasn't read has fewer rows until Retry reads it.

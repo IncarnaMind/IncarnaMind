@@ -5,7 +5,8 @@ import type { Database } from "../../storage";
 import { type AiProgram, durationBand } from "../../usageEvents";
 import * as convFiles from "../conversationFilesTurn";
 import * as noteAskPurpose from "../noteAskPurpose";
-import { persistFinishedTurn, type StoredResultMeta } from "../ownAiTurnPersist";
+import { finishedTurnColumns, type StoredResultMeta } from "../ownAiTurnPersist";
+import { createEndRecords } from "./endRecords";
 import { serializeProblemDetail, serializeResultMeta } from "./problemDetail";
 import type { TurnRunRecord } from "./runtimeTypes";
 import type { OwnAiConversationsOptions, StoredProblemDetail } from "./types";
@@ -21,9 +22,10 @@ export interface EndTurnContext {
 
 export function createEndTurn(ctx: EndTurnContext) {
   const { options, db, askers, windowless, lastEnded } = ctx;
+  const endRecords = createEndRecords(options, db);
 
   /**
-   * Ends a turn: its record, and every window told. Not while IncarnaMind quits, when the database
+   * Ends a turn: its record, and every window told, also when the record must wait. Not while IncarnaMind quits, when the database
    * may be closing: its next start settles the turn.
    */
   const endTurn = (
@@ -93,70 +95,79 @@ export function createEndTurn(ctx: EndTurnContext) {
       const turnModel = rest.model ?? null;
       const outcomeKind =
         outcome.state === "failed" ? "failed" : outcome.state === "stopped" ? "stopped" : "landed";
-      persistFinishedTurn(db, {
-        turnId: turn.turnId,
-        outcome: outcomeKind,
-        problem: outcome.problem,
-        problemDetailJson: serializeProblemDetail(problemDetail),
-        resultMetaJson: serializeResultMeta(resultMeta),
-        seenAt: autoSeen,
-        reply,
-        replyCitations: storedCitations,
-        mode: rest.mode ?? null,
-        turnModel,
-        changedCount,
-        noteChanges,
-        endedAtAsk: rest.endedAtAsk === true,
-        ...(runRecord && { runRecord }),
-        now: options.now(),
-      });
-      recordOwnAiTurnUses(
-        options.recordAiUse,
-        turn.mindId,
-        options.agentName(turn.pairingId),
-        turnModel,
-        { outcome: outcomeKind, problem: outcome.problem },
-        reply,
-        rest,
-        changedCount,
-        noteChanges,
-        (error) =>
-          options.log.warn("agents.ownAiConversation.aiUseFailed", {
-            error: error instanceof Error ? error.name : "unknown",
-          }),
-        checkedThisNote,
-        documentsReadable,
-      );
-      noteAskPurpose.notifyMeetingNotesTurnEnd(
-        db,
-        options.onMeetingNotesTurnEnd,
+      const agent = options.agentName(turn.pairingId);
+      const outputs = options.outputs;
+      const noteOutputs = outputs
+        ? noteChanges.flatMap((entry) =>
+            entry.mindId
+              ? [
+                  {
+                    turnId: turn.turnId,
+                    conversationId: turn.conversationId,
+                    mindId: entry.mindId,
+                    title: entry.title || options.titleOf(entry.mindId),
+                    pairingId: turn.pairingId,
+                    agent,
+                    model: turnModel,
+                    created: Boolean(entry.created),
+                    changedCount: Math.max(0, entry.changed + entry.added),
+                    waitingCount: Math.max(0, entry.waiting),
+                    firstBlockId: entry.blockIds[0] ?? null,
+                    requests: entry.requests,
+                    snapshot: options.noteSnapshot?.(entry.mindId) ?? null,
+                  },
+                ]
+              : [],
+          )
+        : [];
+      endRecords.keep(
         turn,
-        changedCount,
-        noteChanges,
-        meetingWrite,
+        finishedTurnColumns({
+          outcome: outcomeKind,
+          problem: outcome.problem,
+          problemDetailJson: serializeProblemDetail(problemDetail),
+          resultMetaJson: serializeResultMeta(resultMeta),
+          seenAt: autoSeen,
+          reply,
+          replyCitations: storedCitations,
+          mode: rest.mode ?? null,
+          turnModel,
+          changedCount,
+          noteChanges,
+          endedAtAsk: rest.endedAtAsk === true,
+          ...(runRecord && { runRecord }),
+          now: options.now(),
+        }),
+        [
+          () =>
+            recordOwnAiTurnUses(
+              options.recordAiUse,
+              turn.mindId,
+              agent,
+              turnModel,
+              { outcome: outcomeKind, problem: outcome.problem },
+              reply,
+              rest,
+              changedCount,
+              noteChanges,
+              checkedThisNote,
+              documentsReadable,
+            ),
+          () =>
+            noteAskPurpose.notifyMeetingNotesTurnEnd(
+              db,
+              options.onMeetingNotesTurnEnd,
+              turn,
+              changedCount,
+              noteChanges,
+              meetingWrite,
+            ),
+          () => {
+            outputs?.setTurnModel(turn.turnId, turnModel);
+            for (const each of noteOutputs) outputs?.recordNoteOutput(each);
+          },
+        ],
       );
-      if (options.outputs) {
-        options.outputs.setTurnModel(turn.turnId, turnModel);
-        const agent = options.agentName(turn.pairingId);
-        for (const entry of noteChanges) {
-          if (!entry.mindId) continue;
-          options.outputs.recordNoteOutput({
-            turnId: turn.turnId,
-            conversationId: turn.conversationId,
-            mindId: entry.mindId,
-            title: entry.title || options.titleOf(entry.mindId),
-            pairingId: turn.pairingId,
-            agent,
-            model: turnModel,
-            created: Boolean(entry.created),
-            changedCount: Math.max(0, entry.changed + entry.added),
-            waitingCount: Math.max(0, entry.waiting),
-            firstBlockId: entry.blockIds[0] ?? null,
-            requests: entry.requests,
-            snapshot: options.noteSnapshot?.(entry.mindId) ?? null,
-          });
-        }
-      }
       const { newest: _rawNewest, ...restBase } = rest;
       const told: NoteTurnEvent = {
         ...turn,
@@ -219,5 +230,5 @@ export function createEndTurn(ctx: EndTurnContext) {
     }
   };
 
-  return { endTurn };
+  return { endTurn, asEnded: endRecords.asEnded };
 }

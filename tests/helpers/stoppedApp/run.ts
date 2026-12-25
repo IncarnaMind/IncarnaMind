@@ -259,7 +259,7 @@ export async function stoppedOnce(
 /** A file whose reading a failing write ended says so, and Retry reads it. */
 export const REFUSED_WRITE = /^failed: \S+ .*(?:disk is full|no space left|is locked|busy)/;
 /** So does the one file being read, for the second time, as the app was stopped for the second time. */
-const STOPPED_TWICE = /^failed: app-stopped /;
+export const STOPPED_TWICE = /^failed: app-stopped /;
 /** A request that couldn't go on says why, in the Note's conversation. */
 const FAILED_REQUEST = /^(.*) → failed \(\S+\): /;
 /** One answered without the User's files says that they couldn't be given to the AI. */
