@@ -2890,6 +2890,7 @@ export function createDocuments(options: DocumentsOptions) {
       // a start (#3289). The delete cancelled its job, and a start while deleted didn't load it.
       if (stillReading.reload(id) && !isPaused(id)) processor.enqueue(jobFor(row));
     }
+    pictures?.wake();
     // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
     for (const id of embedWithCurrentModel(true, ids))
       if (!embedding.isEmbedding(id)) announce(id, true);
