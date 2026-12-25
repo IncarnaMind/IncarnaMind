@@ -288,7 +288,8 @@ test("the cursor beside a Block that holds no text has the text's colour on the 
     });
     await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
     const cursor = note.locator(".ProseMirror-gapcursor");
-    await expect(cursor).toBeVisible();
+    // It has no size of its own: the line is drawn after it.
+    await expect(cursor).toHaveCSS("display", "block");
     for (const colorScheme of ["light", "dark"] as const) {
       await window.emulateMedia({ colorScheme });
       const [line, text] = await cursor.evaluate((el) => {
