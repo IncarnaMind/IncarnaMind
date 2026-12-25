@@ -416,6 +416,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   const childGone = new AbortController();
   const settled = new AbortController();
   const questions = new Map<unknown, AbortController>();
+  const tries = followTries(progress, acpTries(program.tries));
   const thinking = createStreamedThinking(progress);
   let disposeHelpers: (() => void) | null = null;
   let stopHearingModes: (() => void) | null = null;
@@ -657,6 +658,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       kept.reset();
       ownSteps.clear();
       going.clear();
+      tries.answered();
       childCalls.clear();
       toldDirectStart.clear();
       toldDirectInput.clear();
@@ -1673,7 +1675,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       // update, and another session's.
       counted: () => false,
       stallMs: run.stallMs,
-      ...followTries(progress, acpTries(program.tries)),
+      ...tries,
       busy: () => {
         if (
           waitingForTools ||

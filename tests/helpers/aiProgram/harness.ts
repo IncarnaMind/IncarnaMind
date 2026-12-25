@@ -428,9 +428,9 @@ export async function startWorld(program: Program) {
       return { broken, end, problem: null };
     }
     if (end.state === "failed" && end.problem === null) broken.push("it failed and says nothing");
-    // A command it asked for and ran may have changed something, and stays to be seen (#3897).
-    const ran = request.asks > 0;
-    if (end.state === "landed" && end.problem === null && end.reply.trim() === "" && !ran)
+    // What it changed, or a command it ran, stays to be seen and is answer enough (#3897).
+    const did = end.applied.length > 0 || request.asks > 0;
+    if (end.state === "landed" && end.problem === null && end.reply.trim() === "" && !did)
       broken.push("it reads as answered and says nothing");
     if (end.questions.length > 0) broken.push("a question stays on a request that is over");
     if (harmless() && end.reply !== REPLY)
