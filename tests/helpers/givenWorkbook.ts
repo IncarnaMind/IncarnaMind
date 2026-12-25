@@ -288,7 +288,8 @@ export function givenWorkbook(rng: Random): GivenSheets {
         const how = pick(["hand", "filter", "group"] as const);
         if (!rowAttributes.has(at)) {
           rowAttributes.set(at, ` hidden="1"${how === "group" ? ' outlineLevel="1"' : ""}`);
-          if (how === "hand" && filter === "")
+          // A later table's rows stand below the range of the sheet's one filter.
+          if (how === "hand" || (how === "filter" && filter !== ""))
             hiddenRows[sheet] = [...(hiddenRows[sheet] ?? []), at];
           if (how === "filter" && filter === "") {
             // A file doesn't say which rows of a filtered table were hidden by hand.

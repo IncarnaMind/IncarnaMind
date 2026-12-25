@@ -93,6 +93,8 @@ export interface UnitLabel {
    * may be no use has that text meanwhile (#5038).
    */
   pending?: true;
+  /** page: its lines that run at the edge of page after page, and are read here alone (#5198). */
+  running?: string[];
   /** page: its own name, from the PDF's page labels ("xii", "A-3") or the number its header or footer prints (#901). */
   printed?: string;
   /**

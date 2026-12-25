@@ -80,7 +80,9 @@ function mindText(nodes: readonly NodeJSON[], into = { shown: "", struck: "" }, 
     } else if (node.type === "inlineMath" || node.type === "blockMath") {
       const latex = typeof node.attrs?.latex === "string" ? node.attrs.latex : "";
       const omml = latex ? latexToOmml(latex, node.type === "blockMath") : null;
-      const text = omml ? textIn(parseXml(omml)) : latex;
+      const read = omml ? textIn({ name: "w:p", attrs: {}, children: [parseXml(omml)] }) : latex;
+      // Lines aligned at "&" are written back as a matrix, whose cells read with commas between.
+      const text = latex.includes("aligned") ? read.replaceAll(", ", "") : read;
       if (removed) into.struck += text;
       else into.shown += text;
     }

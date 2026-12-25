@@ -49,6 +49,8 @@ const placed = (units: readonly PageText[], quote: string): RestatedPlace | null
 const LEAST_KEPT = 0.5;
 /** A place this short is the quote's though none of its words stayed: "1899-12-30 14:03", "14:03". */
 const SHORT_PLACE = 80;
+/** A quote of fewer words can stand anywhere: only a longer one is followed to where it moved. */
+const LEAST_TO_FOLLOW = 5;
 /** Lines on either side further apart than this don't tell the place. */
 const LONGEST_STRETCH = 20_000;
 
@@ -294,10 +296,15 @@ function restateText(
       .join("");
   const words = readableQuoteText(wordsOf(["same", "added"]));
   const quoted = old.text.slice(quote.start, quote.end);
-  const enough =
-    wordCount(wordsOf(["same"])) >= wordCount(quoted) * LEAST_KEPT ||
-    stretchText.trim().length <= SHORT_PLACE;
-  const read = words !== "" && enough ? citedAt(words) : null;
+  const kept = wordCount(wordsOf(["same"])) >= wordCount(quoted) * LEAST_KEPT;
+  const elsewhere =
+    paged || kept || wordCount(quoted) < LEAST_TO_FOLLOW
+      ? []
+      : later.flatMap((unit) => placed([unit], cited.quote) ?? []);
+  if (elsewhere.length === 1 && elsewhere[0])
+    return { now: elsewhere[0], reworded: false, leftOut: false };
+  const alone = stretchText.trim() === quoted.trim() && quoted.length <= SHORT_PLACE;
+  const read = words !== "" && (kept || alone) ? citedAt(words) : null;
   if (read) return { now: read, reworded: true, leftOut: false };
   if (!paged && at.length === 0) return null;
   const { pageFrom, pageTo } = paged

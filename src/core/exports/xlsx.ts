@@ -5,10 +5,10 @@
  * VML, which is what Excel, LibreOffice and WPS show as a cell's red corner),
  * links between cells, frozen headings and column widths.
  */
+import { escapeXml, escapeXmlForExcel } from "../../shared/escaping";
 import { columnName } from "../../shared/units";
 import { type Deflate, writeZip, type ZipWriteEntry } from "../documents/formats/zip";
 import type { CellRef, CellValue, Formula, Sheet, SheetBook, SheetCell } from "./sheets";
-import { escapeXml } from "./wordml";
 
 const DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -138,7 +138,7 @@ function createSharedStrings() {
     `${DECLARATION}<sst xmlns="${MAIN}" count="${count}" uniqueCount="${index.size}">${[
       ...index.keys(),
     ]
-      .map((text) => `<si><t xml:space="preserve">${escapeXml(text)}</t></si>`)
+      .map((text) => `<si><t xml:space="preserve">${escapeXmlForExcel(text)}</t></si>`)
       .join("")}</sst>`;
   return { add, xml };
 }

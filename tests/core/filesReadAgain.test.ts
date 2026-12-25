@@ -27,6 +27,7 @@ import { note, readMind, writeMind } from "../helpers/minds";
 import { xlsxPackage } from "../helpers/office";
 import { called, citeOf, mindIdOf, runner } from "../helpers/ownRunShared";
 import { buildPdf } from "../helpers/pdf";
+import { paragraph, wordFile } from "../helpers/word";
 
 const EARLIER_VERSION = 42;
 
@@ -447,6 +448,51 @@ describe("a Library read again", () => {
       quote: "Quay 码头 9,5",
       location: { kind: "rows", from: 3, to: 3 },
     });
+  });
+
+  // protects=a sentence moved in a Word file, once read at both places, stays cited with its own words; fails_when=the highlight takes a line that is only read now beside its old place
+  test("a highlight of a moved sentence follows it, not the line beside it", async () => {
+    const dataDir = await createTempDataFolder();
+    const moved = "北码头收入增至 44,031 万元。";
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "码头.docx",
+        wordFile({
+          body: [
+            paragraph("展望", { style: "Heading1" }),
+            paragraph("码头明年扩建。"),
+            paragraph("货运收入 65,624 元"),
+            paragraph("成本与人员", { style: "Heading1" }),
+            paragraph("港口人工成本不变。"),
+            paragraph("付款条款", { style: "Heading1" }),
+            paragraph(moved),
+          ].join(""),
+        }),
+      ),
+    ])) as [Document];
+    const { pages } = await first.readDocumentText(document.id);
+    const [before, after] = ["货运收入", moved].map(
+      (words) => pages.find(({ text }) => text.includes(words))?.page,
+    ) as [number, number];
+    first.close();
+    asReadBefore(dataDir, document, { "货运收入 65,624 元": "" }, [{ page: before, line: moved }]);
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+
+    const second = opened(startCore(dataDir));
+    await second.createAnnotation({
+      documentId: document.id,
+      parts: [{ unit: before, text: moved }],
+      colour: "yellow",
+    });
+    second.close();
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+    const [kept] = await third.listAnnotations(document.id);
+    expect(kept).toMatchObject({ check: "found", quote: moved, pageFrom: after });
   });
 
   // protects=a line of a page that is read once now, as a running line is, stays cited where it stood; fails_when=the Citation says its words aren't in the file, or opens another page

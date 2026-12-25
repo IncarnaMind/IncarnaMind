@@ -4,8 +4,8 @@
  * goes up with the pages. A line whose other figures differ is the page's own
  * text ("Total 1,204.50" at the foot of every invoice). They are removed from
  * each page before the pages are joined, so a sentence that runs across a page
- * break reads on without them, and each is still read once: its words may
- * stand nowhere else (#5198). Processing removes them before building Passages and stores
+ * break reads on without them, and one whose words stand nowhere else is still
+ * read once (#5198). Processing removes them before building Passages and stores
  * the pages as they are then (see `document_pages`), and the Citation check
  * reads those stored pages: both join the same text. Pure: it runs in the
  * processing worker and in tests.
@@ -110,6 +110,14 @@ const saidBy = ({ words, numbers, counting }: EdgeLine): string => {
 const ONLY_NUMBERS = /^(?:page|p|of|第|页|頁|共|[^\p{L}])*$/u;
 const isOnlyNumber = (line: EdgeLine): boolean =>
   (line.counting?.size ?? 0) > 0 && ONLY_NUMBERS.test(line.words);
+
+/** Words and figures alone, so that a title set over two lines reads as its running line does. */
+const wordsAlone = (text: string): string =>
+  ` ${(
+    normaliseText(text)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  ).join(" ")} `;
 
 /** The running lines among the lines at the pages' edges. */
 function runningLines(lines: readonly EdgeLine[], needed: number): Set<EdgeLine> {
@@ -220,8 +228,12 @@ export function stripBoilerplate<Page extends PageText>(
       : { start: 0, end: lines.length, whole: true };
   });
 
+  const readOnce = pages.map((): string[] => []);
   const midSentence = kept.map(({ start, end }, index) =>
     stopsMidSentence((split[index] ?? []).slice(start, end).join("\n")),
+  );
+  const text = wordsAlone(
+    kept.map(({ start, end }, at) => split[at]?.slice(start, end).join("\n")).join("\n"),
   );
   const places = edges.flatMap((own, index) =>
     [...own].flatMap(([at, line]) =>
@@ -233,7 +245,10 @@ export function stripBoilerplate<Page extends PageText>(
       const { start = 0, end = 0 } = kept[index] ?? {};
       return start <= at && at < end;
     };
-    if (isOnlyNumber((same[0] as (typeof same)[number]).line) || same.some(read)) continue;
+    const { line, said } = same[0] as (typeof same)[number];
+    if (isOnlyNumber(line) || same.some(read)) continue;
+    // A figure alone is the page's own, though the same figure stands elsewhere.
+    if (/\p{L}/u.test(said) && text.includes(wordsAlone(said))) continue;
     const cuts = ({ index, at }: (typeof same)[number]) => {
       const { start = 0 } = kept[index] ?? {};
       const before = at < start ? index - 1 : index;
@@ -243,6 +258,7 @@ export function stripBoilerplate<Page extends PageText>(
     const { index, at } = same.find((place) => !cuts(place)) ?? (same[0] as (typeof same)[number]);
     const { start, end } = kept[index] as (typeof kept)[number];
     kept[index] = { start: Math.min(start, at), end: Math.max(end, at + 1), whole: false };
+    readOnce[index]?.push(split[index]?.[at]?.trim() ?? "");
   }
 
   return pages.map((page, index) => {
@@ -254,6 +270,8 @@ export function stripBoilerplate<Page extends PageText>(
     const from = lines.slice(0, start).reduce((sum, line) => sum + line.length + 1, 0);
     const leading = text.length - text.trimStart().length;
     if (starts) starts[index] = from + leading;
-    return cutUnit(page, from + leading, from + text.trimEnd().length);
+    const cut = cutUnit(page, from + leading, from + text.trimEnd().length);
+    const own = readOnce[index] ?? [];
+    return own.length > 0 ? { ...cut, label: { ...cut.label, running: own } } : cut;
   });
 }

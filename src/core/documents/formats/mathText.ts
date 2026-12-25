@@ -52,6 +52,9 @@ export function mathText(element: XmlElement): string {
   const name = local(element.name);
   if (/Pr$/u.test(name)) return "";
   switch (name) {
+    case "del":
+    case "moveFrom":
+      return "";
     case "t":
       return textOf(element).replace(MATH_LETTERS, (letter) => letter.normalize("NFKC"));
     case "sSup":
@@ -88,7 +91,8 @@ export function mathText(element: XmlElement): string {
         .map((row) => parts(row, "e").join(", "))
         .join("; ");
     case "eqArr":
-      return parts(element, "e").join("; ");
+      // Its "&" only align the lines.
+      return parts(element, "e").join("; ").replaceAll("&", "");
     default:
       return joined(element);
   }
