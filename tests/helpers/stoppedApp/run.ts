@@ -20,6 +20,7 @@ const here = (name: string) => join(root, "tests/helpers/stoppedApp", name);
 export interface Built {
   child: string;
   shim: string;
+  updateThread: string;
 }
 
 /** Bundles the process and the shim its program starts, once for a test file. */
@@ -43,8 +44,13 @@ export async function buildStoppedApp(): Promise<Built> {
       },
     });
   await bundled(here("child.ts"), "child.mjs", "es");
+  await bundled(here("updateThread.ts"), "updateThread.mjs", "es");
   await bundled(join(root, "src/main/agentShim.ts"), "agentShim.cjs", "cjs");
-  return { child: join(outDir, "child.mjs"), shim: join(outDir, "agentShim.cjs") };
+  return {
+    child: join(outDir, "child.mjs"),
+    shim: join(outDir, "agentShim.cjs"),
+    updateThread: join(outDir, "updateThread.mjs"),
+  };
 }
 
 export function removeStoppedApp({ child }: Built): void {
@@ -56,13 +62,21 @@ export const newFolder = () => mkdtempSync(join(tmpdir(), "im-stop-"));
 /** One start of the core, to its end; what it said, and how it ended. */
 export async function start(
   built: Built,
-  job: Omit<Job, "shim" | "notes">,
+  job: Omit<Job, "shim" | "updateThread" | "notes">,
   limit = 60_000,
 ): Promise<{ said: Said[]; stopped: boolean; errors: string }> {
   const notes = join(job.folder, `said-${job.run}.jsonl`);
   const child: ChildProcess = spawn(
     process.execPath,
-    [built.child, JSON.stringify({ ...job, shim: built.shim, notes } satisfies Job)],
+    [
+      built.child,
+      JSON.stringify({
+        ...job,
+        shim: built.shim,
+        updateThread: built.updateThread,
+        notes,
+      } satisfies Job),
+    ],
     {
       stdio: ["ignore", "ignore", "pipe"],
       env: { PATH: process.env.PATH, HOME: job.folder, TMPDIR: tmpdir(), NODE_NO_WARNINGS: "1" },

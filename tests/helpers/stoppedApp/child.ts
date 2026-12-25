@@ -2,8 +2,12 @@
  * One start of the app's core in a process of its own (#5195), told what to do by one JSON argument:
  * `work` follows a plan, writing each step it was told is done to its notes, and may be stopped or
  * refused at one of its writes; `look` opens the folder again, waits for what a start finishes by
- * itself, and says what is there.
+ * itself, and says what is there; `update` brings an older version's data to this one, as the app
+ * does before its core opens it.
  */
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { DATABASE_FILE } from "../../../src/core";
 import {
   armFault,
   countWrites,
@@ -14,14 +18,16 @@ import {
   writesSoFar,
 } from "./faults";
 import { planOf } from "./plan";
-import { settled, viewOf, wrongIn } from "./view";
+import { rowsIn, settled, viewOf, wrongIn } from "./view";
 import { workIn } from "./work";
 import { placesIn, setUpWorld, startWorld } from "./world";
 
 export interface Job {
-  mode: "work" | "look";
+  mode: "work" | "look" | "update";
   folder: string;
   shim: string;
+  /** The migration thread's own file. */
+  updateThread: string;
   /** Which start of this folder it is. */
   run: number;
   seed: number;
@@ -42,7 +48,14 @@ export type Said =
   | { said: "refused"; step: number; why: string }
   | { said: "met"; what: string }
   | { said: "stuck"; what: string[] }
-  | { said: "looked"; view: unknown; wrong: string[]; lost: number | null; log: string[] }
+  | {
+      said: "looked";
+      view: unknown;
+      rows: Record<string, number>;
+      wrong: string[];
+      lost: number | null;
+      log: string[];
+    }
   | { said: "over"; writes: number };
 
 const job = JSON.parse(process.argv[2] ?? "") as Job;
@@ -72,8 +85,23 @@ async function look(): Promise<void> {
   await world.core.close();
   liftFault();
   const log = world.logged.filter((line) => !line.startsWith("info"));
-  tell({ said: "looked", view, wrong: wrongIn(world), lost, log });
+  tell({ said: "looked", view, rows: rowsIn(world), wrong: wrongIn(world), lost, log });
   tell({ said: "over", writes: writesSoFar() });
+}
+
+async function update(): Promise<void> {
+  const thread = new Worker(job.updateThread, {
+    workerData: {
+      file: join(places.dataDir, DATABASE_FILE),
+      root: places.root,
+      notes: job.notes,
+      fault: job.fault ?? null,
+    },
+  });
+  await new Promise<void>((resolve, reject) => {
+    thread.once("error", reject);
+    thread.once("exit", () => resolve());
+  });
 }
 
 async function work(): Promise<void> {
@@ -113,7 +141,7 @@ async function work(): Promise<void> {
 }
 
 // Not awaited here: the core's parts loaded on demand wait for this file to have run to its end.
-(job.mode === "look" ? look() : work()).then(
+({ look, work, update })[job.mode]().then(
   () => process.exit(0),
   (error: unknown) => {
     tell({ said: "stuck", what: [error instanceof Error ? `${error.stack}` : String(error)] });

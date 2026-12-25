@@ -199,6 +199,28 @@ export async function viewOf({ core, places }: World): Promise<View> {
   return view;
 }
 
+/** How many live rows each table holds. */
+export function rowsIn({ places }: Pick<World, "places">): Record<string, number> {
+  const db = openDatabase(join(places.dataDir, DATABASE_FILE));
+  try {
+    const tables = db.all<{ name: string; deletes: number }>(
+      `SELECT m.name, EXISTS (SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'deleted_at') AS deletes
+       FROM sqlite_master m WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%'
+         AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name`,
+    );
+    return Object.fromEntries(
+      tables.map(({ name, deletes }) => [
+        name,
+        db.get<{ rows: number }>(
+          `SELECT count(*) AS rows FROM "${name}"${deletes ? " WHERE deleted_at IS NULL" : ""}`,
+        )?.rows ?? 0,
+      ]),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** What must never be so in a data folder nothing works on, in words. */
 export function wrongIn({ places }: Pick<World, "places">): string[] {
   const wrong: string[] = [];

@@ -1,0 +1,117 @@
+/** An older version's data folder, brought to this version by starts that are stopped (#5195). */
+import { cpSync, lstatSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { random } from "../random";
+import type { Said } from "./child";
+import { differences } from "./compare";
+import type { Fault } from "./faults";
+import { type Built, newFolder, start } from "./run";
+
+type Looked = Extract<Said, { said: "looked" }>;
+
+export interface UpdateReference {
+  looked: Looked | null;
+  /** The writes of the migration thread, then of the first start after it. */
+  writes: { update: number; look: number };
+  problems: string[];
+}
+
+export interface UpdateOutcome {
+  at: number;
+  part: "update" | "look";
+  fault: Fault;
+  met: string;
+  problems: string[];
+}
+
+/** A copy of the data folder as the older version left it, in a case's own folder. */
+function copyOf(snapshot: string): string {
+  const folder = newFolder();
+  cpSync(snapshot, join(folder, "data"), {
+    recursive: true,
+    preserveTimestamps: true,
+    filter: (path) => !lstatSync(path).isSocket(),
+  });
+  return folder;
+}
+
+const plan = { seed: 0, steps: 0 };
+const LIMIT = 120_000;
+const lookedOf = (said: readonly Said[]) =>
+  said.find((each): each is Looked => each.said === "looked") ?? null;
+const writesOf = (said: readonly Said[]) =>
+  said.find((each): each is Extract<Said, { said: "over" }> => each.said === "over")?.writes ?? 0;
+const stuckIn = (said: readonly Said[]) =>
+  said.flatMap((each) => (each.said === "stuck" ? each.what : []));
+
+/** The update with nothing going wrong. */
+export async function updateReference(built: Built, snapshot: string): Promise<UpdateReference> {
+  const folder = copyOf(snapshot);
+  try {
+    const updated = await start(built, { ...plan, mode: "update", folder, run: 0 }, LIMIT);
+    const first = await start(built, { ...plan, mode: "look", folder, run: 1 }, LIMIT);
+    const looked = await start(built, { ...plan, mode: "look", folder, run: 2 }, LIMIT);
+    const all = [updated, first, looked];
+    return {
+      looked: lookedOf(looked.said),
+      writes: { update: writesOf(updated.said), look: writesOf(first.said) },
+      problems: [
+        ...all.flatMap(({ said }) => stuckIn(said)),
+        ...all.flatMap(({ stopped, errors }) => (stopped ? [`It ended early: ${errors}`] : [])),
+      ],
+    };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** The update stopped once at one of its writes, or refused there, then started again as the User would. */
+export async function stoppedUpdate(
+  built: Built,
+  reference: UpdateReference,
+  snapshot: string,
+  at: number,
+): Promise<UpdateOutcome> {
+  const { next, pick } = random(7_919 + at);
+  const part = next() < 0.5 ? "update" : "look";
+  const where = 1 + Math.floor(next() * reference.writes[part]);
+  const kind = next();
+  const fault: Fault =
+    kind < 0.7
+      ? { kind: "stop", at: where, when: pick(["before", "half", "after"] as const) }
+      : {
+          kind: kind < 0.85 ? "full" : "held",
+          at: where,
+          writes: pick([1, 1, 4, Number.MAX_SAFE_INTEGER]),
+        };
+  const folder = copyOf(snapshot);
+  const common = { ...plan, folder };
+  try {
+    const problems: string[] = [];
+    if (part === "look") await start(built, { ...common, mode: "update", run: 0 }, LIMIT);
+    const met = await start(built, { ...common, mode: part, run: 1, fault }, LIMIT);
+    const updated = await start(built, { ...common, mode: "update", run: 2 }, LIMIT);
+    if (updated.stopped) problems.push(`It didn't update: ${updated.errors}`);
+    const again = await start(built, { ...common, mode: "look", run: 3 }, LIMIT);
+    const last = await start(built, { ...common, mode: "look", run: 4 }, LIMIT);
+    problems.push(...stuckIn(again.said), ...stuckIn(last.said));
+    const looked = lookedOf(last.said);
+    if (!looked) problems.push(`It didn't open: ${last.errors}`);
+    else {
+      problems.push(
+        ...looked.wrong,
+        ...differences(looked.view, reference.looked?.view),
+        ...differences(looked.rows, reference.looked?.rows, "rows"),
+      );
+    }
+    return {
+      at,
+      part,
+      fault,
+      met: met.said.find((each) => each.said === "met")?.what ?? "nothing",
+      problems,
+    };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
