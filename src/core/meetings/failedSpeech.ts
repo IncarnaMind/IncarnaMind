@@ -60,7 +60,7 @@ export async function tryAgain({ failed, keep, ready, read, over }: SecondTry): 
   }
 }
 
-/** The stretches a Transcript lists for failed speech: what is next to each other on a side is one. */
+/** The stretches a Transcript lists for failed speech: one where it is next to each other on a side, or on both at once. */
 export function missingStretches(
   failed: readonly FailedSpeech[],
   cues: readonly Cue[],
@@ -81,5 +81,5 @@ export function missingStretches(
       last.toMs = Math.max(last.toMs, each.toMs);
     } else stretches.push({ ...each });
   }
-  return stretches;
+  return stretches.reduce<Range[]>((all, { fromMs, toMs }) => addRange(all, { fromMs, toMs }), []);
 }

@@ -20,8 +20,8 @@ export function withGap(gaps: readonly TranscriptGap[], gap: TranscriptGap): Tra
 type Part = { source: AudioSource; offsetMs: number; durationMs: number };
 
 /**
- * Where a stretch has no audio, or a side recorded before and after it has none, as when its part
- * couldn't be saved; but for what the Transcript's own gaps already explain.
+ * Where a stretch has no audio, or one of `sides` that was recorded before has none, as when its
+ * part couldn't be saved; but for what the Transcript's own gaps already explain.
  */
 export function withoutAudio(
   range: Range,
@@ -38,11 +38,7 @@ export function withoutAudio(
     if (range.source && range.source !== side) continue;
     const own = parts.filter((part) => part.source === side);
     const fromMs = Math.max(range.fromMs, Math.min(...own.map((part) => part.offsetMs)));
-    const toMs = Math.min(
-      range.toMs,
-      Math.max(...own.map((part) => part.offsetMs + part.durationMs)),
-    );
-    if (own.length > 0) missing.push(...uncovered({ fromMs, toMs }, own, gaps));
+    missing.push(...uncovered({ fromMs, toMs: range.toMs }, own, gaps));
   }
   return missing;
 }

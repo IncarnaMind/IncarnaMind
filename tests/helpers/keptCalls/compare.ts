@@ -1,6 +1,9 @@
 /** Holds what a call kept against what was said in it (#5203). */
 import { MEETING_SAMPLE_RATE } from "../../../src/core/adapters";
 import type { AudioSource } from "../../../src/core/api";
+import { MIN_GAP_MS } from "../../../src/core/documents/formats/vtt";
+import { isEcho } from "../../../src/core/meetings/echoLines";
+import { SPEAKER_ME } from "../../../src/shared/speakers";
 import { type Kept, meetingMs, sourceOf } from "./call";
 import type { Reading } from "./engine";
 import { lineOf, WORD_SOUND, type Word } from "./speech";
@@ -10,6 +13,8 @@ export type Fault =
   | "left in a gap"
   /** One word, where one reading of the speech stops and the next starts: neither has it whole. */
   | "cut in two"
+  /** The User's, at the same moment as the same words of the others': left out as their echo. */
+  | "taken for an echo"
   /** The engine failed on it, and it wasn't read again, or nothing in the Transcript says so. */
   | "couldn't be read"
   | "doubled"
@@ -72,8 +77,23 @@ function held(kept: Kept): { found: Found[]; said: number } {
   );
   const inUnread = (ms: number) =>
     gaps.some((gap) => gap.reason === "unread" && gap.fromMs - 500 <= ms && gap.toMs + 500 >= ms);
-  const unsaved = ({ at }: Word) => kept.unsaved.some(({ from, to }) => at >= from && at <= to);
   const timeOf = (word: Word) => meetingMs(recorded, word.at) ?? Number.NaN;
+  const echo = new Set(
+    readings.flatMap((spoken) => {
+      const [first] = spoken;
+      if (first?.source !== "microphone") return [];
+      const startMs = timeOf(first);
+      const endMs = startMs + ((spoken.at(-1)?.at ?? 0) - first.at + WORD_SOUND) / PER_MS;
+      const cue = {
+        startMs,
+        endMs,
+        text: lineOf(spoken.map(({ text }) => text)),
+        speaker: SPEAKER_ME,
+      };
+      return isEcho(cue, cues) ? spoken.map(({ id }) => id) : [];
+    }),
+  );
+  const unsaved = ({ at }: Word) => kept.unsaved.some(({ from, to }) => at >= from && at <= to);
   const readAs = readAgain(readings);
   const times = new Map<number, number>();
   let last = 0;
@@ -128,7 +148,11 @@ function held(kept: Kept): { found: Found[]; said: number } {
   function close(key: string): void {
     const open = groups.get(key);
     const [first] = open ?? [];
-    if (open && first)
+    // Nothing under a second is listed as missing.
+    const listed =
+      !key.startsWith("couldn't") ||
+      ((open?.at(-1)?.at ?? 0) - (first?.at ?? 0) + WORD_SOUND) / PER_MS >= MIN_GAP_MS;
+    if (open && first && listed)
       add(
         key.split(":")[0] as Fault,
         Math.round(timeOf(first)),
@@ -158,13 +182,21 @@ function held(kept: Kept): { found: Found[]; said: number } {
     if (failedTwice.has(word.id) && inUnread(ms)) continue;
     const unread = kept.unread.includes(word);
     group(
-      unread ? "couldn't be read" : inGap ? "left in a gap" : cut ? "cut in two" : "lost",
+      echo.has(word.id)
+        ? "taken for an echo"
+        : unread
+          ? "couldn't be read"
+          : cut
+            ? "cut in two"
+            : inGap
+              ? "left in a gap"
+              : "lost",
       word,
     );
   }
   for (const key of [...groups.keys()]) close(key);
   for (const gap of gaps) {
-    if (gap.reason !== "unread") continue;
+    if (gap.reason !== "unread" || gap.toMs - gap.fromMs < MIN_GAP_MS) continue;
     const inIt = (word: Word) => timeOf(word) >= gap.fromMs - 500 && timeOf(word) <= gap.toMs;
     if (!words.some((word) => failedTwice.has(word.id) && inIt(word)))
       add("said to be missing, and it isn't", gap.fromMs, `unread to ${gap.toMs} ms`);
@@ -255,16 +287,20 @@ function missed(kept: Kept, add: (fault: Fault, atMs: number, says: string) => v
     // While the disk was full, only what was read as it was said is left.
     const unsaved = gap.reason === "uncaptured" && kept.unsaved.length > 0;
     if (gap.reason === "muted" || gap.reason === "unread" || unsaved) continue;
-    const least = Math.min(
-      ...given.map((each) =>
-        each.in.reduce(
-          (sum, { from, to }) =>
-            sum + Math.max(0, Math.min(to, gap.toMs) - Math.max(from, gap.fromMs)),
-          0,
+    const inAll = given.reduce(
+      (whole, { in: own }) =>
+        whole.flatMap((each) =>
+          own
+            .map((stretch) => ({
+              from: Math.max(each.from, stretch.from),
+              to: Math.min(each.to, stretch.to),
+            }))
+            .filter(({ from, to }) => to > from),
         ),
-      ),
+      [{ from: gap.fromMs, to: gap.toMs }],
     );
-    if (least > MISSED_MS)
+    const heardIn = inAll.reduce((sum, { from, to }) => sum + to - from, 0);
+    if (heardIn > MISSED_MS)
       add("said to be missing, and it isn't", gap.fromMs, `${gap.reason} to ${gap.toMs} ms`);
   }
 }

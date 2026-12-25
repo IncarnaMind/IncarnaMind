@@ -235,10 +235,12 @@ test("only a hole in a side's own recording is a loss", () => {
   const whole = { fromMs: 0, toMs: 40_000 };
   const late = [...microphone, part("system", 20_000), part("system", 30_000)];
   expect(withoutAudio(whole, late, [], BOTH)).toEqual([]);
-  const holed = [...microphone, part("system", 0), part("system", 20_000)];
+  const holed = [...microphone, part("system", 0), part("system", 20_000), part("system", 30_000)];
   const hole = { fromMs: 10_000, toMs: 20_000 };
   expect(withoutAudio(whole, holed, [], BOTH)).toEqual([hole]);
   expect(withoutAudio(whole, holed, [], ["microphone"])).toEqual([]);
+  const ended = [...microphone, part("system", 0)];
+  expect(withoutAudio(whole, ended, [], BOTH)).toEqual([{ fromMs: 10_000, toMs: 40_000 }]);
   expect(withoutAudio(whole, holed, [{ ...hole, reason: "stalled" }], BOTH)).toEqual([]);
 });
 
