@@ -11,6 +11,7 @@ import type { Core } from "../../src/core";
 import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
 import { wordImportProgressOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, nextTurn, queryDatabase, startCore } from "../helpers/core";
+import { unzip } from "../helpers/docx";
 import { recordingLog } from "../helpers/log";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -89,7 +90,7 @@ describe.each(CASES)("a Word file whose import stops the app, in $language", (ea
     expect(queryDatabase(dataDir, "SELECT openings FROM word_packages")).toEqual([{ openings: 0 }]);
   });
 
-  // protects=Remove takes the line away for good and leaves the Note with what it has, free to edit, and the User's file as it was; fails_when=the import goes on at a later start, words of the Note go, or the file changes
+  // protects=Remove takes the line away for good and leaves the Note with what it has, free to edit, and the User's file as it was; fails_when=the import goes on at a later start, words of the Note go, the file changes, or an export holds what the Note doesn't
   test("Remove leaves the Note as it is", async () => {
     const { dataDir, mindId, written, path, bytes } = await stoppedTwice(each);
     const core = start(dataDir);
@@ -102,6 +103,9 @@ describe.each(CASES)("a Word file whose import stops the app, in $language", (ea
     expect(wordImportProgressOf(client.doc)).toBeNull();
     expect(linesOf(client)).toEqual(written.slice(0, 200));
     expect((await readFile(path)).equals(bytes)).toBe(true);
+    const exported = unzip((await later.exportMind(mindId, { format: "docx" })).data);
+    const xml = exported.get("word/document.xml")?.toString("utf8") ?? "";
+    expect(written.filter((line) => xml.includes(line))).toEqual(written.slice(0, 200));
   });
 });
 
