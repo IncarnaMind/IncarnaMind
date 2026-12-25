@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
@@ -9,9 +9,10 @@ import {
   FAKE_LINES,
   FAKE_THEIR_LINES,
 } from "../../src/core/transcription/fake";
-import { createTempDataFolder, nextTurn } from "../helpers/core";
+import { createMemoryKeychain, createTempDataFolder, nextTurn } from "../helpers/core";
 import { startModelServer } from "../helpers/embedding";
 import { recordingLog } from "../helpers/log";
+import { stopsDuring } from "../helpers/stops";
 import {
   NO_TRANSCRIPTION_FILES,
   transcribingCore,
@@ -566,6 +567,91 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     );
     expect(linesOf(whole.savedPath)).toHaveLength(10);
     expect(linesOf(saved.savedPath)).toEqual(linesOf(whole.savedPath));
+  });
+
+  // protects=the app ended at once right after Stop, with no close, costs no line: the stretch still being finished is read from the recording at the next start (#5195); fails_when=what is on disk doesn't say that stretch is left, so the Transcript is saved where live text had got to; no_claim=an end in the middle of a write (stoppedApp.test.ts).
+  test("the app ended at once after Stop loses no line, before the first one came too", async () => {
+    const SPOKEN = 9 * SECOND;
+    const folderAfterStop = async (linesFirst: number) => {
+      const dataDir = await createTempDataFolder();
+      const { core, record } = await transcribingCore(dataDir);
+      const meeting = await core.createMeeting();
+      await core.startMeeting({ meetingId: meeting.id });
+      await until(core, meeting.id, (transcript) => transcript.state === "live");
+      if (linesFirst > 0) {
+        record(SPOKEN);
+        await until(core, meeting.id, (transcript) => transcript.lines >= linesFirst);
+      } else {
+        record(SPOKEN);
+      }
+      await core.stopMeeting(meeting.id);
+      const ended = await createTempDataFolder();
+      cpSync(dataDir, ended, { recursive: true });
+      return { ended, meeting };
+    };
+
+    for (const linesFirst of [4, 0]) {
+      const { ended, meeting } = await folderAfterStop(linesFirst);
+      const { core } = await transcribingCore(ended);
+      const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
+      const { cues } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+      expect(cues).toHaveLength(10);
+      expect(cues.at(-1)?.endMs).toBe(SPOKEN);
+    }
+  });
+
+  // protects=lines the User saw while the disk was full are kept once there is space: written as the app quits, and read from the recording after a sudden end (#5195); fails_when=how far the text got is kept without the lines the file refused, or a quit doesn't try them again; no_claim=audio the disk refused too.
+  test("lines the disk refused are kept, after a quit and after a sudden end", async () => {
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await transcribingCore(dataDir);
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    await until(core, meeting.id, (transcript) => transcript.state === "live");
+    const fileIn = (folder: string) => join(folder, "Transcripts", `${meeting.id}.vtt`);
+    mkdirSync(fileIn(dataDir), { recursive: true });
+    record(9 * SECOND);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+    await core.pauseMeeting(meeting.id);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 10);
+
+    const ended = await createTempDataFolder();
+    cpSync(dataDir, ended, { recursive: true });
+    for (const folder of [dataDir, ended]) rmSync(fileIn(folder), { recursive: true });
+    core.close();
+    const afterQuit = await transcribingCore(dataDir);
+    expect((await transcriptOf(afterQuit.core, meeting.id)).lines).toBe(10);
+
+    const afterEnd = await transcribingCore(ended);
+    await afterEnd.core.stopMeeting(meeting.id);
+    const saved = await until(afterEnd.core, meeting.id, ({ state }) => state === "saved");
+    const { cues } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+    expect(cues).toHaveLength(10);
+  });
+
+  // protects=a call has one Transcript Document wherever the app stopped while its first line was stored (#5195); fails_when=the Document's id is known only to the Transcript's own file, written after it, so the next line makes a second one; no_claim=a stop between two file writes (stoppedApp.test.ts).
+  test("a call has one Transcript, wherever the app stopped while it was made", async () => {
+    const dataDir = await createTempDataFolder();
+    const keychain = createMemoryKeychain();
+    const { core, record } = await transcribingCore(dataDir);
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    await until(core, meeting.id, (transcript) => transcript.state === "live");
+    const stops = await stopsDuring(dataDir, keychain, async () => {
+      record(9 * SECOND);
+      await until(core, meeting.id, (transcript) => transcript.lines >= 2);
+    });
+    core.close();
+    expect(stops.length).toBeGreaterThan(1);
+    for (const stop of stops) {
+      const next = await transcribingCore(stop.dataDir);
+      await next.core.resumeMeeting(meeting.id);
+      next.record(9 * SECOND);
+      await next.core.stopMeeting(meeting.id);
+      await until(next.core, meeting.id, (transcript) => transcript.state === "saved");
+      const documents = await next.core.listDocuments();
+      expect(documents.filter((each) => each.kind === "transcript")).toHaveLength(1);
+      next.core.close();
+    }
   });
 
   test("a Chinese interface names the Transcript 转写稿", async () => {

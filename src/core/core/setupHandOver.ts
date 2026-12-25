@@ -235,6 +235,10 @@ export function setupHandOver(ctx: Stage27) {
       .dropGone(documentLive, Date.now(), lifetime.signal)
       .catch((error: unknown) => console.error("The kept decks couldn't be tidied.", error)),
   );
+  // Quitting doesn't wait for it: it looks in the User's folders, which may be out of reach.
+  void keptDecks
+    .clearUnfinished()
+    .catch((error: unknown) => console.error("What a stop left by a deck couldn't go.", error));
   const deckFiles = {
     ...createNodeDeckFiles({
       detectDataless: adapters.linkedFolders?.detectDatalessFiles ?? platform === "darwin",

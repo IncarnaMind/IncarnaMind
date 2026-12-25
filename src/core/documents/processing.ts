@@ -326,6 +326,8 @@ export interface ProcessingJob {
   priority?: true;
   /** Read again of the app's own accord, so never from a file that would first be downloaded. */
   unasked?: true;
+  /** Read after every other, beside none: the app stopped while it was read before (#5195). */
+  alone?: true;
 }
 
 /** Reading a PDF's scanned pages from their pictures (#397). */

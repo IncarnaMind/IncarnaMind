@@ -118,6 +118,17 @@ jobs:
             cp -R before/test-results before/test-results-seed
           fi
           (cd before && npx playwright test -c "$CONFIG" refuse.upgrade.ts)
+      # The same folders, updated by starts that are stopped at a write or refused one (#5195).
+      - name: Stop the update and start it again
+        if: ${{ !cancelled() }}
+        shell: bash
+        working-directory: now
+        run: |
+          filled="$UPGRADE_ROOT/snapshots"
+          STOP_SNAPSHOTS="$filled/clean-en/data,$filled/clean-zh/data,$filled/killed-en/en/data" \
+            npx vitest run tests/core/stoppedUpdate.test.ts
+        env:
+          STOP_SEED: ${{ github.run_number }}
       - name: Say what was found
         if: always()
         shell: bash

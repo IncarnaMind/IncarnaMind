@@ -2,7 +2,8 @@
  * A Library whose files a newer reader reads again (#5198): the same bytes, read into other words.
  * What the User made of the earlier reading, its Citations, highlights and marks, keeps its place.
  */
-import { rm } from "node:fs/promises";
+import { cpSync } from "node:fs";
+import { rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE, type Document } from "../../src/core";
@@ -395,6 +396,66 @@ describe("a Library read again", () => {
     expect((await second.readDocumentText(document.id)).pages[0]?.text).toContain(
       "1899-12-30 14:03:00",
     );
+  });
+
+  // protects=a file whose reading by the newer version stops the app each time is read once more, after every other, then left alone at every start with its old text in use, saying why with Retry; fails_when=it is queued again at a later start, or once its file was only touched, or its old text is gone; no_claim=what stopped the app: each stop is the data folder as it is when that reading has begun
+  test("a file that stops the app each time it is read keeps its old text and waits for Retry", async () => {
+    let dataDir = await createTempDataFolder();
+    const folder = await createSourceFolder();
+    const [made, other] = TIMETABLES;
+    const path = await writeSourceFile(folder, made.name, timetable(made.sheet, made.rows));
+    const first = opened(startCore(dataDir));
+    const documents = await addAndProcess(first, [
+      path,
+      await writeSourceFile(folder, other.name, timetable(other.sheet, other.rows)),
+    ]);
+    const [bad, good] = documents as [Document, Document];
+    first.close();
+    for (const document of documents) asReadBefore(dataDir, document, WAS);
+
+    /** A start that ends as soon as the file at fault is being read, and what it read by then. */
+    const stopped = async () => {
+      const next = await createTempDataFolder();
+      const core = opened(startCore(dataDir));
+      const read: string[] = [];
+      const ended = new Promise<void>((resolve) =>
+        core.on("document.status", ({ id, status }) => {
+          if (status !== "ready" && status !== "extracting") return;
+          read.push(`${id === bad.id ? "bad" : "good"} ${status}`);
+          if (id !== bad.id || status !== "extracting") return;
+          cpSync(dataDir, next, { recursive: true, filter: (each) => !each.endsWith("-shm") });
+          resolve();
+        }),
+      );
+      await ended;
+      core.close();
+      dataDir = next;
+      return read;
+    };
+    await stopped();
+    expect((await stopped()).slice(-1)).toEqual(["bad extracting"]);
+    expect(versionOf(dataDir, good)).toBe(PROCESSING_VERSION);
+
+    const now = async (core: Core) =>
+      (await core.listDocuments()).find(({ id }) => id === bad.id) as Document;
+    for (const touched of [false, true, false]) {
+      const core = opened(startCore(dataDir));
+      const read: string[] = [];
+      core.on("document.status", ({ status }) => read.push(status));
+      if (touched) await utimes(path, new Date(), new Date(Date.now() + 5_000));
+      await core.reconcileDocuments();
+      expect(await now(core)).toMatchObject({ failure: { reason: "app-stopped" } });
+      expect(read.filter((status) => status === "queued" || status === "extracting")).toEqual([]);
+      expect((await core.readDocumentText(bad.id)).pages[0]?.text).toContain("1899-12-30 14:03:00");
+      expect(await core.searchPassages(made.row, { mode: "keyword" })).toHaveLength(1);
+      core.close();
+    }
+
+    const last = opened(startCore(dataDir));
+    await last.retryDocument(bad.id);
+    await waitForProcessing(last, [bad.id]);
+    expect((await now(last)).failure).toBeNull();
+    expect((await last.readDocumentText(bad.id)).pages[0]?.text).toContain("\t14:03");
   });
 
   // protects=a row of a CSV cited while its cells ran together, and its rows were counted otherwise, is still that row; fails_when=the highlight is lost, or marks the row that has its old number now

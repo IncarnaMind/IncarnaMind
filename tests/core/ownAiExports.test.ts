@@ -21,7 +21,7 @@ import {
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { replyTargetId } from "../../src/core/agents/askedChecks";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
-import { ownAiTurnUses, recordOwnAiTurnUses } from "../../src/core/aiUseStatement/ownAiTurns";
+import { ownAiTurnUses } from "../../src/core/aiUseStatement/ownAiTurns";
 import { recordOutsideCheckUse } from "../../src/core/answers/checks/outsideMark";
 import { markSentence } from "../../src/core/answers/checks/sentences";
 import { openDatabase } from "../../src/core/storage";
@@ -1324,26 +1324,6 @@ describe("Exports with the User's own AI (#4303)", () => {
       (inputs) => void replyRecorded.push(...inputs),
     );
     expect(replyRecorded).toEqual([]);
-
-    // Isolates recordAiUse failures (e.g. Note deleted mid-turn) so endTurn never suppresses completion.
-    const reported: unknown[] = [];
-    expect(() =>
-      recordOwnAiTurnUses(
-        () => {
-          throw new Error("deleted");
-        },
-        "deleted-mind",
-        "Claude Code",
-        "claude-sonnet-5-5",
-        { outcome: "stopped", problem: null },
-        "",
-        { steps: [{ kind: "call", tool: "search", summary: "q", done: true }] },
-        0,
-        [],
-        (err) => void reported.push(err),
-      ),
-    ).not.toThrow();
-    expect(reported).toHaveLength(1);
   });
 
   // protects=deleting a Note for good (directly or with its Folder) removes its ai_use rows in the same transaction while keeping other Notes' rows across restart (#4303 B2); fails_when=ai_use rows outlive permanent deletion of their Note

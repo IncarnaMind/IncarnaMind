@@ -21,6 +21,7 @@ export interface FileRow {
   status: string;
   /** Unless "failed": the latest version read failed, and this is the last good one. */
   failure_reason: string | null;
+  processing_version: number;
   file_device: string | null;
   file_number: string | null;
   file_created_ns: string | null;
@@ -31,7 +32,15 @@ export interface FileRow {
 
 export const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, file_status,
   linked_folder_id, folder_id, source_kind, relative_path, status, failure_reason,
-  file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
+  processing_version, file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
+
+/** What is written with a Document's move to another file, all of it or none (#5195). */
+export interface FileExchange {
+  /** The Document at that file now, which `before` takes away. */
+  replacing?: string;
+  before?(): void;
+  after?(): void;
+}
 
 /** What the library needs from the rest of the Documents module. */
 export interface LibraryHooks {
@@ -47,7 +56,7 @@ export interface LibraryHooks {
   stillQueued(documentId: string, contentHash?: string): void;
   /** Push a Document's current state; `unchanged` when what it says is as it was. */
   announce(documentId: string, unchanged?: boolean): void;
-  /** A new Document was stored and announced; its processing isn't queued yet. */
+  /** A new Document is stored, in the same transaction; it isn't announced yet, nor queued. */
   added(documentId: string): void;
   /**
    * The Document that is the data folder's copy of a file an outside agent handed over from this

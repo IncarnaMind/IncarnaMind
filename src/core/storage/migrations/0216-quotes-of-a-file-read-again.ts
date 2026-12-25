@@ -1,7 +1,7 @@
 import type { Migration } from "./types";
 
 export const migration: Migration = {
-  version: 215,
+  version: 216,
   description: "Keep where a cited quote stands once its file is read again by a newer reader",
   // A quote of a Document's version (content_hash) as a Citation has it, with its Units and
   // Location, and its words and place as the same bytes read now (#5198). left_out: the place reads

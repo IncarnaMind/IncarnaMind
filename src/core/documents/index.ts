@@ -124,7 +124,8 @@ import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
-import type { LibraryHooks, LibraryOptions } from "./libraryTypes";
+import { NOT_STOPPED, stoppedOnce } from "./libraryHelpers";
+import type { FileExchange, LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
 import { METADATA_CURRENT_SINCE, METADATA_VERSION } from "./metadataVersion";
 import {
@@ -161,7 +162,7 @@ import {
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
-import { writeQueued } from "./queuedStatus";
+import { readOnceMore, writeQueued } from "./queuedStatus";
 import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
@@ -943,6 +944,7 @@ export function createDocuments(options: DocumentsOptions) {
   const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
     ...(unasked && row.processing_version > 0 && { unasked: true as const }),
+    ...(stoppedOnce(row.status, row.failure_reason) && { alone: true as const }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -962,6 +964,17 @@ export function createDocuments(options: DocumentsOptions) {
           ? { reader: textRecognition.reader, keep: null }
           : null,
   });
+
+  /**
+   * The app ends in good order: a Document being read goes on at the next start. One still
+   * "extracting" then is one whose reading may have stopped the app (see `unfinished`).
+   */
+  const endReading = () =>
+    db.run(
+      `UPDATE documents SET status = 'queued', updated_at = ?
+       WHERE deleted_at IS NULL AND status = 'extracting'`,
+      [now()],
+    );
 
   const setStatus = (id: string, status: DocumentStatus) =>
     db.run("UPDATE documents SET status = ?, updated_at = ? WHERE id = ?", [status, now(), id]);
@@ -1167,6 +1180,12 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
+      if (stoppedOnce(row.status, row.failure_reason)) {
+        db.run("UPDATE documents SET failure_reason = NULL, failure_message = NULL WHERE id = ?", [
+          row.id,
+        ]);
+        row.failure_reason = null;
+      }
       const result = pictureStore.keep(
         row,
         withNewDamage(row, () => indexedStatus(row) !== null, read, job.readHiddenSheets === true),
@@ -1246,6 +1265,7 @@ export function createDocuments(options: DocumentsOptions) {
       if (result.outcome === "crashed" || result.outcome === "failed") {
         const kept = indexedStatus(row);
         if (kept !== null) {
+          const crashed = result.outcome === "crashed";
           const same = result.outcome === "failed" && result.contentHash === row.content_hash;
           // On an upgrade of the exact same bytes, a ready text Document never fails or drops its
           // Passages due to a binary or misnamed refusal (#4032); advance its version so the
@@ -1254,8 +1274,10 @@ export function createDocuments(options: DocumentsOptions) {
             ["text", "markdown", "csv", "html"].includes(row.kind) &&
             same &&
             (result.reason === "binary" || result.reason === "misnamed");
-          // Read again of the app's own accord, it keeps what it had: nobody asked (#5198).
-          const readAgain = job.unasked && row.processing_version < PROCESSING_VERSION;
+          // The same bytes read again of the app's own accord keep what they had: nobody asked
+          // (#5198). A crashed reader doesn't say which bytes, so the file is compared once more.
+          const readAgain =
+            job.unasked && row.processing_version < PROCESSING_VERSION && (same || crashed);
           if (sameBytesTextRefusal || readAgain) {
             if (!sameBytesTextRefusal)
               log.warn("documents.readAgainFailed", {
@@ -1265,8 +1287,9 @@ export function createDocuments(options: DocumentsOptions) {
             db.run(
               `UPDATE documents SET status = ?, processing_version = ?, updated_at = ?
                  ${sameBytesTextRefusal ? ", failure_reason = NULL, failure_message = NULL" : ""}
+                 ${crashed ? ", file_mtime_ms = NULL" : ""}
                WHERE id = ?`,
-              [kept, BigInt(same ? PROCESSING_VERSION : row.processing_version), at, row.id],
+              [kept, BigInt(PROCESSING_VERSION), at, row.id],
             );
             return { status: kept, replaced: false };
           }
@@ -2440,13 +2463,13 @@ export function createDocuments(options: DocumentsOptions) {
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL
          AND processing_version < coalesce(json_extract(?, '$.' || kind), ?)
-         AND status IN ('ready', 'embedding', 'waiting-for-model')`,
+         AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}`,
       [now(), JSON.stringify(CURRENT_SINCE), BigInt(PROCESSING_VERSION)],
     );
     db.run(
       `UPDATE documents SET status = 'queued', updated_at = ?
        WHERE deleted_at IS NULL AND processing_version < ?
-         AND status IN ('ready', 'embedding', 'waiting-for-model')
+         AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}
          AND (name GLOB ? OR EXISTS (SELECT 1 FROM passages p
                                      WHERE p.document_id = documents.id
                                        AND p.deleted_at IS NULL AND p.text GLOB ?))`,
@@ -2486,7 +2509,7 @@ export function createDocuments(options: DocumentsOptions) {
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND kind IN ('pdf', 'image') AND processing_version < ?
-           AND status IN ('ready', 'embedding', 'waiting-for-model', 'no-text')
+           AND status IN ('ready', 'embedding', 'waiting-for-model', 'no-text') AND ${NOT_STOPPED}
            AND (status = 'no-text' OR EXISTS (
              SELECT 1 FROM document_pages dp
              WHERE dp.document_id = documents.id AND dp.content_hash = documents.content_hash
@@ -2497,7 +2520,7 @@ export function createDocuments(options: DocumentsOptions) {
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND kind = 'web' AND processing_version < ?
-           AND status IN ('ready', 'embedding', 'waiting-for-model')
+           AND status IN ('ready', 'embedding', 'waiting-for-model') AND ${NOT_STOPPED}
            AND EXISTS (
              SELECT 1 FROM web_page_pictures wp
              WHERE wp.document_id = documents.id AND wp.content_hash = documents.content_hash
@@ -2561,33 +2584,9 @@ export function createDocuments(options: DocumentsOptions) {
     for (const units of options.citedUnits(upgraded)) byDocument.get(units.documentId)?.push(units);
     citedAtStart = byDocument;
   }
-  // A Document read well before, being read again for a newer pipeline, isn't what stopped the app.
-  const rereadForNewerPipeline = (row: DocumentRow) =>
-    row.processing_version <
-      (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
-        PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
     if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
-    if (row.status === "extracting") {
-      if (!rereadForNewerPipeline(row)) {
-        // Read again by itself, what stopped the app could stop it again, at every start.
-        db.run(
-          `UPDATE documents SET status = ?, failure_reason = 'app-stopped',
-             failure_message = ?, updated_at = ? WHERE id = ?`,
-          [
-            indexedStatus(row) ?? "failed",
-            "The app stopped while it was being read.",
-            now(),
-            row.id,
-          ],
-        );
-        continue;
-      }
-      db.run("UPDATE documents SET status = 'queued', updated_at = ? WHERE id = ?", [
-        now(),
-        row.id,
-      ]);
-    }
+    if (row.status === "extracting" && !readOnceMore(db, now, row, indexedStatus(row))) continue;
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
@@ -2894,7 +2893,8 @@ export function createDocuments(options: DocumentsOptions) {
       linkedFolders.add(row.linked_folder_id);
       vectors.restoreDocument(id);
       // Its processing was cut short by the delete: it carries on, from its file.
-      if (row.status === "queued") process(id);
+      if (row.status === "extracting") setStatus(id, "queued");
+      if (row.status === "queued" || row.status === "extracting") process(id);
       else if (row.status === "ready") {
         try {
           options.onReady?.(id);
@@ -3567,7 +3567,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /** See the library's `newVersionFrom`: a newer draft of a Word file imported before (#720). */
-    newVersionFrom: (documentId: string, path: string) => library.newVersionFrom(documentId, path),
+    newVersionFrom: (documentId: string, path: string, exchange?: FileExchange) =>
+      library.newVersionFrom(documentId, path, exchange),
 
     /**
      * Adds a file IncarnaMind saved in the data folder, a web page's snapshot
@@ -4549,6 +4550,8 @@ export function createDocuments(options: DocumentsOptions) {
 
     closing: (): Promise<void> | null => library.closing(),
 
+    endReading,
+
     close(): void {
       closed = true;
       chunkedRecorder.cancelAll();
@@ -4566,14 +4569,8 @@ export function createDocuments(options: DocumentsOptions) {
       processor.close();
       refusedReads.close();
       reading.close();
-      // Closed in good order, a Document being read is read again at the next start; one
-      // still "extracting" then is one whose reading stopped the app (see `unfinished`).
       cleanupStagedOnClose(db, now, textCopies.forget);
-      db.run(
-        `UPDATE documents SET status = 'queued', updated_at = ?
-         WHERE deleted_at IS NULL AND status = 'extracting'`,
-        [now()],
-      );
+      endReading();
     },
   };
 }

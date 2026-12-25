@@ -577,19 +577,79 @@ describe("filing as one Folder, turned off and on (#3613)", () => {
   });
 });
 
-describe("a folder linked before (#3613)", () => {
-  type Edit = (db: ReturnType<typeof openDatabase>) => void;
-  /** `set.core` closed, its database edited, and the data folder opened again. */
-  async function reopened(set: Awaited<ReturnType<typeof started>>, edit: Edit) {
-    await set.core.close();
-    const db = openDatabase(join(set.dataDir, DATABASE_FILE));
-    try {
-      edit(db);
-    } finally {
-      db.close();
-    }
-    return set.restart();
+type Edit = (db: ReturnType<typeof openDatabase>) => void;
+/** `set.core` closed, its database edited, and the data folder opened again. */
+async function reopened(set: Awaited<ReturnType<typeof started>>, edit: Edit) {
+  await set.core.close();
+  const db = openDatabase(join(set.dataDir, DATABASE_FILE));
+  try {
+    edit(db);
+  } finally {
+    db.close();
   }
+  return set.restart();
+}
+
+describe("a folder an earlier version stopped linking halfway (#5195)", () => {
+  /** What that version left: the Linked folder stored, its Folder not. */
+  const halfLinked: Edit = (db) => {
+    db.run("DELETE FROM document_groups");
+    db.run("DELETE FROM library_groups WHERE bound_folder_id IS NOT NULL");
+  };
+  const updated: Edit = (db) => db.run("DELETE FROM schema_migrations WHERE version = 215");
+
+  // protects=a folder whose linking an earlier version was stopped in gets its Folder, with the files found since in it, at the first start of this one; fails_when=it stays with no Folder, its files in Not in a Folder
+  it.each([
+    ["its files found since", () => undefined],
+    [
+      "never looked through",
+      (db) => {
+        db.run("PRAGMA foreign_keys = OFF");
+        db.run("DELETE FROM documents");
+        db.run("DELETE FROM linked_folder_baselines");
+        db.run("DELETE FROM folders");
+      },
+    ],
+  ] satisfies [string, Edit][])("gets its Folder: %s", async (_, before) => {
+    const set = await project();
+    const core = await reopened(set, (db) => {
+      halfLinked(db);
+      before(db);
+      updated(db);
+    });
+    await processed(core);
+    const { groups } = await core.getLibrary();
+    const bound = groups.find((each) => each.boundFolderId === set.linked.folderId);
+    expect(bound?.name).toBe(basename(set.files));
+    expect((await filed(core))("Quay plan").groupId).toBe(bound?.id);
+  });
+
+  // protects=a folder the User stopped filing as a Folder, at once or once its files were in, stays so; fails_when=the update takes it for one half linked
+  it("stays as it is when the User stopped filing it", async () => {
+    const atOnce = await started();
+    await linkWithoutFolder(atOnce.core, atOnce.files);
+    await arrives(atOnce.core, atOnce.files, "Late");
+    const later = await project();
+    await later.core.unbindFolder(later.bound.id, []);
+    // Linked before folders had Folders, given one by migration 162 while it was empty.
+    const linkedBefore = await project();
+    const older: Edit = (db) => {
+      halfLinked(db);
+      db.run("UPDATE linked_folders SET created_at = '2026-01-01T00:00:00.000Z'");
+    };
+    for (const set of [atOnce, later, linkedBefore]) {
+      const core = await reopened(set, (db) => {
+        if (set === linkedBefore) older(db);
+        updated(db);
+      });
+      await processed(core);
+      const { groups } = await core.getLibrary();
+      expect(groups.filter((each) => each.boundFolderId !== null)).toEqual([]);
+    }
+  });
+});
+
+describe("a folder linked before (#3613)", () => {
   /** The data folder opened again with the migration to run again, as on its first start. */
   const migratedAgain = (set: Awaited<ReturnType<typeof started>>, before: Edit = () => {}) =>
     reopened(set, (db) => {

@@ -40,6 +40,7 @@ const WAL = "PRAGMA journal_mode = WAL";
 const pragmas = [
   WAL,
   "PRAGMA synchronous = FULL",
+  "PRAGMA checkpoint_fullfsync = ON",
   "PRAGMA foreign_keys = ON",
   "PRAGMA busy_timeout = 5000",
 ];

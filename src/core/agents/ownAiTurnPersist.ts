@@ -20,8 +20,7 @@ export interface FinishedTurnRecord {
   compacted: boolean;
 }
 
-export interface PersistFinishedTurnInput {
-  turnId: string;
+export interface FinishedTurnInput {
   outcome: NoteTurn["outcome"];
   problem: NoteTurnProblem | null;
   problemDetailJson: string | null;
@@ -208,16 +207,39 @@ export function discardTurn(
   }
 }
 
-/** Persists a completed turn's outcome, steps, reading and reported model on `own_ai_turns`. */
-export function persistFinishedTurn(db: Database, input: PersistFinishedTurnInput): void {
+/** A completed turn's outcome, steps, reading and reported model, as `own_ai_turns` keeps them. */
+export function finishedTurnColumns(input: FinishedTurnInput) {
   const { runRecord, outcome } = input;
   const kept = runRecord ? persistedStepsOf(runRecord.steps, outcome === "stopped") : [];
-  const workedMs = runRecord ? Math.max(0, Math.round(runRecord.workedMs)) : null;
-  const readingJson =
-    runRecord && runRecord.reading !== null ? JSON.stringify(runRecord.reading) : null;
-  const versionsJson = runRecord ? JSON.stringify(runRecord.readVersions) : "[]";
-  const compacted = runRecord?.compacted ? 1 : 0;
-  const cleanModel = input.turnModel?.trim() || null;
+  return {
+    outcome,
+    problem: input.problem,
+    problem_detail: input.problemDetailJson,
+    result_meta: input.resultMetaJson,
+    seen_at: input.seenAt,
+    reply: input.reply,
+    reply_citations: JSON.stringify(input.replyCitations),
+    mode: input.mode,
+    model: input.turnModel?.trim() || null,
+    changed_count: input.changedCount,
+    note_changes: JSON.stringify(input.noteChanges),
+    ended_at_ask: input.endedAtAsk ? 1 : 0,
+    steps: JSON.stringify(kept),
+    worked_ms: runRecord ? Math.max(0, Math.round(runRecord.workedMs)) : null,
+    reading: runRecord && runRecord.reading !== null ? JSON.stringify(runRecord.reading) : null,
+    read_versions: runRecord ? JSON.stringify(runRecord.readVersions) : "[]",
+    compacted: runRecord?.compacted ? 1 : 0,
+    updated_at: input.now,
+  };
+}
+
+export type FinishedTurnColumns = ReturnType<typeof finishedTurnColumns>;
+
+export function persistFinishedTurn(
+  db: Database,
+  turnId: string,
+  columns: FinishedTurnColumns,
+): void {
   db.run(
     `UPDATE own_ai_turns
      SET outcome = ?, problem = ?, problem_detail = ?, result_meta = ?,
@@ -226,25 +248,25 @@ export function persistFinishedTurn(db: Database, input: PersistFinishedTurnInpu
          steps = ?, worked_ms = ?, reading = ?, read_versions = ?, compacted = ?, updated_at = ?
      WHERE id = ?`,
     [
-      outcome,
-      input.problem,
-      input.problemDetailJson,
-      input.resultMetaJson,
-      input.seenAt,
-      input.reply,
-      JSON.stringify(input.replyCitations),
-      input.mode,
-      cleanModel,
-      input.changedCount,
-      JSON.stringify(input.noteChanges),
-      input.endedAtAsk ? 1 : 0,
-      JSON.stringify(kept),
-      workedMs,
-      readingJson,
-      versionsJson,
-      compacted,
-      input.now,
-      input.turnId,
+      columns.outcome,
+      columns.problem,
+      columns.problem_detail,
+      columns.result_meta,
+      columns.seen_at,
+      columns.reply,
+      columns.reply_citations,
+      columns.mode,
+      columns.model,
+      columns.changed_count,
+      columns.note_changes,
+      columns.ended_at_ask,
+      columns.steps,
+      columns.worked_ms,
+      columns.reading,
+      columns.read_versions,
+      columns.compacted,
+      columns.updated_at,
+      turnId,
     ],
   );
 }

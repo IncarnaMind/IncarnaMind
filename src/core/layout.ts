@@ -24,7 +24,7 @@ import {
   readPx,
   readSavedAssistant,
 } from "./layoutAssistant";
-import { isId, parseWhere, readLooked, requireId } from "./layoutInput";
+import { isId, parseWhere, parseWindowId, readLooked, requireId } from "./layoutInput";
 import { pruneTabs } from "./layoutPrune";
 import { unsavedReason } from "./unsavedChanges";
 
@@ -920,15 +920,6 @@ export interface LeftEmptyTabs {
   closed(before: ReadonlyMap<string, boolean>, after: ReadonlyMap<string, boolean>): void;
 }
 
-const WINDOW_ID = /^[A-Za-z0-9_-]{1,64}$/;
-
-export function parseWindowId(value: unknown): string {
-  if (typeof value !== "string" || !WINDOW_ID.test(value)) {
-    throw new InvalidInputError("A window is named by a short ID.");
-  }
-  return value;
-}
-
 export function createLayouts(deps: LayoutDependencies) {
   const newId = deps.newId ?? randomUUID;
   const windows = new Map<string, WindowState>();
@@ -1018,11 +1009,16 @@ export function createLayouts(deps: LayoutDependencies) {
     reopenable: state.closed.length,
   });
 
+  /** The windows whose layout storage refused last, saved with the next change or as the app quits. */
+  const waiting = new Set<string>();
+
   const save = (windowId: string, state: WindowState): WindowLayout => {
     try {
+      waiting.add(windowId);
       deps.writeValue(storageKey(windowId), state.layout);
+      waiting.delete(windowId);
     } catch (error) {
-      // The next change saves the whole layout: a full disk doesn't stop the User going to a page.
+      // A full disk doesn't stop the User going to a page.
       if (unsavedReason(error) === "other") throw error;
       deps.notSaved?.(error);
     }
@@ -1049,9 +1045,21 @@ export function createLayouts(deps: LayoutDependencies) {
       return view(id, stateOf(id));
     },
 
+    /** Saves what storage refused before: it may take it by now. */
+    close(): void {
+      for (const id of waiting) {
+        try {
+          deps.writeValue(storageKey(id), stateOf(id).layout);
+        } catch (error) {
+          console.error("The open tabs couldn't be saved at quit.", error);
+        }
+      }
+    },
+
     drop(windowId: unknown): void {
       const id = parseWindowId(windowId);
       windows.delete(id);
+      waiting.delete(id);
       deps.deleteValue?.(storageKey(id));
       for (const [ownerId, entries] of gone) {
         const kept = entries.filter((entry) => entry.windowId !== id);
