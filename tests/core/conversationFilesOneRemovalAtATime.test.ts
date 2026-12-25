@@ -4,11 +4,12 @@
  * half done, which used to put our list of the copies back after the first had removed it.
  */
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { MAX_UNSAFE_RECORD_SKIPS } from "../../src/main/conversationFilesEvict";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { createTempDataFolder } from "../helpers/core";
 
@@ -59,7 +60,7 @@ afterEach(() => {
 
 /** One conversation's folder under `name`, laid out by an earlier run whose record is gone. */
 async function leftUnder(name: string) {
-  const root = await createTempDataFolder();
+  const root = await realpath(await createTempDataFolder());
   const stateFile = join(root, "conversation-files-dirs.json");
   const start = () =>
     createConversationFilesStore({
@@ -84,7 +85,7 @@ async function leftUnder(name: string) {
   const folder = join(root, name);
   if (name !== "conversation-1") await rename(join(root, "conversation-1"), folder);
   await rm(stateFile);
-  return { folder, start };
+  return { root, stateFile, folder, start };
 }
 
 const sweep = (store: ConversationFilesAdapter) =>
@@ -93,6 +94,30 @@ const clearMoved = (store: ConversationFilesAdapter, folder: string) =>
   store.clearMoved?.("conversation-1", basename(folder));
 const clearOne = (store: ConversationFilesAdapter) => store.clear("conversation-1");
 const clearAll = (store: ConversationFilesAdapter) => store.clearAll();
+
+type Removal = (store: ConversationFilesAdapter, folder: string) => Promise<unknown> | undefined;
+
+/** Runs `second` while `first` is about to delete the library folder it has emptied. */
+async function atOnce(
+  store: ConversationFilesAdapter,
+  folder: string,
+  first: Removal,
+  second: Removal,
+) {
+  const deleting = held();
+  const listing = held();
+  Object.assign(holds, { library: join(folder, "library"), deleting, listing });
+
+  const one = first(store, folder);
+  await deleting.arrived;
+  const two = second(store, folder);
+  // Never there when the second waits for the first, so this gives it time and goes on.
+  await Promise.race([listing.arrived, new Promise((done) => setTimeout(done, 300))]);
+  deleting.release();
+  await one;
+  listing.release();
+  await two;
+}
 
 describe("two removals of one conversation folder at once (#1741)", () => {
   const moved = "conversation-1 (moved)";
@@ -105,24 +130,30 @@ describe("two removals of one conversation folder at once (#1741)", () => {
   ] as const) {
     it(`leaves nothing of ours: ${says}`, async () => {
       const { folder, start } = await leftUnder(name);
-      const store = start();
-      const deleting = held();
-      const listing = held();
-      Object.assign(holds, { library: join(folder, "library"), deleting, listing });
-
-      const one = first(store, folder);
-      await deleting.arrived;
-      const two = second(store, folder);
-      // Never there when the second waits for the first, so this gives it time and goes on.
-      await Promise.race([listing.arrived, new Promise((done) => setTimeout(done, 300))]);
-      deleting.release();
-      await one;
-      listing.release();
-      await two;
-
+      await atOnce(start(), folder, first, second);
       expect(existsSync(folder) ? readdirSync(folder) : []).toEqual([]);
     });
   }
+
+  // protects=a clear that follows a checked link to a moved folder takes that folder's turn, not the link's (#1741); fails_when=the sweep reads the folder the link points to before that clear is done
+  it("leaves nothing of ours: a clear through a link to a moved folder, then the start sweep", async () => {
+    const { root, stateFile, folder, start } = await leftUnder(moved);
+    const link = join(root, "conversation-1");
+    await symlink(folder, link, "junction");
+    const record = {
+      folder: link,
+      libraryDir: "library",
+      fileCount: 1,
+      totalBytes: 1,
+      unsafeSkipCount: MAX_UNSAFE_RECORD_SKIPS - 1,
+    };
+    await writeFile(
+      stateFile,
+      JSON.stringify({ version: 1, conversations: { "conversation-1": record } }),
+    );
+    await atOnce(start(), folder, clearOne, sweep);
+    expect(readdirSync(folder)).toEqual([]);
+  });
 
   // protects=our list of the copies, left alone in a folder by an earlier version, goes at the next start (#1741); fails_when=the start sweep passes over a folder that holds only the list
   for (const name of ["conversation-1", moved]) {
