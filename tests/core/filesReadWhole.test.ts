@@ -175,13 +175,17 @@ describe("a workbook", () => {
     expect(cited?.quote).toBe("Crane 12 起重机\t#DIV/0!\t24284");
   });
 
-  // protects=each part of a long table names its columns; fails_when=a first row of data that holds an error is taken for the headings and repeated in their place
-  test("an error in the first row under the headings", async () => {
+  // protects=each part of a long table names its columns; fails_when=a first row of data that holds an error, or words for a figure not known yet, is taken for the headings and repeated in their place
+  test.each([
+    ["an error", { error: "#DIV/0!" }],
+    ["words for its figure", "TBC 待定"],
+  ])("%s in the first row under the headings", async (name, unknown) => {
     const parts = await read(
-      "First error.xlsx",
+      `First ${name}.xlsx`,
       sheet([
         ["", "Forecast 预测", "Note 备注"],
-        ["Crane 1 起重机", { error: "#DIV/0!" }, FILLER],
+        ["Crane 1 起重机", unknown, FILLER],
+        ["Crane 0 起重机", unknown, FILLER],
         ...Array.from({ length: 80 }, (_, at) => [`Crane ${at + 2} 起重机`, 24284 + at, FILLER]),
       ]),
     );

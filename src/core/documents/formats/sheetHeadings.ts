@@ -70,13 +70,35 @@ const MOST_HEADINGS = 3;
 
 type Rows = ReadonlyMap<number, Cell[]>;
 
-/** Of the first rows of a run, the first that heads the figures of its columns below. */
+/**
+ * Whether a row's words stand again beside figures below, as "TBC" and "待定" do and a heading
+ * doesn't. Each row's first cell only names it: "Total" can be a column's name and a row's.
+ */
+function readsAsData(cells: readonly Cell[], below: readonly (readonly Cell[])[]): boolean {
+  const words = new Set(
+    cells.slice(1).flatMap((cell) => (isMissing(cell) ? [] : [cell.value.trim()])),
+  );
+  return below.some(
+    (row) =>
+      row.some((cell) => isFigure(cell) && !isPeriod(cell)) &&
+      row.slice(1).some((cell) => words.has(cell.value.trim())),
+  );
+}
+
+/**
+ * Of the first rows of a run, the first that heads the figures of its columns below; where that one
+ * is a row of data with words for its figures, the header over it.
+ */
 function provenHeader(rows: Rows, run: readonly number[]): number | null {
-  for (const number of run.slice(0, HEADER_ROWS)) {
-    const cells = rows.get(number) ?? [];
+  const belowOf = (row: number) =>
+    run.slice(run.indexOf(row) + 1).map((each) => rows.get(each) ?? []);
+  const over: number[] = [];
+  for (const row of run.slice(0, HEADER_ROWS)) {
+    const cells = rows.get(row) ?? [];
     if (!looksLikeHeader(cells)) continue;
-    const below = run.slice(run.indexOf(number) + 1).map((row) => rows.get(row) ?? []);
-    if (headsBelow(cells, below)) return number;
+    over.push(row);
+    if (!headsBelow(cells, belowOf(row))) continue;
+    return over.findLast((each) => !readsAsData(rows.get(each) ?? [], belowOf(each))) ?? row;
   }
   return null;
 }
