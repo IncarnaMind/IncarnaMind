@@ -73,9 +73,33 @@ const PATCHED_LEFT = `      while (leftTrace !== null && ((leftTrace !== left &&
       }
 `;
 
-export const LIBRARY_RIGHT = `      while (rightTrace !== null && /** @type {AbstractType<any>} */ (rightTrace.parent)._item !== parentItem) {
+const rightLoop = (goesOn) => `    while (right !== null) {
+      /**
+       * @type {Item|null}
+       */
+      let rightTrace = right;
+      // trace redone until parent matches
+      while (rightTrace !== null && ${goesOn}) {
+        rightTrace = rightTrace.redone === null ? null : getItemCleanStart(transaction, rightTrace.redone);
+      }
+      if (rightTrace !== null && /** @type {AbstractType<any>} */ (rightTrace.parent)._item === parentItem) {
+        right = rightTrace;
+        break
+      }
+      right = right.right;
+    }
 `;
-const PATCHED_RIGHT = `      while (rightTrace !== null && ((rightTrace !== right && rightTrace.redone !== null) || /** @type {AbstractType<any>} */ (rightTrace.parent)._item !== parentItem)) {
+
+export const LIBRARY_RIGHT = rightLoop(
+  "/** @type {AbstractType<any>} */ (rightTrace.parent)._item !== parentItem",
+);
+/** Our code before #5192, which an install that keeps the package still has. */
+const EARLIER_RIGHT = rightLoop(
+  "((rightTrace !== right && rightTrace.redone !== null) || /** @type {AbstractType<any>} */ (rightTrace.parent)._item !== parentItem)",
+);
+
+/** Following copies to what stands right could cut `left` in two, and the words landed before its last letters (#5192). */
+const PATCHED_RIGHT = `    right = left === null ? parentType._start : left.right;
 `;
 
 export const LIBRARY_BROUGHT_BACK = `      itemsToRedo.forEach(struct => {
@@ -94,11 +118,11 @@ const PATCHED_BROUGHT_BACK = `      for (const { id, length } of Array.from(item
 `;
 
 const REPLACEMENTS = [
-  [START, REDONE_PIECES + START],
-  [LIBRARY_TAKEN_BACK, PATCHED_TAKEN_BACK],
-  [LIBRARY_LEFT, PATCHED_LEFT],
-  [LIBRARY_RIGHT, PATCHED_RIGHT],
-  [LIBRARY_BROUGHT_BACK, PATCHED_BROUGHT_BACK],
+  [REDONE_PIECES + START, START],
+  [PATCHED_TAKEN_BACK, LIBRARY_TAKEN_BACK],
+  [PATCHED_LEFT, LIBRARY_LEFT],
+  [PATCHED_RIGHT, LIBRARY_RIGHT, EARLIER_RIGHT],
+  [PATCHED_BROUGHT_BACK, LIBRARY_BROUGHT_BACK],
 ];
 
 const count = (text, part) => text.split(part).length - 1;
@@ -106,16 +130,18 @@ const count = (text, part) => text.split(part).length - 1;
 /** Sets our code in one build's text; "already" when it is ours. */
 export function patchBuild(text) {
   const lf = text.replace(/\r\n/g, "\n");
-  if (REPLACEMENTS.every(([, ours]) => count(lf, ours) === 1)) return { status: "already", text };
   let patched = lf;
-  for (const [library, ours] of REPLACEMENTS) {
-    if (count(lf, library) !== 1 || count(lf, ours) !== 0) {
+  for (const [ours, ...theirs] of REPLACEMENTS) {
+    if (count(patched, ours) === 1) continue;
+    const found = theirs.filter((each) => count(patched, each) > 0);
+    if (found.length !== 1 || count(patched, found[0]) !== 1 || count(patched, ours) !== 0) {
       throw new Error(
         `yjs's code for #5189 isn't the library's own ${VERSION} code: look at it, then update patches/yjs.mjs.`,
       );
     }
-    patched = patched.replace(library, () => ours);
+    patched = patched.replace(found[0], () => ours);
   }
+  if (patched === lf) return { status: "already", text };
   return { status: "patched", text: lf === text ? patched : patched.replace(/\n/g, "\r\n") };
 }
 
