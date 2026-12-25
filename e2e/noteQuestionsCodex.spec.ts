@@ -227,8 +227,8 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
         await expect(card.getByTestId("own-ask-suggested")).toHaveText("Don’t ask again anywhere");
       }
       const answers = card.getByTestId("own-ask-answers");
-      // How the answers are laid depends on how wide the system's font is, and Windows' is narrower.
-      if (process.platform !== "win32") {
+      // How the answers are laid depends on how wide the system's font is: these are Linux's.
+      if (process.platform === "linux") {
         await expect
           .poll(() =>
             answers.evaluate((row) =>
