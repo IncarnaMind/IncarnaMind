@@ -55,3 +55,7 @@ export const signInUnreadable = (provider: string, cause: unknown) =>
 /** The store is only held by another program, so its sign-ins are still there. */
 export const isSignInStoreHeld = (error: unknown): boolean =>
   error instanceof SignInStoreUnreadableError && isHeldToRead(error.cause);
+
+/** It can't be read now or later, as a store that is only held can. */
+export const isSignInLost = (error: unknown): boolean =>
+  isSignInUnreadable(error) && !isSignInStoreHeld(error);
