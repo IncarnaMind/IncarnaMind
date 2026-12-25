@@ -107,6 +107,14 @@ export function apiLifecycle(
           reason: unsavedReason(error),
         });
       }
+      try {
+        documents.endReading();
+      } catch (error) {
+        (adapters.log ?? silentLogger).error("documents.sessionEndSaveFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+          reason: unsavedReason(error),
+        });
+      }
       return unsaved.atEnd();
     },
     systemAwake: () => {

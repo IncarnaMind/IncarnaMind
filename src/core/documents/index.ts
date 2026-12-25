@@ -937,6 +937,7 @@ export function createDocuments(options: DocumentsOptions) {
   const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
     ...(unasked && row.processing_version > 0 && { unasked: true as const }),
+    ...(stoppedOnce(row.status, row.failure_reason) && { alone: true as const }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -956,6 +957,17 @@ export function createDocuments(options: DocumentsOptions) {
           ? { reader: textRecognition.reader, keep: null }
           : null,
   });
+
+  /**
+   * The app ends in good order: a Document being read goes on at the next start. One still
+   * "extracting" then is one whose reading may have stopped the app (see `unfinished`).
+   */
+  const endReading = () =>
+    db.run(
+      `UPDATE documents SET status = 'queued', updated_at = ?
+       WHERE deleted_at IS NULL AND status = 'extracting'`,
+      [now()],
+    );
 
   const setStatus = (id: string, status: DocumentStatus) =>
     db.run("UPDATE documents SET status = ?, updated_at = ? WHERE id = ?", [status, now(), id]);
@@ -2538,13 +2550,12 @@ export function createDocuments(options: DocumentsOptions) {
     row.processing_version <
       (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
         PROCESSING_VERSION) && indexedStatus(row) !== null;
-  const cutOff: DocumentRow[] = [];
   for (const row of unfinished) {
     if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
     if (row.status === "extracting") {
       if (!rereadForNewerPipeline(row)) {
-        // Read again by itself once (#5195). Stopped a second time, it may be what stops the app,
-        // and could at every start: it waits for Retry.
+        // Read again by itself once, alone, so that a second stop names the file at fault (#5195):
+        // that one could stop the app at every start, so it waits for Retry.
         const again = !stoppedOnce(row.status, row.failure_reason);
         db.run(
           `UPDATE documents SET status = ?, failure_reason = 'app-stopped',
@@ -2556,18 +2567,17 @@ export function createDocuments(options: DocumentsOptions) {
             row.id,
           ],
         );
-        if (again) cutOff.push(row);
-        continue;
+        if (!again) continue;
+        Object.assign(row, { status: "queued", failure_reason: "app-stopped" });
+      } else {
+        db.run("UPDATE documents SET status = 'queued', updated_at = ? WHERE id = ?", [
+          now(),
+          row.id,
+        ]);
       }
-      db.run("UPDATE documents SET status = 'queued', updated_at = ? WHERE id = ?", [
-        now(),
-        row.id,
-      ]);
     }
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
-  // After the others, so one that does stop the app holds up nothing else.
-  for (const row of cutOff) if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
   for (const { documentId } of stillReading.all()) {
     const row = find(documentId);
@@ -4524,6 +4534,8 @@ export function createDocuments(options: DocumentsOptions) {
 
     closing: (): Promise<void> | null => library.closing(),
 
+    endReading,
+
     close(): void {
       closed = true;
       chunkedRecorder.cancelAll();
@@ -4541,14 +4553,8 @@ export function createDocuments(options: DocumentsOptions) {
       processor.close();
       refusedReads.close();
       reading.close();
-      // Closed in good order, a Document being read is read again at the next start; one
-      // still "extracting" then is one whose reading stopped the app (see `unfinished`).
       cleanupStagedOnClose(db, now, textCopies.forget);
-      db.run(
-        `UPDATE documents SET status = 'queued', updated_at = ?
-         WHERE deleted_at IS NULL AND status = 'extracting'`,
-        [now()],
-      );
+      endReading();
     },
   };
 }

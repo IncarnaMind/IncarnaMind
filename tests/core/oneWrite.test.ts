@@ -1,7 +1,8 @@
 /** What is one change to the User is one write: a stop leaves all of it or none (#5195). */
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type { Core } from "../../src/core";
+import { type Core, MIND_SETTINGS_FIELD } from "../../src/core";
+import { mindStyleOf } from "../../src/shared/mindStyle";
 import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -9,6 +10,8 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { note, writeMind } from "../helpers/minds";
 import { type Stop, stopsDuring } from "../helpers/stops";
 
 const paths = async (core: Core) => (await core.listDocuments()).map(({ path }) => path).sort();
@@ -97,6 +100,39 @@ describe("A change the app is stopped in", { timeout: 60_000 }, () => {
           ["Tides", "Harbour"],
         ],
       },
+    ]);
+  });
+
+  // protects=a new Note and a Note's copy are there whole or not at all after a stop; fails_when=its words, or its style, are stored in a write after the one that made it
+  test("a new Note, and a copy of it, are there whole or not at all", async () => {
+    const dataDir = await createTempDataFolder();
+    const keychain = createMemoryKeychain();
+    const core = startCore(dataDir, { keychain });
+    const large = { font: "serif", size: "large" } as const;
+    await core.updateSettings({ user: { newMindStyle: large } });
+    const notes = async (next: Core) => {
+      const all = [];
+      for (const { id, title } of await next.listMinds()) {
+        const { doc, blocks } = await connectToMind(next, id);
+        all.push([title, blocks.toJSON(), mindStyleOf(doc.getMap(MIND_SETTINGS_FIELD)).size]);
+      }
+      return all.sort();
+    };
+
+    const making = await stopsDuring(dataDir, keychain, () => core.createMind({ title: "Fees" }));
+    const made = ["Fees", expect.any(String), "large"];
+    expect(await found(making, notes)).toEqual([[], [made]]);
+    const [fees] = await core.listMinds();
+    if (!fees) throw new Error("No Note was made.");
+    const client = await connectToMind(core, fees.id);
+    writeMind(client, [note("The fee is 4 crowns.")]);
+    await client.settled();
+    const copying = await stopsDuring(dataDir, keychain, () => core.duplicateMind(fees.id));
+    core.close();
+    const whole = (title: string) => [title, expect.stringContaining("4 crowns"), "large"];
+    expect(await found(copying, notes)).toEqual([
+      [whole("Fees")],
+      [whole("Fees (copy)"), whole("Fees")],
     ]);
   });
 });

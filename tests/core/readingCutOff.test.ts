@@ -1,9 +1,14 @@
-import { rename, stat, writeFile } from "node:fs/promises";
+import { cp, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
-import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
+import {
+  createMemoryKeychain,
+  createTempDataFolder,
+  NO_MODEL_FILES,
+  startCore,
+} from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -16,6 +21,7 @@ import {
 import { docxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 import { pptxOf } from "../helpers/pptx";
+import { scanPdf, slowRecognizer } from "../helpers/slowScans";
 import { stopsDuring } from "../helpers/stops";
 
 const slide = (text: string) =>
@@ -176,5 +182,88 @@ describe("An edited file whose reading was cut off (#4952)", { timeout: 60_000 }
     });
     await again.reconcileDocuments();
     expect([...read]).toEqual([]);
+  });
+});
+
+describe("A file being read as the app ends (#5195)", { timeout: 60_000 }, () => {
+  /** The app, whose reader of scanned pages reads none until `release`. */
+  async function reading(dataDir: string, files: readonly string[] = []) {
+    const slow = slowRecognizer();
+    const core = startCore(dataDir, {
+      textRecognizer: slow.recognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+      scansAtOnce: 2,
+    });
+    if (files.length > 0) await core.addDocuments([...files]);
+    return { core, release: slow.release };
+  }
+  const stateOf = (documents: readonly Document[]) =>
+    Object.fromEntries(
+      documents.map(({ name, status, failure }) => [name, failure?.reason ?? status]),
+    );
+  const states = (core: Core, expected: Record<string, string>) =>
+    waitForDocuments(core, (all) => expect(stateOf(all)).toEqual(expected));
+  /** What the next start finds if the process ends now: its files, copied as they are. */
+  async function endedNow(dataDir: string): Promise<string> {
+    const next = await createTempDataFolder();
+    await cp(dataDir, next, { recursive: true, filter: (path) => !path.endsWith("-shm") });
+    return next;
+  }
+
+  // protects=only an end nobody asked for counts against a file: quits and the system's shutdown never do, however many, a first crash has it read again and a second marks it failed; fails_when=an orderly end leaves it as one that stopped the app, or a crash is forgotten at a quit after it.
+  test("goes on after every quit and shutdown, and after one crash, not after two", async () => {
+    const folder = await createSourceFolder();
+    const file = await writeSourceFile(folder, "Lease.pdf", scanPdf());
+    let dataDir = await createTempDataFolder();
+    let files = [file];
+    const run = async (end: (core: Core) => void) => {
+      const { core } = await reading(dataDir, files);
+      files = [];
+      await states(core, { Lease: "extracting" });
+      end(core);
+      dataDir = await endedNow(dataDir);
+      core.close();
+    };
+    const quit = (core: Core) => core.close();
+    const shutDown = (core: Core) => core.sessionEnding();
+    const crash = () => undefined;
+
+    for (const end of [quit, shutDown, shutDown, crash, quit, shutDown]) await run(end);
+    const kept = await endedNow(dataDir);
+    const again = await reading(kept);
+    again.release();
+    await states(again.core, { Lease: "ready" });
+    again.core.close();
+
+    await run(crash);
+    const { core } = await reading(dataDir);
+    await states(core, { Lease: "app-stopped" });
+    core.close();
+  });
+
+  // protects=files read together when the app crashed are read again one after another, after the others, so a second crash fails only the one at fault; fails_when=two of them are read at once, or before a file that was waiting; no_claim=a file added while one of them is read.
+  test("several cut off together are read again one at a time, after the others", async () => {
+    const dataDir = await createTempDataFolder();
+    const folder = await createSourceFolder();
+    const files = [];
+    for (const name of ["A.pdf", "B.pdf", "C.pdf"])
+      files.push(await writeSourceFile(folder, name, scanPdf()));
+    const first = await reading(dataDir, files);
+    await states(first.core, { A: "extracting", B: "extracting", C: "queued" });
+    const crashed = await endedNow(dataDir);
+    first.core.close();
+
+    const second = await reading(crashed);
+    await states(second.core, { A: "queued", B: "queued", C: "extracting" });
+    const order: string[] = [];
+    second.core.on("document.status", ({ name, status }) => {
+      if (order.at(-1) !== `${name} ${status}`) order.push(`${name} ${status}`);
+    });
+    second.release();
+    await states(second.core, { A: "ready", B: "ready", C: "ready" });
+    const at = (entry: string) => order.indexOf(entry);
+    expect(at("C ready")).toBeLessThan(at("A extracting"));
+    expect(at("A ready")).toBeLessThan(at("B extracting"));
+    second.core.close();
   });
 });
