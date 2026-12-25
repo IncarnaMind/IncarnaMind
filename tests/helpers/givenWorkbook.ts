@@ -109,6 +109,7 @@ export function givenWorkbook(rng: Random): GivenSheets {
     const merges: string[] = [];
     const columnsHidden: number[] = [];
     let filter = "";
+    let filtered = { from: 0, to: -1 };
 
     const put = (row: number, column: number, xml: string) => {
       const cellsOfRow = grid.get(row) ?? new Map<number, string>();
@@ -288,12 +289,13 @@ export function givenWorkbook(rng: Random): GivenSheets {
         const how = pick(["hand", "filter", "group"] as const);
         if (!rowAttributes.has(at)) {
           rowAttributes.set(at, ` hidden="1"${how === "group" ? ' outlineLevel="1"' : ""}`);
-          // A later table's rows stand below the range of the sheet's one filter.
-          if (how === "hand" || (how === "filter" && filter !== ""))
+          const outside = at < filtered.from || at > filtered.to;
+          if (outside && (how === "hand" || (how === "filter" && filter !== "")))
             hiddenRows[sheet] = [...(hiddenRows[sheet] ?? []), at];
           if (how === "filter" && filter === "") {
             // A file doesn't say which rows of a filtered table were hidden by hand.
             hiddenRows[sheet] = (hiddenRows[sheet] ?? []).filter((r) => r < headRow || r > last);
+            filtered = { from: headRow, to: last };
             filter = `<autoFilter ref="${ref(headRow, left)}:${ref(last, left + width)}"><filterColumn colId="0"><filters><filter val="x"/></filters></filterColumn></autoFilter>`;
           }
         }

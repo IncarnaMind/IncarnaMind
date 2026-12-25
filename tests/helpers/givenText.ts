@@ -114,7 +114,9 @@ export function lineFindings(
   for (const [index, each] of read.entries())
     if (!used.has(index))
       found.push({ fault: "extra", how: "", where: each.at, given: "", read: each.text });
+  const again = new Set(lines.flatMap(({ text }) => figuresOf(text)));
   for (const { text, how } of leftOut) {
+    if (again.has(text)) continue;
     // "67,000" also ends the longer figure "57,567,000".
     const said = read.find((each) =>
       each.text.replaceAll(/\d{1,3}(?:,\d{3}){2,}(?!\d)/g, "").includes(text),

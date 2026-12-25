@@ -22,7 +22,9 @@ export const GIVEN_NUMBERING = NUMBERING.replace(
 );
 
 /** Headings as an English Word names their styles, and as a Chinese one does ("1", "2", "3"). */
-export const GIVEN_STYLES = `${STYLES}${[1, 2, 3]
+export const GIVEN_STYLES = `<w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault></w:docDefaults>${STYLES}${[
+  1, 2, 3,
+]
   .map(
     (at) =>
       `<w:style w:type="paragraph" w:styleId="${at}"><w:name w:val="heading ${at}"/><w:basedOn w:val="Normal"/></w:style>`,

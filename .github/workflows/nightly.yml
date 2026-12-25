@@ -331,7 +331,7 @@ jobs:
       - run: npm ci
       - uses: ./.github/actions/apt-install
         with:
-          packages: libreoffice-writer libreoffice-calc poppler-utils fonts-noto-cjk
+          packages: libreoffice-writer libreoffice-calc poppler-utils fonts-noto-cjk hyphen-en-us
       - run: GIVEN_FILES="$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000)):400" npx vitest run tests/core/givenFiles.test.ts
         env:
           SHARD: ${{ matrix.shard }}
