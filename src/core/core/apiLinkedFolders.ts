@@ -1,3 +1,4 @@
+import type { AddedLinkedFolder, LinkedFolder } from "../api";
 import { isRecord } from "../errors";
 import { parseSearchScope } from "../scope";
 import type { Stage36 } from "./setupFinalWiring";
@@ -48,7 +49,6 @@ export function apiLinkedFolders(
     batches,
     bindLinkedAgain,
     bindFolderOnDisk,
-    db,
     documents,
     examples,
     fileUnder,
@@ -77,33 +77,34 @@ export function apiLinkedFolders(
       const bindings = new Map(
         before.map((each) => [each.id, library.boundToLinkedFolder(each.id, each.folderId)]),
       );
-      const linked = await documents.linkedFolders.add(path);
-      const known = before.some((each) => each.id === linked.id);
       // Linking makes its Folder at once, inside the one it was dropped on (#3613).
-      const { bound, merged } = known
-        ? { bound: null, merged: [] }
-        : db.transaction(() => {
-            bindLinkedAgain(linked, dropped);
-            const regrouped = rebindMerged(before, bindings, linked);
-            // Undo of an unlink links it again into the Folder it had, as it was.
-            const kept =
-              rebind !== null &&
-              (library.folders().some((each) => each.id === rebind) || restoreRemoved(rebind));
-            const made = kept
-              ? {
-                  folder: library.bind(rebind, linked.folderId),
-                  filed: fileUnder([linked.folderId]),
-                }
-              : bindFolderOnDisk(
-                  linked.folderId,
-                  // The Folder it was dropped on, deleted while the folder was linked: at the top level.
-                  dropped !== null && library.folders().some((each) => each.id === dropped)
-                    ? dropped
-                    : null,
-                );
-            nestMerged(regrouped, made.folder.id);
-            return { bound: made, merged: regrouped };
-          });
+      const bind = (linked: LinkedFolder): Pick<AddedLinkedFolder, "bound" | "merged"> => {
+        bindLinkedAgain(linked, dropped);
+        const regrouped = rebindMerged(before, bindings, linked);
+        // Undo of an unlink links it again into the Folder it had, as it was.
+        const kept =
+          rebind !== null &&
+          (library.folders().some((each) => each.id === rebind) || restoreRemoved(rebind));
+        const made = kept
+          ? {
+              folder: library.bind(rebind, linked.folderId),
+              filed: fileUnder([linked.folderId]),
+            }
+          : bindFolderOnDisk(
+              linked.folderId,
+              // The Folder it was dropped on, deleted while the folder was linked: at the top level.
+              dropped !== null && library.folders().some((each) => each.id === dropped)
+                ? dropped
+                : null,
+            );
+        nestMerged(regrouped, made.folder.id);
+        return { bound: made, merged: regrouped };
+      };
+      let folders: ReturnType<typeof bind> = { bound: null, merged: [] };
+      const linked = await documents.linkedFolders.add(path, false, (added) => {
+        folders = bind(added);
+      });
+      const known = folders.bound === null;
       // Its first scan only starts adding Documents once this has returned. They are filed as they
       // are found, in the Folder bound to them then (ADR-0030), never by the batch (#3613).
       const batchId = batches.begin(known ? dropped : null);
@@ -111,7 +112,7 @@ export function apiLinkedFolders(
       if (known) batches.done(batchId);
       else batches.linking(batchId, linked);
       usageData.record({ event: "folder_linked", fields: {} });
-      return { ...linked, batchId, bound, merged };
+      return { ...linked, batchId, ...folders };
     },
     listLinkedFolders: async () => documents.linkedFolders.list(),
     listUnreadFiles: async (scope) => unreadFor({ kind: "all", scope: parseSearchScope(scope) }),

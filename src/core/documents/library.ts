@@ -95,7 +95,7 @@ import {
   savedAgain,
   suggestLayout,
 } from "./libraryHelpers";
-import { FILE_COLUMNS, type FileRow, type LibraryOptions } from "./libraryTypes";
+import { FILE_COLUMNS, type FileExchange, type FileRow, type LibraryOptions } from "./libraryTypes";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { createLinkedAgain } from "./linkedAgain";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
@@ -462,6 +462,8 @@ export function createLibrary(options: LibraryOptions) {
     return current !== undefined && !current.paused && current.path === owner.path;
   };
 
+  type StoredFile = { id: string; linkedFolderId: string | null };
+
   /** Records what changed about a Document; the pass pushes it once at the end. */
   interface Changes {
     announced: Set<string>;
@@ -765,16 +767,19 @@ export function createLibrary(options: LibraryOptions) {
     seen: { size: number; identity: FileIdentity | null; newVersion: boolean },
     changes: Changes,
     handedCopy = false,
+    exchange?: FileExchange,
   ): Promise<boolean> {
     const current = documentById(row.id);
     const there = documentAt(file.path);
-    if (!current || current.path !== row.path || (there && there.id !== row.id)) return false;
+    if (!current || current.path !== row.path) return false;
+    if (there && there.id !== row.id && there.id !== exchange?.replacing) return false;
     const place = placeOf(file.path, file.owner, file.vaultRoot);
     // A name that was the file's name follows the file; one the User chose stays.
     const chosen = nameOnOneLine(row.name) !== nameFromPath(row.path);
     const name = chosen ? row.name : nameFromPath(file.path);
     // One write, as in `checkKnown` (#4952).
     const queue = writePlace(current, place, () => {
+      exchange?.before?.();
       db.run(
         `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
            size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
@@ -793,6 +798,7 @@ export function createLibrary(options: LibraryOptions) {
       changes.announced.add(row.id);
       noteMoved(row, place, changes);
       if (name !== row.name) hooks.renamed(row.id);
+      exchange?.after?.();
       return seen.newVersion || current.status === "queued"
         ? hooks.toProcess(row.id, seen.newVersion)
         : undefined;
@@ -878,32 +884,31 @@ export function createLibrary(options: LibraryOptions) {
     const there = documentAt(file.path);
     if (there) return there.id;
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
-    const place = placeOf(file.path, file.owner, file.vaultRoot);
-    const id = randomUUID();
-    const at = now();
-    db.transaction(() =>
-      insertDocumentRow(db, {
-        id,
-        contentHash: hashed.contentHash,
-        name: nameFromPath(file.path),
-        kind: file.kind,
-        size: hashed.size,
-        path: file.path,
-        place: placeValues(place),
-        mtimeMs: file.mtimeMs,
-        identity: identityValues(identity),
-        at,
-      }),
-    );
-    hashedAtMs.set(id, hashStartMs);
-    stored(id, place.linkedFolderId, changes);
-    return id;
+    const made = db.transaction(() => insertFound(file, hashed, identity, hashStartMs, changes));
+    stored(made, changes);
+    return made.id;
   }
 
-  function stored(id: string, linkedFolderId: string | null, changes: Changes): void {
-    // Filed before it is announced: the window hears of its Folder first, so a Document added into
-    // one never shows under Not in a Folder on the way (#1741).
+  /**
+   * Stores a new file's Document, in the caller's transaction. Filed in the same write, so a stop
+   * can't leave it outside its Folder (#5195), and before it is announced: the window hears of its
+   * Folder first, so a Document added into one never shows under Not in a Folder on the way (#1741).
+   */
+  function insertFound(
+    file: Found,
+    hashed: { contentHash: string; size: number },
+    identity: FileIdentity | null,
+    hashStartMs: number,
+    changes: Changes,
+  ): StoredFile {
+    const place = placeOf(file.path, file.owner, file.vaultRoot);
+    const id = insertDocumentRow(db, file, hashed, identity, place, now());
+    hashedAtMs.set(id, hashStartMs);
     (changes.added ?? hooks.added)(id);
+    return { id, linkedFolderId: place.linkedFolderId };
+  }
+
+  function stored({ id, linkedFolderId }: StoredFile, changes: Changes): void {
     hooks.announce(id);
     hooks.toProcess(id)();
     if (linkedFolderId) changes.folders.add(linkedFolderId);
@@ -1210,24 +1215,10 @@ export function createLibrary(options: LibraryOptions) {
         },
         insertInTransaction: (file, hashed, identity) => {
           if (!ownerStillActive(file.owner) || documentAt(file.path)) return null;
-          const place = placeOf(file.path, file.owner, file.vaultRoot);
-          const id = randomUUID();
-          insertDocumentRow(db, {
-            id,
-            contentHash: hashed.contentHash,
-            name: nameFromPath(file.path),
-            kind: file.kind,
-            size: hashed.size,
-            path: file.path,
-            place: placeValues(place),
-            mtimeMs: file.mtimeMs,
-            identity: identityValues(identity),
-            at: now(),
-          });
-          hashedAtMs.set(id, batchHashStartMs.get(file.path) ?? Date.now());
-          return { id, linkedFolderId: place.linkedFolderId };
+          const hashStartMs = batchHashStartMs.get(file.path) ?? Date.now();
+          return insertFound(file, hashed, identity, hashStartMs, changes);
         },
-        onCommitted: ({ id, linkedFolderId }) => stored(id, linkedFolderId, changes),
+        onCommitted: (made) => stored(made, changes),
         onBatchDone: (batch) => {
           announceBack(changes);
           const owners = new Set<string>();
@@ -1466,8 +1457,14 @@ export function createLibrary(options: LibraryOptions) {
      * one around others takes their place. The Documents already inside it,
      * theirs and files added on their own, are its at once, keeping their ids. `appsOwn`: a folder
      * the app made in the data folder and links itself (the examples'), which the User can't link.
+     * `written` runs in the same transaction, for what must be there with the link or not at all,
+     * as the Folder bound to it (#5195).
      */
-    async add(input: unknown, appsOwn = false): Promise<LinkedFolder> {
+    async add(
+      input: unknown,
+      appsOwn = false,
+      written?: (linked: LinkedFolder) => void,
+    ): Promise<LinkedFolder> {
       const path = await resolveFolder(input, appsOwn);
       const linked = liveFolders();
       const outer = ownerOf(path, linked);
@@ -1475,7 +1472,10 @@ export function createLibrary(options: LibraryOptions) {
       const at = now();
       const unlinked = linkedAgain.folderAt(path);
       const id = unlinked ?? randomUUID();
+      const isIts = (at: string) => appsOwn || !inAppsFolder(at);
+      const merged = linked.filter((row) => isInside(path, row.path) && isIts(row.path));
       const taken: string[] = [];
+      let foldersChanged = false;
       db.transaction(() => {
         if (unlinked) linkedAgain.link(unlinked, at);
         else
@@ -1483,13 +1483,7 @@ export function createLibrary(options: LibraryOptions) {
             `INSERT INTO linked_folders (id, path, created_at, updated_at) VALUES (?, ?, ?, ?)`,
             [id, path, at, at],
           );
-        for (const inner of linked.filter(
-          (row) => isInside(path, row.path) && (appsOwn || !inAppsFolder(row.path)),
-        )) {
-          stopWatcher(inner.id);
-          statuses.delete(inner.id);
-          onlineOnly.delete(inner.id);
-          unsupported.delete(inner.id);
+        for (const inner of merged) {
           db.run("UPDATE linked_folders SET deleted_at = ?, updated_at = ? WHERE id = ?", [
             at,
             at,
@@ -1501,12 +1495,19 @@ export function createLibrary(options: LibraryOptions) {
         if (!owner) return;
         // Taken now rather than at its first scan, so unlinking it straight away takes them too.
         for (const document of documentsUnder(path)) {
-          if (!appsOwn && inAppsFolder(document.path)) continue;
+          if (!isIts(document.path)) continue;
           movePlace(document, owner, at);
           taken.push(document.id);
         }
+        foldersChanged = taken.length > 0 && syncFolders(id);
+        written?.(toLinkedFolder(owner));
       });
-      const foldersChanged = taken.length > 0 && syncFolders(id);
+      for (const inner of merged) {
+        stopWatcher(inner.id);
+        statuses.delete(inner.id);
+        onlineOnly.delete(inner.id);
+        unsupported.delete(inner.id);
+      }
       if (taken.length > 0) hooks.moved(taken);
       if (foldersChanged) hooks.foldersChanged();
       statuses.set(id, "scanning");
@@ -1874,7 +1875,7 @@ export function createLibrary(options: LibraryOptions) {
      * Document is gone or in a Linked folder, or the file is another Document, in a
      * Linked folder, of another kind, or unreadable.
      */
-    newVersionFrom(documentId: string, path: string): Promise<boolean> {
+    newVersionFrom(documentId: string, path: string, exchange?: FileExchange): Promise<boolean> {
       begin();
       return (async () => {
         const row = documentById(documentId);
@@ -1888,7 +1889,10 @@ export function createLibrary(options: LibraryOptions) {
         } catch {
           return false;
         }
-        if (closed || !info || documentAt(real) || ownerOf(real)) return false;
+        const there = documentAt(real);
+        if (closed || !info || (there && there.id !== exchange?.replacing) || ownerOf(real)) {
+          return false;
+        }
         let hashed: Awaited<ReturnType<typeof hashFile>>;
         try {
           hashed = await hashFile(real);
@@ -1911,9 +1915,8 @@ export function createLibrary(options: LibraryOptions) {
           newVersion: hashed.contentHash !== row.content_hash,
         };
         if (closed) return false;
-        const moved = await relocate(row, file, seen, changes);
-        if (closed) return false;
-        finish(changes, new Set());
+        const moved = await relocate(row, file, seen, changes, false, exchange);
+        if (!closed) finish(changes, new Set());
         return moved;
       })().finally(end);
     },

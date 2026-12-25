@@ -124,7 +124,7 @@ import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
-import type { LibraryHooks, LibraryOptions } from "./libraryTypes";
+import type { FileExchange, LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
 import { METADATA_CURRENT_SINCE, METADATA_VERSION } from "./metadataVersion";
 import {
@@ -3532,7 +3532,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /** See the library's `newVersionFrom`: a newer draft of a Word file imported before (#720). */
-    newVersionFrom: (documentId: string, path: string) => library.newVersionFrom(documentId, path),
+    newVersionFrom: (documentId: string, path: string, exchange?: FileExchange) =>
+      library.newVersionFrom(documentId, path, exchange),
 
     /**
      * Adds a file IncarnaMind saved in the data folder, a web page's snapshot
