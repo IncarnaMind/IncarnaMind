@@ -6,7 +6,12 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import { heldByAnotherProcess, openDatabase } from "../../src/core/storage";
 import { wordImportProgressOf } from "../../src/shared/wordFiles";
-import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import {
+  createTempDataFolder,
+  queryDatabase,
+  startCore,
+  watchFoldersForReal,
+} from "../helpers/core";
 import { shortRests } from "../helpers/fullDisk";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -22,6 +27,18 @@ function lock(file: string): () => void {
   });
   other.exec("BEGIN IMMEDIATE");
   return () => other.close();
+}
+
+/** The longest the app has given nothing else a turn, in milliseconds. */
+function standing(): () => number {
+  let last = performance.now();
+  let longest = 0;
+  const beat = setInterval(() => {
+    longest = Math.max(longest, performance.now() - last);
+    last = performance.now();
+  }, 20);
+  onTestFinished(() => clearInterval(beat));
+  return () => longest;
 }
 
 function refused(write: () => unknown): { byLock: boolean; ms: number } {
@@ -108,17 +125,11 @@ test("a Word file being taken in waits for another program without holding the a
   const client = await connectToMind(core, result.mind.id);
   const free = lock(join(dataDir, DATABASE_FILE));
   const taken = () => readMind(client).childCount;
-  let last = performance.now();
-  let longest = 0;
-  const beat = setInterval(() => {
-    longest = Math.max(longest, performance.now() - last);
-    last = performance.now();
-  }, 20);
-  onTestFinished(() => clearInterval(beat));
+  const stood = standing();
   await new Promise((resolve) => setTimeout(resolve, 2_500));
   expect(taken()).toBeLessThan(lines.length);
   expect(await core.unsavedChanges()).toBeNull();
-  expect(longest).toBeLessThan(4_000);
+  expect(stood()).toBeLessThan(4_000);
   free();
   await expect.poll(() => wordImportProgressOf(client.doc), { timeout: 20_000 }).toBeNull();
   const read = (readMind(client).toJSON().content ?? []) as { content?: { text?: string }[] }[];
@@ -180,3 +191,29 @@ test("files that wait to be read open while another program holds the database",
   free();
   await expect.poll(() => statuses(core), { timeout: 20_000 }).toEqual(read);
 });
+
+// protects=a folder's new files are taken in once another program lets go of the database, the app going on meanwhile; fails_when=each try to take them in holds the app for five seconds, or one is never read
+test("a folder's new files wait for another program without holding the app", async () => {
+  const folder = await createTempDataFolder();
+  const dataDir = await createTempDataFolder();
+  watchFoldersForReal();
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  await core.addLinkedFolder(folder);
+  const free = lock(join(dataDir, DATABASE_FILE));
+  const stood = standing();
+  const names = Array.from({ length: 40 }, (_, at) => `Tides ${at + 1}`);
+  for (const name of names) await writeFile(join(folder, `${name}.md`), `# ${name}\n\nHigh.\n`);
+  await new Promise((resolve) => setTimeout(resolve, 8_000));
+  expect(await core.listDocuments()).toEqual([]);
+  expect(stood()).toBeLessThan(3_000);
+  free();
+  await expect
+    .poll(
+      async () => (await core.listDocuments()).filter((each) => each.status === "ready").length,
+      {
+        timeout: 30_000,
+      },
+    )
+    .toBe(names.length);
+}, 60_000);

@@ -244,7 +244,7 @@ export function apiMinds(
         };
       }
       await wordImports.convertParts(mind.id);
-      unlessRefused(db, () => rebuildFigureRetention(mind.id));
+      unlessRefused(db, "Tidying a Note as it opened", () => rebuildFigureRetention(mind.id));
       settleUnfinished(mind.id);
       return { mind, access: prepared.access, state: content.state(mind.id) };
     },

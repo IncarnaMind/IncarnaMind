@@ -97,12 +97,18 @@ export function createFilePlaces(options: {
    * Writes the vaults that came or went, a few notes at a time: one can hold a Library's worth.
    * Derived on each computer, like `path`, so updated_at is left alone.
    */
-  async function writeVaults(changes: readonly VaultChange[]): Promise<void> {
+  async function writeVaults({
+    vaults,
+    write,
+  }: {
+    vaults: readonly VaultChange[];
+    write: (batch: () => void) => void;
+  }): Promise<void> {
     const written = new Map<string, string[]>();
     try {
-      for (let from = 0; from < changes.length && !isClosed(); from += VAULT_NOTES_AT_ONCE) {
-        db.transaction(() => {
-          for (const { row, vaultRoot } of changes.slice(from, from + VAULT_NOTES_AT_ONCE)) {
+      for (let from = 0; from < vaults.length && !isClosed(); from += VAULT_NOTES_AT_ONCE) {
+        const batch = () => {
+          for (const { row, vaultRoot } of vaults.slice(from, from + VAULT_NOTES_AT_ONCE)) {
             const folder = row.linked_folder_id;
             const there = db.get(
               `SELECT 1 FROM documents
@@ -116,7 +122,8 @@ export function createFilePlaces(options: {
             if (ids) ids.push(row.id);
             else written.set(folder, [row.id]);
           }
-        });
+        };
+        write(() => db.transaction(batch));
         await new Promise((resolve) => setImmediate(resolve));
       }
     } finally {

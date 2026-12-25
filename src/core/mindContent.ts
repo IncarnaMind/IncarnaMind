@@ -436,7 +436,7 @@ export function createMindContent(
         }
       }
       const mind = adopt(mindId, doc, rows, singleRow);
-      unlessRefused(db, () => compactLoaded(mindId, mind));
+      unlessRefused(db, "Tidying a Note as it opened", () => compactLoaded(mindId, mind));
       return { access };
     },
 

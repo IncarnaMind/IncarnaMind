@@ -1990,7 +1990,7 @@ export function createDocuments(options: DocumentsOptions) {
       onlineOnly: onlineOnlyAt,
       added(id) {
         vectors.restoreDocument(id);
-        embedWithCurrentModel(true, [id]);
+        db.background(() => embedWithCurrentModel(true, [id]));
         announce(id, true);
       },
       log,
