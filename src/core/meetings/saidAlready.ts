@@ -1,6 +1,6 @@
 import { SPEAKER_ME } from "../../shared/speakers";
 import type { Cue } from "../documents/formats/vtt";
-import { repeats, wordsOf } from "./echoLines";
+import { isEcho, repeats, wordsOf } from "./echoLines";
 
 /** Whether `line` has the words of `part`, one after the other: the end of a line read once more. */
 function holds(line: string, part: string): boolean {
@@ -24,21 +24,30 @@ export function alreadySaid(cues: readonly Cue[], cue: Cue): boolean {
     const shared = Math.min(each.endMs, cue.endMs) - Math.max(each.startMs, cue.startMs);
     return (each.speaker === SPEAKER_ME) === (cue.speaker === SPEAKER_ME) && shared > length / 2;
   });
+  const length = cue.endMs - cue.startMs;
   const says = (text: string) => holds(text, cue.text) || repeats(cue.text, [text]);
-  if (sameTime.some((each) => says(each.text))) return true;
+  const isSaid = (each: Cue) => {
+    const shared = Math.min(each.endMs, cue.endMs) - Math.max(each.startMs, cue.startMs);
+    const past = length - (each.endMs - each.startMs);
+    return (
+      holds(each.text, cue.text) || (says(each.text) && (past < PAST_MS || shared > length / 2))
+    );
+  };
+  if (sameTime.some(isSaid)) return true;
   const said = sameTime.reduce((sum, each) => sum + each.endMs - each.startMs, 0);
   return (
     sameTime.length > 1 &&
-    cue.endMs - cue.startMs - said < PAST_MS &&
+    length - said < PAST_MS &&
     says(sameTime.map((each) => each.text).join(" "))
   );
 }
 
 /**
  * The lines that are a piece of `cue`, a stretch read again that starts before they do: a reading
- * that began in the middle of a sentence has only the end of it.
+ * that began in the middle of a sentence has only the end of it. An echo takes no line's place.
  */
 export function piecesOf(cue: Cue, cues: readonly Cue[]): Cue[] {
+  if (isEcho(cue, cues)) return [];
   return cues.filter((each) => {
     const shared = Math.min(each.endMs, cue.endMs) - Math.max(each.startMs, cue.startMs);
     return (

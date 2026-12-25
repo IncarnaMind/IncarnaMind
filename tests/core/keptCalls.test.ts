@@ -12,7 +12,7 @@ import { compare } from "../helpers/keptCalls/compare";
 import { KINDS, planOf } from "../helpers/keptCalls/plan";
 
 const SEED = Number(process.env.CALL_SEED ?? 5203);
-const CALLS = Number(process.env.CALLS ?? Object.keys(KINDS).length);
+const CALLS = Number(process.env.CALLS || Object.keys(KINDS).length);
 const MINUTES = process.env.CALL_MINUTES;
 /** A folder each call's numbers go to, for a round's sums. */
 const REPORT = process.env.CALL_REPORT;

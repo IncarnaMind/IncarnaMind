@@ -44,9 +44,9 @@ on:
         type: string
         default: "1"
       steps:
-        description: "walk: the steps of each seed; calls, call-window: the calls of each"
+        description: "walk: the steps of each seed, 300 if empty; calls (11), call-window (1): the calls of each"
         type: string
-        default: "300"
+        default: ""
       minutes:
         description: "calls: how long each lasts; empty for one and a half to five minutes"
         type: string

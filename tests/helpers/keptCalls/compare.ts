@@ -65,6 +65,23 @@ export function compare(kept: Kept): { found: Found[]; said: number } {
   };
 }
 
+type Stretch = { fromMs: number; toMs: number };
+
+/** What the app's log says happened to this call, and from when to when. */
+function logged(kept: Kept, event: string): (Stretch & { line: string })[] {
+  return kept.log
+    .filter((line) => line.includes(event) && line.includes(kept.meeting.id))
+    .map((line) => {
+      const field = (name: string) => Number(new RegExp(`"${name}":(\\d+)`).exec(line)?.[1] ?? 0);
+      const fromMs = field("atMs");
+      return { line, fromMs, toMs: fromMs + field("gapMs") + field("durationMs") };
+    });
+}
+
+/** The audio the full disk didn't take. */
+const notSaved = (kept: Kept) =>
+  logged(kept, "capture.audioLost").filter(({ line }) => line.includes('"denied"'));
+
 function held(kept: Kept): { found: Found[]; said: number } {
   const { words, heard, recorded, muted, readings, cues, gaps, meeting } = kept;
   const found: Found[] = [];
@@ -73,24 +90,16 @@ function held(kept: Kept): { found: Found[]; said: number } {
     add("not saved", 0, `${meeting.transcript?.state} ${meeting.transcript?.problem?.message}`);
   for (const { atMs, said } of kept.untrue) add("the screen", atMs, said);
 
-  const logged = (event: string) =>
-    kept.log
-      .filter((line) => line.includes(event))
-      .map((line) => {
-        const field = (name: string) => Number(new RegExp(`"${name}":(\\d+)`).exec(line)?.[1] ?? 0);
-        const fromMs = field("atMs");
-        return { line, fromMs, toMs: fromMs + field("gapMs") + field("durationMs") };
-      });
   // Where the engine was changed, or crashed and was started again.
-  const restarted = logged("capture.restarted");
-  const engineEdges = [...logged("capture.switched"), ...restarted].flatMap((each) => [
+  const restarted = logged(kept, "capture.restarted");
+  const engineEdges = [...logged(kept, "capture.switched"), ...restarted].flatMap((each) => [
     each.fromMs,
     each.toMs,
   ]);
   /** In a stretch a crash took of audio that couldn't be saved: under a second has no line. */
   const inShortLoss = (word: Word, ms: number) => {
-    const lost = logged("capture.audioLost")
-      .filter(({ line }) => line.includes(`"${word.source}"`) && line.includes('"denied"'))
+    const lost = notSaved(kept)
+      .filter(({ line }) => line.includes(`"${word.source}"`))
       .flatMap((part) =>
         restarted.map(({ fromMs, toMs }) => ({
           fromMs: Math.max(fromMs, part.fromMs),
@@ -98,7 +107,7 @@ function held(kept: Kept): { found: Found[]; said: number } {
         })),
       )
       .filter(({ fromMs, toMs }) => toMs > fromMs)
-      .reduce(addRange, [] as { fromMs: number; toMs: number }[]);
+      .reduce(addRange, [] as Stretch[]);
     return lost.some(
       ({ fromMs, toMs }) => toMs - fromMs < MIN_GAP_MS && fromMs - 250 <= ms && toMs + 250 >= ms,
     );
@@ -131,6 +140,7 @@ function held(kept: Kept): { found: Found[]; said: number } {
   );
   const unsaved = ({ at }: Word) => kept.unsaved.some(({ from, to }) => at >= from && at <= to);
   const readAs = readAgain(readings);
+  const wasRead = new Set(readings.flatMap((spoken) => spoken.map(({ id }) => id)));
   const times = new Map<number, number>();
   let last = 0;
   for (const [index, cue] of cues.entries()) {
@@ -217,12 +227,13 @@ function held(kept: Kept): { found: Found[]; said: number } {
     // second of it beside a gap has no line of its own.
     if (unsaved(word) && (within(MIN_GAP_MS) || inShortLoss(word, ms))) continue;
     const cut =
-      engineEdges.some((at) => Math.abs(at - ms - 70) < 130) ||
-      cues.some(
-        (cue) =>
-          sourceOf(cue) === word.source &&
-          (Math.abs(cue.startMs - ms - 70) < 130 || Math.abs(cue.endMs - ms - 70) < 130),
-      );
+      !wasRead.has(word.id) &&
+      (engineEdges.some((at) => Math.abs(at - ms - 70) < 130) ||
+        cues.some(
+          (cue) =>
+            sourceOf(cue) === word.source &&
+            (Math.abs(cue.startMs - ms - 70) < 130 || Math.abs(cue.endMs - ms - 70) < 130),
+        ));
     if (failedTwice.has(word.id) && inUnread(ms)) continue;
     const unread = kept.unread.includes(word);
     group(
@@ -329,15 +340,13 @@ function missed(kept: Kept, add: (fault: Fault, atMs: number, says: string) => v
     if (each.in.length === 0) continue;
     let at = each.source === "microphone" ? 0 : ((spoke && meetingMs(recorded, spoke.at)) ?? last);
     for (const { from, to } of [...each.in, { from: last, to: last }]) {
-      if (from - at >= MISSED_MS && from - at - shared(gaps, at, from) > MISSED_MS)
+      if (from - at >= MISSED_MS && from - at - covered(gaps, at, from) > MISSED_MS)
         add("no line says it is missing", at, `${each.source}: ${at} to ${from} ms`);
       at = Math.max(at, to);
     }
   }
   for (const gap of gaps) {
-    // While the disk was full, only what was read as it was said is left.
-    const unsaved = gap.reason === "uncaptured" && kept.unsaved.length > 0;
-    if (gap.reason === "muted" || gap.reason === "unread" || unsaved) continue;
+    if (gap.reason === "muted" || gap.reason === "unread") continue;
     const inAll = given.reduce(
       (whole, { in: own }) =>
         whole.flatMap((each) =>
@@ -350,14 +359,19 @@ function missed(kept: Kept, add: (fault: Fault, atMs: number, says: string) => v
         ),
       [{ from: gap.fromMs, to: gap.toMs }],
     );
-    const heardIn = inAll.reduce((sum, { from, to }) => sum + to - from, 0);
+    // While the disk was full, only what was read as it was said is left.
+    const lost = gap.reason === "uncaptured" ? notSaved(kept) : [];
+    const heardIn = inAll.reduce(
+      (sum, { from, to }) => sum + to - from - covered(lost, from, to),
+      0,
+    );
     if (heardIn > MISSED_MS)
       add("said to be missing, and it isn't", gap.fromMs, `${gap.reason} to ${gap.toMs} ms`);
   }
 }
 
-/** How much of a stretch the gaps cover. */
-function shared(gaps: Kept["gaps"], from: number, to: number): number {
+/** How much of a stretch these cover. */
+function covered(gaps: readonly Stretch[], from: number, to: number): number {
   let at = from;
   let sum = 0;
   for (const gap of gaps.toSorted((a, b) => a.fromMs - b.fromMs)) {

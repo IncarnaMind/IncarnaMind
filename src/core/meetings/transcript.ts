@@ -190,6 +190,8 @@ interface State extends Saved {
    * lines, what was left to transcribe, the speaker pass) ends without saving once this changes.
    */
   reopened: number;
+  /** The second tries under way, or the last ones (#5203). */
+  trying: Promise<void> | null;
   /** Its files couldn't be read at load: a rewrite of them would lose the lines they hold. */
   unreadable: boolean;
 }
@@ -371,6 +373,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       words: null,
       waitingFrom: null,
       reopened: 0,
+      trying: null,
       unreadable,
     };
     states.set(meetingId, state);
@@ -1504,7 +1507,9 @@ export function createTranscripts(options: TranscriptsOptions) {
   /** Reads the speech the engine failed on once more: what fails again is a gap (#5203). */
   async function readFailed(state: State, run: number): Promise<void> {
     const { meetingId } = state;
-    await tryAgain({
+    // Recorded on and stopped again during a second try: what it gives comes first.
+    await state.trying?.catch(() => undefined);
+    state.trying = tryAgain({
       failed: () => state.failed ?? [],
       over: () => closed || state.reopened !== run,
       keep(failed, ifClosed = null) {
@@ -1530,6 +1535,7 @@ export function createTranscripts(options: TranscriptsOptions) {
         }
       },
     });
+    await state.trying;
     if (closed || state.reopened !== run || !state.failed?.length) return;
     if (state.cues.length === 0) throw new EngineError("None of the speech could be read.");
     for (const { fromMs, toMs } of missingStretches(

@@ -257,9 +257,9 @@ const service: Kind[] = [
   },
   {
     says: "the network goes for a while",
-    async happen({ service, goOn }, { between }) {
+    async happen({ service, goOn }, { between, pick }) {
       service.away = true;
-      if (between(1, 10) > 3) service.close(1006);
+      if (pick([true, true, false])) service.close(1006);
       await goOn(between(1000, 60_000));
       service.away = false;
     },

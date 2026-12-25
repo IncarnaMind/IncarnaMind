@@ -166,6 +166,36 @@ test("a second try that stops the engine is a gap, and the next stretch is still
   expect(cues.map((cue) => cue.startMs)).toEqual([0, 3750, 5750, 7500, 7750, 9750]);
 });
 
+// protects=a second try still being read when the User records on and stops again gives its line; fails_when=the second Stop calls the speech not transcribed and saves the Transcript before the line comes; no_claim=how long a real engine takes.
+test("recording on and stopping during a second try keeps the line it gives", async () => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let trying = false;
+  const { core, dataDir, meetingId } = await recorded(
+    {
+      onRead: async ({ at, stream }) => {
+        if (stream.includes("catch-up")) {
+          trying = true;
+          await held;
+        }
+        return at === 2 ? "fails" : undefined;
+      },
+    },
+    9,
+  );
+  await until(core, meetingId, (transcript) => transcript.lines >= 3);
+  await core.stopMeeting(meetingId);
+  await until(core, meetingId, () => trying);
+  await core.resumeMeeting(meetingId);
+  await core.stopMeeting(meetingId);
+  setTimeout(answer, 300);
+  const { cues, gaps } = await finished(core, dataDir, meetingId);
+  expect(gaps).toEqual([]);
+  expect(cues.map((cue) => cue.startMs)).toContain(1750);
+});
+
 // protects=when the engine's process stops while a call's recording is still being handed to it, and another call has it started again, the reading fails as a whole and the next one gives every line at its time; fails_when=the reading goes on in the new process, its first words lost and its later lines too early; no_claim=when the app tries again by itself.
 test("a reading whose engine stopped halfway is not carried on by the next engine", async () => {
   let crash = () => {};
