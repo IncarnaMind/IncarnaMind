@@ -267,7 +267,6 @@ function startAppServer(desk: Desk): ProgramProcess {
   let tools: Promise<Tools> | null = null;
   const asked = new Map<unknown, (answer: Said) => void>();
   const wire = wireFor(desk, child, {
-    serves: true,
     service(what, message) {
       if ("id" in message && !("method" in message))
         return [{ id: message.id, error: { code: -32603, message: WORDS[what] } }];

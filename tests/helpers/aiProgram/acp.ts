@@ -250,7 +250,6 @@ export const startAcp = (program: keyof typeof DIALECTS) =>
     let tools: Promise<Tools> | null = null;
     const asked = new Map<unknown, (answer: Said) => void>();
     const wire = wireFor(desk, child, {
-      serves: true,
       service(what, message) {
         const id = "id" in message && !("method" in message) ? message.id : prompting;
         if (id === prompting && talking) talking.over = true;

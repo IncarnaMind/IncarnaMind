@@ -140,7 +140,7 @@ function wrong(args: Record<string, unknown>, pick: number): Record<string, unkn
 export function wireFor(
   desk: Desk,
   child: ProgramProcess,
-  events: Pick<WireEvents, "service" | "serves" | "stranger">,
+  events: Pick<WireEvents, "service" | "stranger">,
 ): Wire {
   const wire = new Wire(
     child,
