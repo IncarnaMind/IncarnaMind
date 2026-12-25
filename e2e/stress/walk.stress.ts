@@ -946,7 +946,9 @@ async function makeLibrary(places: Places, language: Language): Promise<void> {
 }
 
 const plain = (text: string) => text.replace(/[0-9a-f-]{16,}|\d+/g, "#").slice(0, 90);
-const signature = (wrong: Wrong) => `${wrong.kind} | ${wrong.where} | ${plain(wrong.text)}`;
+/** A fault's own name; one about the Note's words is the same fault whichever words it met. */
+const signature = ({ kind, where, text }: Wrong) =>
+  `${kind} | ${where}${where === "note" ? "" : ` | ${plain(text)}`}`;
 
 class Walk {
   readonly faults = new Map<string, Fault>();
@@ -1429,6 +1431,34 @@ class Walk {
     }, id);
   }
 
+  /** Every change to a Note's words from here on, for a report; a non-breaking space shows as ~. */
+  private hearChanges(page: Page, id: string): Promise<void> {
+    return page.evaluate((mindId) => {
+      const dom = document.querySelector(`[data-mind-id="${mindId}"] [data-testid="mind-editor"]`);
+      const editor = (dom as unknown as { editor?: Editor } | null)?.editor;
+      if (!editor) return;
+      const heard: string[] = [];
+      (globalThis as unknown as { heard: string[] }).heard = heard;
+      const copies = document.querySelectorAll(`[data-mind-id="${mindId}"] .ProseMirror`).length;
+      heard.push(`${copies} open, “${editor.state.doc.textContent.slice(0, 200)}”`);
+      const hear: Parameters<typeof editor.on<"transaction">>[1] = ({ transaction }) => {
+        if ((globalThis as unknown as { heard: string[] }).heard !== heard)
+          editor.off("transaction", hear);
+        else if (transaction.docChanged && heard.length < 80)
+          heard.push(
+            transaction.steps
+              .map((each) => {
+                const { from, to, slice } = each.toJSON() as Record<string, unknown>;
+                return `${from}-${to} ${JSON.stringify(slice ?? "")}`;
+              })
+              .join(" + ")
+              .slice(0, 200),
+          );
+      };
+      editor.on("transaction", hear);
+    }, id);
+  }
+
   private async write(page: Page, step: Step): Promise<void> {
     const id = await this.intoNote(page, step.place ?? 0);
     if (!id) return;
@@ -1437,6 +1467,7 @@ class Walk {
     if (before === null) return;
     const caret = await this.caret(page, id);
     const erased = step.size?.[0] ?? 0;
+    await this.hearChanges(page, id);
     if (typed) await page.keyboard.type(typed);
     for (let at = 0; at < erased; at += 1) await page.keyboard.press("Backspace");
     // A meeting's notes are written under what the User types meanwhile.
@@ -1450,10 +1481,13 @@ class Walk {
     await page.waitForTimeout(500);
     after = await this.noteWords(page, id, !typed);
     if (after === null || right(after) || this.last?.aiWorks || this.last?.working.length) return;
+    const heard = await page.evaluate(() =>
+      (globalThis as unknown as { heard?: string[] }).heard?.join("\n").replaceAll("\u00a0", "~"),
+    );
     this.found({
       kind: typed ? "typed words are not in the Note as typed" : "erasing took other words",
       where: "note",
-      text: `${typed || erased} ${caret}: ${difference(before, after)}`,
+      text: `${typed || erased} ${caret}: ${difference(before, after)}\n${heard}`,
     });
   }
 
