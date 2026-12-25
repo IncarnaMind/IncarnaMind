@@ -68,6 +68,14 @@ describe("findMatches", () => {
     expect(found(cited, "tide")).toEqual(["tide"]);
   });
 
+  // protects=words are found whatever kind of space stands between them, as text pasted from Word or a web page brings (#5175); fails_when=spaces are compared letter by letter
+  test("a space finds a no-break space, and the other way round, with Match case too", () => {
+    const doc = docOf([text("Spring\u00a0tides rise")]);
+    expect(found(doc, "spring tides")).toEqual(["Spring\u00a0tides"]);
+    expect(found(doc, "Spring tides", { matchCase: true })).toEqual(["Spring\u00a0tides"]);
+    expect(found(doc, "tides\u00a0rise", { wholeWord: true })).toEqual(["tides rise"]);
+  });
+
   test("an empty query finds nothing", () => {
     expect(findMatches(docOf([text("tides")]), "")).toEqual([]);
   });
