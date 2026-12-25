@@ -263,6 +263,7 @@ test("in a narrow group, the line under a memo's bar shows whole (#5175)", async
   try {
     await pointAndClick(window, window.getByTestId("plus-menu"));
     await pointAndClick(window, window.getByTestId("plus-record-memo"));
+    await expect(window.getByTestId("meeting-bar")).toHaveAttribute("data-status", "recording");
     const groups = window.getByTestId("tab-group");
     for (const count of [2, 3]) {
       await window.keyboard.press("ControlOrMeta+Alt+Backslash");
