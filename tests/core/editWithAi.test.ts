@@ -163,6 +163,25 @@ describe("Edit with AI", () => {
     ]);
   });
 
+  // protects=full-width spaces, which a reader sees, are changed when the User asks for it, alone or with other words (#5175); fails_when=they count as ordinary ones, so the change shows nothing; no_claim=an indent at a paragraph's start, which never goes to the model
+  test.each([
+    ["alone", "六点", "出席：张伟[-\u3000-]{+ +}李娜，六点开放。"],
+    ["with other words", "七点", "出席：张伟[-\u3000李娜，六-]{+ 李娜，七+}点开放。"],
+  ])("a full-width space made an ordinary one is a change: %s", async (_case, time, expected) => {
+    const { core, mind, client } = await setUp(
+      editingModel(() => `出席：张伟 李娜，${time}开放。`),
+    );
+    const names = paragraph(text("出席：张伟\u3000李娜，六点开放。"));
+    writeMind(client, [names]);
+    await client.settled();
+
+    await core.editWithAi(
+      wholeParagraph(client, mind.id, names.attrs.id, "instruction", "全角空格改成半角"),
+    );
+
+    expect(shownWithChanges(client)).toEqual([expected]);
+  });
+
   test("words added come after those they replace, with the marks of the words they replace", async () => {
     const { core, mind, client } = await setUp(
       editingModel(() => "Spring tides come twice each month."),
