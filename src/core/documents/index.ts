@@ -2024,7 +2024,7 @@ export function createDocuments(options: DocumentsOptions) {
     written: (id, again) => {
       const row = find(id);
       if (row) emitStatus(toDocument(row));
-      if (row && again) processor.enqueue(jobFor(row, false, true));
+      if (row && again && !isPaused(id)) processor.enqueue(jobFor(row, false, true));
     },
     reportError,
   });

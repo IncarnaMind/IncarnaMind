@@ -101,6 +101,7 @@ export function readWordAtom(attributes: Record<string, unknown>): WordAtomAttri
       ...(info.display === true && { display: true }),
       ...(info.prompt === true && { prompt: true }),
       ...(info.choice === true && { choice: true }),
+      ...(typeof info.hidden === "string" && { hidden: info.hidden }),
       ...(typeof info.name === "string" && { name: info.name }),
       ...(looks.length > 0 && { looks }),
     },
@@ -141,7 +142,7 @@ export function wordAtomInSentence(attributes: Record<string, unknown>): string 
   if (atom.info?.field === "TOC" || showsPrompt(atom)) return null;
   // Word keeps an insertion someone else then deleted as an insertion with no words left.
   if (atom.kind === "insertion") return words;
-  if (words.trim() === "") return null;
+  if (words.trim() === "") return atom.info?.hidden ? "" : null;
   if (wordBoxSign(attributes) !== null) return null;
   return atom.kind === "control" && !/[\p{L}\p{N}]/u.test(words) ? null : words;
 }

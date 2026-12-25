@@ -15,7 +15,7 @@ import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
 import { citationNode } from "../../src/shared/blockJson";
 import { translate } from "../../src/shared/i18n";
-import { unreadOfParts, unreadPartsText } from "../../src/shared/unreadFiles";
+import { unreadFileText, unreadOfParts, unreadPartsText } from "../../src/shared/unreadFiles";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -44,6 +44,8 @@ const LANGUAGES = [
     twice: "The harbour office opens at seven.",
     direct: "Tolls are paid on arrival.",
     row: ["Winter", "3,100", " 2,700"],
+    piers: "Piers",
+    tolls: "Tolls",
     line: "hidden text wasn’t read",
   },
   {
@@ -56,6 +58,8 @@ const LANGUAGES = [
     twice: "港务处早上七点开门。",
     direct: "过路费在到达时支付。",
     row: ["冬季", "3100", " 2700"],
+    piers: "码头",
+    tolls: "过路费",
     line: "隐藏文字未读取",
   },
 ];
@@ -287,5 +291,46 @@ describe.each(LANGUAGES)("a Word file with hidden text, $language", (words) => {
         }),
       ),
     ).toMatchObject({ check: "cant-check", checkReason: "hidden-text" });
+    const [unread] = await core.listUnreadFiles({
+      folderIds: [],
+      tagIds: [],
+      documentIds: [document.id],
+    });
+    expect(unread && unreadFileText(unread, t)).toContain(words.line);
+  });
+
+  // protects=a sentence a Word file shows, cited in the wrong section, isn't said to be hidden for the hidden words beside it (#5198); fails_when=the Citation's reason is hidden text
+  test("a shown sentence beside hidden words isn't called hidden", async () => {
+    const core = opened(await createTempDataFolder());
+    const path = await writeSourceFile(
+      await createSourceFolder(),
+      "Sections.docx",
+      wordFile({
+        body: [
+          paragraph(words.piers, { style: "Heading1" }),
+          paragraph(run(words.twice) + hidden(words.offer)),
+          paragraph(words.tolls, { style: "Heading1" }),
+          paragraph(words.direct),
+        ].join(""),
+      }),
+    );
+    const [document] = await addAndProcess(core, [path]);
+    if (!document) throw new Error("Not added.");
+    const recheck = async (quote: string) =>
+      checked(
+        await core.recheckCitation({
+          mindId: null,
+          documentId: document.id,
+          contentHash: document.contentHash,
+          pageFrom: 2,
+          pageTo: 2,
+          quote,
+        }),
+      );
+    expect(await recheck(words.twice)).toMatchObject({
+      check: "not-found",
+      checkReason: "quote-not-on-pages",
+    });
+    expect(await recheck(words.twice + words.offer)).toMatchObject({ checkReason: "hidden-text" });
   });
 });

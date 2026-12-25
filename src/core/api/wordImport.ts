@@ -86,6 +86,8 @@ export interface WordAtomInfo {
   prompt?: boolean;
   /** A drop-down: its words are one of its own choices (#5137). */
   choice?: boolean;
+  /** In the check of a file, the hidden words in it, which `label` leaves out (#5198). */
+  hidden?: string;
   /** A bookmark's name. */
   name?: string;
   /**

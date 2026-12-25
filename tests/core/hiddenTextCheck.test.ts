@@ -13,7 +13,7 @@ import { createTempDataFolder } from "../helpers/core";
 import { parseCsv } from "../helpers/csv";
 import { writeSourceFile } from "../helpers/documents";
 import { part, unzip } from "../helpers/docx";
-import { escapeXml, paragraph, run, table, wordFile } from "../helpers/word";
+import { escapeXml, note, noteMark, paragraph, run, table, wordFile } from "../helpers/word";
 
 const hidden = (text: string) =>
   `<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
@@ -26,6 +26,8 @@ const LANGUAGES = [
     trips: "The ferry carried 412,000 passengers in 2025.",
     row: ["Winter", "3,100", " 2,700"],
     places: "hidden text",
+    piers: ["The harbour has ", "seven ", "nine ", "piers for ferries."],
+    footnote: ["The count is of 2025.", " It was 377,000 the year before."],
   },
   {
     language: "zh-CN" as const,
@@ -34,6 +36,8 @@ const LANGUAGES = [
     trips: "2025年渡轮共运送旅客41.2万人次。",
     row: ["冬季", "3100", " 2700"],
     places: "隐藏文字",
+    piers: ["港口共有", "七座", "九座", "渡轮码头。"],
+    footnote: ["该数字为2025年统计。", "前一年为377000人次。"],
   },
 ] as const;
 
@@ -51,6 +55,17 @@ const tariff = ({
       table([[row[0], run(row[1]) + hidden(row[2])]]),
     ].join(""),
   });
+
+const HOLDERS = {
+  field: (inner: string) =>
+    `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> DOCPROPERTY Piers </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${inner}<w:r><w:fldChar w:fldCharType="end"/></w:r>`,
+  "simple field": (inner: string) =>
+    `<w:fldSimple w:instr=" DOCPROPERTY Piers ">${inner}</w:fldSimple>`,
+  control: (inner: string) =>
+    `<w:sdt><w:sdtPr><w:id w:val="7"/></w:sdtPr><w:sdtContent>${inner}</w:sdtContent></w:sdt>`,
+  insertion: (inner: string) =>
+    `<w:ins w:id="90" w:author="Ana" w:date="2026-01-05T09:00:00Z">${inner}</w:ins>`,
+};
 
 describe.each(LANGUAGES)("a checked Word file with hidden text, $language", (words) => {
   beforeAll(async () => {
@@ -107,5 +122,62 @@ describe.each(LANGUAGES)("a checked Word file with hidden text, $language", (wor
     const note = await core.exportMind(made.mind.id, { format: "docx" });
     const kept = part(unzip(note.data), "word/document.xml");
     for (const each of [...earlier, offer, row[2]]) expect(kept).toContain(hidden(each));
+  });
+
+  const checkOf = async (file: Buffer, ...facts: string[]) => {
+    const made = await checkedFilesCore(facts.join("\n\n"), () => "supported");
+    await made.core.updateSettings({ user: { language: words.language } });
+    const { check } = await made.checked(await writeSourceFile(made.files, "Piers.docx", file));
+    const { state } = await countsOf(made.core, check, check.targetId, made.coast.id);
+    if (!state) throw new Error("Nothing was checked.");
+    const said = noteStateParts(
+      state,
+      (key, params) => translate(words.language, key, params),
+      words.language,
+    );
+    const { data } = await made.core.exportMind(check.targetId, {
+      format: "docx",
+      commentFailedChecks: true,
+    });
+    return { asked: made.asked, said, parts: unzip(data) };
+  };
+
+  // protects=words hidden inside a field, a content control or someone's insertion are not in the sentence a check asks, the card names hidden text, and the exported file keeps them (#5198); fails_when=the sentence is asked with the hidden words, they go unnamed, or the export loses them
+  test.each(Object.entries(HOLDERS))("leaves out what a %s hides", async (_name, holder) => {
+    const [start, earlier, now, end] = words.piers;
+    const inner = hidden(earlier) + run(now);
+    const { asked, said, parts } = await checkOf(
+      wordFile({ body: paragraph(run(start) + holder(inner) + run(end)) }),
+      start + now + end,
+    );
+    expect(asked.sentences).toEqual([start + now + end]);
+    expect(said).toContain(
+      translate(words.language, "unreadPlaces.notRead", { places: words.places }),
+    );
+    expect(part(parts, "word/document.xml")).toContain(inner);
+  });
+
+  // protects=words hidden in a footnote, or in a run that holds a comment's mark too, are not asked, the card names hidden text, and the exported file keeps them (#5198); fails_when=a check asks them, they go unnamed, or the export loses them
+  test("leaves out what a footnote and a run with a comment's mark hide", async () => {
+    const [shown, before] = words.footnote;
+    const marked = `<w:r><w:rPr><w:vanish/></w:rPr><w:t>${words.offer}</w:t><w:commentReference w:id="4"/></w:r>`;
+    const { asked, said, parts } = await checkOf(
+      wordFile({
+        body: paragraph(run(words.trips) + noteMark("footnote", 1) + marked),
+        footnotes: note("footnote", 1, [run(shown) + hidden(before)]),
+        comments: `<w:comment w:id="4" w:author="Ana">${paragraph("Later")}</w:comment>`,
+      }),
+      words.trips,
+      shown,
+    );
+    expect(asked.sentences.join("|")).toContain(words.trips);
+    expect(asked.sentences.join("|")).toContain(shown);
+    for (const each of [before.trim(), words.offer])
+      expect(JSON.stringify(asked)).not.toContain(each);
+    expect(said).toContain(
+      translate(words.language, "unreadPlaces.notRead", { places: words.places }),
+    );
+    expect(part(parts, "word/document.xml")).toContain(marked);
+    expect(part(parts, "word/footnotes.xml")).toContain(hidden(before));
   });
 });

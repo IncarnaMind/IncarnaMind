@@ -1,3 +1,5 @@
+import { cleanQuote } from "../../shared/quotedSpans";
+import { findQuote } from "../../shared/quoteMatch";
 import type { RestatedQuote } from "../../shared/restated";
 import type {
   CitationLocation,
@@ -45,14 +47,19 @@ type NotOnPages =
  * A quote that isn't at its cited Units: not found, unless it cites a sheet the workbook hides
  * and whose hidden sheets aren't read now, where it may still be (#2338). That can't be checked,
  * and keeps its Location, so the next recheck still knows the sheet and reading the hidden
- * sheets again finds the quote. Nor can one of words a Word file hides (#5198).
+ * sheets again finds the quote. Nor can one of words a Word file hides, if it shows them nowhere else (#5198).
  */
 export function notOnPages(
   documents: RecheckDocuments,
   input: { documentId: string; quote: string; location?: CitationLocation | null },
   result: (check: NotOnPages) => CitationRecheck,
 ): CitationRecheck {
-  if (quotesHidden(input.quote, documents.hiddenWords?.(input.documentId) ?? [])) {
+  if (
+    quotesHidden(input.quote, documents.hiddenWords?.(input.documentId) ?? []) &&
+    !documents
+      .pageTexts(input.documentId, documents.currentVersion(input.documentId) ?? "", null, null)
+      .some(({ text }) => findQuote(text, cleanQuote(input.quote)))
+  ) {
     const hidden = result({ check: "cant-check", checkReason: "hidden-text" });
     return { ...hidden, location: input.location ?? null };
   }

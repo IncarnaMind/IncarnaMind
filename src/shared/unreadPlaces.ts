@@ -66,7 +66,6 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
   if (kind === null) return null;
   if (kind === "equation" || kind === "chart" || kind === "diagram") return { kind, at, words: "" };
   const atom = readWordAtom(attributes);
-  if (kind === "hiddenText") return saidIn(atom.text) === null ? null : { kind, at, words: "" };
   // A drawing's label is its alt text, which isn't on the page, and a note's is its number.
   const isNote = kind === "footnote" || kind === "endnote";
   const own = kind === "textBox" || isNote ? atom.text : atom.text || atom.label;
@@ -155,28 +154,37 @@ function readInSentences(
 const isAskedWhole = (node: PlaceNode, children: readonly PlaceNode[]) =>
   node.name === "tableRow" && children.length > 1 && textOf(node).trim() !== "";
 
-const isHiddenText = (node: PlaceNode | undefined) =>
-  node !== undefined && unreadKindOf(node.name, node.attributes) === "hiddenText";
+const isHiddenText = (node: PlaceNode) => unreadKindOf(node.name, node.attributes) === "hiddenText";
 
-/** The one place that hidden text from here on is, however many runs Word cut it into. */
-function hiddenPlace(children: readonly PlaceNode[], from: number): UnreadPlace[] {
-  const end = children.findIndex((child, index) => index > from && !isHiddenText(child));
-  const runs = children.slice(from, end < 0 ? undefined : end);
-  return runs.flatMap((run) => placeOf(run) ?? []).slice(0, 1);
+const HOLDS_WORDS = /[\p{L}\p{N}]/u;
+
+/** The places of a paragraph's hidden text: one for its runs side by side, and one for each atom that holds some. */
+function hiddenIn(children: readonly PlaceNode[]): Map<PlaceNode, UnreadPlace> {
+  const places = new Map<PlaceNode, UnreadPlace>();
+  let first: PlaceNode | undefined;
+  for (const child of children) {
+    const run = isHiddenText(child);
+    first = run ? (first ?? child) : undefined;
+    if (child.text !== null) continue;
+    const { text, info } = readWordAtom(child.attributes);
+    const { at } = first ?? child;
+    if (HOLDS_WORDS.test(run ? text : (info?.hidden ?? "")))
+      places.set(first ?? child, { kind: "hiddenText", at, words: "" });
+  }
+  return places;
 }
 
 function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[] {
   if (node.change === "removed") return [];
   const place = placeOf(node, around);
-  if (place) return [place];
   const children = node.text === null ? node.children() : [];
+  const hidden = hiddenIn(children);
+  if (place) return [place, ...(node.name === FOOTNOTE_NODE ? hidden.values() : [])];
   if (!children.some((child) => child.text === null)) return [];
   const { read, around: broken, holes } = readInSentences(children, node.name === FOOTNOTE_NODE);
   const asked = (inRow && node.name !== "table") || isAskedWhole(node, children);
-  return children.flatMap((child, index): UnreadPlace[] => {
-    if (isHiddenText(child))
-      return isHiddenText(children[index - 1]) ? [] : hiddenPlace(children, index);
-    if (read.has(child)) return [];
+  const placesOf = (child: PlaceNode): UnreadPlace[] => {
+    if (isHiddenText(child) || read.has(child)) return [];
     const hole = holes.get(child);
     if (hole) return [hole];
     if (asked && child.text === null) {
@@ -186,6 +194,10 @@ function placesIn(node: PlaceNode, inRow = false, around?: string): UnreadPlace[
       if (piece.kind === "atom" && piece.hole && kind) return [{ kind, at: child.at, words: "" }];
     }
     return placesIn(child, asked && child.name !== FOOTNOTE_NODE, broken.get(child));
+  };
+  return children.flatMap((child) => {
+    const beside = hidden.get(child);
+    return [...(beside ? [beside] : []), ...placesOf(child)];
   });
 }
 

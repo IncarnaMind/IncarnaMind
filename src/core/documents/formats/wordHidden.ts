@@ -35,10 +35,19 @@ export function hidesRuns(table: WordStyleTable): HidesRun {
   };
 }
 
-const WORDS = new Set(["w:t", "w:tab", "w:br", "w:cr", "w:noBreakHyphen", "w:softHyphen"]);
-const BESIDES = new Set(["w:rPr", "w:lastRenderedPageBreak"]);
+const WORDS = new Set([
+  "w:t",
+  "w:tab",
+  "w:ptab",
+  "w:br",
+  "w:cr",
+  "w:noBreakHyphen",
+  "w:softHyphen",
+  "w:sym",
+]);
+const BESIDES = new Set(["w:rPr", "w:lastRenderedPageBreak", "w:commentReference"]);
 
-/** Whether a run holds words and nothing else, such as a field's mark, a note's or a picture. */
+/** Whether a run holds words, and nothing else but a comment's mark: no field's, note's or picture. */
 export const holdsOnlyWords = (run: XmlElement): boolean =>
   elements(run).some(({ name }) => name === "w:t") &&
   elements(run).every(({ name }) => WORDS.has(name) || BESIDES.has(name));
