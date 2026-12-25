@@ -6,14 +6,17 @@ import { files } from "../core";
  * and a footnote's own Undo would never hear of it.
  */
 
-/** Refuses that history's Undo and Redo in any text but the focused box; returns what ends it. */
+/**
+ * Refuses that history's Undo and Redo in any text but the focused one, and in an editor with a
+ * history of its own; a slide's text has only this one. Returns what ends it.
+ */
 export function keepUndoInItsBox(): () => void {
   const refuse = (event: InputEvent) => {
     if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
     const { target } = event;
     if (
       target !== document.activeElement ||
-      (target instanceof HTMLElement && target.isContentEditable)
+      (target instanceof HTMLElement && target.classList.contains("ProseMirror"))
     )
       event.preventDefault();
   };

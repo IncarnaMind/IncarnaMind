@@ -670,13 +670,14 @@ async function savedNotes(window: Page): Promise<Record<string, string>> {
 /** Whether `after` is `before` with `typed` put in at one place. */
 function putIn(before: string, after: string, typed: string): boolean {
   // The space typed first may meet one that stands there, and be the same to a reader.
-  if (after.length === before.length + typed.length - 1 && typed.startsWith(" "))
-    return putIn(before, after, typed.slice(1));
-  if (after.length !== before.length + typed.length) return false;
+  const met = after.length === before.length + typed.length - 1 && typed.startsWith(" ");
+  const words = met ? typed.slice(1) : typed;
+  if (after.length !== before.length + words.length) return false;
   let same = 0;
   while (same < before.length && before[same] === after[same]) same += 1;
-  for (let at = Math.max(0, same - typed.length); at <= same; at += 1)
-    if (before.slice(0, at) + typed + before.slice(at) === after) return true;
+  for (let at = Math.max(0, same - words.length); at <= same; at += 1)
+    if (before.slice(0, at) + words + before.slice(at) === after)
+      return !met || before[at - 1] === " " || before[at] === " ";
   return false;
 }
 

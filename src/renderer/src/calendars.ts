@@ -47,13 +47,10 @@ const accountOf = (service: CalendarService) =>
 /** `calendar` as it is now: connecting the Mac's again gives each calendar a new id (#5175). */
 const asNow = (calendar: CalendarInfo): CalendarInfo => {
   const all = useCalendars.getState().calendars?.accounts.flatMap((each) => each.calendars) ?? [];
-  return (
-    all.find((each) => each.id === calendar.id) ??
-    (calendar.group === null
-      ? undefined
-      : all.find((each) => each.name === calendar.name && each.group === calendar.group)) ??
-    calendar
-  );
+  const same = all.find((each) => each.id === calendar.id);
+  if (same || calendar.group === null) return same ?? calendar;
+  const alike = all.filter((each) => each.name === calendar.name && each.group === calendar.group);
+  return (alike.length === 1 && alike[0]) || calendar;
 };
 
 export const useCalendars = create<CalendarsStore>()((set, get) => {

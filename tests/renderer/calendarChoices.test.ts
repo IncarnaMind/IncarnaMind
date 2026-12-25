@@ -2,6 +2,7 @@ import { beforeAll, expect, test, vi } from "vitest";
 import type { CalendarAccount, CalendarsState } from "../../src/core/api";
 
 let connections = 0;
+let names = ["Work", "Family"];
 let mac: CalendarAccount | null = null;
 const state = (): CalendarsState => ({
   services: ["mac"],
@@ -14,8 +15,8 @@ const core = {
   getCalendars: async () => state(),
   connectCalendar: async () => {
     connections += 1;
-    const calendar = (name: string) => ({
-      id: `${name}-${connections}`,
+    const calendar = (name: string, index: number) => ({
+      id: `${index}-${connections}`,
       name,
       counted: true,
       group: "iCloud",
@@ -24,7 +25,7 @@ const core = {
       id: `mac-${connections}`,
       service: "mac",
       name: null,
-      calendars: [calendar("Work"), calendar("Family")],
+      calendars: names.map(calendar),
       syncedAt: null,
       problem: null,
       consentServiceId: null,
@@ -83,4 +84,19 @@ test("Undo connects the Mac's calendar again with the calendars that counted, an
   await useCalendars.getState().load();
   await useUndo.getState().undo();
   expect(counting()).toEqual(["Work", "Family"]);
+});
+
+test("Undo of a disconnected Mac calendar never gives a choice to another calendar of the same name (#5188)", async () => {
+  const { useCalendars, useUndo } = stores;
+  names = ["Work", "Work", "Family"];
+  await core.connectCalendar();
+  await useCalendars.getState().load();
+  const [, second, family] = mac?.calendars ?? [];
+  if (!second || !family || !mac) throw new Error("No calendar.");
+  await useCalendars.getState().setCounted(second, false);
+  await useCalendars.getState().setCounted(family, false);
+  if (!mac) throw new Error("No calendar.");
+  await useCalendars.getState().disconnect(mac);
+  await useUndo.getState().undo();
+  expect(counting()).toEqual(["Work", "Work"]);
 });

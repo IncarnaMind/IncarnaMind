@@ -11,7 +11,7 @@ import { flushSync } from "react-dom";
 import type { LayoutGroup } from "../../../../core/api";
 import { pruneCardRooms } from "../../editor/cardRoom";
 import { useExportDialog } from "../../exportDialog";
-import { GROUP_MIN_WIDTH, sharesWithLeast } from "../../groupWidths";
+import { GROUP_MIN_WIDTH, leastOfPair, sharesWithLeast } from "../../groupWidths";
 import { useT } from "../../i18n";
 import { activeTabOf, currentTabOf, focusedGroupOf, useCardWidth } from "../../layoutSlice";
 import { useShareDialog } from "../../shareDialog";
@@ -310,12 +310,10 @@ function GroupDivider({
     return next;
   };
   const pairPx = Math.round(pair * room);
-  // Two groups too narrow for their minimum each keep half; the first keeps its lead as well,
-  // the last its trail.
-  const min = Math.min(GROUP_MIN_WIDTH + (index === 1 ? lead : 0), Math.floor(pairPx / 2));
-  const minAfter = Math.min(
+  const [min, minAfter] = leastOfPair(
+    GROUP_MIN_WIDTH + (index === 1 ? lead : 0),
     GROUP_MIN_WIDTH + (index === shares.length - 1 ? trail : 0),
-    Math.floor(pairPx / 2),
+    pairPx,
   );
   return (
     <ResizeRod

@@ -291,6 +291,11 @@ test("a User's own deck: select, move, resize, nudge and type on the slide, each
     await expect(typing).toBeFocused();
     await window.keyboard.press(LINE_END);
     await window.keyboard.type(" Rising");
+    // Undo inside the box takes back the typing there, as the slide's text has no other history.
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(typing).not.toContainText("Rising");
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect(typing).toContainText(", checked. Rising");
     await still(window, "06-typing-en");
     await window.keyboard.press("Escape");
     await expect.poll(async () => slideOnDisk(path, 1)).toContain(", checked. Rising");

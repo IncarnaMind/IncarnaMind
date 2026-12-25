@@ -30,6 +30,12 @@ export const groupsMergedAt = (
     (cardWidth < CARD_MERGE_BELOW ||
       (groups > 1 && cardWidth < groups * (GROUP_MIN_WIDTH + 1) - 1 + lead + trail)));
 
+/** The least widths two groups side by side can be dragged to; short of room for both, half each. */
+export const leastOfPair = (least: number, leastAfter: number, pair: number): [number, number] => {
+  const half = least + leastAfter > pair ? Math.floor(pair / 2) : pair;
+  return [Math.min(least, half), Math.min(leastAfter, half)];
+};
+
 /**
  * The groups' shares of `room` px with each group at its `least` px or wider, what they lack taken
  * from the groups wider than they need, the widest giving most. The shares given back sum to 1;
