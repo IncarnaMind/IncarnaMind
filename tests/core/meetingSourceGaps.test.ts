@@ -5,6 +5,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import type { AudioSink } from "../../src/core/adapters";
 import type { Cue } from "../../src/core/documents/formats/vtt";
 import { readVtt } from "../../src/core/documents/formats/vtt";
 import { meetingFolder } from "../../src/core/meetings/audioFiles";
@@ -199,6 +200,37 @@ test.each([1, -1])("the clock set a day off (%i) during a call changes nothing",
   const { audio, recordedMs } = await meetingNow(core, id);
   expect(recordedMs).toBe(20 * SECOND);
   expect(Date.parse(audio.expiresAt as string)).toBe(clock.now().getTime() + DAY);
+});
+
+// protects=a call on a device whose clock runs slow says nothing is missing; fails_when=the second it is behind after hours is listed as one the capture stalled in; no_claim=a device that skips
+test.each(BOTH)("a slow clock of the %s isn't a gap in the call", async (slow) => {
+  const dataDir = await createTempDataFolder();
+  const clock = manualClock();
+  let hear: AudioSink["audio"] = () => {};
+  const { core } = await transcribingCore(dataDir, {
+    clock,
+    audioCapture: {
+      systemAudio: true,
+      start(_request, given) {
+        hear = given.audio;
+        for (const source of BOTH) given.state(source, "recording");
+        return { setMicrophone() {}, async stop() {} };
+      },
+      async openSettings() {},
+    },
+  });
+  const { id } = await core.createMeeting();
+  await core.startMeeting({ meetingId: id });
+  for (let each = 0; each < 25; each++) {
+    clock.advance(SECOND);
+    for (const source of BOTH) {
+      const samples = tone(source === slow ? 14_400 : 16_000);
+      hear(source, samples, clock.now().getTime());
+    }
+  }
+  await core.stopMeeting(id);
+  const { savedPath } = await until(core, id, ({ state }) => state === "saved");
+  expect(readVtt(readFileSync(savedPath as string, "utf8")).gaps).toEqual([]);
 });
 
 const line = (startMs: number, endMs: number, text: string, speaker = "Them"): Cue => ({

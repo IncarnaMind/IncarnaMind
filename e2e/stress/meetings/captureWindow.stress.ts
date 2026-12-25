@@ -323,12 +323,14 @@ function faultsOf(call: Call, polls: readonly Poll[], meeting: Meeting, folder: 
     return stretch ? stretch.recordedMs + at - stretch.since : null;
   };
   let looked = 0;
+  let missing = 0;
   let away = 0;
   const { gaps } = readVtt(readFileSync(meeting.transcript?.savedPath as string, "utf8"));
   const listed = listedGaps(gaps);
   const keptSteps: Record<AudioSource, number[]> = { microphone: [], system: [] };
   for (const source of SOURCES) {
     const parts = partsOf(folder, source);
+    const missed: number[] = [];
     for (const { from, to } of given.given[source]) {
       for (let step = Math.ceil(from / STEP_MS); (step + 1) * STEP_MS <= to; step++) {
         const at = timeOf(step * STEP_MS + 100);
@@ -337,7 +339,10 @@ function faultsOf(call: Call, polls: readonly Poll[], meeting: Meeting, folder: 
         const kept = keptAt(parts, at, 300);
         const heard = kept && stepOf(kept, source);
         if (heard === null) {
-          tell(`${source}: not kept`, step * STEP_MS - start);
+          // One alone can be a block the machine's made device gave late.
+          if (missed.at(-1) === step - 1) tell(`${source}: not kept`, step * STEP_MS - start);
+          missed.push(step);
+          missing++;
           continue;
         }
         keptSteps[source].push(at);
@@ -368,11 +373,10 @@ function faultsOf(call: Call, polls: readonly Poll[], meeting: Meeting, folder: 
     }
   }
   for (const gap of listed) {
-    const both = SOURCES.map(
-      (source) =>
-        keptSteps[source].filter((at) => at >= gap.fromMs && at + 300 <= gap.toMs).length * STEP_MS,
+    const both = keptSteps.microphone.filter(
+      (at) => at >= gap.fromMs && at + 300 <= gap.toMs && keptSteps.system.includes(at),
     );
-    if (Math.min(...both) > 1500)
+    if (both.length * STEP_MS > 1500)
       tell(`a gap (${gap.reason}) where nothing is missing`, gap.fromMs);
   }
   const microphone = partsOf(folder, "microphone");
@@ -398,7 +402,7 @@ function faultsOf(call: Call, polls: readonly Poll[], meeting: Meeting, folder: 
       }
     }
   }
-  return { faults: Object.fromEntries(faults), looked, away, gaps: listed, stretches };
+  return { faults: Object.fromEntries(faults), looked, missing, away, gaps: listed, stretches };
 }
 
 for (const seed of SEEDS) {

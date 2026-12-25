@@ -287,6 +287,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
     };
     const others: { id: string; recorded: Recorded[] }[] = [];
     let other: { id: string; recorded: Recorded[] } | null = null;
+    let elsewhere = false;
     const typed: string[] = [];
     const cited: { startMs: number; citation: CitationToRecheck }[] = [];
     const documentsAdded: string[] = [];
@@ -343,7 +344,8 @@ export async function keptCall(plan: Plan): Promise<Kept> {
       status: () => status,
       noteOpen: () => !away,
       async otherCall(ms) {
-        if (other || away) return;
+        if (elsewhere || away) return;
+        elsewhere = true;
         if (status !== "stopped") await world.record("stop");
         const { id } = await core.createMeeting();
         await core.startMeeting({ meetingId: id, systemAudio: plan.systemAudio });
@@ -352,6 +354,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
         await goOn(ms);
         await core.stopMeeting(id);
         other = null;
+        elsewhere = false;
       },
       setClock(byMs) {
         vi.setSystemTime(Date.now() + byMs);
@@ -412,7 +415,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
         }
       },
       async deleteNote(ms) {
-        if (away || other) return;
+        if (away || elsewhere) return;
         away = true;
         const open = muted.at(-1);
         if (open?.to === Number.POSITIVE_INFINITY) open.to = made.at;
@@ -424,7 +427,7 @@ export async function keptCall(plan: Plan): Promise<Kept> {
       },
       async record(on) {
         if (on === "resume") {
-          if (status === "recording" || other || away) return;
+          if (status === "recording" || elsewhere || away) return;
           await core.resumeMeeting(meetingId);
           status = "recording";
           recorded.push({ from: made.at, to: made.at });

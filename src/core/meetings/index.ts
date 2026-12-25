@@ -121,6 +121,8 @@ const MAX_STRETCH_MS = 30_000;
 const DISCONTINUITY_MS = 1000;
 /** As much at once, by the capture's own stamps, is a gap in the sound: devices' clocks part slowly. */
 const SKIPPED_MS = 200;
+/** A slow clock's sound starts again where it belongs from here, under the second a gap is listed at: nothing is missing. */
+const SLOW_CLOCK_MS = 500;
 
 /** How often a recording looks for a source that is open and gives no audio at all. */
 const NOTHING_HEARD_EVERY_MS = 1000;
@@ -622,8 +624,11 @@ export function createMeetings(options: MeetingsOptions) {
       const behindMs = at - (run.startMs + msOf(run.samples + samples.length));
       const skipped = capturedAt !== undefined && behindMs - run.behindMs > SKIPPED_MS;
       run.behindMs = behindMs;
-      if (behindMs > DISCONTINUITY_MS || skipped) {
-        if (behindMs > DISCONTINUITY_MS) stalledFrom = run.startMs + msOf(run.samples);
+      const slowClock = capturedAt !== undefined && !skipped && behindMs > SLOW_CLOCK_MS;
+      if (behindMs > DISCONTINUITY_MS || skipped || slowClock) {
+        if (behindMs > DISCONTINUITY_MS && !slowClock) {
+          stalledFrom = run.startMs + msOf(run.samples);
+        }
         endRun(current, source);
         run = undefined;
       }
@@ -660,7 +665,8 @@ export function createMeetings(options: MeetingsOptions) {
     run.waiting.push(samples);
     run.waitingSamples += samples.length;
     run.samples += samples.length;
-    current.due.set(source, run.startMs + msOf(run.samples));
+    const heardTo = run.startMs + msOf(run.samples);
+    current.due.set(source, capturedAt === undefined ? heardTo : Math.max(heardTo, at));
     while (run.waitingSamples >= PART_SAMPLES) {
       savePart(current, source, run, take(run, PART_SAMPLES));
     }

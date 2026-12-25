@@ -1,7 +1,7 @@
 /** Holds what a call kept against what was said in it (#5203). */
 import { MEETING_SAMPLE_RATE } from "../../../src/core/adapters";
 import type { AudioSource } from "../../../src/core/api";
-import { MIN_GAP_MS } from "../../../src/core/documents/formats/vtt";
+import { listedGaps, MIN_GAP_MS } from "../../../src/core/documents/formats/vtt";
 import { isEcho } from "../../../src/core/meetings/echoLines";
 import { SPEAKER_ME } from "../../../src/shared/speakers";
 import { type Kept, meetingMs, sourceOf } from "./call";
@@ -72,8 +72,12 @@ function held(kept: Kept): { found: Found[]; said: number } {
     add("not saved", 0, `${meeting.transcript?.state} ${meeting.transcript?.problem?.message}`);
   for (const { atMs, said } of kept.untrue) add("the screen", atMs, said);
 
+  // A second try the engine crashed in was its second try too.
+  const crashed = kept.log.some((line) => line.includes("transcript.secondTryStopped"));
   const failedTwice = new Set(
-    kept.unread.filter((word, at) => kept.unread.indexOf(word) !== at).map(({ id }) => id),
+    kept.unread
+      .filter((word, at) => crashed || kept.unread.indexOf(word) !== at)
+      .map(({ id }) => id),
   );
   const inUnread = (ms: number) =>
     gaps.some((gap) => gap.reason === "unread" && gap.fromMs - 500 <= ms && gap.toMs + 500 >= ms);
@@ -198,6 +202,11 @@ function held(kept: Kept): { found: Found[]; said: number } {
     );
   }
   for (const key of [...groups.keys()]) close(key);
+  if (kept.plan.happenings.length === 0) {
+    for (const gap of listedGaps(gaps)) {
+      add("said to be missing, and it isn't", gap.fromMs, `${gap.reason} to ${gap.toMs} ms`);
+    }
+  }
   for (const gap of gaps) {
     if (gap.reason !== "unread" || gap.toMs - gap.fromMs < MIN_GAP_MS) continue;
     const inIt = (word: Word) => timeOf(word) >= gap.fromMs - 500 && timeOf(word) <= gap.toMs;
