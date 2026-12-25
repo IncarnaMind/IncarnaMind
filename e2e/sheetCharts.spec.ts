@@ -5,7 +5,7 @@
  */
 import { copyFile, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { part, unzip } from "../tests/helpers/docx";
@@ -32,6 +32,32 @@ async function snap(window: Page, name: string): Promise<void> {
   if (!SCREENSHOTS) return;
   await motionSettled(window);
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
+}
+
+/**
+ * Sizes the window so that the sheet's rows and columns fill it to within 2px, less than a
+ * scrollbar takes, where the grid once filled and emptied itself without end (#5185).
+ */
+async function gridAlmostFits(app: ElectronApplication, window: Page): Promise<void> {
+  const grid = window.getByTestId("viewer-grid");
+  const at = await grid.evaluate((element) => ({
+    width: innerWidth - ((element.offsetWidth - 48) % 64) + 2,
+    height: innerHeight - ((element.offsetHeight - 24) % 20) + 2,
+  }));
+  await setWindowSize(app, window, at.width, at.height);
+  await expect
+    .poll(() => grid.evaluate((element) => [element.offsetWidth % 64, element.offsetHeight % 20]))
+    .toEqual([(48 + 2) % 64, (24 + 2) % 20]);
+  const sizesDrawn = () =>
+    grid.evaluate(async (element) => {
+      const seen = new Set<string>();
+      for (let left = 20; left > 0; left--) {
+        await new Promise((next) => requestAnimationFrame(next));
+        seen.add(`${element.clientWidth} × ${element.clientHeight}`);
+      }
+      return seen.size;
+    });
+  await expect.poll(sizesDrawn).toBe(1);
 }
 
 async function setAppearance(window: Page, appearance: "light" | "dark"): Promise<void> {
@@ -428,7 +454,7 @@ test("draws Field Station Budget and multi-chart workbooks with accessible label
 });
 
 for (const language of ["en", "zh-CN"] as const) {
-  // protects=a chart alone on its sheet that can't be drawn still leads to its figures; fails_when=the button on a chart sheet does nothing
+  // protects=a chart alone on its sheet that can't be drawn still leads to its figures, whatever the window's size; fails_when=the button on a chart sheet does nothing, or a grid that almost fits the window never settles
   test(`a chart sheet that can’t be drawn leads to its cells on the other sheet (${language})`, async () => {
     const path = join(sources, "Radar.xlsx");
     const files = unzip(await readFile(join(FIXTURES, "chartsheet01.xlsx")));
@@ -444,6 +470,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await openDocumentFromAll(window, "Radar");
       const viewer = window.getByTestId("viewer");
       const tabs = viewer.getByTestId("viewer-sheet-tab");
+      await pointAndClick(window, tabs.filter({ hasText: "Sheet1" }));
+      await gridAlmostFits(app, window);
       await pointAndClick(window, tabs.filter({ hasText: "Chart1" }));
       const alone = viewer.getByTestId("viewer-chart-sheet");
       await expect(alone).toContainText(translate(language, "viewer.sheet.chart"));
