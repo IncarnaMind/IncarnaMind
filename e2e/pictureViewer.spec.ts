@@ -145,22 +145,37 @@ const copiedPictures = (window: Page) =>
       (globalThis as { copiedPictures?: { type: string; bytes: number[] }[] }).copiedPictures ?? [],
   );
 
-/** Wheel events as a trackpad's pinch sends them: Ctrl set, though no key is down. */
-const pinch = (picture: Locator, deltas: number[]) =>
-  picture.evaluate((element, each) => {
-    const { x, y, width, height } = element.getBoundingClientRect();
-    for (const deltaY of each)
-      element.dispatchEvent(
-        new WheelEvent("wheel", {
-          deltaY,
-          ctrlKey: true,
-          clientX: x + width / 2,
-          clientY: y + height / 2,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-  }, deltas);
+/**
+ * Wheel events as a trackpad's pinch sends them, `down` the picture's height: Ctrl set, though no
+ * key is down. Gives the fingers' place in the window.
+ */
+const pinch = (picture: Locator, deltas: number[], down = 0.5) =>
+  picture.evaluate(
+    (element, { each, share }) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      const clientY = y + height * share;
+      for (const deltaY of each)
+        element.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY,
+            ctrlKey: true,
+            clientX: x + width / 2,
+            clientY,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      return clientY;
+    },
+    { each: deltas, share: down },
+  );
+
+/** How far down the picture the window's `y` is, from 0 to 1. */
+const shareDown = (window: Page, y: number) =>
+  viewerImage(window).evaluate((element, at) => {
+    const box = element.getBoundingClientRect();
+    return (at - box.y) / box.height;
+  }, y);
 
 /** The picture's own size, as the viewer shows it. */
 async function shownWidth(window: Page): Promise<number> {
@@ -218,6 +233,20 @@ test("a Note's two pictures open from the keyboard, step, zoom, copy, save and c
     await expect.poll(() => shownWidth(window)).toBe(163);
     await pinch(viewerImage(window), Array(8).fill(3));
     await expect.poll(() => shownWidth(window)).toBe(128);
+
+    // Past the window's height, what is between the fingers stays there however fast they open.
+    await setWindowSize(app, window, 1600, 560);
+    await pinch(viewerImage(window), Array(40).fill(-3));
+    await expect.poll(() => shownWidth(window)).toBe(425);
+    await window
+      .getByTestId("picture-viewer-scroll")
+      .evaluate((element) => element.scrollTo({ top: 0 }));
+    const between = await pinch(viewerImage(window), Array(6).fill(-3), 0.9);
+    await expect.poll(() => shownWidth(window)).toBe(509);
+    expect(await shareDown(window, between)).toBeCloseTo(0.9, 2);
+    await window.keyboard.press("ControlOrMeta+0");
+    await expect.poll(() => shownWidth(window)).toBe(128);
+    await setWindowSize(app, window, 1600, 760);
 
     // → steps to the Note's next picture and stops at the end; ← comes back.
     await window.keyboard.press("ArrowRight");
