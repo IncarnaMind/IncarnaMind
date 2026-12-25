@@ -22,7 +22,7 @@ const marksAt = ({ element, from, to }: Place): MarkedSentence[] =>
 /**
  * A result as it lands on `earlier`, the sentence's mark until now, with what the User keeps as
  * their own view still kept (#5185): only their own Check again takes that away, by starting a
- * mark that holds none. A result on the whole sentence is kept for its figures only when they all
+ * mark that holds none or by `takeViewsBack`. A result on the whole sentence is kept for its figures only when they all
  * were, as it says something of the other words too.
  */
 export function withViewsKept(
