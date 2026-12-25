@@ -32,6 +32,8 @@ export interface TrackedAudio {
   lengthMs: number;
   /** Null while the User has paused it. */
   microphone: Int16Array | null;
+  /** Where the microphone's track starts: after `atMs` when the User's pause ended within this. */
+  microphoneAtMs: number;
   /** The computer's sound; null while none has been heard: a Meeting in a room has none. */
   system: Int16Array | null;
 }
@@ -48,6 +50,8 @@ export function createTracks(startMs: number) {
   /** Made when the computer's sound first comes: until then there is no echo to take out. */
   let canceller: EchoCanceller | null = null;
   let microphonePaused = false;
+  /** The first sample the microphone may have, after the User's last pause. */
+  let microphoneFrom = out;
   /** For each source still giving audio: where its audio ends, and how much the other gave since. */
   const giving = new Map<AudioSource, { end: number; without: number }>();
 
@@ -93,10 +97,12 @@ export function createTracks(startMs: number) {
   function take(until: number): TrackedAudio | null {
     if (until <= out) return null;
     const count = until - out;
+    const paused = microphonePaused ? count : Math.min(count, Math.max(0, microphoneFrom - out));
     const audio = {
       atMs: msAt(out),
       lengthMs: msAt(count),
-      microphone: microphonePaused ? null : clipped(cleanMicrophone(count), count),
+      microphone: paused === count ? null : clipped(cleanMicrophone(count), count).slice(paused),
+      microphoneAtMs: msAt(out + paused),
       system: canceller ? clipped(system, count) : null,
     };
     for (const buffer of [system, microphone]) {
@@ -178,6 +184,7 @@ export function createTracks(startMs: number) {
       }
       const audio = take(newest);
       microphonePaused = false;
+      microphoneFrom = at;
       // With nothing else coming, nothing waited through the pause: carry on from here.
       if (!canceller) out = newest = Math.max(out, at);
       return audio;
