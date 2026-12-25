@@ -79,7 +79,7 @@ async function look(): Promise<void> {
   armFault(job.fault ?? null, met);
   const world = await startWorld(places, job.shim, job.run);
   const lost = await world.core.takeLostChanges();
-  const working = await settled(world.core);
+  const working = await settled(world.core, places);
   if (working.length > 0) tell({ said: "stuck", what: working });
   const view = await viewOf(world);
   await world.core.close();

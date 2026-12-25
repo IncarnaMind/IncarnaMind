@@ -90,7 +90,12 @@ export async function startWorld(places: Places, shim: string, run: number) {
   let ahead = run * 3_600_000;
   const now = () => new Date(Date.now() + ahead);
   const capture = createFakeCapture({ now: () => now().getTime() });
-  const engine = inProcessTranscriber({});
+  // One line a side: an engine started again would begin its script again, and a stretch read twice
+  // is known by its words.
+  const engine = inProcessTranscriber({
+    lines: ["We start with the launch date."],
+    theirLines: ["Dana joins from the Leeds office."],
+  });
   const logged: string[] = [];
   const keep = (level: string) => (event: string, fields?: object) => {
     logged.push(`${level} ${event} ${JSON.stringify(fields ?? {})}`);

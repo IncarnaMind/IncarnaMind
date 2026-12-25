@@ -18,12 +18,25 @@ export type Fault =
 
 type Call = (this: unknown, ...args: never[]) => unknown;
 
-/** The untouched calls, for this process's own notes and for what the User does to their files. */
+/** Above 0 inside a write, as some of Node's calls make others, and in what isn't the app's own. */
+let apart = 0;
+const uncounted =
+  <A extends unknown[], R>(call: (...args: A) => R) =>
+  (...args: A): R => {
+    apart += 1;
+    try {
+      return call(...args);
+    } finally {
+      apart -= 1;
+    }
+  };
+
+/** For this process's own notes and for what the User does to their files. */
 export const untouched = {
-  writeFileSync: fs.writeFileSync,
-  mkdirSync: fs.mkdirSync,
-  rmSync: fs.rmSync,
-  renameSync: fs.renameSync,
+  writeFileSync: uncounted(fs.writeFileSync),
+  mkdirSync: uncounted(fs.mkdirSync),
+  rmSync: uncounted(fs.rmSync),
+  renameSync: uncounted(fs.renameSync),
 };
 
 let writes = 0;
@@ -64,7 +77,9 @@ interface Write {
 }
 
 /** Runs one write, with the fault when it is this one's turn. Settles for a promise too. */
-function write<T>(described: Write, run: () => T): T {
+function write<T>(described: Write, does: () => T): T {
+  if (apart > 0) return does();
+  const run = uncounted(does);
   const at = ++writes;
   if (!fault || at < fault.at) return run();
   if (fault.kind === "stop") {
@@ -73,7 +88,7 @@ function write<T>(described: Write, run: () => T): T {
     told(described.what);
     if (fault.when === "before") stop();
     if (fault.when === "half" && described.half) {
-      const done = described.half();
+      const done = uncounted(described.half)();
       if (done instanceof Promise) return done.then(stop, stop) as T;
       stop();
     }

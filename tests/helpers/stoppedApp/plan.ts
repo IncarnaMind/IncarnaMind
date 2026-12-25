@@ -66,6 +66,7 @@ export function planOf(seed: number, length: number): Step[] {
   const marked = new Set<string>();
   const linked = new Map<string, string[]>();
   const folders: string[] = [];
+  const parents = new Map<string, string | null>();
   const deletedFolders: string[] = [];
   const exported: { note: string; format: "docx" | "html" | "markdown" | "pdf" }[] = [];
   let key = false;
@@ -282,6 +283,7 @@ export function planOf(seed: number, length: number): Step[] {
         const folder = name("Folder");
         const parent = folders.length > 0 && next() < 0.5 ? pick(folders) : null;
         folders.push(folder);
+        parents.set(folder, parent);
         return { do: "folder", name: folder, parent };
       },
     ],
@@ -292,14 +294,18 @@ export function planOf(seed: number, length: number): Step[] {
         const folder = take(folders);
         const to = name("Case");
         folders.push(to);
+        parents.set(to, parents.get(folder) ?? null);
+        for (const [child, parent] of parents) if (parent === folder) parents.set(child, to);
         return { do: "renameFolder", folder, to };
       },
     ],
     [
       1,
       () => {
-        if (folders.length === 0) return null;
-        const folder = take(folders);
+        const inner = folders.filter((each) => !folders.some((of) => parents.get(of) === each));
+        if (inner.length === 0) return null;
+        const folder = pick(inner);
+        folders.splice(folders.indexOf(folder), 1);
         deletedFolders.push(folder);
         return { do: "deleteFolder", folder };
       },

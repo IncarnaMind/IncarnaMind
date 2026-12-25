@@ -1,5 +1,5 @@
 /** What a User would see of their data, by its names, to compare one run with another (#5195). */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import * as Y from "yjs";
 import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD } from "../../../src/core";
@@ -43,11 +43,14 @@ export async function atWork(core: Core): Promise<string[]> {
   ];
 }
 
-/** Waits until nothing is at work any more; what still is after `most` ms, in words. */
-export async function settled(core: Core, most = 20_000): Promise<string[]> {
+/**
+ * Waits until nothing is at work any more; what still is after 20 seconds, in words. `cleared`:
+ * until a start took out what the one before it left unfinished, too.
+ */
+export async function settled(core: Core, cleared?: World["places"]): Promise<string[]> {
   let quiet = 0;
-  for (const until = Date.now() + most; ; ) {
-    const working = await atWork(core);
+  for (const until = Date.now() + 20_000; ; ) {
+    const working = [...(await atWork(core)), ...(cleared ? leftOver(cleared) : [])];
     quiet = working.length === 0 ? quiet + 1 : 0;
     if (quiet >= 2) return [];
     if (Date.now() >= until && working.length > 0) return working;
@@ -59,10 +62,18 @@ const LEFT_OVER = /\.(?:part|partial|tmp)$|~$/;
 
 function filesUnder(folder: string): string[] {
   if (!existsSync(folder)) return [];
-  return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((each) => each.isFile())
-    .map((each) => join(each.parentPath, each.name));
+  return readdirSync(folder, { withFileTypes: true }).flatMap((each) => {
+    const path = join(folder, each.name);
+    return each.isDirectory() ? filesUnder(path) : each.isFile() ? [path] : [];
+  });
 }
+
+/** The files begun and never finished, or not taken out. */
+const leftOver = (places: World["places"]): string[] =>
+  [places.dataDir, places.output, places.files]
+    .flatMap(filesUnder)
+    .filter((path) => LEFT_OVER.test(path))
+    .map((path) => `left over: ${relative(places.root, path)}`);
 
 /** What a saved file says, or why it isn't a whole one. */
 function savedText(path: string): string {
@@ -173,7 +184,8 @@ export async function viewOf({ core, places }: World): Promise<View> {
   }
   view.requests.sort();
   const filed = new Map(library.assignments.map((each) => [each.documentId, each.groupId]));
-  const names = count(documents.map((each) => each.name));
+  // Named in the language of the moment its call was first written down.
+  const names = count(documents.map((each) => each.name.replace(/^转写稿 · /, "Transcript · ")));
   for (const [at, document] of documents.entries()) {
     const annotations = await core.listAnnotations(document.id);
     const text = document.status === "ready" ? await core.readDocumentText(document.id) : null;
@@ -235,14 +247,5 @@ export function wrongIn({ places }: Pick<World, "places">): string[] {
   } finally {
     db.close();
   }
-  for (const path of [
-    ...filesUnder(places.dataDir),
-    ...filesUnder(places.output),
-    ...filesUnder(places.files),
-  ]) {
-    if (LEFT_OVER.test(path)) {
-      wrong.push(`left over: ${relative(places.root, path)} (${statSync(path).size} bytes)`);
-    }
-  }
-  return wrong;
+  return [...wrong, ...leftOver(places)];
 }

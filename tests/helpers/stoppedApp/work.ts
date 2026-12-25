@@ -87,7 +87,9 @@ export function workIn(world: World) {
       });
     });
     const started = await start();
-    const kind = (started as { kind?: string } | undefined)?.kind;
+    const { kind, start: begun } = (started ?? {}) as { kind?: string; start?: { kind: string } };
+    // The User is told at once that there is nothing to check against.
+    if (begun?.kind === "problem") return;
     if (kind !== undefined && kind !== "started" && kind !== "own-ai") {
       throw new Error(`It didn't start: ${JSON.stringify(started)}`);
     }
