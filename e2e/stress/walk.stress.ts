@@ -1408,11 +1408,13 @@ class Walk {
     await page.keyboard.type(` ${WORDS[this.language][0]}`);
     const after = (await this.noteWords(page, id)) ?? "";
     if (!putIn(before, after, ` ${WORDS[this.language][0]}`)) return;
-    const all = async (keys: string, wanted: string): Promise<{ passed: boolean; end: string }> => {
+    // `least`: Redo takes as many presses as Undo did, as some change no words, a picture's size say.
+    const all = async (keys: string, wanted: string, least = 0) => {
       let now = (await this.noteWords(page, id)) ?? "";
       let passed = now === wanted;
       let same = 0;
-      for (let at = 0; at < 80 && same < 3; at += 1) {
+      let presses = 0;
+      for (; presses < 80 && (same < 3 || presses < least); presses += 1) {
         await page.keyboard.press(keys);
         await page.waitForTimeout(30);
         const then = (await this.noteWords(page, id)) ?? "";
@@ -1420,10 +1422,10 @@ class Walk {
         now = then;
         passed ||= now === wanted;
       }
-      return { passed, end: now };
+      return { passed, end: now, presses };
     };
     const back = await all("ControlOrMeta+z", before);
-    const again = await all("ControlOrMeta+Shift+z", after);
+    const again = await all("ControlOrMeta+Shift+z", after, back.presses);
     if (this.last?.aiWorks || this.last?.working.length) return;
     if (!back.passed)
       this.found({
