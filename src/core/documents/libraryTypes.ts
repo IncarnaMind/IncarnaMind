@@ -22,7 +22,7 @@ export interface FileRow {
   /** Unless "failed": the latest version read failed, and this is the last good one. */
   failure_reason: string | null;
   processing_version: number;
-  openings: number;
+  stops: number;
   file_device: string | null;
   file_number: string | null;
   file_created_ns: string | null;
@@ -33,7 +33,7 @@ export interface FileRow {
 
 export const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, file_status,
   linked_folder_id, folder_id, source_kind, relative_path, status, failure_reason,
-  processing_version, openings, file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
+  processing_version, stops, file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
 
 /** What is written with a Document's move to another file, all of it or none (#5195). */
 export interface FileExchange {

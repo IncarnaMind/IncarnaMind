@@ -123,13 +123,13 @@ export function createProcessor(
     if (closed || !run) return;
     running.delete(id);
     const { job } = run;
-    call(() => handlers.onClosed(job, result));
     if (job.task === "process" && result.outcome === "ready") run.worker.kinds.add(job.kind);
     if (run.worker.alive) rest(run.worker);
     const waiting = scansWaiting.findIndex((each) => each.job === job && each.stopping);
     if (waiting !== -1 && result.outcome === "stopped" && !run.cancelled) {
       const entry = scansWaiting[waiting];
       if (entry) entry.stopping = false;
+      call(() => handlers.onClosed(job));
       schedulePump();
       return;
     }
@@ -147,6 +147,7 @@ export function createProcessor(
     else if (job.task === "text") call(() => handlers.onText(job, result));
     else if (job.task === "table") call(() => handlers.onTable?.(job, result));
     else call(() => handlers.onMetadata(job, result as MetadataResult));
+    call(() => handlers.onClosed(job));
     schedulePump();
   }
 

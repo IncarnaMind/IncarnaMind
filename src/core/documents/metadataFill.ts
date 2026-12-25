@@ -11,8 +11,12 @@ interface Waiting {
   kind: string;
   path: string;
   content_hash: string;
-  openings: number;
+  stops: number;
 }
+
+/** As SQL: a Document `d` whose metadata an older version read. */
+const OLDER = "d.metadata_version < CASE d.kind WHEN 'html' THEN ? ELSE ? END";
+const CURRENT = [BigInt(METADATA_VERSION), BigInt(METADATA_CURRENT_SINCE)];
 
 export interface MetadataFillOptions {
   db: Database;
@@ -47,14 +51,14 @@ export function createMetadataFill(options: MetadataFillOptions) {
   function readNext(): void {
     if (options.isClosed() || queued) return;
     const row = db.get<Waiting>(
-      `SELECT d.id, d.kind, d.path, d.content_hash, d.openings FROM documents d
-       WHERE d.deleted_at IS NULL AND d.metadata_version < CASE d.kind WHEN 'html' THEN ? ELSE ? END
+      `SELECT d.id, d.kind, d.path, d.content_hash, d.stops FROM documents d
+       WHERE d.deleted_at IS NULL AND ${OLDER}
          AND d.status NOT IN ('queued', 'extracting') AND d.file_status = 'available'
          AND ${NOT_STOPPED} AND d.id NOT IN (SELECT value FROM json_each(?))
          AND NOT EXISTS (SELECT 1 FROM linked_folders l
                          WHERE l.id = d.linked_folder_id AND l.paused = 1 AND l.deleted_at IS NULL)
-       ORDER BY d.openings, d.created_at DESC, d.rowid DESC LIMIT 1`,
-      [BigInt(METADATA_VERSION), BigInt(METADATA_CURRENT_SINCE), JSON.stringify([...skipped])],
+       ORDER BY d.stops, d.created_at DESC, d.rowid DESC LIMIT 1`,
+      [...CURRENT, JSON.stringify([...skipped])],
     );
     if (!row) return;
     queued = true;
@@ -65,12 +69,16 @@ export function createMetadataFill(options: MetadataFillOptions) {
       file: row.path,
       contentHash: row.content_hash,
       firstUnit: options.firstUnit(row.id, row.content_hash),
-      ...(row.openings > 0 && { alone: true as const }),
+      ...(row.stops > 0 && { alone: true as const }),
     });
   }
 
   return {
     readNext,
+    /** Whether a Document's metadata is still to be read, now or at a later start. */
+    waitsFor: (documentId: string): boolean =>
+      db.get(`SELECT 1 FROM documents d WHERE d.id = ? AND ${OLDER}`, [documentId, ...CURRENT]) !==
+      undefined,
     /** What a metadata job came to. */
     read(job: MetadataJob, result: MetadataResult): void {
       queued = false;

@@ -198,7 +198,7 @@ export interface CitedPagesOptions {
   /** A live Document; null for one deleted, or not known here. */
   document(documentId: string): Document | null;
   /** Told as a drawing opens a Document's file, and as it is over with it or gives way. */
-  openings: Pick<Openings, "opened" | "closed">;
+  openings: Pick<Openings, "opened" | "closed" | "mayOpen" | "addJobs">;
   /** The path of a live Document's file, checked to be there. */
   filePath(documentId: string): Promise<string>;
   /** Draws a PDF's pages from its file, which must be this version; `documentId` is whose. */
@@ -245,7 +245,7 @@ export function createCitedPages(options: CitedPagesOptions) {
     document.fileStatus === "available" &&
     (document.kind === "pdf" || options.capturePage !== undefined);
 
-  const waiting = () =>
+  const allWaiting = () =>
     db
       .all<Row>(
         selectBoth(
@@ -255,7 +255,13 @@ export function createCitedPages(options: CitedPagesOptions) {
         ),
         [MAX_TRIES, MAX_TRIES],
       )
-      .find((row) => !resting.has(row.id));
+      .filter((row) => !resting.has(row.id));
+  const waiting = () => allWaiting()[0];
+  options.openings.addJobs((id) =>
+    allWaiting().some(
+      (r) => r.document_id === id && drawable(options.document(id), r.content_hash),
+    ),
+  );
 
   async function draw(row: Row, signal: AbortSignal): Promise<DrawnPage> {
     const document = options.document(row.document_id);
@@ -357,7 +363,7 @@ export function createCitedPages(options: CitedPagesOptions) {
     const row = waiting();
     if (!row) return;
     const document = options.document(row.document_id);
-    if (!drawable(document, row.content_hash) || document.failure?.reason === "app-stopped") {
+    if (!drawable(document, row.content_hash) || !options.openings.mayOpen(row.document_id)) {
       resting.add(row.id);
       return;
     }
@@ -376,7 +382,7 @@ export function createCitedPages(options: CitedPagesOptions) {
       if (lifetime.signal.aborted || call.gaveWay) return;
       notSaved(row, error);
     } finally {
-      options.openings.closed(call, !lifetime.signal.aborted && !call.gaveWay);
+      options.openings.closed(call);
       drawing = null;
     }
   }

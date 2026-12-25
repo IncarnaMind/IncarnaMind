@@ -124,7 +124,7 @@ import { joinedAfter } from "./joinedAfter";
 import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary } from "./library";
-import { NOT_STOPPED, stoppedOnce } from "./libraryHelpers";
+import { NOT_STOPPED } from "./libraryHelpers";
 import type { FileExchange, LibraryHooks, LibraryOptions } from "./libraryTypes";
 import { joinCjkLineWraps } from "./lineWrap";
 import { createMetadataFill } from "./metadataFill";
@@ -138,7 +138,7 @@ import {
 import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
 import { openDocumentPicture } from "./obsidianVaultImages";
-import { createOpenings, leaveStopped } from "./openings";
+import { countStops, createOpenings } from "./openings";
 import { createPassageIndex } from "./passageIndex";
 import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -164,7 +164,7 @@ import {
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
-import { readOnceMore, writeQueued } from "./queuedStatus";
+import { writeQueued } from "./queuedStatus";
 import { quotedSlideChanges, reviveVersionPassages } from "./quotedSlides";
 import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
@@ -240,7 +240,7 @@ const HAS_HAN = "*[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]*";
 
 interface DocumentRow extends DocumentMapperRow {
   indexed_read_hidden_sheets: number;
-  openings: number;
+  stops: number;
 }
 
 /**
@@ -343,7 +343,7 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
   file_created_ns, file_properties, saved_from, speakers, text_encoding, vault_root, aliases, created_at,
-  updated_at, openings`;
+  updated_at, stops`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
 const ownFileOf = (row: Pick<DocumentRow, "own_file" | "counted_as_evidence">): OwnFile | null =>
@@ -618,9 +618,6 @@ export function createDocuments(options: DocumentsOptions) {
   const { textRecognition } = options;
   /** Where reading each Document's scanned pages is, while its job reads them (#397). */
   const scanProgress = new Map<string, DocumentScanProgress>();
-  leaveStopped(db, now);
-  const openings = createOpenings(db);
-  const stillReading = createStillReading(db);
 
   /** The scanned pages of a Document's current version that couldn't be read (see "pages-unread"). */
   const unreadPages = (row: Pick<DocumentRow, "id" | "content_hash">): number[] =>
@@ -742,6 +739,18 @@ export function createDocuments(options: DocumentsOptions) {
     db.get<DocumentRow>(`SELECT ${COLUMNS} FROM documents WHERE id = ? AND deleted_at IS NULL`, [
       id,
     ]);
+
+  countStops(db, now, (id) => {
+    const row = find(id);
+    if (row?.processing_version === 0) clearStaged(db, now, id);
+    return row ? indexedStatus(row) : null;
+  });
+  const openings = createOpenings(db);
+  const stillReading = createStillReading(db);
+  openings.addJobs((id) => {
+    const row = find(id);
+    return row !== undefined && (underWay(row) || stillReading.early(row));
+  });
 
   function insertSnapshot(
     id: string,
@@ -949,9 +958,7 @@ export function createDocuments(options: DocumentsOptions) {
   const jobFor = (row: DocumentRow, priority = false, unasked = false): ProcessingJob => ({
     task: "process",
     ...(unasked && row.processing_version > 0 && { unasked: true as const }),
-    ...((stoppedOnce(row.status, row.failure_reason) || (unasked && row.openings > 0)) && {
-      alone: true as const,
-    }),
+    ...(unasked && row.stops > 0 && { alone: true as const }),
     documentId: row.id,
     kind: row.kind as DocumentKind,
     file: row.path,
@@ -1190,12 +1197,6 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
-      if (stoppedOnce(row.status, row.failure_reason)) {
-        db.run("UPDATE documents SET failure_reason = NULL, failure_message = NULL WHERE id = ?", [
-          row.id,
-        ]);
-        row.failure_reason = null;
-      }
       const result = pictureStore.keep(
         row,
         withNewDamage(row, () => indexedStatus(row) !== null, read, job.readHiddenSheets === true),
@@ -1760,10 +1761,11 @@ export function createDocuments(options: DocumentsOptions) {
       // A job queued again while one before it ran keeps the pages that one read meanwhile.
       return job.scan ? { ...job, scan: { ...job.scan, keep: keptScans(row) } } : undefined;
     },
-    onOpen: openings.jobOpened,
-    onClosed: openings.jobClosed,
+    onOpen(job) {
+      if (job.task === "process" || job.task === "metadata") openings.opened(job, job.documentId);
+    },
+    onClosed: openings.closed,
     onWaiting(job) {
-      openings.closed(job, false);
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
       // it is a scan waiting its turn. Stored already, it stays usable, its pages now waiting.
       if (find(job.documentId)?.status === "extracting") setStatus(job.documentId, "queued");
@@ -1944,9 +1946,10 @@ export function createDocuments(options: DocumentsOptions) {
       indexedStatus(row) === null &&
       !hasLivePages(db, row.id)
     ) {
-      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, () =>
-        finishSettle(job, result, false, true),
-      );
+      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, () => {
+        finishSettle(job, result, false, true);
+        openings.rested(job.documentId);
+      });
       return;
     }
     finishSettle(job, result, early, false);
@@ -2000,6 +2003,9 @@ export function createDocuments(options: DocumentsOptions) {
       if (row) emitStatus(toDocument(row));
     },
   });
+
+  openings.addJobs(metadata.waitsFor);
+  if (textRecognition) openings.addJobs((id) => pictureStore.waitsFor(id, textRecognition.reader));
 
   /**
    * Writes that a Document is to be processed. What it returns queues it, replacing a job not yet
@@ -2538,7 +2544,6 @@ export function createDocuments(options: DocumentsOptions) {
   }
   for (const row of unfinished) {
     if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
-    if (row.status === "extracting" && !readOnceMore(db, now, row, indexedStatus(row))) continue;
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).

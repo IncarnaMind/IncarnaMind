@@ -751,7 +751,7 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     expect((await waitForProcessing(later, [notes.id]))[0]?.failure).toBeNull();
     later.close();
 
-    stopWhileRead(", failure_reason = 'app-stopped'");
+    stopWhileRead(", stops = 1");
     const second = startCore(dataDir);
     const stopped = (await second.listDocuments()).find((each) => each.id === notes.id);
     expect(stopped).toMatchObject({

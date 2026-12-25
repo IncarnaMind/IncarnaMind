@@ -111,7 +111,7 @@ test("partial staged Passages of an unindexed extracting Document stay hidden fr
   try {
     db.run(
       `UPDATE documents SET status = 'extracting', processing_version = 0,
-         failure_reason = 'app-stopped' WHERE id = ?`,
+         stops = 1 WHERE id = ?`,
       [docId],
     );
   } finally {
