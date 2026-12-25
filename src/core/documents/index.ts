@@ -171,6 +171,7 @@ import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { createRefusedReads } from "./refusedReads";
+import { createRefusedScans } from "./refusedScans";
 import {
   forgetRestatedQuotes,
   type RestatedHooks,
@@ -1929,6 +1930,7 @@ export function createDocuments(options: DocumentsOptions) {
         process(job.documentId);
         return;
       }
+      if (!result.onlineOnly) refusedScans.add(job.documentId);
       checkFile(job.file);
     }
     if (status === "ready") {
@@ -2064,6 +2066,13 @@ export function createDocuments(options: DocumentsOptions) {
     pictures?.wake();
   }
 
+  function readOn(id: string): void {
+    const row = find(id);
+    if (!row || !stillReading.early(row) || isPaused(id) || processor.has(id)) return;
+    processor.enqueue(jobFor(row, false, true));
+  }
+
+  const refusedScans = createRefusedScans({ readOn, reportError });
   const refusedReads = createRefusedReads({
     db,
     now,
@@ -2570,11 +2579,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
-  for (const { documentId } of stillReading.all()) {
-    const row = find(documentId);
-    if (!row || !stillReading.early(row) || isPaused(row.id)) continue;
-    if (!processor.has(row.id)) processor.enqueue(jobFor(row, false, true));
-  }
+  for (const { documentId } of stillReading.all()) readOn(documentId);
   citedAtStart = null;
 
   /**
@@ -4550,6 +4555,7 @@ export function createDocuments(options: DocumentsOptions) {
       embedding.close();
       processor.close();
       refusedReads.close();
+      refusedScans.close();
       metadata.close();
       reading.close();
       try {

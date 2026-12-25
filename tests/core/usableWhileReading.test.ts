@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { Worker } from "node:worker_threads";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { Core, Document, RecognizedLine, TextRecognizer } from "../../src/core";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
 import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "../helpers/core";
 import { createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { shortRests } from "../helpers/fullDisk";
 import { buildPdf, type PdfPage } from "../helpers/pdf";
 
 const picture = readFileSync(join(import.meta.dirname, "../fixtures/scans/en-clean.jpg"));
@@ -304,6 +306,38 @@ describe("a PDF with a text layer is usable while its scanned pages are read (#3
     for (const page of [3, 5, 6])
       expect(await found(again, `quokka${page}`)).toEqual([document.id]);
     expect(await found(again, "wombat4")).toEqual([document.id]);
+  });
+
+  // protects=a half-read PDF another program holds as the app starts has its pictures read on in the same start, once it can be opened; fails_when=it says it is still being read until the next start
+  test("its file refused at the next start, its picture is read on after a rest (#5195)", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    const { document } = await addMixed(core);
+    await usable(core, document.id);
+    core.close();
+
+    shortRests();
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const { postMessage } = Worker.prototype;
+    let refusals = 0;
+    vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (this: Worker, ...given) {
+      const { id, job } = given[0] as { id: number; job?: { task: string } };
+      if (job?.task !== "process" || refusals === 2) return postMessage.apply(this, given);
+      refusals++;
+      const result = { outcome: "file-unreadable", gone: false, message: "It is in use." };
+      setImmediate(() => this.emit("message", { id, result }));
+    });
+    const second = heldRecognizer();
+    second.open();
+    const again = startCore(dataDir, scanning(second.recognizer));
+    onTestFinished(() => again.close());
+    await read(again, document.id);
+    expect(refusals).toBe(2);
+    expect(second.read).toEqual([3]);
+    expect(await found(again, "quokka3")).toEqual([document.id]);
   });
 
   // protects=after a crash mid-read, the text stays usable and the picture is read on; fails_when=the Document is shown failed or its text is gone; no_claim=none beyond protects.
