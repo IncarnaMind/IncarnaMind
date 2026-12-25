@@ -1,0 +1,175 @@
+/** What a corrected Word file held wrong before the walks in sentFiles.test.ts (#5189), one case each. */
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, test } from "vitest";
+import { COMMENT_MARK, type ExportMindOptions, MIND_COMMENTS_FIELD } from "../../src/core/api";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { fieldsOf, rejectedParagraphs, unzip } from "../helpers/docx";
+import type { MindClient } from "../helpers/mindClient";
+import { editMind } from "../helpers/minds";
+import { packageFaults } from "../helpers/sentPackage";
+import {
+  commented,
+  field,
+  paragraph,
+  run,
+  table,
+  tracked,
+  type WordFileInput,
+  wordFile,
+} from "../helpers/word";
+import { importWordBytes } from "../helpers/wordMinds";
+
+const USER = "Robin Vale";
+
+/** The file with a change of the User's, as it is written out. */
+async function sent(
+  file: WordFileInput,
+  change: (client: MindClient) => void,
+  options: Partial<ExportMindOptions> = {},
+) {
+  const core = startCore(await createTempDataFolder());
+  await core.updateSettings({ user: { authorName: USER, language: "en" } });
+  const { mindId, client } = await importWordBytes(
+    core,
+    await createTempDataFolder(),
+    wordFile(file),
+    { name: "Report.docx", origin: "own" },
+  );
+  change(client);
+  await client.settled();
+  const { data, word } = await core.exportMind(mindId, { format: "docx", ...options });
+  core.close();
+  const parts = unzip(data);
+  return { parts, word, document: parts.get("word/document.xml")?.toString("utf8") ?? "" };
+}
+
+const mapped = (node: JSONContent, change: (node: JSONContent) => JSONContent): JSONContent => ({
+  ...change(node),
+  ...(node.content && { content: node.content.map((each) => mapped(each, change)) }),
+});
+const reworded = (from: string, to: string) => (client: MindClient) =>
+  editMind(client, (blocks) =>
+    blocks.map((block) =>
+      mapped(block, (node) =>
+        node.text === undefined ? node : { ...node, text: node.text.replace(from, to) },
+      ),
+    ),
+  );
+
+describe("a corrected Word file", () => {
+  const quarters = (formula: string, total: string) => ({
+    body: `${table([
+      ["North", "1,200"],
+      ["South", "800"],
+      ["Total", "TOTAL"],
+    ]).replace(run("TOTAL"), field(formula, total))}${paragraph("After the table.")}`,
+  });
+
+  // protects=a table's total adds the figures the User corrected, or the result says it is old (#5189); fails_when=the total stays as saved with no word
+  test.each([false, true])("adds a table's total again, tracked %s", async (trackChanges) => {
+    const change = reworded("1,200", "1,500");
+    const summed = await sent(quarters("=SUM(ABOVE)", "2,000"), change, { trackChanges });
+    const [total] = fieldsOf(summed.document);
+    expect(JSON.stringify(total)).toContain("2,300");
+    expect(summed.word?.leftFigures).toBeUndefined();
+
+    const averaged = await sent(quarters("=AVERAGE(ABOVE)", "1,000"), change, { trackChanges });
+    expect(averaged.word?.leftFigures).toMatchObject({ figures: ["1,000"], places: ["total"] });
+  });
+
+  // protects=words the User types in a paragraph a colleague added are the User's own tracked change (#5189); fails_when=they carry the colleague's name, or no name
+  test("signs words typed in a colleague's paragraph as the User's", async () => {
+    const body = `${paragraph("Terms.")}<w:p><w:pPr><w:rPr><w:ins w:id="1" w:author="Lars Berg" w:date="2026-10-05T16:20:00Z"/></w:rPr></w:pPr>${tracked("ins", 2, "Lars Berg", "The Landlord insures the building.")}</w:p>${paragraph("End.")}`;
+    const { document } = await sent(
+      { body },
+      (client) =>
+        editMind(client, (blocks) =>
+          blocks.map((block) =>
+            JSON.stringify(block).includes("insures")
+              ? {
+                  ...block,
+                  content: [...(block.content ?? []), { type: "text", text: " So does Dana." }],
+                }
+              : block,
+          ),
+        ),
+      { trackChanges: true },
+    );
+    expect(document).toMatch(/w:author="Robin Vale"[^>]*>(?:(?!<\/w:ins>).)*So does Dana/);
+    expect(document).toMatch(/w:author="Lars Berg"[^>]*>(?:(?!<\/w:ins>).)*insures/);
+  });
+
+  // protects=a file with the User's comments in it opens in Word when the original had no part for replies (#5189); fails_when=a part has no content type or relationship
+  test("is sound with the User's comment beside a colleague's", async () => {
+    const { inline, comment } = commented(1, "Priya Nair", "Which year?", run("Sales rose 12%."));
+    const { parts } = await sent(
+      { body: paragraph(inline) + paragraph("Costs fell."), comments: comment },
+      (client) => {
+        editMind(client, (blocks) =>
+          blocks.map((block) =>
+            mapped(block, (node) =>
+              node.text === "Costs fell."
+                ? { ...node, marks: [{ type: COMMENT_MARK, attrs: { id: "mine" } }] }
+                : node,
+            ),
+          ),
+        );
+        client.doc.getMap(MIND_COMMENTS_FIELD).set("mine", {
+          id: "mine",
+          author: null,
+          createdAt: "2026-12-01T09:00:00.000Z",
+          text: "By how much?",
+          resolvedAt: "2026-12-02T09:00:00.000Z",
+          replies: [],
+        });
+      },
+      { includeMyComments: true },
+    );
+    expect(parts.get("word/comments.xml")?.toString("utf8")).toContain("By how much?");
+    expect(parts.get("word/commentsExtended.xml")?.toString("utf8")).toContain('w15:done="1"');
+    expect(packageFaults(parts)).toEqual([]);
+  });
+
+  const contents = ["Scope", "Fees"].map((line, at) => {
+    const fieldRun = (inside: string) => `<w:r>${inside}</w:r>`;
+    const begin = `${fieldRun('<w:fldChar w:fldCharType="begin"/>')}${fieldRun('<w:instrText xml:space="preserve"> TOC \\o "1-3" </w:instrText>')}${fieldRun('<w:fldChar w:fldCharType="separate"/>')}`;
+    const end = fieldRun('<w:fldChar w:fldCharType="end"/>');
+    return paragraph(`${at === 0 ? begin : ""}${run(line)}${at === 1 ? end : ""}`);
+  });
+
+  // protects=taking a line out of a contents list leaves its field whole, before and after the change is decided (#5189); fails_when=a field begins and never ends, or ends and never began
+  test.each(["Scope", "Fees"])(
+    "keeps the contents list whole without its line %s",
+    async (line) => {
+      const { document } = await sent(
+        { body: contents.join("") + paragraph("The scope is narrow.") },
+        (client) =>
+          editMind(client, (blocks) =>
+            blocks.filter((block) => !JSON.stringify(block).includes(`"${line}"`)),
+          ),
+        { trackChanges: true },
+      );
+      const withoutDeleted = document.replace(/<w:del [^>]*[^/]>[\s\S]*?<\/w:del>/g, "");
+      for (const each of [document, withoutDeleted]) {
+        expect(each.match(/w:fldCharType="begin"/g)?.length ?? 0).toBe(
+          each.match(/w:fldCharType="end"/g)?.length ?? 0,
+        );
+      }
+    },
+  );
+
+  // protects=a caption's number that moved to a line of its own comes back when the change is rejected (#5189); fails_when=the original's words, read with every change rejected, miss it
+  test("gives a moved caption number back on Reject", async () => {
+    const { document } = await sent(
+      { body: paragraph(`${run("Table ")}${field("SEQ Table", "7")}${run(" Sales by quay")}`) },
+      (client) =>
+        editMind(client, ([block, ...rest]) => {
+          const [label, ...moved] = block?.content ?? [];
+          if (!block || !label) return rest;
+          return [{ ...block, content: [label] }, { type: "paragraph", content: moved }, ...rest];
+        }),
+      { trackChanges: true },
+    );
+    expect(rejectedParagraphs(document).filter(Boolean)).toEqual(["Table 7 Sales by quay"]);
+  });
+});

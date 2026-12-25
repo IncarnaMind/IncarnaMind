@@ -35,6 +35,7 @@ Every push to `main` runs typecheck, lint and all eight unit test shards. A fail
 | Packaged app (Linux) | The engines load, an outside agent connects, and the first start adds the app to the login items (#3758) |
 | Packaged startup, quit and updates (Windows) | One instance, startup, quitting and the update between two packaged versions (below) |
 | OS sandbox and bundled Python (Linux) | The OS sandbox's tests, with the sandbox required to start (the unit shards' newer image can't start it, so they skip them); and the Python and pandas the app bundles |
+| Files corrected and sent (N/4, Linux) | New Word, PowerPoint, Markdown and Excel files each night, made by seed and corrected in random order as a User does (`tests/core/sentFiles.test.ts`, #5189), with one in ten opened in LibreOffice. A failure names its seeds: `SENT_FILES="<seed>:1" npx vitest run tests/core/sentFiles.test.ts` runs one again |
 | A red night shows itself | Keeps the "Nightly is red" issue true (below) |
 
 No check runs the smoke specs on macOS, nor more than that small set on Windows: run the ones a change needs there with [Run named specs](#run-named-specs).
