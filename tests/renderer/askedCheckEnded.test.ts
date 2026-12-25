@@ -362,6 +362,40 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
     expect(host.querySelector('[data-testid="checks-asked-line-others"]')).toBeNull();
   });
 
+  // protects=an AI the User disconnected isn't asked to go on with its check (#5175); fails_when=its card still offers Ask again for it, which the core refuses, or leaves the User no way on
+  test("says how to connect an AI, not to ask again, once the one asked is disconnected", async () => {
+    const { core, pairing, mind, host } = await setup();
+    await askCheck(core, pairing, mind.id);
+    expect(host.querySelector('[data-testid="checks-asked-line-ask"]')).not.toBeNull();
+
+    await act(async () => {
+      await core.disconnectAgent(pairing.id);
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-connect-ai"]')).not.toBeNull(),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-line-ask"]')).toBeNull();
+  });
+
+  // protects=another AI goes on with the check of one the User disconnected (#5175); fails_when=the card still asks the disconnected one, or offers none
+  test("offers another AI once the one asked is disconnected", async () => {
+    const { core, pairing, mind, host } = await setup();
+    await core.connectAgent({ name: "Cursor", client: "cursor", folderIds: [ALL_SHARED_ID] });
+    await askCheck(core, pairing, mind.id);
+
+    await act(async () => {
+      await core.disconnectAgent(pairing.id);
+    });
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="checks-asked-line-ask"]')?.textContent).toBe(
+        translate("en", "agents.ask.action", { agent: "Cursor" }),
+      ),
+    );
+    expect(host.querySelector('[data-testid="checks-asked-line-others"]')).toBeNull();
+  });
+
   // protects=#3961 item 5: when the core ends an asked-in-chat check after a repeated refusal, the asked line immediately stops saying working and shows the plain problem message with Try again; fails_when=the line stays in state="working" after the ask ends
   test("stops saying working and shows Try again when the core ends the ask after a repeated refusal", async () => {
     const { core, pairing, mind, agent, host } = await setup();

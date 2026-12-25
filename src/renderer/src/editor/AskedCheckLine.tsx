@@ -15,6 +15,7 @@ import { useOtherCheckers } from "../otherCheckers";
 import { useNoteAskShown } from "../ownAiInNote";
 import { anotherCanCheck, mendedElsewhere } from "../ownCheckWords";
 import { useAppStore } from "../store";
+import { CheckNotReady } from "./CheckNotReady";
 
 /** A run that ended for one of these goes again as it is: "Try again", not "Check again". */
 const TRIES_AGAIN: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
@@ -119,14 +120,15 @@ export function AskedCheckLine({
   const byApp = (agents ?? []).filter(
     (each) => each.id !== agent.id && !can.some((one) => one.client === each.client),
   );
-  // Its Folders changed, or the Note moved, since it was asked: asking it again would be refused.
-  const cantRead =
+  // Its Folders changed, the Note moved or it was disconnected since it was asked: asking it again
+  // would be refused.
+  const cantAsk =
     agents !== null &&
-    ![...agents, ...noteAgents].some((each) => each.id === agent.id) &&
-    connected?.find((each) => each.id === agent.id);
-  const offered = (cantRead || (background === true && anotherCanCheck(problem))) && can.length > 0;
-  const onContinue = inNote || cantRead ? undefined : () => inItsApp(agent, true);
-  const sharedText = state === "failed" && !cantRead ? asked.asked.problem?.sharedText : undefined;
+    connected !== null &&
+    ![...agents, ...noteAgents].some((each) => each.id === agent.id);
+  const offered = (cantAsk || (background === true && anotherCanCheck(problem))) && can.length > 0;
+  const onContinue = inNote || cantAsk ? undefined : () => inItsApp(agent, true);
+  const sharedText = state === "failed" && !cantAsk ? asked.asked.problem?.sharedText : undefined;
   const before = sharedText
     ? countItAction(sharedText, t, () => void ask(agent))
     : problem === "no-documents"
@@ -137,8 +139,8 @@ export function AskedCheckLine({
         }
       : fixFirst.before;
   const elsewhere = mendedElsewhere(problem);
-  const [instead, ...lessInstead] = cantRead && !offered ? byApp : [];
-  const again = cantRead ? (
+  const [instead, ...lessInstead] = cantAsk && !offered ? byApp : [];
+  const again = cantAsk ? (
     instead && (
       <LineAction
         action={{
@@ -168,11 +170,13 @@ export function AskedCheckLine({
     )
   );
   const others = instead ? lessInstead : [...can, ...byApp];
-  if (cantRead && !offered && !instead) {
+  if (cantAsk && !offered && !instead) {
+    const still = connected.find((each) => each.id === agent.id);
+    if (!still) return <CheckNotReady mindId={mindId} readiness={readiness} />;
     return (
       <NoteCantReadLine
         mindId={mindId}
-        connected={[cantRead]}
+        connected={[still]}
         testId="checks-asked-cant-read"
         className="mind-health-line"
       />
@@ -192,7 +196,7 @@ export function AskedCheckLine({
         <MetaLine
           as="div"
           parts={[
-            before && !cantRead && <LineAction key="before" action={before} />,
+            before && !cantAsk && <LineAction key="before" action={before} />,
             again && (
               <span key="again" className="inline-flex items-center gap-0.5">
                 {again}
@@ -225,7 +229,7 @@ export function AskedCheckLine({
             // Its app may be signed in where its command line isn't.
             background === true &&
               agent.client === "codex" &&
-              !cantRead &&
+              !cantAsk &&
               (problem === "signed-out" || problem === "too-old") && (
                 <LineAction
                   key="app"

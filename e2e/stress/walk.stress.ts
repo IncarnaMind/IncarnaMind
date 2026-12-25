@@ -494,13 +494,17 @@ function installLook(strings: [string, string, string][]): void {
         if (ends) break;
         const hidesX = style.overflowX === "hidden" || style.overflowX === "clip";
         const hidesY = style.overflowY === "hidden" || style.overflowY === "clip";
+        // A full-width mark that ends a line is drawn in its left half: the empty half may stand out.
+        const empty = /[”’」』）》】。，、；：！？]/.test(element.textContent ?? "")
+          ? Number.parseFloat(getComputedStyle(element).fontSize) / 2
+          : 0;
         const apart =
           text.left >= box.right ||
           text.right <= box.left ||
           text.top >= box.bottom ||
           text.bottom <= box.top;
         if ((hidesX || hidesY) && apart) break;
-        if (hidesX && (text.right > box.right + 2 || text.left < box.left - 2)) {
+        if (hidesX && (text.right > box.right + 2 + empty || text.left < box.left - 2)) {
           say("text cut off at the side", element);
           break;
         }
@@ -547,9 +551,6 @@ function installLook(strings: [string, string, string][]): void {
     }
     for (const each of document.querySelectorAll('[aria-busy="true"], [data-check="checking"]'))
       if (seen(each)) working.add(named(each));
-    // Documents wait to be read while a meeting records (#135).
-    if (document.querySelector('[data-testid="mind-tab-recording"]'))
-      working.delete("embedding-rebuild-notice");
 
     const notes: Record<string, string> = {};
     const marks: Mark[] = [];
@@ -1178,11 +1179,11 @@ class Walk {
         !(line.includes("agents.ownCheckEnded") && this.stoppedCheck()) &&
         // The sentence's card says that this AI may not read what it was checked against.
         !line.includes("agents.ownCheckEnded problem=beyond-reach") &&
-        // The Note was undone or deleted while its check or a reply ran.
+        // The Note was undone or deleted, or the AI disconnected, while its check or a reply ran.
         !(
           /agents\.(?:ownCheck(?:Progress|Ended)|ownAiConversation\.ended) .*(?:NotFoundError|problem=access)/.test(
             line,
-          ) && this.lately(/undo-action|delete/)
+          ) && this.lately(/undo-action|delete|agent-disconnect/)
         ) &&
         // The User took away this AI's leave to write, and the conversation says so.
         !(
@@ -1593,12 +1594,23 @@ class Walk {
 
   private async settled(page: Page): Promise<void> {
     const until = Date.now() + WORK_ENDS_WITHIN_MS;
-    let look = await this.look(page);
-    while (look.working.length > 0 && Date.now() < until) {
+    const recording = await page.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).some((each) => each.recordingSince !== null);
+    });
+    const working = async () => {
+      const look = await this.look(page);
+      // An export waits for the User's answer about its folder.
+      if (look.layers.some((each) => each.startsWith("file-write-dialog"))) return [];
+      // Documents wait to be read while a meeting records (#135).
+      return look.working.filter((each) => !recording || each !== "embedding-rebuild-notice");
+    };
+    let left = await working();
+    while (left.length > 0 && Date.now() < until) {
       await page.waitForTimeout(500);
-      look = await this.look(page);
+      left = await working();
     }
-    for (const each of look.working)
+    for (const each of left)
       this.found({ kind: "still says it is working", where: each, text: "" });
     const saved = await savedNotes(page);
     const shown = (await this.look(page)).notes;
