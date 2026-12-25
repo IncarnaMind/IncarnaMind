@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
+import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
 import { withViewsKept } from "../../src/core/answers/checks/landingKeep";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { keepCheckAsView } from "../../src/shared/claimParts";
@@ -160,6 +161,24 @@ describe("Keep as my view, pressed while the User's own AI checks the sentence",
     );
     expect(await it.checkOne(FERRY)).toMatchObject({ kind: "checked", checked: 1 });
     expect((await checksIn(it.client))[FERRY]).toBe("kept");
+  }, 60_000);
+
+  // protects=#5185: Check again on a kept figure, which the User's own AI answers with a check of the whole Note, shows what it finds, and what else they keep stays kept; fails_when=the figure stays kept whatever the check finds, or the other keep goes
+  test("in a check asked again for one figure", async () => {
+    const it = await checkedByOwnAi();
+    await keep(it.client, FERRY);
+    await keep(it.client, MARKET);
+    const figure = figuresInMind(it.client.blocks).find((each) => each.reading.chars === "412");
+    if (!figure) throw new Error("The Note has no figure of the ferry's.");
+    it.next((agent, mindId) => reportsAll(agent, mindId, true, "not found"));
+    const ended = new Promise((resolve) => it.core.on("agents.ownCheck", resolve));
+    await it.core.checkItem({
+      item: { kind: "note", mindId: it.mindId },
+      again: true,
+      figureIds: [figure.id],
+    });
+    await ended;
+    expect(await checksIn(it.client)).toEqual({ [FERRY]: "unsupported", [MARKET]: "kept" });
   }, 60_000);
 
   // protects=#5185: a check that ends with no result leaves the sentence kept if it was kept meanwhile; fails_when=the sentence reads Not checked
