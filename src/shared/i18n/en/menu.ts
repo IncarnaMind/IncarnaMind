@@ -2,6 +2,7 @@ export const messages = {
   // The application menu (src/main/menu.ts).
   "menu.about": "About IncarnaMind",
   "menu.actualSize": "Actual Size",
+  "menu.addToDictionary": "Add to Dictionary",
   "menu.clipboardFailed":
     "Couldn’t copy the selection to the clipboard; your text is unchanged. Try again.",
   "menu.closeAll": "Close All",
@@ -47,6 +48,7 @@ export const messages = {
   "menu.undo.named": "Undo {action}",
   "menu.view": "View",
   "menu.view.other": "View",
+  "menu.spelling": "Corrections for “{word}”",
   "menu.window": "Window",
   "menu.zoom": "Zoom",
   "menu.zoomIn": "Zoom In",
