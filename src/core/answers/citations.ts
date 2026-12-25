@@ -116,7 +116,7 @@ import {
 } from "./quotedWords";
 import { readDocumentPages } from "./readDocumentPages";
 import { toldOfPicture } from "./readFromPicture";
-import { notOnPages, type RecheckDocuments } from "./recheckDocuments";
+import { notOnPages, type RecheckDocuments, recheckAtItsTime } from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
 
@@ -888,7 +888,7 @@ export function recheckCitation(
   const quoteOnly =
     restated?.leftOut && ["", documents.currentVersion(input.documentId)].includes(quoted)
       ? leftOutOf(documents, cited)
-      : recheckInCurrent(documents, cited);
+      : recheckAtItsTime(documents, cited, recheckInCurrent);
   // The words an Answer quoted are the ones its file read as then, and so is what was found of them.
   const reworded = restated !== undefined && cited.quote !== input.quote;
   const asThen = reworded || restated?.leftOut === true;

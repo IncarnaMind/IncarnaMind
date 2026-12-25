@@ -21,6 +21,7 @@ export const messages = {
   "transcript.gap.sleep": "the computer was asleep",
   "transcript.gap.stalled": "no sound came in",
   "transcript.gap.uncaptured": "no audio was recorded",
+  "transcript.gap.unread": "the speech wasn’t recognized",
   "transcript.head": "Transcribed automatically. Names, numbers and “not” can be misheard.",
   "transcript.head.play": "Click a word to play from there.",
   "transcript.line.hint": "Up and Down move between lines, Enter adds one to the note",

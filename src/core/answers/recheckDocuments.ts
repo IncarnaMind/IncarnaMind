@@ -1,5 +1,11 @@
 import type { RestatedQuote } from "../../shared/restated";
-import type { CitationLocation, CitationRecheck, Document, TranscriptSpeakers } from "../api";
+import type {
+  CitationLocation,
+  CitationRecheck,
+  CitationToRecheck,
+  Document,
+  TranscriptSpeakers,
+} from "../api";
 import type { AnswerDocuments } from "./citations";
 
 /** What re-checking a Citation against the current version needs from Documents. */
@@ -50,4 +56,38 @@ export function notOnPages(
   }
   const unread = result({ check: "cant-check", checkReason: "hidden-sheet" });
   return { ...unread, location: input.location ?? null };
+}
+
+/**
+ * Checks a quote at its cited Units, and a Transcript's line that isn't there at its time in
+ * whichever block that is now: lines filled in before it, as after a crash in a call, move it to a
+ * later block (#5203).
+ */
+export function recheckAtItsTime<
+  Cited extends Pick<CitationToRecheck, "documentId" | "location" | "pageFrom" | "pageTo">,
+>(
+  documents: RecheckDocuments,
+  input: Cited,
+  recheck: (documents: RecheckDocuments, input: Cited) => CitationRecheck,
+): CitationRecheck {
+  const now = recheck(documents, input);
+  const { location } = input;
+  if (now.check !== "not-found" || now.contentHash === null || location?.kind !== "time") {
+    return now;
+  }
+  const pages = documents
+    .pageTexts(input.documentId, now.contentHash, null, null)
+    .filter(
+      ({ kind, label }) =>
+        kind === "cues" && Number(label?.from) <= location.to && Number(label?.to) >= location.from,
+    )
+    .flatMap(({ page }) => (page === null ? [] : [page]));
+  for (const [pageFrom, pageTo] of [
+    ...pages.map((page) => [page, page] as const),
+    ...pages.slice(1).map((page) => [page - 1, page] as const),
+  ]) {
+    const there = recheck(documents, { ...input, pageFrom, pageTo });
+    if (there.check === "found") return there;
+  }
+  return now;
 }

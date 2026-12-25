@@ -100,6 +100,41 @@ test.each([
   expect(result).not.toHaveProperty("grew");
 });
 
+// protects=a Citation of a call's line opens it after lines were filled in before it; fails_when=the line is in a later block of the Transcript now and its Citation says it isn't there, or another line with its words passes for it
+test("a line moved to a later block by lines filled in before it is found at its time", () => {
+  const line = (each: number, text = `Point ${each} is settled.`): Cue => ({
+    startMs: each * 3000,
+    endMs: each * 3000 + 2000,
+    text,
+    speaker: each % 2 === 0 ? "Them" : "Me",
+  });
+  const all = Array.from({ length: 60 }, (_, each) => line(each));
+  const before = all.slice(10);
+  const last = transcriptUnits({ cues: before, gaps: [] })[0]?.label?.to;
+  const at = before.find((cue) => cue.endMs === last) as Cue;
+  const of = (cue: Cue) => ({
+    ...cited,
+    quote: cue.text,
+    location: {
+      kind: "time" as const,
+      from: cue.startMs,
+      to: cue.endMs,
+      speaker: cue.speaker as string,
+    },
+  });
+  const filled = recheckCitation(transcript({ cited: before, filled: all }, "filled"), of(at));
+  expect(filled).toMatchObject({
+    check: "found",
+    pageFrom: 2,
+    pageTo: 2,
+    location: of(at).location,
+  });
+  const edited = all.map((cue) => (cue === at ? { ...cue, text: "Point none is open." } : cue));
+  const elsewhere = [...edited, line(60, at.text)];
+  const gone = transcript({ cited: before, elsewhere }, "elsewhere");
+  expect(recheckCitation(gone, of(at))).toMatchObject({ check: "not-found", pageFrom: 1 });
+});
+
 const vtt = (...lines: string[]) => `WEBVTT\n\n${lines.join("\n\n")}\n`;
 const MONDAY = "00:00:00.000 --> 00:00:02.000\n<v Them>The launch is on Monday.";
 const BUDGET = "00:00:02.000 --> 00:00:04.000\n<v Me>The budget holds at one point two million.";

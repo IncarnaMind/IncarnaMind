@@ -95,8 +95,11 @@ function echoOf(far: Float64Array, delayMs: number | ((at: number) => number)): 
   return out;
 }
 
-/** The microphone through the canceller, the far end reaching it 300 ms ahead, as the tracks give it. */
-function cancel(microphone: Float64Array, far: Float64Array): Float64Array {
+/**
+ * The microphone through the canceller, the far end reaching it 300 ms ahead, as the tracks give
+ * it, `began` samples into the Meeting.
+ */
+function cancel(microphone: Float64Array, far: Float64Array, began = 0): Float64Array {
   const canceller = createEchoCanceller();
   const pcm = (signal: Float64Array) =>
     Int16Array.from(signal, (value) => Math.max(-32768, Math.min(32767, Math.round(value))));
@@ -106,10 +109,10 @@ function cancel(microphone: Float64Array, far: Float64Array): Float64Array {
   for (let at = 0; at + ECHO_BLOCK <= mic.length; at += ECHO_BLOCK) {
     const until = Math.min(reference.length, at + 0.3 * RATE);
     if (until > given) {
-      canceller.reference(reference.subarray(given, until), given);
+      canceller.reference(reference.subarray(given, until), began + given);
       given = until;
     }
-    out.set(canceller.cancel(mic.subarray(at, at + ECHO_BLOCK), at), at);
+    out.set(canceller.cancel(mic.subarray(at, at + ECHO_BLOCK), began + at), at);
   }
   return out;
 }
@@ -148,6 +151,18 @@ describe.each(["en", "zh"])("Taking the far end out of the microphone (%s)", (la
     const residual = Float64Array.from(out, (value, i) => value - (floor[i] as number));
     const [from, to] = spans[2] as readonly [number, number];
     expect(below(echo, residual, from, to)).toBeGreaterThan(15);
+  });
+
+  // protects=speech read again late in a long call costs what it is long, not what the call is (#5203); fails_when=the canceller makes room for the time before it; no_claim=how long a stretch takes
+  test("a stretch late in a call is the same as at its start, with no room for what came before", () => {
+    const { far } = turns(line, 2);
+    const microphone = added(echoOf(far, 45), noise(far.length, 1));
+    const late = 3600 * RATE;
+    const canceller = createEchoCanceller();
+    const before = process.memoryUsage().arrayBuffers;
+    canceller.reference(new Int16Array(RATE), late);
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(10_000_000);
+    expect(cancel(microphone, far, late)).toEqual(cancel(microphone, far));
   });
 
   test("with headphones, nothing echoes and the User's voice passes through unchanged", () => {

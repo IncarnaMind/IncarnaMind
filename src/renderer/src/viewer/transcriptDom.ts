@@ -29,6 +29,7 @@ export const GAP_REASONS: Record<Exclude<GapReason, "muted">, MessageKey> = {
   permission: "transcript.gap.permission",
   stalled: "transcript.gap.stalled",
   cloud: "transcript.gap.cloud",
+  unread: "transcript.gap.unread",
 };
 
 function read(bytes: Uint8Array): Transcript {
