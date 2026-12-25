@@ -1,9 +1,10 @@
 import type { AgentPairing, OwnAiCheckProblem } from "../../../core/api";
 import { forgetAsked, useAskedAgent } from "../askedAgent";
-import { askAgent, useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
+import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
 import { OtherAgents } from "../components/AskAgentLine";
 import { CheckWithOther, useCheckWithWords } from "../components/CheckWithOther";
 import { MetaLine } from "../components/MetaLine";
+import { NoteCantReadLine } from "../components/noteAsk/NoteCantReadLine";
 import { LineAction } from "../components/ProblemLine";
 import { countItAction } from "../countIt";
 import { useFixFirst } from "../fixFirst";
@@ -57,7 +58,10 @@ export function AskedCheckLine({
   const readiness = useAppStore((state) => state.chatReadiness);
   const asked = useAskedAgent({ kind: "check", mindId });
   useReadAgentsToAsk(mindId);
+  useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(mindId);
+  const noteAgents = useNoteAgents(mindId);
+  const connected = useConnectedAgentsRead(null);
   const inNote = useNoteAskShown(mindId);
   const running = asked?.asked.background === true && asked.asked.state === "working";
   const checkers = useOtherCheckers(
@@ -115,9 +119,14 @@ export function AskedCheckLine({
   const byApp = (agents ?? []).filter(
     (each) => each.id !== agent.id && !can.some((one) => one.client === each.client),
   );
-  const offered = background === true && anotherCanCheck(problem) && can.length > 0;
-  const onContinue = inNote ? undefined : () => inItsApp(agent, true);
-  const sharedText = state === "failed" ? asked.asked.problem?.sharedText : undefined;
+  // Its Folders changed, or the Note moved, since it was asked: asking it again would be refused.
+  const cantRead =
+    agents !== null &&
+    ![...agents, ...noteAgents].some((each) => each.id === agent.id) &&
+    connected?.find((each) => each.id === agent.id);
+  const offered = (cantRead || (background === true && anotherCanCheck(problem))) && can.length > 0;
+  const onContinue = inNote || cantRead ? undefined : () => inItsApp(agent, true);
+  const sharedText = state === "failed" && !cantRead ? asked.asked.problem?.sharedText : undefined;
   const before = sharedText
     ? countItAction(sharedText, t, () => void ask(agent))
     : problem === "no-documents"
@@ -128,7 +137,18 @@ export function AskedCheckLine({
         }
       : fixFirst.before;
   const elsewhere = mendedElsewhere(problem);
-  const again = fixFirst.instead ? (
+  const [instead, ...lessInstead] = cantRead && !offered ? byApp : [];
+  const again = cantRead ? (
+    instead && (
+      <LineAction
+        action={{
+          label: t("agents.ask.action", { agent: instead.name }),
+          testId: "checks-asked-line-ask",
+          onClick: () => void ask(instead),
+        }}
+      />
+    )
+  ) : fixFirst.instead ? (
     <LineAction action={fixFirst.instead} />
   ) : (
     fixFirst.instead !== null &&
@@ -147,7 +167,17 @@ export function AskedCheckLine({
       />
     )
   );
-  const others = [...can, ...byApp];
+  const others = instead ? lessInstead : [...can, ...byApp];
+  if (cantRead && !offered && !instead) {
+    return (
+      <NoteCantReadLine
+        mindId={mindId}
+        connected={[cantRead]}
+        testId="checks-asked-cant-read"
+        className="mind-health-line"
+      />
+    );
+  }
   return (
     <div className="mind-health-line">
       <p role="status" data-testid="checks-asked" data-state={state}>
@@ -162,7 +192,7 @@ export function AskedCheckLine({
         <MetaLine
           as="div"
           parts={[
-            before && <LineAction key="before" action={before} />,
+            before && !cantRead && <LineAction key="before" action={before} />,
             again && (
               <span key="again" className="inline-flex items-center gap-0.5">
                 {again}
@@ -195,6 +225,7 @@ export function AskedCheckLine({
             // Its app may be signed in where its command line isn't.
             background === true &&
               agent.client === "codex" &&
+              !cantRead &&
               (problem === "signed-out" || problem === "too-old") && (
                 <LineAction
                   key="app"

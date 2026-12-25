@@ -2,6 +2,7 @@ import { changeProblem, givenChange } from "../../../shared/claimChange";
 import { boundedQuote } from "../../../shared/claimParts";
 import { boxesIn } from "../../../shared/formAnswers";
 import { isLibraryCitation } from "../../../shared/libraryFacts";
+import { plainSpaces, wordsAsIn } from "../../../shared/plainSpaces";
 import { cellChange } from "../../../shared/rowChange";
 import type {
   Citation,
@@ -74,14 +75,19 @@ export function changeOf(
   if (chart || !CHANGED.has(judged.verdict)) return { notKept: "takes-none" };
   const problem = changeProblem(change);
   if (problem) return { notKept: problem };
-  const inText = (cells ?? [text]).some((words) => words.includes(change.replace));
+  const replace = plainSpaces(change.replace);
+  const inText = (cells ?? [text]).some((words) => plainSpaces(words).includes(replace));
   if (!inText && boxesIn(change.replace) > 0 && isChoice(change.replace)) return { notKept: "box" };
-  const placed = cells && cellChange(cells, change);
+  const placed = cells && cellChange(cells.map(plainSpaces), { ...change, replace });
   if (cells && !placed) return { notKept: "not-one-cell" };
   if (boxesIn(change.replace) === 0 && isChoice(placed?.cell ?? text)) return { notKept: "box" };
-  if (placed) return { change };
-  const at = text.indexOf(change.replace);
-  return at >= 0 && at === text.lastIndexOf(change.replace) ? { change } : { notKept: "not-once" };
+  const keptIn = (held: string) => ({
+    change: { ...change, replace: wordsAsIn(held, change.replace) },
+  });
+  if (placed) return keptIn(cells[placed.at] ?? "");
+  const plain = plainSpaces(text);
+  const at = plain.indexOf(replace);
+  return at >= 0 && at === plain.lastIndexOf(replace) ? keptIn(text) : { notKept: "not-once" };
 }
 
 const citationIdentityKey = (citation: Citation): string =>

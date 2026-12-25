@@ -36,6 +36,7 @@ import {
   type WordExportLoss,
 } from "../../api";
 import { kindAt, type PlaceFile, placeHash } from "../../documents/formats/docxImport";
+import { holdsOnlyText } from "./controls";
 import { type Counterpart, counterpartsOf } from "./mind";
 import { keptKindOf, sourceOf } from "./paragraph";
 
@@ -78,7 +79,7 @@ export class AtomPlan {
   private readonly unwritten = new Set<string>();
   /** Atoms written where they were, in what the User deleted, as their deletion. */
   private readonly removed = new Set<string>();
-  /** The file's atoms with no id to clash: moved, one is also written where it was, as deleted. */
+  /** The file's atoms whose copy clashes with nothing (`withoutCopiedIds`): moved, one is also written where it was, as deleted. */
   private readonly copyable = new Set<string>();
   /** Nodes naming a place this file doesn't have as what they are: from another file. */
   private readonly foreign = new Set<NodeJSON>();
@@ -116,7 +117,12 @@ export class AtomPlan {
       if (chosen) this.writer.set(source, chosen.node);
     }
     for (const [source, [first]] of baseAtoms) {
-      if (COPYABLE_WORD_ATOMS.has(readWordAtom(first?.node.attrs ?? {}).kind))
+      const { kind } = readWordAtom(first?.node.attrs ?? {});
+      const element = file.places.get(source);
+      if (
+        COPYABLE_WORD_ATOMS.has(kind) ||
+        (kind === "control" && element && holdsOnlyText(element))
+      )
         this.copyable.add(source);
       if (!this.writer.has(source)) (track ? this.removed : this.unwritten).add(source);
     }
@@ -191,11 +197,6 @@ export class AtomPlan {
   /** Whether the atom is written somewhere. */
   written(source: string): boolean {
     return this.writer.has(source) || this.removed.has(source);
-  }
-
-  /** Whether the atom is written by something in the Mind, rather than where it was, as deleted. */
-  writtenElsewhere(source: string): boolean {
-    return this.writer.has(source);
   }
 
   /** Whether the User's taking the atom from its place is written there as a deletion, for Reject to bring it back. */

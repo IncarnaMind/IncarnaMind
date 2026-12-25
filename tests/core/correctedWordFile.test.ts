@@ -1,11 +1,20 @@
 /** What a corrected Word file held wrong before the walks in sentFiles.test.ts (#5189), one case each. */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import { COMMENT_MARK, type ExportMindOptions, MIND_COMMENTS_FIELD } from "../../src/core/api";
+import { type NamedChange, namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
+import {
+  COMMENT_MARK,
+  type ExportMindOptions,
+  GENERATED_MARK,
+  MIND_COMMENTS_FIELD,
+  MIND_PROPOSAL_REQUESTS_FIELD,
+} from "../../src/core/api";
+import { optionsWith } from "../helpers/agentChanges";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { fieldsOf, rejectedParagraphs, unzip } from "../helpers/docx";
-import type { MindClient } from "../helpers/mindClient";
-import { editMind } from "../helpers/minds";
+import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { editMind, writeMind } from "../helpers/minds";
 import { packageFaults } from "../helpers/sentPackage";
 import {
   commented,
@@ -56,6 +65,8 @@ const reworded = (from: string, to: string) => (client: MindClient) =>
     ),
   );
 
+const plain = (xml: string) => xml.replace(/<[^>]+>/g, "");
+
 describe("a corrected Word file", () => {
   const quarters = (formula: string, total: string) => ({
     body: `${table([
@@ -75,6 +86,21 @@ describe("a corrected Word file", () => {
 
     const averaged = await sent(quarters("=AVERAGE(ABOVE)", "1,000"), change, { trackChanges });
     expect(averaged.word?.leftFigures).toMatchObject({ figures: ["1,000"], places: ["total"] });
+  });
+
+  // protects=a sentence's total that adds a table's cells by the table's name is said when a cell is corrected (#5192); fails_when=it stays old with no word, or is said when only a label changed
+  test.each([false, true])("says a total outside its table, tracked %s", async (trackChanges) => {
+    const costs = table([
+      ["North", "1,200"],
+      ["South", "800"],
+    ]).replace(run("North"), `<w:bookmarkStart w:id="7" w:name="Costs"/>${run("North")}`);
+    const file = {
+      body: `${costs}${paragraph(`<w:bookmarkEnd w:id="7"/>${run("Costs came to ")}${field("=SUM(Costs B1:B2)", "2,000")}${run(" in all.")}`)}`,
+    };
+    const corrected = await sent(file, reworded("1,200", "1,500"), { trackChanges });
+    expect(corrected.word?.leftFigures).toMatchObject({ figures: ["2,000"], places: ["total"] });
+    const renamed = await sent(file, reworded("North", "West"), { trackChanges });
+    expect(renamed.word?.leftFigures).toBeUndefined();
   });
 
   // protects=a total adds the column it stands under where rows begin further in (#5189); fails_when=it adds the column beside it, which came to the same before
@@ -257,18 +283,269 @@ describe("a corrected Word file", () => {
     expect(document.indexOf("Fees are fixed.")).toBeLessThan(document.indexOf("The scope is"));
   });
 
-  // protects=a caption's number that moved to a line of its own comes back when the change is rejected (#5189); fails_when=the original's words, read with every change rejected, miss it
-  test("gives a moved caption number back on Reject", async () => {
-    const { document } = await sent(
-      { body: paragraph(`${run("Table ")}${field("SEQ Table", "7")}${run(" Sales by quay")}`) },
-      (client) =>
-        editMind(client, ([block, ...rest]) => {
-          const [label, ...moved] = block?.content ?? [];
-          if (!block || !label) return rest;
-          return [{ ...block, content: [label] }, { type: "paragraph", content: moved }, ...rest];
-        }),
+  const amount = `<w:sdt><w:sdtPr><w:id w:val="77"/><w:text/></w:sdtPr><w:sdtContent>${run("12")}</w:sdtContent></w:sdt>`;
+  const toItsOwnLine = ([block, ...rest]: JSONContent[]) => {
+    const [label, ...moved] = block?.content ?? [];
+    if (!block || !label) return rest;
+    return [{ ...block, content: [label] }, { type: "paragraph", content: moved }, ...rest];
+  };
+  const toTheEnd = ([block, ...rest]: JSONContent[]) => (block ? [...rest, block] : rest);
+
+  // protects=a caption's number or a form's field that moved with its line comes back when the change is rejected, and its id stays unique (#5189, #5192); fails_when=the original's words, read with every change rejected, miss it, or the file has the id twice or not at all
+  test.each([
+    ["caption number", "a line of its own", field("SEQ Table", "12"), toItsOwnLine],
+    ["caption number", "the end", field("SEQ Table", "12"), toTheEnd],
+    ["form field", "a line of its own", amount, toItsOwnLine],
+    ["form field", "the end", amount, toTheEnd],
+  ])("gives a %s moved to %s back on Reject", async (_, __, atom, move) => {
+    const body = [
+      paragraph(`${run("Table ")}${atom}${run(" by quay")}`),
+      paragraph("After."),
+      paragraph("Then."),
+    ];
+    const { document, parts } = await sent(
+      { body: body.join("") },
+      (client) => editMind(client, move),
       { trackChanges: true },
     );
-    expect(rejectedParagraphs(document).filter(Boolean)).toEqual(["Table 7 Sales by quay"]);
+    expect(rejectedParagraphs(document).filter(Boolean)).toEqual([
+      "Table 12 by quay",
+      "After.",
+      "Then.",
+    ]);
+    expect(document.match(/<w:id w:val="77"/g) ?? []).toHaveLength(atom === amount ? 1 : 0);
+    expect(packageFaults(parts)).toEqual([]);
+  });
+
+  const SUGGESTED = `Codex says ten berths.
+
+- Codex lists ten cranes.
+
+> Codex quotes ten pilots.
+
+| Quay | Codex |
+| --- | --- |
+| North | Codex counts ten tugs |`;
+
+  /** Codex's changes, still waiting. */
+  const suggested = (client: MindClient, changes: NamedChange[]) => {
+    const { blocks, doc } = client;
+    const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    const request = crypto.randomUUID();
+    doc.transact(() => {
+      doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).set(request, {
+        source: "outside-agent",
+        agent: "Codex",
+        pairingId: "pairing",
+        createdAt: "2026-12-01T09:00:00Z",
+      });
+      proposeNamed(blocks, note, changes, {
+        ...optionsWith(() => crypto.randomUUID()),
+        request,
+      });
+    });
+  };
+  /** Codex's suggestion after the first paragraph, its "ten" changed to "twelve" by the User. */
+  const suggestedThenCorrected = (client: MindClient) => {
+    suggested(client, [{ kind: "add", after: 0, text: SUGGESTED }]);
+    const typedOver = (node: JSONContent): JSONContent[] => {
+      if (node.content) return [{ ...node, content: node.content.flatMap(typedOver) }];
+      const [before, after] = node.text?.split("ten ") ?? [];
+      if (!before || after === undefined) return [node];
+      const marks = node.marks?.filter(({ type }) => type !== GENERATED_MARK);
+      return [
+        { ...node, text: before },
+        { ...node, text: "twelve ", marks },
+        { ...node, text: after },
+      ];
+    };
+    editMind(client, (json) => json.flatMap(typedOver));
+  };
+  const signed = (document: string, author: string) =>
+    plain(
+      (
+        document.match(
+          new RegExp(`<w:ins\\b[^>]*w:author="${author}"[^>]*[^/]>.*?</w:ins>`, "gs"),
+        ) ?? []
+      ).join(" "),
+    );
+
+  // protects=the words the User typed in an AI program's waiting suggestion aren't signed with its name (#5192); fails_when=they stand in the suggestion's tracked insertion, or its own words are left out of it
+  test.each([false, true])(
+    "keeps the User's words in a waiting suggestion theirs, tracked %s",
+    async (trackChanges) => {
+      const { document } = await sent(
+        { body: paragraph("The harbour report.") },
+        suggestedThenCorrected,
+        { trackChanges },
+      );
+      expect(document.match(/twelve /g)).toHaveLength(4);
+      const codex = signed(document, "Codex");
+      expect(codex).not.toContain("twelve");
+      for (const words of ["berths", "cranes", "pilots", "tugs", "North"])
+        expect(codex).toContain(words);
+      expect(signed(document, USER).match(/twelve/g) ?? []).toHaveLength(trackChanges ? 4 : 0);
+      expect(document).not.toContain("w:typed");
+    },
+  );
+
+  // protects=the same in a Note that never was a Word file (#5192); fails_when=the User's words stand in the suggestion's tracked insertion
+  test("keeps the User's words in a waiting suggestion theirs in a Note's own Word file", async () => {
+    const core = startCore(await createTempDataFolder());
+    const { id } = await core.createMind();
+    const client = await connectToMind(core, id);
+    editMind(client, () => [
+      {
+        type: "paragraph",
+        attrs: { id: crypto.randomUUID() },
+        content: [{ type: "text", text: "The harbour report." }],
+      },
+    ]);
+    suggestedThenCorrected(client);
+    await client.settled();
+    const { data } = await core.exportMind(id, { format: "docx" });
+    core.close();
+    const document = unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+    expect(document.match(/twelve /g)).toHaveLength(4);
+    expect(signed(document, "Codex")).not.toContain("twelve");
+    expect(signed(document, "Codex")).toContain("tugs");
+    expect(document).not.toContain("w:typed");
+  });
+
+  const QUAYS = [
+    ["Quay", "Cost"],
+    ["North", "1,200"],
+    ["South", "800"],
+  ];
+  const markdownOf = ([head = [], ...rows]: string[][]) =>
+    [head, head.map(() => "---"), ...rows].map((row) => `| ${row.join(" | ")} |`).join("\n");
+  const rowOf = (document: string, words: string) =>
+    document.match(/<w:tr>.*?<\/w:tr>/gs)?.find((row) => plain(row).includes(words)) ?? "";
+  const withEast = markdownOf([...QUAYS.slice(0, 2), ["East", "55"], ["South", "800"]]);
+  const withoutSouth = markdownOf(QUAYS.slice(0, 2));
+
+  // protects=a table row an AI program suggests adding or taking out is its waiting change in the Word file, and in no other export until it is accepted (#5192); fails_when=the row is in the file as if accepted, or under the User's name
+  test.each([false, true])(
+    "keeps a suggested row a suggestion, tracked %s",
+    async (trackChanges) => {
+      const body = table(QUAYS) + paragraph("After.");
+      const rewrite = (text: string) => (client: MindClient) =>
+        suggested(client, [{ kind: "rewrite", at: 0, text }]);
+      const added = await sent({ body }, rewrite(withEast), { trackChanges });
+      const east = rowOf(added.document, "East");
+      expect(east).toMatch(/<w:trPr>.*?<w:ins [^>]*w:author="Codex"/s);
+      expect(plain(signed(east, "Codex"))).toBe("East 55");
+      expect(added.document).not.toContain(`w:author="${USER}"`);
+      const gone = await sent({ body }, rewrite(withoutSouth), { trackChanges });
+      const south = rowOf(gone.document, "South");
+      expect(south).toMatch(/<w:trPr>.*?<w:del [^>]*w:author="Codex"/s);
+      expect(south.match(/<w:delText/g)).toHaveLength(2);
+      expect(gone.document.replace(south, "")).not.toContain("w:author=");
+    },
+  );
+
+  // protects=a row the User made taller while an AI program's removal of it waits goes out with both (#5192); fails_when=the Word file can't be written, or the row has two sets of properties
+  test.each(["", "<w:trPr><w:cantSplit/></w:trPr>"])(
+    "keeps the new height of a row suggested to go, its properties %s",
+    async (trPr) => {
+      const body = table(QUAYS).replaceAll("<w:tr>", `<w:tr>${trPr}`) + paragraph("After.");
+      const { document, parts } = await sent({ body }, (client) => {
+        suggested(client, [{ kind: "rewrite", at: 0, text: withoutSouth }]);
+        editMind(client, (blocks) =>
+          blocks.map((block) =>
+            mapped(block, (node) =>
+              node.type === "tableRow" ? { ...node, attrs: { ...node.attrs, height: 80 } } : node,
+            ),
+          ),
+        );
+      });
+      const south = rowOf(document, "South");
+      expect(south).toMatch(/<w:trHeight [^>]*w:val="1200".*?<w:del [^>]*w:author="Codex"/s);
+      expect(south.match(/<w:trPr>/g)).toHaveLength(1);
+      expect(packageFaults(parts)).toEqual([]);
+    },
+  );
+
+  /** The User's comment on the words with `on` in them. */
+  const remarked = (client: MindClient, on: string) => {
+    editMind(client, (blocks) =>
+      blocks.map((block) =>
+        mapped(block, (node) =>
+          node.text?.includes(on)
+            ? {
+                ...node,
+                marks: [...(node.marks ?? []), { type: COMMENT_MARK, attrs: { id: "remark" } }],
+              }
+            : node,
+        ),
+      ),
+    );
+    client.doc.getMap(MIND_COMMENTS_FIELD).set("remark", {
+      id: "remark",
+      author: null,
+      createdAt: "2026-12-01T09:00:00.000Z",
+      text: "Ask finance.",
+      resolvedAt: null,
+      replies: [],
+    });
+  };
+
+  // protects=the User's comment on words an AI program suggested goes out on them (#5192); fails_when=the file has the comment and no place for it
+  test.each([
+    ["a list", "cranes"],
+    ["a table", "tugs"],
+    ["a paragraph", "berths"],
+    ["a row", "55"],
+  ])("keeps the User's comment on %s Codex suggested", async (_, on) => {
+    const { document, parts } = await sent(
+      { body: table(QUAYS) + paragraph("After.") },
+      (client) => {
+        suggested(client, [
+          on === "55"
+            ? { kind: "rewrite", at: 0, text: withEast }
+            : { kind: "add", after: 1, text: SUGGESTED },
+        ]);
+        remarked(client, on);
+      },
+      { includeMyComments: true },
+    );
+    const [, held = ""] =
+      document.match(/<w:commentRangeStart [^>]*>(.*?)<w:commentRangeEnd/s) ?? [];
+    expect(plain(held)).toContain(on);
+    expect(packageFaults(parts)).toEqual([]);
+  });
+
+  // protects=the same in a Note that never was a Word file (#5192); fails_when=the suggested row is in the clean copy or the Markdown, or in the Word file with no change on it
+  test("leaves a suggested row out of a clean copy and Markdown", async () => {
+    const core = startCore(await createTempDataFolder());
+    const { id } = await core.createMind();
+    const client = await connectToMind(core, id);
+    writeMind(
+      client,
+      (markdownToBlocks(markdownOf(QUAYS)) as JSONContent[]).map((block) =>
+        mapped(block, (node) =>
+          /^(?:table|paragraph)$/.test(node.type ?? "")
+            ? { ...node, attrs: { ...node.attrs, id: crypto.randomUUID() } }
+            : node,
+        ),
+      ),
+    );
+    suggested(client, [{ kind: "rewrite", at: 0, text: withEast }]);
+    remarked(client, "55");
+    await client.settled();
+    const word = async (options: Partial<ExportMindOptions>) => {
+      const { data } = await core.exportMind(id, { format: "docx", ...options });
+      return unzip(data).get("word/document.xml")?.toString("utf8") ?? "";
+    };
+    const reviewed = await word({ includeMyComments: true });
+    const clean = await word({ cleanCopy: true });
+    const markdown = Buffer.from((await core.exportMind(id, { format: "markdown" })).data);
+    core.close();
+    expect(rowOf(reviewed, "East")).toMatch(/<w:trPr>.*?<w:ins [^>]*w:author="Codex"/s);
+    expect(rowOf(reviewed, "East")).toContain("<w:commentReference ");
+    expect(clean).not.toContain("East");
+    expect(clean).toContain("South");
+    expect(markdown.toString("utf8")).not.toContain("East");
+    expect(markdown.toString("utf8")).toContain("South");
   });
 });

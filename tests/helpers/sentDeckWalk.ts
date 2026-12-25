@@ -52,6 +52,8 @@ interface Step {
 interface Suggestion {
   id: string;
   expect: Expected;
+  /** What it is about, as the deck had it then. */
+  had: string;
 }
 
 /** What a change is to leave: the lines of each place written, and what else it may touch. */
@@ -433,7 +435,18 @@ export class DeckWalk {
       this.faults.push(`refused: ${change.kind}: ${JSON.stringify(answer.content).slice(0, 300)}`);
       return;
     }
-    this.suggestions.push({ id: structured<{ proposalId: string }>(answer).proposalId, expect });
+    const { proposalId } = structured<{ proposalId: string }>(answer);
+    this.suggestions.push({ id: proposalId, expect, had: this.standing(expect) });
+  }
+
+  /** The words, notes or chart a suggestion is about, as the deck has them. */
+  private standing({ lines, notes, chart }: Expected): string {
+    const parts = unzip(this.bytes);
+    return JSON.stringify([
+      lines.map(({ place }) => linesAt(this.xml(place.slide), place)),
+      notes && notesAt(parts, notes.slide),
+      chart && xmlOf(parts, `ppt/charts/chart${chart.slide}.xml`),
+    ]);
   }
 
   private async accept() {
@@ -445,7 +458,9 @@ export class DeckWalk {
     try {
       accepted = await this.at.core.acceptDeckProposal(one.id);
     } catch (error) {
-      this.faults.push(`refused: accept: ${(error as Error).message}`);
+      // Asked again only where the User changed the same words since.
+      if (this.standing(one.expect) === one.had)
+        this.faults.push(`refused: accept: ${(error as Error).message}`);
       return;
     }
     this.bytes = accepted.bytes;

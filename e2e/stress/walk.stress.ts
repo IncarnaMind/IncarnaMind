@@ -435,11 +435,14 @@ function installLook(strings: [string, string, string][]): void {
       else if (/^[a-z]\w+(?:\.[\w-]+)+$/.test(said) && keys.has(said))
         say("not words for a person", element, said);
       else if (
-        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open)$/.test(
+        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading)$/.test(
           named(element),
         ) ||
         // A Note made from the scripted reply ("Done: …") and cut to its first word.
-        (said === "Done" && /^(?:mind-tab|tab-title|note-ask-note-chip)$/.test(named(element))) ||
+        (said === "Done" &&
+          /^(?:mind-tab|tab-title|tab-rename|note-ask-note-chip|palette-item|home-recent-open|row-text|show-all-tabs-row|all-open|all-card)$/.test(
+            named(element),
+          )) ||
         // A font keeps its own name, such as Symbol.
         named(element) === "mind-style-font-option-label" ||
         // A copied template is the User's own file, in the words it was written in.
@@ -556,7 +559,16 @@ function installLook(strings: [string, string, string][]): void {
       const id = dom.closest<HTMLElement>("[data-mind-id]")?.dataset.mindId;
       if (!editor || !id || !seen(dom)) continue;
       const { doc } = editor.state;
-      notes[id] = doc.textBetween(0, doc.content.size, "\n", "￼").replace(/\u00a0/g, " ");
+      const raw = doc.textBetween(0, doc.content.size, "\n", "￼");
+      // No Note here starts with one, and no step types or pastes one.
+      const odd = raw.match(/.{0,20}\u00a0.{0,20}/g);
+      if (odd)
+        wrong.push({
+          kind: "a no-break space nobody typed",
+          where: "note",
+          text: odd.join(" … ").replaceAll("\u00a0", "~"),
+        });
+      notes[id] = raw.replace(/\u00a0/g, " ");
       (dom as unknown as { firstWords?: string }).firstWords ??= notes[id];
       const pane = dom.closest('[data-testid="mind-pane"]') ?? document;
       const states = new Map(
@@ -609,6 +621,13 @@ function installLook(strings: [string, string, string][]): void {
   const keys = new Set(strings.map((each) => each[2]));
   (globalThis as unknown as { walk: WalkInWindow }).walk = { look, bring };
 }
+
+/** Whether every letter of `before` is still in `after`, in its order. */
+const onlyAdds = (before: string, after: string): boolean => {
+  let at = 0;
+  for (const letter of after) if (letter === before[at]) at += 1;
+  return at === before.length;
+};
 
 /** Names and requests the app wrote for the User: they stay in the language of the day. */
 const KEPT_AS_WRITTEN =
@@ -669,15 +688,11 @@ async function savedNotes(window: Page): Promise<Record<string, string>> {
 
 /** Whether `after` is `before` with `typed` put in at one place. */
 function putIn(before: string, after: string, typed: string): boolean {
-  // The space typed first may meet one that stands there, and be the same to a reader.
-  const met = after.length === before.length + typed.length - 1 && typed.startsWith(" ");
-  const words = met ? typed.slice(1) : typed;
-  if (after.length !== before.length + words.length) return false;
+  if (after.length !== before.length + typed.length) return false;
   let same = 0;
   while (same < before.length && before[same] === after[same]) same += 1;
-  for (let at = Math.max(0, same - words.length); at <= same; at += 1)
-    if (before.slice(0, at) + words + before.slice(at) === after)
-      return !met || before[at - 1] === " " || before[at] === " ";
+  for (let at = Math.max(0, same - typed.length); at <= same; at += 1)
+    if (before.slice(0, at) + typed + before.slice(at) === after) return true;
   return false;
 }
 
@@ -946,7 +961,9 @@ async function makeLibrary(places: Places, language: Language): Promise<void> {
 }
 
 const plain = (text: string) => text.replace(/[0-9a-f-]{16,}|\d+/g, "#").slice(0, 90);
-const signature = (wrong: Wrong) => `${wrong.kind} | ${wrong.where} | ${plain(wrong.text)}`;
+/** A fault's own name; one about the Note's words is the same fault whichever words it met. */
+const signature = ({ kind, where, text }: Wrong) =>
+  `${kind} | ${where}${where === "note" ? "" : ` | ${plain(text)}`}`;
 
 class Walk {
   readonly faults = new Map<string, Fault>();
@@ -1044,6 +1061,8 @@ class Walk {
 
   private pending: Promise<unknown>[] = [];
   private lastPage: Page | null = null;
+  /** Windows with a menu or ⌘K still open from before another window changed the language. */
+  private oldWords = new Set<Page>();
 
   private found(wrong: Wrong): void {
     const key = signature(wrong);
@@ -1087,6 +1106,7 @@ class Walk {
   /** What is wrong now and still wrong a moment later, so nothing is caught half drawn. */
   private async judge(page: Page, step: Step | null): Promise<Look> {
     const before = this.lastPage === page && step?.kind !== "language" ? this.last : null;
+    if (step?.kind === "language") for (const each of this.windows()) this.oldWords.add(each);
     let now = await this.look(page);
     const reading = (look: Look): Wrong[] => [
       // A menu or ⌘K left open as another window changes the language keeps its words until it
@@ -1094,7 +1114,7 @@ class Walk {
       ...look.wrong.filter(
         ({ kind, where }) =>
           kind !== "in the other language" ||
-          ((step?.kind !== "language" || !look.layers.length) &&
+          (!(this.oldWords.has(page) && look.layers.length) &&
             !(
               /^(?:calendar-connect-problem|meeting-(?:line|sheet)-problem)$/.test(where) &&
               this.steps.some((each) => each.kind === "language")
@@ -1127,6 +1147,7 @@ class Walk {
       const still = new Set(reading(now).map(signature));
       for (const each of first) if (still.has(signature(each))) this.found(each);
     }
+    if (!now.layers.length) this.oldWords.delete(page);
     if (now.controls.some((each) => each.key.startsWith("note-check-stop"))) this.judged.clear();
     for (const mark of now.marks)
       if (mark.state === "checking") this.judged.delete(mark.id);
@@ -1211,6 +1232,8 @@ class Walk {
         !now.aiWorks &&
         !this.last?.aiWorks &&
         !this.last?.working.length &&
+        // A recording's name and first line go into its Note a while after it is stopped.
+        !(this.lately(/^meeting-stop/) && onlyAdds(kept, said)) &&
         !this.steps.at(-2)?.hurries
       )
         this.found({
@@ -1429,6 +1452,34 @@ class Walk {
     }, id);
   }
 
+  /** Every change to a Note's words from here on, for a report; a non-breaking space shows as ~. */
+  private hearChanges(page: Page, id: string): Promise<void> {
+    return page.evaluate((mindId) => {
+      const dom = document.querySelector(`[data-mind-id="${mindId}"] [data-testid="mind-editor"]`);
+      const editor = (dom as unknown as { editor?: Editor } | null)?.editor;
+      if (!editor) return;
+      const heard: string[] = [];
+      (globalThis as unknown as { heard: string[] }).heard = heard;
+      const copies = document.querySelectorAll(`[data-mind-id="${mindId}"] .ProseMirror`).length;
+      heard.push(`${copies} open, “${editor.state.doc.textContent.slice(0, 200)}”`);
+      const hear: Parameters<typeof editor.on<"transaction">>[1] = ({ transaction }) => {
+        if ((globalThis as unknown as { heard: string[] }).heard !== heard)
+          editor.off("transaction", hear);
+        else if (transaction.docChanged && heard.length < 80)
+          heard.push(
+            transaction.steps
+              .map((each) => {
+                const { from, to, slice } = each.toJSON() as Record<string, unknown>;
+                return `${from}-${to} ${JSON.stringify(slice ?? "")}`;
+              })
+              .join(" + ")
+              .slice(0, 200),
+          );
+      };
+      editor.on("transaction", hear);
+    }, id);
+  }
+
   private async write(page: Page, step: Step): Promise<void> {
     const id = await this.intoNote(page, step.place ?? 0);
     if (!id) return;
@@ -1437,6 +1488,7 @@ class Walk {
     if (before === null) return;
     const caret = await this.caret(page, id);
     const erased = step.size?.[0] ?? 0;
+    await this.hearChanges(page, id);
     if (typed) await page.keyboard.type(typed);
     for (let at = 0; at < erased; at += 1) await page.keyboard.press("Backspace");
     // A meeting's notes are written under what the User types meanwhile.
@@ -1450,10 +1502,13 @@ class Walk {
     await page.waitForTimeout(500);
     after = await this.noteWords(page, id, !typed);
     if (after === null || right(after) || this.last?.aiWorks || this.last?.working.length) return;
+    const heard = await page.evaluate(() =>
+      (globalThis as unknown as { heard?: string[] }).heard?.join("\n").replaceAll("\u00a0", "~"),
+    );
     this.found({
       kind: typed ? "typed words are not in the Note as typed" : "erasing took other words",
       where: "note",
-      text: `${typed || erased} ${caret}: ${difference(before, after)}`,
+      text: `${typed || erased} ${caret}: ${difference(before, after)}\n${heard}`,
     });
   }
 

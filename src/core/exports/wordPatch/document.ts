@@ -60,14 +60,13 @@ import {
 } from "../packagePatch/text";
 import { changedElement, formatChanges } from "../paragraphFormat";
 import type { Authorship, Piece } from "../passages";
-import { commentedPiecesOf } from "../pieces";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
 import { type Review, type Tracking, trackBlocks } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
 import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
 import { baseBlockMathTokens, MathCatalog } from "./math";
-import { type Counterpart, counterpartsOf } from "./mind";
+import { type Counterpart, counterpartsOf, nodePendings } from "./mind";
 import { bookmarkParagraph } from "./toc";
 
 export { bookmarkParagraph };
@@ -92,6 +91,7 @@ import {
   patchSameShapeTableSizes,
   rebuiltRowProperties,
   rebuiltTableProperties,
+  sameTableShape,
 } from "./tableSize";
 import { withWordChanges } from "./wholeChanges";
 
@@ -333,31 +333,28 @@ export class DocumentPatch {
         : counterpart.pending.inserted;
     const deleted =
       counterpart.pending.deleted?.id === was.deleted?.id ? undefined : counterpart.pending.deleted;
-    let out = xml;
-    if (deleted) out = trackBlocks(out, review.pending("delete", deleted), ids);
-    if (inserted) out = trackBlocks(out, review.pending("insert", inserted), ids);
+    const out = review.waiting(xml, { inserted, deleted });
     const user = review.user("insert");
-    if (added && user && !counterpart.pending.inserted) out = trackBlocks(out, user, ids);
-    return out;
+    return added && user && !counterpart.pending.inserted ? trackBlocks(out, user, ids) : out;
   }
 
   /**
    * What the User deleted, kept where it was as their deletion when their
-   * edits are tracked: without what the Mind writes elsewhere (a field moved
-   * with its paragraph), which can't be in the file twice.
+   * edits are tracked: without what the Mind writes elsewhere and can't be in
+   * the file twice (a bookmark moved with its paragraph).
    */
   private removed(based: Based, moved: boolean): string {
     return this.removedCopy(based.element, this.sourcesIn(based.counterpart), moved);
   }
 
-  /** An element as the User's deletion, without what the Mind writes elsewhere; "" when their edits aren't tracked. */
+  /** An element as the User's deletion, without what can't be in the file twice; "" when their edits aren't tracked. */
   private removedCopy(element: XmlElement, sources: readonly string[], moved: boolean): string {
     const user = this.input.review.user("delete");
     if (!user) return "";
     const start = startOf(element);
     const ranges: [number, number][] = [];
     for (const source of sources) {
-      if (!this.input.plan.writtenElsewhere(source)) continue;
+      if (this.input.plan.leavesDeletion(source)) continue;
       const [first, last = first] = source
         .split("..")
         .map((each) => this.input.base.places.get(each));
@@ -401,10 +398,8 @@ export class DocumentPatch {
    */
   private *pieces(counterparts: readonly Counterpart[]): Generator<Piece> {
     for (const counterpart of counterparts) {
-      if (counterpart.pending.inserted && !isWordChange(counterpart.pending.inserted)) {
-        yield* commentedPiecesOf(this.input.blocksOf(counterpart.node));
-        continue;
-      }
+      const { inserted } = counterpart.pending;
+      const waits = inserted !== undefined && !isWordChange(inserted);
       const based = counterpart.key ? this.based.get(counterpart.key) : undefined;
       if (counterpart.kind === "paragraph") {
         // A new comment makes an unchanged paragraph be written again, for its range (#328):
@@ -418,12 +413,14 @@ export class DocumentPatch {
         }
         const tokens = this.tokensOfWritten(counterpart, based ?? null);
         for (const each of alignTokens(based ? this.baseTokensOf(based) : [], tokens)) {
-          if (each.step === "delete" || each.step === "proposed") continue;
+          if (each.step === "delete") continue;
           const token = tokens[each.y] as Token;
+          const suggested = waits || each.step === "proposed";
+          if (suggested && token.marks.comments.length === 0) continue;
           const authorship: Authorship =
             each.step === "equal"
               ? "own"
-              : token.kind !== "char"
+              : suggested || token.kind !== "char"
                 ? "neither"
                 : token.ai
                   ? "ai"
@@ -433,10 +430,12 @@ export class DocumentPatch {
           yield {
             key: token,
             authorship,
-            sentences: failedOn(token),
+            sentences: suggested ? [] : failedOn(token),
             ...(token.marks.comments.length > 0 && { comments: [...token.marks.comments] }),
           };
         }
+      } else if (waits) {
+        yield* piecesOf(this.input.blocksOf(counterpart.node), true);
       } else if (counterpart.kind === "table" && based) {
         if (!this.input.edited(counterpart.node) && !this.forced.has(based.element)) {
           yield { key: counterpart.node, authorship: "own" };
@@ -844,7 +843,8 @@ export class DocumentPatch {
     const blocks = this.input
       .blocksOf(counterpart.node)
       .map((block): Block => ({ ...block, inserted: undefined, deleted: undefined }));
-    return this.newXml(this.input.writer.render(blocks), scope);
+    const typed = counterpart.pending.inserted?.keepsTyped;
+    return this.newXml(this.input.writer.render(blocks, typed), scope);
   }
 
   /**
@@ -905,7 +905,6 @@ export class DocumentPatch {
       ? resolvedMark(filePPr, based.counterpart.pending, counterpart.pending)
       : "";
     const properties = this.paragraphProperties(counterpart, based, references, basePPr);
-    const { rPr } = properties;
     const user = this.input.review.user("insert");
     const pPr =
       user && based && properties.pPr !== basePPr
@@ -917,10 +916,11 @@ export class DocumentPatch {
         current: tokens,
         pPr,
         pPrChanged: pPr !== filePPr,
-        fallbackRun: rPr,
+        fallbackRun: properties.rPr,
         ...(!based && this.carried.has(counterpart) && { carried: this.carried.get(counterpart) }),
         scope,
         track: !counterpart.pending.inserted || isWordChange(counterpart.pending.inserted),
+        ...(counterpart.pending.inserted?.keepsTyped && { typed: this.input.review.typed() }),
       },
       {
         ...this.context,
@@ -1262,46 +1262,38 @@ export class DocumentPatch {
     const { element } = based;
     const baseRows = based.counterpart.node.content ?? [];
     const rows = counterpart.node.content ?? [];
-    const span = (cell: NodeJSON, name: string) =>
-      Math.max(Math.trunc(Number(cell.attrs?.[name])) || 1, 1);
-    const sameShape =
-      rows.length === baseRows.length &&
-      rows.every((row, r) => {
-        const baseCells = baseRows[r]?.content ?? [];
-        const cells = row.content ?? [];
-        return (
-          cells.length === baseCells.length &&
-          cells.every((cell, c) => {
-            const baseCell = baseCells[c] as NodeJSON;
-            return (
-              span(cell, "colspan") === span(baseCell, "colspan") &&
-              span(cell, "rowspan") === span(baseCell, "rowspan")
-            );
-          })
-        );
-      });
-    if (!sameShape) {
-      const xml = this.rebuiltTable(counterpart, based);
-      return [{ from: startOf(element), to: endOf(element), text: xml }];
-    }
-    const splices: Splice[] = patchSameShapeTableSizes(
-      this.text,
-      element,
-      baseRows,
-      rows,
-      (node) => this.input.base.origins.get(node),
-      isHeaderRow,
+    const sameShape = sameTableShape(baseRows, rows);
+    const { origins } = this.input.base;
+    const sizes = sameShape
+      ? patchSameShapeTableSizes(
+          this.text,
+          element,
+          baseRows,
+          rows,
+          (node) => origins.get(node),
+          isHeaderRow,
+        )
+      : [];
+    const pendings = rows.map((row) => nodePendings(row, this.input.reading));
+    const taken = baseRows.flatMap((row, r) =>
+      this.input.review.rowTakenOut(origins.get(row), pendings[r] ?? {}),
     );
+    // A row both resized and waiting to go has its properties written once, not patched twice.
+    const clash = taken.some(({ from }) =>
+      sizes.some((size) => from >= size.from && from <= size.to),
+    );
+    if (!sameShape || clash || pendings.some((each) => each.inserted)) {
+      const text = this.rebuiltTable(counterpart, based);
+      return [{ from: startOf(element), to: endOf(element), text }];
+    }
+    const splices: Splice[] = [...sizes, ...taken];
     rows.forEach((row, r) => {
       const baseRow = baseRows[r] as NodeJSON;
       (row.content ?? []).forEach((cell, c) => {
         const baseCell = (baseRow.content ?? [])[c] as NodeJSON;
-        const tc = this.input.base.origins.get(baseCell);
-        if (!tc) {
-          this.paddingLost(cell);
-          return;
-        }
-        splices.push(...this.cell(tc, baseCell, cell));
+        const tc = origins.get(baseCell);
+        if (tc) splices.push(...this.cell(tc, baseCell, cell));
+        else this.paddingLost(cell);
       });
     });
     if (inPlace) return splices;
@@ -1479,7 +1471,8 @@ export class DocumentPatch {
         rowXml += cellWrappers.to(cellChain) + this.rebuiltCell(node, fresh, slot.cell, width);
       }
       const whole = `${rowXml}${cellWrappers.to([])}</w:tr>`;
-      xml += !tr && userInsert ? trackBlocks(whole, userInsert, this.input.ids) : whole;
+      const changed = this.input.review.waiting(whole, nodePendings(row, this.input.reading));
+      xml += !tr && userInsert ? trackBlocks(changed, userInsert, this.input.ids) : changed;
     });
     xml += removedRows(baseRows.length);
     return `${xml}${rowWrappers.to([])}${closeTag(element)}`;

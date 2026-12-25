@@ -508,6 +508,8 @@ export interface ParagraphInput {
    * a change still waiting adds, whose words are IncarnaMind's.
    */
   track: boolean;
+  /** What the User's words go in, in a paragraph a change still waiting adds that isn't all its own. */
+  typed?: Tracking;
 }
 
 /** A child of the paragraph, or several a field spans, written as one. */
@@ -768,8 +770,8 @@ export function writeParagraph(
       );
     } else {
       // Text that is still part of someone's insertion is theirs, wherever the comparison puts it.
-      const own =
-        each.step === "insert" && userInsert && !token.pending.inserted ? [userInsert] : [];
+      const users = userInsert ?? (token.kind === "char" && !token.ai && input.typed);
+      const own = each.step === "insert" && users && !token.pending.inserted ? [users] : [];
       const origin =
         token.inline?.kind === "math" && !token.run
           ? (carriedMath[index] ?? context.mathOrigin?.(token.inline.latex) ?? null)

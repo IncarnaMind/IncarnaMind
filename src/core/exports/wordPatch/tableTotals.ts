@@ -1,11 +1,17 @@
 /**
- * The totals a table's formulas worked out (`=SUM(ABOVE)`), after an export changed its cells. Word
+ * The totals formulas worked out (`=SUM(ABOVE)`), after an export changed a table's cells. Word
  * shows a formula's result as saved until the User updates it, so an old total would stand under
  * new figures. A sum that added up as the file had it is written again; any other formula in a
- * table whose numbers changed is said (`LeftFigures`, "total"), whatever keeps it from being
- * written, and marked for Word unless it is locked.
+ * table whose numbers changed, or that names one (#5192), is said (`LeftFigures`, "total"),
+ * whatever keeps it from being written, and marked for Word unless it is locked.
  */
-import { child, elements, parseXml, type XmlElement } from "../../documents/formats/xml";
+import {
+  child,
+  descendants,
+  elements,
+  parseXml,
+  type XmlElement,
+} from "../../documents/formats/xml";
 import { applySplices, parentsOf, type Splice } from "../packagePatch/text";
 import { earlierFields, markDirty, rewritten, type Track, trackedRewrite } from "./fields";
 import { type Field, readFields, textIn } from "./readFields";
@@ -156,6 +162,7 @@ interface Side {
   own: Own;
   formulas: Field[];
   parents: Map<XmlElement, XmlElement>;
+  bookmarks: ReadonlySet<string>;
 }
 
 const sideOf = (root: XmlElement, own: Own): Side => ({
@@ -163,6 +170,11 @@ const sideOf = (root: XmlElement, own: Own): Side => ({
   own,
   formulas: readFields(root).filter(isFormula),
   parents: parentsOf(root),
+  bookmarks: new Set(
+    [...descendants(root, "w:bookmarkStart")].map(
+      (each) => each.attrs["w:name"]?.toLowerCase() ?? "",
+    ),
+  ),
 });
 
 function around(side: Side, element: XmlElement, name: string): XmlElement | null {
@@ -180,6 +192,39 @@ function numbersIn(side: Side, table: XmlElement): string {
       cells
         .map(({ element }) => (formulas.has(element) ? "" : numberOf(cellText(element, side.own))))
         .join("\t"),
+    )
+    .join("\n");
+}
+
+/** What the bookmarks a formula names hold, as `=SUM(Costs B2:B5)` does: a table's numbers, or words. */
+function namedIn(side: Side, instruction: string): string {
+  const words = new Set(
+    (instruction.toLowerCase().match(/[\p{L}_][\p{L}\p{N}_]*/gu) ?? []).filter((each) =>
+      side.bookmarks.has(each),
+    ),
+  );
+  const held = new Map<string, { text: string; tables: Set<XmlElement> }>();
+  const open = new Map<string, { text: string; tables: Set<XmlElement> }>();
+  const visit = (element: XmlElement) => {
+    if (isChange(element) && !isRead(element, side.own)) return;
+    const { "w:id": id = "", "w:name": name = "" } = element.attrs;
+    if (element.name === "w:bookmarkEnd") open.delete(id);
+    if (element.name === "w:bookmarkStart" && words.has(name.toLowerCase())) {
+      const table = around(side, element, "w:tbl");
+      const each = { text: "", tables: new Set(table ? [table] : []) };
+      held.set(name.toLowerCase(), each);
+      open.set(id, each);
+    }
+    for (const each of open.values()) {
+      if (element.name === "w:tbl") each.tables.add(element);
+      if (element.name === "w:t") each.text += textIn(element);
+    }
+    for (const each of elements(element)) visit(each);
+  };
+  if (words.size > 0) visit(side.root);
+  return [...held.values()]
+    .map(({ text, tables }) =>
+      tables.size > 0 ? [...tables].map((each) => numbersIn(side, each)).join("\n") : text,
     )
     .join("\n");
 }
@@ -241,8 +286,9 @@ export function refreshTotals(
     const then = earlier.get(field);
     const oldCell = then && around(was, then.begin, "w:tc");
     const oldTable = then && around(was, then.begin, "w:tbl");
-    if (!cell || !table) continue;
-    if (oldTable && numbersIn(was, oldTable) === numbersIn(now, table)) continue;
+    const moved = table && !(oldTable && numbersIn(was, oldTable) === numbersIn(now, table));
+    const named = then && namedIn(was, then.instruction) !== namedIn(now, field.instruction);
+    if (!moved && !named) continue;
     const result = field.result.map(textIn).join("").trim();
     if (!result) continue;
     const way = /^\s*=\s*SUM\s*\(\s*(ABOVE|BELOW|LEFT|RIGHT)\s*\)\s*(?:\\|$)/i
@@ -251,7 +297,7 @@ export function refreshTotals(
     const summed = (side: Side, tableOf: XmlElement, cellOf: XmlElement, to: string) =>
       cellsToward(rowsOf(tableOf, side.own), cellOf, to).map(({ element }) => element);
     const next =
-      way && oldCell && oldTable
+      way && cell && table && oldCell && oldTable
         ? addedAgain(
             field,
             result,
@@ -260,11 +306,11 @@ export function refreshTotals(
             totals,
           )
         : null;
-    if (next === result) {
+    if (cell && next === result) {
       totals.set(cell, next);
       continue;
     }
-    if (next !== null && !field.locked) {
+    if (cell && next !== null && !field.locked) {
       const rewrite = track
         ? trackedRewrite(text, { parentOf: (each) => now.parents.get(each) }, field, next, track)
         : rewritten(text, field.result, next);

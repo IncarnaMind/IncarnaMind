@@ -80,12 +80,14 @@ import {
   readTextSize,
 } from "../shared/paragraphFormat";
 import {
+  addOnlyTargets,
   outOfDateProposals,
   proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
 } from "../shared/proposals";
 import { comparisonCellTarget } from "../shared/signOffs";
+import { keepsTypedWords } from "../shared/typedWords";
 import { readWordAtom, wordAtomText, wordNoteNumberingOf } from "../shared/wordFiles";
 import { DEFAULT_NOTE_NUMBERING } from "../shared/wordNotes";
 import {
@@ -278,6 +280,8 @@ export interface Pending {
   at: string | null;
   /** Who made it: someone in a Word file (#108), or an outside agent (#352); else IncarnaMind. */
   by?: string;
+  /** The words the User typed in a Block it adds whole aren't part of it (`keepsTypedWords`, #5192). */
+  keepsTyped?: true;
 }
 
 /**
@@ -377,7 +381,8 @@ export interface BibliographyItem {
   checked?: readonly string[];
 }
 
-export interface TableCell {
+/** A cell, with what a change still waiting that adds or takes out its row or column does to it. */
+export interface TableCell extends Pendings {
   header: boolean;
   /** How many columns the cell spans, from 1. */
   colspan: number;
@@ -601,11 +606,14 @@ export function madeBy(made: ProposalRequest | null): Omit<Pending, "id"> {
   return { at: made?.createdAt ?? null };
 }
 
+const ADD_ONLY = addOnlyTargets();
+
 /** The change a mark's or an attribute's value is part of, read for review; none if it is out of date. */
 export function pendingOf(value: unknown, review: ReviewReading | undefined): Pending | undefined {
   const ref = review ? readProposalRef(value) : null;
   if (!review || !ref || review.skips(ref.id)) return undefined;
-  return { id: ref.id, ...review.made(ref.request) };
+  const keepsTyped = keepsTypedWords(ref, ADD_ONLY, () => false);
+  return { id: ref.id, ...review.made(ref.request), ...(keepsTyped && { keepsTyped }) };
 }
 
 /** Whether two things have the same changes still waiting. */
@@ -895,7 +903,14 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
     case NOTE_TAB_NODE:
       return [{ kind: "tab", title: stringAttribute(element, NOTE_TAB_TITLE_ATTRIBUTE).trim() }];
     case "table":
-      return [tableBlock(element, readTable(element, options), options.wordLook)];
+      return [
+        tableBlock(
+          element,
+          readTable(element, options),
+          options.wordLook,
+          (part) => changeOf(part, options) !== null,
+        ),
+      ];
     case COMPARISON_TABLE_NODE: {
       const { rows, widths } = readComparison(element, options);
       return [{ kind: "table", rows, ...(widths && { widths }) }];
@@ -942,16 +957,22 @@ function readTable(table: Y.XmlElement, options: ReadOptions): TableCell[][] {
     Math.max(Math.trunc(Number(cell.getAttribute(name))) || 1, 1);
   for (const row of table.toArray()) {
     if (!(row instanceof Y.XmlElement)) continue;
+    const rowChange = changeOf(row, options);
+    if (!rowChange) continue;
     const cells: TableCell[] = [];
     for (const cell of row.toArray()) {
       if (!(cell instanceof Y.XmlElement)) continue;
+      const cellChange = changeOf(cell, options);
+      if (!cellChange) continue;
+      const change = { ...rowChange, ...cellChange };
       const align = cell.getAttribute("align");
       cells.push({
         header: cell.nodeName === "tableHeader",
         colspan: span(cell, "colspan"),
         rowspan: span(cell, "rowspan"),
         align: align === "left" || align === "center" || align === "right" ? align : null,
-        content: readChildren(cell.toArray(), options),
+        content: readChildren(cell.toArray(), options).map((each) => ({ ...change, ...each })),
+        ...change,
       });
     }
     spreadRowCheck(cells.flatMap((cell) => textOfBlocks(cell.content)));

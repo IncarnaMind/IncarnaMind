@@ -146,6 +146,42 @@ describe("Edit with AI", () => {
     );
   });
 
+  // protects=a sentence that holds a no-break space, as French or text pasted from Word does, is changed only where its words change (#5175); fails_when=each such space reads as a change of its own
+  test("a no-break space the model gives back as an ordinary one is no change", async () => {
+    const { core, mind, client } = await setUp(
+      editingModel(() => "The tides here are strong and regular."),
+    );
+    const note = paragraph(text("The\u00a0tides here are\u00a0very strong\u00a0and regular."));
+    writeMind(client, [note]);
+    await client.settled();
+
+    const result = await core.editWithAi(wholeParagraph(client, mind.id, note.attrs.id, "shorten"));
+
+    expect(result).toMatchObject({ kind: "proposed", proposals: 1 });
+    expect(shownWithChanges(client)).toEqual([
+      "The\u00a0tides here are\u00a0[-very -]strong\u00a0and regular.",
+    ]);
+  });
+
+  // protects=full-width spaces, which a reader sees, are changed when the User asks for it, alone or with other words (#5175); fails_when=they count as ordinary ones, so the change shows nothing; no_claim=an indent at a paragraph's start, which never goes to the model
+  test.each([
+    ["alone", "六点", "出席：张伟[-\u3000-]{+ +}李娜，六点开放。"],
+    ["with other words", "七点", "出席：张伟[-\u3000李娜，六-]{+ 李娜，七+}点开放。"],
+  ])("a full-width space made an ordinary one is a change: %s", async (_case, time, expected) => {
+    const { core, mind, client } = await setUp(
+      editingModel(() => `出席：张伟 李娜，${time}开放。`),
+    );
+    const names = paragraph(text("出席：张伟\u3000李娜，六点开放。"));
+    writeMind(client, [names]);
+    await client.settled();
+
+    await core.editWithAi(
+      wholeParagraph(client, mind.id, names.attrs.id, "instruction", "全角空格改成半角"),
+    );
+
+    expect(shownWithChanges(client)).toEqual([expected]);
+  });
+
   test("words added come after those they replace, with the marks of the words they replace", async () => {
     const { core, mind, client } = await setUp(
       editingModel(() => "Spring tides come twice each month."),
@@ -943,6 +979,24 @@ describe("Edit with AI", () => {
       ]);
     },
   );
+
+  test("a paragraph with a no-break space goes when the reply quotes it with an ordinary one (#5175)", async () => {
+    const { core, mind, client } = await setUp(
+      editingModel(() => "<removed>Work is full time, Monday to Friday.</removed>"),
+    );
+    const hours = paragraph(text("Work\u00a0is full time, Monday to\u00a0Friday."));
+    writeMind(client, [hours, paragraph(text("Pay is monthly."))]);
+    await client.settled();
+
+    await core.editWithAi(
+      wholeParagraph(client, mind.id, hours.attrs.id, "instruction", "Lose this one"),
+    );
+
+    expect(shownWithChanges(client)).toEqual([
+      "- Work\u00a0is full time, Monday to\u00a0Friday.",
+      "Pay is monthly.",
+    ]);
+  });
 
   // protects=a reply with no text and no quote changes nothing, whatever the request asks: with a reason it is a decline, nothing to propose with the reason said (#2180, #2589), without one it failed; fails_when=an empty reply to "Remove it" takes the paragraph out, or one to another request is written as text, or a decline is a failure; no_claim=how a real model words its reason.
   test("a reply of no text but why changes nothing and says its reason, whatever the request asks, and nothing is taken out", async () => {
