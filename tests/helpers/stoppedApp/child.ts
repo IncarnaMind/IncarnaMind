@@ -7,7 +7,7 @@
  */
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { DATABASE_FILE } from "../../../src/core";
+import { type Core, DATABASE_FILE } from "../../../src/core";
 import {
   armFault,
   countWrites,
@@ -42,6 +42,8 @@ export interface Job {
   fault?: Fault;
   /** Works on after looking, as the User would. */
   goesOn?: boolean;
+  /** Asks again, after looking, for a file that waits for Retry since the app stopped with it open. */
+  retries?: boolean;
   notes: string;
 }
 
@@ -61,6 +63,8 @@ export type Said =
       lost: number | null;
       log: string[];
     }
+  /** What is there after Retry. */
+  | { said: "retried"; view: View }
   | { said: "over"; writes: number; reads: number };
 
 const job = JSON.parse(process.argv[2] ?? "") as Job;
@@ -80,6 +84,14 @@ const places = placesIn(job.folder);
 countWrites(places.root);
 const met = (what: string) => tell({ said: "met", what });
 
+async function retry(core: Core): Promise<number> {
+  const waiting = (await core.listDocuments()).filter(
+    ({ failure }) => failure?.reason === "app-stopped",
+  );
+  for (const { id } of waiting) await core.retryDocument(id);
+  return waiting.length;
+}
+
 async function look(): Promise<void> {
   armFault(job.fault ?? null, met);
   const world = await startWorld(places, job.shim, job.run);
@@ -89,6 +101,16 @@ async function look(): Promise<void> {
   if (working.length === 0) working.push(...(await settled(world.core, places)));
   if (working.length > 0) tell({ said: "stuck", what: working });
   const view = await viewOf(world);
+  const asked = job.retries ? await retry(world.core) : 0;
+  if (asked > 0) {
+    const left = [
+      ...(await settled(world.core, places)),
+      ...(await catchingUp(places)),
+      ...(await settled(world.core, places)),
+    ];
+    if (left.length > 0) tell({ said: "stuck", what: left.map((each) => `after Retry: ${each}`) });
+    tell({ said: "retried", view: await viewOf(world) });
+  }
   const next = job.goesOn ? await goOn(world) : [];
   await world.core.close();
   liftFault();

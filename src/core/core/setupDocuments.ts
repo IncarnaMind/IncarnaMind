@@ -277,6 +277,7 @@ export function setupDocuments(ctx: Stage3) {
   // User accepted: its page is saved in the background.
   events.on("answer.finished", (finished) => citedPages.citationsMade(finished.citations));
   events.on("suggestion.accepted", (accepted) => citedPages.citationsMade([accepted.citation]));
+  documents.openings.restAll();
   citedPages.start();
   let skills: ReturnType<typeof createSkills>;
   try {

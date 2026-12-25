@@ -82,6 +82,7 @@ import type { SearchEmbedder } from "../embedding/active";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Folders } from "../folders";
 import { referenceOf, writeFileReference } from "../referenceRecords/store";
+import { isRefusedWrite } from "../refusedWrites";
 import type { Database, SqlValue } from "../storage";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
@@ -740,12 +741,17 @@ export function createDocuments(options: DocumentsOptions) {
       id,
     ]);
 
-  countStops(db, now, (id) => {
-    const row = find(id);
-    if (row?.processing_version === 0) clearStaged(db, now, id);
-    return row ? indexedStatus(row) : null;
-  });
-  const openings = createOpenings(db);
+  try {
+    countStops(db, now, (id) => {
+      const row = find(id);
+      if (row?.processing_version === 0) clearStaged(db, now, id);
+      return row ? indexedStatus(row) : null;
+    });
+  } catch (error) {
+    if (!isRefusedWrite(error)) throw error;
+    reportError(error);
+  }
+  const openings = createOpenings(db, reportError);
   const stillReading = createStillReading(db);
   openings.addJobs((id) => {
     const row = find(id);
@@ -1764,6 +1770,13 @@ export function createDocuments(options: DocumentsOptions) {
     onOpen(job) {
       if (job.task === "process" || job.task === "metadata") openings.opened(job, job.documentId);
     },
+    onRefused(job, error) {
+      if (job.task === "process") readRefused(job.documentId, error);
+      else {
+        if (job.task === "metadata") metadata.refused();
+        reportError(error);
+      }
+    },
     onClosed: openings.closed,
     onWaiting(job) {
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
@@ -1835,6 +1848,10 @@ export function createDocuments(options: DocumentsOptions) {
     onKeywords(job, result) {
       try {
         writeKeywordUpgrade(job, result);
+      } catch (error) {
+        // The others wait for the next start, as each would be refused in its turn.
+        if (isRefusedWrite(error)) keywordUpgradeNext = null;
+        throw error;
       } finally {
         keywordUpgradeNext?.();
       }
@@ -1846,8 +1863,7 @@ export function createDocuments(options: DocumentsOptions) {
       try {
         settle(job, result, false);
       } catch (error) {
-        scanProgress.delete(job.documentId);
-        refusedReads.add(job.documentId, error);
+        readRefused(job.documentId, error);
       }
     },
     onMetadata: (job, result) => metadata.read(job, result),
@@ -1955,6 +1971,11 @@ export function createDocuments(options: DocumentsOptions) {
     finishSettle(job, result, early, false);
   }
 
+  function readRefused(documentId: string, error: unknown): void {
+    scanProgress.delete(documentId);
+    refusedReads.add(documentId, error);
+  }
+
   const pictures =
     textRecognition &&
     createPictureQueue({
@@ -2002,6 +2023,7 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(id);
       if (row) emitStatus(toDocument(row));
     },
+    reportError,
   });
 
   openings.addJobs(metadata.waitsFor);
@@ -4526,9 +4548,14 @@ export function createDocuments(options: DocumentsOptions) {
       embedding.close();
       processor.close();
       refusedReads.close();
+      metadata.close();
       reading.close();
-      cleanupStagedOnClose(db, now, textCopies.forget);
-      endReading();
+      try {
+        cleanupStagedOnClose(db, now, textCopies.forget);
+        endReading();
+      } catch (error) {
+        reportError(error);
+      }
     },
   };
 }

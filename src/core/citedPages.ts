@@ -24,17 +24,19 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type DrawnPage, type PageText, pageAreaOf, parsePageArea } from "../shared/citedPage";
+import { type DrawnPage, pageAreaOf, parsePageArea } from "../shared/citedPage";
 import { parseLocation } from "../shared/locations";
 import { parseColumnSpan } from "../shared/rowsCited";
 import type { CapturePage, Logger } from "./adapters";
 import type { CitationFields, CitedUnits } from "./answers/citedVersions";
 import { type CitationAttributes, type Document, RECENTLY_DELETED_DAYS } from "./api";
 import type { BackgroundCall, BackgroundJob, BackgroundQueue } from "./backgroundQueue";
+import { checkedPicture, fileName, imageType, parseText } from "./citedPagePictures";
 import { hashFile, isGone } from "./documents/files";
 import type { Openings } from "./documents/openings";
 import type { createVersionRetention } from "./documents/retention";
 import { InvalidInputError, isRecord, NotFoundError } from "./errors";
+import { createWriteRest, isRefusedWrite } from "./refusedWrites";
 import type { Database } from "./storage";
 
 /** The data folder's folder of cited pages' pictures, each `<id>.png` or `<id>.jpg`. */
@@ -42,16 +44,8 @@ export const CITED_PAGES_FOLDER = "Cited pages";
 /** Sibling folder for column-aware sheet cited pages, out of reach of older builds' sweep (#3963). */
 export const CITED_PAGE_SLICES_FOLDER = "Cited page slices";
 
-/** The largest picture kept, in bytes. */
-const MAX_BYTES = 32 * 1024 * 1024;
-
 /** How many drawings of a page may fail before only another Citation tries again (#2161). */
 const MAX_TRIES = 3;
-
-const EXTENSIONS: Readonly<Record<DrawnPage["type"], string>> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-};
 
 /** What a Citation's saved page is found by: its Document, the version it quotes, its Units and Location. */
 export type CitedPlace = Pick<
@@ -105,42 +99,6 @@ export function citedPageKey(citation: CitationFields): string | null {
 
 const parseArea = (stored: string) => parsePageArea(stored, parseColumnSpan);
 
-const isBox = (value: unknown): boolean =>
-  isRecord(value) &&
-  ["x", "y", "width", "height"].every(
-    (key) => typeof value[key] === "number" && Number.isFinite(value[key]),
-  );
-
-/** The text drawn on a picture, as stored: runs that aren't whole are left out. */
-function parseText(stored: string | null): PageText[] {
-  if (stored === null) return [];
-  const value: unknown = JSON.parse(stored);
-  if (!Array.isArray(value)) return [];
-  return value.filter(
-    (run): run is PageText =>
-      isRecord(run) &&
-      typeof run.text === "string" &&
-      (run.breakAfter === undefined || typeof run.breakAfter === "boolean") &&
-      isBox(run.box),
-  );
-}
-
-/** A drawing as it may be saved; throws otherwise. */
-function checked(page: DrawnPage): DrawnPage {
-  const size = (value: number) => Number.isInteger(value) && value > 0;
-  if (
-    !(page.type in EXTENSIONS) ||
-    !size(page.width) ||
-    !size(page.height) ||
-    page.data.byteLength === 0 ||
-    page.data.byteLength > MAX_BYTES ||
-    !Array.isArray(page.text)
-  ) {
-    throw new Error("The cited page wasn't drawn as a picture that can be saved.");
-  }
-  return page;
-}
-
 type PageTable = "cited_pages" | "cited_page_slices";
 
 interface Row {
@@ -160,11 +118,6 @@ interface Row {
 
 const COLUMNS =
   "id, document_id, content_hash, page_from, page_to, area, image_type, width, height, text, tries";
-
-const imageType = (stored: string | null): DrawnPage["type"] | null =>
-  stored === "image/jpeg" || stored === "image/png" ? stored : null;
-
-const fileName = (id: string, type: DrawnPage["type"]) => `${id}.${EXTENSIONS[type]}`;
 
 /**
  * Why something failed, for the log: a file system error's code, as its message names the
@@ -238,6 +191,10 @@ export function createCitedPages(options: CitedPagesOptions) {
    * failed: each waits for a later chance.
    */
   const resting = new Set<string>();
+  const refusal = createWriteRest(
+    () => schedule(),
+    (error) => log.error("citedPage.failed", { reason: reasonOf(error) }),
+  );
 
   /** Whether a Document's file, as far as is known, is the version cited and can be drawn. */
   const drawable = (document: Document | null, contentHash: string): document is Document =>
@@ -372,30 +329,35 @@ export function createCitedPages(options: CitedPagesOptions) {
     options.openings.opened(call, row.document_id);
     drawing = { id: row.id, citedAgain: false };
     try {
-      const page = checked(await draw(row, call.signal));
+      const page = checkedPicture(await draw(row, call.signal));
       if (lifetime.signal.aborted) return;
       await save(row, page);
       if (row.tries > 0) {
         log.info("citedPage.saved", { documentId: row.document_id, tries: row.tries + 1 });
       }
+      refusal.written();
     } catch (error) {
       if (lifetime.signal.aborted || call.gaveWay) return;
+      // No drawing failed: it is tried again as it is.
+      if (isRefusedWrite(error)) throw error;
       notSaved(row, error);
     } finally {
-      options.openings.closed(call);
       drawing = null;
+      options.openings.closed(call);
     }
   }
 
   function schedule(): void {
-    if (turn || lifetime.signal.aborted || !waiting()) return;
+    if (turn || lifetime.signal.aborted || refusal.resting() || !waiting()) return;
     const job: BackgroundJob = {
       kind: "cited-page",
       run: async (call) => {
         try {
           await saveNext(call);
         } catch (error) {
-          if (!lifetime.signal.aborted) log.error("citedPage.failed", { reason: reasonOf(error) });
+          if (lifetime.signal.aborted) return;
+          log.error("citedPage.failed", { reason: reasonOf(error) });
+          refusal.begin();
         } finally {
           // A turn that gave way goes again, first; otherwise the next page takes a new turn.
           if (!call.gaveWay) {
@@ -461,7 +423,10 @@ export function createCitedPages(options: CitedPagesOptions) {
           added = true;
         }
       });
-      if (added) schedule();
+      if (!added) return;
+      // Kept as it was made: writes are taken again.
+      refusal.end();
+      schedule();
     },
 
     /** Starts drawing the pages that wait, as at a start after a quit cut a drawing short. */
@@ -610,6 +575,7 @@ export function createCitedPages(options: CitedPagesOptions) {
     /** Stops: a drawing under way is dropped, to be drawn again at the next start. */
     close(): void {
       lifetime.abort();
+      refusal.end();
     },
   };
 }
