@@ -214,3 +214,64 @@ test("after Ctrl+Tab away and back, a Note's Citation, table, Chart, picture and
     await app.close();
   }
 });
+
+test("a Note's spaces stay as typed when another Note's tab closes while it is hidden, and Backspace before a Citation takes one character at a time (#5175)", async () => {
+  await writeFile(join(sources, "Tides.pdf"), buildPdf([{ lines: ["Harbour times", QUOTE] }]));
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1400, 900);
+    await addDocuments(window, [join(sources, "Tides.pdf")]);
+    const [tides] = await window.evaluate(() =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+    );
+    const note = shownEditor(window);
+    const said = () =>
+      note.evaluate((dom) => (dom as unknown as { editor: Editor }).editor.state.doc.textContent);
+    const tab = (name: string) => window.getByTestId("mind-tab").filter({ hasText: name });
+
+    await newMind(window);
+    await window.keyboard.type("Moon notes");
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("Ships  wait.");
+    await expect(tab("Moon notes")).toBeVisible();
+    await newMind(window);
+    await window.keyboard.type("Harbour list");
+    await expect(tab("Harbour list")).toBeVisible();
+    await pointAndClick(window, window.getByTestId("sidebar-home"));
+    await expect(note).toHaveCount(0);
+    await pointAndClick(window, tab("Harbour list").locator("..").getByTestId("tab-close"));
+    await expect(tab("Harbour list")).toHaveCount(0);
+
+    await pointAndClick(window, tab("Moon notes"));
+    await pointAndClick(window, note.getByText("wait."));
+    await window.keyboard.press("End");
+    await window.keyboard.type("  Boats  leave. ");
+    expect(await said()).toBe("Moon notesShips  wait.  Boats  leave. ");
+
+    await note.evaluate(
+      (dom, attrs) => {
+        const { editor } = dom as unknown as { editor: Editor };
+        editor.chain().focus("end").insertContent({ type: "citation", attrs }).run();
+      },
+      {
+        passageId: "passage-1",
+        documentId: tides?.id,
+        documentName: "Tides",
+        contentHash: tides?.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: QUOTE,
+        check: "found",
+        checkReason: null,
+      },
+    );
+    await expect(note.getByTestId("citation-chip")).toBeVisible();
+    for (let press = 0; press < 4; press++) await window.keyboard.press("Backspace");
+    await expect(note.getByTestId("citation-chip")).toHaveCount(0);
+    expect(await said()).toBe("Moon notesShips  wait.  Boats  leav");
+  } finally {
+    await app.close();
+  }
+});

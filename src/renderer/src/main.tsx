@@ -9,6 +9,7 @@ import { files } from "./core";
 import { installOpenNoteAgentAccept } from "./editor/openNoteAgentAccept";
 import "./fonts.css";
 import "./styles.css";
+import "./editor/editorBase.css";
 import "./forcedColors.css";
 import "./components/versions/versions.css";
 import { ensureLanguage } from "../../shared/i18n";
