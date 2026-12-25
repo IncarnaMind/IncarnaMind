@@ -170,10 +170,16 @@ export function createTracks(startMs: number) {
      * out now, without its track, and its samples are placed from here.
      */
     resumeMicrophone(atMs: number): TrackedAudio | null {
+      const at = sampleAt(atMs);
+      // The computer's track goes on over a pause it gave nothing in, or all after it is early.
+      if (canceller && at - newest > sampleAt(DELAY_MS)) {
+        room(at);
+        newest = at;
+      }
       const audio = take(newest);
       microphonePaused = false;
       // With nothing else coming, nothing waited through the pause: carry on from here.
-      out = newest = Math.max(out, sampleAt(atMs));
+      if (!canceller) out = newest = Math.max(out, at);
       return audio;
     },
 
@@ -189,6 +195,11 @@ export function createTracks(startMs: number) {
 
     get microphonePaused(): boolean {
       return microphonePaused;
+    },
+
+    /** Whether the computer's sound has a track: it came at least once. */
+    get hasSystem(): boolean {
+      return canceller !== null;
     },
   };
 }

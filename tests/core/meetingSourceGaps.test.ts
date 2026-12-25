@@ -79,6 +79,32 @@ test("a microphone that hears nothing any more gives nothing, whatever the other
   expect(heard(after, "microphone")).toBe(0);
 });
 
+// protects=the others' words stay at their times when their sound stops around the User's pause; fails_when=the pause is left out of their track, and their lines are early and play something else
+test.each([true, false])(
+  "a pause nothing came in is in the others' track (heard: %s)",
+  (called) => {
+    const tracks = createTracks(0);
+    if (called) tracks.add("system", tone(1600), 0);
+    tracks.add("microphone", tone(1600), 0);
+    tracks.pauseMicrophone(1000);
+    const pause = tracks.resumeMicrophone(31_000);
+    expect(pause && [pause.atMs + pause.lengthMs, pause.microphone]).toEqual(
+      called ? [31_000, null] : null,
+    );
+    expect(tracks.add("microphone", tone(16_000), 31_000)).toMatchObject({ atMs: 31_000 });
+  },
+);
+
+// protects=the others are heard all through the User's pause, its end too; fails_when=their sound still on its way when the microphone is back is skipped
+test("what the others say as the microphone comes back is all in their track", () => {
+  const tracks = createTracks(0);
+  const out = [tracks.add("system", tone(1600), 0), tracks.pauseMicrophone(100)];
+  out.push(tracks.add("system", tone(1600), 100), tracks.resumeMicrophone(290));
+  out.push(tracks.add("system", tone(1600), 200), tracks.add("microphone", tone(1600), 290));
+  out.push(tracks.flush());
+  expect(heard(out, "system")).toBe(4800);
+});
+
 // protects=the microphone's words stay at their times and in the Transcript after a short gap in its sound; fails_when=a gap under a second moves everything the microphone hears after it
 test("a gap of 600 ms in the microphone's sound is a gap in its audio", async () => {
   const { core, clock, record, dataDir, id } = await recordingCall();

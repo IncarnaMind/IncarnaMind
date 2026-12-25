@@ -1820,6 +1820,16 @@ export function createTranscripts(options: TranscriptsOptions) {
     state.ending = done;
   }
 
+  /**
+   * An hour nothing came in isn't read as an hour of silence: what comes after it, from `atMs`, is
+   * read on its own, as after a sleep.
+   */
+  function passOver(state: State, { tracks, callSound }: Live, atMs: number): void {
+    if (atMs - tracks.endMs <= NOTHING_CAME_MS) return;
+    endLive(state, tracks.endMs);
+    beginLive(state, atMs, callSound);
+  }
+
   function beginLive(state: State, offsetMs: number, callSound: () => boolean): void {
     const live: Live = {
       stream: `${state.meetingId}:${++streams}`,
@@ -2020,13 +2030,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     hear(meetingId: string, source: AudioSource, samples: Int16Array, atMs: number): void {
       const state = states.get(meetingId);
       if (!state?.live) return;
-      const { tracks, callSound } = state.live;
-      // An hour nothing came in isn't read as an hour of silence: what comes after it is read on
-      // its own, as after a sleep.
-      if (atMs - tracks.endMs > NOTHING_CAME_MS && !tracks.microphonePaused) {
-        endLive(state, tracks.endMs);
-        beginLive(state, atMs, callSound);
-      }
+      if (!state.live.tracks.microphonePaused) passOver(state, state.live, atMs);
       feed(state, state.live.tracks.add(source, samples, atMs));
       if (state.live?.callSound()) heardCall(state);
     },
@@ -2047,6 +2051,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     /** The User's microphone is on again from `atMs` in the Meeting's time: its next audio starts a stream. */
     microphoneResumed(meetingId: string, atMs: number): void {
       const state = states.get(meetingId);
+      if (state?.live?.tracks.hasSystem) passOver(state, state.live, atMs);
       if (state?.live) feed(state, state.live.tracks.resumeMicrophone(atMs));
     },
 
