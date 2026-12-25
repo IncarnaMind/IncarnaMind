@@ -6,9 +6,10 @@
  * This module doesn't import Electron, so tests can run it with a fake cipher.
  */
 import { readFileSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Keychain, SecretProtection } from "../core";
+import { writeWholeFile } from "../core/documents/writeWhole";
 import { SecretsFileDamagedError } from "../core/errors";
 
 /** The secrets file's name in the data folder. */
@@ -69,9 +70,7 @@ export function createFileKeychain(file: string, cipher: SecretCipher): Keychain
   };
 
   const save = async (entries: Record<string, string>) => {
-    const temporary = `${file}.tmp`;
-    await writeFile(temporary, JSON.stringify(entries), { mode: 0o600 });
-    await rename(temporary, file);
+    await writeWholeFile(file, Buffer.from(JSON.stringify(entries)), undefined, { durable: true });
   };
 
   const assertProtected = () => {
