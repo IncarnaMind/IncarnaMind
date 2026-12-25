@@ -5,6 +5,7 @@
 import { DOMParser } from "linkedom";
 import type { ComponentType } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import type { RegisteredDataFlow } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
@@ -13,10 +14,15 @@ const page = new DOMParser().parseFromString("<html><body></body></html>", "text
 Object.defineProperty(page, "styleSheets", { value: [] });
 const view = page.defaultView;
 
+const listeners = new Map<string, () => void>();
+let flows: RegisteredDataFlow[] = [];
 const bridge = {
-  on: () => () => undefined,
+  on: (event: string, listener: () => void) => {
+    listeners.set(event, listener);
+    return () => undefined;
+  },
   getAiUseStatus: async () => ({ entries: [] }),
-  listRegisteredDataFlows: async () => [],
+  listRegisteredDataFlows: async () => flows,
   listNetworkTraffic: async () => [],
   getPrivacySettings: async () => ({
     crashReports: { enabled: false, available: false },
@@ -95,4 +101,33 @@ describe("PrivacySettings own-AI steps note (#4050)", () => {
     });
     expect(noteEl?.textContent).toContain(dict["privacy.ownAiSteps.body.details"]);
   });
+});
+
+// protects=an AI disconnected while Privacy opens leaves its list (#5175); fails_when=its row stays, and Allow on it fails
+test("Privacy lets go of an AI disconnected while it is open", async () => {
+  const service = { id: "agent:1", name: "OpenClaw", agentClient: "openclaw" };
+  const sends = ["passages" as const];
+  flows = [
+    {
+      id: "agents",
+      sends,
+      services: [
+        {
+          flow: { id: "agents", service, sends },
+          consent: "not-asked",
+          decidedAt: null,
+          chosen: false,
+        },
+      ],
+    },
+  ];
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(PrivacySettings)));
+  expect(host.querySelector('[data-service-id="agent:1"]')).not.toBeNull();
+
+  flows = [];
+  await act(async () => listeners.get("agents.changed")?.());
+  expect(host.querySelector('[data-service-id="agent:1"]')).toBeNull();
 });

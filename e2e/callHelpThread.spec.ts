@@ -8,6 +8,7 @@ import {
   pointAndClick,
   pressHeldKeys,
   pressHelp,
+  pressToClose,
   recordMeeting,
   removeDataFolder,
   setLanguage,
@@ -166,8 +167,7 @@ for (const language of ["en", "zh"] as const) {
     await pointAndClick(panel, panel.getByTestId("panel-collapse"));
     await pointAndClick(panel, panel.getByTestId("panel-expand"));
     await expect(panel.getByTestId("field-mode-ask")).toBeChecked();
-    await pointAndClick(panel, panel.getByTestId("panel-close"));
-    await expect.poll(() => panel.isClosed()).toBe(true);
+    await pressToClose(panel, panel.getByTestId("panel-close"));
     await (await core(window)).evaluate(() =>
       (
         globalThis as unknown as { incarnamindFiles: { showMeetingPanel(shown: boolean): void } }

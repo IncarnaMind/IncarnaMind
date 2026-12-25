@@ -84,6 +84,7 @@ export function PrivacySettings() {
       core.on("consent.resolved", refreshFlows),
       // A new provider or tagger moves a flow to another service.
       core.on("chatReadiness.changed", refreshFlows),
+      core.on("agents.changed", refreshFlows),
       core.on("jev.changed", refreshFlows),
       // So does switching the embedding model, or setting rerank up.
       core.on("embedding.changed", refreshFlows),
