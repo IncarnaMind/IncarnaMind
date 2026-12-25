@@ -435,11 +435,14 @@ function installLook(strings: [string, string, string][]): void {
       else if (/^[a-z]\w+(?:\.[\w-]+)+$/.test(said) && keys.has(said))
         say("not words for a person", element, said);
       else if (
-        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open)$/.test(
+        /^(?:note-column-turn(?:-note)?|conversation-name|deleted-name|note-ask-scope-chip|note-history-row-pick|calendar-choice|sidebar-conversation-open|file-check-heading)$/.test(
           named(element),
         ) ||
         // A Note made from the scripted reply ("Done: …") and cut to its first word.
-        (said === "Done" && /^(?:mind-tab|tab-title|note-ask-note-chip)$/.test(named(element))) ||
+        (said === "Done" &&
+          /^(?:mind-tab|tab-title|tab-rename|note-ask-note-chip|palette-item|home-recent-open|row-text|show-all-tabs-row|all-open|all-card)$/.test(
+            named(element),
+          )) ||
         // A font keeps its own name, such as Symbol.
         named(element) === "mind-style-font-option-label" ||
         // A copied template is the User's own file, in the words it was written in.
@@ -1218,6 +1221,8 @@ class Walk {
         !now.aiWorks &&
         !this.last?.aiWorks &&
         !this.last?.working.length &&
+        // A recording's name and first line go into its Note a while after it is stopped.
+        !this.lately(/^meeting-stop/) &&
         !this.steps.at(-2)?.hurries
       )
         this.found({

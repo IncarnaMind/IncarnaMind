@@ -1,9 +1,10 @@
 import type { AgentPairing, OwnAiCheckProblem } from "../../../core/api";
 import { forgetAsked, useAskedAgent } from "../askedAgent";
-import { askAgent, useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
+import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
 import { OtherAgents } from "../components/AskAgentLine";
 import { CheckWithOther, useCheckWithWords } from "../components/CheckWithOther";
 import { MetaLine } from "../components/MetaLine";
+import { NoteCantReadLine } from "../components/noteAsk/NoteCantReadLine";
 import { LineAction } from "../components/ProblemLine";
 import { countItAction } from "../countIt";
 import { useFixFirst } from "../fixFirst";
@@ -57,7 +58,10 @@ export function AskedCheckLine({
   const readiness = useAppStore((state) => state.chatReadiness);
   const asked = useAskedAgent({ kind: "check", mindId });
   useReadAgentsToAsk(mindId);
+  useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(mindId);
+  const noteAgents = useNoteAgents(mindId);
+  const connected = useConnectedAgentsRead(null);
   const inNote = useNoteAskShown(mindId);
   const running = asked?.asked.background === true && asked.asked.state === "working";
   const checkers = useOtherCheckers(
@@ -116,7 +120,12 @@ export function AskedCheckLine({
     (each) => each.id !== agent.id && !can.some((one) => one.client === each.client),
   );
   const offered = background === true && anotherCanCheck(problem) && can.length > 0;
-  const onContinue = inNote ? undefined : () => inItsApp(agent, true);
+  // Its Folders changed, or the Note moved, since it was asked: asking it again would be refused.
+  const cantRead =
+    agents !== null &&
+    ![...agents, ...noteAgents].some((each) => each.id === agent.id) &&
+    connected?.find((each) => each.id === agent.id);
+  const onContinue = inNote || cantRead ? undefined : () => inItsApp(agent, true);
   const sharedText = state === "failed" ? asked.asked.problem?.sharedText : undefined;
   const before = sharedText
     ? countItAction(sharedText, t, () => void ask(agent))
@@ -148,6 +157,16 @@ export function AskedCheckLine({
     )
   );
   const others = [...can, ...byApp];
+  if (cantRead && others.length === 0) {
+    return (
+      <NoteCantReadLine
+        mindId={mindId}
+        connected={[cantRead]}
+        testId="checks-asked-cant-read"
+        className="mind-health-line"
+      />
+    );
+  }
   return (
     <div className="mind-health-line">
       <p role="status" data-testid="checks-asked" data-state={state}>
