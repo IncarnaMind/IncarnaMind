@@ -497,12 +497,13 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
     }
 
-    // How long each update holds the window: a longer hold is a reply that streams in jerks.
+    // How long each update holds the window: a longer hold is a reply that streams in jerks. The
+    // same app takes 43 to 72 ms by the machine it runs on (#5185).
     const least = Math.min(...workPerUpdate);
     console.log(
       `[chatReplyStreaming] work per update ${least.toFixed(1)}ms of [${workPerUpdate.map((v) => v.toFixed(1)).join(",")}]`,
     );
-    expect(least).toBeLessThan(70);
+    expect(least).toBeLessThan(100);
   } finally {
     await app.close();
   }

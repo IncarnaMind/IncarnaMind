@@ -795,8 +795,8 @@ test("a PDF zoom closes a selection's menu with its words", async () => {
 
 /**
  * The width of the last viewer, or of the one in the first group, through the layout's split: a
- * Mind or another viewer must be beside it for two groups. On Windows the last group is never
- * narrow: it keeps the window buttons' room.
+ * Mind or another viewer must be beside it for two groups. The window buttons' room keeps the last
+ * group from being narrower than 439 on Windows, and the first than 416 on a Mac.
  */
 async function viewerWidth(window: Page, wanted: number, first = false): Promise<void> {
   await window.evaluate(
@@ -1015,7 +1015,7 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
     await expect(menu).toBeFocused();
 
     // A narrow copy never disables or closes the wide viewer's list.
-    await viewerWidth(window, 405, true);
+    await viewerWidth(window, 418, true);
     await openPanel(window, right);
     await expect(right.getByTestId("annotations-panel")).toBeVisible();
     await expect(left.getByTestId("annotations-panel")).toHaveCount(0);
