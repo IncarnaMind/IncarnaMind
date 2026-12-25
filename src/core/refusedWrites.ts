@@ -35,13 +35,17 @@ export function unlessRefused(db: Database, doing: string, write: () => void): v
 const LOOK_AGAIN_MS = 1_000;
 
 /**
- * Resolves once no other program holds the database, or `closed`, for work that writes piece after
- * piece: it stands still meanwhile, and the app doesn't.
+ * Runs `write` once no other program holds the database, unless `closed` before, for work that
+ * writes piece after piece: it stands still meanwhile, and the app doesn't.
  */
-export async function databaseFree(db: Database, closed: () => boolean): Promise<void> {
+export async function onceFree(
+  db: Database,
+  closed: () => boolean,
+  write: () => void = () => db.transaction(() => {}),
+): Promise<void> {
   while (!closed()) {
     try {
-      db.background(() => db.transaction(() => {}));
+      db.background(write);
       return;
     } catch (error) {
       if (!heldByAnotherProcess(error)) throw error;

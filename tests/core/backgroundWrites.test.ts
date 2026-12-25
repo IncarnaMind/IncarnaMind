@@ -136,6 +136,44 @@ test("a Word file being taken in waits for another program without holding the a
   expect(read.map((block) => block.content?.[0]?.text)).toEqual(lines);
 });
 
+// protects=a Word file whose words are being stored as another program takes the database doesn't hold the app, is said to be in only once every word is stored, and comes in whole; fails_when=the words written then hold the app for five seconds, or its import is over with words not stored
+test("another program takes the database as a Word file's words are stored", async () => {
+  const path = join(await createTempDataFolder(), "Tides.docx");
+  const lines = Array.from({ length: 300 }, (_, at) => `Tide ${at + 1} came in at the quay.`);
+  await writeFile(path, wordFile({ body: lines.map((each) => paragraph(each)).join("") }));
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir);
+  onTestFinished(() => core.close());
+  // The Note itself, its first batch, which the User waits for, and the rest: told of, then stored.
+  let told = 0;
+  let free = () => {};
+  core.on("mind.update", () => {
+    told += 1;
+    if (told === 3) free = lock(join(dataDir, DATABASE_FILE));
+  });
+  const stood = standing();
+  const result = await core.importWordFile({ path, origin: "own" });
+  if (!result.ok) throw new Error(result.refusal);
+  await expect.poll(() => told).toBe(3);
+  const completed = () =>
+    queryDatabase<{ at: string | null }>(
+      dataDir,
+      "SELECT completed_at AS at FROM word_packages WHERE deleted_at IS NULL",
+    )[0]?.at;
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  expect(completed()).toBeNull();
+  expect(stood()).toBeLessThan(4_000);
+  free();
+  await expect.poll(completed, { timeout: 20_000 }).not.toBeNull();
+  expect(await core.unsavedChanges()).toBeNull();
+  await core.close();
+  const again = startCore(dataDir);
+  onTestFinished(() => again.close());
+  const read = readMind(await connectToMind(again, result.mind.id)).toJSON();
+  const blocks = (read.content ?? []) as { content?: { text?: string }[] }[];
+  expect(blocks.map((block) => block.content?.[0]?.text)).toEqual(lines);
+});
+
 // protects=files being read as another program holds the database for a second say all along that they are being read, and can be used seconds later; fails_when=one is shown as failed for a lock that short, or waits half a minute
 test("a lock of a second shows on no file being read", async () => {
   const files = await createTempDataFolder();

@@ -29,9 +29,11 @@ export function createWordPackageOpenings({
 
   const countFromStart = (mindId: string): void => {
     try {
-      db.run(
-        "UPDATE word_packages SET openings = 0 WHERE mind_id = ? AND deleted_at IS NULL AND openings > 0",
-        [mindId],
+      db.background(() =>
+        db.run(
+          "UPDATE word_packages SET openings = 0 WHERE mind_id = ? AND deleted_at IS NULL AND openings > 0",
+          [mindId],
+        ),
       );
       open.delete(mindId);
     } catch (error) {
