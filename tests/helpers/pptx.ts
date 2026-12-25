@@ -233,6 +233,12 @@ export function plainDeck(slides: readonly PlainSlide[]): Buffer {
 export const rel = (id: string, type: string, target: string, external = false) =>
   `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"${external ? ` TargetMode="External"` : ""}/>`;
 
+/** The package's own relationships, for `DeckInput.parts`: an edit of the deck reads them. */
+export const ROOT_RELS: ZipInput = {
+  name: "_rels/.rels",
+  data: `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rel("rId1", "officeDocument", "ppt/presentation.xml")}</Relationships>`,
+};
+
 /** A deck of titled slides, the last one holding a picture of this size in EMU, which no check reads. */
 export const pictureDeck = (
   titles: readonly string[],

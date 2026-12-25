@@ -235,6 +235,7 @@ export function setupHandOver(ctx: Stage27) {
       .dropGone(documentLive, Date.now(), lifetime.signal)
       .catch((error: unknown) => console.error("The kept decks couldn't be tidied.", error)),
   );
+  ctx.startupWork.track(keptDecks.clearUnfinished());
   const deckFiles = {
     ...createNodeDeckFiles({
       detectDataless: adapters.linkedFolders?.detectDatalessFiles ?? platform === "darwin",

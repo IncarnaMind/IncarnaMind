@@ -15,9 +15,10 @@ import { legacyAgentClient } from "../agentClients";
 import { checkingModel } from "../checks";
 import { startCore, watchFoldersForReal } from "../core";
 import { scriptedModels } from "../models";
-import { called, type Given, judging, mindIdOf } from "../ownRunShared";
+import { type Agent, called, type Given, judging, mindIdOf } from "../ownRunShared";
 import { fakePrinter } from "../printer";
 import { inProcessTranscriber, NO_TRANSCRIPTION_FILES } from "../transcription";
+import { DECK_BOX } from "./deck";
 
 export interface Places {
   root: string;
@@ -52,6 +53,22 @@ const plainCipher = {
 
 /** The words that ask the program to add a line to the Note. */
 export const ADD = "Add this line: ";
+/** The words that ask it to change a deck: its Document's id and the new text follow. */
+export const CHANGE_DECK = "Change the deck ";
+
+/** Offers the deck's text box new words, which wait for the User's answer. */
+async function offerDeckChange(agent: Agent, asked: string): Promise<string> {
+  const [documentId = "", ...text] = asked.split(" ");
+  const read = await called(agent, "read_deck", { documentId });
+  const { version } = read.given as Given & { version?: string };
+  const offered = await called(agent, "propose_deck_changes", {
+    documentId,
+    version,
+    summary: "New words",
+    changes: [{ kind: "text", slide: 1, shape: DECK_BOX, paragraphs: [text.join(" ")] }],
+  });
+  return offered.refused ? offered.text : "The change waits for your answer.";
+}
 
 function program(): OwnAiRunner {
   return {
@@ -64,8 +81,15 @@ function program(): OwnAiRunner {
       request.started?.();
       const agent = await legacyAgentClient(request.server);
       try {
-        if (request.prompt.includes("check_mind_yourself") && !request.prompt.includes(ADD)) {
+        if (
+          request.prompt.includes("check_mind_yourself") &&
+          !/Add this line: |Change the deck /.test(request.prompt)
+        ) {
           return await judging({ drawn: [], bytes: [] })(agent, request);
+        }
+        const deck = request.prompt.split(CHANGE_DECK)[1]?.split("\n")[0];
+        if (deck !== undefined) {
+          return { kind: "finished", reply: await offerDeckChange(agent, deck) };
         }
         const added = request.prompt.split(ADD)[1]?.split("\n")[0];
         if (added === undefined) return { kind: "finished", reply: "The log doesn't say." };

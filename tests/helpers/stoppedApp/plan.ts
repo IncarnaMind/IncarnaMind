@@ -44,6 +44,14 @@ export type Step =
   | { do: "ask"; note: string; words: string }
   | { do: "askToChange"; note: string; line: string }
   | { do: "undoAiChange" }
+  | { do: "redoAiChange" }
+  | { do: "exportFigures"; note: string }
+  | { do: "addDeck"; deck: string; text: string }
+  | { do: "editDeck"; deck: string; text: string }
+  | { do: "undoDeckEdit"; deck: string }
+  | { do: "putDeckBack"; deck: string }
+  | { do: "askForDeckChange"; note: string; deck: string; text: string }
+  | { do: "answerDeckChange"; deck: string; accept: boolean }
   | { do: "checkNote"; note: string }
   | { do: "checkFile"; file: string };
 
@@ -72,7 +80,8 @@ export function planOf(seed: number, length: number): Step[] {
   let key = false;
   let tabs = 0;
   let call: "none" | "recording" | "paused" = "none";
-  let aiChange = false;
+  let aiChange: "none" | "done" | "undone" = "none";
+  const decks = new Map<string, { edits: number; edited: boolean; waiting: boolean }>();
   const steps: Step[] = [];
 
   const take = (list: string[]) => list.splice(within(list.length), 1)[0] as string;
@@ -429,16 +438,64 @@ export function planOf(seed: number, length: number): Step[] {
       2,
       () => {
         if (notes.length === 0) return null;
-        aiChange = true;
+        aiChange = "done";
         return { do: "askToChange", note: pick(notes), line: line(1 + within(400)) };
       },
     ],
     [
       1,
       () => {
-        if (!aiChange) return null;
-        aiChange = false;
-        return { do: "undoAiChange" };
+        if (aiChange === "none") return null;
+        aiChange = aiChange === "done" ? "undone" : "done";
+        return { do: aiChange === "undone" ? "undoAiChange" : "redoAiChange" };
+      },
+    ],
+    [1, () => (notes.length === 0 ? null : { do: "exportFigures", note: pick(notes) })],
+    [
+      1,
+      () => {
+        if (decks.size > 1 || call !== "none") return null;
+        const deck = name("Deck");
+        decks.set(deck, { edits: 0, edited: false, waiting: false });
+        return { do: "addDeck", deck, text: line(1 + within(400)) };
+      },
+    ],
+    [
+      3,
+      () => {
+        const [deck, state] = [...decks].at(-1) ?? [];
+        if (!deck || !state || state.waiting || call !== "none") return null;
+        if (state.edits > 0 && next() < 0.3) {
+          state.edits--;
+          return { do: "undoDeckEdit", deck };
+        }
+        if (state.edited && next() < 0.3) {
+          state.edits = 0;
+          state.edited = false;
+          return { do: "putDeckBack", deck };
+        }
+        state.edits++;
+        state.edited = true;
+        return { do: "editDeck", deck, text: line(1 + within(400)) };
+      },
+    ],
+    [
+      2,
+      () => {
+        const [deck, state] = [...decks][0] ?? [];
+        if (!deck || !state || call !== "none") return null;
+        if (state.waiting) {
+          state.waiting = false;
+          const accept = next() < 0.6;
+          if (accept) {
+            state.edits = 0;
+            state.edited = true;
+          }
+          return { do: "answerDeckChange", deck, accept };
+        }
+        if (notes.length === 0) return null;
+        state.waiting = true;
+        return { do: "askForDeckChange", note: pick(notes), deck, text: line(1 + within(400)) };
       },
     ],
     [

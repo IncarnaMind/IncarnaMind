@@ -4,15 +4,17 @@ import { basename, join } from "node:path";
 import { vi } from "vitest";
 import * as Y from "yjs";
 import type { Document } from "../../../src/core";
+import type { DeckEdit } from "../../../src/core/api";
 import { PICTURE_NODE } from "../../../src/core/api";
 import { sha256 } from "../documents";
 import { connectToMind, type MindClient } from "../mindClient";
 import { editMind, note } from "../minds";
 import { PNG } from "../word";
+import { DECK_BOX, deckOf } from "./deck";
 import { untouched } from "./faults";
 import type { Step } from "./plan";
 import { settled } from "./view";
-import { ADD, type World } from "./world";
+import { ADD, CHANGE_DECK, type World } from "./world";
 
 const fileText = (name: string, lines: readonly string[]) => [`# ${name}`, ...lines].join("\n\n");
 
@@ -25,6 +27,7 @@ export function workIn(world: World) {
   const { core, places } = world;
   const open = new Map<string, OpenNote>();
   const saved = new Map<string, string>();
+  const sittings = new Map<string, { id: string; steps: string[] }>();
   let call: string | null = null;
   let aiSteps: string[] = [];
   core.on("agents.noteChanged", (change) => {
@@ -103,6 +106,15 @@ export function workIn(world: World) {
     if (!found) throw new Error(`No Linked folder “${folder}”.`);
     return found;
   };
+
+  const deckWritten = (edit: DeckEdit) => {
+    if (edit.kind !== "saved") throw new Error(`The deck wasn't written: ${JSON.stringify(edit)}`);
+    return edit;
+  };
+  const askedOf = (note: string, words: string) =>
+    ended("agents.noteTurn", async () =>
+      core.askInNote({ mindId: await noteId(note), words, conversationId: null }),
+    );
 
   const run = async (step: Step): Promise<void> => {
     switch (step.do) {
@@ -308,16 +320,84 @@ export function workIn(world: World) {
         return;
       case "ask":
       case "askToChange": {
-        const mindId = await noteId(step.note);
         const words = step.do === "ask" ? step.words : `${ADD}${step.line}`;
         aiSteps = [];
-        return ended("agents.noteTurn", () =>
-          core.askInNote({ mindId, words, conversationId: null }),
-        );
+        return askedOf(step.note, words);
       }
-      case "undoAiChange": {
-        const last = aiSteps.pop();
-        if (last) await core.undoAgentChange(last);
+      case "undoAiChange":
+      case "redoAiChange": {
+        const last = aiSteps.at(-1);
+        if (last && step.do === "undoAiChange") await core.undoAgentChange(last);
+        if (last && step.do === "redoAiChange") await core.redoAgentChange(last);
+        return;
+      }
+      case "exportFigures": {
+        const done = await core.saveFigureScheduleExport(await noteId(step.note));
+        if (done.status !== "saved") throw new Error(`It wasn't saved: ${JSON.stringify(done)}`);
+        return;
+      }
+      case "addDeck": {
+        const path = join(places.files, `${step.deck}.pptx`);
+        untouched.writeFileSync(path, deckOf(step.text));
+        await core.addDocuments([path], {});
+        return;
+      }
+      case "editDeck": {
+        await settled(core);
+        const deck = await documentOf(step.deck);
+        const sitting = sittings.get(step.deck);
+        const edit = deckWritten(
+          await core.editDeck({
+            documentId: deck.id,
+            sittingId: sitting?.id ?? null,
+            shown: deck.contentHash,
+            edits: [
+              {
+                kind: "text",
+                slide: 1,
+                shape: DECK_BOX,
+                paragraphs: [
+                  { source: 0, runs: [{ source: { paragraph: 0, run: 0 }, text: step.text }] },
+                ],
+              },
+            ],
+          }),
+        );
+        const steps = [...(sitting?.steps ?? []), edit.stepId];
+        sittings.set(step.deck, { id: edit.sittingId, steps });
+        return;
+      }
+      case "undoDeckEdit": {
+        const sitting = sittings.get(step.deck);
+        const last = sitting?.steps.pop();
+        if (sitting && last) deckWritten(await core.undoDeckEdit(sitting.id, last));
+        return;
+      }
+      case "putDeckBack": {
+        await settled(core);
+        const deck = await documentOf(step.deck);
+        const { sitting } = await core.keptDeckStates(deck.id);
+        sittings.delete(step.deck);
+        if (!sitting) throw new Error(`Nothing kept of “${step.deck}”.`);
+        await core.restoreKeptDeck({
+          documentId: deck.id,
+          keptId: sitting.id,
+          shown: deck.contentHash,
+        });
+        return;
+      }
+      case "askForDeckChange": {
+        await settled(core);
+        const { id } = await documentOf(step.deck);
+        return askedOf(step.note, `${CHANGE_DECK}${id} ${step.text}`);
+      }
+      case "answerDeckChange": {
+        await settled(core);
+        const [waiting] = await core.deckProposals((await documentOf(step.deck)).id);
+        if (!waiting) throw new Error(`No change of “${step.deck}” waits.`);
+        sittings.delete(step.deck);
+        if (step.accept) await core.acceptDeckProposal(waiting.id);
+        else await core.rejectDeckProposal(waiting.id);
         return;
       }
       case "checkNote": {

@@ -94,9 +94,19 @@ function without(view: View, step: Step | undefined): View {
     }
     // Whether its request was answered or stopped, the Note reads as before or as asked.
     case "ask":
-    case "askToChange": {
-      const words = step.do === "ask" ? step.words : step.line;
+    case "askToChange":
+    case "askForDeckChange": {
+      const words =
+        step.do === "ask" ? step.words : step.do === "askToChange" ? step.line : step.text;
       return { ...view, requests: view.requests.filter((each) => !each.includes(`${words} →`)) };
+    }
+    // Which state the deck was put back to last is written down once its file is whole.
+    case "editDeck":
+    case "answerDeckChange":
+    case "putDeckBack": {
+      const deck = view.decks[step.deck];
+      if (!deck) return view;
+      return { ...view, decks: { ...view.decks, [step.deck]: { says: deck.says, before: null } } };
     }
     default:
       return view;

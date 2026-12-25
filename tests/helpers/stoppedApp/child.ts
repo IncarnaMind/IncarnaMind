@@ -17,8 +17,9 @@ import {
   untouched,
   writesSoFar,
 } from "./faults";
+import { goOn } from "./goOn";
 import { planOf } from "./plan";
-import { rowsIn, settled, viewOf, wrongIn } from "./view";
+import { catchingUp, rowsIn, settled, viewOf, wrongIn } from "./view";
 import { workIn } from "./work";
 import { placesIn, setUpWorld, startWorld } from "./world";
 
@@ -37,6 +38,8 @@ export interface Job {
   /** Waits for nothing between steps; otherwise for what the step started. */
   hurried?: boolean;
   fault?: Fault;
+  /** Works on after looking, as the User would. */
+  goesOn?: boolean;
   notes: string;
 }
 
@@ -80,12 +83,21 @@ async function look(): Promise<void> {
   const world = await startWorld(places, job.shim, job.run);
   const lost = await world.core.takeLostChanges();
   const working = await settled(world.core, places);
+  if (working.length === 0) working.push(...(await catchingUp(places)));
   if (working.length > 0) tell({ said: "stuck", what: working });
   const view = await viewOf(world);
+  const next = job.goesOn ? await goOn(world) : [];
   await world.core.close();
   liftFault();
   const log = world.logged.filter((line) => !line.startsWith("info"));
-  tell({ said: "looked", view, rows: rowsIn(world), wrong: wrongIn(world), lost, log });
+  tell({
+    said: "looked",
+    view,
+    rows: rowsIn(world),
+    wrong: [...wrongIn(world), ...next],
+    lost,
+    log,
+  });
   tell({ said: "over", writes: writesSoFar() });
 }
 

@@ -3,11 +3,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import * as Y from "yjs";
 import { type Core, DATABASE_FILE, MIND_CONTENT_FIELD } from "../../../src/core";
+import { KEPT_DECKS_FOLDER } from "../../../src/core/decks/kept";
 import { readVtt } from "../../../src/core/documents/formats/vtt";
+import { METADATA_CURRENT_SINCE } from "../../../src/core/documents/metadataVersion";
 import { openDatabase } from "../../../src/core/storage";
 import { claimSpans } from "../../../src/renderer/src/editor/claimChecks";
 import { part, textOf, unzip } from "../docx";
 import { readMind } from "../minds";
+import { deckText } from "./deck";
 import type { World } from "./world";
 
 const FINISHED = new Set(["ready", "failed", "no-text"]);
@@ -59,6 +62,28 @@ export async function settled(core: Core, cleared?: World["places"]): Promise<st
   }
 }
 
+/**
+ * Waits until the files an older version read have been looked at for what this one stores of them
+ * besides their text; what still isn't after 20 seconds, in words.
+ */
+export async function catchingUp({ dataDir }: World["places"]): Promise<string[]> {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    for (const until = Date.now() + 20_000; ; ) {
+      const left = db.all<{ name: string }>(
+        `SELECT name FROM documents WHERE deleted_at IS NULL AND file_status = 'available'
+         AND metadata_version < ?`,
+        [BigInt(METADATA_CURRENT_SINCE)],
+      );
+      if (left.length === 0) return [];
+      if (Date.now() >= until) return left.map(({ name }) => `not looked at again: ${name}`);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  } finally {
+    db.close();
+  }
+}
+
 const LEFT_OVER = /\.(?:part|partial|tmp)$|~$/;
 
 function filesUnder(folder: string): string[] {
@@ -79,9 +104,11 @@ const leftOver = (places: World["places"]): string[] =>
 /** What a saved file says, or why it isn't a whole one. */
 function savedText(path: string): string {
   const bytes = readFileSync(path);
-  if (!path.endsWith(".docx")) return bytes.toString("utf8");
+  if (!/\.(?:docx|xlsx)$/.test(path)) return bytes.toString("utf8");
   try {
-    return textOf(part(unzip(bytes), "word/document.xml"));
+    const parts = unzip(bytes);
+    if (path.endsWith(".xlsx")) return part(parts, "xl/worksheets/sheet1.xml");
+    return textOf(part(parts, "word/document.xml"));
   } catch (error) {
     return `NOT A WHOLE FILE: ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -110,6 +137,8 @@ export interface View {
   requests: string[];
   calls: Record<string, { status: string; pausedBy: string | null; lines: number }>;
   output: Record<string, string>;
+  /** The User's decks as their files on disk say, and how each can be put back. */
+  decks: Record<string, { says: string; before: string | null }>;
 }
 
 const count = (names: readonly string[]) => {
@@ -120,6 +149,13 @@ const count = (names: readonly string[]) => {
     return nth === 1 ? name : `${name} (${nth})`;
   });
 };
+
+const keptText = async (places: World["places"], documentId: string, keptId: string) =>
+  deckText(
+    new Uint8Array(
+      readFileSync(join(places.dataDir, KEPT_DECKS_FOLDER, documentId, `${keptId}.pptx`)),
+    ),
+  );
 
 export async function viewOf({ core, places }: World): Promise<View> {
   const [minds, documents, library, linked, deleted, settings, layout, meetings, providers] =
@@ -159,6 +195,7 @@ export async function viewOf({ core, places }: World): Promise<View> {
     requests: [],
     calls: {},
     output: {},
+    decks: {},
   };
   const titles = count(minds.map((each) => each.title));
   for (const [at, mind] of minds.entries()) {
@@ -179,7 +216,8 @@ export async function viewOf({ core, places }: World): Promise<View> {
     };
     for (const turn of await core.noteTurnsForMind(mind.id)) {
       if (turn.mindId === mind.id) {
-        view.requests.push(`${turn.request} → ${turn.outcome}: ${turn.reply}`);
+        const asked = turn.request.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "<id>");
+        view.requests.push(`${asked} → ${turn.outcome}: ${turn.reply}`);
       }
     }
   }
@@ -205,6 +243,12 @@ export async function viewOf({ core, places }: World): Promise<View> {
       pausedBy: meeting.pausedBy,
       lines: meeting.transcript?.lines ?? 0,
     };
+  }
+  for (const { id, kind, name, path } of documents) {
+    if (kind !== "pptx") continue;
+    const { sitting } = await core.keptDeckStates(id);
+    const says = await deckText(new Uint8Array(readFileSync(path)));
+    view.decks[name] = { says, before: sitting && (await keptText(places, id, sitting.id)) };
   }
   for (const path of filesUnder(places.output)) {
     view.output[relative(places.output, path)] = savedText(path);

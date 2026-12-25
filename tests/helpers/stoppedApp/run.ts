@@ -204,10 +204,19 @@ export async function stoppedOnce(
         ...common,
         mode: "look",
         run: 1,
-        fault: { kind: "stop", at: 1 + Math.floor(next() * 12), when: pick(["before", "after"]) },
+        fault: {
+          kind: "stop",
+          at: 1 + Math.floor(next() * pick([12, 120])),
+          when: pick(["before", "after"]),
+        },
       });
     }
-    const looked = await start(built, { ...common, mode: "look", run: 2 });
+    const looked = await start(built, {
+      ...common,
+      mode: "look",
+      run: 2,
+      goesOn: next() < 0.3,
+    });
     const last = done?.step ?? -1;
     const under = begun && begun.step > last ? planOf(seed, steps)[begun.step] : undefined;
     const saw = looked.said.find((each) => each.said === "looked");

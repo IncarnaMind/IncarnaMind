@@ -35,6 +35,9 @@ function copyOf(snapshot: string): string {
   return folder;
 }
 
+/** How long each reading took is written down once more for one that had to begin again. */
+const counted = (rows: Record<string, number> = {}) => ({ ...rows, ai_timings: 0 });
+
 const plan = { seed: 0, steps: 0 };
 const LIMIT = 120_000;
 const lookedOf = (said: readonly Said[]) =>
@@ -101,7 +104,7 @@ export async function stoppedUpdate(
       problems.push(
         ...looked.wrong,
         ...differences(looked.view, reference.looked?.view),
-        ...differences(looked.rows, reference.looked?.rows, "rows"),
+        ...differences(counted(looked.rows), counted(reference.looked?.rows), "rows"),
       );
     }
     return {
