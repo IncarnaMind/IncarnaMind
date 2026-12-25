@@ -27,7 +27,7 @@ import {
 import { CheckLineIcon } from "./icons";
 import { MindStyleFoot } from "./MindStyleFoot";
 import { SearchPicker } from "./SearchPicker";
-import { menuClass, menuItemClass, menuRuleClass, menuTitleClass, tallMenuItemClass } from "./ui";
+import { menuClass, menuItemClass, menuRuleClass, menuTitleClass } from "./ui";
 import { usePopoverMenu } from "./usePopoverMenu";
 
 const PRESET_LABELS = {
@@ -209,7 +209,7 @@ function FontChoices({ mindId, onOtherFonts }: { mindId: string; onOtherFonts():
           aria-checked="true"
           data-testid="mind-style-font-other-chosen"
           data-installed={installed}
-          className={`${tallMenuItemClass} mt-1 pl-2`}
+          className={`${menuItemClass} mt-1 pl-2`}
         >
           <span className="flex size-4 shrink-0 items-center justify-center">
             <CheckLineIcon />

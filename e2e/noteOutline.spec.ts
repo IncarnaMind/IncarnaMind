@@ -321,3 +321,32 @@ test("in Chinese, in a 900-pixel window with the sidebar open and in dark, the o
     await app.close();
   }
 });
+
+// protects=typing fast in a heading while the outline shows it keeps the Note on screen, its words
+// whole; fails_when=the outline sets its state in every key's commit, which React stops at 50.
+test("a long heading typed fast with the outline open stays whole, in the page and in the outline (#5175)", async () => {
+  const { app, window } = await launchApp(dataDir);
+  const errors: string[] = [];
+  window.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1280, 800);
+    await writeReport(window, "en");
+    const editor = await openNote(window, REPORT.en.title);
+    await window.getByTestId("outline-button").click();
+    const entry = window.getByTestId("outline").getByTestId("outline-item").nth(1);
+    await expect(entry).toHaveText("Summary");
+    await editor.locator("h2").first().click();
+    await window.keyboard.press("End");
+    const words =
+      " of the season on the island routes, with every sailing that was late and what the crews did about it".repeat(
+        3,
+      );
+    await window.keyboard.type(words);
+    await expect(editor.locator("h2").first()).toHaveText(`Summary${words}`);
+    await expect(entry).toHaveText(`Summary${words}`);
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});

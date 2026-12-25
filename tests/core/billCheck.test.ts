@@ -250,6 +250,40 @@ describe.each([
   );
 });
 
+const QUOTATION: Rows = [
+  ["名称", "数量", "单位", "单价（元）", "金额（元）"],
+  ["橡木墙架", "24", "个", "385.00", "9,240.00"],
+  ["叠放椅", "90", "把", "198.00", "17,820.00"],
+  ["运输", "2", "趟", "850.00", "1,700.00"],
+  ["安装", "4", "天", "3,200.00", "12,800.00"],
+  ["小计", "", "", "", "41,560.00"],
+  ["优惠 5%", "", "", "", "-2,078.00"],
+  ["不含税合计", "", "", "", "39,482.00"],
+  ["增值税 13%", "", "", "", "5,132.66"],
+  ["价税合计", "", "", "", "44,614.66"],
+];
+const CONTRACT = `# 北门小学框架合同
+
+第二条 单笔订单不含税金额超过30000元的，给予5%的优惠。
+
+第三条 货物及随附的运输、安装的增值税税率为13%，设计服务的增值税税率为6%，均按优惠后的金额计算。
+`;
+
+// protects=a right quotation whose contract gives one rate for goods, transport and fitting has nothing to look at, and its AI is given that clause and the working after the discount (#5150); fails_when=the clause isn't given, the tax is worked out before the discount, or a figure needs a look
+test("a quotation with transport and fitting at the contract's 13% has nothing to look at", async () => {
+  const at = await checkTotals("file", "zh-CN", QUOTATION, meant, {
+    headed: true,
+    source: { name: "北门小学框架合同.md", text: CONTRACT },
+  });
+  expect(at.pages.join("\n")).toContain("货物及随附的运输、安装的增值税税率为13%");
+  expect(lineOf(at, "5,132.66")?.workings).toMatchObject([{ comesTo: "5,132.66", agrees: true }]);
+  expect(lineOf(at, "5,132.66")?.workings?.[0]?.working).toContain("39,482.00");
+  for (const [name = "", , , , amount = ""] of QUOTATION.slice(1))
+    expect((await shownOn(at, "zh-CN", amount, name)).head, name).not.toMatch(/需要留意/);
+  expect(await shownOn(at, "zh-CN", "44,614.66", "价税合计")).toMatchObject({ onWrongRow: false });
+  await at.core.close();
+}, 60_000);
+
 const invoice = (language: Language, total: string): Rows => [
   language === "en" ? ["Item", "Hours", "Rate", "Amount"] : ["名称", "小时", "单价", "金额"],
   [language === "en" ? "Design" : "设计", "12", "85.00", total],

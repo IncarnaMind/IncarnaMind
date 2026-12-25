@@ -780,7 +780,7 @@ function Slides({
       )}
       {deckCheck.holder}
       <QuoteStepContext.Provider value={step}>
-        <div className="flex min-h-0 flex-1">
+        <div className="outline-row flex min-h-0 flex-1">
           {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             {find.bar}

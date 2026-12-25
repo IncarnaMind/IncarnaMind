@@ -396,7 +396,7 @@ function TextContent({
     <QuoteStepContext.Provider value={step}>
       <div className="flex min-h-0 flex-1 flex-col">
         <QuoteStepsLine stepper={stepper} />
-        <div className="relative flex min-h-0 flex-1">
+        <div className="outline-row relative flex min-h-0 flex-1">
           {find.bar}
           {outline && (
             <OutlinePanel

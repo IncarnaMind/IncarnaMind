@@ -230,6 +230,20 @@
   .pdf-outline {
     @apply w-[200px] max-w-[45%] shrink-0 overflow-y-auto border-r border-rule bg-frame p-2 text-ui leading-5;
   }
+  /* Beside the page it would leave a narrow group's text a few words wide: it goes above it (#5175). */
+  @container group (width < 480px) {
+    .mind-tab-row:not([data-review="beside"]),
+    .outline-row {
+      flex-direction: column;
+    }
+    .pdf-outline {
+      width: auto;
+      max-width: none;
+      max-height: 35%;
+      border-right-width: 0;
+      border-bottom: 1px solid var(--color-rule);
+    }
+  }
   .pdf-outline-row {
     @apply relative flex h-7 items-center rounded-md text-ink-meta;
 

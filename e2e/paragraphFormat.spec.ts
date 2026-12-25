@@ -556,3 +556,41 @@ for (const { language, width, lineChanged } of SETTINGS) {
       .toBe(Math.round(16 * 1.15 * 2));
   });
 }
+
+test("the size list scrolls inside its box, and Esc closes what the mouse opened, the innermost first (#5175)", async () => {
+  const { window, lines } = await writtenMind("en", 1440);
+  await click(window, lines[0]);
+  await slideSelect(window, lines[1], WORDS);
+  const selectionMenu = window.getByTestId("selection-menu");
+  await click(window, selectionMenu.getByTestId("format-aa"));
+  const menu = window.getByTestId("format-menu");
+  await click(window, menu.getByTestId("format-size"));
+  const sizes = window.getByTestId("format-sizes");
+  await expect(sizes).toBeVisible();
+  await motionSettled(window);
+  await screenshot(window, "aa-sizes");
+  const largest = window.getByTestId("format-sizes-72");
+  await expect(largest).not.toBeInViewport();
+  await largest.scrollIntoViewIfNeeded();
+  await expect(largest).toBeInViewport({ ratio: 1 });
+
+  await window.keyboard.press("Escape");
+  await expect(sizes).toHaveCount(0);
+  await expect(menu).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(selectionMenu).toBeVisible();
+
+  // The font search had the focus, and goes with its list.
+  await click(window, selectionMenu.getByTestId("format-aa"));
+  await click(window, menu.getByTestId("format-font"));
+  await click(window, window.getByTestId("format-fonts-other"));
+  await expect(window.getByTestId("format-font-search")).toBeFocused();
+  await click(window, selectionMenu.getByTestId("format-clear"));
+  await click(window, menu.getByTestId("format-size"));
+  await click(window, window.getByTestId("format-sizes-default"));
+  for (const gone of [sizes, menu, selectionMenu]) {
+    await window.keyboard.press("Escape");
+    await expect(gone).not.toBeVisible();
+  }
+});

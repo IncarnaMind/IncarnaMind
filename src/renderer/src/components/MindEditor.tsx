@@ -1008,7 +1008,12 @@ function MindEditorView({
     }
     wasEmpty.current = empty;
   }, [empty, explained]);
-  const findShown = useMindTools((state) => state.findMindId === mindId);
+  const findTab = useTabPlace()?.tabId;
+  const findShown = useMindTools(
+    (state) =>
+      state.findMindId === mindId &&
+      (findTab === undefined || state.findTabId === null || state.findTabId === findTab),
+  );
   const firstOpen = useFirstOpen();
   // An empty note of the User's own shows the guide until the first-run card has been seen (#1940).
   const progress = useAppStore((state) => state.settings?.device.gettingStarted);

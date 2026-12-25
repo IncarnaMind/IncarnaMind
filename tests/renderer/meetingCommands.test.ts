@@ -1,4 +1,6 @@
+import type { Editor } from "@tiptap/core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import type * as Y from "yjs";
 import {
   DEFAULT_ASSISTANT,
   type Meeting,
@@ -599,4 +601,19 @@ describe("Record a voice memo (#1568)", () => {
     });
     expect(isEnabled(help, IN_MIND)).toBe(true);
   });
+});
+
+test("a Note shown in two groups is still found for a Mark once one of them closes (#5175)", async () => {
+  const { noteOf, registerMeetingNote } = await import(
+    "../../src/renderer/src/editor/meetingNotes"
+  );
+  const [first, second] = [{ isDestroyed: false }, { isDestroyed: false }] as unknown as Editor[];
+  if (!first || !second) throw new Error("two editors");
+  const doc = {} as Y.Doc;
+  const closeFirst = registerMeetingNote("note", first, doc);
+  const closeSecond = registerMeetingNote("note", second, doc);
+  expect((await noteOf("note"))?.editor).toBe(second);
+  closeSecond();
+  expect((await noteOf("note"))?.editor).toBe(first);
+  closeFirst();
 });

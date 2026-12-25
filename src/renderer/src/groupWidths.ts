@@ -29,3 +29,29 @@ export const groupsMergedAt = (
   (cardWidth !== null &&
     (cardWidth < CARD_MERGE_BELOW ||
       (groups > 1 && cardWidth < groups * (GROUP_MIN_WIDTH + 1) - 1 + lead + trail)));
+
+/**
+ * The groups' shares of `room` px with each group at its `least` px or wider, what they lack taken
+ * from the groups wider than they need, the widest giving most. The shares given back sum to 1;
+ * where `room` can't hold every group's least, they are given back as they came.
+ */
+export function sharesWithLeast(
+  shares: readonly number[],
+  least: readonly number[],
+  room: number,
+): number[] {
+  const total = shares.reduce((sum, share) => sum + share, 0);
+  if (total <= 0 || least.reduce((sum, each) => sum + each, 0) > room) return [...shares];
+  const widths = shares.map((share) => (share / total) * room);
+  const short = widths.reduce(
+    (sum, width, index) => sum + Math.max(0, (least[index] ?? 0) - width),
+    0,
+  );
+  if (short <= 0) return [...shares];
+  const spare = widths.map((width, index) => Math.max(0, width - (least[index] ?? 0)));
+  const all = spare.reduce((sum, each) => sum + each, 0);
+  return widths.map(
+    (width, index) =>
+      (Math.max(width, least[index] ?? 0) - (short * (spare[index] ?? 0)) / all) / room,
+  );
+}

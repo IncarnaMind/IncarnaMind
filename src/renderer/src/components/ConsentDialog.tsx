@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ALL_SHARED_ID, type ConsentRequest } from "../../../core/api";
 import { CHATGPT_SERVICE } from "../../../core/providers/chatgpt/service";
 import { useAgentPairings } from "../agentNote";
@@ -6,6 +6,7 @@ import { core } from "../core";
 import { dataKindKey } from "../dataKinds";
 import { useGap, useT } from "../i18n";
 import { consentPurposeKey } from "../opencodeHosted";
+import { repeatedClick } from "../repeatedClick";
 import { useAppStore } from "../store";
 import { ProviderDataUseNotice } from "./providers/ProviderDataUseNotice";
 import {
@@ -55,6 +56,12 @@ export function ConsentDialog() {
   const request = queue[0];
   const decline = useRef<HTMLButtonElement>(null);
   const dialog = useModal(request !== undefined, { initialFocus: decline });
+  // One request may follow another in the same dialog, and a second Enter or the second click of a
+  // double click must not allow what wasn't read (#5175).
+  const asked = request?.requestId;
+  useLayoutEffect(() => {
+    if (asked) decline.current?.focus();
+  }, [asked]);
 
   const respond = async (accept: boolean) => {
     if (!request) return;
@@ -187,7 +194,9 @@ export function ConsentDialog() {
             <button
               type="button"
               data-testid="consent-allow"
-              onClick={() => void respond(true)}
+              onClick={(event) => {
+                if (!repeatedClick(event)) void respond(true);
+              }}
               className={primaryButtonClass}
             >
               {t("consent.dialog.allow")}

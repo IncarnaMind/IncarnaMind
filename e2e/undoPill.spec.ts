@@ -536,15 +536,17 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(least);
       }
       // The second group wider than its least width, so its tab keeps its title as the window
-      // narrows; narrowed, the groups keep their shares, and the first, with the sidebar's button
-      // and on macOS the traffic lights before its tabs, ends at 300px, narrower than the pill.
+      // narrows; narrowed, the groups keep their shares, and the first ends at the least a group is
+      // drawn at, narrower than the pill.
       await window.getByTestId("group-divider").nth(1).focus();
       for (let press = 0; press < 3; press++) await window.keyboard.press("Shift+ArrowRight");
       await motionSettled(window);
       const shared = (await boxOf(window.getByTestId("tab-groups"))).width;
       const firstWidth = (await boxOf(groups.nth(0))).width;
       await setWindowSize(app, window, Math.floor(1600 - shared * (1 - 300 / firstWidth)), 900);
-      await expect.poll(async () => (await boxOf(groups.nth(0))).width).toBeLessThanOrEqual(301);
+      await expect
+        .poll(async () => Math.round((await boxOf(groups.nth(0))).width))
+        .toBe(GROUP_MIN_WIDTH);
 
       const second = groups.nth(1);
       await second.getByTestId("mind-tab").click();

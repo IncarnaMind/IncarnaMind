@@ -15,6 +15,7 @@ import type { HeldReason } from "../appliedEdits";
 import { CheckLineIcon, CloseLineIcon, RegenerateSmallIcon } from "../components/icons";
 import { regenerateChange, resolveProposalsIn } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
+import { repeatedClick } from "../repeatedClick";
 import { ChangeCardFollowUp } from "./CardFollowUpRow";
 import { takesOutMost } from "./cardTakesOut";
 import { useCanFollowUpCard, useCardFollowUpState } from "./changeCardFollowUp";
@@ -29,8 +30,6 @@ import { editorDoc } from "./proposalReview";
 import { madeByLine } from "./theirChanges";
 import type { SentenceRange } from "./uncitedSentences";
 import { withKeys } from "./withShortcut";
-
-const repeated = (event: MouseEvent) => event.detail > 1;
 
 export interface ChangeCardProps {
   editor: Editor;
@@ -91,7 +90,7 @@ export function ChangeCardView({
 
   const resolve = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
     event.stopPropagation();
-    if (repeated(event.nativeEvent)) return;
+    if (repeatedClick(event.nativeEvent)) return;
     if (card.theirs) {
       resolveProposalsIn(editor, mindId, card.ids, outcome);
       if (!editor.isDestroyed) editor.commands.focus();
@@ -102,7 +101,7 @@ export function ChangeCardView({
 
   const regenerate = (event: ReactMouseEvent) => {
     event.stopPropagation();
-    if (repeated(event.nativeEvent)) return;
+    if (repeatedClick(event.nativeEvent)) return;
     const doc = editorDoc(editor);
     const first = card.proposals[0];
     if (first && doc) void regenerateChange(editor, mindId, doc, first);

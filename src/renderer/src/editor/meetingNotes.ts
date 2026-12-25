@@ -20,7 +20,8 @@ export interface MeetingNote {
   doc: Y.Doc;
 }
 
-const open = new Map<string, MeetingNote>();
+/** Each Mind's open editors, the last to open last: a Note shown in two groups has two (#5175). */
+const open = new Map<string, MeetingNote[]>();
 const waiting = new Map<string, Set<(note: MeetingNote) => void>>();
 /** The editors the User has put the cursor in: the others have their cursor at the start, by default. */
 const visited = new WeakSet<Editor>();
@@ -29,10 +30,7 @@ export const MeetingNotes = Extension.create<MeetingTimesOptions & { mindId: str
   name: "meetingNotes",
 
   onCreate() {
-    const note = { editor: this.editor, doc: this.options.doc };
-    open.set(this.options.mindId, note);
-    for (const resolve of waiting.get(this.options.mindId) ?? []) resolve(note);
-    waiting.delete(this.options.mindId);
+    registerMeetingNote(this.options.mindId, this.editor, this.options.doc);
   },
 
   onFocus() {
@@ -40,7 +38,7 @@ export const MeetingNotes = Extension.create<MeetingTimesOptions & { mindId: str
   },
 
   onDestroy() {
-    if (open.get(this.options.mindId)?.editor === this.editor) open.delete(this.options.mindId);
+    forget(this.options.mindId, this.editor);
   },
 
   addProseMirrorPlugins() {
@@ -51,15 +49,20 @@ export const MeetingNotes = Extension.create<MeetingTimesOptions & { mindId: str
 /** How long to wait for a Mind's editor to open, once its tab is shown. */
 const OPEN_WAIT_MS = 3000;
 
+function forget(mindId: string, editor: Editor): void {
+  const left = open.get(mindId)?.filter((each) => each.editor !== editor) ?? [];
+  if (left.length > 0) open.set(mindId, left);
+  else open.delete(mindId);
+}
+
 /** Registers a mounted editor as the live note for `mindId` (needed when kept editors remount). */
 export function registerMeetingNote(mindId: string, editor: Editor, doc: Y.Doc): () => void {
   const note = { editor, doc };
-  open.set(mindId, note);
+  forget(mindId, editor);
+  open.set(mindId, [...(open.get(mindId) ?? []), note]);
   for (const resolve of waiting.get(mindId) ?? []) resolve(note);
   waiting.delete(mindId);
-  return () => {
-    if (open.get(mindId)?.editor === editor) open.delete(mindId);
-  };
+  return () => forget(mindId, editor);
 }
 
 /**
@@ -68,10 +71,10 @@ export function registerMeetingNote(mindId: string, editor: Editor, doc: Y.Doc):
  * is shown and its editor waited for. Null if it never opens.
  */
 export async function noteOf(mindId: string): Promise<MeetingNote | null> {
-  const current = open.get(mindId);
-  if (current && !current.editor.isDestroyed && !isDetachedTabEditor(current.editor)) {
-    return current;
-  }
+  const current = open
+    .get(mindId)
+    ?.findLast(({ editor }) => !editor.isDestroyed && !isDetachedTabEditor(editor));
+  if (current) return current;
   const opened = new Promise<MeetingNote | null>((resolve) => {
     const set = waiting.get(mindId) ?? new Set();
     waiting.set(mindId, set);

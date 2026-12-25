@@ -1,7 +1,7 @@
 name: Run one stress suite
 description: >
   Installs dependencies, builds the test bundle when needed, prepares cached speech models and
-  ffmpeg for the meetings suites, runs one `npm run stress:*` script on macOS, parses its
+  ffmpeg for the meetings suites, runs one `npm run stress:*` script, parses its
   Playwright counts into outputs, and uploads traces/metrics on failure (#4262).
 
 inputs:
@@ -58,6 +58,18 @@ runs:
           sleep 20
         done
         exit 1
+    # As in ci.yml: Chromium's sandbox starts on the runner only with its helper root's and setuid.
+    - name: Let Electron's sandbox start
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo chown root:root node_modules/electron/dist/chrome-sandbox
+        sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+    - name: Install the Noto CJK fonts
+      if: runner.os == 'Linux'
+      uses: ./.github/actions/apt-install
+      with:
+        packages: fonts-noto-cjk
     - name: Build test bundle
       if: ${{ inputs.needs-build == 'true' }}
       shell: bash
@@ -100,6 +112,11 @@ runs:
       run: |
         if [ "$NEEDS_SPEECH" = "true" ]; then
           export INCARNAMIND_MODEL_CACHE="$HOME/.cache/incarnamind-packaged-models"
+        fi
+        if [ "$RUNNER_OS" = Linux ]; then
+          Xvfb :98 -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 &
+          for _ in $(seq 100); do [ -S /tmp/.X11-unix/X98 ] && break; sleep 0.2; done
+          export DISPLAY=:98
         fi
         set +e
         npm run "$STRESS_SCRIPT" 2>&1 | tee "$RUNNER_TEMP/stress.log"

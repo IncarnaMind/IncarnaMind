@@ -140,6 +140,37 @@ describe("Popover outside-press and Escape dismissal (#4309)", () => {
     }
   });
 
+  test("Escape with the focus outside closes the last one opened, though an earlier one is open too (#5175)", async () => {
+    const container = document.createElement("div");
+    const anchor = document.createElement("button");
+    const outside = document.createElement("p");
+    page.body.append(anchor, outside, container);
+    const dismissed: string[] = [];
+    const root = createRoot(container);
+    const menu = (submenu: boolean) =>
+      createElement(
+        Popover,
+        { anchor, onDismiss: () => dismissed.push("menu") },
+        submenu
+          ? createElement(Popover, { anchor, onDismiss: () => dismissed.push("submenu") }, "sizes")
+          : "menu",
+      );
+    try {
+      await act(async () => root.render(menu(false)));
+      await act(async () => root.render(menu(true)));
+      expect(pressEscape(outside).defaultPrevented).toBe(true);
+      expect(dismissed).toEqual(["submenu"]);
+      await act(async () => root.render(menu(false)));
+      pressEscape(outside);
+      expect(dismissed).toEqual(["submenu", "menu"]);
+    } finally {
+      await act(async () => root.unmount());
+      anchor.remove();
+      outside.remove();
+      container.remove();
+    }
+  });
+
   // protects=Esc closes a dialog at once while a link's address shows over it; fails_when=a label that is only shown takes the Esc meant for the dialog, as the feedback dialog's first link did
   test("one that is only shown goes on Escape and leaves the key to what it lies over", async () => {
     const container = document.createElement("div");

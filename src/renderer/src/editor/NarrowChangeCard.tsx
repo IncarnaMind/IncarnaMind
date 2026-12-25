@@ -6,7 +6,11 @@
 import { autoUpdate } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
-import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
+import {
+  drawnNoteAskBox,
+  noteFootTop,
+  watchDrawnNoteAskBox,
+} from "../components/noteAsk/noteAskBox";
 import { type ChangeBarBox, footBarPlace, GAP_PX, narrowCardPlace } from "./changeBarPlace";
 import type { ChangeCardGroup } from "./changeCards";
 import { holdEndRoom, releaseEndRoom } from "./endRoom";
@@ -183,9 +187,9 @@ export function NarrowAppliedDock({ editor, children }: { editor: Editor; childr
     const place = () => {
       if (editor.isDestroyed) return;
       const pageOf = editor.view.dom.closest(".mind-tab-page");
-      const page = pageOf?.getBoundingClientRect();
-      if (!page) return;
-      const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
+      if (!pageOf) return;
+      const page = pageOf.getBoundingClientRect();
+      const inputRect = drawnNoteAskBox(pageOf)?.getBoundingClientRect();
       const inputBox: ChangeBarBox | null = inputRect
         ? {
             left: inputRect.left,
@@ -202,7 +206,7 @@ export function NarrowAppliedDock({ editor, children }: { editor: Editor; childr
       };
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
-      const placed = footBarPlace(pageBox, null, inputBox, size, page.bottom);
+      const placed = footBarPlace(pageBox, null, inputBox, size, noteFootTop(pageOf));
       element.style.maxWidth = `${placed.maxWidth}px`;
       Object.assign(element.style, {
         left: `${placed.x}px`,

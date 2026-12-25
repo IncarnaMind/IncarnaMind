@@ -983,6 +983,26 @@ test("killed mid-recording, IncarnaMind recovers the audio up to the last part a
   );
   await expect(folded.getByTestId("meeting-line-resume")).toBeVisible();
   expect(boxBottom(await boxOf(folded))).toBeLessThanOrEqual((await boxOf(control)).y);
+  // In a narrow group the line folds inside it, Resume still in reach (#5175).
+  await setWindowSize(app, window, 1440, 860);
+  const groups = window.getByTestId("tab-group");
+  for (const count of [2, 3]) {
+    await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+    await expect(groups).toHaveCount(count);
+  }
+  const narrow = groups.nth(2);
+  const [group, said, resume] = await Promise.all([
+    boxOf(narrow),
+    boxOf(narrow.getByTestId("meeting-line-interrupted")),
+    boxOf(narrow.getByTestId("meeting-line-resume")),
+  ]);
+  expect(said.x).toBeGreaterThanOrEqual(group.x);
+  expect(resume.x + resume.width).toBeLessThanOrEqual(group.x + group.width);
+  await shot(window, "meeting-interrupted-narrow-en");
+  for (const count of [2, 1]) {
+    await window.keyboard.press("ControlOrMeta+w");
+    await expect(groups).toHaveCount(count);
+  }
   const sheet = await openMeetingSheet(window);
   await expect(window.getByTestId("meeting-line-interrupted")).toHaveCount(1);
   const interrupted = sheet.getByTestId("meeting-line-interrupted");

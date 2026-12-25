@@ -53,6 +53,7 @@ import {
   SELECTION_MENU_KEY,
 } from "./selectionDismissal";
 import { type EditWithAiField, useEditField } from "./useEditField";
+import { useLostEscape } from "./useLostEscape";
 import { withKeys } from "./withShortcut";
 
 /**
@@ -279,6 +280,7 @@ export function SelectionMenu({
     }
     hideMenu(editor);
   }, [editor]);
+  useLostEscape(shown, closeMenu);
   const field = useEditField(editor, edit, closeMenu);
   const fieldNow = useRef(field);
   fieldNow.current = field;

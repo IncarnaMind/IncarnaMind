@@ -184,14 +184,9 @@ export const menuClass = `${menuFrameClass} w-max max-w-72 min-w-48`;
 /** A menu's small heading. */
 export const menuTitleClass = "px-2 pt-1.5 pb-1 text-small text-ink-meta";
 
-const menuItemBase =
-  "flex w-full items-center gap-2 rounded-md pr-2 text-left -outline-offset-2 hover:bg-hover focus-visible:bg-hover disabled:text-ink-placeholder disabled:hover:bg-transparent";
-
-/** A menu item: a 28px row, in the menu's ink unless it says otherwise. */
-export const menuItemClass = `${menuItemBase} h-7`;
-
-/** A menu item whose text may wrap: 28px at least, taller for a second line. */
-export const tallMenuItemClass = `${menuItemBase} min-h-7 py-1`;
+/** A menu item, in the menu's ink unless it says otherwise: 28px, taller when its text wraps. */
+export const menuItemClass =
+  "flex min-h-7 w-full items-center gap-2 rounded-md py-1 pr-2 text-left -outline-offset-2 hover:bg-hover focus-visible:bg-hover disabled:text-ink-placeholder disabled:hover:bg-transparent";
 
 /**
  * A menu item that can't be used right now (`aria-disabled`): it stays in
