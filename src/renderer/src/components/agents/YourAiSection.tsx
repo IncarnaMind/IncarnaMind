@@ -326,7 +326,7 @@ export function YourAiSection({
               ready={repair.needs !== null}
               onRepaired={() => void repair.read()}
             />
-            {showPrograms && foundPrograms.length === 0 && !clientsFailed && (
+            {showPrograms && foundPrograms.length === 0 && (
               <RefreshProgramsButton
                 refreshing={refreshing}
                 onRefresh={() => (refreshClients ?? retry)()}

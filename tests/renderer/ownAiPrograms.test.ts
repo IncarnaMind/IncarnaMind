@@ -432,5 +432,41 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
     listAgentClients.mockClear();
     await act(async () => triggerRefresh?.());
     expect(listAgentClients).toHaveBeenCalledWith({ refresh: true });
+
+    // Keep Refresh visible when zero CLI programs are found and Refresh failed (even when unlisted).
+    const desktopPairing: AgentPairing = {
+      id: "p-desktop",
+      name: "Claude Desktop",
+      folderIds: ["all"],
+      client: "claude-desktop",
+      propose: true,
+      lastUsedAt: null,
+      createdAt: "2026-12-04T00:00:00.000Z",
+    };
+    const failedRefresh = vi.fn();
+    const failedBox = page.createElement("div", {});
+    page.body.append(failedBox);
+    const failedRoot = createRoot(failedBox);
+    roots.push(failedRoot);
+    await act(async () => {
+      failedRoot.render(
+        createElement(YourAiSection, {
+          settings: { ...emptySettings, enabled: true, pairings: [desktopPairing] },
+          failed: false,
+          clients: [],
+          clientsFailed: true,
+          switchShown: false,
+          setSettings: () => undefined,
+          retry: () => undefined,
+          refreshClients: failedRefresh,
+        }),
+      );
+    });
+    const failedBtn = failedBox.querySelector('[data-testid="agents-programs-refresh"]') as
+      | (Element & { click(): void })
+      | null;
+    expect(failedBtn).not.toBeNull();
+    await act(async () => failedBtn?.click());
+    expect(failedRefresh).toHaveBeenCalledTimes(1);
   });
 });

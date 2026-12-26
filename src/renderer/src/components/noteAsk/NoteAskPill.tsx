@@ -415,9 +415,7 @@ export function FailureLine({
         label: t(ask.problem === "app-closed" ? "ownAsk.askAgain" : "noteAsk.tryAgain"),
         testId: "note-ask-try-again",
         onClick: () =>
-          void retryFailedAsk(ask, retryMindId, again, turn).catch(
-            useAppStore.getState().reportError,
-          ),
+          void retryFailedAsk(ask, retryMindId, again).catch(useAppStore.getState().reportError),
       }
     : undefined;
   const switchAiAction: ProblemAction = {

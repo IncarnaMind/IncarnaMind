@@ -59,6 +59,7 @@ const bridge = {
       turnId: "turn-1",
     };
   }),
+  discardInNote: vi.fn(async (_conversationId: string, _turnId: string) => true),
   askAgent: vi.fn(
     async (): Promise<{ kind: "opened" } | { kind: "copy"; text: string }> => ({ kind: "opened" }),
   ),
@@ -1691,4 +1692,105 @@ describe("Selection over 20,000 characters is never sliced across all five entry
       }
     },
   );
+
+  // protects=sending an unchanged put-back unsent draft with Enter replaces and discards the old Not sent row, while editing the words sends a new request and leaves the old row alone; fails_when=Enter leaves a duplicate Not sent row or discards the old row after the User edited the words
+  test("NoteAsk Enter replaces and discards an unchanged put-back unsent draft, and leaves the old row when edited", async () => {
+    const collapsedEditor = () => {
+      const schema = getSchema(noteExtensions());
+      const doc = schema.node("doc", null, [
+        schema.node("paragraph", { id: "p-1" }, [schema.text("Draft body.")]),
+      ]);
+      const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1, 1) });
+      return {
+        get state() {
+          return state;
+        },
+        isDestroyed: false,
+        isEditable: true,
+        on: vi.fn(),
+        off: vi.fn(),
+      } as unknown as Editor;
+    };
+
+    bridge.discardInNote.mockClear();
+    const mount1 = await mount(
+      createElement(NoteAsk, { mindId: "mind-enter-1", editor: collapsedEditor() }),
+    );
+    try {
+      const input = mount1.container.querySelector('[data-testid="note-ask-input"]');
+      expect(input).not.toBeNull();
+      if (!input) return;
+
+      // First send fails preflight: words come back into the input box.
+      bridge.askInNote.mockResolvedValueOnce({
+        kind: "problem",
+        pairing: claude,
+        problem: "signed-out",
+        conversationId: "conv-enter-1",
+        turnId: "turn-unsent-1",
+      });
+      await act(async () => {
+        setControlValue(input, "What are the repayment dates?");
+      });
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect((input as HTMLTextAreaElement).value).toBe("What are the repayment dates?");
+
+      // After sign-in, pressing Enter without changing the words replaces and discards the old row.
+      bridge.asked = [];
+      bridge.discardInNote.mockClear();
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect(bridge.asked).toHaveLength(1);
+      expect(bridge.asked[0]?.words).toBe("What are the repayment dates?");
+      expect(bridge.asked[0]?.replacingTurnId).toBe("turn-unsent-1");
+      expect(bridge.discardInNote).toHaveBeenCalledWith("conv-enter-1", "turn-unsent-1");
+    } finally {
+      await mount1.unmount();
+    }
+
+    // Editing the put-back words sends a new request without replacing or discarding the old row.
+    bridge.asked = [];
+    bridge.discardInNote.mockClear();
+    const mount2 = await mount(
+      createElement(NoteAsk, { mindId: "mind-enter-2", editor: collapsedEditor() }),
+    );
+    try {
+      const input = mount2.container.querySelector('[data-testid="note-ask-input"]');
+      expect(input).not.toBeNull();
+      if (!input) return;
+
+      bridge.askInNote.mockResolvedValueOnce({
+        kind: "problem",
+        pairing: claude,
+        problem: "signed-out",
+        conversationId: "conv-enter-2",
+        turnId: "turn-unsent-2",
+      });
+      await act(async () => {
+        setControlValue(input, "What are the repayment dates?");
+      });
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect((input as HTMLTextAreaElement).value).toBe("What are the repayment dates?");
+
+      bridge.asked = [];
+      bridge.discardInNote.mockClear();
+      await act(async () => {
+        setControlValue(input, "What are the exact repayment dates?");
+      });
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect(bridge.asked).toHaveLength(1);
+      expect(bridge.asked[0]?.words).toBe("What are the exact repayment dates?");
+      expect(bridge.asked[0]?.replacingTurnId).toBeUndefined();
+      expect(bridge.discardInNote).not.toHaveBeenCalled();
+    } finally {
+      await mount2.unmount();
+    }
+  });
 });

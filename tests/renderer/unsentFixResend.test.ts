@@ -109,6 +109,7 @@ const {
   discardUnsentInNote,
   sendUnsent,
   setNoteDraft,
+  useNoteAsks,
   useNoteColumns,
 } = await import("../../src/renderer/src/ownAiInNote");
 const { isUnsentRowProblem, storedPreflightTurnOf } = await import(
@@ -118,7 +119,7 @@ const { failureProblemText } = await import(
   "../../src/renderer/src/components/noteAsk/noteAskProblemText"
 );
 const { FailureLine } = await import("../../src/renderer/src/components/noteAsk/NoteAskPill");
-const { restorePreflightDraft } = await import(
+const { resolveNoteAskLine, restorePreflightDraft } = await import(
   "../../src/renderer/src/components/noteAsk/noteAskStop"
 );
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
@@ -157,6 +158,14 @@ beforeEach(async () => {
   await act(async () => emit("claudeCodeInstall.changed", { kind: "idle" }));
   useAppStore.setState({ settings: { language: "en", user: {}, device: {} } } as never);
   useUndo.setState({ done: [], undone: [], line: null, running: null, making: 0, places: [] });
+  useNoteAsks.setState({
+    byConversation: {},
+    pendingByPairing: {},
+    lastByMind: {},
+    endedByTurn: {},
+    unseenTurns: [],
+    restoredDraftByMind: {},
+  });
   useNoteColumns.setState({
     open: true,
     activeByPairing: { p1: "conv-1" },
@@ -547,5 +556,191 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
     expect(container.querySelector('[data-testid="note-ask-try-again"]')?.textContent).toBe(
       "Try again",
     );
+  });
+
+  // protects=live Try again on an unsent turn with a selection keeps quote and selection and discards the unsent row, while a stored-only quoted turn offers no Try again; fails_when=Try again drops selection/quote or a stored-only quoted turn exposes Try again
+  test("Try again keeps live quote and selection and discards the unsent row, while stored-only quoted turn offers no Try again", async () => {
+    await preloadAgentsToAsk("mind-sel");
+    const selection = [{ blockId: "p-1", before: "", after: "" }];
+    const storedTurn = {
+      id: "turn-sel-1",
+      mindId: "mind-sel",
+      mindTitle: "Draft",
+      mindDeleted: false,
+      request: "Shorten this",
+      quote: "Revenue was $10M.",
+      reply: "",
+      outcome: "unsent",
+      problem: "offline",
+      at: "2026-12-26T10:00:00.000Z",
+      citations: [],
+      checkDoc: null,
+      questions: [],
+      closed: [],
+      mode: null,
+      changedCount: 0,
+      agent: "Claude Code",
+      client: "claude-code",
+      pairingId: "p1",
+    } as NoteTurn;
+    const liveAsk = {
+      ...askFromStoredTurn(storedTurn, "conv-1", "Claude Code", "p1"),
+      asked: { words: "Shorten this", quote: "Revenue was $10M.", selection },
+    };
+
+    // Even once cachedTurns holds the stored turn, resolveNoteAskLine keeps the live footAsk.
+    const liveResolved = resolveNoteAskLine({
+      cachedTurns: [storedTurn],
+      footAsk: liveAsk,
+      going: false,
+      shownOpen: false,
+      mindId: "mind-sel",
+      conversationId: "conv-1",
+      agent: "Claude Code",
+      pairingId: "p1",
+    });
+    expect(liveResolved.lineAsk).toBe(liveAsk);
+
+    const container = page.createElement("div", {}) as unknown as HTMLElement;
+    page.body.append(container as unknown as Node);
+    const root = createRoot(container);
+    roots.push(root);
+    containers.push(container);
+    await act(async () =>
+      root.render(
+        createElement(FailureLine, {
+          ask: liveAsk,
+          mindId: "mind-sel",
+          className: "note-ask-problem-line",
+          turn: storedTurn,
+        }),
+      ),
+    );
+
+    const tryAgain = container.querySelector('[data-testid="note-ask-try-again"]') as
+      | (Element & { click(): void })
+      | null;
+    expect(tryAgain?.textContent).toBe("Try again");
+    await act(async () => {
+      tryAgain?.dispatchEvent(new view.Event("click", { bubbles: true }));
+    });
+    expect(bridge.askCalls).toHaveLength(1);
+    expect(bridge.askCalls[0]).toMatchObject({
+      mindId: "mind-sel",
+      words: "Shorten this",
+      quote: "Revenue was $10M.",
+      selection,
+      replacingTurnId: "turn-sel-1",
+    });
+    expect(bridge.discarded).toEqual([["conv-1", "turn-sel-1"]]);
+
+    // From the stored record alone (after restart), a quoted turn offers no Try again.
+    const storedResolved = resolveNoteAskLine({
+      cachedTurns: [storedTurn],
+      footAsk: undefined,
+      going: false,
+      shownOpen: false,
+      mindId: "mind-sel",
+      conversationId: "conv-1",
+      agent: "Claude Code",
+      pairingId: "p1",
+    });
+    const storedLineAsk = storedResolved.lineAsk;
+    expect(storedLineAsk).toBeDefined();
+    if (!storedLineAsk) return;
+    await act(async () =>
+      root.render(
+        createElement(FailureLine, {
+          ask: storedLineAsk,
+          mindId: "mind-sel",
+          className: "note-ask-problem-line",
+          turn: storedTurn,
+        }),
+      ),
+    );
+    expect(container.querySelector('[data-testid="note-ask-try-again"]')).toBeNull();
+  });
+
+  // protects=restorePreflightDraft only puts plain whole-Note user-typed words back into the box, never quoted, fix, composed, reviseProposal, quoteCheck, or purpose turns; fails_when=a non-plain turn leaks generated prompt text or quote-stripped words into the input box
+  test.each([
+    ["plain whole-Note turn", {}, true],
+    ["quoted selection", { quote: "Selected paragraph." }, false],
+    [
+      "fix request",
+      {
+        fix: {
+          sentences: [{ sentence: "Claim one.", verdict: "contradicted" as const }],
+          language: "en" as const,
+        },
+      },
+      false,
+    ],
+    [
+      "composed card follow-up",
+      {
+        composed: {
+          kind: "card-followup" as const,
+          change: "Added Q3 summary",
+          request: "Keep it brief",
+          language: "en" as const,
+        },
+      },
+      false,
+    ],
+    [
+      "composed citation update",
+      {
+        composed: {
+          kind: "update-citation" as const,
+          sentence: "Revenue rose 12%.",
+          documentId: "doc-1",
+          documentName: "Board pack.pdf",
+          language: "en" as const,
+        },
+      },
+      false,
+    ],
+    ["fixAsk flag", { fixAsk: true as const }, false],
+    ["reviseProposal", { reviseProposal: { request: "req-1", ids: ["prop-1"] } }, false],
+    ["quoteCheck", { quoteCheck: { kind: "unverifiable" as const } }, false],
+    ["purpose (meeting notes)", { purpose: { kind: "meeting-notes" as const } }, false],
+  ] as const)("restorePreflightDraft handles %s", (label, extra, shouldRestore) => {
+    const mindId = `mind-restore-${label}`;
+    const turn = {
+      id: `turn-restore-${label}`,
+      mindId,
+      mindTitle: "Draft",
+      mindDeleted: false,
+      request: "Typed or generated request text",
+      quote: "",
+      reply: "",
+      outcome: "unsent",
+      problem: "signed-out",
+      at: "2026-12-26T10:00:00.000Z",
+      citations: [],
+      checkDoc: null,
+      questions: [],
+      closed: [],
+      mode: null,
+      changedCount: 0,
+      agent: "Claude Code",
+      client: "claude-code",
+      pairingId: "p1",
+      ...extra,
+    } as NoteTurn;
+
+    restorePreflightDraft(mindId, turn, "conv-1");
+    if (shouldRestore) {
+      expect(useNoteColumns.getState().draftByMind[mindId]).toBe("Typed or generated request text");
+      expect(useNoteAsks.getState().restoredDraftByMind[mindId]).toEqual({
+        turnId: turn.id,
+        conversationId: "conv-1",
+        words: "Typed or generated request text",
+        unsent: true,
+      });
+    } else {
+      expect(useNoteColumns.getState().draftByMind[mindId]).toBeUndefined();
+      expect(useNoteAsks.getState().restoredDraftByMind[mindId]).toBeUndefined();
+    }
   });
 });
