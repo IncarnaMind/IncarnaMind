@@ -10,7 +10,6 @@
 import type * as Y from "yjs";
 import { agentOwnChangeRequestId } from "../../shared/agentOwnChanges";
 import { originMaps } from "../../shared/blockOrigins";
-import { noteUndoManager } from "../../shared/undoKeepWords";
 import {
   type AgentChangeStep,
   MIND_CONTENT_FIELD,
@@ -19,6 +18,7 @@ import {
 } from "../api";
 import type { MindContent } from "../mindContent";
 import { createTypedInRemoved } from "./typedInRemoved";
+import { noteUndoManager } from "./undoKeepWords";
 
 interface Step {
   id: string;
