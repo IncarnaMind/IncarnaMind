@@ -6,6 +6,7 @@ import { questionGiven, questionNow } from "./formLines";
 import { linksGiven, linksNow, savedPagesOf } from "./linkedDocuments";
 import { clausesNow } from "./namedClauses";
 import type { SelectedSentence } from "./sentences";
+import { unitsCacheFor, unitsGiven, unitsNow } from "./unitLinesAbove";
 import { createTableCache, type TableCache, wholeRowOf } from "./verifyTables";
 import { sumNowReader } from "./workNow";
 
@@ -34,13 +35,14 @@ export function besideNowReader(
       ...linksNow(judgedWith, { element, from, to, text }, () =>
         verification || judgedWith?.file !== undefined ? row() : null,
       ),
+      ...unitsNow(judgedWith, { element, from }, unitsCacheFor(tableCache)),
     };
   };
 }
 
-/** The question and the linked pages a sentence is judged with, which its result keeps. */
+/** The question, linked pages, and own-section unit lines a sentence is judged with, which its result keeps. */
 export const besideGiven = (
-  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
+  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text" | "figures">,
   verification: Verification | null,
   tableCache: TableCache,
   versions: ReadonlyMap<string, string>,
@@ -54,4 +56,10 @@ export const besideGiven = (
           () => verification && wholeRowOf(sentence, verification, tableCache),
           savedPagesOf(versions),
         ),
+        ...(!verification?.slides &&
+          unitsGiven(
+            sentence,
+            (verification && wholeRowOf(sentence, verification, tableCache)) || sentence.text,
+            unitsCacheFor(tableCache),
+          )),
       };

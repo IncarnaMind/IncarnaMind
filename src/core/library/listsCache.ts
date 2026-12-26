@@ -104,13 +104,14 @@ export function createLibraryListsCache(
     const alike = readAlikeOfAll(db);
     const transcripts = transcriptVersions(db);
     const restated = restatedQuotes(db);
-    for (const row of db.all<{ id: string; content_hash: string }>(
-      "SELECT id, content_hash FROM documents WHERE deleted_at IS NULL",
+    for (const row of db.all<{ id: string; content_hash: string; not_cited: number }>(
+      "SELECT id, content_hash, not_cited FROM documents WHERE deleted_at IS NULL",
     )) {
       versions.set(row.id, row.content_hash);
       for (const [key, now] of readAlikeEntries({
         id: row.id,
         contentHash: row.content_hash,
+        notCited: row.not_cited === 1,
         readAlike: alike.get(row.id),
         transcript: transcripts.get(row.id),
         restated: restated.get(row.id),

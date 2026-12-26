@@ -11,3 +11,7 @@ export const sumsDigest = (read: string): string =>
 /** Digest of an opening-lines string matching `SentenceFramingParts.opening` (#4873). */
 export const openingDigest = (opening: string): string =>
   fingerprintOf({ claim: "opening:v1", context: opening.normalize("NFC") });
+
+/** Digest of own-section unit/scale lines standing above a figure-bearing sentence. */
+export const unitsDigest = (lines: readonly string[]): string =>
+  fingerprintOf({ claim: "units:v1", context: lines.join("\n").normalize("NFC") });

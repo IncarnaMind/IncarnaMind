@@ -20,6 +20,8 @@ export const messages = {
     "与文档矛盾：根据文档算出 {shown}，句子里写的是不超过 {stated}。",
   "export.comment.sentence.documentsCover": "核对的文档支持{covered}，但不支持{uncovered}的部分。",
   "export.comment.sentence.needs-recheck.context": "需重新核对：核对之后，它上方的内容改过了。",
+  "export.comment.sentence.needs-recheck.document-not-cited":
+    "需重新核对：核对时用到的文档不再作为引用来源。",
   "export.comment.sentence.needs-recheck.document-removed": "需重新核对：核对时用到的文档已删除。",
   "export.comment.sentence.needs-recheck.edited": "需重新核对：核对后已修改。",
   "export.comment.sentence.needs-recheck.figures":

@@ -769,7 +769,7 @@ const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 const headingLevel = (block: Y.XmlElement) => Number(block.getAttribute("level")) || 1;
 
 /** Outermost enclosing list around `node`, or null when `node` is not inside a list. */
-function outerListOf(node: Y.XmlElement): Y.XmlElement | null {
+export function outerListOf(node: Y.XmlElement): Y.XmlElement | null {
   let outer: Y.XmlElement | null = null;
   for (
     let at: Y.XmlElement | null = node;
@@ -844,7 +844,7 @@ function linesAbove(block: Y.XmlElement): string[] {
 }
 
 /** The table a node is in, whose cells say what they are by their headings, else the node. */
-function outsideTable(node: Y.XmlElement): Y.XmlElement {
+export function outsideTable(node: Y.XmlElement): Y.XmlElement {
   let from = holderOf(node);
   for (let at = from; at.parent instanceof Y.XmlElement; at = at.parent)
     if (at.parent.nodeName === "table") from = at.parent;
@@ -944,7 +944,7 @@ export function withAboveNow<Figure extends CheckFigure>(
 }
 
 /** A line of the Note's own text, not a table, a chart or a table's caption. */
-const saysOfText = (line: Y.XmlElement) =>
+export const saysOfText = (line: Y.XmlElement) =>
   line.nodeName !== "table" &&
   line.nodeName !== CHART_NODE &&
   !(line.nextSibling instanceof Y.XmlElement && line.nextSibling.nodeName === "table") &&

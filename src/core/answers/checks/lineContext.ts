@@ -16,6 +16,7 @@ import { textOf } from "./readText";
 import type { SelectedSentence } from "./sentences";
 import { isPerCellWorkbook, workbookCellsOf } from "./standing";
 import { type LineSums, lineSumsReader } from "./tableTotals";
+import { hasFigure, ownSectionUnitLines, unitLinesCache } from "./unitLinesAbove";
 import { type TableCache, wholeRowOf, workbookCellHeadings } from "./verifyTables";
 
 export interface LineContext extends SentenceContext {
@@ -42,6 +43,7 @@ export function contextReader(
   const workbookCells = workbookCellsOf(verification);
   const grids = givenLayouts();
   const read = sectionsRead(true);
+  const units = unitLinesCache();
   const sumsOf = lineSumsReader(verification);
   const framed = (element: Y.XmlElement): LineContext =>
     perCellWorkbook
@@ -58,10 +60,17 @@ export function contextReader(
       verification && wholeRowOf({ element, text: textOf(element) }, verification, tableCache);
     const context = framed(element);
     const { above = "" } = context.frame ?? {};
+    const aboveLines = above === "" ? [] : above.split("\n");
+    const extraUnits =
+      !perCellWorkbook && !verification?.slides && hasFigure(row || line.text)
+        ? ownSectionUnitLines(line, true, units).filter((unit) => !aboveLines.includes(unit))
+        : [];
+    const withUnits = [above, ...extraUnits].filter(Boolean).join("\n");
     const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row));
-    const asked = !above.endsWith(question) && {
-      frame: { ...context.frame, above: [above, question].filter(Boolean).join("\n") },
-    };
+    const nextAbove = !withUnits.endsWith(question)
+      ? [withUnits, question].filter(Boolean).join("\n")
+      : withUnits;
+    const asked = nextAbove !== above && { frame: { ...context.frame, above: nextAbove } };
     return {
       ...context,
       ...asked,

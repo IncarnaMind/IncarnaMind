@@ -2,6 +2,7 @@ import type { messages as english } from "../../en/claim/recheck";
 
 export const messages = {
   "claim.recheck.context": "核对之后，它上方的内容改过了。",
+  "claim.recheck.document-not-cited": "核对时用到的文档不再作为引用来源。",
   "claim.recheck.document-removed": "核对时用到的文档已删除。",
   "claim.recheck.edited": "核对之后，这句话改过了。",
   "claim.recheck.figures": "核对它时，其中的数字尚未逐个对照各自的来源。",
