@@ -98,7 +98,6 @@ import {
   NotFoundError,
 } from "../../errors";
 import type { Language } from "../../language";
-import type { LibraryLists } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { parseMindId } from "../../minds";
 import type { PreparedChatModel } from "../../providers/chat";
@@ -1903,11 +1902,11 @@ export function createChecks(given: ChecksOptions) {
 
     findMindClaims: (input: unknown) => mindCheck.findMindClaims(input),
     checkMind: (input: unknown) => mindCheck.checkMind(input),
-    checkMindOutside: (mindId: string, reach: ReadonlySet<string>, outsideLists?: LibraryLists) =>
-      mindCheck.checkOutside(mindId, reach, outsideLists),
+    checkMindOutside: mindCheck.checkOutside,
     textEndsOutside: textEnds.outside,
     citedNumbersOutside: (mindId: string, texts: readonly string[]) =>
       content.read(mindId, (blocks) => citedNumbers(blocks, texts)),
+    givenContextOutside: judgedOutside.givenContext,
     checkTaskOutside: (...args: Parameters<typeof judgedOutside.task>) =>
       withScopeMind(args[0], () => judgedOutside.task(...args)),
     checkSheetsOutside: (

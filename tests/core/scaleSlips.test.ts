@@ -3,6 +3,7 @@
  * right sentence's quote states (#5125): it wrote the right figure and didn't look back at its
  * verdict. The AI decides; code sends the two amounts back, and takes no verdict that can't be.
  */
+import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, test } from "vitest";
 import { scaleSlipOf } from "../../src/core/answers/checks/scaleSlips";
 import { buildAgentShim } from "../helpers/agents";
@@ -15,6 +16,23 @@ const UNIT_LINE = "Segment ($ thousand)\tRevenue FY2025\tRevenue FY2026";
 const settled = true;
 
 describe("an amount that is its quote's but for its zeros", () => {
+  test("keeps a full sentence's own amount under a table scale", () => {
+    expect(
+      scaleSlipOf("Revenue was $1,200,000.", [{ quote: "收入为12万美元。" }], null, [
+        "USD thousand",
+      ]),
+    ).toMatchObject({ saidValue: 1_200_000, statedValue: 120_000, settled: true });
+  });
+
+  test.each(["USD 412.6", "US$ 412.6", "US $ 412.6"])(
+    "reads the table's language for %s",
+    (cell) => {
+      expect(
+        scaleSlipOf(cell, [{ quote: "Revenue was $412.6 million." }], null, ["单位：亿美元"]),
+      ).toMatchObject({ saidValue: 41_260_000_000, statedValue: 412_600_000, settled: false });
+    },
+  );
+
   test.each([
     ["全年出货量为3,200万台。", SHIPPED, ["3,200万台", 32_000_000, 3_200_000, settled]],
     [
@@ -70,6 +88,117 @@ describe("an amount that is its quote's but for its zeros", () => {
   ])("%s isn't one beside “%s”", (sentence, quote) => {
     expect(scaleSlipOf(sentence, [{ quote }], null)).toBeNull();
   });
+
+  test.each([
+    ["收入为4.13亿美元。", "Revenue was $412.6 million."],
+    ["Revenue was $413 million.", "收入为4.126亿美元。"],
+    ["收入为41.5亿美元。", "Revenue was $412.6 million."],
+    ["Revenue was $4.15 billion.", "收入为4.126亿美元。"],
+    ["收入为41.26万元。", "Revenue was 412.6 thousand yuan."],
+    ["Revenue was 412.6 thousand yuan.", "收入为41.26万元。"],
+    [
+      "收入为4.13亿美元，2026年共320人。",
+      "In 2026 revenue was $412.6 million and staff numbered 320.",
+    ],
+    [
+      "In 2026 revenue was $413 million and staff numbered 320.",
+      "2026年收入为4.126亿美元，员工320人。",
+    ],
+    ["收入为4.13亿欧元。", "Revenue was EUR 412.6 million, and expenses EUR 41.3 million."],
+    ["Revenue was EUR 413 million.", "收入为4.126亿欧元，支出为4,130万欧元。"],
+    ["收入为4.13亿欧元。", "Revenue was $412.6 million."],
+    ["Revenue was EUR 413 million.", "收入为4.126亿美元。"],
+    ["总额为4.13亿美元。", "The total was $412.6 million, including $41.26 million in fees."],
+    ["The total was $413 million.", "总额为4.126亿美元，其中费用为4,126万美元。"],
+    ["收入约为4.13亿美元。", "Revenue was $412.6 million."],
+    ["Revenue was about $413 million.", "收入为4.126亿美元。"],
+    ["收入近4.13亿美元。", "Revenue was $412.6 million."],
+    ["Revenue was almost $413 million.", "收入为4.126亿美元。"],
+    ["收入超过4.1亿美元。", "Revenue was $412.6 million."],
+    ["Revenue was over $410 million.", "收入为4.126亿美元。"],
+  ])("does not ask again for %s beside %s", (sentence, quote) => {
+    expect(scaleSlipOf(sentence, [{ quote }], null)).toBeNull();
+  });
+
+  test.each([
+    ["41.26", "收入为41.26万元。", "Revenue was 412.6 thousand yuan.", "单位：万元"],
+    ["412.6", "Revenue was 412.6 thousand yuan.", "收入为41.26万元。", "CNY thousand"],
+    ["4.13", "收入为4.13亿美元。", "Revenue was $412.6 million.", "单位：亿美元"],
+    ["413", "Revenue was $413 million.", "收入为4.126亿美元。", "USD million"],
+    ["41.5", "收入为41.5亿美元。", "Revenue was $412.6 million.", "单位：亿美元"],
+    ["4150", "Revenue was $4.15 billion.", "收入为4.126亿美元。", "USD million"],
+    [
+      "4.13",
+      "收入为4.13亿欧元。",
+      "Revenue was EUR 412.6 million and costs EUR 41.3 million.",
+      "单位：亿欧元",
+    ],
+    [
+      "413",
+      "Revenue was EUR 413 million.",
+      "收入为4.126亿欧元，支出为4,130万欧元。",
+      "EUR million",
+    ],
+    ["4.13", "收入为4.13亿欧元。", "Revenue was $412.6 million.", "单位：亿欧元"],
+    ["413", "Revenue was EUR 413 million.", "收入为4.126亿美元。", "EUR million"],
+  ])("keeps right table %s beside %s", (cell, _sentence, quote, heading) => {
+    expect(scaleSlipOf(cell, [{ quote }], null, [heading])).toBeNull();
+  });
+
+  test("a report table's scale is asked about, but cannot settle the result by itself", () => {
+    const slip = scaleSlipOf("41.3", [{ quote: "Revenue was $412.6 million." }], null, [
+      "单位：亿美元",
+    ]);
+    expect(slip?.saidValue).toBeCloseTo(4.13e9, 4);
+    expect(slip).toMatchObject({ statedValue: 412.6e6, settled: false });
+  });
+
+  test("does not apply a currency caption to a headcount in the next column", () => {
+    expect(
+      scaleSlipOf("3200", [{ quote: "员工人数为3,200。" }], null, ["Employees", "USD thousand"]),
+    ).toBeNull();
+  });
+
+  test("does not apply a Chinese currency caption to an English headcount", () => {
+    expect(
+      scaleSlipOf("3200", [{ quote: "The company has 3,200 employees." }], null, [
+        "员工人数",
+        "单位：千美元",
+      ]),
+    ).toBeNull();
+  });
+
+  test("a caption and column can state the same scale", () => {
+    expect(
+      scaleSlipOf("4130", [{ quote: "收入为4.13亿美元。" }], null, [
+        "USD million",
+        "Amounts in millions",
+      ]),
+    ).toMatchObject({ saidValue: 4.13e9, statedValue: 4.13e8, settled: false });
+  });
+
+  test("does not pick a scale from an unrelated table column", () => {
+    expect(
+      scaleSlipOf("41.3", [{ quote: "Revenue was $412.6 million." }], null, ["FY2026"]),
+    ).toBeNull();
+    expect(
+      scaleSlipOf("41.3", [{ quote: "Revenue was $412.6 million." }], null, [
+        "USD million / CNY thousand",
+      ]),
+    ).toBeNull();
+  });
+
+  test.each([
+    ["收入为41.26万元。", "Revenue\t412.6", "CNY thousand"],
+    ["Revenue was 412.6 thousand yuan.", "收入\t41.26", "单位：万元"],
+  ])(
+    "does not ask again when the source table supplies its scale: %s",
+    (sentence, quote, heading) => {
+      expect(
+        scaleSlipOf(sentence, [{ quote, around: () => `${heading}\n${quote}` }], null),
+      ).toBeNull();
+    },
+  );
 
   test("a table's own unit line settles its cell, and shows a slip in it", () => {
     const quotes = [{ quote: CELL, around: () => `${UNIT_LINE}\n${CELL}` }];
@@ -141,6 +270,202 @@ describe("a “supported” on such a quote", () => {
     expect(states).toEqual(["contradicted"]);
   });
 
+  test("asks again when the amount is rounded and ten times the source", async () => {
+    const sentence = "收入为41.3亿美元。";
+    const source = "Revenue was $412.6 million.";
+    const { told, states } = await answering(sentence, source, source, [
+      "supported",
+      "contradicted",
+    ]);
+    expect(told).toHaveLength(2);
+    expect(told[1]).toContain("4,130,000,000");
+    expect(told[1]).toContain("412,600,000");
+    expect(states).toEqual(["contradicted"]);
+  });
+
+  test.each([
+    ["收入为9800万美元。", "Revenue was $97.9 million, and capital spending was $1 million."],
+    ["Revenue was $98 million.", "收入为9790万美元，资本支出为100万美元。"],
+  ])(
+    "keeps the supported verdict for %s with a separate one-digit amount",
+    async (sentence, source) => {
+      const { told, states } = await answering(sentence, source, source, ["supported"]);
+      expect(told).toHaveLength(1);
+      expect(states).toEqual(["supported"]);
+    },
+  );
+
+  test.each([
+    ["a Chinese column", "单位：亿美元", "41.3", "Revenue was $412.6 million.", true, false],
+    ["a punctuated cell", "单位：亿美元", "41.3.", "Revenue was $412.6 million.", true, false],
+    ["an English column", "USD million", "4130", "收入为4.13亿美元。", true, false],
+    [
+      "a rounded Chinese amount",
+      "单位：亿美元",
+      "4.13",
+      "Revenue was $412.6 million.",
+      false,
+      false,
+    ],
+    ["a rounded English amount", "USD million", "413", "收入为4.126亿美元。", false, false],
+    ["a Chinese caption", "单位：亿美元", "41.3", "Revenue was $412.6 million.", true, true],
+    [
+      "a model that repeats supported for a caption",
+      "单位：亿美元",
+      "41.3",
+      "Revenue was $412.6 million.",
+      true,
+      true,
+      true,
+    ],
+    ["an English caption", "USD million", "4130", "收入为4.13亿美元。", true, true],
+    [
+      "a complete sentence",
+      "USD thousand",
+      "Revenue was $1,200,000.",
+      "收入为12万美元。",
+      true,
+      true,
+      true,
+    ],
+    ["a currency code", "单位：亿美元", "USD 412.6", "Revenue was $412.6 million.", true, true],
+    ["an English headcount", "USD thousand", "3200", "员工人数为3,200。", false, true],
+    [
+      "a Chinese headcount",
+      "单位：千美元",
+      "3200",
+      "The company has 3,200 employees.",
+      false,
+      true,
+    ],
+  ])(
+    "reads %s for its bare amount",
+    async (_title, unit, amount, source, retry, caption, repeatSupported = false) => {
+      const paragraph = (text: string): JSONContent => ({
+        type: "paragraph",
+        attrs: { id: crypto.randomUUID() },
+        content: [{ type: "text", text }],
+      });
+      const row = (type: "tableHeader" | "tableCell", ...texts: string[]): JSONContent => ({
+        type: "tableRow",
+        content: texts.map((text) => ({
+          type,
+          attrs: { colspan: 1, rowspan: 1 },
+          content: [paragraph(text)],
+        })),
+      });
+      const label =
+        amount === "3200" ? (unit.startsWith("单位") ? "员工人数" : "Employees") : "Revenue";
+      const table: JSONContent = {
+        type: "table",
+        attrs: { id: crypto.randomUUID() },
+        content: [
+          row("tableHeader", "Item", caption ? label : unit),
+          row("tableCell", label, amount),
+        ],
+      };
+      const told: string[] = [];
+      let reports = 0;
+      const checked = await checkOnOwnAi(
+        caption ? [paragraph(unit), table] : table,
+        async (agent, given) => {
+          told.push(JSON.stringify(given));
+          const found = await called(agent, "search", { query: source, cited: true });
+          const cite = (found.given.passages ?? [])
+            .map(({ text }) => citeOf(text, source))
+            .find(Boolean);
+          reports++;
+          return (given.sentences ?? []).map(({ n, text }) =>
+            text.includes(amount)
+              ? {
+                  n,
+                  verdict: reports === 1 || repeatSupported ? "supported" : "contradicted",
+                  cites: [cite],
+                  explanation: source,
+                }
+              : { n, verdict: "nothing to check" },
+          );
+        },
+        { "Report.md": source },
+      );
+      const settledSentence = amount === "Revenue was $1,200,000.";
+      expect(told).toHaveLength(settledSentence ? 3 : retry ? 2 : 1);
+      if (retry) {
+        const expected =
+          amount === "Revenue was $1,200,000."
+            ? "1,200,000"
+            : amount === "USD 412.6"
+              ? "41,260,000,000"
+              : "4,130,000,000";
+        expect(told[1]).toContain(expected);
+        if (settledSentence) expect(told[2]).toContain("can’t support");
+      }
+      expect(checked.states).toContain(
+        settledSentence ? "not-checked" : retry && !repeatSupported ? "contradicted" : "supported",
+      );
+    },
+    60_000,
+  );
+
+  test.each([
+    [
+      "the sentence language beside an English caption",
+      "收入41.26亿美元。",
+      "Revenue was $412.6 million.",
+      "Revenue of the company from the sale of marine pumps and related services across the worldwide distribution network (USD million)",
+    ],
+    [
+      "a headcount beside a scaled amount",
+      "Revenue was $41.3 and headcount was 32,000 employees.",
+      "收入为4,130万美元，员工为3,200人。",
+      "USD million",
+    ],
+  ])(
+    "keeps checking %s",
+    async (_label, sentence, source, caption) => {
+      const paragraph = (text: string): JSONContent => ({
+        type: "paragraph",
+        attrs: { id: crypto.randomUUID() },
+        content: [{ type: "text", text }],
+      });
+      const cell = (text: string): JSONContent => ({
+        type: "tableCell",
+        attrs: { colspan: 1, rowspan: 1 },
+        content: [paragraph(text)],
+      });
+      const table: JSONContent = {
+        type: "table",
+        attrs: { id: crypto.randomUUID() },
+        content: [{ type: "tableRow", content: [cell(sentence)] }],
+      };
+      let reports = 0;
+      const checked = await checkOnOwnAi(
+        [paragraph(caption), table],
+        async (agent, given) => {
+          const found = await called(agent, "search", { query: source, cited: true });
+          const cite = (found.given.passages ?? [])
+            .map(({ text }) => citeOf(text, source))
+            .find(Boolean);
+          reports++;
+          return (given.sentences ?? []).map(({ n, text }) =>
+            text.includes(sentence)
+              ? {
+                  n,
+                  verdict: reports === 1 ? "supported" : "contradicted",
+                  cites: [cite],
+                  explanation: source,
+                }
+              : { n, verdict: "nothing to check" },
+          );
+        },
+        { "Report.md": source },
+      );
+      expect(reports).toBe(2);
+      expect(checked.states).toContain("contradicted");
+    },
+    60_000,
+  );
+
   test("never lands however often it is given, and ends Not checked", async () => {
     const { told, states, claims } = await answering("全年出货量为3,200万台。", SHIPPED, SHIPPED, [
       "supported",
@@ -149,6 +474,56 @@ describe("a “supported” on such a quote", () => {
     expect(told).toHaveLength(3);
     expect(states).toEqual(["not-checked"]);
     expect(claims[0]?.check.reason).toBe("number-not-worked-out");
+  });
+
+  test("repeated results in one report do not use up the later chances", async () => {
+    let reports = 0;
+    const checked = await checkOnOwnAi(
+      "全年出货量为3,200万台。",
+      async (agent, given) => {
+        const found = await called(agent, "search", { query: SHIPPED, cited: true });
+        const cite = (found.given.passages ?? [])
+          .map(({ text }) => citeOf(text, SHIPPED))
+          .find(Boolean);
+        reports++;
+        const n = given.sentences?.[0]?.n;
+        if (n === undefined) return [];
+        const result = {
+          n,
+          verdict: reports === 1 ? "supported" : "contradicted",
+          cites: [cite],
+          explanation: SHIPPED,
+        };
+        return reports === 1 ? [result, result, result] : [result];
+      },
+      { "Report.md": SHIPPED },
+    );
+    expect(reports).toBe(2);
+    expect(checked.states).toEqual(["contradicted"]);
+  });
+
+  test("a supported result that says its quote is otherwise needs a look", async () => {
+    let reports = 0;
+    const checked = await checkOnOwnAi(
+      "全年出货量为3,200万台。",
+      async (agent, given) => {
+        const found = await called(agent, "search", { query: SHIPPED, cited: true });
+        const cite = (found.given.passages ?? [])
+          .map(({ text }) => citeOf(text, SHIPPED))
+          .find(Boolean);
+        reports++;
+        return (given.sentences ?? []).map(({ n }) => ({
+          n,
+          verdict: "supported",
+          cites: [cite],
+          otherwise: [cite],
+          explanation: SHIPPED,
+        }));
+      },
+      { "Report.md": SHIPPED },
+    );
+    expect(reports).toBe(1);
+    expect(checked.states).toEqual(["contradicted"]);
   });
 
   test("lands the second time from a table whose scale its lines don't state", async () => {

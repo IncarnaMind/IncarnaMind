@@ -280,6 +280,7 @@ export interface AgentAccessDeps
     apart?: string,
     direct?: DirectRefs,
   ): Judged<CheckTask>;
+  givenContext?(mindId: string, task: string, n: number): string | undefined;
   /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
   checkSheets?(
     mindId: string,

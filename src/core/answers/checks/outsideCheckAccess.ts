@@ -5,6 +5,7 @@ import { createSearchedTranscripts, type NoteTranscript } from "./searchedTransc
 type OutsideChecks = Pick<
   ReturnType<typeof createChecks>,
   | "checkTaskOutside"
+  | "givenContextOutside"
   | "checkSheetsOutside"
   | "textEndsOutside"
   | "citedNumbersOutside"
@@ -36,6 +37,7 @@ export function outsideCheckAccess(
   return {
     checkTask: (...args: Parameters<OutsideChecks["checkTaskOutside"]>) =>
       checks.checkTaskOutside(...args),
+    givenContext: checks.givenContextOutside,
     checkSheets: (...args: Parameters<OutsideChecks["checkSheetsOutside"]>) =>
       checks.checkSheetsOutside(...args),
     textEnds: checks.textEndsOutside,

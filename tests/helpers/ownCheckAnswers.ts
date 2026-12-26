@@ -13,7 +13,7 @@ export type Judge = (agent: Agent, given: Given) => Promise<Record<string, unkno
 
 /** One sentence checked on the User's own AI against `files`; `judge` answers each page and may read first. */
 export async function checkOnOwnAi(
-  sentence: string | JSONContent,
+  sentence: string | JSONContent | readonly JSONContent[],
   judge: Judge,
   files: Record<string, string | Uint8Array>,
   /** How many pages each run answers before it stops. */
@@ -58,7 +58,14 @@ export async function checkOnOwnAi(
   });
   const mind = await core.createMind({ title: "Rollout notes", folderId: folder.id });
   const client = await connectToMind(core, mind.id);
-  writeMind(client, [typeof sentence === "string" ? note(sentence) : sentence]);
+  writeMind(
+    client,
+    typeof sentence === "string"
+      ? [note(sentence)]
+      : Array.isArray(sentence)
+        ? [...sentence]
+        : [sentence as JSONContent],
+  );
   await client.settled();
   const ends: unknown[] = [];
   core.on("agents.ownCheck", (end) => ends.push(end));
