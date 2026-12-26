@@ -806,4 +806,77 @@ describe("a Library read again", () => {
     expect((await second.listDocuments())[0]?.status).toBe("ready");
     expect(versionOf(dataDir, document)).toBe(PROCESSING_VERSION);
   });
+
+  // protects=a highlight whose words a newer read leaves out is marked missing while keeping its quote and note, and returns if a later read has the words again; fails_when=restateAnnotations skips a leftOut row so it stays uncounted as missing
+  test("a Word highlight whose words a newer read leaves out is marked missing and returns when read again", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const dropped = "Temporary draft stamp for review.";
+    const path = await writeSourceFile(
+      sources,
+      "Harbour.docx",
+      wordFile({
+        body:
+          paragraph("The ferry terminal opens in spring.") +
+          paragraph("The second berth is dredged every year."),
+      }),
+    );
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [path])) as [Document];
+    first.close();
+
+    // Simulate an earlier reading that included a line the newer reader leaves out.
+    asReadBefore(dataDir, document, {}, [{ page: 1, line: dropped }]);
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+
+    const second = opened(startCore(dataDir));
+    const highlight = await second.createAnnotation({
+      documentId: document.id,
+      parts: [{ unit: 1, text: dropped }],
+      colour: "blue",
+      note: "Keep an eye on this stamp.",
+    });
+    expect(highlight).toMatchObject({ missing: false, check: "found", quote: dropped });
+    second.close();
+
+    // Trigger the newer read of the same file, which no longer reads the line.
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+
+    const [afterDrop] = await third.listAnnotations(document.id);
+    expect(afterDrop).toMatchObject({
+      id: highlight.id,
+      missing: true,
+      check: "not-found",
+      checkReason: "quote-not-on-pages",
+      passageId: null,
+      quote: dropped,
+      note: "Keep an eye on this stamp.",
+      colour: "blue",
+    });
+
+    // A later read that has the words again brings the highlight back.
+    await writeFile(
+      path,
+      wordFile({
+        body:
+          paragraph("The ferry terminal opens in spring.") +
+          paragraph("The second berth is dredged every year.") +
+          paragraph(dropped),
+      }),
+    );
+    await third.reconcileDocuments();
+    await waitForProcessing(third, [document.id]);
+
+    const [returned] = await third.listAnnotations(document.id);
+    expect(returned).toMatchObject({
+      id: highlight.id,
+      missing: false,
+      check: "found",
+      quote: dropped,
+      note: "Keep an eye on this stamp.",
+      colour: "blue",
+    });
+  });
 });

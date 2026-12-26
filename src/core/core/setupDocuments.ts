@@ -17,6 +17,7 @@ import {
   eachCitation,
   isCited,
 } from "../answers/citedVersions";
+import { reanchorSelections } from "../answers/reanchorSelection";
 import { createBackgroundQueue } from "../backgroundQueue";
 import { type CitedPages, createCitedPages } from "../citedPages";
 import { createDocuments } from "../documents";
@@ -249,6 +250,8 @@ export function setupDocuments(ctx: Stage3) {
         unit: anchor.unit ?? null,
         ...(anchor.around && { around: anchor.around }),
       }),
+    reanchor: (documentId, contentHash, items) =>
+      reanchorSelections(documents, documentId, contentHash, items),
   });
   const annotationsChanged = (documentId: string) =>
     events.emit("annotations.changed", { documentId });

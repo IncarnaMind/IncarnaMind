@@ -65,6 +65,8 @@ export function restateAnnotations(
 ): boolean {
   const rows = db.all<{
     seq: number;
+    source: string;
+    missing: number;
     quote: string;
     note: string | null;
     page_from: number | null;
@@ -74,7 +76,7 @@ export function restateAnnotations(
     deleted_at: string | null;
   }>(
     // A deleted one too: it can be brought back.
-    `SELECT seq, quote, note, page_from, page_to, location, anchor, deleted_at
+    `SELECT seq, source, missing, quote, note, page_from, page_to, location, anchor, deleted_at
      FROM document_annotations WHERE document_id = ? AND content_hash = ?`,
     [version.documentId, version.contentHash],
   );
@@ -87,7 +89,26 @@ export function restateAnnotations(
       pageTo: row.page_to,
       location,
     });
-    if (!found || found.leftOut) continue;
+    if (!found || found.leftOut) {
+      if (found?.leftOut && row.missing === 0) {
+        db.run(
+          `UPDATE document_annotations
+             SET passage_id = NULL, check_state = 'not-found', check_reason = 'quote-not-on-pages',
+               missing = 1, updated_at = ?
+           WHERE seq = ?`,
+          [at, BigInt(row.seq)],
+        );
+        moved = true;
+      } else if (row.missing !== 0 && row.source === "user") {
+        // Re-check on next read so a highlight comes back if this newer reading has its words again.
+        db.run(
+          "UPDATE document_annotations SET content_hash = NULL, updated_at = ? WHERE seq = ?",
+          [at, BigInt(row.seq)],
+        );
+        moved = true;
+      }
+      continue;
+    }
     const { now } = found;
     const anchor = row.anchor === null ? null : (JSON.parse(row.anchor) as AnnotationAnchor);
     const parts = partsAt(pages, now);

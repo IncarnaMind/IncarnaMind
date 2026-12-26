@@ -1,6 +1,7 @@
 import { parseQuotedWords, quoteNotAtItsPlace } from "../../shared/citations";
 import { parseLocation } from "../../shared/locations";
 import { citeSelection } from "../answers/citations";
+import { captureSelectionAround } from "../answers/selectionIndex";
 import type { AnnotationColour } from "../api";
 import { parseCheckedDocument, passageResult } from "../documents/evidence";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
@@ -155,6 +156,10 @@ export function apiCitations(
                   : "error.annotation.refused",
         });
       }
+      const storedAround =
+        cited.check === "found" || unsure
+          ? captureSelectionAround(documents, documentId, cited, parts, around)
+          : around;
       const saved = annotations.create({
         documentId,
         parts,
@@ -162,7 +167,7 @@ export function apiCitations(
         note: typeof input.note === "string" ? input.note : null,
         ...(area && { area }),
         unit,
-        ...(around && { around }),
+        ...(storedAround && { around: storedAround }),
         ...cited,
       });
       annotationsChanged(documentId);
