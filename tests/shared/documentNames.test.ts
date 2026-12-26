@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { documentTitle } from "../../src/core/documents/title";
 import {
   displayName,
+  documentAliases,
   fileNameOf,
   looksMachineMade,
   sourceOf,
@@ -210,5 +211,27 @@ describe("Two Documents with one name show where each is (#1507)", () => {
     ],
   ])("%s", (_, documents, expected) => {
     expect(Object.fromEntries(whereShown(documents, twin))).toEqual(expected);
+  });
+});
+
+describe("documentAliases", () => {
+  test("adds the file's name with its extension alongside existing aliases, never for web pages", () => {
+    expect(
+      documentAliases({ name: "Harbour Report", path: "/Users/me/Harbour Report.pdf" }),
+    ).toEqual(["Harbour Report.pdf"]);
+    expect(
+      documentAliases({
+        name: "Q4 Summary",
+        path: "/Users/me/Harbour Report.pdf",
+        aliases: ["Board deck"],
+      }),
+    ).toEqual(["Board deck", "Harbour Report.pdf", "Q4 Summary.pdf"]);
+    expect(
+      documentAliases({
+        name: "Web Article",
+        path: "/data/Web pages/abc.xhtml",
+        web: { address: "https://example.com" },
+      }),
+    ).toBeUndefined();
   });
 });

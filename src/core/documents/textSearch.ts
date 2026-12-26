@@ -72,12 +72,15 @@ export function textSearch(
       );
   const matches: DocumentTextMatch[] = [];
   const seen = new Set<string>();
+  const fallback = new Map<string, ReturnType<typeof ranked>[number]>();
   const phrase = phraseTerm(query);
-  const add = (row: ReturnType<typeof ranked>[number], words: string[][]) => {
-    if (matches.length === limit || seen.has(row.document_id)) return;
-    const { excerpt, highlights } = excerptOf(row.text, words);
-    if (highlights.length === 0 || !holdsNumbers(row.text, words)) return;
+  const pushMatch = (
+    row: ReturnType<typeof ranked>[number],
+    excerpt: string,
+    highlights: DocumentTextMatch["highlights"],
+  ) => {
     seen.add(row.document_id);
+    fallback.delete(row.document_id);
     matches.push({
       documentId: row.document_id,
       passageId: row.passage_id,
@@ -88,9 +91,25 @@ export function textSearch(
       atMs: null,
     });
   };
+  const add = (row: ReturnType<typeof ranked>[number], words: string[][]) => {
+    if (matches.length === limit || seen.has(row.document_id)) return;
+    if (!holdsNumbers(row.text, words)) return;
+    const { excerpt, highlights } = excerptOf(row.text, words);
+    if (highlights.length === 0) {
+      if (!fallback.has(row.document_id)) fallback.set(row.document_id, row);
+      return;
+    }
+    pushMatch(row, excerpt, highlights);
+  };
   if (phrase) for (const row of ranked(termQuery(phrase))) add(row, [phrase]);
   if (matches.length < limit) {
     for (const row of ranked(terms.map(termQuery).join(" AND "))) add(row, terms);
+  }
+  for (const row of fallback.values()) {
+    if (matches.length >= limit) break;
+    if (seen.has(row.document_id)) continue;
+    const { excerpt } = excerptOf(row.text, []);
+    pushMatch(row, excerpt, []);
   }
   return matches;
 }

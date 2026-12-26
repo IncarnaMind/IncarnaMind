@@ -205,4 +205,31 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
     ).toHaveLength(1);
     core.close();
   });
+
+  test("comma numbers, multi-char Chinese prefixes, and line-broken hyphenated words match in keyword search", async () => {
+    const core = startCore(await createTempDataFolder());
+    const sources = await createSourceFolder();
+    await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Figures.txt",
+        "Turnover reached 1,200,000 while tax was 41250.\n",
+      ),
+      await writeSourceFile(sources, "Nanjing.txt", "南京市税务局公布了季度数据。\n"),
+      await writeSourceFile(
+        sources,
+        "Broken.txt",
+        "The study used self-\nreported survey figures.\n",
+      ),
+    ]);
+    const names = async (query: string) =>
+      (await core.searchPassages(query, { mode: "keyword" })).map((p) => p.documentName);
+
+    expect(await names("1200000")).toContain("Figures");
+    expect(await names("41,250")).toContain("Figures");
+    expect(await names("南京")).toContain("Nanjing");
+    expect(await names("税务")).toContain("Nanjing");
+    expect(await names("self-reported")).toContain("Broken");
+    await core.close();
+  });
 });

@@ -59,6 +59,7 @@ import {
   ownThenAll,
   type PagePieces,
   pagePieces,
+  sourceForPieces,
   type TextRuns,
   withPictureLines,
 } from "./pdfPageText";
@@ -990,8 +991,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
           if (cancelled) return;
           const { all } = await pagePieces(pdf, page, scanned.get(page), signatures);
           if (cancelled) return;
-          const items = all.map((piece) => ({ str: piece.text, hasEOL: piece.breakAfter }));
-          const pageMatches = findInPageText(page, { items }, findQuery, found.length);
+          const pageMatches = findInPageText(page, sourceForPieces(all), findQuery, found.length);
           for (const match of pageMatches) found.push(match);
         }
         if (cancelled) return;

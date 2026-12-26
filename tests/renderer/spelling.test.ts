@@ -95,4 +95,47 @@ describe("a correction in a Note", () => {
     correctInNote(editor, "recieve", 19, "receive");
     expect(read(editor)).toEqual(["A much longer First line", "Tides receive light"]);
   });
+
+  // protects=a spelling correction stays in the page's text as typed and never writes into a footnote or over an accented word; fails_when=correctInNote picks a nearer footnote match or overwrites an accented word
+  test("corrects the body word rather than a nearer footnote or an accented word", () => {
+    const editor = note(
+      line(words("First line")),
+      line(
+        words("Lead "),
+        { type: "footnote", content: [words("Note recieve here.")] },
+        words(" body"),
+      ),
+      line(words("Tides recieve light")),
+    );
+    let bodyPos = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === "Tides recieve light") bodyPos = pos + "Tides ".length;
+    });
+    expect(bodyPos).toBeGreaterThan(0);
+    // Insert text before the footnote and body so the footnote's "recieve" moves closer to the old
+    // `bodyPos` than the shifted body "recieve" is.
+    clickIn(editor, "First line");
+    typeText(editor, "Added enough extra words here to shift it ");
+    let fnAfter = -1;
+    let bodyAfter = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === "Note recieve here.") fnAfter = pos + "Note ".length;
+      if (node.isText && node.text === "Tides recieve light") bodyAfter = pos + "Tides ".length;
+    });
+    expect(Math.abs(fnAfter - bodyPos)).toBeLessThan(Math.abs(bodyAfter - bodyPos));
+
+    correctInNote(editor, "recieve", bodyPos, "receive");
+    expect(read(editor)).toEqual([
+      "Added enough extra words here to shift it First line",
+      "Lead ",
+      "Note recieve here.",
+      " body",
+      "Tides receive light",
+    ]);
+
+    // An accented word nearer than the exact typed word is left untouched.
+    const accented = note(line(words("Send résumé now, then resume later.")));
+    correctInNote(accented, "resume", 6, "continue");
+    expect(read(accented)).toEqual(["Send résumé now, then continue later."]);
+  });
 });
