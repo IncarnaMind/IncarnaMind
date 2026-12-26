@@ -1258,8 +1258,8 @@ export const useAppStore = create<AppState>()((set, get) => {
           showNotesOf(lead.mindId);
           await Promise.all([
             startGettingStarted(),
-            preloadAgentsToAsk(lead.mindId, undefined, 150),
-            preloadAgentsToAsk(null, undefined, 150),
+            preloadAgentsToAsk(lead.mindId, undefined, 600),
+            preloadAgentsToAsk(null, undefined, 600),
             waitForExampleDocuments(lead.linkedFolderId),
           ]);
           const opened = await get().changeLayout({

@@ -24,7 +24,7 @@ const EXTRACTING_STATES: ReadonlySet<Document["status"]> = new Set(["queued", "e
  */
 export async function waitForExampleDocuments(
   linkedFolderId: string | null | undefined,
-  timeoutMs = 800,
+  timeoutMs = 2500,
 ): Promise<void> {
   if (!linkedFolderId) return;
   const initial = await core.listDocuments({ linkedFolderId }).catch(() => []);
