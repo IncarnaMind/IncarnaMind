@@ -136,7 +136,9 @@ function partlyChecked(there: View, before: View, after: View | undefined, step?
     if (at >= 0) marked.splice(at, 1);
     return at >= 0;
   });
-  if (!kept || !note.marks.every((each) => known.has(each))) return there;
+  // One a refused write kept from being checked says so.
+  const isKnown = (mark: string) => known.has(mark) || mark.startsWith("not-checked: ");
+  if (!kept || !note.marks.every(isKnown)) return there;
   return { ...there, notes: { ...there.notes, [step.note]: { ...note, marks: had } } };
 }
 

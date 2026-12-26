@@ -986,6 +986,7 @@ export function createLibrary(options: LibraryOptions) {
 
   /** The Folders, events and statuses at the end of a pass. */
   function finish(changes: Changes, scanned: Set<string>): void {
+    announceBack(changes);
     for (const id of changes.folders) if (syncFolders(id)) changes.refolded = true;
     for (const id of scanned) {
       const row = folderRow(id);
