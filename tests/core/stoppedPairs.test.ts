@@ -70,10 +70,10 @@ interface Library {
 
 const { postMessage } = Worker.prototype;
 const cores: Core[] = [];
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   drawn.tell = () => undefined;
-  for (const core of cores.splice(0)) core.close();
+  for (const core of cores.splice(0)) await core.close();
 });
 
 const reader = () => pictureReader(tableLines([["Crane hire", "$315"]])).adapters;
@@ -183,7 +183,7 @@ async function stopIn({ dataDir, path, others }: Library, ...jobs: Job[]): Promi
     return job === "cited" ? new Promise(() => {}) : "keeps";
   });
   await vi.waitFor(() => expect(stopped, jobs.join()).toBe(true), 8_000);
-  core.close();
+  await core.close();
   vi.restoreAllMocks();
   for (const other of others) {
     setRow(

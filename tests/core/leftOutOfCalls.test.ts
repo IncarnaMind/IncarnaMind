@@ -9,6 +9,7 @@ import type { CloudConnect } from "../../src/core/transcription/cloud/socket";
 import { createFakeCloud, createFakeCloudFetch } from "../../src/core/transcription/fakeCloud";
 import { answerEnded } from "../helpers/citations";
 import { createMemoryKeychain, createTempDataFolder } from "../helpers/core";
+import { waitForProcessing } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { scriptedModel } from "../helpers/models";
@@ -124,6 +125,13 @@ async function call(words: Words, isOff: boolean) {
   await until(core, meeting.id, (each) => each.cloud === "soniox");
   record(3000);
   await expect.poll(() => told.join("\n"), { timeout: 20_000 }).toContain(words.keptName);
+  const transcript = await until(
+    core,
+    meeting.id,
+    (each) => each.lines >= 1 && each.documentId !== null,
+  );
+  if (!transcript.documentId) throw new Error("Transcript Document not created.");
+  await waitForProcessing(core, [transcript.documentId]);
   const asked = [];
   for (const text of [words.question, words.question]) {
     const result = await core.askMeetingQuestion({ meetingId: meeting.id, text });

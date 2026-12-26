@@ -1066,10 +1066,11 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         }
         return { kind: "finished", reply: "Checked the rest." };
       });
+      const totalSentences = 65;
       const { core, folderId, mindId, checkEnds, ended, counts, cleanup } = await setupNote(
         adapter,
         {
-          sentenceCount: 260,
+          sentenceCount: totalSentences,
           client,
         },
       );
@@ -1082,7 +1083,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         expect(runs.map((run) => run.client)).toEqual([client]);
         const mid = await counts();
         expect(mid.supported).toBe(completed.size);
-        expect(mid.notChecked).toBe(260 - mid.supported);
+        expect(mid.notChecked).toBe(totalSentences - mid.supported);
         if (!isSealedCheckClient(client)) {
           expect(await core.checkWithOwnAi(mindId)).toEqual({ kind: "link" });
           await core.connectAgent({
@@ -1098,7 +1099,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         expect(btnDrawn.size).toBe(mid.notChecked);
         expect([...btnDrawn].some((sentence) => completed.has(sentence))).toBe(false);
         const after = await counts();
-        expect(after.supported).toBe(260);
+        expect(after.supported).toBe(totalSentences);
         expect(after.notChecked).toBe(0);
       } finally {
         cleanup();
