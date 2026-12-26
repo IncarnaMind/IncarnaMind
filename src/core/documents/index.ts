@@ -2395,7 +2395,7 @@ export function createDocuments(options: DocumentsOptions) {
       // Unlinked: the Units Citations point to stay, so those Citations can still be checked.
       remove: (ids, at) => removeFromIndex(ids, at, options.citedUnits?.(ids) ?? []),
       restore,
-      restored,
+      restored: (ids) => restored(ids, true),
       paused: (linkedFolderId, paused) => {
         const rows = db.all<DocumentRow>(
           `SELECT ${COLUMNS} FROM documents
@@ -2863,8 +2863,11 @@ export function createDocuments(options: DocumentsOptions) {
     }
   }
 
-  /** Picks up Documents `restore` brought back where they were, and announces them. */
-  function restored(ids: readonly string[]): void {
+  /**
+   * Picks up Documents `restore` brought back where they were, and announces them. `looked`: their
+   * files were just looked at.
+   */
+  function restored(ids: readonly string[], looked = false): void {
     const linkedFolders = new Set<string | null>();
     for (const id of ids) {
       const row = find(id);
@@ -2895,17 +2898,16 @@ export function createDocuments(options: DocumentsOptions) {
       if (!embedding.isEmbedding(id)) announce(id, true);
     if (model.isSwitching?.()) coordinator.onRebuildProgress();
     for (const linkedFolderId of linkedFolders) library.documentsChanged(linkedFolderId);
-    const copies = db
-      .all<{ path: string; relative_path: string }>(
-        `SELECT path, relative_path FROM documents
-         WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
-           AND source_kind = 'data-folder' AND relative_path IS NOT NULL`,
+    if (looked) return;
+    // Nothing watched its file while it was deleted: edited or gone since, it says so now.
+    const paths = db
+      .all<{ path: string }>(
+        `SELECT path FROM documents
+         WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
         [JSON.stringify(ids)],
       )
-      .filter((row) => isLegacyCopy(dataDir, pathIn(dataDir, row.relative_path)))
-      .map((row) => row.path);
-    // Builds before #1432 removed the copy at delete: one gone shows missing now, not when opened.
-    if (copies.length > 0) library.check(copies).catch(reportError);
+      .map(({ path }) => path);
+    if (paths.length > 0) library.check(paths).catch(reportError);
   }
 
   return {
