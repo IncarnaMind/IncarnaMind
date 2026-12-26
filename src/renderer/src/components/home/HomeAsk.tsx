@@ -141,7 +141,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
         // Nothing went: the empty Note goes, and the words stay here to send again. Why is said
         // here: no AI may read the new note, or the failure's own notice.
         await discardNote(mindId);
-        if (asked === "none") setRefused(true);
+        if (asked === "none" && !runsInNote) setRefused(true);
         return;
       }
       store.openMind(mindId);

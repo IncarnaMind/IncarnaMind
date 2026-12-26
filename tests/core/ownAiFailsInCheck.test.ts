@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "
 import type { Core } from "../../src/core";
 import type { UsageEventMessage } from "../../src/core/adapters";
 import { CHECK_QUIET_MS, createCheckQuiet } from "../../src/core/agents/ownCheckQuiet";
+import { goesNoFurther } from "../../src/core/agents/ownRunPrompts";
 import type { ProgramQuiet } from "../../src/core/api";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
 import { buildAgentShim, captureLog } from "../helpers/agents";
@@ -64,6 +65,44 @@ describe("a Check the User's own program can't finish (#4995)", { timeout: 90_00
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
+
+  it("tries OpenCode when the ticked Codex does not answer, and does not halt the Note's remaining pages", async () => {
+    const judge = judging({ drawn: [], bytes: [] });
+    const run = runner(judge);
+    const probed: string[] = [];
+    const { core, mindId, ended } = await written(
+      {
+        ...run.adapter,
+        status: async (client) => {
+          probed.push(client);
+          return client === "codex" ? { kind: "unknown" } : { kind: "ready" };
+        },
+      },
+      LINES.slice(0, 2),
+    );
+    try {
+      const [claude] = (await core.getAgents()).pairings;
+      const folderIds = claude?.folderIds ?? [];
+      const { pairing: opencode } = await core.connectAgent({
+        name: "OpenCode",
+        client: "opencode",
+        folderIds,
+        propose: false,
+      });
+      await core.connectAgent({ name: "Codex", client: "codex", folderIds, propose: false });
+      await core.setOwnAiProgram("opencode", true);
+      await core.setOwnAiProgram("codex", true);
+      const start = await core.checkWithOwnAi(mindId);
+      expect(start).toMatchObject({ kind: "started", pairing: { id: opencode.id } });
+      const [end] = await ended();
+      expect(end).toMatchObject({ outcome: "landed", pairingId: opencode.id });
+      expect(probed.slice(0, 2)).toEqual(["codex", "opencode"]);
+      expect(run.runs.map((request) => request.client)).toEqual(["opencode"]);
+      expect(goesNoFurther("no-answer", 0)).toBe(false);
+    } finally {
+      await core.close();
+    }
+  });
 
   // protects=the windows read their lists of AIs again when a program is back on this computer, and aren't told when it goes, which would take a Note's input away as the User types (#5185); fails_when=a Note says its AI can't read it once that AI's program is back, until something else changes, or a look for a program that is gone changes the lists
   it("tells the windows when the program asked is back, not when it has gone", async () => {

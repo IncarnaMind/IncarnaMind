@@ -8,7 +8,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
-import { probeAcp } from "./acpAdapter";
+import { probeAcpResult } from "./acpAdapter";
 import { isolatedHomeEnv, parseWholeSemver } from "./acpManagedSettings";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
@@ -35,6 +35,7 @@ export async function findAntigravity(command = "agy"): Promise<string | null> {
 export type AntigravityVersionResult =
   | { kind: "ok"; version: string }
   | { kind: "absent" }
+  | { kind: "no-answer" }
   | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unsupported"; found?: string };
 
@@ -48,6 +49,7 @@ export async function antigravityVersion(
     ...(signal && { signal }),
   });
   if (result.kind === "absent") return { kind: "absent" };
+  if (result.kind === "no-answer") return { kind: "no-answer" };
   if (result.kind !== "exited" || result.code !== 0) {
     return { kind: "unsupported" };
   }
@@ -69,13 +71,13 @@ export async function antigravityVersion(
  * Verifies `agy acp --disable-telemetry` answers ACP v1 `initialize` with no model call, no
  * session opened, and zero writes to the User's own `~/.gemini`.
  */
-export async function probeAntigravityAcp(
+async function antigravityProbe(
   path: string,
   signal?: AbortSignal,
   notedProcesses?: string,
   scratchRoot?: string,
-): Promise<boolean> {
-  if (!isAbsolute(path)) return false;
+): Promise<"ready" | "unsupported" | "no-answer"> {
+  if (!isAbsolute(path)) return "unsupported";
   let rawScratch: string | null = null;
   try {
     rawScratch = await mkdtemp(join(scratchRoot ?? tmpdir(), "incarnamind-agy-probe-"));
@@ -85,7 +87,7 @@ export async function probeAntigravityAcp(
     const probeTmp = join(scratch, "tmp");
     await mkdir(probeHome, { recursive: true, mode: 0o700 });
     await mkdir(probeTmp, { recursive: true, mode: 0o700 });
-    return await probeAcp({
+    return await probeAcpResult({
       agent: "Antigravity",
       path,
       args: ["acp", "--disable-telemetry"],
@@ -96,12 +98,21 @@ export async function probeAntigravityAcp(
     });
   } catch (error) {
     console.warn("Could not prepare scratch folder for Antigravity ACP probe:", error);
-    return false;
+    return "unsupported";
   } finally {
     if (rawScratch !== null) {
       await rm(rawScratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
     }
   }
+}
+
+export async function probeAntigravityAcp(
+  path: string,
+  signal?: AbortSignal,
+  notedProcesses?: string,
+  scratchRoot?: string,
+): Promise<boolean> {
+  return (await antigravityProbe(path, signal, notedProcesses, scratchRoot)) === "ready";
 }
 
 /** Whether Antigravity on this computer can run Note conversations over ACP v1. */
@@ -113,6 +124,7 @@ export async function antigravityStatus(
 ): Promise<{ status: OwnAiStatus; version?: string }> {
   const version = await antigravityVersion(path, signal);
   if (version.kind === "absent") return { status: { kind: "missing" } };
+  if (version.kind === "no-answer") return { status: { kind: "unknown" } };
   if (version.kind === "too-old") {
     return { status: { kind: "too-old", found: version.found, lowest: version.lowest } };
   }
@@ -122,7 +134,9 @@ export async function antigravityStatus(
     );
     return { status: { kind: "unsupported" } };
   }
-  if (!(await probeAntigravityAcp(path, signal, notedProcesses, scratchRoot))) {
+  const probe = await antigravityProbe(path, signal, notedProcesses, scratchRoot);
+  if (probe === "no-answer") return { status: { kind: "unknown" } };
+  if (probe !== "ready") {
     console.info(`Antigravity ${version.version} has no working ACP server here.`);
     return { status: { kind: "unsupported" } };
   }

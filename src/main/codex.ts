@@ -217,7 +217,9 @@ async function prepareProviderLaunch(
   folder: Folder,
   path: string,
   signal: AbortSignal,
-): Promise<ProviderLaunch | "managed-settings" | "settings-invalid" | "check-unsupported"> {
+): Promise<
+  ProviderLaunch | "managed-settings" | "settings-invalid" | "check-unsupported" | "no-answer"
+> {
   if (!needsProviderConfigFile(userProvider)) {
     return {
       args: userProvider.model ? ["-c", `model=${toml(userProvider.model)}`] : [],
@@ -233,6 +235,7 @@ async function prepareProviderLaunch(
   // provider settings in argv or falling back to OpenAI.
   if (userProvider.provider?.requires_openai_auth === true && !environment.OPENAI_API_KEY) {
     const login = await short(path, ["login", "status"], { signal });
+    if (login.kind === "no-answer") return "no-answer";
     console.info(
       "Codex custom provider requires OpenAI account sign-in and cannot run in an isolated temp CODEX_HOME.",
     );
@@ -319,6 +322,7 @@ export async function codexStatus(
 ): Promise<OwnAiStatus> {
   const version = await short(path, ["--version"]);
   if (version.kind === "absent") return { kind: "missing" };
+  if (version.kind === "no-answer") return { kind: "unknown" };
   const found = version.kind === "exited" ? version.out.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
   if (version.kind !== "exited" || version.code !== 0 || !found) {
     console.info("Codex gave no version, so it runs no check here; the check goes by its link.");
@@ -355,8 +359,8 @@ export async function codexStatus(
     }
     return { kind: "signed-out" };
   }
-  console.info("Codex didn't say whether it is signed in; the check goes by its link.");
-  return { kind: "unsupported" };
+  console.info("Codex didn't say whether it is signed in.");
+  return { kind: "unknown" };
 }
 
 /** Removes the folders of runs whose app is gone: Codex's log database in one holds Note text. */
@@ -447,12 +451,13 @@ async function readBundledModels(
   path: string,
   folder: Folder,
   signal: AbortSignal,
-): Promise<Record<string, unknown>[] | null> {
+): Promise<Record<string, unknown>[] | "no-answer" | null> {
   const printed = await short(path, ["debug", "models", "--bundled"], {
     env: { CODEX_HOME: folder.codexHome },
     cwd: folder.work,
     signal,
   });
+  if (printed.kind === "no-answer") return "no-answer";
   if (printed.kind !== "exited" || printed.code !== 0) return null;
   try {
     return modelsOf(JSON.parse(printed.stdout));
@@ -607,7 +612,7 @@ async function preflight(
   signal: AbortSignal,
   /** What must be in what it would send, besides. */
   holding?: string,
-): Promise<boolean> {
+): Promise<"ready" | "unsupported" | "no-answer"> {
   const expected = [
     ...RESOURCE_TOOLS.map((tool) => `functions.${tool}`),
     ...tools.map((tool) => `mcp__${SERVER}.${tool}`),
@@ -633,25 +638,27 @@ async function preflight(
           signal,
         },
       );
+      if (printed.kind === "no-answer") return "no-answer" as const;
       if (printed.kind !== "exited" || printed.code !== 0) return null;
       if (holding !== undefined && !sendsText(printed.stdout, holding)) holds = false;
       return toolsOffered(printed.stdout);
     }),
   );
+  if (offered.includes("no-answer")) return "no-answer";
   const unexpected = offered.find(
     (names) => names === null || JSON.stringify([...names].sort()) !== JSON.stringify(expected),
   );
-  if (unexpected === undefined && holds) return true;
-  if (signal.aborted) return false;
+  if (unexpected === undefined && holds) return "ready";
+  if (signal.aborted) return "unsupported";
   if (unexpected === undefined || holding !== undefined) {
     console.info("Codex didn't take a check's rules from its folder; its pages bring them.");
-    return false;
+    return "unsupported";
   }
   console.info(
     "Codex's preflight didn't list the check's Tools alone; the check goes by its link. It listed:",
     unexpected === null ? "(nothing it could read)" : [...unexpected].sort().join(" "),
   );
-  return false;
+  return "unsupported";
 }
 
 export interface CodexRun {
@@ -701,6 +708,7 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
     run.signal.throwIfAborted();
     const models = await readBundledModels(run.path, folder, run.signal);
     run.signal.throwIfAborted();
+    if (models === "no-answer") return { kind: "failed", reason: "no-answer" };
     if (!models) {
       console.info("Codex gave no model catalog IncarnaMind can read; the check goes by its link.");
       return { kind: "failed", reason: "unsupported" };
@@ -747,21 +755,23 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
       );
     let text = run.instructions;
     let instructions = instructionsGiven(text);
-    let offered = false;
+    let offered: "ready" | "unsupported" | "no-answer" = "unsupported";
     if (run.rules) {
       const whole = instructionsWithRules(run.instructions, run.rules);
       const inFolder = await instructionsInFolder(folder.work, whole);
       offered = await offers(inFolder, whole);
       run.signal.throwIfAborted();
-      if (offered) {
+      if (offered === "no-answer") return { kind: "failed", reason: "no-answer" };
+      if (offered === "ready") {
         text = whole;
         instructions = inFolder;
         run.rules.held();
       }
     }
-    offered ||= await offers(instructions);
+    if (offered !== "ready") offered = await offers(instructions);
     run.signal.throwIfAborted();
-    if (!offered) {
+    if (offered === "no-answer") return { kind: "failed", reason: "no-answer" };
+    if (offered !== "ready") {
       return {
         kind: "failed",
         reason: providerLaunch.useTempCodexHome ? "check-unsupported" : "unsupported",

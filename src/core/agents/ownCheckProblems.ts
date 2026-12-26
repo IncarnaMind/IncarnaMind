@@ -8,6 +8,7 @@ export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   billing: "billing",
   "org-plan-off": "org-plan-off",
   timeout: "timeout",
+  "no-answer": "no-answer",
   isolation: "isolation",
   "lost-conversation": "failed",
   stalled: "stalled",

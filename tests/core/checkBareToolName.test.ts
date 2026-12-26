@@ -9,6 +9,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiCheckEnd } from "../../src/core/api";
+import * as agentCommand from "../../src/main/agentCommand";
 import { createScrubber } from "../../src/main/crashScrubber";
 import {
   createFileLogger,
@@ -98,8 +99,10 @@ async function connected(client: Program) {
   }
   shell.PATH = bin;
   shell.HOME = home;
+  const starts: string[][] = [];
   launch.mockImplementation(
     async (path: string, args: string[], options: { cwd?: string; env?: object }) => {
+      starts.push(args);
       expect(basename(path, ".cmd")).toBe(program.command);
       const child = spawn(
         process.execPath,
@@ -205,10 +208,38 @@ async function connected(client: Program) {
     editor.doc.destroy();
     return { end, marks, record, log };
   };
-  return { checked, program };
+  return { checked, program, core, harbour, pairing, modeFile, ends, starts };
 }
 
 const CLIENTS = Object.keys(PROGRAMS) as Program[];
+
+it("a Check whose Codex preflight does not answer can be tried again", async () => {
+  const { core, harbour, pairing, modeFile, ends, starts } = await connected("codex");
+  const short = agentCommand.short;
+  const spy = vi
+    .spyOn(agentCommand, "short")
+    .mockImplementation((path, args, options) =>
+      short(path, args, args[1] === "prompt-input" ? { ...options, timeoutMs: 500 } : options),
+    );
+  onTestFinished(() => spy.mockRestore());
+  await writeFile(modeFile, "slow-preflight");
+  const mind = await core.createMind({ title: "Tide notes", folderId: harbour.id });
+  const editor = await connectToMind(core, mind.id);
+  writeMind(editor, [note(SPRING)]);
+  await editor.settled();
+  const first = await core.checkWithOwnAi(mind.id, pairing.id);
+  expect(first).toMatchObject({ kind: "problem", problem: "no-answer" });
+  expect(ends).toHaveLength(0);
+  expect(starts.filter((args) => args[0] === "exec")).toHaveLength(0);
+  expect(starts.filter((args) => args[1] === "prompt-input")).toHaveLength(1);
+  spy.mockRestore();
+  await writeFile(modeFile, "check");
+  expect((await core.checkWithOwnAi(mind.id, pairing.id)).kind).toBe("started");
+  await vi.waitFor(() => expect(ends).toHaveLength(1), { timeout: 30_000 });
+  expect(ends[0]).toMatchObject({ outcome: "landed" });
+  editor.doc.destroy();
+  await core.close();
+}, 60_000);
 
 // protects=a model that names report_check without its prefix once, which its program refuses as a tool it doesn't have, then calls it by its right name, lands the same marks as a model that named it right the first time, and the slip is written down by name and count in the run's own record and the log, never the Note's words (#4348); fails_when=the slip of a name ends a Check that would have landed, its marks differ, or it goes unrecorded
 it.each(CLIENTS)(

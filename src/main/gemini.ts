@@ -7,8 +7,8 @@ import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
-import { probeAcp } from "./acpAdapter";
 import { isolatedHomeEnv, parseWholeSemver } from "./acpManagedSettings";
+import { probeAcp } from "./acpProbe";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 

@@ -95,6 +95,7 @@ export const goesNoFurther = (failed: OwnAiFailure | null, refusedPages: number)
 export const refusedBySafety = (end: OwnAiEnd): boolean =>
   end.kind === "failed" && end.reason === "safety";
 export const RETRY_OTHER_PROGRAM = new Set([
+  "no-answer",
   "check-unsupported",
   "managed-settings",
   "bad-config",
