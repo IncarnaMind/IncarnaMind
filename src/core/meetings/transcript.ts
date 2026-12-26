@@ -345,7 +345,12 @@ export function createTranscripts(options: TranscriptsOptions) {
    * Stop hadn't done yet is left for the next one.
    */
   function reopen(state: State, offsetMs?: number): boolean {
-    if (!transcriptFiles.reopenTranscript(state, vttPath(state.meetingId), offsetMs)) return false;
+    const roomBeforeMs = hasCallAudio(state)
+      ? undefined
+      : (offsetMs ?? Math.max(state.doneMs, state.cues.at(-1)?.endMs ?? 0));
+    if (!transcriptFiles.reopenTranscript(state, vttPath(state.meetingId), roomBeforeMs)) {
+      return false;
+    }
     persist(state);
     log.info("transcript.reopened", { meetingId: state.meetingId, lines: state.cues.length });
     return true;
@@ -497,7 +502,7 @@ export function createTranscripts(options: TranscriptsOptions) {
   function heardCall(state: State): void {
     if (state.callHeard || state.memo) return;
     state.callHeard = true;
-    const fromMs = state.keepSpeakersBeforeMs ?? 0;
+    const fromMs = state.roomBeforeMs ?? 0;
     for (const cue of state.cues) if (cue.startMs >= fromMs) cue.speaker = SPEAKER_ME;
     for (const heard of state.partials.values()) heard.speaker = SPEAKER_ME;
     persist(state);
@@ -1374,8 +1379,8 @@ export function createTranscripts(options: TranscriptsOptions) {
         range.toMs,
         Math.max(...toTranscribe.map((part) => part.offsetMs + part.durationMs)),
       );
-      // No chunk crosses the edge of a stretch the microphone was paused, or a Stop/Resume speaker boundary.
-      const boundary = state.keepSpeakersBeforeMs;
+      // No chunk crosses the edge of a stretch the microphone was paused, or a Stop/Resume room boundary.
+      const boundary = state.roomBeforeMs;
       const edges = [
         ...pauses.flatMap((pause) => [pause.fromMs, pause.toMs]),
         ...(boundary ? [boundary] : []),
@@ -1429,7 +1434,7 @@ export function createTranscripts(options: TranscriptsOptions) {
               speaker: () =>
                 speakerOf(
                   source,
-                  state.callHeard === true && audio.atMs >= (state.keepSpeakersBeforeMs ?? 0),
+                  state.callHeard === true && audio.atMs >= (state.roomBeforeMs ?? 0),
                   state.memo,
                 ),
               ...(again && { again }),
@@ -1612,7 +1617,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     const pass = options.speakers;
     if (!pass || state.separating || closed) return;
     const call = hasCallAudio(state);
-    const cuesForPass = cuesToSeparate(state.cues, call, state.keepSpeakersBeforeMs);
+    const cuesForPass = cuesToSeparate(state.cues, call, state.roomBeforeMs);
     if (
       !state.savedPath ||
       options.audioDeleted(state.meetingId) ||

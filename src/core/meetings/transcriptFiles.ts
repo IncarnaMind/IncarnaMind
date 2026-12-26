@@ -50,8 +50,8 @@ export interface SavedTranscript {
   speakers?: "due" | "done" | "failed";
   /** The computer's sound has had sound in it. */
   callHeard?: boolean;
-  /** Lines starting before this time came from a stopped recording and keep who said them. */
-  keepSpeakersBeforeMs?: number;
+  /** Lines starting before this time came from a stopped room recording (no computer sound) and keep who said them. */
+  roomBeforeMs?: number;
 }
 
 type Reopening = {
@@ -61,8 +61,7 @@ type Reopening = {
   finishing: Promise<void> | null;
   separating: Promise<void> | null;
   speakers?: SavedTranscript["speakers"];
-  keepSpeakersBeforeMs?: number;
-  doneMs: number;
+  roomBeforeMs?: number;
   problem: TranscriptProblem | null;
   state: TranscriptState;
   cues: readonly Cue[];
@@ -81,15 +80,14 @@ export function refuseUnreadable(
   return true;
 }
 
-export function reopenTranscript(state: Reopening, path: string, offsetMs?: number): boolean {
+export function reopenTranscript(state: Reopening, path: string, roomBeforeMs?: number): boolean {
   if (!canReopenTranscript(state, path)) return false;
   state.reopened++;
   state.savedPath = null;
   state.finishing = null;
   state.separating = null;
   delete state.speakers;
-  const boundary = offsetMs ?? Math.max(state.doneMs, state.cues.at(-1)?.endMs ?? 0);
-  if (boundary > (state.keepSpeakersBeforeMs ?? 0)) state.keepSpeakersBeforeMs = boundary;
+  if (roomBeforeMs && roomBeforeMs > (state.roomBeforeMs ?? 0)) state.roomBeforeMs = roomBeforeMs;
   state.problem = null;
   state.state = state.cues.length > 0 ? "behind" : "waiting";
   return true;
@@ -141,7 +139,7 @@ type Persistable = {
   voices?: Record<string, number>;
   speakers?: SavedTranscript["speakers"];
   callHeard?: boolean;
-  keepSpeakersBeforeMs?: number;
+  roomBeforeMs?: number;
 };
 
 export function persistTranscriptState(
@@ -163,7 +161,7 @@ export function persistTranscriptState(
     ...(state.voices && { voices: state.voices }),
     ...(state.speakers && { speakers: state.speakers }),
     ...(state.callHeard && { callHeard: true }),
-    ...(state.keepSpeakersBeforeMs && { keepSpeakersBeforeMs: state.keepSpeakersBeforeMs }),
+    ...(state.roomBeforeMs && { roomBeforeMs: state.roomBeforeMs }),
   };
   try {
     writeTranscriptFile(folder, join(folder, `${state.meetingId}.json`), JSON.stringify(saved));

@@ -91,8 +91,8 @@ describe("earlier stopped lines keep their speakers when a room Meeting resumes 
 
       const stateJson = JSON.parse(
         readFileSync(join(dataDir, "Transcripts", `${meeting.id}.json`), "utf8"),
-      ) as { keepSpeakersBeforeMs?: number };
-      expect(stateJson.keepSpeakersBeforeMs).toBe(6 * SECOND);
+      ) as { roomBeforeMs?: number };
+      expect(stateJson.roomBeforeMs).toBe(6 * SECOND);
     } finally {
       await recording.core.close();
     }
@@ -222,7 +222,7 @@ describe("earlier stopped lines keep their speakers when a room Meeting resumes 
     }
   });
 
-  // protects=restarting mid-recording after a Stop and Resume keeps the earlier stopped recording's speakers while still renaming the resumed recording's pre-call lines to Me; fails_when=the restart clears keepSpeakersBeforeMs or stops renaming the resumed recording's own pre-call lines
+  // protects=restarting mid-recording after a Stop and Resume keeps the earlier stopped recording's speakers while still renaming the resumed recording's pre-call lines to Me; fails_when=the restart clears roomBeforeMs or stops renaming the resumed recording's own pre-call lines
   test("a restart mid-resumed-recording keeps earlier stopped lines and renames the resumed recording's pre-call lines", async () => {
     const dataDir = await createTempDataFolder();
     const clock = manualClock();
@@ -263,18 +263,18 @@ describe("earlier stopped lines keep their speakers when a room Meeting resumes 
     }
   });
 
-  // protects=state files without keepSpeakersBeforeMs behave as today and state files with keepSpeakersBeforeMs or unknown fields load cleanly without migration; fails_when=missing or extra fields break reading or change existing behavior
-  test("state files without keepSpeakersBeforeMs and state files with extra fields read cleanly", async () => {
+  // protects=state files without roomBeforeMs behave as today and state files with roomBeforeMs or unknown fields load cleanly without migration; fails_when=missing or extra fields break reading or change existing behavior
+  test("state files without roomBeforeMs and state files with extra fields read cleanly", async () => {
     const folder = await createTempDataFolder();
     writeFileSync(
       join(folder, "older.json"),
       JSON.stringify({ documentId: null, doneMs: 4000, pending: [], savedPath: null }),
     );
     const older = readTranscriptFiles(folder, "older");
-    expect(older.saved.keepSpeakersBeforeMs).toBeUndefined();
+    expect(older.saved.roomBeforeMs).toBeUndefined();
     expect(older.saved.doneMs).toBe(4000);
 
-    // Simulating an older app reading a state file with keepSpeakersBeforeMs (or an extra field):
+    // Simulating an older app reading a state file with roomBeforeMs (or an extra field):
     // readTranscriptFiles parses and spreads JSON without rejecting unknown fields.
     writeFileSync(
       join(folder, "newer.json"),
@@ -283,16 +283,16 @@ describe("earlier stopped lines keep their speakers when a room Meeting resumes 
         doneMs: 8000,
         pending: [],
         savedPath: null,
-        keepSpeakersBeforeMs: 6000,
+        roomBeforeMs: 6000,
         futureField: { ignored: true },
       }),
     );
     const newer = readTranscriptFiles(folder, "newer");
     expect(newer.saved.doneMs).toBe(8000);
-    expect(newer.saved.keepSpeakersBeforeMs).toBe(6000);
+    expect(newer.saved.roomBeforeMs).toBe(6000);
   });
 
-  // protects=when a merged pending catch-up range spans a Stop/Resume boundary (e.g. engine failed during both stretches), catch-up keeps room labels before keepSpeakersBeforeMs and labels resumed microphone lines Me; fails_when=the whole catch-up stream takes the first audio timestamp's speaker
+  // protects=when a merged pending catch-up range spans a Stop/Resume boundary (e.g. engine failed during both stretches), catch-up keeps room labels before roomBeforeMs and labels resumed microphone lines Me; fails_when=the whole catch-up stream takes the first audio timestamp's speaker
   test("merged catch-up spanning Stop and Resume keeps earlier room labels and labels resumed microphone Me", async () => {
     const dataDir = await createTempDataFolder();
     let failing = true;
@@ -333,6 +333,198 @@ describe("earlier stopped lines keep their speakers when a room Meeting resumes 
       expect(afterBoundary.every((cue) => cue.speaker === "Me" || cue.speaker === "Them")).toBe(
         true,
       );
+    } finally {
+      await recording.core.close();
+    }
+  });
+
+  // protects=a call stopped and resumed before its speaker pass finishes tells apart all other-side lines from 0 s on after the second Stop; fails_when=a boundary set on the call's Stop leaves the first stretch's lines stuck as Them
+  test("a call stopped and resumed before its voices are told apart still separates all other-side lines from 0 s on", async () => {
+    const dataDir = await createTempDataFolder();
+    const base = fakeSeparator().separator;
+    let calls = 0;
+    let release = () => {};
+    const recording = await transcribingCore(dataDir, {
+      capture: { systemAudio: true },
+      speakerSeparator: {
+        separate: async (input) => {
+          calls++;
+          if (calls === 1) {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            return [];
+          }
+          return base.separate(input);
+        },
+      },
+    });
+    try {
+      const meeting = await recording.core.createMeeting();
+      await recording.core.startMeeting({ meetingId: meeting.id });
+      pushCall(recording, 8 * SECOND);
+      await until(recording.core, meeting.id, ({ lines }) => lines >= 2);
+      await recording.core.stopMeeting(meeting.id);
+      await until(
+        recording.core,
+        meeting.id,
+        ({ state, separating }) => state === "saved" && separating,
+      );
+      for (let i = 0; calls === 0 && i < 500; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await recording.core.resumeMeeting(meeting.id);
+      release();
+      pushCall(recording, 8 * SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(
+        recording.core,
+        meeting.id,
+        ({ state, separating }) => state === "saved" && !separating,
+      );
+
+      const told = await toldCues(recording.core, meeting.id);
+      const beforeStopTheirs = told.filter(
+        (cue) => cue.startMs < 8 * SECOND && cue.speaker !== "Me",
+      );
+      const afterStopTheirs = told.filter(
+        (cue) => cue.startMs >= 8 * SECOND && cue.speaker !== "Me",
+      );
+      expect(beforeStopTheirs.length).toBeGreaterThanOrEqual(2);
+      expect(afterStopTheirs.length).toBeGreaterThanOrEqual(2);
+      expect(
+        beforeStopTheirs.every((cue) => cue.speaker === "Speaker 1" || cue.speaker === "Speaker 2"),
+      ).toBe(true);
+      expect(
+        afterStopTheirs.every((cue) => cue.speaker === "Speaker 1" || cue.speaker === "Speaker 2"),
+      ).toBe(true);
+      const stateJson = JSON.parse(
+        readFileSync(join(dataDir, "Transcripts", `${meeting.id}.json`), "utf8"),
+      ) as { roomBeforeMs?: number };
+      expect(stateJson.roomBeforeMs).toBeUndefined();
+    } finally {
+      await recording.core.close();
+    }
+  });
+
+  // protects=a call whose engine failed across Stop and Resume labels all microphone lines Me on Retry; fails_when=a boundary set on the call's Stop labels the first stretch's microphone lines as Speaker ?
+  test("a call whose engine failed across Stop and Resume labels all microphone lines Me on Retry", async () => {
+    const dataDir = await createTempDataFolder();
+    let failing = true;
+    const { createFakeSpeechEngine } = await import("../../src/core/transcription/fake");
+    const recording = await transcribingCore(dataDir, {
+      capture: { systemAudio: true },
+      engineFactory: async () => {
+        if (failing) throw new Error("Engine unavailable.");
+        return createFakeSpeechEngine();
+      },
+    });
+    try {
+      const meeting = await recording.core.createMeeting();
+      await recording.core.startMeeting({ meetingId: meeting.id });
+      pushCall(recording, 6 * SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(recording.core, meeting.id, ({ problem }) => problem?.kind === "engine");
+      await recording.core.resumeMeeting(meeting.id);
+      pushCall(recording, 6 * SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(recording.core, meeting.id, ({ problem }) => problem?.kind === "engine");
+
+      failing = false;
+      await recording.core.retryTranscript(meeting.id);
+      await until(recording.core, meeting.id, ({ state }) => state === "saved");
+
+      const all = await savedCues(recording.core, meeting.id);
+      const firstStretch = all.filter((cue) => cue.startMs < 6 * SECOND);
+      expect(firstStretch.some((cue) => cue.speaker === "Me")).toBe(true);
+      expect(firstStretch.some((cue) => cue.speaker === "Them")).toBe(true);
+      expect(all.every((cue) => cue.speaker === "Me" || cue.speaker === "Them")).toBe(true);
+      const stateJson = JSON.parse(
+        readFileSync(join(dataDir, "Transcripts", `${meeting.id}.json`), "utf8"),
+      ) as { roomBeforeMs?: number };
+      expect(stateJson.roomBeforeMs).toBeUndefined();
+    } finally {
+      await recording.core.close();
+    }
+  });
+
+  // protects=room, Stop, call, Stop, call keeps the room boundary at the first Stop instead of advancing it over the first call stretch; fails_when=the second Resume advances the boundary past the first call stretch and prevents its voices from being told apart
+  test("room, Stop, call, Stop, call keeps the first room boundary and separates both call stretches", async () => {
+    const dataDir = await createTempDataFolder();
+    const base = fakeSeparator().separator;
+    let calls = 0;
+    let release = () => {};
+    const recording = await transcribingCore(dataDir, {
+      capture: { systemAudio: true },
+      speakerSeparator: {
+        separate: async (input) => {
+          calls++;
+          if (calls === 1) return [];
+          if (calls === 2) {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            return [];
+          }
+          return base.separate(input);
+        },
+      },
+    });
+    try {
+      const meeting = await recording.core.createMeeting();
+      await recording.core.startMeeting({ meetingId: meeting.id });
+      pushRoom(recording, 6 * SECOND);
+      await until(recording.core, meeting.id, ({ lines }) => lines >= 2);
+      await recording.core.stopMeeting(meeting.id);
+      await until(
+        recording.core,
+        meeting.id,
+        ({ state, separating }) => state === "saved" && !separating,
+      );
+
+      await recording.core.resumeMeeting(meeting.id);
+      pushCall(recording, 8 * SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(
+        recording.core,
+        meeting.id,
+        ({ state, separating }) => state === "saved" && separating,
+      );
+      for (let i = 0; calls < 2 && i < 500; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await recording.core.resumeMeeting(meeting.id);
+      release();
+      pushCall(recording, 8 * SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(
+        recording.core,
+        meeting.id,
+        ({ state, separating }) => state === "saved" && !separating,
+      );
+
+      const told = await toldCues(recording.core, meeting.id);
+      const roomPart = told.filter((cue) => cue.startMs < 6 * SECOND);
+      const firstCallTheirs = told.filter(
+        (cue) => cue.startMs >= 6 * SECOND && cue.startMs < 14 * SECOND && cue.speaker !== "Me",
+      );
+      const secondCallTheirs = told.filter(
+        (cue) => cue.startMs >= 14 * SECOND && cue.speaker !== "Me",
+      );
+      expect(roomPart.length).toBeGreaterThanOrEqual(2);
+      expect(roomPart.every((cue) => cue.speaker === "Speaker ?")).toBe(true);
+      expect(firstCallTheirs.length).toBeGreaterThanOrEqual(2);
+      expect(secondCallTheirs.length).toBeGreaterThanOrEqual(2);
+      expect(
+        firstCallTheirs.every((cue) => cue.speaker === "Speaker 1" || cue.speaker === "Speaker 2"),
+      ).toBe(true);
+      expect(
+        secondCallTheirs.every((cue) => cue.speaker === "Speaker 1" || cue.speaker === "Speaker 2"),
+      ).toBe(true);
+      const stateJson = JSON.parse(
+        readFileSync(join(dataDir, "Transcripts", `${meeting.id}.json`), "utf8"),
+      ) as { roomBeforeMs?: number };
+      expect(stateJson.roomBeforeMs).toBe(6 * SECOND);
     } finally {
       await recording.core.close();
     }
