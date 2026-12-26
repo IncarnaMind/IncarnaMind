@@ -92,6 +92,7 @@ test("a clause added after a check asks for a new check", async () => {
     const mark = note.locator('[data-testid="claim-mark"]');
     await expect(mark).toHaveAttribute("data-check", "supported");
     await pointAndClick(window, note.locator(".ProseMirror p").first());
+    await focusSettled(window, note.locator(".ProseMirror"));
     await window.keyboard.press("End");
     await window.keyboard.press("Enter");
     await window.keyboard.type("Clause 4: Fees are due in April.");

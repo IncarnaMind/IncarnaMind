@@ -44,6 +44,15 @@ type Reopening = {
 export const canReopenTranscript = (state: Reopening, path: string): boolean =>
   !state.unreadable && (state.savedPath === null || state.savedPath === path);
 
+export function refuseUnreadable(
+  state: Pick<Reopening, "unreadable" | "state" | "problem">,
+): boolean {
+  if (!state.unreadable) return false;
+  state.state = "failed";
+  state.problem = { kind: "save", message: "" };
+  return true;
+}
+
 export function reopenTranscript(state: Reopening, path: string): boolean {
   if (!canReopenTranscript(state, path)) return false;
   state.reopened++;
@@ -88,7 +97,7 @@ export function writeTranscriptFile(folder: string, path: string, data: string):
 }
 
 /** Tries an unreadable Transcript again, keeping its recovery work when it can be read. */
-export function readForResume<T extends { unreadable: boolean; pending: Range[] }>(
+export function readForResume<T extends { unreadable: boolean; pending: Range[]; doneMs: number }>(
   meetingId: string,
   states: Map<string, T>,
   load: (id: string, files?: ReturnType<typeof readTranscriptFiles>) => T,
@@ -106,6 +115,10 @@ export function readForResume<T extends { unreadable: boolean; pending: Range[] 
   }
   states.delete(meetingId);
   const loaded = load(meetingId, files);
-  loaded.pending = state.pending.reduce(addRange, loaded.pending);
+  loaded.pending = state.pending.reduce(
+    (pending, range) =>
+      addRange(pending, { ...range, fromMs: Math.max(range.fromMs, loaded.doneMs) }),
+    loaded.pending,
+  );
   return loaded;
 }

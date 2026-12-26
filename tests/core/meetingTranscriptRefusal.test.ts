@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { readVtt } from "../../src/core/documents/formats/vtt";
+import { readForResume } from "../../src/core/meetings/transcriptFiles";
+import { createFakeSpeechEngine } from "../../src/core/transcription/fake";
 import { createTempDataFolder } from "../helpers/core";
-import { audioPartsOf, transcribingCore, until } from "../helpers/transcription";
+import { audioPartsOf, transcribingCore, transcriptOf, until } from "../helpers/transcription";
 
 const refusal = vi.hoisted(() => ({ path: "" }));
 vi.mock("node:fs", async (importOriginal) => {
@@ -23,6 +25,115 @@ afterEach(() => {
 });
 
 describe("a Transcript the disk could not read", { timeout: 60_000 }, () => {
+  // protects=Retry while recording retains the live Transcript owner and its audio, with the earlier files untouched until Stop; fails_when=retry replaces the live state or drops the speech recorded afterwards.
+  test("retry while recording leaves the unreadable Transcript in place", async () => {
+    const dataDir = await createTempDataFolder();
+    let failing = true;
+    const recording = await transcribingCore(dataDir, {
+      engineFactory: async () => {
+        if (failing) throw new Error("The engine could not start.");
+        return createFakeSpeechEngine();
+      },
+    });
+    const meeting = await recording.core.createMeeting();
+    const folder = join(dataDir, "Transcripts");
+    mkdirSync(folder, { recursive: true });
+    const json = join(folder, `${meeting.id}.json`);
+    const vtt = join(folder, `${meeting.id}.vtt`);
+    const original = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nEarlier words.\n\n";
+    writeFileSync(
+      json,
+      JSON.stringify({ documentId: null, doneMs: 1000, pending: [], savedPath: null }),
+    );
+    writeFileSync(vtt, original);
+    refusal.path = json;
+    await recording.core.startMeeting({ meetingId: meeting.id });
+    recording.record(4000);
+    await until(recording.core, meeting.id, ({ problem }) => problem?.kind === "engine");
+    refusal.path = "";
+    failing = false;
+    const retried = await recording.core.retryTranscript(meeting.id);
+    expect(retried.transcript?.state).not.toBe("waiting");
+    await until(recording.core, meeting.id, ({ state }) => state === "live");
+    recording.record(6000);
+    await until(recording.core, meeting.id, ({ lines }) => lines >= 2);
+    expect(readFileSync(vtt, "utf8")).toBe(original);
+    await recording.core.stopMeeting(meeting.id);
+    await recording.core.retryTranscript(meeting.id);
+    const saved = await until(recording.core, meeting.id, ({ state }) => state === "saved");
+    const cues = readVtt(readFileSync(saved.savedPath as string, "utf8")).cues;
+    expect(cues[0]?.text).toBe("Earlier words.");
+    expect(cues.some(({ startMs }) => startMs >= 4000)).toBe(true);
+    expect(audioPartsOf(dataDir, meeting.id)).not.toHaveLength(0);
+    recording.core.close();
+  });
+
+  // protects=the restored progress trims provisional recovery audio while its own pending stretches stay; fails_when=finished audio is transcribed again or saved pending work disappears.
+  test("recovery waits only past restored progress and keeps saved pending work", async () => {
+    const folder = await createTempDataFolder();
+    writeFileSync(
+      join(folder, "meeting.json"),
+      JSON.stringify({
+        documentId: null,
+        doneMs: 4000,
+        pending: [{ fromMs: 1000, toMs: 2000 }],
+        savedPath: null,
+      }),
+    );
+    const old = { unreadable: true, pending: [{ fromMs: 0, toMs: 6000 }], doneMs: 0 };
+    const states = new Map([["meeting", old]]);
+    const load = (
+      id: string,
+      files?: ReturnType<
+        typeof import("../../src/core/meetings/transcriptFiles").readTranscriptFiles
+      >,
+    ) => {
+      const state = states.get(id);
+      if (state) return state;
+      if (!files) throw new Error("No files.");
+      const loaded = {
+        unreadable: false,
+        pending: files.saved.pending,
+        doneMs: files.saved.doneMs,
+      };
+      states.set(id, loaded);
+      return loaded;
+    };
+    const loaded = readForResume("meeting", states, load, folder, () => {});
+    expect(loaded.pending).toEqual([
+      { fromMs: 1000, toMs: 2000 },
+      { fromMs: 4000, toMs: 6000 },
+    ]);
+  });
+
+  // protects=a stopped Transcript unreadable at startup shows a problem and finishes by ordinary Retry once readable; fails_when=it looks as though it is waiting or Retry leaves it unfinished.
+  test("an unreadable stopped Transcript shows a problem and finishes on retry", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = await transcribingCore(dataDir);
+    const meeting = await first.core.createMeeting();
+    await first.core.startMeeting({ meetingId: meeting.id });
+    first.record(6000);
+    await until(first.core, meeting.id, ({ lines }) => lines >= 2);
+    await first.core.stopMeeting(meeting.id);
+    await until(first.core, meeting.id, ({ state }) => state === "saved");
+    first.core.close();
+    const json = join(dataDir, "Transcripts", `${meeting.id}.json`);
+    const saved = JSON.parse(readFileSync(json, "utf8"));
+    writeFileSync(
+      json,
+      JSON.stringify({ ...saved, savedPath: null, pending: [{ fromMs: 4000, toMs: 6000 }] }),
+    );
+    refusal.path = json;
+    const second = await transcribingCore(dataDir);
+    expect(await transcriptOf(second.core, meeting.id)).toMatchObject({
+      state: "failed",
+      problem: { kind: "save" },
+    });
+    refusal.path = "";
+    await second.core.retryTranscript(meeting.id);
+    await until(second.core, meeting.id, ({ state }) => state === "saved");
+    second.core.close();
+  });
   // protects=Resume after a pause refuses an unreadable Transcript without changing either file or recording, then reads it again on the next press and keeps both stretches and their audio; fails_when=either file is replaced or the next press is refused after the disk is readable.
   test.each(["vtt", "json"])(
     "a refused %s is left alone and the next Resume keeps its lines",

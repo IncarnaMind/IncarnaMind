@@ -1574,11 +1574,7 @@ export function createTranscripts(options: TranscriptsOptions) {
   }
 
   async function save(state: State, run: number): Promise<void> {
-    if (state.unreadable) {
-      state.state = "failed";
-      state.problem = { kind: "save", message: "" };
-      return;
-    }
+    if (transcriptFiles.refuseUnreadable(state)) return;
     if (state.cues.length === 0) {
       state.state = "empty";
       options.saved?.(state.meetingId);
@@ -2051,9 +2047,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     stop(meetingId: string): void {
       const state = load(meetingId);
       if (state.savedPath || state.finishing) return;
-      if (state.unreadable) {
-        state.state = "failed";
-        state.problem = { kind: "save", message: "" };
+      if (transcriptFiles.refuseUnreadable(state)) {
         options.changed();
         return;
       }
@@ -2102,7 +2096,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       if (state.speakers === "due") separate(state);
       if (state.savedPath || state.state === "empty") return;
       // Written now, its file would lose the lines it has: they may be readable at the next start.
-      if (state.unreadable) return;
+      if (transcriptFiles.refuseUnreadable(state)) return;
       if (nothingSaid(state)) return;
       state.state = "finishing";
       startFinish(state);
@@ -2122,7 +2116,14 @@ export function createTranscripts(options: TranscriptsOptions) {
 
     retry(meetingId: string): void {
       let state = load(meetingId);
-      if (state.unreadable) {
+      if (state.unreadable && !state.live) {
+        if (state.ending) {
+          void state.ending.then(() => {
+            if (!closed) this.retry(meetingId);
+          });
+          return;
+        }
+        state.pending = [...state.unfinished, ...notInFile(state)].reduce(addRange, state.pending);
         const finishing = state.state === "failed" || state.state === "finishing";
         if (this.reopenRefused(meetingId) !== null) return;
         state = load(meetingId);

@@ -6,7 +6,11 @@ import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { clausesNamed, clausesOfBlock } from "../../src/core/answers/checks/namedClauses";
+import {
+  clausesNamed,
+  clausesNow,
+  clausesOfBlock,
+} from "../../src/core/answers/checks/namedClauses";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
 import { readClaimCheck } from "../../src/shared/claimChecks";
 import { countingCheckOf } from "../../src/shared/markKeys";
@@ -467,6 +471,21 @@ describe("a check with IncarnaMind's own model", () => {
 });
 
 describe("the clauses a sentence is given", () => {
+  // protects=a result judged on a whole row notices its previously absent clause once added even when the first cell names none; fails_when=the first cell's empty digest hides the new clause.
+  it("notices a clause added to a whole row", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment("prosemirror");
+    const row = "Fees Under clause 3, payable in May.";
+    writeMind({ doc, blocks }, [note("Fees"), note("Under clause 3, payable in May.")]);
+    expect(clausesNow({ clauses: "none" }, blocks, "Fees", () => row).clauses).toBe("none");
+    writeMind({ doc, blocks }, [
+      note("Fees"),
+      note("Under clause 3, payable in May."),
+      note("3. Fees are due in June."),
+    ]);
+    expect(clausesNow({ clauses: "none" }, blocks, "Fees", () => row).clauses).not.toBe("none");
+    doc.destroy();
+  });
   const at = (sentence: string, blocks: JSONContent[]) => {
     const doc = new Y.Doc();
     const client = { doc, blocks: doc.getXmlFragment("prosemirror") };

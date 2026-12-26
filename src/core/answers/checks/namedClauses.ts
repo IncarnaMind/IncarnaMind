@@ -223,8 +223,8 @@ export function clausesNow(
   row: () => string | null,
 ): JudgedWith {
   if (recorded?.clauses === undefined || !blocks) return {};
-  const own = clausesDigest(blocks, sentence) ?? "none";
-  if (own === recorded.clauses) return { clauses: own };
+  const own = clausesDigest(blocks, sentence);
+  if (own !== null && own === recorded.clauses) return { clauses: own };
   const whole = row();
   return { clauses: (whole === null ? own : clausesDigest(blocks, whole)) ?? "none" };
 }
