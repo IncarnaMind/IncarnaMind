@@ -4,7 +4,7 @@
  * goes, in turn, by Send now or not at all (#4343).
  */
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
 import {
   FERRY,
@@ -297,6 +297,7 @@ describe("a Note taken away while its Check waits behind another Note's request 
   ] as const) {
     // protects=#4343: a Check waiting behind another Note's request ends as never sent when its Note is deleted or moved out of the program's reach, so the Note shows Check again and its next Checks run; fails_when=it stays Queued for ever, Check again returns the dead request, or one sentence's Check is cancelled as running
     it(`ends Kestrel's waiting Check when Kestrel is ${how}, and checks it again once back`, async () => {
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
       const s = await twoNotesOneConversation();
       const tide = await tideTyped(s);
       const turnId = await kestrelCheckWaits(s);
@@ -309,6 +310,8 @@ describe("a Note taken away while its Check waits behind another Note's request 
       await move.back(s);
       await unsent();
       await kestrelChecksAgain(s);
+      expect(warning).not.toHaveBeenCalledWith("Could not deliver turn prompt:", expect.anything());
+      warning.mockRestore();
     }, 90_000);
   }
 

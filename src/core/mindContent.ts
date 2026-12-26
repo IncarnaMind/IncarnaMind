@@ -2,13 +2,21 @@ import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import {
   CONTENT_SCHEMA_VERSION,
-  CONTENT_SCHEMA_VERSION_KEY,
   type EditCause,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
 } from "./api";
-import { InvalidInputError, MindReadOnlyError } from "./errors";
-import { readContentVersion } from "./mindAccess";
+import { InvalidInputError, MindReadOnlyError, NotFoundError } from "./errors";
+import {
+  contentVersionOf,
+  hasPendingMindChanges,
+  holdsBytes,
+  MindDamagedError,
+  mergeRestoredContent,
+  missesEarlier,
+  stampContentVersion,
+  TABLE_NAME,
+} from "./mindContentAccess";
 import { unlessRefused } from "./refusedWrites";
 import type { Database } from "./storage";
 import {
@@ -18,55 +26,13 @@ import {
   docFromUpdatesAsync,
 } from "./storage/yjsUpdates";
 
+export * from "./mindContentAccess";
 export { COMPACT_AFTER_UPDATES };
 
 /** The origin of the core's own changes to a Mind's document. */
 const CORE_ORIGIN = Symbol("the core");
 
-/** What is stored for a Mind doesn't decode as a Yjs document. */
-export class MindDamagedError extends Error {
-  constructor(
-    readonly mindId: string,
-    cause: unknown,
-  ) {
-    super(`Mind ${mindId}'s stored document can't be read.`, { cause });
-    this.name = "MindDamagedError";
-  }
-}
-
 export type MindContent = ReturnType<typeof createMindContent>;
-
-/**
- * A table's element name as a stored row writes it: rows are v1 updates, which write each
- * element's name as its length and then its letters. A row without these bytes holds no table;
- * one with them may, or may hold them in its words or attributes.
- */
-const TABLE_NAME = new Uint8Array([5, ...new TextEncoder().encode("table")]);
-
-export function holdsBytes(bytes: Uint8Array, part: Uint8Array): boolean {
-  const [first = 0] = part;
-  for (let at = bytes.indexOf(first); at !== -1; at = bytes.indexOf(first, at + 1)) {
-    if (part.every((byte, each) => bytes[at + each] === byte)) return true;
-  }
-  return false;
-}
-
-/** The content schema version recorded in a Mind's document; a Mind that records none is version 1. */
-export const contentVersionOf = (doc: Y.Doc): number =>
-  readContentVersion(doc.getMap(MIND_SETTINGS_FIELD).get(CONTENT_SCHEMA_VERSION_KEY));
-
-/** Records that this version wrote the document. Call it inside the transaction that changes it. */
-function stampContentVersion(doc: Y.Doc): void {
-  const settings = doc.getMap(MIND_SETTINGS_FIELD);
-  const recorded = settings.get(CONTENT_SCHEMA_VERSION_KEY);
-  // Never lowered: a document that records a newer version keeps it. Absent or malformed reads as 1.
-  if (
-    recorded !== readContentVersion(recorded) ||
-    readContentVersion(recorded) < CONTENT_SCHEMA_VERSION
-  ) {
-    settings.set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION);
-  }
-}
 
 interface LoadedMind {
   doc: Y.Doc;
@@ -83,6 +49,8 @@ interface LoadedMind {
    * for good, and are stored deleted with it, so Restore brings them back.
    */
   deletedAt: string | null;
+  /** Restored rows must be merged before this document can be opened or stored. */
+  needsRestore: boolean;
   /** Whole-doc state bytes while no update has been emitted since load/compact/encode (#3943). */
   cachedState: Uint8Array | null;
 }
@@ -126,16 +94,6 @@ export interface MindContentOptions {
 
 /** How long to wait before storing again after each failed try; the last repeats. */
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
-
-/** Whether an update starts past what the document has of one of its clients: it builds on a change the document never got. */
-function missesEarlier(doc: Y.Doc, update: Uint8Array): boolean {
-  const { from } = Y.parseUpdateMeta(update);
-  const have = Y.decodeStateVector(Y.encodeStateVector(doc));
-  return [...from].some(([client, clock]) => clock > (have.get(client) ?? 0));
-}
-
-export const hasPendingMindChanges = (doc: Y.Doc) =>
-  doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
 
 /**
  * The authoritative Yjs document of each Mind being edited (ADR-0003).
@@ -194,6 +152,12 @@ export function createMindContent(
     loaded.delete(mindId);
   };
 
+  const liveInMemory = (mindId: string) => {
+    const mind = loaded.get(mindId);
+    if (mind?.deletedAt) throw new NotFoundError({ key: "error.mind.notFound" });
+    return mind;
+  };
+
   /** What is stored for the Mind, in order. A Mind waiting in Recently deleted has all its rows marked deleted. */
   const storedRows = (mindId: string, deleted: boolean) => updates.readRows(mindId, deleted);
 
@@ -228,6 +192,10 @@ export function createMindContent(
     rows: number,
     singleRow: Uint8Array | null = null,
   ): LoadedMind => {
+    if (db.get("SELECT id FROM minds WHERE id = ? AND deleted_at IS NOT NULL", [mindId])) {
+      doc.destroy();
+      throw new NotFoundError({ key: "error.mind.notFound" });
+    }
     const upgraded = upgradeLoaded(mindId, doc);
     const mind: LoadedMind = {
       doc,
@@ -237,6 +205,7 @@ export function createMindContent(
       cause: undefined,
       unsaved: null,
       deletedAt: null,
+      needsRestore: false,
       cachedState: upgraded === 0 ? singleRow : null,
     };
     // Listening only after loading, so the stored rows aren't stored again. The
@@ -255,9 +224,16 @@ export function createMindContent(
     if (contentVersionOf(mind.doc) <= CONTENT_SCHEMA_VERSION) compact(mindId, mind);
   };
 
+  const ready = (mindId: string, mind: LoadedMind) => {
+    if (!mind.needsRestore) return mind;
+    mergeRestored(mindId, mind);
+    flush(mindId, mind);
+    return mind;
+  };
+
   const load = (mindId: string): LoadedMind => {
-    const existing = loaded.get(mindId);
-    if (existing) return existing;
+    const existing = liveInMemory(mindId);
+    if (existing) return ready(mindId, existing);
     const { doc, rows, singleRow } = fromStorage(mindId);
     const mind = adopt(mindId, doc, rows, singleRow);
     compactLoaded(mindId, mind);
@@ -288,6 +264,12 @@ export function createMindContent(
       for (const update of updates) insert(mindId, update, at);
     });
     return updates.length;
+  };
+
+  const mergeRestored = (mindId: string, mind: LoadedMind) => {
+    if (!mind.needsRestore) return;
+    mergeRestoredContent(mind.doc, () => fromStorage(mindId).doc, options.upgrade, CORE_ORIGIN);
+    mind.needsRestore = false;
   };
 
   /** Reports what the document emitted since the last flush, and hands it over to be stored. */
@@ -322,8 +304,13 @@ export function createMindContent(
   const store = (mindId: string, mind: LoadedMind, updates: readonly Uint8Array[]): boolean => {
     const waiting = mind.unsaved;
     if (!waiting && updates.length === 0) return true;
-    const rows = waiting ? [Y.mergeUpdates([waiting.update, ...updates])] : updates;
+    let rows = waiting ? [Y.mergeUpdates([waiting.update, ...updates])] : updates;
     try {
+      if (mind.needsRestore) {
+        mergeRestored(mindId, mind);
+        const restored = report(mindId, mind).map(({ update }) => update);
+        if (restored.length > 0) rows = [Y.mergeUpdates([...rows, ...restored])];
+      }
       const at = now();
       db.transaction(() => {
         for (const row of rows) insert(mindId, row, at, mind.deletedAt);
@@ -421,7 +408,9 @@ export function createMindContent(
     ): { access: A; state?: Uint8Array } {
       const existing = loaded.get(mindId);
       if (existing) {
+        ready(mindId, existing);
         const access = accessForVersion(contentVersionOf(existing.doc));
+        if (access === "edit") liveInMemory(mindId);
         return access === "edit"
           ? { access }
           : { access, state: Y.encodeStateAsUpdate(existing.doc) };
@@ -771,7 +760,7 @@ export function createMindContent(
     },
 
     isLoaded(mindId: string): boolean {
-      return loaded.has(mindId);
+      return loaded.get(mindId)?.deletedAt === null && !loaded.get(mindId)?.needsRestore;
     },
 
     /**
@@ -827,10 +816,21 @@ export function createMindContent(
      * The Mind's restore committed: what still waits is live again, and the unsaved-changes
      * notice hears of it. Only now: had the restore rolled back, the Mind is still deleted.
      */
-    restored(mindId: string, deletedAt: string): void {
+    restored(mindId: string, _deletedAt: string): void {
       const mind = loaded.get(mindId);
-      if (mind?.deletedAt !== deletedAt) return;
+      if (!mind) return;
+      if (!mind.unsaved) {
+        unload(mindId);
+        return;
+      }
       mind.deletedAt = null;
+      mind.needsRestore = true;
+      try {
+        mergeRestored(mindId, mind);
+        flush(mindId, mind);
+      } catch (error) {
+        console.error(`Mind ${mindId}: reading its restored content failed`, error);
+      }
       const { unsaved } = mind;
       if (unsaved) {
         options.unsaved?.(mindId, {

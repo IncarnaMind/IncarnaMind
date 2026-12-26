@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { StatementSync } from "node:sqlite";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
@@ -16,6 +17,7 @@ import { migrate, openDatabase } from "../../src/core/storage";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { readFigures } from "../../src/shared/figures";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import { refuseWrites } from "../helpers/failingStorage";
 import { appendParagraph, connectToMind, typeInto } from "../helpers/mindClient";
 
 /** How many update rows the Mind has in storage: one once compacted. */
@@ -38,6 +40,213 @@ function paragraphUpdate(text: string): Uint8Array {
 }
 
 describe("Mind content", () => {
+  // protects=late reads and writes cannot recreate a deleted Note as an empty one; fails_when=deleted rows are mistaken for a new Note.
+  test("refuses late content access after deletion, including an empty Note", () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    const at = "2026-01-01T00:00:00.000Z";
+    const content = createMindContent(
+      db,
+      () => at,
+      () => {},
+    );
+    for (const id of ["with-words", "empty"]) {
+      db.run("INSERT INTO minds (id, created_at, updated_at) VALUES (?, ?, ?)", [id, at, at]);
+    }
+    content.apply("with-words", paragraphUpdate("Earlier words"));
+    for (const id of ["with-words", "empty"]) {
+      content.remove(id, at);
+      db.run("UPDATE minds SET deleted_at = ? WHERE id = ?", [at, id]);
+      content.removed(id, at);
+      expect(() => content.read(id, () => null)).toThrow(NotFoundError);
+      expect(content.peek(id, (blocks) => blocks.length)).toBe(0);
+      expect(content.isLoaded(id)).toBe(false);
+      expect(
+        content.readPersisted(id, (doc) => doc.getXmlFragment(MIND_CONTENT_FIELD).length),
+      ).toBe(0);
+      expect(content.storedState(id)).toBeInstanceOf(Uint8Array);
+      expect(content.storedStateUndecoded(id)).toBeNull();
+      expect(content.contentVersion(id)).toBe(1);
+      expect(content.isLoaded(id)).toBe(false);
+      expect(content.prepareOpen(id, () => "read-only")).toMatchObject({ access: "read-only" });
+      expect(content.isLoaded(id)).toBe(false);
+      expect(() => content.edit(id, () => null)).toThrow(NotFoundError);
+      expect(() => content.apply(id, paragraphUpdate("Late words"))).toThrow(NotFoundError);
+      expect(() => content.prepareOpen(id, () => "edit")).toThrow(NotFoundError);
+      db.run("UPDATE minds SET deleted_at = NULL WHERE id = ?", [id]);
+      content.restore(id, at);
+      content.restored(id, at);
+    }
+    expect(content.read("with-words", (blocks) => blocks.toString())).toContain("Earlier words");
+    expect(content.read("empty", (blocks) => blocks.length)).toBe(0);
+    content.closeAll();
+    db.close();
+  });
+
+  // protects=unsaved words survive deletion and Restore while storage refuses new rows; fails_when=restoring discards the in-memory document or its waiting changes.
+  test("restores a Note with changes that still cannot be stored", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const mind = await core.createMind();
+    const client = await connectToMind(core, mind.id);
+    appendParagraph(client, "Earlier words");
+    await client.settled();
+    const allowWrites = refuseWrites(dataDir);
+    try {
+      appendParagraph(client, "Waiting words");
+      await client.settled();
+      await core.deleteMind(mind.id);
+      await core.restore([{ kind: "mind", id: mind.id }]);
+      const restored = await connectToMind(core, mind.id);
+      expect(restored.blocks.toString()).toContain("Earlier words");
+      expect(restored.blocks.toString()).toContain("Waiting words");
+    } finally {
+      allowWrites();
+    }
+    expect(await core.saveChangesAgain()).toBeNull();
+    core.close();
+    const reopened = startCore(dataDir);
+    const restored = await connectToMind(reopened, mind.id);
+    expect(restored.blocks.toString()).toContain("Earlier words");
+    expect(restored.blocks.toString()).toContain("Waiting words");
+    reopened.close();
+  });
+
+  test.each([
+    { refusals: 1, retry: "save" },
+    { refusals: 1, retry: "open" },
+    { refusals: 3, retry: "save" },
+  ] as const)(
+    "restores waiting words after $refusals read refusals and a retry to $retry",
+    ({ refusals, retry }) => {
+      const db = openDatabase(":memory:");
+      migrate(db);
+      const at = "2026-01-01T00:00:00.000Z";
+      const id = "restored-with-waiting-words";
+      db.run("INSERT INTO minds (id, created_at, updated_at) VALUES (?, ?, ?)", [id, at, at]);
+      const notices: ({ count: number; deleted: boolean } | null)[] = [];
+      const content = createMindContent(
+        db,
+        () => at,
+        () => {},
+        {
+          unsaved: (_mindId, state) => notices.push(state),
+        },
+      );
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      const run = db.run.bind(db);
+      let refuseWrite = false;
+      const write = vi.spyOn(db, "run").mockImplementation((sql, params) => {
+        if (refuseWrite && sql.startsWith("INSERT INTO mind_updates")) throw new Error("disk full");
+        return run(sql, params);
+      });
+      try {
+        content.apply(id, paragraphUpdate("Earlier words"));
+        refuseWrite = true;
+        content.apply(id, paragraphUpdate("Waiting words"));
+        db.transaction(() => {
+          content.remove(id, at);
+          db.run("UPDATE minds SET deleted_at = ? WHERE id = ?", [at, id]);
+        });
+        content.removed(id, at);
+        run(
+          "INSERT INTO mind_updates (id, mind_id, data, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)",
+          [randomUUID(), id, paragraphUpdate("Other stored words"), at, at, at],
+        );
+        db.transaction(() => {
+          content.restore(id, at);
+          db.run("UPDATE minds SET deleted_at = NULL WHERE id = ?", [id]);
+        });
+        const all = db.all.bind(db);
+        let left = refusals;
+        const read = vi.spyOn(db, "all").mockImplementation((sql, params) => {
+          if (sql.startsWith("SELECT data FROM mind_updates") && left > 0) {
+            left--;
+            throw new Error("disk read failed");
+          }
+          return all(sql, params);
+        });
+        expect(() => content.restored(id, at)).not.toThrow();
+        expect(notices.at(-1)).toMatchObject({ count: 1, deleted: false });
+        expect(error).toHaveBeenCalled();
+        expect(content.isLoaded(id)).toBe(false);
+        refuseWrite = false;
+        if (refusals > 1) {
+          expect(() => content.prepareOpen(id, () => "edit")).toThrow("disk read failed");
+          content.storeWaiting();
+          expect(notices.at(-1)).toMatchObject({ count: 1, deleted: false });
+        }
+        if (retry === "open") {
+          expect(content.prepareOpen(id, () => "edit")).toMatchObject({ access: "edit" });
+        }
+        content.storeWaiting();
+        expect(notices.at(-1)).toBeNull();
+        content.close(id);
+        const text = content.read(id, (blocks) => blocks.toString());
+        expect(text).toContain("Earlier words");
+        expect(text).toContain("Other stored words");
+        expect(text).toContain("Waiting words");
+        read.mockRestore();
+      } finally {
+        write.mockRestore();
+        error.mockRestore();
+        content.closeAll();
+        db.close();
+      }
+    },
+  );
+
+  test("Restore finishes and the next save keeps waiting words after a read refusal", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const mind = await core.createMind();
+    const client = await connectToMind(core, mind.id);
+    appendParagraph(client, "Earlier words");
+    await client.settled();
+    let allowWrites: (() => void) | null = refuseWrites(dataDir);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const all = StatementSync.prototype.all;
+    let refused = false;
+    try {
+      appendParagraph(client, "Waiting words");
+      await client.settled();
+      await core.deleteMind(mind.id);
+      let announced = false;
+      core.on("minds.changed", (minds) => {
+        if (minds.some((each) => each.id === mind.id)) announced = true;
+      });
+      const read = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (
+        this: StatementSync,
+        ...args: Parameters<typeof all>
+      ) {
+        if (!refused && this.sourceSQL.startsWith("SELECT data FROM mind_updates")) {
+          refused = true;
+          throw new Error("disk read failed");
+        }
+        return all.apply(this, args);
+      });
+      try {
+        await core.restore([{ kind: "mind", id: mind.id }]);
+      } finally {
+        read.mockRestore();
+      }
+      expect(refused).toBe(true);
+      expect(logged).toHaveBeenCalled();
+      expect(announced).toBe(true);
+      expect(await core.unsavedChanges()).toMatchObject({ mindIds: [mind.id], count: 1 });
+      allowWrites();
+      allowWrites = null;
+      expect(await core.saveChangesAgain()).toBeNull();
+      await core.closeMind(mind.id);
+      const reopened = await connectToMind(core, mind.id);
+      expect(reopened.blocks.toString()).toContain("Earlier words");
+      expect(reopened.blocks.toString()).toContain("Waiting words");
+    } finally {
+      allowWrites?.();
+      logged.mockRestore();
+      core.close();
+    }
+  });
   test("a new Mind opens with no Blocks", async () => {
     const core = startCore(await createTempDataFolder());
     const mind = await core.createMind({ title: "Empty" });
