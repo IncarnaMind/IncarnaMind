@@ -88,7 +88,9 @@ export function cursorAtBlock(editor: Editor, blockId: string, mark?: string): b
     view.focus();
     return true;
   }
-  const hit = mark ? findMatchesInBlock(block.node, block.pos, mark)[0] : undefined;
+  const hit = mark
+    ? findMatchesInBlock(block.node, block.pos, mark, { wordStart: true, skipProposed: true })[0]
+    : undefined;
   if (hit) {
     const fn = footnoteAt(state.doc, hit.from);
     if (fn?.id) {

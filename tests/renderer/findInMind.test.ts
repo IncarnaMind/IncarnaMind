@@ -68,6 +68,25 @@ describe("findMatches", () => {
     expect(found(cited, "tide")).toEqual(["tide"]);
   });
 
+  test("splits every match accurately across thousands of alternating formatted runs", () => {
+    const runs: JSONContent[] = [];
+    for (let i = 0; i < 2_000; i++) {
+      runs.push(text("ti", i % 2 === 0 ? ["bold"] : undefined));
+      runs.push(text("de ", i % 2 === 1 ? ["bold"] : undefined));
+    }
+    const doc = docOf(runs);
+    const matches = findMatches(doc, "tide");
+    expect(matches).toHaveLength(2_000);
+    expect(matches[0]?.parts.map((part) => doc.textBetween(part.from, part.to))).toEqual([
+      "ti",
+      "de",
+    ]);
+    expect(matches.at(-1)?.parts.map((part) => doc.textBetween(part.from, part.to))).toEqual([
+      "ti",
+      "de",
+    ]);
+  });
+
   // protects=words are found whatever kind of space stands between them, as text pasted from Word or a web page brings (#5175); fails_when=spaces are compared letter by letter
   test("a space finds a no-break space, and the other way round, with Match case too", () => {
     const doc = docOf([text("Spring\u00a0tides rise")]);

@@ -8,10 +8,19 @@ import {
   FOOTNOTE_NODE,
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
   QUESTION_BLOCK,
   WORD_BLOCK_NODE,
 } from "../../src/core";
-import { FindInMind, findStateOf } from "../../src/renderer/src/editor/findInMind";
+import {
+  FindInMind,
+  findMatches,
+  findStateOf,
+  setFindQuery,
+  stepFind,
+} from "../../src/renderer/src/editor/findInMind";
 import { openFootnoteOf } from "../../src/renderer/src/editor/footnoteSchema";
 import {
   cursorAtBlock,
@@ -311,5 +320,221 @@ describe("opening a Note search hit at its Block (#5248)", () => {
       expect(cursorAtBlock(editor, id, "missing")).toBe(true);
       expect(editor.state.selection.$from.node(1).attrs.id).toBe(id);
     }
+  });
+
+  test("marks a word-start match rather than letters inside an earlier word, and skips proposed insertions", () => {
+    stubEditorDom();
+    const host = document.body.appendChild(document.createElement("div"));
+    const editor = new Editor({
+      element: host,
+      extensions: [...noteExtensions(), NoteTabs, FindInMind],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            attrs: { id: "p-cat" },
+            content: [{ type: "text", text: "concatenate cat" }],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "p-catapult" },
+            content: [{ type: "text", text: "concatenate catapult" }],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "p-zh" },
+            content: [{ type: "text", text: "大潮 潮" }],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "p-proposed" },
+            content: [
+              {
+                type: "text",
+                text: "Rotterdam ",
+                marks: [
+                  {
+                    type: PROPOSAL_INSERT_MARK,
+                    attrs: { id: "prop-1", request: "req-1", target: "p-proposed" },
+                  },
+                ],
+              },
+              { type: "text", text: "Rotterdam" },
+            ],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "p-proposed-split" },
+            content: [
+              { type: "text", text: "Rot" },
+              {
+                type: "text",
+                text: "XXX",
+                marks: [
+                  {
+                    type: PROPOSAL_INSERT_MARK,
+                    attrs: { id: "prop-3", request: "req-3", target: "p-proposed-split" },
+                  },
+                ],
+              },
+              { type: "text", text: "terdam" },
+            ],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "p-proposed-del" },
+            content: [
+              {
+                type: "text",
+                text: "Rotterdam",
+                marks: [
+                  {
+                    type: PROPOSAL_DELETE_MARK,
+                    attrs: { id: "prop-4", request: "req-4", target: "p-proposed-del" },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "p-proposed-fn" },
+            content: [
+              { type: "text", text: "Notes" },
+              {
+                type: FOOTNOTE_NODE,
+                attrs: {
+                  id: "fn-prop",
+                  [PROPOSAL_ATTRIBUTE]: {
+                    kind: "insert",
+                    id: "prop-2",
+                    request: "req-2",
+                    target: "p-proposed-fn",
+                  },
+                },
+                content: [{ type: "text", text: "Schiphol" }],
+              },
+              {
+                type: FOOTNOTE_NODE,
+                attrs: { id: "fn-acc" },
+                content: [{ type: "text", text: "Schiphol" }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    onTestFinished(() => {
+      editor.destroy();
+      host.remove();
+      vi.unstubAllGlobals();
+    });
+
+    const beforeMark = () => {
+      const marked = findStateOf(editor).marked;
+      if (!marked) return null;
+      const $from = editor.state.doc.resolve(marked.from);
+      return {
+        before: editor.state.doc.textBetween($from.start(), marked.from),
+        text: editor.state.doc.textBetween(marked.from, marked.to),
+        marks: $from.marks().map((m) => m.type.name),
+      };
+    };
+
+    expect(cursorAtBlock(editor, "p-cat", "cat")).toBe(true);
+    expect(beforeMark()).toMatchObject({ before: "concatenate ", text: "cat" });
+
+    expect(cursorAtBlock(editor, "p-catapult", "cat")).toBe(true);
+    expect(beforeMark()).toMatchObject({ before: "concatenate ", text: "cat" });
+
+    expect(cursorAtBlock(editor, "p-zh", "潮")).toBe(true);
+    expect(beforeMark()).toMatchObject({ before: "大潮 ", text: "潮" });
+
+    expect(cursorAtBlock(editor, "p-proposed", "Rotterdam")).toBe(true);
+    expect(beforeMark()).toMatchObject({ before: "Rotterdam ", text: "Rotterdam" });
+    const markedProposed = findStateOf(editor).marked;
+    expect(markedProposed).toBeTruthy();
+    const nodeAtMark = editor.state.doc.nodeAt(markedProposed?.from ?? 0);
+    expect(nodeAtMark?.marks.some((m) => m.type.name === PROPOSAL_INSERT_MARK)).toBe(false);
+    // Ordinary Find still finds both proposed and accepted occurrences.
+    expect(findMatches(editor.state.doc, "Rotterdam")).toHaveLength(3);
+
+    expect(cursorAtBlock(editor, "p-proposed-split", "Rotterdam")).toBe(true);
+    const splitMark = findStateOf(editor).marked;
+    expect(
+      splitMark?.parts.map((part) => editor.state.doc.textBetween(part.from, part.to)),
+    ).toEqual(["Rot", "terdam"]);
+
+    expect(cursorAtBlock(editor, "p-proposed-del", "Rotterdam")).toBe(true);
+    const delMark = findStateOf(editor).marked;
+    expect(delMark && editor.state.doc.textBetween(delMark.from, delMark.to)).toBe("Rotterdam");
+
+    expect(cursorAtBlock(editor, "p-proposed-fn", "Schiphol")).toBe(true);
+    expect(openFootnoteOf(editor.state)).toBe("fn-acc");
+  });
+
+  test("keeps an open Find's query, options and matches working beside the jumped hit", () => {
+    stubEditorDom();
+    const host = document.body.appendChild(document.createElement("div"));
+    const editor = new Editor({
+      element: host,
+      extensions: [...noteExtensions(), NoteTabs, FindInMind],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            attrs: { id: "p-1" },
+            content: [{ type: "text", text: "The pilot checked the first log." }],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "p-2" },
+            content: [{ type: "text", text: "The pilot boarded near Rotterdam at dawn." }],
+          },
+        ],
+      },
+    });
+    onTestFinished(() => {
+      editor.destroy();
+      host.remove();
+      vi.unstubAllGlobals();
+    });
+
+    setFindQuery(editor, "pilot", { matchCase: true });
+    expect(findStateOf(editor)).toMatchObject({
+      query: "pilot",
+      options: { matchCase: true },
+      current: 0,
+    });
+    expect(findStateOf(editor).matches).toHaveLength(2);
+
+    expect(cursorAtBlock(editor, "p-2", "Rotterdam")).toBe(true);
+    const afterJump = findStateOf(editor);
+    expect(afterJump.query).toBe("pilot");
+    expect(afterJump.options).toEqual({ matchCase: true });
+    expect(afterJump.matches).toHaveLength(2);
+    expect(afterJump.current).toBe(0);
+    expect(
+      afterJump.marked && editor.state.doc.textBetween(afterJump.marked.from, afterJump.marked.to),
+    ).toBe("Rotterdam");
+
+    const decorated = [...host.querySelectorAll(".find-match")].map((el) => el.textContent);
+    expect(decorated).toContain("pilot");
+    expect(decorated).toContain("Rotterdam");
+
+    // Stepping Find keeps working and clears the temporary jump mark.
+    stepFind(editor, 1);
+    expect(findStateOf(editor).current).toBe(1);
+    expect(findStateOf(editor).marked).toBeNull();
+
+    // Editing while both Find and a jump mark are active clears the jump mark and updates Find's matches.
+    expect(cursorAtBlock(editor, "p-2", "Rotterdam")).toBe(true);
+    expect(findStateOf(editor).marked).not.toBeNull();
+    editor.commands.insertContentAt(1, "pilot ");
+    expect(findStateOf(editor).marked).toBeNull();
+    expect(findStateOf(editor).query).toBe("pilot");
+    expect(findStateOf(editor).matches).toHaveLength(3);
   });
 });
