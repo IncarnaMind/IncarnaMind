@@ -133,6 +133,7 @@ export const KNOWN: readonly Known[] = [
       "note-controls",
       "tab-group",
       "note-ask-box",
+      "mind-pane",
     ],
     max: 0.5,
     issue: 5269,
