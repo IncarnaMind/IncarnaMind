@@ -127,6 +127,12 @@ describe("Find in the words a viewer draws (#1464)", () => {
     expect(found(root, "fine")).toEqual(["ﬁne"]);
     expect(found(root, "cafe")).toEqual(["cafe\u0301"]);
     expect(found(root, "财务报表")).toEqual(["財務報表"]);
+
+    // Mutating a DOM text node invalidates its cached folded form.
+    const textNode = root.firstChild?.firstChild as Text;
+    textNode.data = "Updated 財務報表";
+    expect(found(root, "updated")).toEqual(["Updated"]);
+    expect(found(root, "revenue")).toEqual(["revenue"]);
   });
 });
 

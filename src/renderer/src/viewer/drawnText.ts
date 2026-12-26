@@ -1,3 +1,4 @@
+import type { FoldedText } from "../../../shared/findFold";
 import { BLOCK_BREAK, findNeedle, foldWithPositions, spansOf } from "./findText";
 
 /** Words that are the viewer's own, not the Document's: a slide's number, a button, a hidden copy. */
@@ -11,6 +12,18 @@ const BLOCK =
 
 const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
+
+/** Cached folded text per DOM Text node, re-checked against `text.data` so mutations never go stale. */
+const foldedDomText = new WeakMap<Text, { raw: string; folded: FoldedText }>();
+
+function foldedOfDomText(text: Text): FoldedText {
+  const raw = text.data;
+  const cached = foldedDomText.get(text);
+  if (cached && cached.raw === raw) return cached.folded;
+  const folded = foldWithPositions(raw);
+  foldedDomText.set(text, { raw, folded });
+  return folded;
+}
 
 /** The words a viewer draws, folded for Find, with exact original DOM positions for every unit. */
 export interface DrawnText {
@@ -29,11 +42,12 @@ export interface DrawnText {
  * between two lines of one block.
  */
 export function drawnText(root: Element): DrawnText {
+  const parts: string[] = [];
   const drawn: DrawnText = { folded: "", nodes: [], nodeIndex: [], from: [], to: [] };
   let lastBlock: Element | null = null;
   let lineBreak = false;
   const pushSeparator = (char: string) => {
-    drawn.folded += char;
+    parts.push(char);
     drawn.nodeIndex.push(-1);
     drawn.from.push(0);
     drawn.to.push(0);
@@ -49,12 +63,21 @@ export function drawnText(root: Element): DrawnText {
         lineBreak = false;
         const idx = drawn.nodes.length;
         drawn.nodes.push(text);
-        const folded = foldWithPositions(text.data);
-        drawn.folded += folded.text;
-        for (let i = 0; i < folded.text.length; i++) {
-          drawn.nodeIndex.push(idx);
-          drawn.from.push(folded.from[i] ?? 0);
-          drawn.to.push(folded.to[i] ?? 0);
+        const folded = foldedOfDomText(text);
+        parts.push(folded.text);
+        const len = folded.text.length;
+        if (folded.from === null || folded.to === null) {
+          for (let i = 0; i < len; i++) {
+            drawn.nodeIndex.push(idx);
+            drawn.from.push(i);
+            drawn.to.push(i + 1);
+          }
+        } else {
+          for (let i = 0; i < len; i++) {
+            drawn.nodeIndex.push(idx);
+            drawn.from.push(folded.from[i] ?? 0);
+            drawn.to.push(folded.to[i] ?? 0);
+          }
         }
       } else if (node.nodeType === ELEMENT_NODE) {
         const element = node as Element;
@@ -66,6 +89,7 @@ export function drawnText(root: Element): DrawnText {
     }
   };
   read(root, root);
+  drawn.folded = parts.join("");
   return drawn;
 }
 

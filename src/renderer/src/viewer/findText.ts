@@ -1,4 +1,4 @@
-import { foldWithPositions } from "../../../shared/findFold";
+import { foldString, foldWithPositions } from "../../../shared/findFold";
 
 /** A stretch of a text, by its UTF-16 offsets: `start` in it, `end` after it. */
 export interface TextSpan {
@@ -8,12 +8,12 @@ export interface TextSpan {
 
 /** `text` folded through the shared Find folder (case, width, accents, traditional/simplified). */
 export function foldText(text: string): string {
-  return foldWithPositions(text).text;
+  return foldString(text);
 }
 
 /** What a query looks for: its words folded, without the spaces around them; "" finds nothing. */
 export function findNeedle(query: string): string {
-  return foldWithPositions(query.trim()).text;
+  return foldString(query.trim());
 }
 
 /**
@@ -57,9 +57,11 @@ export function findInText(text: string, query: string): TextSpan[] {
   const needle = findNeedle(query);
   if (needle === "") return [];
   const folded = foldWithPositions(text);
+  const rawSpans = spansOf(folded.text, needle);
+  if (folded.from === null || folded.to === null) return rawSpans;
   const spans: TextSpan[] = [];
   let lastEnd = -1;
-  for (const span of spansOf(folded.text, needle)) {
+  for (const span of rawSpans) {
     const start = folded.from[span.start];
     const end = folded.to[span.end - 1];
     if (start !== undefined && end !== undefined && start >= lastEnd) {

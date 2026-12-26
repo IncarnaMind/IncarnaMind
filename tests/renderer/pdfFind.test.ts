@@ -128,5 +128,16 @@ describe("pdfFind", () => {
       { page: 1, index: 0, runs: [{ item: 0, start: 0, end: 2 }] },
     ]);
     expect(findInPageText(1, hyphenSource, "-", 0)).toHaveLength(2);
+
+    // Invisible characters beside spaces and repeated searches on the cached page source.
+    const spacedInvisible = {
+      items: [{ str: "  alpha \u200bbeta\u200b gamma  " }],
+    };
+    expect(findInPageText(1, spacedInvisible, "alpha beta", 0)).toEqual([
+      { page: 1, index: 0, runs: [{ item: 0, start: 2, end: 13 }] },
+    ]);
+    expect(findInPageText(1, spacedInvisible, "beta gamma", 0)).toEqual([
+      { page: 1, index: 0, runs: [{ item: 0, start: 9, end: 20 }] },
+    ]);
   });
 });

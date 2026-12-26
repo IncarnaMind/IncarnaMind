@@ -1,13 +1,8 @@
 import { type Editor, Extension } from "@tiptap/core";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import {
-  type FindMatch,
-  type FindOptions,
-  findMatches,
-  footnoteAt,
-  replaceMatches,
-} from "./findInMindMatch";
+import { type FindMatch, type FindOptions, findMatches, footnoteAt } from "./findInMindMatch";
+import { replaceMatches } from "./findInMindReplace";
 import { focusNow, openFootnote } from "./footnoteSchema";
 import { myNotesHidden, myNotesToggled } from "./myNotes";
 import { openTabAt } from "./noteTabs";
@@ -35,7 +30,12 @@ export function replaceAllInMind(
   replacement: string,
   options: FindOptions,
 ): number {
-  const matches = findMatches(editor.state.doc, query, options, myNotesHidden(editor.state));
+  const matches = findMatches(
+    editor.state.doc,
+    query,
+    { ...options, exact: true },
+    myNotesHidden(editor.state),
+  );
   return replaceMatches(editor, matches, replacement);
 }
 
@@ -55,7 +55,12 @@ export function replaceCurrentInMind(
   const replaced = replaceMatches(editor, [match], replacement);
   if (replaced === 0) return null;
   // The match after what was written, never the new words themselves, and the first again at the end.
-  const matches = findMatches(editor.state.doc, query, options, myNotesHidden(editor.state));
+  const matches = findMatches(
+    editor.state.doc,
+    query,
+    { ...options, exact: true },
+    myNotesHidden(editor.state),
+  );
   const next = matches.findIndex((each) => each.from >= match.from + replacement.length);
   editor.view.dispatch(editor.state.tr.setMeta(KEY, { at: next === -1 ? 0 : next }));
   scrollToCurrent(editor);

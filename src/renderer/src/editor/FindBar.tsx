@@ -90,10 +90,17 @@ export function FindBar({ editor, onClose }: { editor: Editor; onClose(): void }
     return () => cancelAnimationFrame(frame);
   }, [requests]);
 
-  // Also when the editor is made again (the Mind's document changed), which starts without marks.
+  // Also when the editor is made again (the Mind's document changed), which starts without marks,
+  // and when the Replace row opens or closes (Replace matches as typed, Find alone folds).
   useEffect(() => {
-    if (!editor.isDestroyed) setFindQuery(editor, query, { matchCase, wholeWord: wholeWordOn });
-  }, [editor, query, matchCase, wholeWordOn]);
+    if (!editor.isDestroyed) {
+      setFindQuery(editor, query, {
+        matchCase,
+        wholeWord: wholeWordOn,
+        exact: withReplace,
+      });
+    }
+  }, [editor, query, matchCase, wholeWordOn, withReplace]);
 
   useEffect(
     () => () => {
@@ -188,7 +195,11 @@ export function FindBar({ editor, onClose }: { editor: Editor; onClose(): void }
   function replaceOne() {
     if (readOnly || query === "" || count === 0) return;
     const done = asReplace(() =>
-      replaceCurrentInMind(editor, query, replacement, { matchCase, wholeWord: wholeWordOn }),
+      replaceCurrentInMind(editor, query, replacement, {
+        matchCase,
+        wholeWord: wholeWordOn,
+        exact: true,
+      }),
     );
     if (done !== null && done > 0) {
       setReplaced(done);
@@ -199,7 +210,11 @@ export function FindBar({ editor, onClose }: { editor: Editor; onClose(): void }
   function replaceAll() {
     if (readOnly || query === "") return;
     const done = asReplace(() =>
-      replaceAllInMind(editor, query, replacement, { matchCase, wholeWord: wholeWordOn }),
+      replaceAllInMind(editor, query, replacement, {
+        matchCase,
+        wholeWord: wholeWordOn,
+        exact: true,
+      }),
     );
     if (done > 0) {
       setReplaced(done);

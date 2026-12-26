@@ -286,4 +286,52 @@ describe("replace", () => {
     expect(editor.state.doc.textContent).toContain("See wave and café here.");
     expect(editor.state.doc.textContent).toContain("after wave.");
   });
+
+  // protects=D751: what is marked is what is replaced; Find alone folds accents, width and traditional Chinese, while Match case or Replace matches as typed so Replace never alters unrelated words; fails_when=Replace all overwrites accented/traditional/width variants or Match case ignores accents
+  test("Find alone folds accents, width and traditional forms, while Match case and Replace match as typed", () => {
+    const editor = headlessEditor([...editorExtensions(), FindInMind]);
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        paragraph(text("Please resume or Resume. Send your résumé or Résumé.")),
+        paragraph(text("頭髮發現发，第1条 ①，5 m2 and 5 m².")),
+      ],
+    });
+
+    // Find alone folds accents, traditional Chinese, and width.
+    expect(found(editor.state.doc, "resume")).toEqual(["resume", "Resume", "résumé", "Résumé"]);
+    expect(found(editor.state.doc, "发")).toEqual(["髮", "發", "发"]);
+    expect(found(editor.state.doc, "1")).toEqual(["1", "①"]);
+    expect(found(editor.state.doc, "m2")).toEqual(["m2", "m²"]);
+
+    // Match case counts accents, width, traditional forms, and case.
+    expect(found(editor.state.doc, "résumé", { matchCase: true })).toEqual(["résumé"]);
+    expect(found(editor.state.doc, "resume", { matchCase: true, wholeWord: true })).toEqual([
+      "resume",
+    ]);
+
+    // Replace open (`exact: true`) counts accents, width and traditional forms, while case still folds unless Match case is on.
+    setFindQuery(editor, "resume", { exact: true });
+    expect(findStateOf(editor).matches).toHaveLength(2);
+    // Closing Replace (`exact: false`) finds folded matches again.
+    setFindQuery(editor, "resume", { exact: false });
+    expect(findStateOf(editor).matches).toHaveLength(4);
+    // Re-opening Replace narrows back to the exact set that Replace all will change.
+    setFindQuery(editor, "resume", { exact: true });
+    expect(findStateOf(editor).matches).toHaveLength(2);
+
+    expect(replaceAllInMind(editor, "resume", "continue", {})).toBe(2);
+    expect(editor.state.doc.textContent).toContain(
+      "Please continue or continue. Send your résumé or Résumé.",
+    );
+
+    expect(replaceAllInMind(editor, "发", "出", {})).toBe(1);
+    expect(editor.state.doc.textContent).toContain("頭髮發現出");
+
+    expect(replaceAllInMind(editor, "1", "2", {})).toBe(1);
+    expect(editor.state.doc.textContent).toContain("第2条 ①");
+
+    expect(replaceAllInMind(editor, "m2", "sqm", {})).toBe(1);
+    expect(editor.state.doc.textContent).toContain("5 sqm and 5 m².");
+  });
 });

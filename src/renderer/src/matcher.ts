@@ -35,9 +35,9 @@ interface Spelling {
 }
 
 interface Folded extends Spelling {
-  /** For each unit of `text`, where the character it came from starts and ends in the name. */
-  from: number[];
-  to: number[];
+  /** For each unit of `text`, where the character it came from starts and ends in the name (null = 1:1). */
+  from: number[] | null;
+  to: number[] | null;
   /** Its Chinese characters by their pinyin, and by the pinyin's initials, in each common reading (#1416); null without any. */
   pinyin: readonly Spelling[] | null;
   initials: readonly Spelling[] | null;
@@ -277,8 +277,8 @@ function matchSingleName(words: readonly string[], name: string): NameMatch | nu
           ? 2
           : 1;
   const ranges = found.map(({ start, end }) => ({
-    start: folded.from[start] ?? 0,
-    end: folded.to[end - 1] ?? name.length,
+    start: folded.from ? (folded.from[start] ?? 0) : start,
+    end: folded.to ? (folded.to[end - 1] ?? name.length) : end,
   }));
   // Of names that match alike, the shorter is the closer match.
   return {
