@@ -185,7 +185,7 @@ async function placeOf(run: Run, kind: ObjectKind, stage: Stage, key: string) {
 type Place = Awaited<ReturnType<typeof placeOf>>;
 
 const noQuestion = (window: Page) => expect(window.locator("dialog[open]")).toHaveCount(0);
-const undoOffered = async (window: Page) => (await window.getByTestId("undo-message").count()) > 0;
+const undoOffered = async (window: Page) => (await window.getByTestId("undo-action").count()) > 0;
 const undo = (window: Page) => window.keyboard.press("ControlOrMeta+z");
 
 /** A Mind's note as the core holds it, read through the bridge. */

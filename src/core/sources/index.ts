@@ -401,6 +401,12 @@ export function createSources(options: SourcesOptions) {
     const merged = mergeWorks(
       answers.map((answer, index) => ({ provider: asked[index]?.id ?? "", works: answer.works })),
     ).filter((work) => !parsed.openAccessOnly || work.fullText.length > 0);
+    const query = parsed.query.trim().toLowerCase();
+    merged.sort(
+      (a, b) =>
+        Number(b.fields.title.trim().toLowerCase() === query) -
+        Number(a.fields.title.trim().toLowerCase() === query),
+    );
     for (const work of merged) keep(works, work.key, work, MAX_WORKS);
     const outcomes = answers.map((answer) => answer.outcome);
     // A search a provider failed is asked again next time; one the User declined stays declined.

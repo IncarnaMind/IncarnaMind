@@ -67,7 +67,7 @@ export function audioSaid(
     case "untilDeleted":
       return t("meetings.audio.keptForGood");
     case "dayAfter":
-      return t("meetings.audio.keptWhile");
+      return t(meeting.kind === "memo" ? "memos.audio.keptWhile" : "meetings.audio.keptWhile");
     case "today":
       return t("meetings.audio.keptUntilToday", { time: stay.time });
     case "tomorrow":

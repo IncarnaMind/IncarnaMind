@@ -80,6 +80,8 @@ export interface AgentAccessDeps
   folders(): { id: string; name: string; parentId: string | null; keepInside: boolean }[];
   /** The walled Folder a Folder is behind, or is; null outside every wall. */
   wallOf(folderId: string): string | null;
+  /** Withheld label for a calculated figure behind a wall outside `mindId`; undefined when open. */
+  withheldFigure?(mindId: string): ((element: Y.XmlElement) => string | null) | undefined;
   /** The Folder ids a pairing may be granted after Folder walls are applied. */
   foldersInScope(folderIds: readonly string[]): string[];
   /** A live Folder and the live Folders inside it up to the next wall, its own wall aside. */

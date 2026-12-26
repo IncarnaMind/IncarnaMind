@@ -13,7 +13,7 @@ export const messages = {
   "webPages.add.fetch.details.keepLook":
     "正文中的图片会一并抓取，可能来自网站的图片服务器；保留网页外观还会加载网页的脚本、样式表、字体、框架和媒体，它们可能来自其他网站。",
   "webPages.add.fetching": "正在抓取…",
-  "webPages.add.invalid": "不是网址：{line}",
+  "webPages.add.invalid": "第 {number} 行不是网址。",
   "webPages.add.keepLook": "保留网页原貌",
   "webPages.add.label": "网址",
   "webPages.add.linked": "文中链接但还不在你的文档中的网页。不需要的可以删去。",

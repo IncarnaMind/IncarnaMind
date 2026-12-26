@@ -133,7 +133,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("transcript-find-field")).toBeFocused();
       await window.keyboard.press("Escape");
       await expect(window.getByTestId("transcript-find-bar")).toHaveCount(0);
-      await pointAndClick(window, transcript.getByTestId("transcript-line").first());
+      await transcript.hover();
+      await window.mouse.wheel(0, -5000);
+      await expect.poll(() => transcript.evaluate((each) => each.scrollTop)).toBe(0);
+      const firstLine = transcript.getByTestId("transcript-line").first();
+      await pointAndClick(window, firstLine);
+      await expect(firstLine).toBeFocused();
       await runCommand(window, "meeting.addLine", t("meetings.command.addLine"));
       await expect(window.getByTestId("transcript-added")).toBeVisible();
       await expect(notes.getByTestId("citation")).toHaveCount(1);

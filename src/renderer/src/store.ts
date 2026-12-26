@@ -62,6 +62,7 @@ import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
 import { applyAssignments, applyDocumentChanges, createDocumentUpdates } from "./documentUpdates";
 import { describeError, errorMessage } from "./errors";
+import { awaitWorkspacePreload, waitForExampleDocuments } from "./firstRunReady";
 import { newestSettings, readSettings } from "./i18nLanguage";
 import {
   activeTabOf,
@@ -118,7 +119,6 @@ import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
 import { recordUsage } from "./usage";
 import { wallChange, wallLines } from "./walls";
-import { preloadWorkspace, waitForExampleDocuments } from "./workspaceLoader";
 
 type Status = { kind: "loading" } | { kind: "ready" } | { kind: "failed"; message: string };
 
@@ -1250,7 +1250,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     async finishSetup(work) {
       if (get().setup?.from !== "work") return;
       try {
-        const workspaceReady = preloadWorkspace();
+        const workspaceReady = awaitWorkspacePreload();
         const lead = await core.finishFirstRunSetup(work);
         let openedTabId: string | null = null;
         // First run ends in the example, where the User can ask at once (#3791).

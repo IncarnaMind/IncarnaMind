@@ -203,9 +203,11 @@ describe("a question about deleting", () => {
   }
 
   const asking = () =>
-    commands
-      .all()
-      .flatMap((command) => (command.reversible === true ? [] : [command.reversible.confirm]));
+    commands.all().flatMap((command) => {
+      if (command.reversible === true) return [];
+      const confirm = command.reversible.confirm;
+      return command.id === "meeting.deleteAudio" ? [confirm, "memos.audio.confirm"] : [confirm];
+    });
 
   beforeAll(async () => {
     // The commands reach the store, which reads the bridge the preload exposes.
@@ -219,6 +221,9 @@ describe("a question about deleting", () => {
 
   test("has an irreversible command behind it", () => {
     expect(asking().length).toBeGreaterThan(0);
+    const meetingAudio = renderer.find((file) => file.path.endsWith("/MeetingInMind.tsx"))?.text;
+    expect(meetingAudio).toContain('run("meeting.deleteAudio")');
+    expect(meetingAudio).toContain('"memos.audio.confirm" : "meetings.audio.confirm"');
     expect(questions(en, asking(), KNOWN)).toEqual([]);
   });
 

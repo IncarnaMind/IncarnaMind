@@ -22,7 +22,20 @@ export function useUnreadFiles(scope: SearchScope | null | "none"): UnreadFile[]
     unreadAskKey(store.documents, store.linkedFolders, store.library),
   );
   const wanted = scope === "none" ? "none" : JSON.stringify(scope);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is when to ask again.
+  const shown = wanted !== "none" && loaded?.wanted === wanted ? loaded.files : EMPTY_UNREAD;
+  // A fast re-read can coalesce queued -> extracting -> ready inside one update batch; tracking
+  // listed files' hashes ensures the unread line still clears when their new text lands (#1741).
+  const shownHashes = useAppStore((store) => {
+    if (shown.length === 0) return "";
+    let key = "";
+    for (const file of shown) {
+      if (!file.documentId) continue;
+      const doc = store.documents.find((each) => each.id === file.documentId);
+      key += `${file.documentId}:${doc?.contentHash ?? ""}|`;
+    }
+    return key;
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` and `shownHashes` are when to ask again.
   useEffect(() => {
     if (wanted === "none") {
       setLoaded(null);
@@ -41,8 +54,8 @@ export function useUnreadFiles(scope: SearchScope | null | "none"): UnreadFile[]
     return () => {
       current = false;
     };
-  }, [wanted, state]);
-  return wanted !== "none" && loaded?.wanted === wanted ? loaded.files : EMPTY_UNREAD;
+  }, [wanted, state, shownHashes]);
+  return shown;
 }
 
 interface CheckedWith {

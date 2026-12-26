@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, ReactNode, WheelEvent } from "react";
 import {
   useCallback,
   useContext,
@@ -25,6 +25,7 @@ import { useLanguage, useT } from "../i18n";
 import { openSpeakerReview } from "../meetingSpeakerReview";
 import { isLive, useMeetings } from "../meetings";
 import { durationLabel } from "../meetingTime";
+import { createScrollFollow, observeFollowEnd } from "../scrollFollow";
 import { type SpeakersStep, useAppStore, type ViewerTarget } from "../store";
 import { addTranscriptAction } from "../transcriptActions";
 import { addLineToNote } from "../transcriptNotes";
@@ -222,7 +223,7 @@ function TranscriptContent({
   const column = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const anchors = useLineAnchors(list, inProgress ? "text" : "words");
-  const following = useRef(true);
+  const follow = useRef(createScrollFollow(FOLLOW_PX));
   const [atEnd, setAtEnd] = useState(true);
   const [highlighted, setHighlighted] = useState(0);
   const [markTop, setMarkTop] = useState<number | null>(null);
@@ -563,7 +564,9 @@ function TranscriptContent({
     void addActionRef.current(row);
   }, []);
   const pauseFollowing = useCallback(() => {
-    following.current = false;
+    const container = scroller.current;
+    if (container) follow.current.sync(container, false);
+    else follow.current.sync({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 }, false);
     setAtEnd(false);
   }, []);
   const find = useTranscriptFind({
@@ -706,12 +709,12 @@ function TranscriptContent({
     const placed = markCited(body);
     setHighlighted((count) => (placed?.marks?.length ? count + 1 : 0));
     if (placed?.anchor) {
-      following.current = false;
       const top =
         placed.anchor.getBoundingClientRect().top -
         container.getBoundingClientRect().top +
         container.scrollTop;
       container.scrollTop = Math.max(0, top - container.clientHeight / 3);
+      follow.current.sync(container, false);
     }
   }, [
     units,
@@ -736,8 +739,16 @@ function TranscriptContent({
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed again for each line
   useLayoutEffect(() => {
     const container = scroller.current;
-    if (container && following.current) container.scrollTop = container.scrollHeight;
+    if (container && follow.current.following) {
+      container.scrollTop = container.scrollHeight;
+      follow.current.sync(container, true);
+    }
   }, [parts.length, partials]);
+
+  useEffect(
+    () => (scroller.current ? observeFollowEnd(scroller.current, follow.current) : undefined),
+    [],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed again beside the quote each step goes to
   useLayoutEffect(() => {
@@ -757,20 +768,24 @@ function TranscriptContent({
     return () => observer.disconnect();
   }, [mark, highlighted, step]);
 
+  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
+    const container = scroller.current;
+    if (!container) return;
+    setAtEnd(follow.current.onWheel(event.deltaY, container));
+  };
+
   const onScroll = () => {
     const container = scroller.current;
     if (!container) return;
-    const end = container.scrollHeight - container.scrollTop - container.clientHeight <= FOLLOW_PX;
-    following.current = end;
-    setAtEnd(end);
+    setAtEnd(follow.current.onScroll(container));
   };
 
   const toEnd = () => {
     const container = scroller.current;
     if (!container) return;
-    following.current = true;
-    setAtEnd(true);
     container.scrollTop = container.scrollHeight;
+    follow.current.sync(container, true);
+    setAtEnd(true);
   };
 
   return (
@@ -878,6 +893,7 @@ function TranscriptContent({
           ref={scroller}
           data-testid="viewer-transcript"
           data-quote-tone={quoteTone(target.citation)}
+          onWheel={onWheel}
           onScroll={onScroll}
           className="viewer-backdrop viewer-text-backdrop transcript-backdrop min-h-0 min-w-0 flex-1 overflow-auto select-text"
         >

@@ -42,6 +42,8 @@ function liveMeeting(): Meeting | undefined {
 
 const meetingsOn = () => canRecordMeetings(useAppStore.getState().settings);
 
+const callCommandsOn = () => meetingsOn() && liveMeeting()?.kind !== "memo";
+
 const whileLive = () => (liveMeeting() ? true : { reason: "meetings.command.noneLive" as const });
 
 const whileRecording = () => {
@@ -205,7 +207,7 @@ export const meetingCommands: readonly Command[] = [
     group: "main",
     // Pressed again, it undoes itself.
     reversible: true,
-    when: meetingsOn,
+    when: callCommandsOn,
     enabled: whileLive,
     globalKeys: () => helpKeysLabel("mic", useAppStore.getState().settings),
     run() {
@@ -223,7 +225,7 @@ export const meetingCommands: readonly Command[] = [
     group: "main",
     // A line in the notes: ⌘Z there takes it back.
     reversible: true,
-    when: meetingsOn,
+    when: callCommandsOn,
     enabled: whileRecording,
     run: leaveMark,
   },

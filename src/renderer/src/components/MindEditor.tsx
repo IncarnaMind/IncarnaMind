@@ -1017,7 +1017,8 @@ function MindEditorView({
   const firstOpen = useFirstOpen();
   // An empty note of the User's own shows the guide until the first-run card has been seen (#1940).
   const progress = useAppStore((state) => state.settings?.device.gettingStarted);
-  const guide = firstOpenOf(progress) && !progress?.seen && empty && !isExample && !readOnly;
+  const guide =
+    firstOpenOf(progress) && !progress?.seen && empty && !isExample && !readOnly && !meeting;
   const verification = useVerification(doc);
   const countShown = useCountSettings(doc).shown;
   const frame = useRef<HTMLDivElement>(null);

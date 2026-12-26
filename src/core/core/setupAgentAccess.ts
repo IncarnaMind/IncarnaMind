@@ -83,6 +83,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
         keepInside: folder.keepInside,
       })),
     wallOf: (folderId) => library.wallOf(folderId),
+    withheldFigure: ctx.agentWithheldFigure,
     foldersInScope: folderIdsInScope,
     // A grant behind a wall reaches what is behind that wall alone, never an inner wall's (#1934,
     // #246): the tree stops at the next wall.

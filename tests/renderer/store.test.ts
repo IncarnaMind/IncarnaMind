@@ -841,7 +841,9 @@ describe("changes the User can take back", () => {
     expect(method("restore")).toHaveBeenLastCalledWith([{ kind: "mind", id: "m" }], {
       reopen: true,
     });
-    expect(useUndo.getState().line).toBeNull();
+    expect(useUndo.getState().line?.told?.says(words, (name) => name)).toBe(
+      "Undid: Moved “Plan” to Recently deleted",
+    );
 
     await useUndo.getState().redo();
     method("restore").mockResolvedValue({ audioLost: ["m"], audioExpired: [] });
@@ -941,7 +943,9 @@ describe("changes the User can take back", () => {
     expect(undoLines(zh).said(top())).toBe("已恢复“Plan”");
     await useAppStore.getState().deleteMind("m");
     await useUndo.getState().undo();
-    expect(useUndo.getState().line).toBeNull();
+    expect(useUndo.getState().line?.told?.says(words, (name) => name)).toBe(
+      "Undid: Moved “Plan” to Recently deleted",
+    );
   });
 
   // protects=Delete permanently that couldn't remove a file of a Meeting's still refreshes Recently deleted, and passes the plain-words problem on (#1253); fails_when=the list keeps showing what was deleted, or the problem is swallowed; no_claim=the problem's own wording, which the core test reads.

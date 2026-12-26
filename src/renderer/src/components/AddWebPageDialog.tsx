@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { typedAddresses } from "../../../shared/webAddresses";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
@@ -46,13 +46,17 @@ export function AddWebPageDialog() {
   const tried = useWebPages((state) => state.tried);
   const close = useWebPages((state) => state.closeDialog);
   const keepByDefault = useAppStore((state) => state.settings?.user.keepWebPageLook === true);
-  const dialog = useModal(open);
+  const addressBox = useRef<HTMLTextAreaElement>(null);
+  const dialog = useModal(open, { initialFocus: addressBox });
   const [text, setText] = useState("");
   const [pressed, setPressed] = useState(false);
   const [keepLook, setKeepLook] = useState(keepByDefault);
   const id = useId();
   const lines = typedAddresses(text);
-  const invalid = lines.find((line) => line.address === null);
+  const invalid = text.split(/\r?\n/).flatMap((line, index) => {
+    const parsed = typedAddresses(line)[0];
+    return parsed?.address === null ? [{ line, number: index + 1 }] : [];
+  });
   const addresses = lines.flatMap((line) => (line.address ? [line.address] : []));
   const problemOf = (address: string) => problems.find((each) => each.key === address);
   const failedBefore = addresses.flatMap((address) => tried[address] ?? []);
@@ -91,7 +95,12 @@ export function AddWebPageDialog() {
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     setPressed(true);
-    if (invalid || addresses.length === 0) return;
+    if (addresses.length === 0) return;
+    if (invalid.length > 0) {
+      setText(invalid.map((line) => line.line).join("\n"));
+      void useWebPages.getState().add(addresses, linked?.folderId ?? null, keepLook);
+      return;
+    }
     void useWebPages.getState().submitDialog(addresses, keepLook);
   };
 
@@ -130,6 +139,7 @@ export function AddWebPageDialog() {
                 {t("webPages.add.label")}
               </label>
               <TypingTextarea
+                ref={addressBox}
                 id={`${id}-addresses`}
                 data-testid="add-web-page-addresses"
                 value={text}
@@ -144,11 +154,12 @@ export function AddWebPageDialog() {
                 }}
                 className={`${inputClass} resize-y font-mono text-ui leading-5`}
               />
-              {pressed && invalid && (
-                <ProblemLine testId="add-web-page-invalid">
-                  {t("webPages.add.invalid", { line: invalid.line })}
-                </ProblemLine>
-              )}
+              {pressed &&
+                invalid.map((line) => (
+                  <ProblemLine key={line.number} testId="add-web-page-invalid">
+                    {t("webPages.add.invalid", { number: line.number })}
+                  </ProblemLine>
+                ))}
             </div>
             {failedBefore.length > 0 && (
               <ul data-testid="add-web-page-failed-before" className="flex flex-col gap-3">
@@ -202,7 +213,7 @@ export function AddWebPageDialog() {
               <button
                 type="submit"
                 data-testid="add-web-page-confirm"
-                disabled={addresses.length === 0}
+                disabled={lines.length === 0}
                 className={primaryButtonClass}
               >
                 {t("webPages.add.confirm")}

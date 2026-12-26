@@ -316,7 +316,9 @@ export function unreadAskKey(
         `${d.id}:${d.status}:${d.failure?.reason ?? ""}:${d.fileStatus}:${d.unreadParts ? JSON.stringify(d.unreadParts) : d.unreadPartsUnknown ? "?" : ""}:${filedIn.get(d.id) ?? ""}`,
     ),
     ...documents.flatMap((d) => (d.fileBlocked ? [`${d.id}:${d.fileBlocked}`] : [])),
-    documents.some((d) => d.status === "queued" || d.status === "extracting"),
+    ...documents.flatMap((d) =>
+      d.status === "queued" || d.status === "extracting" ? [`${d.id}:reading`] : [],
+    ),
     ...linkedFolders.map((f) => `${f.id}:${f.unsupportedFiles}:${f.onlineOnly.files}`),
     documents.length,
     ...beside.map((d) => `${d.id}>${filedIn.get(d.id) ?? ""}`),

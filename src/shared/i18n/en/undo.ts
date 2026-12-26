@@ -74,5 +74,6 @@ export const messages = {
   "undo.tabNeighboursClosed": "the tabs either side of it have closed",
   "undo.tabPinnedSince": "the pinned tabs have changed since",
   "undo.title": "Undo ({shortcut})",
+  "undo.undid": "Undid: {action}",
   "undo.tryAgain": "Try again",
 } as const satisfies Record<string, string>;

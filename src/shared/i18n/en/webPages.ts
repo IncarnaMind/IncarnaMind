@@ -12,7 +12,7 @@ export const messages = {
   "webPages.add.fetch.details.keepLook":
     "The article’s pictures come with it, and may come from the site’s image servers; keeping the look also loads the page’s scripts, stylesheets, fonts, frames and media, which may come from other sites.",
   "webPages.add.fetching": "Fetching…",
-  "webPages.add.invalid": "Not a web address: {line}",
+  "webPages.add.invalid": "Line {number} isn’t a web address.",
   "webPages.add.keepLook": "Keep the page as it looks",
   "webPages.add.label": "Addresses",
   "webPages.add.linked": "Linked pages not in your Documents. Take out any you don’t want.",

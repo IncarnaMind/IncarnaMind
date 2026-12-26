@@ -7,6 +7,7 @@ import {
   makeInTurn,
   nextToRedo,
   nextToUndo,
+  pageUndoPlace,
   type Undoable,
   UndoRefused,
   undoReady,
@@ -48,6 +49,56 @@ beforeEach(() => {
 });
 
 describe("the undo stack", () => {
+  test("a Settings change shows its Undo and Redo at its own place", async () => {
+    const hide = useUndo.getState().showPlace("settings");
+    const changed = { ...change("Local mode", []), shownAt: "settings" };
+    push(changed);
+    await undo();
+    expect(lineShownAt(useUndo.getState())).toBe("settings");
+    expect(useUndo.getState().line?.told?.action?.testId).toBe("redo-action");
+    hide();
+    expect(lineShownAt(useUndo.getState())).toBeNull();
+  });
+
+  test("a page-owned change with no takenBack line stays silent after Undo", async () => {
+    const changed = { ...change("Page", []), shownAt: pageUndoPlace };
+    push(changed);
+    await undo();
+    expect(useUndo.getState().line).toBeNull();
+    expect(nextToRedo(useUndo.getState())).toBe(changed);
+  });
+
+  test("a page-owned change can still say what it took back", async () => {
+    const changed = {
+      ...change("Page", []),
+      shownAt: pageUndoPlace,
+      takenBack: () => () => "Removed a file",
+    };
+    push(changed);
+    await undo();
+    expect(useUndo.getState().line?.told?.says(noWords, (name) => name)).toBe("Removed a file");
+    expect(nextToRedo(useUndo.getState())).toBe(changed);
+  });
+
+  test("an Undo names the change and offers Redo in both languages", async () => {
+    const moved: Undoable = {
+      ...change("Move", []),
+      said: (t) => t("undo.tabMovedLeft", { name: "Reply" }),
+    };
+    push(moved);
+    await undo();
+    const line = useUndo.getState().line?.told;
+    expect(line).toBeDefined();
+    if (!line) return;
+    expect(saidInLine((key, params) => translate("en", key, params), line.says).message).toBe(
+      "Undid: Moved “Reply” left",
+    );
+    expect(saidInLine((key, params) => translate("zh-CN", key, params), line.says).message).toBe(
+      "已撤销：已将“Reply”左移",
+    );
+    expect(line.action?.testId).toBe("redo-action");
+  });
+
   test("a change pushed shows its line, and ⌘Z takes it back", async () => {
     const log: string[] = [];
     const moved = change("Move", log);
@@ -55,7 +106,7 @@ describe("the undo stack", () => {
     expect(useUndo.getState().line?.change).toBe(moved);
     await undo();
     expect(log).toEqual(["undo Move"]);
-    expect(useUndo.getState().line).toBeNull();
+    expect(useUndo.getState().line?.told?.action?.testId).toBe("redo-action");
     expect(names(useUndo.getState().done)).toEqual([]);
     expect(names(useUndo.getState().undone)).toEqual(["Move"]);
   });

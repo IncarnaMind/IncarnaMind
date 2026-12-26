@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
 import { FAKE_LINES } from "../src/core/transcription/fake";
 import {
+  capture,
   createDataFolder,
   dismissChatSetup,
   emit,
@@ -170,6 +171,18 @@ for (const [language, width] of [
       await expect(bar).toHaveAttribute("data-status", "recording");
       await heard(window, 2);
       await pointAndClick(window, bar.getByTestId("meeting-stop"));
+      await pointAndClick(window, window.getByTestId("meeting-audio-delete"));
+      const audioQuestion = window.getByTestId("meeting-audio-confirm");
+      await expect(audioQuestion).toContainText(
+        language === "en"
+          ? "Delete this recording’s audio for good? The note stays."
+          : "永久删除这段录音的音频？笔记会保留。",
+      );
+      await capture(window, `memo-audio-question-${language}`);
+      await pointAndClick(
+        window,
+        audioQuestion.getByRole("button", { name: language === "en" ? "Keep it" : "保留" }),
+      );
       const ready = window.getByTestId("meeting-agent-notes");
       await expect(ready).toBeVisible({ timeout: 30_000 });
       await pointAndClick(window, ready.getByRole("button"));

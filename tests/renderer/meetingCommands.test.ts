@@ -601,6 +601,19 @@ describe("Record a voice memo (#1568)", () => {
     });
     expect(isEnabled(help, IN_MIND)).toBe(true);
   });
+
+  test("offers call-only commands for a Meeting but not a voice memo", () => {
+    canRecord();
+    showing("mind-1");
+    for (const status of ["recording", "paused"] as const) {
+      stores.useMeetings.setState({ meetings: [memo(status)] });
+      expect(offered(command("meeting.microphone"), IN_MIND)).toBe(false);
+      expect(offered(command("meeting.mark"), IN_MIND)).toBe(false);
+      stores.useMeetings.setState({ meetings: [{ ...memo(status), kind: "meeting" }] });
+      expect(offered(command("meeting.microphone"), IN_MIND)).toBe(true);
+      expect(offered(command("meeting.mark"), IN_MIND)).toBe(true);
+    }
+  });
 });
 
 test("a Note shown in two groups is still found for a Mark once one of them closes (#5175)", async () => {

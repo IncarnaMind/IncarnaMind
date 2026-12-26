@@ -47,7 +47,7 @@ export function createDraftTarget(
         const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
         const note = namedNote(
           blocks,
-          namedWords(pairing, inScope, []),
+          namedWords(pairing, inScope, [], deps.liveDocuments(), mind.id),
           namingOf(own, mind.id, reviseTarget, front),
         );
         if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) return null;
