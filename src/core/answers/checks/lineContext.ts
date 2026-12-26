@@ -16,7 +16,12 @@ import { textOf } from "./readText";
 import type { SelectedSentence } from "./sentences";
 import { isPerCellWorkbook, workbookCellsOf } from "./standing";
 import { type LineSums, lineSumsReader } from "./tableTotals";
-import { hasFigure, ownSectionUnitLines, unitLinesCache } from "./unitLinesAbove";
+import {
+  hasFigure,
+  ownSectionUnitLines,
+  type UnitLinesCache,
+  unitLinesCache,
+} from "./unitLinesAbove";
 import { type TableCache, wholeRowOf, workbookCellHeadings } from "./verifyTables";
 
 export interface LineContext extends SentenceContext {
@@ -33,6 +38,9 @@ export interface LineContext extends SentenceContext {
   links?: LinkedDocument[];
 }
 
+const figuresByTable = new WeakMap<TableCache, Map<string, boolean>>();
+const unitsByTable = new WeakMap<TableCache, UnitLinesCache>();
+
 export function contextReader(
   verification: Verification | null,
   tableCache: TableCache,
@@ -43,7 +51,17 @@ export function contextReader(
   const workbookCells = workbookCellsOf(verification);
   const grids = givenLayouts();
   const read = sectionsRead(true);
-  const units = unitLinesCache();
+  const units = unitsByTable.get(tableCache) ?? unitLinesCache();
+  unitsByTable.set(tableCache, units);
+  const figures = figuresByTable.get(tableCache) ?? new Map<string, boolean>();
+  figuresByTable.set(tableCache, figures);
+  const hasFigures = (text: string): boolean => {
+    const known = figures.get(text);
+    if (known !== undefined) return known;
+    const found = hasFigure(text);
+    figures.set(text, found);
+    return found;
+  };
   const sumsOf = lineSumsReader(verification);
   const framed = (element: Y.XmlElement): LineContext =>
     perCellWorkbook
@@ -62,7 +80,7 @@ export function contextReader(
     const { above = "" } = context.frame ?? {};
     const aboveLines = above === "" ? [] : above.split("\n");
     const extraUnits =
-      !perCellWorkbook && !verification?.slides && hasFigure(row || line.text)
+      !perCellWorkbook && !verification?.slides && hasFigures(row || line.text)
         ? ownSectionUnitLines(line, true, units).filter((unit) => !aboveLines.includes(unit))
         : [];
     const withUnits = [above, ...extraUnits].filter(Boolean).join("\n");
