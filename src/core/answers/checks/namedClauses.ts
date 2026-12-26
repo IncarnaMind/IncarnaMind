@@ -209,9 +209,10 @@ export function withClausesRead<Check extends { judgedWith?: JudgedWith }>(
   blocks: Y.XmlFragment,
   said: string,
 ): Check {
+  if (clausesNamedIn(said).length === 0) return check;
   const given = givenWith.get(result);
-  const clauses = given === undefined ? clausesDigest(blocks, said) : given;
-  return clauses === null ? check : { ...check, judgedWith: { ...check.judgedWith, clauses } };
+  const clauses = (given === undefined ? clausesDigest(blocks, said) : given) ?? "none";
+  return { ...check, judgedWith: { ...check.judgedWith, clauses } };
 }
 
 /** `row`: the whole row, for a sentence that may have been judged as one. */
@@ -222,7 +223,7 @@ export function clausesNow(
   row: () => string | null,
 ): JudgedWith {
   if (recorded?.clauses === undefined || !blocks) return {};
-  const own = clausesDigest(blocks, sentence);
+  const own = clausesDigest(blocks, sentence) ?? "none";
   if (own === recorded.clauses) return { clauses: own };
   const whole = row();
   return { clauses: (whole === null ? own : clausesDigest(blocks, whole)) ?? "none" };

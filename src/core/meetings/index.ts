@@ -1311,7 +1311,7 @@ export function createMeetings(options: MeetingsOptions) {
         throw new InvalidInputError({ key: "error.meeting.resumeMemo" });
       }
       assertCanStart(row.id);
-      const refused = stopped ? (transcripts?.reopenRefused(row.id) ?? null) : null;
+      const refused = transcripts?.reopenRefused(row.id) ?? null;
       if (refused) {
         throw new InvalidInputError({
           key:
