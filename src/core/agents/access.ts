@@ -214,6 +214,7 @@ import type {
 import { createAccessScope } from "./access/scope";
 import { createAccessSearch } from "./access/search";
 import { createAccessShow } from "./access/show";
+import { tablePageHeadings } from "./access/tablePageHeadings";
 import {
   bestSentence,
   brief,
@@ -3182,7 +3183,7 @@ export function createAgentAccess(
           task,
           how: withSheetNotes(how, sheetsNext, sheetNotes),
           ...(listFrames.length > 0 && { frames: listFrames }),
-          sentences: list.map(shown),
+          sentences: tablePageHeadings(list.map(shown), listFrames),
           ...citedNumbersIn(mind.id, list),
           ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
           ...(sheetsNext !== undefined && { sheetsNext }),
@@ -7276,7 +7277,7 @@ export function createAgentAccess(
             task: part.task,
             ...(part.how !== undefined && { how: part.how }),
             ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
-            sentences: part.sentences,
+            sentences: tablePageHeadings(part.sentences, part.frames),
             ...citedNumbersIn(mind.id, part.sentences),
             ...(part.references && { references: part.references }),
             ...(part.passages !== undefined && { passages: part.passages }),

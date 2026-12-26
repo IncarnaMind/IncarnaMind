@@ -19,6 +19,7 @@ export const checkFrame = z.object({
 /** A sentence for a check to judge, and in a check IncarnaMind started, its Passages (#3946). */
 export const checkSentence = z.object({
   n: z.number(),
+  tableHeading: z.string().optional(),
   text: z.string(),
   grouped: z
     .string()
