@@ -1,7 +1,7 @@
 import { askOnPill } from "../../askYourAi";
 import { shortcutLabel } from "../../commands/keymap";
 import { useT } from "../../i18n";
-import type { OwnAiPill as Pill } from "../../ownAiPanel";
+import { type OwnAiPill as Pill, pickPillAgent } from "../../ownAiPanel";
 import { OtherAgents } from "../AskAgentLine";
 
 /**
@@ -35,7 +35,10 @@ export function OwnAiPill(pill: Pill) {
       <OtherAgents
         agents={others}
         label={label}
-        onAsk={(agent) => void askOnPill(agent, pill)}
+        onAsk={(agent) => {
+          if (pill.mindId !== null) pickPillAgent(pill.mindId, agent.id);
+          void askOnPill(agent, pill);
+        }}
         onContinue={() => void askOnPill(first, pill, true)}
         testId="own-ai-pill"
         className="h-6 hover:bg-hover hover:text-ink"

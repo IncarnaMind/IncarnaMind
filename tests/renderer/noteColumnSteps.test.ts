@@ -2187,20 +2187,23 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     }
   });
 
-  // protects=pressing a page's card goes to its tab, as its Open does (#4154); fails_when=the press asks the layout for anything else, or a deleted page can still be pressed
+  // protects=pressing a page's card goes to its tab, as its Open does (#4154), and deleting the only page dims and disables the card with no Open button (#4167); fails_when=the press asks the layout for anything else, or a deleted page (including the only one) can still be pressed
   test("pressing a page's card opens its tab, and a deleted page's card can't be pressed", async () => {
     const { useCanvases } = await import("../../src/renderer/src/canvases");
     const { changeLayout: real } = useAppStore.getState();
-    const { canvases } = useCanvases.getState();
+    const before = useCanvases.getState();
     onTestFinished(async () => {
       await act(async () => {
         useAppStore.setState({ changeLayout: real });
-        useCanvases.setState({ canvases });
+        useCanvases.setState(before);
       });
     });
     const changeLayout = vi.fn(async () => null);
     useAppStore.setState({ changeLayout });
-    useCanvases.setState({ canvases: [{ id: "canvas-delays", title: "Delays" }] as never });
+    useCanvases.setState({
+      canvases: [{ id: "canvas-delays", title: "Delays" }] as never,
+      loaded: true,
+    } as never);
     useNoteTrails.setState({
       byTurn: {
         "turn-page": {
@@ -2232,6 +2235,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
 
     await renderTurns([makeTurn("turn-page", { outcome: "landed", reply: "Published it." })]);
+    const card = () => container.querySelector('[data-artifact-kind="canvas"]');
     const main = () =>
       container.querySelector(
         '[data-artifact-kind="canvas"] [data-testid="note-column-made-main"]',
@@ -2244,9 +2248,16 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       where: { in: "place" },
     });
 
-    await act(async () => useCanvases.setState({ canvases: [{ id: "another" }] as never }));
+    // Deleting the only page leaves canvases empty with loaded=true: card must be dimmed, disabled, with no Open button.
+    await act(async () => useCanvases.setState({ canvases: [], loaded: true } as never));
+    expect(card()?.getAttribute("data-disabled")).toBe("true");
     expect(main()?.disabled).toBe(true);
     expect(container.querySelector('[data-testid="note-column-made-open"]')).toBeNull();
+
+    // Still loading (empty list before first read) keeps the card enabled.
+    await act(async () => useCanvases.setState({ canvases: [], loaded: false } as never));
+    expect(main()?.disabled).toBe(false);
+    expect(container.querySelector('[data-testid="note-column-made-open"]')).not.toBeNull();
   });
 
   // protects=turns saved before migration 178 (note_changes '[]') whose step left changes waiting in another Note still show the step's waiting count instead of falling through to "Note"; fails_when=a card with no request ids drops liveWaiting to 0 and renders "Note"

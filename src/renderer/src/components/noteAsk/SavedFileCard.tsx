@@ -57,6 +57,7 @@ export function SavedFileCard(props: SavedFileCardProps) {
   const liveOutput = useAiOutputsStore((state) =>
     resolvedOutputId ? (state.items.find((each) => each.id === resolvedOutputId) ?? null) : null,
   );
+  const aiOutputsLoaded = useAiOutputsStore((state) => state.loaded);
   const liveFileVersion = (() => {
     if (!liveOutput) return null;
     const matched =
@@ -65,13 +66,28 @@ export function SavedFileCard(props: SavedFileCardProps) {
         : liveOutput.versions.at(-1);
     return matched?.file ?? liveOutput.file ?? null;
   })();
-  // Made by AI first: a file handed over again after its Document was deleted has a new one, while
-  // an older step still names the deleted one (#4154).
+  // Made by AI first (a file handed over again after its Document was deleted has a new one),
+  // falling back to a live Document from the step when the Made by AI cache is stale (#4154, #4167).
+  const candidateDocumentIds = [
+    liveFileVersion?.documentId ?? null,
+    props.handed?.documentId ?? null,
+    persistedFile?.documentId ?? null,
+  ];
+  const liveDocument = useAppStore((state) => {
+    for (const id of candidateDocumentIds) {
+      if (!id) continue;
+      const found = state.documents.find((each) => each.id === id);
+      if (found) return found;
+    }
+    return undefined;
+  });
+  const documentsLoaded = useAppStore((state) => state.status.kind === "ready");
   const documentId =
-    liveFileVersion?.documentId ?? props.handed?.documentId ?? persistedFile?.documentId ?? null;
-  const liveDocument = useAppStore((state) =>
-    documentId ? state.documents.find((each) => each.id === documentId) : undefined,
-  );
+    liveDocument?.id ??
+    liveFileVersion?.documentId ??
+    props.handed?.documentId ??
+    persistedFile?.documentId ??
+    null;
   const checkMindId =
     props.handed !== undefined
       ? props.handed.mindId
@@ -141,9 +157,21 @@ export function SavedFileCard(props: SavedFileCardProps) {
     isWord && savedPath !== null
       ? () => run(() => files.openSavedFile(savedPath), "export.failed.open")
       : undefined;
-  // Open on a Word file means Word; the card itself stays in IncarnaMind when it has a tab (#4154).
+  const outputDeleted = Boolean(props.persisted?.output.deleted || liveOutput?.deleted);
+  const libraryEntryPending =
+    isWord &&
+    savedPath !== null &&
+    resolvedOutputId !== null &&
+    liveDocument === undefined &&
+    !outputDeleted &&
+    (!aiOutputsLoaded ||
+      !documentsLoaded ||
+      (liveOutput !== null && liveFileVersion?.documentId !== null) ||
+      (documentId !== null && liveOutput === null));
+  // Open on a Word file means Word; the card itself stays in IncarnaMind when it has a tab (#4154)
+  // and never opens Word while its Library entry is still on the way (#4167).
   const open = openInWord ?? openInTab;
-  const press = openInTab ?? openInWord;
+  const press = openInTab ?? (libraryEntryPending ? undefined : openInWord);
 
   return (
     <ArtifactReplyCard

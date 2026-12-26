@@ -276,6 +276,7 @@ export async function optimisticDeleteCanvas(id: string): Promise<void> {
   const takeOut = () =>
     useCanvases.setState((state) => ({
       canvases: state.canvases.filter((each) => each.id !== id),
+      loaded: true,
     }));
   const putBack = () => {
     if (canvas)

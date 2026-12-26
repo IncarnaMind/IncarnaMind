@@ -8,7 +8,7 @@ import type {
 } from "../../../../core/api";
 import { mindName } from "../../../../shared/naming";
 import { outputsForTurn, useAiOutputsStore } from "../../aiOutputsStore";
-import { useCanvases } from "../../canvases";
+import { canvasMissing, useCanvases } from "../../canvases";
 import { useT } from "../../i18n";
 import { showNoteChange, useWaitingChanges } from "../../mindChanges";
 import { turnBlocksKey, useNamedChanges } from "../../namedChanges";
@@ -145,7 +145,7 @@ export function useTurnArtifactCards({
   const t = useT();
   const aiOutputs = useAiOutputsStore((s) => s.items);
   const minds = useAppStore((s) => s.minds);
-  const canvases = useCanvases((s) => s.canvases);
+  const pages = useCanvases();
   const finished = state === "landed" || state === "stopped" || state === "failed";
 
   return useMemo(() => {
@@ -254,13 +254,13 @@ export function useTurnArtifactCards({
       if (step.kind !== "call" || madeKind(step) !== "canvas" || !step.canvasId) continue;
       if (seenCanvases.has(step.canvasId)) continue;
       seenCanvases.add(step.canvasId);
-      const live = canvases.find((each) => each.id === step.canvasId);
+      const live = pages.canvases.find((each) => each.id === step.canvasId);
       const persisted = outputByTarget.get(`canvas:${step.canvasId}`);
       const versionNumber = persisted?.version.version ?? step.canvasVersion ?? 1;
       canvasCards.push({
         canvasId: step.canvasId,
         title: live?.title || persisted?.version.name || step.summary,
-        deleted: canvases.length > 0 && !live,
+        deleted: Boolean(persisted?.output.deleted) || canvasMissing(pages, live),
         outputId: `canvas:${step.canvasId}`,
         version: versionNumber,
       });
@@ -270,11 +270,11 @@ export function useTurnArtifactCards({
       const canvasId = version.canvas.canvasId;
       if (seenCanvases.has(canvasId)) continue;
       seenCanvases.add(canvasId);
-      const live = canvases.find((each) => each.id === canvasId);
+      const live = pages.canvases.find((each) => each.id === canvasId);
       canvasCards.push({
         canvasId,
         title: live?.title || version.name || output.name,
-        deleted: output.deleted || (canvases.length > 0 && !live),
+        deleted: output.deleted || canvasMissing(pages, live),
         outputId: output.id,
         version: version.version,
       });
@@ -322,7 +322,7 @@ export function useTurnArtifactCards({
       persistedFiles,
       hasSubstantiveArtifact,
     };
-  }, [aiOutputs, minds, canvases, finished, madeSteps, turn, trail?.noteChanges, changedInTurn, t]);
+  }, [aiOutputs, minds, pages, finished, madeSteps, turn, trail?.noteChanges, changedInTurn, t]);
 }
 
 function TurnNoteCard({
