@@ -28,7 +28,7 @@ import {
   setWindowSize,
   stopMeeting,
 } from "../../app";
-import { assertDisplayFrameBudget } from "../windowHarness";
+import { assertDisplayFrameBudget, seedDatabase } from "../windowHarness";
 import {
   type ArrivingLine,
   frameGaps,
@@ -1558,6 +1558,7 @@ test("M12: disk nearly full mid-recording (real ENOSPC on mounted small volume)"
   const dmgPath = join(workDir, "tiny.dmg");
   const mountPoint = join(dataDir, "meetings");
   await mkdir(mountPoint, { recursive: true });
+  await seedDatabase(dataDir, {});
   let mounted = false;
   try {
     await execFileAsync("hdiutil", [
