@@ -102,7 +102,6 @@ import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
 import { HIDDEN_KEPT, type KeptWhole, opensControl } from "./wordControls";
 import { holdsOnlyWords } from "./wordHidden";
-import { absorbDeletedRow, nodeTargetText } from "./wordRowChanges";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -655,6 +654,14 @@ const changeRequestOf = (element: XmlElement): WordChangeRequest => ({
   date: element.attrs["w:date"] || null,
 });
 
+/** A Block's text as a Proposal's target reads it: an inline node as `NODE_CHARACTER`. */
+const nodeText = (node: NodeJSON): string =>
+  node.type === "text"
+    ? (node.text ?? "")
+    : node.type === "hardBreak"
+      ? NODE_CHARACTER
+      : (node.content ?? []).map(nodeText).join("");
+
 const paragraphNode = (
   type: "paragraph" | "heading",
   attrs: Record<string, unknown>,
@@ -1103,7 +1110,7 @@ class Reader {
       const found = this.whole.get(paragraph);
       if (!found) return;
       const id = `${WORD_CHANGE_ID}${this.place(found.mark)}`;
-      const target = targetHash(found.kind === "delete" ? nodeTargetText(paragraph) : "");
+      const target = targetHash(found.kind === "delete" ? nodeText(paragraph) : "");
       this.changes.set(id, changeRequestOf(found.mark));
       for (const each of paragraph.content ?? []) {
         const ref =
@@ -1157,11 +1164,7 @@ class Reader {
       const kind = KEPT_CHANGES[element.name];
       if (kind) add(kind);
       else if (element.name === "w:trPr") {
-        if (
-          elements(element).some(
-            (each) => (each.name === "w:ins" || each.name === "w:del") && !this.absorbed.has(each),
-          )
-        )
+        if (elements(element).some((each) => each.name === "w:ins" || each.name === "w:del"))
           add("row");
       } else if (element.name === "w:pPr") {
         const markRPr = child(element, "w:rPr");
@@ -1538,18 +1541,6 @@ class Reader {
       if (tr) this.origins.set(rowNode, tr);
       return rowNode;
     });
-    const rowDels = rows.map(({ element }) => {
-      const trPr = child(element, "w:trPr");
-      return trPr && child(trPr, "w:del");
-    });
-    if (rowDels.some((del) => del === undefined)) {
-      rowDels.forEach((del, r) => {
-        const rowNode = tableRows[r];
-        if (!del || !rowNode) return;
-        absorbDeletedRow(rowNode, del, this.place(del), this.changes, changeRequestOf);
-        this.absorbed.add(del);
-      });
-    }
 
     const id = newId();
     this.sources.set(id, { n: this.place(tbl) });

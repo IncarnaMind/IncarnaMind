@@ -7681,8 +7681,7 @@
     text-underline-offset: 5px;
   }
   .mind-editor del.proposal-delete,
-  .mind-editor .proposal-node--delete:not(.citation-marker),
-  .mind-editor tr.proposal-node--delete > :is(td, th) {
+  .mind-editor .proposal-node--delete:not(.citation-marker) {
     color: var(--color-ink-meta);
     text-decoration: line-through 1px var(--color-ink-meta);
   }

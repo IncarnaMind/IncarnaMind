@@ -1,6 +1,6 @@
 import * as Y from "yjs";
-import type { ProposalAttribute } from "../core/api";
-import { cellsInColumnsOf, gridOf } from "./proposals";
+import { PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
+import { cellsInColumnsOf, gridOf, readProposalAttribute } from "./proposals";
 import { spanOf } from "./tableRows";
 
 export interface OmittedColumnCells {
@@ -8,8 +8,27 @@ export interface OmittedColumnCells {
   narrowed: ReadonlyMap<Y.XmlElement, number>;
 }
 
+const NONE: OmittedColumnCells = { dropped: new Set(), narrowed: new Map() };
+
 const elementsOf = (parent: Y.XmlElement) =>
   parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
+
+function hasOmittedCellProposal(
+  table: Y.XmlElement,
+  isOmitted: (ref: ProposalAttribute) => boolean,
+): boolean {
+  for (let row = table.firstChild; row; row = row.nextSibling) {
+    if (!(row instanceof Y.XmlElement)) continue;
+    for (let cell = row.firstChild; cell; cell = cell.nextSibling) {
+      if (!(cell instanceof Y.XmlElement)) continue;
+      const raw: unknown = cell.getAttribute(PROPOSAL_ATTRIBUTE);
+      if (raw === undefined) continue;
+      const ref = readProposalAttribute(raw);
+      if (ref?.kind === "insert" && isOmitted(ref)) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Cells of rows the User added or pasted that sit in a suggested column being left out
@@ -21,6 +40,7 @@ export function omittedColumnCells(
   table: Y.XmlElement,
   isOmitted: (ref: ProposalAttribute) => boolean,
 ): OmittedColumnCells {
+  if (!hasOmittedCellProposal(table, isOmitted)) return NONE;
   const dropped = new Set<Y.XmlElement>();
   const narrowed = new Map<Y.XmlElement, number>();
   const rows = elementsOf(table);
