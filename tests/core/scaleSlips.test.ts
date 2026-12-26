@@ -16,6 +16,23 @@ const UNIT_LINE = "Segment ($ thousand)\tRevenue FY2025\tRevenue FY2026";
 const settled = true;
 
 describe("an amount that is its quote's but for its zeros", () => {
+  test("keeps a full sentence's own amount under a table scale", () => {
+    expect(
+      scaleSlipOf("Revenue was $1,200,000.", [{ quote: "收入为12万美元。" }], null, [
+        "USD thousand",
+      ]),
+    ).toMatchObject({ saidValue: 1_200_000, statedValue: 120_000, settled: true });
+  });
+
+  test.each(["USD 412.6", "US$ 412.6", "US $ 412.6"])(
+    "reads the table's language for %s",
+    (cell) => {
+      expect(
+        scaleSlipOf(cell, [{ quote: "Revenue was $412.6 million." }], null, ["单位：亿美元"]),
+      ).toMatchObject({ saidValue: 41_260_000_000, statedValue: 412_600_000, settled: false });
+    },
+  );
+
   test.each([
     ["全年出货量为3,200万台。", SHIPPED, ["3,200万台", 32_000_000, 3_200_000, settled]],
     [
@@ -302,6 +319,16 @@ describe("a “supported” on such a quote", () => {
       true,
     ],
     ["an English caption", "USD million", "4130", "收入为4.13亿美元。", true, true],
+    [
+      "a complete sentence",
+      "USD thousand",
+      "Revenue was $1,200,000.",
+      "收入为12万美元。",
+      true,
+      true,
+      true,
+    ],
+    ["a currency code", "单位：亿美元", "USD 412.6", "Revenue was $412.6 million.", true, true],
     ["an English headcount", "USD thousand", "3200", "员工人数为3,200。", false, true],
     [
       "a Chinese headcount",
@@ -361,9 +388,21 @@ describe("a “supported” on such a quote", () => {
         },
         { "Report.md": source },
       );
-      expect(told).toHaveLength(retry ? 2 : 1);
-      if (retry) expect(told[1]).toContain("4,130,000,000");
-      expect(checked.states).toContain(retry && !repeatSupported ? "contradicted" : "supported");
+      const settledSentence = amount === "Revenue was $1,200,000.";
+      expect(told).toHaveLength(settledSentence ? 3 : retry ? 2 : 1);
+      if (retry) {
+        const expected =
+          amount === "Revenue was $1,200,000."
+            ? "1,200,000"
+            : amount === "USD 412.6"
+              ? "41,260,000,000"
+              : "4,130,000,000";
+        expect(told[1]).toContain(expected);
+        if (settledSentence) expect(told[2]).toContain("can’t support");
+      }
+      expect(checked.states).toContain(
+        settledSentence ? "not-checked" : retry && !repeatSupported ? "contradicted" : "supported",
+      );
     },
     60_000,
   );
@@ -435,6 +474,56 @@ describe("a “supported” on such a quote", () => {
     expect(told).toHaveLength(3);
     expect(states).toEqual(["not-checked"]);
     expect(claims[0]?.check.reason).toBe("number-not-worked-out");
+  });
+
+  test("repeated results in one report do not use up the later chances", async () => {
+    let reports = 0;
+    const checked = await checkOnOwnAi(
+      "全年出货量为3,200万台。",
+      async (agent, given) => {
+        const found = await called(agent, "search", { query: SHIPPED, cited: true });
+        const cite = (found.given.passages ?? [])
+          .map(({ text }) => citeOf(text, SHIPPED))
+          .find(Boolean);
+        reports++;
+        const n = given.sentences?.[0]?.n;
+        if (n === undefined) return [];
+        const result = {
+          n,
+          verdict: reports === 1 ? "supported" : "contradicted",
+          cites: [cite],
+          explanation: SHIPPED,
+        };
+        return reports === 1 ? [result, result, result] : [result];
+      },
+      { "Report.md": SHIPPED },
+    );
+    expect(reports).toBe(2);
+    expect(checked.states).toEqual(["contradicted"]);
+  });
+
+  test("a supported result that says its quote is otherwise needs a look", async () => {
+    let reports = 0;
+    const checked = await checkOnOwnAi(
+      "全年出货量为3,200万台。",
+      async (agent, given) => {
+        const found = await called(agent, "search", { query: SHIPPED, cited: true });
+        const cite = (found.given.passages ?? [])
+          .map(({ text }) => citeOf(text, SHIPPED))
+          .find(Boolean);
+        reports++;
+        return (given.sentences ?? []).map(({ n }) => ({
+          n,
+          verdict: "supported",
+          cites: [cite],
+          otherwise: [cite],
+          explanation: SHIPPED,
+        }));
+      },
+      { "Report.md": SHIPPED },
+    );
+    expect(reports).toBe(1);
+    expect(checked.states).toEqual(["contradicted"]);
   });
 
   test("lands the second time from a table whose scale its lines don't state", async () => {

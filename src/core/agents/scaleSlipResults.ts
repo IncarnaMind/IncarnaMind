@@ -21,7 +21,7 @@ function timesBefore(check: object, line: string): number {
 
 type Reported = Pick<
   JudgedSentence,
-  "n" | "verdict" | "evidence" | "worked" | "explanation" | "otherAmount"
+  "n" | "verdict" | "evidence" | "worked" | "explanation" | "otherAmount" | "otherwise"
 >;
 
 /**
@@ -47,13 +47,17 @@ export function withoutScaleSlips<R extends Reported>({
   held: (n: number, problem: string) => void;
   t: (key: MessageKey, params?: Record<string, string>) => string;
 }): R[] {
+  const seen = new Set<number>();
   return results.flatMap((each) => {
     const { n, verdict, evidence, worked, explanation } = each;
+    if (each.otherwise?.some((citation) => evidence.includes(citation))) return [each];
     const line = verdict === "supported" && !worked ? lineOf(n) : undefined;
     if (line === undefined) return [each];
     const quotes = evidence.map((cited) => ({ quote: cited.quote, around: () => aroundOf(cited) }));
     const slip = scaleSlipOf(wordsOfLine(line), quotes, explanation, tableScalesOf(contextOf(n)));
     if (!slip) return [each];
+    if (seen.has(n)) return [];
+    seen.add(n);
     // Without its check nothing tells how often it was asked, and only what can't be is sent back.
     const first = check !== undefined && askedAgain.first(check, line);
     if (!slip.settled && !first) return [each];

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Translate } from "../../src/renderer/src/objects";
 import type { PaletteGroup, PaletteItem } from "../../src/renderer/src/palette";
-import { shortened } from "../../src/renderer/src/paletteShortened";
+import { fullGroups, MOST_FOUND, shortened } from "../../src/renderer/src/paletteShortened";
 import { translate } from "../../src/shared/i18n";
 
 const en: Translate = (key, params) => translate("en", key, params);
@@ -41,4 +41,13 @@ test("a cut list ends with a row for the rest, unless that row would stand for o
     6,
     "Show the first 8",
   ]);
+});
+
+test("fullGroups identifies capped groups and palette.moreNotShown formats in EN and ZH (#5248)", () => {
+  const full = { items: Array.from({ length: MOST_FOUND }, (_, i) => i) };
+  const small = { items: [1, 2] };
+  expect(fullGroups(small, full, small)).toEqual(["meetingText", "documentText"]);
+  expect(fullGroups(full, small, full)).toEqual(["notes", "annotations"]);
+  expect(translate("en", "palette.moreNotShown", { count: "100" })).toContain("100");
+  expect(translate("zh-CN", "palette.moreNotShown", { count: "100" })).toContain("100");
 });

@@ -287,7 +287,7 @@ export const HAN_CURRENT_SINCE = 6;
  */
 export const NAME_INDEX_CURRENT_SINCE = 15;
 
-export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
+export { KEYWORDS_INDEX_VERSION, OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 
 /**
  * For a PDF with a page that has little or no text (a scan, maybe), or a
@@ -378,8 +378,8 @@ export interface KeywordsJob {
   documentId: string;
   /** The version indexed: nothing is written if the Document has another by then. */
   contentHash: string;
-  /** The live Passages, in reading order, with the text the words are made from. */
-  passages: { seq: number; text: string }[];
+  /** The live Passages, in reading order, with the text the words are made from and optional extra searchable words (e.g. Transcript speaker names). */
+  passages: { seq: number; text: string; extra?: string }[];
 }
 
 /**

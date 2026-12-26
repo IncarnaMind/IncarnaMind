@@ -5,9 +5,13 @@
  */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeSelection, type Selection, TextSelection } from "@tiptap/pm/state";
-import { ANSWER_BLOCK, BLOCK_ID_ATTRIBUTE, QUESTION_BLOCK } from "../../../core/api";
+import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
+import { ANSWER_BLOCK, BLOCK_ID_ATTRIBUTE, NOTE_TAB_NODE, QUESTION_BLOCK } from "../../../core/api";
 import { findBlock } from "./blockCommands";
+import { markFoundMeta } from "./findInMind";
+import { findMatchesInBlock, footnoteAt } from "./findInMindMatch";
+import { openFootnote } from "./footnoteSchema";
+import { noteTabsOf, openNoteTab, openTabAt } from "./noteTabs";
 
 /** Where something goes in: it replaces `from`–`to` (an empty line), or goes in at `from` when they are equal. */
 export interface NotePlace {
@@ -59,13 +63,53 @@ export function notePlace(
   return { from: after, to: after };
 }
 
-/** Puts the cursor at the start of a Block's text, scrolled into view, with the focus in the note. */
-export function cursorAtBlock(editor: Editor, blockId: string): boolean {
+/**
+ * Moves the editor to a Block, opening its tab first, scrolled into view, with focus in the note.
+ * When `mark` is given and stands in the Block's text (or footnote), marks those words there;
+ * atom Blocks and Blocks whose words live in an attribute open at the Block itself.
+ */
+export function cursorAtBlock(editor: Editor, blockId: string, mark?: string): boolean {
   const block = findBlock(editor.state.doc, blockId);
   if (!block) return false;
+  if (block.node.type.name === NOTE_TAB_NODE) {
+    const index = noteTabsOf(editor.state).tabs.findIndex((tab) => tab.id === blockId);
+    if (index >= 0) {
+      openNoteTab(editor, index, { focus: true });
+      return true;
+    }
+  }
+  openTabAt(editor, block.pos);
   const { state, view } = editor;
+  if (block.node.isAtom) {
+    const selection = NodeSelection.isSelectable(block.node)
+      ? NodeSelection.create(state.doc, block.pos)
+      : Selection.near(state.doc.resolve(block.pos));
+    view.dispatch(state.tr.setSelection(selection).scrollIntoView());
+    view.focus();
+    return true;
+  }
+  const hit = mark ? findMatchesInBlock(block.node, block.pos, mark)[0] : undefined;
+  if (hit) {
+    const fn = footnoteAt(state.doc, hit.from);
+    if (fn?.id) {
+      view.dispatch(
+        state.tr.setSelection(Selection.near(state.doc.resolve(fn.pos))).scrollIntoView(),
+      );
+      openFootnote(editor, fn.id);
+      return true;
+    }
+    const [key, meta] = markFoundMeta(hit);
+    view.dispatch(
+      state.tr
+        .setSelection(TextSelection.create(state.doc, hit.from))
+        .setMeta(key, meta)
+        .scrollIntoView(),
+    );
+    view.focus();
+    return true;
+  }
   view.dispatch(
-    state.tr.setSelection(TextSelection.near(state.doc.resolve(block.pos + 1))).scrollIntoView(),
+    state.tr.setSelection(Selection.near(state.doc.resolve(block.pos + 1))).scrollIntoView(),
   );
   view.focus();
   return true;

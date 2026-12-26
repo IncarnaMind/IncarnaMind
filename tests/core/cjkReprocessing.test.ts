@@ -5,7 +5,7 @@ import { DATABASE_FILE, type Document } from "../../src/core";
 import { keywordText } from "../../src/core/documents/keywords";
 import { joinCjkLineWraps } from "../../src/core/documents/lineWrap";
 import { buildPassages } from "../../src/core/documents/passages";
-import { PROCESSING_VERSION } from "../../src/core/documents/processing";
+import { KEYWORDS_INDEX_VERSION, PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
@@ -392,7 +392,7 @@ describe("CJK line-wrap re-reading", { timeout: 30_000 }, () => {
             "SELECT keywords_version FROM documents WHERE id = ?",
             [document.id],
           ),
-        ).toEqual([{ keywords_version: PROCESSING_VERSION }]),
+        ).toEqual([{ keywords_version: KEYWORDS_INDEX_VERSION }]),
       { timeout: 30_000 },
     );
     expect(

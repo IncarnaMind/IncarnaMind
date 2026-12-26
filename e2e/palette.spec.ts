@@ -89,10 +89,17 @@ test("a word only inside a Mind is found, and so is a Chinese word, and Enter op
   await expect(palette(window)).toBeHidden();
   await expect(frontMindName(window)).toHaveText("Supplier review");
   await expect.poll(() => focusInNote(window)).toBe(true);
-  // The cursor is in the line the words were found in.
+  // The cursor is in the line the words were found in, and the matched words are marked there.
   await expect
-    .poll(() => window.evaluate(() => document.getSelection()?.anchorNode?.textContent ?? ""))
+    .poll(() =>
+      window.evaluate(() => {
+        const node = document.getSelection()?.anchorNode;
+        const block = (node instanceof Element ? node : node?.parentElement)?.closest("p");
+        return block?.textContent ?? node?.textContent ?? "";
+      }),
+    )
     .toContain("Rotterdam");
+  await expect(window.locator(".ProseMirror .find-match--current")).toHaveText("Rotterdam");
 
   await openPalette(window);
   await window.keyboard.type("财务");
