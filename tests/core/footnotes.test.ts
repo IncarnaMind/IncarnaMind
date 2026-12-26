@@ -216,6 +216,22 @@ describe("a footnote in the Mind's text", () => {
     );
     expect(firstLineOf(fragment)).toBe("Spring tides are strong");
   });
+
+  test("an unfinished slash command isn't taken as a Note's automatic name", () => {
+    expect(firstLineOf(fragmentOf(paragraph(text("/compare")) as NodeJSON))).toBe("");
+    expect(firstLineOf(fragmentOf(paragraph(text("/")) as NodeJSON))).toBe("");
+    expect(firstLineOf(fragmentOf(paragraph(text("/Users/ada/notes.md")) as NodeJSON))).toBe(
+      "/Users/ada/notes.md",
+    );
+    expect(
+      firstLineOf(
+        fragmentOf(
+          paragraph(text("/compare")) as NodeJSON,
+          paragraph(text("Q3 review")) as NodeJSON,
+        ),
+      ),
+    ).toBe("Q3 review");
+  });
 });
 
 describe("footnotes in the Mind's Yjs content", () => {

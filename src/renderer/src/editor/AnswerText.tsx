@@ -39,9 +39,19 @@ const citationView = ReactNodeViewRenderer(CitationView, {
 
 const NONE: readonly UncitedCheck[] = [];
 
+/** Strips internal OCR-uncertainty brackets (⟦…⟧) an older stored Answer may still hold. */
+const withoutScanBrackets = (blocks: readonly NodeJSON[]): NodeJSON[] =>
+  blocks.map((node) => ({
+    ...node,
+    ...(typeof node.text === "string" && /[⟦⟧]/u.test(node.text)
+      ? { text: node.text.replace(/[⟦⟧]/gu, "") }
+      : {}),
+    ...(node.content ? { content: withoutScanBrackets(node.content) } : {}),
+  }));
+
 const docOf = (blocks: readonly NodeJSON[]) => ({
   type: "doc",
-  content: withCitationGlue(blocks),
+  content: withCitationGlue(withoutScanBrackets(blocks)),
 });
 
 const editorPropsFor = (label: string) => ({

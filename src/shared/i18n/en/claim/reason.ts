@@ -19,7 +19,7 @@ export const messages = {
     "Your AI gave the text being checked as its own source. Check it again.",
   "claim.reason.consent-revoked": "Not checked: you turned off sending to this service.",
   "claim.reason.consent-widened": "Checks now send more than when you allowed them",
-  "claim.reason.cost-cap": "Checking it could pass your monthly cap.",
+  "claim.reason.cost-cap": "Nothing was sent: checking it could go over your monthly cap.",
   "claim.reason.cut-short": "The model’s reply reached its length limit and was cut short.",
   "claim.reason.document-removed": "The Document has been deleted.",
   "claim.reason.empty": "The model gave an empty reply.",

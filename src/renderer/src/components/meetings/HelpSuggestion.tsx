@@ -39,7 +39,7 @@ import {
 import { useT } from "../../i18n";
 import { helpAsked, type PendingHelp, revealHelpSource } from "../../meetingHelp";
 import { useKeptScreens } from "../../meetings";
-import { useModelNames, useServiceName } from "../../modelNames";
+import { useModelNames, useProviderById, useServiceName } from "../../modelNames";
 import { answerProblem } from "../../problems";
 import { DocumentLineIcon } from "../icons";
 import { LineQuotes, MomentRoom, PlainMoment, QuoteLineRows, QuoteRows } from "./HelpQuotes";
@@ -645,9 +645,7 @@ export function HelpSuggestion({
   const providerId = answer.model?.providerId ?? null;
   const service = useServiceName(providerId);
   const shownModel = useModelNames()(answer.model?.modelId ?? "", providerId);
-  const provider = useAnswers(
-    (state) => state.models?.find((group) => group.provider.id === providerId)?.provider,
-  );
+  const provider = useProviderById(providerId);
   const failed = answer.status === "failed";
   // The panel is its own window: nothing else has loaded the providers that name the service.
   useEffect(() => {

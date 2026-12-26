@@ -209,6 +209,7 @@ export function CalculatedFigureView({
         here={here}
         without={["check.findSources"]}
         className="calculated-figure-more"
+        tabIndex={-1}
       />
       {open &&
         marker.current &&

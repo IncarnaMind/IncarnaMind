@@ -144,13 +144,20 @@ describe("what an agent may be allowed to read", () => {
       [filed(a, "coast"), filed(b, "yard"), filed(c, "legal"), filed(d, "drafts")],
     );
     expect(
-      rows.map((row) => [row.id, row.depth, row.walled, row.sharedWith, row.documents]),
+      rows.map((row) => [
+        row.id,
+        row.path ?? null,
+        row.depth,
+        row.walled,
+        row.sharedWith,
+        row.documents,
+      ]),
     ).toEqual([
-      ["coast", 0, false, [], 2],
-      ["legal", 1, true, [], 2],
-      ["drafts", 2, false, ["legal"], 1],
-      ["engineering", 1, false, ["coast"], 1],
-      ["yard", 2, false, ["engineering", "coast"], 1],
+      ["coast", null, 0, false, [], 2],
+      ["legal", "Coast › Legal", 1, true, [], 2],
+      ["drafts", "Coast › Legal › Drafts", 2, false, ["legal"], 1],
+      ["engineering", "Coast › Engineering", 1, false, ["coast"], 1],
+      ["yard", "Coast › Engineering › Yard", 2, false, ["engineering", "coast"], 1],
     ]);
     expect(sharedInside(folders, ["coast"]).sort()).toEqual(["engineering", "yard"]);
     expect(sharedInside(folders, ["legal"])).toEqual(["drafts"]);

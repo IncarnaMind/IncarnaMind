@@ -16,10 +16,14 @@ export const messages = {
   "evidence.counted": "已将“{name}”计为依据",
   "evidence.countedMany": "已将 {count} 个文档计为依据",
   "evidence.excluded.checked": "也出现在“{name}”（正在核对的文档的副本）中，未计为依据",
+  "evidence.excluded.checkedImported": "也出现在“{name}”（“{file}”的副本）中，未计为依据",
+  "evidence.excluded.importedFile": "也出现在“{name}”（导入这篇笔记的文件）中，未计为依据",
   "evidence.excluded.ownFile": "也出现在 IncarnaMind 导出的“{name}”中，未计为依据",
   "evidence.excluded.ownNote": "也出现在“{name}”（这篇笔记自己的快照）中，未计为依据",
   "evidence.excluded.sameText":
     "也出现在“{name}”（包含正在核对的文档的几乎全部文字）中，未计为依据",
+  "evidence.excluded.sameTextImported":
+    "也出现在“{name}”（包含“{file}”的几乎全部文字）中，未计为依据",
   "evidence.excluded.sharedText":
     "也出现在“{name}”（你核对过，且与这份文档有大量相同文字）中，未计为依据",
   "evidence.leaveOut": "不计为依据",

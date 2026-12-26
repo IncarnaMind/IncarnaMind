@@ -3,7 +3,13 @@ import type { ChatProviderKind, ProviderErrorKind } from "../../src/core/api";
 import { billingUrlOf, catalogProvider } from "../../src/core/providers/catalog/providers";
 import { SIGN_IN_ROUTES } from "../../src/core/providers/signInRoutes";
 import { readinessKey } from "../../src/renderer/src/components/providers/shared";
-import { ANSWER_PROBLEMS, answerProblem, failedAnswerLine } from "../../src/renderer/src/problems";
+import {
+  ANSWER_PROBLEMS,
+  answerProblem,
+  failedAnswerLine,
+  providerById,
+  serviceNameOf,
+} from "../../src/renderer/src/problems";
 import { settingsPages } from "../../src/renderer/src/settingsPages";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { en } from "../../src/shared/i18n/en";
@@ -115,13 +121,40 @@ describe("a failed Answer's problem line", () => {
     });
   });
 
-  test("the monthly cap says so, and Change cap opens General, where the cap is", () => {
+  test("the monthly cap says nothing was sent and this could go over it, in both languages", () => {
     expect(ANSWER_PROBLEMS["cost-cap"]).toEqual({
       line: "answer.error.cost-cap",
       fix: { kind: "settings", page: "ai", at: "spending-cap", label: "answer.error.changeCap" },
     });
-    expect(translate("en", "answer.error.cost-cap")).toBe("Could pass your monthly cap");
+    expect(translate("en", "answer.error.cost-cap")).toBe(
+      "Nothing was sent: this could go over your monthly cap",
+    );
+    expect(translate("zh-CN", "answer.error.cost-cap")).toBe(
+      "没有发送任何内容：这可能会超出你的每月上限",
+    );
+    expect(translate("en", "run.stopped.cost-cap")).toBe(
+      "Nothing was sent: this could go over your monthly cap",
+    );
+    expect(translate("zh-CN", "run.stopped.cost-cap")).toBe(
+      "没有发送任何内容：这可能会超出你的每月上限",
+    );
     expect(translate("en", "answer.error.changeCap")).toBe("Change cap");
+  });
+
+  test("an unreachable local server blames the server or address, never the internet", () => {
+    const local = answerProblem("network", "openai-compatible", false, { local: true });
+    expect(local).toEqual({
+      line: "answer.error.network.local",
+      fix: { kind: "retry", label: "answer.error.retry" },
+    });
+    expect(translate("en", local.line, { service: "Local server" })).toBe(
+      "Couldn’t reach Local server. The server isn’t running or the address is wrong",
+    );
+    expect(translate("zh-CN", local.line, { service: "本地服务器" })).toBe(
+      "无法连接 本地服务器，服务器未运行或地址有误",
+    );
+    const hosted = answerProblem("network", "openai", false, { local: false });
+    expect(hosted.line).toBe("answer.error.network");
   });
 
   test("a reply with no text says so, and offers Try again, in both languages", () => {
@@ -602,5 +635,41 @@ describe("Questions waiting for a sign-in", () => {
         expect(line).not.toMatch(/ChatGPT/);
       }
     }
+  });
+
+  test("names an unreachable service from readiness before the model list has loaded", () => {
+    const provider = {
+      id: "p-local",
+      kind: "openai-compatible" as const,
+      catalogId: null,
+      endpoint: null,
+      baseUrl: "http://127.0.0.1:11434/v1",
+      hasApiKey: false,
+      service: null,
+    };
+    const found = providerById("p-local", null, {
+      ready: true,
+      provider,
+      modelId: "llama3",
+      consent: "not-required",
+    });
+    expect(found).toEqual(provider);
+    expect(serviceNameOf(found, (key) => translate("en", key))).toBe("OpenAI-compatible server");
+    expect(serviceNameOf(found, (key) => translate("zh-CN", key))).toBe("OpenAI 兼容服务器");
+
+    const hosted = {
+      ...provider,
+      id: "p-openai",
+      kind: "openai" as const,
+      baseUrl: null,
+      service: { id: "https://api.openai.com", name: "OpenAI" },
+    };
+    const hostedFound = providerById("p-openai", null, {
+      ready: false,
+      reason: "consent-declined",
+      provider: hosted,
+      modelId: "gpt-5",
+    });
+    expect(serviceNameOf(hostedFound, (key) => translate("en", key))).toBe("OpenAI");
   });
 });

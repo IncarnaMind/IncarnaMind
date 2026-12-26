@@ -908,3 +908,39 @@ test("connecting a hosted AI later from Settings › AI enables Home's input and
     await removeDataFolder(home);
   }
 });
+
+// protects=Home Folder cards show sub-Folders with their path ("Thesis › Chapter 2") and parent cards count what is in their sub-Folders (#1930); fails_when=a sub-Folder shows only its own name or a parent card ignores items in its sub-Folders
+test("sub-Folder cards on Home show their path and parent cards count their sub-Folders", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+    await setWindowSize(app, window, 1280, 900);
+    const doc = join(sources, "Chapter2.md");
+    await writeFile(doc, "# Chapter 2\n\nSpring tides happen at new moon.\n");
+    await window.evaluate(async (path) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const thesis = await core.createLibraryGroup({ name: "Thesis", description: "" });
+      const chapter = await core.createLibraryGroup({
+        name: "Chapter 2",
+        description: "",
+        parentId: thesis.id,
+      });
+      await core.createMind({ title: "Outline", folderId: thesis.id });
+      await core.createMind({ title: "Draft", folderId: chapter.id });
+      const { documents } = await core.addDocuments([path]);
+      if (documents[0]) await core.assignDocumentGroup(documents[0].id, chapter.id);
+    }, doc);
+    await goHome(window);
+    const parent = window
+      .getByTestId("home-folder-card")
+      .filter({ has: window.getByTestId("home-folder-open").filter({ hasText: /^Thesis$/ }) });
+    const child = window.getByTestId("home-folder-card").filter({ hasText: "Thesis › Chapter 2" });
+    await expect(parent).toBeVisible();
+    await expect(child).toBeVisible();
+    await expect(parent.getByTestId("home-folder-counts")).toHaveText("2 notes · 1 Document");
+    await expect(child.getByTestId("home-folder-counts")).toHaveText("1 note · 1 Document");
+  } finally {
+    await app.close();
+  }
+});

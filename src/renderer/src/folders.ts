@@ -68,6 +68,29 @@ export function folderPathLabel(folders: readonly TreeFolder[], id: string | nul
   return folderPath(folders, id).join(" › ");
 }
 
+/** The Folder's id and every sub-Folder's id inside it. */
+export function folderSubtreeIds(folders: readonly TreeFolder[], id: string): string[] {
+  const byParent = new Map<string, string[]>();
+  for (const folder of folders) {
+    if (folder.parentId === null) continue;
+    const list = byParent.get(folder.parentId);
+    if (list) list.push(folder.id);
+    else byParent.set(folder.parentId, [folder.id]);
+  }
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const stack = [id];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || seen.has(current)) continue;
+    seen.add(current);
+    ids.push(current);
+    const children = byParent.get(current);
+    if (children) stack.push(...children);
+  }
+  return ids;
+}
+
 /** Whether this Folder is that Folder, or one inside it. */
 export function isInsideFolder(
   folders: readonly TreeFolder[],

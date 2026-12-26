@@ -150,10 +150,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(list.getByTestId("agent-folder-row")).toHaveCount(6);
 
       const coast = rowOf(list, "Coast");
-      const engineering = rowOf(list, "Engineering");
-      const yard = rowOf(list, "Yard");
-      const legal = rowOf(list, "Legal");
-      const drafts = rowOf(list, "Drafts");
+      const engineering = rowOf(list, "Coast › Engineering");
+      const yard = rowOf(list, "Coast › Engineering › Yard");
+      const legal = rowOf(list, "Coast › Legal");
+      const drafts = rowOf(list, "Coast › Legal › Drafts");
       const withCoast = t(language, "agents.folders.sharedWith", { folder: "Coast" });
       await expect(coast.tick).toBeChecked();
       await expect(coast.tick).toBeEnabled();
@@ -224,9 +224,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await dialog.getByTestId("agent-share-folders").check();
       const offered = dialog.getByTestId("agent-folder-list");
       await rowOf(offered, "Coast").tick.check();
-      await expect(rowOf(offered, "Engineering").tick).toBeDisabled();
-      await expect(rowOf(offered, "Engineering").with).toHaveText(withCoast);
-      await expect(rowOf(offered, "Legal").tick).toBeEnabled();
+      await expect(rowOf(offered, "Coast › Engineering").tick).toBeDisabled();
+      await expect(rowOf(offered, "Coast › Engineering").with).toHaveText(withCoast);
+      await expect(rowOf(offered, "Coast › Legal").tick).toBeEnabled();
       await shot(dialog, `connect-${language}`);
     } finally {
       await app.close();

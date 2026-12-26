@@ -247,6 +247,10 @@ describe("Record a voice memo (#1568)", { timeout: 60_000 }, () => {
     }
     const mind = (await core.listMinds()).find((each) => each.id === memo.mindId);
     expect(mind?.autoTitle).toBe("The garden");
+    const transcriptId = (await core.listMeetings()).find((each) => each.id === memo.id)?.transcript
+      ?.documentId;
+    const transcript = (await core.listDocuments()).find((each) => each.id === transcriptId);
+    expect(transcript?.name).toBe("Transcript · The garden");
 
     // The acceptance test: every word of the note was said.
     const said = new Set(wordsOf(await transcriptText(core, memo.id)));

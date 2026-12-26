@@ -173,7 +173,7 @@ import { ClaimSums } from "./ClaimSums";
 import { ClaimWebPages } from "./ClaimWebPages";
 import { Working } from "./ClaimWorking";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
-import { CountableLeftOutLine } from "./CountableLeftOutLine";
+import { CountableLeftOutLine, excludedCopyWords } from "./CountableLeftOutLine";
 import { type CardAction, splitActions } from "./cardActions";
 import {
   cameBack,
@@ -2556,14 +2556,7 @@ export function ClaimCard({
       if (left.documentId === verified) return null;
       return (
         <p key={left.documentId} data-testid="claim-left-out" className="citation-card-note">
-          {t(
-            left.reason === "same-text"
-              ? "evidence.excluded.sameText"
-              : "evidence.excluded.checked",
-            {
-              name,
-            },
-          )}
+          {excludedCopyWords(left.reason, name, doc, Boolean(fileCard), t)}
         </p>
       );
     }

@@ -61,7 +61,7 @@ describe("What a check for contradictions found, in parts of a line", () => {
     ).toEqual([
       "1 of 12 cited sentences contradicted",
       "7 not checked",
-      "Could pass your monthly cap",
+      "Nothing was sent: this could go over your monthly cap",
     ]);
   });
 });

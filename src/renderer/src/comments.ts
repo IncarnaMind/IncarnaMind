@@ -130,7 +130,17 @@ export function saveComment(
     ? { ...before, text }
     : { id, author: null, createdAt, text, resolvedAt: null, replies: [] };
   if (!before && place && !editor.isDestroyed) {
-    editor.chain().focus().setTextSelection(place).setMark(COMMENT_MARK, { id }).run();
+    editor
+      .chain()
+      .command(({ tr, state }) => {
+        const type = state.schema.marks[COMMENT_MARK];
+        if (!type) return false;
+        tr.addMark(place.from, place.to, type.create({ id }));
+        return true;
+      })
+      .setTextSelection(place.to)
+      .run();
+    editor.commands.focus();
   }
   write(doc, id, after);
   pushCommentChange((t) => t("undo.addedComment"), doc, id, before, after);

@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 /** The panel over a Note, whose search fails while `failing` is set. */
-async function panel(language: "en" | "zh-CN", { slash = false } = {}) {
+async function panel(language: "en" | "zh-CN", { slash = false as boolean | "zh-CN" } = {}) {
   // The search's pause is the test's to run: nothing waits on the wall clock.
   vi.useFakeTimers();
   const document = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
@@ -150,7 +150,12 @@ async function panel(language: "en" | "zh-CN", { slash = false } = {}) {
     library: { groups: [], assignments: [] },
   } as never);
 
-  const text = slash ? "Spring tides flood. /" : "Spring tides flood.";
+  const text =
+    slash === "zh-CN"
+      ? "大潮淹没了沼泽。/"
+      : slash
+        ? "Spring tides flood. /"
+        : "Spring tides flood.";
   const editor = new Editor({
     element: document.createElement("div", {}),
     extensions: noteExtensions(),
@@ -240,6 +245,33 @@ describe("Cite…'s place in a Note that changes while it is open", () => {
   };
   const written = (editor: Editor) =>
     editor.state.doc.firstChild?.textBetween(0, editor.state.doc.firstChild.content.size) ?? "";
+
+  const writtenWithCitations = (editor: Editor) =>
+    editor.state.doc.firstChild?.textBetween(
+      0,
+      editor.state.doc.firstChild.content.size,
+      "\n",
+      "[1]",
+    ) ?? "";
+
+  test("a Citation goes before the full stop, not after it and its space, in English and Chinese", async () => {
+    const en = await panel("en", { slash: true });
+    await act(async () => {
+      (en.container.querySelector('[data-testid="cite-result"]') as HTMLElement | null)?.click();
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(writtenWithCitations(en.editor)).toBe("Spring tides flood[1]. ");
+
+    await cleanup?.();
+    cleanup = null;
+
+    const zh = await panel("zh-CN", { slash: "zh-CN" });
+    await act(async () => {
+      (zh.container.querySelector('[data-testid="cite-result"]') as HTMLElement | null)?.click();
+    });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(writtenWithCitations(zh.editor)).toBe("大潮淹没了沼泽[1]。");
+  });
 
   test("a Citation goes where the “/” moved to, not where it was", async () => {
     const { container, editor } = await panel("en", { slash: true });
