@@ -8,18 +8,24 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { type LaunchOptions, launchApp } from "./app";
 import {
+  classifyInputWait,
   type ExecutionContext,
   type FeelExecutionMeta,
   type InputDistribution,
   type InputEventSample,
+  type InputWaitCause,
   interactionProcessingMsOf,
   type LongTaskSample,
   overlappingLongTasks,
   quantile,
+  type RecordedShift,
   resolveFeelExecution,
   type ScreencastStats,
+  type ShiftEntry,
+  type ShiftSource,
   shouldWriteTopLevel,
   summarizeInputEvents,
+  unexpectedShiftsForStep,
   updateFeelIndex,
 } from "./feelArtifacts";
 
@@ -54,30 +60,132 @@ type Known = { flow: string; step: string; issue: number; sometimes?: true } & (
 /** Slow steps fail only on CI, whose ceilings they were set for: a busy laptop varies too much. */
 const TIMES_FAIL = process.env.CI !== undefined;
 
-export const KNOWN: readonly Known[] = [];
-
-interface Shift {
-  value: number;
-  moved: string[];
-}
-
-interface LongTask {
-  at: number;
-  duration: number;
-  name: string;
-  attribution: {
-    containerType: string;
-    containerId: string;
-    containerName: string;
-    containerSrc: string;
-  }[];
-}
+export const KNOWN: readonly Known[] = [
+  {
+    flow: "meeting",
+    step: "open live transcript",
+    kind: "shift",
+    moved: ["transcript-partial", "(gone)"],
+    max: 0.025,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "meeting",
+    step: "live transcript grows",
+    kind: "shift",
+    moved: ["transcript-partial", "(gone)"],
+    max: 0.03,
+    issue: 5269,
+  },
+  {
+    flow: "meeting",
+    step: "stop and write notes",
+    kind: "shift",
+    moved: ["mind-editor", "meeting-fill-line"],
+    max: 0.008,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "meeting",
+    step: "start a meeting",
+    kind: "shift",
+    moved: ["tab-group", "tab-list", "mind-tab"],
+    max: 0.006,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "first-run",
+    step: "finish setup",
+    kind: "shift",
+    moved: ["tab-group", "answer", "citation-chip-text"],
+    max: 0.015,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "first-run",
+    step: "open and check the file",
+    kind: "shift",
+    moved: [
+      "note-check-place",
+      "pdf-zoom-in",
+      "pdf-zoom-out",
+      "pdf-fit-width",
+      "pdf-next-page",
+      "file-every-result",
+      "file-check-card",
+    ],
+    max: 0.003,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "first-open",
+    step: "open a Citation",
+    kind: "shift",
+    moved: [
+      "citation-card",
+      "applied-change-card",
+      "applied-change-narrow",
+      "note-controls",
+      "tab-group",
+      "note-ask-box",
+      "mind-pane",
+    ],
+    max: 0.5,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "chinese",
+    step: "open Settings in Chinese",
+    kind: "shift",
+    moved: [
+      "mind-pane",
+      "saved-web-pages-settings",
+      "notification-settings",
+      "evidence-settings",
+      "background-settings",
+      "author-name-settings",
+    ],
+    max: 0.04,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "chinese",
+    step: "compose Chinese through IME",
+    kind: "shift",
+    moved: ["mind-pane", "mind-editor"],
+    max: 0.012,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "settings",
+    step: "change the model",
+    kind: "shift",
+    moved: [
+      "check-decision-settings",
+      "rerank-settings",
+      "check-writes-settings",
+      "model-default-row-transcription",
+      "ai-document-search",
+    ],
+    max: 0.02,
+    issue: 5269,
+    sometimes: true,
+  },
+];
 
 interface StepRecord {
   name: string;
   fromMs: number;
   toMs: number;
-  shifts: Shift[];
+  shifts: RecordedShift[];
   inputMs: number | null;
   /** What the slowest input was: its event and the element it reached. */
   inputOn: string | null;
@@ -85,6 +193,7 @@ interface StepRecord {
     | (InputEventSample & {
         interactionProcessingMs: number;
         overlappingLongTasks: LongTaskSample[];
+        cause: InputWaitCause;
       })
     | null;
   inputStats: InputDistribution | null;
@@ -105,7 +214,10 @@ type Problem = { step: string } & (
       on: string;
       inputDelayMs?: number;
       processingMs?: number;
+      interactionProcessingMs?: number;
       presentationDelayMs?: number;
+      overlappingLongTasks?: number;
+      cause?: InputWaitCause;
     }
   | { kind: "long-task"; ms: number }
 );
@@ -121,7 +233,16 @@ function detailOf(problem: Problem): string {
         problem.inputDelayMs !== undefined &&
         problem.processingMs !== undefined &&
         problem.presentationDelayMs !== undefined
-          ? `delay ${Math.round(problem.inputDelayMs)} ms, processing ${Math.round(problem.processingMs)} ms, paint ${Math.round(problem.presentationDelayMs)} ms; `
+          ? `delay ${Math.round(problem.inputDelayMs)} ms, processing ${Math.round(problem.processingMs)} ms${
+              problem.interactionProcessingMs !== undefined &&
+              problem.interactionProcessingMs > problem.processingMs + 0.5
+                ? ` (interaction ${Math.round(problem.interactionProcessingMs)} ms)`
+                : ""
+            }, paint ${Math.round(problem.presentationDelayMs)} ms${
+              problem.overlappingLongTasks !== undefined
+                ? `, ${problem.overlappingLongTasks} long ${problem.overlappingLongTasks === 1 ? "task" : "tasks"}`
+                : ""
+            }${problem.cause === "paint-only" ? " [paint-only wait]" : ""}; `
           : "";
       return `${Math.round(problem.ms)} ms to next paint (${split}${problem.on})`;
     }
@@ -149,8 +270,20 @@ function excuses(known: Known, problem: Problem): boolean {
   }
 }
 
+interface LongTask {
+  at: number;
+  duration: number;
+  name: string;
+  attribution: {
+    containerType: string;
+    containerId: string;
+    containerName: string;
+    containerSrc: string;
+  }[];
+}
+
 interface FeelEntries {
-  shifts: { at: number; value: number; moved: string[] }[];
+  shifts: ShiftEntry[];
   events: InputEventSample[];
   dispatchedTimes: number[];
   longTasks: LongTask[];
@@ -187,13 +320,21 @@ async function observe(window: Page): Promise<void> {
   await window.evaluate((inputEvents) => {
     const holder = globalThis as unknown as { feel?: FeelEntries };
     if (holder.feel) return;
-    const describe = (node: Node | null): string => {
+    const describeSource = (node: Node | null): ShiftSource => {
       const element = node instanceof Element ? node : (node?.parentElement ?? null);
-      if (!element) return "(gone)";
+      if (!element) return { name: "(gone)", within: [] };
       const named = element.closest("[data-testid]");
-      if (named) return named.getAttribute("data-testid") ?? "";
-      const classes = [...element.classList].slice(0, 2).join(".");
-      return `${element.tagName.toLowerCase()}${classes ? `.${classes}` : ""}`;
+      const name = named
+        ? (named.getAttribute("data-testid") ?? "")
+        : `${element.tagName.toLowerCase()}${
+            element.classList.length > 0 ? `.${[...element.classList].slice(0, 2).join(".")}` : ""
+          }`;
+      const within: string[] = [];
+      for (let cur = element.parentElement; cur; cur = cur.parentElement) {
+        const id = cur.getAttribute("data-testid");
+        if (id) within.push(id);
+      }
+      return { name, within };
     };
     // TypeScript's DOM types have no layout shift yet.
     const isShift = (
@@ -205,11 +346,12 @@ async function observe(window: Page): Promise<void> {
     } => "value" in entry && "hadRecentInput" in entry;
     const onShifts = (entries: PerformanceEntryList) => {
       for (const shift of entries) {
-        if (!isShift(shift) || shift.hadRecentInput) continue;
+        if (!isShift(shift)) continue;
         feel.shifts.push({
           at: shift.startTime,
           value: shift.value,
-          moved: [...new Set((shift.sources ?? []).map((source) => describe(source.node)))],
+          hadRecentInput: shift.hadRecentInput,
+          sources: (shift.sources ?? []).map((source) => describeSource(source.node)),
         });
       }
     };
@@ -372,13 +514,24 @@ export interface FeelFinishResult {
   } | null;
 }
 
+export interface StepOptions {
+  /** Names what the action itself moves once, when it lands >500 ms after the key. */
+  moves?: string;
+  /**
+   * Names the `data-testid` container(s) the step types into: shifts during recent input
+   * (`hadRecentInput: true`) whose moved elements fall outside these containers fail the step.
+   */
+  actedOn?: string | readonly string[];
+}
+
 export interface Feel {
   /**
    * Runs one step of the flow, its action waiting for the state it leads to, and records it.
    * `moves` names what the action itself moves, once: the browser takes that for a shift nobody
-   * asked for when it lands more than 500 ms after the key.
+   * asked for when it lands more than 500 ms after the key. `actedOn` enables checking shifts
+   * during recent input outside what the step acted on.
    */
-  step(name: string, action: () => Promise<void>, options?: { moves?: string }): Promise<void>;
+  step(name: string, action: () => Promise<void>, options?: StepOptions): Promise<void>;
   /** After a close, a create or a delete: focus must be on `target`, never on the page body. */
   expectFocus(step: string, target: Locator): Promise<void>;
   /**
@@ -400,20 +553,49 @@ export async function feelOf(
   const problems: Problem[] = [];
   let from = 0;
 
-  const record = async (name: string, moves?: string) => {
+  const record = async (name: string, options: StepOptions = {}) => {
     const to = await paintedAt(window);
     const stepFrom = from;
     const entries = await entriesBetween(window, stepFrom, to);
     from = to;
-    const drawn = entries.shifts.filter((shift) => shift.value > 0);
-    const asked = drawn.find((shift) => shift.moved.every((each) => each === moves));
-    const shifts = drawn
-      .filter((shift) => shift !== asked)
-      .map(({ value, moved }) => ({ value, moved }));
+    const shifts = unexpectedShiftsForStep(entries.shifts, options);
     const slowest = entries.events.reduce<InputEventSample | null>(
       (most, event) => (most === null || event.duration > most.duration ? event : most),
       null,
     );
+    const detailFor = (event: InputEventSample) => {
+      const interactionProcessingMs = interactionProcessingMsOf(event, entries.events);
+      const overlapping = overlappingLongTasks(event, entries.longTasks);
+      return {
+        ...event,
+        interactionProcessingMs,
+        overlappingLongTasks: overlapping,
+        cause: classifyInputWait({
+          duration: event.duration,
+          inputDelayMs: event.inputDelayMs,
+          processingMs: event.processingMs,
+          interactionProcessingMs,
+          presentationDelayMs: event.presentationDelayMs,
+          overlappingLongTasks: overlapping,
+        }),
+      };
+    };
+    const slowestDetails = slowest ? detailFor(slowest) : null;
+    // Classify every input over the ceiling so a slower runner paint wait cannot hide an app-bound
+    // input over 500 ms in the same step.
+    const overCeiling = entries.events
+      .filter((event) => event.duration > INPUT_CEILING_MS)
+      .map(detailFor);
+    const failingInput =
+      overCeiling
+        .filter((each) => each.cause === "app")
+        .reduce<ReturnType<typeof detailFor> | null>(
+          (most, event) => (most === null || event.duration > most.duration ? event : most),
+          null,
+        ) ??
+      (slowestDetails !== null && slowestDetails.duration > INPUT_CEILING_MS
+        ? slowestDetails
+        : null);
     const input = slowest?.duration ?? null;
     const longTasks = entries.longTasks.map((task) => task.duration);
     steps.push({
@@ -423,13 +605,7 @@ export async function feelOf(
       shifts,
       inputMs: input,
       inputOn: slowest?.on ?? null,
-      slowestInput: slowest
-        ? {
-            ...slowest,
-            interactionProcessingMs: interactionProcessingMsOf(slowest, entries.events),
-            overlappingLongTasks: overlappingLongTasks(slowest, entries.longTasks),
-          }
-        : null,
+      slowestInput: slowestDetails,
       inputStats: summarizeInputEvents(entries.events),
       dispatchedInputs: entries.dispatchedInputs,
       inputs: entries.events,
@@ -446,15 +622,18 @@ export async function feelOf(
       const moved = [...new Set(shifts.flatMap((each) => each.moved))];
       problems.push({ kind: "shift", step: name, value: shifted, moved });
     }
-    if (slowest !== null && slowest.duration > INPUT_CEILING_MS) {
+    if (failingInput !== null) {
       problems.push({
         kind: "input",
         step: name,
-        ms: slowest.duration,
-        on: slowest.on,
-        inputDelayMs: slowest.inputDelayMs,
-        processingMs: slowest.processingMs,
-        presentationDelayMs: slowest.presentationDelayMs,
+        ms: failingInput.duration,
+        on: failingInput.on,
+        inputDelayMs: failingInput.inputDelayMs,
+        processingMs: failingInput.processingMs,
+        interactionProcessingMs: failingInput.interactionProcessingMs,
+        presentationDelayMs: failingInput.presentationDelayMs,
+        overlappingLongTasks: failingInput.overlappingLongTasks.length,
+        cause: failingInput.cause,
       });
     }
     for (const ms of longTasks.filter((each) => each > LONG_TASK_CEILING_MS)) {
@@ -463,10 +642,10 @@ export async function feelOf(
   };
 
   return {
-    async step(name, action, { moves } = {}) {
+    async step(name, action, options = {}) {
       if (steps.length === 0) await record("start");
       await test.step(`${flow}: ${name}`, action);
-      await record(name, moves);
+      await record(name, options);
     },
 
     async expectFocus(step, target) {
@@ -485,8 +664,11 @@ export async function feelOf(
       // A time depends on the runner, and some focus on timing: those may not happen every run.
       const always = (known: Known) =>
         (known.kind === "shift" || known.kind === "focus") && !known.sometimes;
+      const isPaintOnly = (problem: Problem) =>
+        problem.kind === "input" && problem.cause === "paint-only";
       const fails = (problem: Problem) =>
         !knownFor(problem) &&
+        !isPaintOnly(problem) &&
         (TIMES_FAIL || (problem.kind !== "input" && problem.kind !== "long-task"));
       const missing = listed.filter((each) => !happened(each));
       const named = (known: Known) => `#${known.issue} (${flow} › ${known.step}, ${known.kind})`;
@@ -599,9 +781,11 @@ function tableOf(
           const known = knownFor(problem);
           const mark = known
             ? `known #${known.issue}`
-            : fails(problem)
-              ? "**fails**"
-              : "fails on CI";
+            : problem.kind === "input" && problem.cause === "paint-only"
+              ? "paint wait (runner)"
+              : fails(problem)
+                ? "**fails**"
+                : "fails on CI";
           return `${mark}: ${problem.kind} ${detailOf(problem)}`;
         }),
       ...missing

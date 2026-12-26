@@ -50,6 +50,9 @@ test("switching tabs back and forth", async () => {
   await pointAndClick(window, tabNamed(window, "Weather"));
   await expect(tabNamed(window, "Weather")).toHaveAttribute("aria-selected", "true");
 
+  const scroller = window.locator('[data-testid="mind-scroller"]:visible');
+  const readScrollTop = () => scroller.evaluate((element) => element.scrollTop);
+
   await feel.step("scroll the Mind", async () => {
     const editor = window.locator('[data-testid="mind-editor"]:visible');
     const box = await editor.boundingBox();
@@ -58,6 +61,8 @@ test("switching tabs back and forth", async () => {
     await window.mouse.wheel(0, 1500);
     await expect(editor.getByText("Paragraph 30:")).toBeInViewport();
   });
+  const savedScrollTop = await readScrollTop();
+  expect(savedScrollTop).toBeGreaterThan(200);
 
   for (const [step, title] of [
     ["to the first tab", "Harbour log"],
@@ -69,6 +74,10 @@ test("switching tabs back and forth", async () => {
       await expect(tabNamed(window, title)).toHaveAttribute("aria-selected", "true");
     });
   }
+  await expect(
+    window.locator('[data-testid="mind-editor"]:visible').getByText("Paragraph 30:"),
+  ).toBeInViewport();
+  expect(Math.abs((await readScrollTop()) - savedScrollTop)).toBeLessThanOrEqual(2);
 
   await feel.step("next tab by keyboard", async () => {
     await window.keyboard.press("Control+Tab");
@@ -78,6 +87,10 @@ test("switching tabs back and forth", async () => {
     await window.keyboard.press("Control+Shift+Tab");
     await expect(tabNamed(window, "Weather")).toHaveAttribute("aria-selected", "true");
   });
+  await expect(
+    window.locator('[data-testid="mind-editor"]:visible').getByText("Paragraph 30:"),
+  ).toBeInViewport();
+  expect(Math.abs((await readScrollTop()) - savedScrollTop)).toBeLessThanOrEqual(2);
 
   await endFeel(run);
 });

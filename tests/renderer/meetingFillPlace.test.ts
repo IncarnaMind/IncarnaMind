@@ -312,6 +312,26 @@ test("Yjs content arriving after the fill event moves the slot to its reported B
   expect(slotOf(editor).nextElementSibling?.textContent).toBe("Arrived from the core");
 });
 
+test("while filling with no reported Block IDs yet, appended Yjs blocks stay below the slot instead of jumping past it", () => {
+  const { editor, doc } = collaborativeEditorWith([paragraph("own", "My notes")]);
+  setMeetingFillPlace(editor, []);
+  const beforeSlot = slotOf(editor);
+  expect(beforeSlot.previousElementSibling?.textContent).toBe("My notes");
+  expect(beforeSlot.nextElementSibling).toBeNull();
+
+  const added = new Y.XmlElement("paragraph");
+  added.setAttribute("id", "arriving");
+  const text = new Y.XmlText();
+  text.insert(0, "Arrived from the core");
+  added.insert(0, [text]);
+  doc.getXmlFragment(MIND_CONTENT_FIELD).push([added]);
+
+  const afterSlot = slotOf(editor);
+  expect(afterSlot).toBe(beforeSlot);
+  expect(afterSlot.previousElementSibling?.textContent).toBe("My notes");
+  expect(afterSlot.nextElementSibling?.textContent).toBe("Arrived from the core");
+});
+
 const fillOf = (fill: Partial<MeetingFill> = {}): MeetingFill => ({
   state: "filled",
   mode: "sections",

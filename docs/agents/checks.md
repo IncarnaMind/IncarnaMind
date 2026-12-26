@@ -134,16 +134,25 @@ To try one real engine by hand, name it: `launchApp(dataDir, { real: ["ocr"] })`
 
 ## The feel check
 
-The feel check (`e2e/feel.ts`, and the specs `e2e/feel*.spec.ts`) holds the main flows to DESIGN.md › Feel. It runs each flow step by step in the built app and measures, in the window, what the User would feel. It fails a step on:
+The feel check (`e2e/feel.ts`, and the specs `e2e/feel*.spec.ts`) holds the main flows to DESIGN.md › Feel. It runs each flow step by step in the built app and measures, in the window, what the User would feel. It covers:
 
-- **Shift:** layout shifts that no recent input caused sum to more than 0.001. The table names what moved.
-- **Focus:** after a close, a create or a delete, focus isn't on the target the step names (the opener, the new thing's name, the next item).
-- **Time:** input to next paint over 500 ms, or a long task over 1 s. The target is 100 ms on a laptop; CI's runners are two to five times slower, so these ceilings fail only a real freeze. Only CI fails on time, since a busy laptop varies too much: a local table marks a slow step "fails on CI".
+- **First run** (`e2e/feelFirstRun.spec.ts`): a newcomer's first screens with nothing skipped, connecting the stand-in AI, adding and checking a file, and opening its first result.
+- **Notes, Questions, Citations and Check** (`e2e/feelMinds.spec.ts`): first open, asking a Question, opening and closing a Citation, checking a Note through ⌘K (including focus back in the Note when ⌘K closes), typing and deleting in a long Note with its count shown, and the User's own AI writing into a Note and Undo.
+- **Settings** (`e2e/feelSettings.spec.ts`): opening Settings, visiting every page (General, AI, Meetings, Privacy), changing the interface language and the model, opening the provider account page, and closing Settings with focus back on its opener.
+- **Meetings** (`e2e/feelMeetings.spec.ts`): starting a recording, watching the live transcript grow, closing the sheet with focus back on its button, typing during the call, and stopping until the notes are written.
+- **Chinese and input methods** (`e2e/feelChinese.spec.ts`): the interface in Simplified Chinese, composing Chinese text through an input method (`Input.imeSetComposition`) in a Note and in All's search, Undo, and opening and closing Settings.
+- **Tabs, All, Library and Export** (`e2e/feelLayout.spec.ts`, `e2e/feelSidebar.spec.ts`, `e2e/feelLibrary.spec.ts`): switching tabs by click and keyboard while keeping scroll position, All's rename/menu/move/delete/Undo/new flows, scrolling 2,000 Documents, and Word export.
+- **Self-tests** (`e2e/feelSelfTest.spec.ts`, `e2e/feelNamesInput.spec.ts`): a planted shift, a typing-time shift outside the acted-on editor, focus left on `body`, click timing, and naming slow input targets.
 
-What it can't see (#1331 adds what it can):
+It fails a step on:
 
-- **Shifts in the 500 ms after an input.** Chromium counts those as the User's own, so a shift the User's action set off elsewhere, or a jump while typing, goes unseen. A green check doesn't mean nothing moved: watch the video too.
-- **A flash or a lost scroll position,** since nothing moves. The videos show both.
+- **Shift:** layout shifts that no recent input caused sum to more than 0.001, and on typing steps (`actedOn`), shifts within 500 ms of input whose moved elements fall outside the acted-on element. The table names what moved.
+- **Focus:** after a close, a create or a delete, focus isn't on the target the step names (the opener, the new thing's name, the next item, the Note).
+- **Time:** input to next paint over 500 ms, or a long task over 1 s. The target is 100 ms on a laptop; CI's runners are two to five times slower, so these ceilings fail only a real freeze. Only CI fails on time, since a busy laptop varies too much: a local table marks a slow step "fails on CI". Each input breakdown records queue delay, JS processing (and the whole interaction's JS processing), paint wait, and overlapping renderer long tasks. A runner virtual-display paint wait (app time `delay + max(processing, interaction)` <= 100 ms, no overlapping long task > 250 ms, and >= 85% of total duration in paint wait) is recorded in the table as `paint wait (runner)` without failing or loosening the 500 ms ceiling for app time.
+
+What still needs the video:
+
+- **A momentary flash with no layout shift.** The videos show it.
 - Times on CI read a little high, because the check films every frame while it measures. On a Mac's first launch the filming also waits while the GPU compiles its first shaders. So the first-open flow run alone on a fresh macOS runner can read close to a second for the first Question, which the unfilmed app doesn't show. Run with the other feel specs, it comes after earlier launches and reads true (#3723).
 
 To run it on what you touch, build once, then run each matching spec on its own:
@@ -178,7 +187,7 @@ A new kind of object needs a menu (`registerMenu`) and a stage in the e2e (how t
 
 ## Before a release, by hand
 
-**Before a release,** try each first-class provider (ADR-0019) by hand once, with the cheapest model that answers: the ChatGPT plan (through the ChatGPT test profile below), Anthropic, OpenAI, Google, OpenRouter, Ollama (a local model and a cloud model), and, for mainland China, DeepSeek, Qwen (Alibaba Cloud Model Studio) and SiliconFlow. The `support` field in `src/core/providers/catalog/providers.ts` says which are first-class. Best-effort providers (Mistral, xAI, Kimi, GLM and an OpenAI-compatible server) have no release check. Models differ in how they follow instructions, cite and format, so this pass is where a problem with one provider shows up; file each as an issue.
+**Before a release,** try each first-class provider (ADR-0019) by hand once, with the cheapest model that answers: the ChatGPT plan (below), Anthropic, OpenAI, Google, OpenRouter, Ollama (a local model and a cloud model), and, for mainland China, DeepSeek, Qwen (Alibaba Cloud Model Studio) and SiliconFlow. The `support` field in `src/core/providers/catalog/providers.ts` says which are first-class. Best-effort providers (Mistral, xAI, Kimi, GLM and an OpenAI-compatible server) have no release check. Models differ in how they follow instructions, cite and format, so this pass is where a problem with one provider shows up; file each as an issue.
 
 Before each release tag, also try the Copilot plan's sign-in through IncarnaMind's own GitHub app (#876), with a real GitHub account that has a Copilot plan, in a temporary home and data folder: sign in with the device code, see the models the plan lists, ask a Question and check the Answer cites, and watch the sign-in renew. A plan holder told "no Copilot plan" (GitHub answering `no_copilot_access`) means the check failed. #876 stays open until this check has run once.
 
@@ -216,37 +225,17 @@ A deck edited by hand is the User's own file, written itself. Before a release a
 3. In IncarnaMind, type in a slide's text box with a Chinese input method, on macOS and on Windows: the words land once, at the caret, in the run's formatting.
 4. Send back the table in `CHECK.md`, and file each failure as an issue.
 
-### The ChatGPT test profile
+### Checking the ChatGPT plan by hand
 
-The owner signs in with ChatGPT once, in a test profile. Agents then use that sign-in for checks by hand on the owner's ChatGPT plan, without signing in themselves and without ever seeing a token.
-
-- **What it is:** a folder outside every checkout and data folder, `~/.incarnamind-chatgpt-profile`. A development build (`npm run dev`) or a test build started with `INCARNAMIND_CHATGPT_PROFILE` set to it keeps the ChatGPT sign-in there instead of in its data folder, encrypted by the system's keychain like every secret, in a file only the owner's account can read. Everything else (Notes, Documents, settings) stays in the run's own temporary data folder. Release builds ignore the variable, and the smoke tests clear it.
-- **Several agents at once:** the tokens rotate when they are refreshed, so a lock file in the folder makes processes take turns.
-
-**The owner's one-time sign-in** (and again if it ever ends, for example after 30 days without use):
+The owner checks the ChatGPT plan by hand before a release, in a development build with a temporary home and data folder and Chromium's mock keychain, signed in by the owner alone:
 
 ```sh
-export INCARNAMIND_CHATGPT_PROFILE="$HOME/.incarnamind-chatgpt-profile"
-export INCARNAMIND_DATA_DIR="$(mktemp -d)"
-npm run dev
-```
-
-No temporary HOME here: on macOS the app finds the login keychain, which encrypts the sign-in, through HOME (`~/Library/Keychains`); with an empty HOME, the app can't store the sign-in. `INCARNAMIND_DATA_DIR` already keeps this run out of the owner's data folder. In the app, choose **ChatGPT plan** in the first window (or Settings → Models), then **Continue with ChatGPT**. Sign in with the ChatGPT Plus account in the browser, approve IncarnaMind and allow it to use the plan, then quit. In ChatGPT → Settings → Usage, the owner can cap IncarnaMind's weekly share of the plan.
-
-**Using it as an agent** (on macOS):
-
-```sh
-export INCARNAMIND_CHATGPT_PROFILE="$HOME/.incarnamind-chatgpt-profile"
+unset INCARNAMIND_CHATGPT_PROFILE
 export INCARNAMIND_DATA_DIR="$(mktemp -d)"
 TEMP_HOME="$(mktemp -d)"
-mkdir -p "$TEMP_HOME/Library" && ln -s "$HOME/Library/Keychains" "$TEMP_HOME/Library/Keychains"
-HOME="$TEMP_HOME" npm run dev
+HOME="$TEMP_HOME" npm run dev -- -- --use-mock-keychain
 ```
 
-- **Why the link:** HOME stays temporary, so nothing the app writes there is the owner's. Only the keychains folder is linked, so the app reaches the login keychain, where macOS still decides what it may read. Don't link anything else.
-- **No keychain prompt per worktree:** macOS knows the development app by its code signature, which is the same for every worktree on the same Electron version. After an Electron upgrade, macOS asks once to allow the new one; the owner answers that, not you.
-- It starts signed in. GPT-6 Luna is the plan model to try first: choose it in the composer's model chip, or under Settings → Models (**Use for Questions** in the ChatGPT plan card, then the model under **Defaults › Answers**).
-- Never read, copy, print or log anything in the profile folder, and never read another app's credentials (`~/.codex/auth.json` and the like). The app reads the profile; you don't.
-- Never sign out in the profile: signing out ends the owner's session at OpenAI. The unit tests' fake OpenAI covers sign-out.
-- Keep checks small: they use the owner's plan, whose limits are shared with the owner's own ChatGPT.
-- If the app says you're signed out of ChatGPT or can't store the sign-in, or macOS asks to allow access to the keychain, stop and ask the owner. Don't sign in or answer the prompt yourself.
+Sign in with the ChatGPT plan in Settings → AI only when the mock keychain holds the sign-in without a real system keychain prompt; if it cannot, stay on API keys instead. After a small check against a test Note, quit and remove `$INCARNAMIND_DATA_DIR` and `$TEMP_HOME`.
+
+Agents never use a person's sign-in, never link a keychain, never touch a profile under the real home folder, and never read, type or handle a sign-in code or token. A test run by an agent uses the scripted model and local fake endpoints.
