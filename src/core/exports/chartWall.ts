@@ -33,6 +33,7 @@ function withholdChartBlocks(
     if (sourceFolder !== null) {
       return {
         kind: "paragraph",
+        ...(block.blockId !== undefined && { blockId: block.blockId }),
         content: [{ kind: "text", text: withheldLabel(sourceFolder), marks: NO_MARKS }],
       };
     }
@@ -110,7 +111,11 @@ export function replaceWalledCharts(
   const walk = (list: Block[]): Block[] =>
     list.map((block) => {
       if (block.kind === "chart" && isChartBehindWall(block.chart, gate, doc, fragment)) {
-        return { kind: "paragraph", content: [{ kind: "text", text: label, marks: NO_MARKS }] };
+        return {
+          kind: "paragraph",
+          ...(block.blockId !== undefined && { blockId: block.blockId }),
+          content: [{ kind: "text", text: label, marks: NO_MARKS }],
+        };
       }
       if (block.kind === "list") return { ...block, items: block.items.map(walk) };
       if (block.kind === "quote") return { ...block, content: walk(block.content) };

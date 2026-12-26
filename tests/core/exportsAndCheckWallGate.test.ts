@@ -20,6 +20,9 @@ import {
   type Document,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
+import { createWallGate } from "../../src/core/checkRecord/wallGate";
+import { replaceWalledCharts, withholdWalledTextFigures } from "../../src/core/exports/chartWall";
+import { readBlocks } from "../../src/core/mindText";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
@@ -1152,7 +1155,7 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
                               providerId: "scripted",
                               modelId: "scripted",
                               agent: null,
-                              state: "supported",
+                              state: "contradicted",
                               reason: null,
                               detail: null,
                               text: "$987,654",
@@ -1160,6 +1163,15 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
                               says: null,
                               unsupported: null,
                               calculation: null,
+                              sums: [
+                                {
+                                  column: "ExposureColumn",
+                                  says: "$987,654",
+                                  adds: "$900,000",
+                                  differs: true,
+                                },
+                                { column: "OtherColumn", says: "$100", adds: "$100" },
+                              ],
                               scope: { folderId: null, widened: true },
                               versions: [
                                 { documentId: open.id, contentHash: open.contentHash ?? "" },
@@ -1222,11 +1234,16 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
 
           drawnCharts = 0;
 
-          // Exported files: Word, Markdown, HTML, PDF, share-page
-          const docxExp = await core.exportMind(openNote.mind.id, { format: "docx" });
+          // Exported files: Word (with failed-check comments), Markdown, HTML, PDF, share-page
+          const docxExp = await core.exportMind(openNote.mind.id, {
+            format: "docx",
+            commentFailedChecks: true,
+          });
           const docxXml = allDocxText(docxExp.data);
           expect(docxXml).toContain(label);
           expect(docxXml).not.toContain("987,654");
+          expect(docxXml).not.toContain("900,000");
+          expect(docxXml).not.toContain("ExposureColumn");
           expect(docxXml).not.toContain("Project Vault");
           expect(docxXml).not.toContain("Chart From Analysis");
           expect(docxXml).not.toContain("Secret Merger Ledger");
@@ -1236,6 +1253,8 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
           const mdText = decode(mdExp.data);
           expect(mdText).toContain(label);
           expect(mdText).not.toContain("987,654");
+          expect(mdText).not.toContain("900,000");
+          expect(mdText).not.toContain("ExposureColumn");
           expect(mdText).not.toContain("Project Vault");
           expect(mdText).not.toContain("Chart From Analysis");
           expect(mdText).not.toContain("```chart");
@@ -1244,6 +1263,8 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
           const htmlText = decode(htmlExp.data);
           expect(htmlText).toContain(label);
           expect(htmlText).not.toContain("987,654");
+          expect(htmlText).not.toContain("900,000");
+          expect(htmlText).not.toContain("ExposureColumn");
           expect(htmlText).not.toContain("Project Vault");
           expect(htmlText).not.toContain("Chart From Analysis");
 
@@ -1251,6 +1272,8 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
           const pdfHtml = `${printed.at(-1)?.body ?? ""}\n${(printed.at(-1)?.notes ?? []).join("\n")}`;
           expect(pdfHtml).toContain(label);
           expect(pdfHtml).not.toContain("987,654");
+          expect(pdfHtml).not.toContain("900,000");
+          expect(pdfHtml).not.toContain("ExposureColumn");
           expect(pdfHtml).not.toContain("Project Vault");
           expect(pdfHtml).not.toContain("Chart From Analysis");
 
@@ -1261,6 +1284,8 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
           const shareHtml = decode(shareExp.data);
           expect(shareHtml).toContain(label);
           expect(shareHtml).not.toContain("987,654");
+          expect(shareHtml).not.toContain("900,000");
+          expect(shareHtml).not.toContain("ExposureColumn");
           expect(shareHtml).not.toContain("Project Vault");
           expect(shareHtml).not.toContain("Chart From Analysis");
 
@@ -1299,11 +1324,54 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
           }
           expect(recHtml).toContain(label);
           expect(recHtml).not.toContain("987,654");
+          expect(recHtml).not.toContain("900,000");
+          expect(recHtml).not.toContain("ExposureColumn");
           expect(recHtml).not.toContain("Project Vault");
           expect(recHtml).not.toContain("Chart From Analysis");
           expect(recCsv).toContain(label);
           expect(recCsv).not.toContain("987,654");
+          expect(recCsv).not.toContain("900,000");
+          expect(recCsv).not.toContain("ExposureColumn");
           expect(recCsv).not.toContain("Project Vault");
+          // Verdict and counts remain intact in the check record.
+          expect(recCsv).toContain(language === "en" ? "Contradicted 1" : "与文档矛盾 1");
+
+          // blockId stays on replacement paragraphs for both replaceWalledCharts and withholdWalledTextFigures.
+          const chartId = chartFromAnalysisTable.attrs?.id as string;
+          const gate = createWallGate({
+            documents: [
+              { id: secret.id, contentHash: secret.contentHash ?? "" },
+              { id: open.id, contentHash: open.contentHash ?? "" },
+            ],
+            keptInside: (id) => (id === secret.id ? "Vault" : null),
+            hasWall: true,
+          });
+          const rawBlocks = readBlocks(openNote.client.blocks, {
+            includeQuestions: false,
+            footnote: () => ({ source: "", unverified: false }),
+            trimBeforeCitation: false,
+            blockIds: true,
+          }).filter((b) => b.blockId === chartId);
+          expect(rawBlocks).toHaveLength(1);
+          expect(rawBlocks[0]?.blockId).toBe(chartId);
+          const replacedExport = replaceWalledCharts(
+            rawBlocks,
+            gate,
+            label,
+            openNote.client.doc,
+            openNote.client.blocks,
+          );
+          expect(replacedExport[0]?.kind).toBe("paragraph");
+          expect(replacedExport[0]?.blockId).toBe(chartId);
+          const replacedAi = withholdWalledTextFigures(
+            rawBlocks,
+            { gate, withheldLabel: () => kept },
+            true,
+            openNote.client.doc,
+            openNote.client.blocks,
+          );
+          expect(replacedAi[0]?.kind).toBe("paragraph");
+          expect(replacedAi[0]?.blockId).toBe(chartId);
 
           // Wall on, Note inside Vault: nothing withheld.
           const insideNote = await makeNote("Inside Nested", vault.id);
@@ -1322,4 +1390,153 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
       }
     },
   );
+
+  it("finishes a check when only a walled sentence remains, offers it once wall is lifted, and leaves another check's checking mark untouched", async () => {
+    const { core, pairing, secret, open, writeNote, runAs, wallSecret } =
+      await createAgentWorld("en");
+    try {
+      const note = await writeNote("Finish With Walled", [
+        paragraph(text("Public berth holds 12 ships.")),
+        paragraph(
+          text("Merger reached "),
+          figureFrom(secret, "$987,654", 987654, "fig-finish-1"),
+          text(" in Q1."),
+        ),
+      ]);
+      const vault = await wallSecret();
+
+      // Direct outside agent (!share): hits left.pending() on report_check; with only the walled sentence left, it must finish instead of asking to call check_mind_yourself again.
+      const connected = await core.connectAgent({
+        name: "DirectChecker",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const direct = await connectLegacyAgent(connected.launch);
+      try {
+        await core.askAgent({
+          pairingId: connected.pairing.id,
+          mindId: note.mind.id,
+          ask: { kind: "check" },
+        });
+        const started = (await direct.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.mind.id },
+        })) as {
+          structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+          content?: { text?: string }[];
+        };
+        const parsed =
+          started.structuredContent ??
+          (JSON.parse(started.content?.[0]?.text ?? "{}") as {
+            task?: string;
+            sentences?: { n: number; text: string }[];
+          });
+        expect(parsed.sentences).toHaveLength(1);
+        expect(parsed.sentences?.[0]?.text).toContain("Public berth holds 12 ships.");
+        const recorded = (await direct.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: note.mind.id,
+            task: parsed.task,
+            results: [{ n: parsed.sentences?.[0]?.n, verdict: "not found" }],
+          },
+        })) as {
+          structuredContent?: {
+            marked?: number;
+            next?: string | null;
+            counts?: Record<string, unknown>;
+            sentences?: unknown[];
+          };
+          content?: { text?: string }[];
+        };
+        const rec =
+          recorded.structuredContent ??
+          (JSON.parse(recorded.content?.[0]?.text ?? "{}") as {
+            marked?: number;
+            next?: string | null;
+            counts?: Record<string, unknown>;
+            sentences?: unknown[];
+          });
+        expect(rec.marked).toBe(1);
+        expect(rec.next).not.toContain("check_mind_yourself");
+        expect(rec.counts).toBeDefined();
+        expect(rec.sentences).toBeUndefined();
+
+        // Lift the wall: the previously-walled sentence is offered again on a normal check.
+        await core.updateLibraryGroup(vault.id, {
+          name: "Vault",
+          description: "",
+          keepInside: false,
+        });
+        await core.askAgent({
+          pairingId: connected.pairing.id,
+          mindId: note.mind.id,
+          ask: { kind: "check" },
+        });
+        const offered = JSON.stringify(
+          await direct.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: note.mind.id },
+          }),
+        );
+        expect(offered).toContain("987,654");
+      } finally {
+        await direct.close();
+      }
+
+      // Re-wall, put an in-flight checking mark from another narrow check on the walled sentence, and run whole-Note check: checking mark stays untouched.
+      await core.updateLibraryGroup(vault.id, {
+        name: "Vault",
+        description: "",
+        keepInside: true,
+      });
+      const otherChecking: ClaimCheckAttributes = {
+        id: "chk-other-in-flight",
+        request: "req-other-narrow",
+        action: "check-against-documents",
+        providerId: "scripted",
+        modelId: "scripted",
+        agent: null,
+        state: "checking",
+        reason: null,
+        detail: null,
+        text: "Merger reached $987,654 in Q1.",
+        evidence: null,
+        says: null,
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        scope: { folderId: null, widened: true },
+        versions: [],
+        excluded: [],
+        checkedAt: "2026-10-12T14:30:00.000Z",
+      };
+      const note2 = await writeNote("In Flight Checking", [
+        paragraph(
+          text("Merger reached ", [{ type: CLAIM_CHECK_MARK, attrs: otherChecking }]),
+          figureFrom(secret, "$987,654", 987654, "fig-inflight"),
+          text(" in Q1.", [{ type: CLAIM_CHECK_MARK, attrs: otherChecking }]),
+        ),
+        paragraph(text("Public berth holds 12 ships.")),
+      ]);
+      await runAs(pairing.id, note2.mind.id, async (agent) => {
+        const res = JSON.stringify(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: note2.mind.id },
+          }),
+        );
+        expect(res).not.toContain("987,654");
+        expect(res).toContain("Public berth holds 12 ships.");
+      });
+      const marks = checkedSentences(note2.client.blocks);
+      expect(marks.find(({ check }) => check.id === "chk-other-in-flight")?.check.state).toBe(
+        "checking",
+      );
+      expect(open.id).toBeTruthy();
+    } finally {
+      core.close();
+    }
+  });
 });

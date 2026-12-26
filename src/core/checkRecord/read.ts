@@ -828,7 +828,7 @@ export function readRecord(sources: RecordSources): {
         : null,
       origin,
       says,
-      ...(gap && { gap: sumComment(sources.t, check) }),
+      ...(gap && !spanWalled && { gap: sumComment(sources.t, check) }),
       evidence,
       ...(moreEvidence.length > 0 && { moreEvidence }),
       ...(replacedDocs.length > 0 && { replaced: replacedDocs }),

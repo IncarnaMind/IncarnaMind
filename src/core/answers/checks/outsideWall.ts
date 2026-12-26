@@ -248,7 +248,8 @@ export function walledLinesToSettle<L extends SelectedSentence>(
       ? marks.find(({ check }) => check.id === target.pendingId && check.state === "checking")
           ?.check
       : undefined;
-    if (!pending && marks.some(({ check }) => hasVerdict(check))) continue;
+    if (!pending && marks.some(({ check }) => hasVerdict(check) || check.state === "checking"))
+      continue;
     const already = marks.some(
       ({ check }) =>
         check.state === "not-checked" &&

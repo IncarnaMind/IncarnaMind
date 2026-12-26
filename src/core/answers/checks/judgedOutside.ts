@@ -2802,6 +2802,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const ended = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
           return !(ended?.mindId === mindId && ended.ids.has(lineId(each)));
         };
+        const gate = options.wallGateFor?.(mindId) ?? null;
         return {
           ok: true,
           value: {
@@ -2821,7 +2822,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     verifiedNow,
                   );
                   const left = (each: Line) =>
-                    isNarrowLine(each, narrow) && open(each) && notEnded(each);
+                    isNarrowLine(each, narrow) &&
+                    !isWalledLine(each, gate) &&
+                    open(each) &&
+                    notEnded(each);
                   // Sentences are drawn in the Note's order: what is left is most likely after these.
                   const last = drawn.at(-1);
                   const after = last ? lines.indexOf(last) + 1 : 0;
@@ -2829,7 +2833,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 }),
               unskipped: () =>
                 lines
-                  .filter((e) => !isLineSkipped(e, skippedNow, resolvedNow, narrow) && notEnded(e))
+                  .filter(
+                    (e) =>
+                      !isLineSkipped(e, skippedNow, resolvedNow, narrow) &&
+                      !isWalledLine(e, gate) &&
+                      notEnded(e),
+                  )
                   .map(lineId),
             },
           },
