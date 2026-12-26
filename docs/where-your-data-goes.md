@@ -54,7 +54,7 @@ Your keys stay here and go only to their own service, except an AI agent's pairi
 
 Library copies stay for up to 7 days while you use IncarnaMind. If a new copy can't be made, older ones stay until it can; if the clock is set back, copies dated later stay until it catches up; after you delete something for good, they are removed when the next copy succeeds. Restoring a copy gives its Recently deleted items another 30 days, and audio still here for a Meeting in the copy another 24 hours unless it is marked kept. If the old Library can't be read, check Keep audio again. The replaced database, copies of some files it used, and the audio and Transcript working files of Meetings the copy doesn't know stay in “Old data” in the data folder until you delete that folder; they can include work you deleted later.
 
-A Highlight keeps its quoted words in the data folder. When a new Highlight has no surrounding words, IncarnaMind also keeps up to 80 characters on each side where available, so it can find the place again if the Document changes.
+A Highlight keeps its quoted words in the data folder. When a side of a new Highlight has no surrounding words, IncarnaMind also keeps up to 80 characters on that side where available, so it can find the place again if the Document changes.
 
 ## Note request and Check logs
 
