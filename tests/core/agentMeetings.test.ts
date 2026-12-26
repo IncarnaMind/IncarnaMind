@@ -511,11 +511,56 @@ describe("an outside agent and the User's meetings", { timeout: 120_000 }, () =>
     );
 
     const result = structured<{
-      passages: { passageId: string; text: string; timedText?: string }[];
+      passages: { passageId: string; location: string | null; text: string; timedText?: string }[];
       matched?: { passages: number; documents: number };
     }>(await agent.callTool({ name: "search", arguments: { query: "Morwenna Pascoe" } }));
     expect(result.passages).toHaveLength(1);
     expect(result.passages[0]?.timedText).toContain("Morwenna Pascoe]");
     expect(result.passages[0]?.timedText).toContain("We approve the slipway reopening on Friday.");
+  });
+
+  it("places a speaker-only citation at the matched speaker's turn when the same short line was said earlier", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const vtt = await writeSourceFile(
+      sources,
+      "RepeatedLineCall.vtt",
+      [
+        "WEBVTT",
+        "",
+        "00:00:02.000 --> 00:00:05.000",
+        "<v Speaker 1>Agreed, we ship on Friday.",
+        "",
+        "00:00:10.000 --> 00:00:15.000",
+        "<v Speaker 1>Let us review the remaining quay maintenance checklist.",
+        "",
+        "00:00:22.000 --> 00:00:25.000",
+        "<v Speaker 2>Agreed, we ship on Friday.",
+        "",
+      ].join("\n"),
+    );
+    const core = startCore(dataDir, { agents: await agentsAdapter(dataDir) });
+    const folder = await core.createLibraryGroup({ name: "Board", description: "" });
+    const [transcript] = await addAndProcess(core, [vtt]);
+    if (!transcript) throw new Error("No Transcript");
+    await core.assignDocumentGroup(transcript.id, folder.id);
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: {
+        labels: { "Speaker 1": "Chair", "Speaker 2": "Morwenna Pascoe" },
+        lines: {},
+      },
+    });
+    await core.setAgentsEnabled(true);
+    const agent = await connectLegacyAgent(
+      (await core.connectAgent({ name: "Claude Code", folderIds: [folder.id] })).launch,
+    );
+
+    const result = structured<{
+      passages: { passageId: string; location: string | null; text: string; timedText?: string }[];
+    }>(await agent.callTool({ name: "search", arguments: { query: "Morwenna Pascoe" } }));
+    expect(result.passages).toHaveLength(1);
+    expect(result.passages[0]?.location).toContain("Morwenna Pascoe");
+    expect(result.passages[0]?.location).toContain("0:22");
   });
 });

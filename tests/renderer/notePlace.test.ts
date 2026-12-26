@@ -348,6 +348,11 @@ describe("opening a Note search hit at its Block (#5248)", () => {
           },
           {
             type: "paragraph",
+            attrs: { id: "p-thai" },
+            content: [{ type: "text", text: "วันนี้อากาศดี" }],
+          },
+          {
+            type: "paragraph",
             attrs: { id: "p-proposed" },
             content: [
               {
@@ -450,6 +455,9 @@ describe("opening a Note search hit at its Block (#5248)", () => {
 
     expect(cursorAtBlock(editor, "p-zh", "潮")).toBe(true);
     expect(beforeMark()).toMatchObject({ before: "大潮 ", text: "潮" });
+
+    expect(cursorAtBlock(editor, "p-thai", "อากาศ")).toBe(true);
+    expect(beforeMark()).toMatchObject({ before: "วันนี้", text: "อากาศ" });
 
     expect(cursorAtBlock(editor, "p-proposed", "Rotterdam")).toBe(true);
     expect(beforeMark()).toMatchObject({ before: "Rotterdam ", text: "Rotterdam" });

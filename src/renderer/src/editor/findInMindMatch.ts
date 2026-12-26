@@ -94,7 +94,7 @@ function searchBlock(
   let wordStarts: Set<number> | null = null;
   const atWordStart = (at: number): boolean => {
     if (!wordStart) return true;
-    wordStarts ??= wordStartsOf(text);
+    wordStarts ??= wordStartsOf(block, index, skipProposed);
     return wordStarts.has(at);
   };
 

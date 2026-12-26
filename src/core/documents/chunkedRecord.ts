@@ -95,7 +95,10 @@ export function createChunkedRecorder(deps: {
   onDiscard: (documentId: string, contentHash: string) => void;
   onFailed: (documentId: string, contentHash: string, error: unknown) => void;
 }) {
-  const active = new Map<string, { token: symbol; contentHash: string }>();
+  const active = new Map<
+    string,
+    { token: symbol; contentHash: string; speakersChanged: boolean }
+  >();
 
   const cleanupInChunks = async (documentId: string, contentHash: string): Promise<void> => {
     let cleaned = false;
@@ -151,6 +154,12 @@ export function createChunkedRecorder(deps: {
     /** The version being recorded in parts, if one is. */
     recording: (documentId: string): string | undefined => active.get(documentId)?.contentHash,
 
+    /** Marks that Transcript speakers changed while staging is under way so finalize repairs FTS. */
+    markSpeakersChanged(documentId: string): void {
+      const current = active.get(documentId);
+      if (current) current.speakersChanged = true;
+    },
+
     cancel(documentId: string): string | undefined {
       const current = active.get(documentId);
       active.delete(documentId);
@@ -164,10 +173,11 @@ export function createChunkedRecorder(deps: {
     start(
       job: ProcessingJob,
       result: ReadyResult,
-      finalize: (stagedSpeakers: string | null) => void,
+      finalize: (stagedSpeakers: string | null, speakersChanged: boolean) => void,
     ): void {
       const token = Symbol(job.documentId);
-      active.set(job.documentId, { token, contentHash: result.contentHash });
+      const entry = { token, contentHash: result.contentHash, speakersChanged: false };
+      active.set(job.documentId, entry);
       const alive = () =>
         !deps.isClosed() &&
         active.get(job.documentId)?.token === token &&
@@ -239,7 +249,7 @@ export function createChunkedRecorder(deps: {
             return;
           }
           active.delete(job.documentId);
-          finalize(stagedSpeakers);
+          finalize(stagedSpeakers, entry.speakersChanged);
         } catch (error) {
           if (active.get(job.documentId)?.token === token) active.delete(job.documentId);
           if (!deps.isClosed()) deps.onFailed(job.documentId, result.contentHash, error);

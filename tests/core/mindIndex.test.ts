@@ -1027,4 +1027,172 @@ describe("tab titles, chart titles, chips, Word parts, equations and Transcript 
     const byCommaNumber = await core.searchDocumentText("1,200");
     expect(byCommaNumber.map((m) => m.documentId)).toEqual([transcript.id]);
   }, 60_000);
+
+  test("speakers changed A -> B -> A mid-staging are still repaired and searchable", async () => {
+    const cues: string[] = ["WEBVTT", ""];
+    const padding = "The vessel inspection at the north quay proceeded on schedule. ".repeat(15);
+    for (let i = 0; i < 520; i++) {
+      const startSec = i * 5;
+      const endSec = startSec + 4;
+      const fmt = (sec: number) => {
+        const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+        const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+        const s = String(sec % 60).padStart(2, "0");
+        return `${h}:${m}:${s}.000`;
+      };
+      cues.push(
+        `${fmt(startSec)} --> ${fmt(endSec)}`,
+        `<v ${i === 0 ? "Speaker 1" : "Speaker 2"}>Line ${i + 1}: ${padding}`,
+        "",
+      );
+    }
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const longVtt = await writeSourceFile(sources, "MidStageFlip.vtt", cues.join("\n"));
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const { documents } = await core.addDocuments([longVtt]);
+    const transcript = documents[0];
+    if (!transcript) throw new Error("No Transcript added");
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: { labels: { "Speaker 1": "Dr. Lindqvist" }, lines: {} },
+    });
+
+    const readyPromise = waitForProcessing(core, [transcript.id], 60_000);
+    let caughtMidStaging = false;
+    await new Promise<void>((resolve, reject) => {
+      const deadline = Date.now() + 30_000;
+      const probe = () => {
+        try {
+          const doc = queryDatabase<{ processing_version: number; status: string }>(
+            dataDir,
+            "SELECT processing_version, status FROM documents WHERE id = ?",
+            [transcript.id],
+          )[0];
+          const passages = queryDatabase<{ count: number }>(
+            dataDir,
+            "SELECT count(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+            [transcript.id],
+          )[0]?.count;
+          if (doc?.processing_version === 0 && (passages ?? 0) > 0) {
+            caughtMidStaging = true;
+            resolve();
+            return;
+          }
+          if (doc?.status === "ready" || Date.now() > deadline) {
+            resolve();
+            return;
+          }
+          setImmediate(probe);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      setImmediate(probe);
+    });
+    expect(caughtMidStaging).toBe(true);
+
+    // Flip A -> B -> A while staging is active.
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: { labels: { "Speaker 1": "Ms. Sato" }, lines: {} },
+    });
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: { labels: { "Speaker 1": "Dr. Lindqvist" }, lines: {} },
+    });
+
+    await readyPromise;
+    await vi.waitFor(
+      async () => {
+        const found = await core.searchDocumentText("Lindqvist");
+        expect(found.map((m) => m.documentId)).toEqual([transcript.id]);
+      },
+      { timeout: 15_000 },
+    );
+  }, 60_000);
+
+  test("upgradeKeywordIndex picks up a Document marked stale while another upgrade is already running", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const doc1Path = await writeSourceFile(
+      sources,
+      "First.txt",
+      "The first vessel departed at dawn.\n".repeat(40),
+    );
+    const doc2Path = await writeSourceFile(
+      sources,
+      "Second.vtt",
+      [
+        "WEBVTT",
+        "",
+        "00:00:05.000 --> 00:00:09.000",
+        "<v Speaker 1>The second vessel arrived at dusk.",
+        "",
+      ].join("\n"),
+    );
+    const first = startCore(dataDir);
+    const [doc1, doc2] = (await addAndProcess(first, [doc1Path, doc2Path])) as [Document, Document];
+    await first.setTranscriptSpeakers({
+      documentId: doc2.id,
+      speakers: { labels: { "Speaker 1": "Dr. Lindqvist" }, lines: {} },
+    });
+    first.close();
+
+    // Mark only doc1 stale before starting the upgrade run.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
+        BigInt(KEYWORDS_INDEX_VERSION - 1),
+        doc1.id,
+      ]);
+    } finally {
+      db.close();
+    }
+
+    const second = startCore(dataDir);
+    onTestFinished(() => second.close());
+
+    // Start the upgrade (snapshots only doc1 into its queue).
+    second.upgradeKeywordIndex();
+
+    // While doc1's off-thread upgrade is in flight, mark doc2 stale (with its speaker stripped
+    // from FTS) and ask for another upgrade.
+    const db2 = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db2.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
+        BigInt(KEYWORDS_INDEX_VERSION - 1),
+        doc2.id,
+      ]);
+      for (const { seq, text } of db2.all<{ seq: number; text: string }>(
+        "SELECT seq, text FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [doc2.id],
+      )) {
+        db2.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
+        db2.run("DELETE FROM passages_own_fts WHERE rowid = ?", [BigInt(seq)]);
+        db2.run("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+        db2.run("INSERT INTO passages_own_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+      }
+    } finally {
+      db2.close();
+    }
+    second.upgradeKeywordIndex();
+
+    await vi.waitFor(
+      async () => {
+        const versions = queryDatabase<{ id: string; keywords_version: number }>(
+          dataDir,
+          "SELECT id, keywords_version FROM documents WHERE id IN (?, ?)",
+          [doc1.id, doc2.id],
+        );
+        expect(versions.every((r) => r.keywords_version >= KEYWORDS_INDEX_VERSION)).toBe(true);
+        expect((await second.searchDocumentText("Lindqvist")).map((m) => m.documentId)).toEqual([
+          doc2.id,
+        ]);
+      },
+      { timeout: 15_000 },
+    );
+  }, 60_000);
 });

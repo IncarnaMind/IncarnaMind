@@ -1,6 +1,7 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { PROPOSAL_ATTRIBUTE, PROPOSAL_INSERT_MARK } from "../../../core/api";
 import { foldWithPositions, lowerExact } from "../../../shared/findFold";
+import { SIMPLIFIED } from "../../../shared/hanVariants";
 import { plainSpaces } from "../../../shared/plainSpaces";
 import { readProposalAttribute } from "../../../shared/proposals";
 
@@ -26,12 +27,57 @@ export interface BlockIndex {
 }
 
 const wordSegmenter = new Intl.Segmenter("zh", { granularity: "word" });
+const HAN = /[\u3400-\u9fff]/g;
+const simplified = (text: string) => text.replace(HAN, (char) => SIMPLIFIED.get(char) ?? char);
 
-export const wordStartsOf = (text: string): Set<number> => {
+/**
+ * Word-start positions in `index.text`, segmented on the unfolded block text so scripts whose
+ * combining marks are folded away (such as Thai) keep the same boundaries as search.
+ */
+export function wordStartsOf(
+  block: ProseMirrorNode,
+  index: BlockIndex,
+  skipProposed: boolean,
+): Set<number> {
   const starts = new Set<number>();
-  for (const segment of wordSegmenter.segment(text)) starts.add(segment.index);
+  if (index.simple || !index.from) {
+    for (const segment of wordSegmenter.segment(index.text)) starts.add(segment.index);
+    return starts;
+  }
+  const pieces: string[] = [];
+  const rawOffsets: number[] = [];
+  let hasText = false;
+  let broken = false;
+  block.forEach((child, offset) => {
+    if (!child.isText || !child.text) {
+      if (!(skipProposed && isProposedInsertNode(child))) broken = true;
+      return;
+    }
+    if (skipProposed && isProposedInsertText(child)) return;
+    if (hasText && broken) {
+      pieces.push(BREAK);
+      rawOffsets.push(-1);
+    }
+    const raw = simplified(plainSpaces(child.text));
+    pieces.push(raw);
+    for (let i = 0; i < raw.length; i++) rawOffsets.push(offset + i);
+    hasText = true;
+    broken = false;
+  });
+  const rawStarts = new Set<number>();
+  for (const segment of wordSegmenter.segment(pieces.join(""))) {
+    const rawPos = rawOffsets[segment.index] ?? -1;
+    if (rawPos >= 0) rawStarts.add(rawPos);
+  }
+  const fromArr = index.from;
+  for (let i = 0; i < fromArr.length; i++) {
+    const rawPos = fromArr[i] ?? -1;
+    if (rawPos >= 0 && rawStarts.has(rawPos) && (i === 0 || fromArr[i - 1] !== rawPos)) {
+      starts.add(i);
+    }
+  }
   return starts;
-};
+}
 
 const isProposedInsertText = (node: ProseMirrorNode) =>
   node.marks.some((mark) => mark.type.name === PROPOSAL_INSERT_MARK);

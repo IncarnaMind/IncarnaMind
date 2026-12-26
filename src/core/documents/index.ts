@@ -134,7 +134,7 @@ import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
 import { openDocumentPicture } from "./obsidianVaultImages";
 import { countStops, createOpenings } from "./openings";
-import { createPassageIndex } from "./passageIndex";
+import { createKeywordUpgrader, createPassageIndex } from "./passageIndex";
 import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { createPictureQueue } from "./pictures/queue";
@@ -1208,6 +1208,7 @@ export function createDocuments(options: DocumentsOptions) {
     read: ProcessingResult,
     staged = false,
     stagedSpeakers: string | null = null,
+    speakersChanged = false,
   ): Recorded | undefined {
     if (read.outcome === "stopped") return undefined;
     let taken: ProcessingResult = read;
@@ -1475,7 +1476,7 @@ export function createDocuments(options: DocumentsOptions) {
         !unchanged &&
         staged &&
         row.kind === "transcript" &&
-        row.speakers !== stagedSpeakers;
+        (speakersChanged || row.speakers !== stagedSpeakers);
       db.run(
         `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
            unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?,
@@ -1541,55 +1542,14 @@ export function createDocuments(options: DocumentsOptions) {
   // Set below, once the library exists: works out whether an unreadable file is gone.
   let checkFile = (_path: string) => {};
 
-  /**
-   * Sends the next stale Document's keyword job; called after each one answers.
-   * Null while none is under way (#2042).
-   */
-  let keywordUpgradeNext: (() => void) | null = null;
-
-  /**
-   * Rewrites the keyword rows of the Documents an older version indexed, one
-   * Document per job and per transaction, after the first window: the worker
-   * segments each Passage's stored text off the core's thread, and the name row,
-   * the rows and the keyword version are written together, so no word of a name
-   * is ever counted twice (#2042). Its Passages, and the version that says which
-   * pipeline read them, are left as the last read left them (#2185).
-   */
-  function upgradeKeywordIndex(): void {
-    if (closed || keywordUpgradeNext) return;
-    const stale = db.all<{ id: string }>(
-      `SELECT id FROM documents d
-       WHERE d.deleted_at IS NULL
-         AND d.keywords_version < ?
-         AND d.status IN ('ready', 'embedding', 'waiting-for-model')
-         AND EXISTS (SELECT 1 FROM passages p
-                     WHERE p.document_id = d.id AND p.deleted_at IS NULL)
-       ORDER BY d.created_at, d.rowid`,
-      [BigInt(KEYWORDS_INDEX_VERSION)],
-    );
-    const queue = stale.map((row) => row.id);
-    const next = () => {
-      for (;;) {
-        if (closed) {
-          keywordUpgradeNext = null;
-          return;
-        }
-        const id = queue.shift();
-        if (id === undefined) {
-          keywordUpgradeNext = null;
-          return;
-        }
-        const row = find(id);
-        if (!row || row.keywords_version >= KEYWORDS_INDEX_VERSION) continue;
-        const job = keywordJob(row);
-        if (!job) continue;
-        processor.enqueue(job);
-        return;
-      }
-    };
-    keywordUpgradeNext = next;
-    next();
-  }
+  const keywordUpgrader = createKeywordUpgrader({
+    db,
+    isClosed: () => closed,
+    find,
+    keywordJob,
+    enqueue: (job) => processor.enqueue(job),
+  });
+  const upgradeKeywordIndex = keywordUpgrader.start;
 
   /** Text jobs under way, each with what takes its Units, or null for a file that can't be read. */
   const textReads = new Map<TextJob, (pages: TextUnit[] | null) => void>();
@@ -1871,10 +1831,10 @@ export function createDocuments(options: DocumentsOptions) {
         writeKeywordUpgrade(job, result);
       } catch (error) {
         // The others wait for the next start, as each would be refused in its turn.
-        if (isRefusedWrite(error)) keywordUpgradeNext = null;
+        if (isRefusedWrite(error)) keywordUpgrader.stop();
         throw error;
       } finally {
-        keywordUpgradeNext?.();
+        keywordUpgrader.advance();
       }
     },
     onEarly(job, result) {
@@ -1923,9 +1883,10 @@ export function createDocuments(options: DocumentsOptions) {
     early: boolean,
     staged: boolean,
     stagedSpeakers: string | null = null,
+    speakersChanged = false,
   ): void {
     const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
-    const recorded = record(job, result, staged, stagedSpeakers);
+    const recorded = record(job, result, staged, stagedSpeakers, speakersChanged);
     if (recorded === undefined) return; // deleted, or queued again, while processing
     refusedReads.stored(job.documentId);
     pictures?.again(job.documentId);
@@ -1985,10 +1946,14 @@ export function createDocuments(options: DocumentsOptions) {
       indexedStatus(row) === null &&
       !hasLivePages(db, row.id)
     ) {
-      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, (s) => {
-        finishSettle(job, result, false, true, s);
-        openings.rested(job.documentId);
-      });
+      chunkedRecorder.start(
+        job,
+        result as Extract<ProcessingResult, { outcome: "ready" }>,
+        (s, changed) => {
+          finishSettle(job, result, false, true, s, changed);
+          openings.rested(job.documentId);
+        },
+      );
       return;
     }
     finishSettle(job, result, early, false);
@@ -4032,6 +3997,7 @@ export function createDocuments(options: DocumentsOptions) {
           "UPDATE documents SET speakers = ?, keywords_version = ?, updated_at = ? WHERE id = ?",
           [json, BigInt(KEYWORDS_INDEX_VERSION), now(), id],
         );
+        chunkedRecorder.markSpeakersChanged(id);
         reindexPassages(id);
       });
       const updated = find(id);
@@ -4065,6 +4031,7 @@ export function createDocuments(options: DocumentsOptions) {
           now(),
           id,
         ]);
+        chunkedRecorder.markSpeakersChanged(id);
         if (Object.keys(speakers.labels).length > 0 && find(id)) reindexPassages(id);
       });
       const live = find(id);

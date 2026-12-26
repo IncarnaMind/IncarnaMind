@@ -89,19 +89,19 @@ export interface PassageReading {
   marked?: (shown: string, start: number, focus?: number) => string;
 }
 
+type Span = { start: number; end: number };
+type Focus = { quote: string; at: number };
+
 export interface PassageWindowFormatterDeps {
-  passageReading(passage: WindowedPassage, window: { start: number; end: number }): PassageReading;
-  speakerFocus?(
-    passage: WindowedPassage,
-    terms: readonly string[],
-  ): { quote: string; at: number } | null;
+  passageReading(passage: WindowedPassage, window: Span): PassageReading;
+  speakerFocus?(passage: WindowedPassage, terms: readonly string[]): Focus | null;
   notCited(passageId: string): boolean;
   /** The folder that tells the Document from another of its name the pairing reaches. */
   folderBeside?(pairing: AdmittedPairing, documentId: string): string | undefined;
   indexPassage: PassageCiteRegistry["indexPassage"];
   placeOf(passage: WindowedPassage): PassagePlace;
   bestSentence(text: string, terms: readonly string[], around?: readonly string[]): string | null;
-  citeSentence(passage: WindowedPassage, sentence: string | null): Citation | null;
+  citeSentence(passage: WindowedPassage, sentence: string | null, at?: Span): Citation | null;
   label(
     location: CitationLocation | null,
     pageFrom: number | null,
@@ -183,30 +183,32 @@ export function formatSearchPassage(
       : deps.citeSentence(
           passage,
           speaker ? speaker.quote : ownMatch ? ownSentence : deps.bestSentence(passage.text, terms),
+          speaker ? { start: speaker.at, end: speaker.at + speaker.quote.length } : undefined,
         );
   const found = isLocatedCitation(citation) ? citation : null;
   const useOwn = trimmed && !isLocatedCitation(quoted) && ownMatch;
   const shownSource = useOwn ? own : passage.text;
   const focus = speaker ?? focusOf(shownSource, windowQuoteOf(shownSource, found), terms);
-  const subWindow = excerptWindow(shownSource, focus.quote, focus.at);
-  const window = useOwn
-    ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
-    : subWindow;
+  const sub = excerptWindow(shownSource, focus.quote, focus.at);
+  const window = useOwn ? { start: ownStart + sub.start, end: ownStart + sub.end } : sub;
+  const place = found
+    ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
+    : undefined;
+  const focusPos =
+    focus.quote === null
+      ? undefined
+      : (useOwn ? ownStart : 0) +
+        (focus.at ?? Math.max(0, shownSource.indexOf(focus.quote))) +
+        Math.floor(focus.quote.length / 2);
   return formatAgentPassageWindow(
     deps,
     pairingId,
     passage,
     window,
     cited,
-    found
-      ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
-      : undefined,
+    place,
     excerpt(shownSource, focus.quote, focus.at),
-    focus.quote === null
-      ? undefined
-      : (useOwn ? ownStart : 0) +
-          (focus.at ?? Math.max(0, shownSource.indexOf(focus.quote))) +
-          Math.floor(focus.quote.length / 2),
+    focusPos,
   );
 }
 
