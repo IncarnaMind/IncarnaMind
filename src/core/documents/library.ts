@@ -74,7 +74,6 @@ import {
   relativePath,
   statFile,
   statFileBig,
-  statIdentity,
   unknownKindReason,
 } from "./files";
 import { createFolderAccess } from "./folderAccess";
@@ -438,7 +437,6 @@ export function createLibrary(options: LibraryOptions) {
     return row?.linked_folder_id === null && insideDataFolder(row.path) !== null ? row : undefined;
   };
 
-  const customStat = options.stat !== statIdentity;
   /** Which file is at a path on this computer's disks now, or null if it can't be told. */
   const identify = (path: string): Promise<FileIdentity | null> =>
     options.stat(path).then(fileIdentity, () => null);
@@ -506,12 +504,16 @@ export function createLibrary(options: LibraryOptions) {
   ): Promise<boolean> {
     const place = placeOf(row.path, file.owner, file.vaultRoot);
     const placeChanged = placeDiffers(row, place);
+    const sameDevice =
+      row.file_device !== null &&
+      file.identity?.device != null &&
+      row.file_device === file.identity.device;
     const identityMoved =
-      !customStat &&
       !file.onlineOnly &&
+      sameDevice &&
       row.file_number !== null &&
       file.identity?.number != null &&
-      (row.file_number !== file.identity.number || row.file_device !== file.identity.device);
+      row.file_number !== file.identity.number;
     const unchanged =
       row.size === file.size && row.file_mtime_ms === file.mtimeMs && !identityMoved;
     const hashedAt = hashedAtMs.get(row.id) ?? Date.parse(row.updated_at);
@@ -554,7 +556,23 @@ export function createLibrary(options: LibraryOptions) {
         changes.announced.add(row.id);
       }
       if (placeChanged) noteMoved(row, place, changes);
-      if (row.file_device === null) await noteIdentity(row, changes);
+      const deviceMoved =
+        !file.onlineOnly &&
+        file.identity != null &&
+        row.file_device !== null &&
+        row.file_device !== file.identity.device;
+      if (deviceMoved && file.identity) {
+        const nextIdentity = file.identity;
+        changes.write(() =>
+          db.run(`UPDATE documents SET ${IDENTITY_COLUMNS} WHERE id = ? AND path = ?`, [
+            ...identityValues(nextIdentity),
+            row.id,
+            row.path,
+          ]),
+        );
+      } else if (row.file_device === null) {
+        await noteIdentity(row, changes);
+      }
       if (row.status === "queued") stillQueued(row, changes);
       return true;
     }

@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import { DATABASE_FILE, type Document, type Folder, type WatchListener } from "../../src/core";
 import { isInside, type StatIdentity } from "../../src/core/documents/files";
 import { openDatabase } from "../../src/core/storage";
-import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -735,8 +735,8 @@ describe("Files on any system", { timeout: 60_000 }, () => {
     expect(byId(documents, documentAt(before, deleted).id).fileStatus).toBe("missing");
   });
 
-  // protects=an atomic replacement with identical byte size and preserved mtime (different file number) is detected, and a share whose file numbers shift hashes once and keeps the new number; fails_when=stale text stands permanently or an unchanged share file re-hashes on every pass
-  test("same size and preserved modified time with a new file number is detected, and a shifted file number hashes once", async () => {
+  // protects=an atomic replacement on the same device with identical size and preserved mtime is detected and hashed once, while a changed device alone updates the stored identity without hashing; fails_when=stale text stands permanently, an unchanged file re-hashes on every pass, or remounting an external disk/share re-hashes every file
+  test("same device with a new file number hashes once, and a changed device alone updates identity without hashing", async () => {
     const dataDir = await createTempDataFolder();
     const folder = await createSourceFolder();
     const filePath = join(folder, "Report.md");
@@ -747,7 +747,8 @@ describe("Files on any system", { timeout: 60_000 }, () => {
     await writeFile(filePath, oldText);
     await utimes(filePath, past, past);
 
-    const core = startCore(dataDir);
+    const clock = manualClock();
+    const core = startCore(dataDir, { now: clock.now });
     const [before] = await linkAndProcess(core, folder);
     if (!before) throw new Error("Not linked.");
 
@@ -761,27 +762,40 @@ describe("Files on any system", { timeout: 60_000 }, () => {
       expect(documentAt(docs, filePath).contentHash).not.toBe(before.contentHash);
     });
     expect(documentAt(after, filePath).id).toBe(before.id);
-    await core.close();
+    const readRow = () =>
+      queryDatabase<{ file_device: string; file_number: string; updated_at: string }>(
+        dataDir,
+        `SELECT file_device, file_number, updated_at FROM documents WHERE id = '${before.id}'`,
+      )[0];
+    const baseline = readRow();
+    if (!baseline) throw new Error("Missing document row.");
 
-    // Simulate a remounted share whose stored file number no longer matches the disk's:
-    // the new number is stored on the first pass so the next pass writes nothing.
-    const db = openDatabase(join(dataDir, DATABASE_FILE));
-    db.run("UPDATE documents SET file_number = '42' WHERE id = ?", [before.id]);
-    db.close();
-    const share = startCore(dataDir);
-    await share.reconcileDocuments();
-    const first = queryDatabase<{ file_number: string; updated_at: string }>(
-      dataDir,
-      `SELECT file_number, updated_at FROM documents WHERE id = '${before.id}'`,
-    )[0];
-    expect(first?.file_number).not.toBe("42");
-    await share.reconcileDocuments();
-    const second = queryDatabase<{ file_number: string; updated_at: string }>(
-      dataDir,
-      `SELECT file_number, updated_at FROM documents WHERE id = '${before.id}'`,
-    )[0];
-    expect(second?.file_number).toBe(first?.file_number);
-    expect(second?.updated_at).toBe(first?.updated_at);
-    await share.close();
+    // Same size, time and file number, another device (e.g. remounted external drive or share):
+    // must NOT hash (updated_at stays unchanged), and must store the new mount's identity.
+    clock.advance(60_000);
+    const db1 = openDatabase(join(dataDir, DATABASE_FILE));
+    db1.run("UPDATE documents SET file_device = 'other-device' WHERE id = ?", [before.id]);
+    db1.close();
+    await core.reconcileDocuments();
+    const afterDevice = readRow();
+    expect(afterDevice?.file_device).toBe(baseline.file_device);
+    expect(afterDevice?.file_number).toBe(baseline.file_number);
+    expect(afterDevice?.updated_at).toBe(baseline.updated_at);
+
+    // Same device, another file number: hashes once, stores the new number, and doesn't hash again.
+    clock.advance(60_000);
+    const db2 = openDatabase(join(dataDir, DATABASE_FILE));
+    db2.run("UPDATE documents SET file_number = '42' WHERE id = ?", [before.id]);
+    db2.close();
+    await core.reconcileDocuments();
+    const afterNumber = readRow();
+    expect(afterNumber?.file_number).toBe(baseline.file_number);
+    expect(afterNumber?.updated_at).not.toBe(baseline.updated_at);
+
+    clock.advance(60_000);
+    await core.reconcileDocuments();
+    const afterSecond = readRow();
+    expect(afterSecond?.updated_at).toBe(afterNumber?.updated_at);
+    await core.close();
   });
 });
