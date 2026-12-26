@@ -6,8 +6,10 @@
 import { SAYS } from "../../../shared/inlineText";
 import { type TextUnit, UnitBuilder, type UnitComment } from "../../../shared/units";
 import { paragraphs } from "./drawingText";
+import type { Sheet } from "./grid";
 import { chartText as readChartText } from "./officeChart";
 import type { OfficePackage, Relationships } from "./officePackage";
+import { cellContextReader } from "./sheetHeadings";
 import { child, descendants, elements, local, parseXml, textOf, type XmlElement } from "./xml";
 
 export interface SheetNote {
@@ -230,17 +232,31 @@ export async function readWorkbookExtras(
  * Turns sheet extras (text boxes, cell notes, and chartsheet text) into `section` Units placed
  * after all `rows` Units, so existing `rows` Unit numbers and table/formula readers stay intact.
  */
-export function sheetExtraUnits(extras: readonly SheetExtra[], firstUnit: number): TextUnit[] {
+export function sheetExtraUnits(
+  extras: readonly SheetExtra[],
+  firstUnit: number,
+  sheets: readonly Sheet[] = [],
+): TextUnit[] {
+  const sheetByName = new Map(sheets.map((sheet) => [sheet.name, sheet]));
   const units: TextUnit[] = [];
   for (const extra of extras) {
     const builder = new UnitBuilder();
     if (extra.chartText) builder.add(extra.chartText, "chart1");
     for (const [index, box] of extra.textBoxes.entries()) builder.add(box, `box${index + 1}`);
     const comments: UnitComment[] = [];
+    const sheet = extra.notes.length > 0 ? sheetByName.get(extra.sheet) : undefined;
+    const contextOf = sheet ? cellContextReader(sheet) : undefined;
     extra.notes.forEach((note, index) => {
       const target = `comment${index + 1}`;
       builder.add(note.text, target, "\n\n");
-      comments.push({ target, author: note.author });
+      const cell = note.ref.replace(/\$/g, "").trim().toUpperCase();
+      const cellLabel = cell && contextOf ? contextOf(cell) : undefined;
+      comments.push({
+        target,
+        author: note.author,
+        ...(cell && { cell }),
+        ...(cellLabel && { cellLabel }),
+      });
     });
     if (builder.empty) continue;
     units.push({
@@ -291,10 +307,10 @@ export async function readExtrasForSheets(
 /** Appends extra Units and records unworked formula counts on `workbook` after `putWorkedValues`. */
 export function finishWorkbookExtras(
   units: TextUnit[],
-  workbook: { extras?: SheetExtra[]; notWorkedFormulas?: number },
+  workbook: { sheets: readonly Sheet[]; extras?: SheetExtra[]; notWorkedFormulas?: number },
 ): void {
   const notWorked = units.reduce((sum, unit) => sum + (unit.label?.notWorked?.length ?? 0), 0);
   if (notWorked > 0) workbook.notWorkedFormulas = notWorked;
-  const extraUnits = sheetExtraUnits(workbook.extras ?? [], units.length + 1);
+  const extraUnits = sheetExtraUnits(workbook.extras ?? [], units.length + 1, workbook.sheets);
   if (extraUnits.length > 0) units.push(...extraUnits);
 }

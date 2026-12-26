@@ -3797,7 +3797,7 @@ export function createDocuments(options: DocumentsOptions) {
         const parts = parseUnreadParts(row.unread_parts);
         const unknown = row.unread_parts !== null && parts === null;
         const partly = notReadLineOfParts(parts, unknown);
-        let line = row.status === "no-text" ? withNoText(row.kind, partly) : partly;
+        let line = row.status === "no-text" ? withNoText(row.kind, partly, parts) : partly;
         if (
           line === null &&
           row.kind !== "image" &&

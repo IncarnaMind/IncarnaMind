@@ -25,6 +25,11 @@ import { formatTime } from "./dates";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
 import { LIST_NUMBER_END } from "./listNumbers";
+import {
+  commentAt,
+  parseLocationComment as parseComment,
+  formatLocationComment as withComment,
+} from "./locationComments";
 import type { TextRange } from "./quoteMatch";
 import { parseRowsLocation, rowsCited } from "./rowsCited";
 import { formatSectionHeading } from "./sectionLabels";
@@ -75,20 +80,6 @@ export function parseCitedArea(value: unknown): CitedArea | null {
     ? { x, y, width, height }
     : null;
 }
-
-const parseComment = (v: unknown) => {
-  const author =
-    typeof v === "object" && v !== null ? (v as Record<string, unknown>).author : undefined;
-  return author !== undefined
-    ? { comment: { author: typeof author === "string" && author ? author : null } }
-    : {};
-};
-const withComment = (base: string, comment: { author: string | null } | undefined, t: Translate) =>
-  !comment
-    ? base
-    : comment.author
-      ? t("location.section.comment", { section: base, author: comment.author })
-      : t("location.section.comment.anonymous", { section: base });
 
 /** A stored Location, checked; null if it isn't one. */
 export function parseLocation(value: unknown): CitationLocation | null {
@@ -331,10 +322,7 @@ export function formatLocation(
           { range: span(paragraphs.from, paragraphs.to) },
         );
       }
-      if (!comment) return section ?? "";
-      return comment.author
-        ? after("location.section.comment", "location.comment", { author: comment.author })
-        : after("location.section.comment.anonymous", "location.comment.anonymous", {});
+      return withComment(section, comment, t);
     }
     case "properties":
       return t("location.properties");
@@ -487,21 +475,6 @@ function partsByUnit(
     });
   }
   return parts;
-}
-
-/**
- * The Word comment a section's text has at `offset`, by its author (see
- * `UnitLabel.comments`); null when the offset is in the section's own text.
- */
-function commentAt(unit: UnitText, offset: number): { author: string | null } | null {
-  for (const anchor of anchorsOf(unit)) {
-    if (anchor.start > offset || offset >= anchor.end || !anchor.target.startsWith("comment")) {
-      continue;
-    }
-    const comment = unit.label?.comments?.find((each) => each.target === anchor.target);
-    return { author: comment?.author ?? null };
-  }
-  return null;
 }
 
 // A Word, Markdown, RTF or HTML file with no headings has no place but its paragraphs (#3657).
@@ -694,7 +667,8 @@ export type RequestedLocation =
  * English or Chinese (", comment by Reviewer", "，王丽华 的批注"): the
  * section alone names the Unit (#76).
  */
-const A_COMMENT = /\s*(?:[,，;(]\s*(?:a\s+)?comment(?:\s+by\b.*)?|[,，]\s*[^,，]*批注)\)?$/iu;
+const A_COMMENT =
+  /\s*(?:[,，;(]\s*(?:a\s+)?comment(?:\s+(?:by|on)\b.*)?|[,，]\s*[^,，]*批注)\)?$/iu;
 
 /** What a web page's Location adds after its section: ", ¶ 3", "，第 3 段" (#261), ", figure 2", "，图 2". */
 const A_PARAGRAPH =

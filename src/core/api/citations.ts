@@ -289,7 +289,7 @@ export type CitationLocation =
       heading: string | null;
       start?: boolean;
       notes?: boolean;
-      comment?: { author: string | null };
+      comment?: { author: string | null; cell?: string };
       paragraphs?: { from: number; to: number };
       /** A web page's picture the quote was read from, numbered in the page from 1. */
       figure?: number;

@@ -75,11 +75,6 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
     expect(notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] })).toBe(
       '1 hidden sheet ("Secret") not read.',
     );
-    expect(
-      notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] }, false, {
-        includeHidden: true,
-      }),
-    ).toBe('1 hidden sheet ("Secret") not read.');
 
     // At the whole-file limit, never tell the model to use run_analysis for the whole file.
     const pastWhole = notReadLineOfParts(

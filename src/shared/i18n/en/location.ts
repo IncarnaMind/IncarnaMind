@@ -1,6 +1,8 @@
 export const messages = {
   "location.comment": "comment by {author}",
   "location.comment.anonymous": "comment",
+  "location.comment.cell": "comment by {author} on {cell}",
+  "location.comment.cell.anonymous": "comment on {cell}",
   "location.figure": "figure\u00a0{number}",
   "location.lines.one": "line {range}",
   "location.lines.other": "lines {range}",
@@ -19,6 +21,8 @@ export const messages = {
   "location.section": "§ {heading}",
   "location.section.comment": "{section}, comment by {author}",
   "location.section.comment.anonymous": "{section}, comment",
+  "location.section.comment.cell": "{section}, comment by {author} on {cell}",
+  "location.section.comment.cell.anonymous": "{section}, comment on {cell}",
   "location.section.figure": "{section}, figure\u00a0{number}",
   "location.section.notes": "§ Notes",
   "location.section.paragraph.one": "{section}, ¶\u00a0{range}",

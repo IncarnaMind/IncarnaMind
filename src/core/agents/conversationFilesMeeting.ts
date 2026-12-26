@@ -186,7 +186,7 @@ export function formatUnitBodyText(unit: UnitText, speakers?: TranscriptSpeakers
     return wideUnitText(filled) ?? unitWithSheetRowMarks(filled);
   }
   if (unit.kind !== "cues" || !unit.anchors || unit.anchors.length === 0) {
-    return withCommentMarks(unit.text, [unit]);
+    return withCommentMarks(unit.text, unit.text, [unit], 0);
   }
   return withCueMarks(unit.text, [unit], speakers ?? null);
 }

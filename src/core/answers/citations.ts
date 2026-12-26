@@ -87,7 +87,7 @@ import type { WindowedPassage } from "../documents/search";
 import { writtenInCjk } from "../documents/textLanguage";
 import { asAttribute, fromData, type PromptTag, tagged } from "../promptData";
 import { changedParts, wordCount } from "./changedWords";
-import { commentMark } from "./commentMarks";
+import { withCommentMarks } from "./commentMarks";
 import {
   type ContextCitation,
   type ContextCitations,
@@ -1681,9 +1681,6 @@ function innerMarks(unit: PageText): { head: string; mark: string }[] {
     const head = headOf(unit.text.slice(anchor.start, anchor.end));
     if (unit.kind === "slide" && anchor.target === "notes") {
       marks.push({ head, mark: NOTES_MARK });
-    } else if (anchor.target.startsWith("comment")) {
-      const comment = unit.label?.comments?.find((each) => each.target === anchor.target);
-      marks.push({ head, mark: commentMark(comment?.author ?? null) });
     }
   }
   return marks;
@@ -2818,7 +2815,12 @@ export function createCitationSession(
       const speakers = units.some((unit) => unit.kind === "cues")
         ? (documents.speakers?.(passage.documentId) ?? null)
         : null;
-      const markedText = firstMark ? `${firstMark} ${marked}` : marked;
+      const markedText = withCommentMarks(
+        firstMark ? `${firstMark} ${marked}` : marked,
+        passage.text,
+        units,
+        0,
+      );
       const worked = workedValuesIn(markedText, passage.text, units, 0);
       const withRows = withSetAsideMarks(worked.shown, passage.text, units);
       const withWorkedLead = worked.lead ? `${worked.lead}\n${withRows}` : withRows;

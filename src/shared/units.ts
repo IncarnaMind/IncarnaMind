@@ -258,11 +258,15 @@ export interface UnitFigure {
   unread?: boolean;
 }
 
-/** A Word comment in a section's text: the target of its anchor ("comment3") and who wrote it. */
+/** A comment in a Unit's text: the target of its anchor ("comment3"), who wrote it, and for a cell note its cell. */
 export interface UnitComment {
   target: string;
   /** Null when the file names no author. */
   author: string | null;
+  /** For an Excel cell note: its cell reference ("D3"). */
+  cell?: string;
+  /** Row label and column heading of `cell`, when the sheet has them ("Venue, September"). */
+  cellLabel?: string;
 }
 
 /** A span of a Unit's text and what it stands for in the file, e.g. the cell "B12". */

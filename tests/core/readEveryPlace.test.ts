@@ -45,6 +45,7 @@ const t =
 function buildWorkbook(
   options: {
     includeHidden?: boolean;
+    hiddenOnly?: boolean;
     includeUnworked?: boolean;
     includeNotes?: boolean;
     includeThreaded?: boolean;
@@ -94,14 +95,18 @@ function buildWorkbook(
     "_rels/.rels": `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
     "xl/workbook.xml": `${XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.join("")}</sheets></workbook>`,
     "xl/_rels/workbook.xml.rels": `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRels.join("")}</Relationships>`,
-    "xl/worksheets/sheet1.xml": `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData>
-      <row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1"><v>111</v></c></row>
-      <row r="2"><c r="A2" t="inlineStr"><is><t>Other</t></is></c><c r="B2"><v>223</v></c></row>
-      <row r="3"><c r="A3" t="inlineStr"><is><t>Total</t></is></c><c r="B3"><f>B1+B2</f></c></row>
+    "xl/worksheets/sheet1.xml": `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData>${
+      options.hiddenOnly
+        ? ""
+        : `
+      <row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1"><v>111</v></c><c r="C1" t="inlineStr"><is><t>August</t></is></c><c r="D1" t="inlineStr"><is><t>September</t></is></c></row>
+      <row r="2"><c r="A2" t="inlineStr"><is><t>Other</t></is></c><c r="B2"><v>223</v></c><c r="C2"><v>100</v></c><c r="D2"><v>200</v></c></row>
+      <row r="3"><c r="A3" t="inlineStr"><is><t>Venue</t></is></c><c r="B3"><f>B1+B2</f></c><c r="C3"><v>5000</v></c><c r="D3"><v>12000</v></c></row>
       <row r="4"><c r="A4" t="inlineStr"><is><t>Tag</t></is></c><c r="B4"><f>"UNCACHED_FORMULA_TAG"</f></c></row>
       <row r="5"><c r="B5"><f>B1*2</f></c></row>
       ${options.includeUnworked ? `<row r="6"><c r="A6" t="inlineStr"><is><t>Custom</t></is></c><c r="B6"><f>UNKNOWN_FN_XYZ(B1)</f></c></row>` : ""}
-    </sheetData>${options.includeTextBox ? `<drawing r:id="rIdD"/>` : ""}</worksheet>`,
+    `
+    }</sheetData>${options.includeTextBox ? `<drawing r:id="rIdD"/>` : ""}</worksheet>`,
   };
   if (sheet1Rels.length > 0) {
     files["xl/worksheets/_rels/sheet1.xml.rels"] =
@@ -113,10 +118,12 @@ function buildWorkbook(
   }
   if (options.includeNotes) {
     files["xl/comments1.xml"] =
-      `${XML}<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Reviewer</author><author>tc={1}</author></authors><commentList>
+      `${XML}<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Reviewer</author><author>tc={1}</author><author>Ann Lee</author></authors><commentList>
         <comment ref="A1" authorId="0"><text><t>Reviewer:
 Assumes harbour tariffs rise next quarter. 港口费率下季度调整。</t></text></comment>
         <comment ref="A2" authorId="1"><text><t>[Threaded comment] placeholder</t></text></comment>
+        <comment ref="D3" authorId="2"><text><t>Ann Lee:
+Includes the 4,000 deposit for the spring booking.</t></text></comment>
       </commentList></comments>`;
   }
   if (options.includeThreaded) {
@@ -203,6 +210,7 @@ function buildDocx(options: {
 function buildDeck(options: {
   commentAuthor?: string;
   commentText?: string;
+  modernReplies?: { author: string; text: string; replyAuthor: string; replyText: string };
   footer?: string;
 }): Uint8Array {
   const presRels = [
@@ -212,11 +220,21 @@ function buildDeck(options: {
           `<Relationship Id="rIdA" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors" Target="commentAuthors.xml"/>`,
         ]
       : []),
+    ...(options.modernReplies
+      ? [
+          `<Relationship Id="rIdMA" Type="http://schemas.microsoft.com/office/2018/10/relationships/authors" Target="authors.xml"/>`,
+        ]
+      : []),
   ];
   const slideRels = [
     ...(options.commentText
       ? [
           `<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/>`,
+        ]
+      : []),
+    ...(options.modernReplies
+      ? [
+          `<Relationship Id="rIdMC" Type="http://schemas.microsoft.com/office/2018/10/relationships/comments" Target="../comments/modernComment1.xml"/>`,
         ]
       : []),
   ];
@@ -241,6 +259,13 @@ function buildDeck(options: {
   if (options.commentText) {
     files["ppt/comments/comment1.xml"] =
       `${XML}<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm authorId="0" dt="2026-01-01T00:00:00.000" idx="1"><p:pos x="100" y="100"/><p:text>${options.commentText}</p:text></p:cm></p:cmLst>`;
+  }
+  if (options.modernReplies) {
+    const m = options.modernReplies;
+    files["ppt/authors.xml"] =
+      `${XML}<p188:authorLst xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main"><p188:author id="{a1}" name="${m.author}" initials="A"/><p188:author id="{a2}" name="${m.replyAuthor}" initials="B"/></p188:authorLst>`;
+    files["ppt/comments/modernComment1.xml"] =
+      `${XML}<p188:cmLst xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p188:cm id="{c1}" authorId="{a1}"><p188:txBody><a:bodyPr/><a:p><a:r><a:t>${m.text}</a:t></a:r></a:p></p188:txBody><p188:replyLst><p188:reply id="{r1}" authorId="{a2}"><p188:txBody><a:bodyPr/><a:p><a:r><a:t>${m.replyText}</a:t></a:r></a:p></p188:txBody></p188:reply></p188:replyLst></p188:cm></p188:cmLst>`;
   }
   return zipBytes(files);
 }
@@ -289,7 +314,7 @@ describe("every place in a file is read or said", () => {
               calls: [
                 {
                   tool: "cite",
-                  input: { citations: [{ marker: 1, passage: hit.id, quote: "Total\t334" }] },
+                  input: { citations: [{ marker: 1, passage: hit.id, quote: "Venue\t334" }] },
                 },
               ],
             };
@@ -440,13 +465,29 @@ describe("every place in a file is read or said", () => {
         "EmptyChart.xlsx",
         buildWorkbook({ chartSheet: "empty" }),
       );
-      const [fullDoc, emptyChartDoc] = await addAndProcess(core, [fullFile, emptyChartFile]);
-      if (!fullDoc || !emptyChartDoc) throw new Error("Workbooks not indexed.");
+      const hiddenOnlyFile = await writeSourceFile(
+        sources,
+        "HiddenOnly.xlsx",
+        buildWorkbook({ includeHidden: true, hiddenOnly: true }),
+      );
+      const [fullDoc, emptyChartDoc, hiddenOnlyDoc] = await addAndProcess(core, [
+        fullFile,
+        emptyChartFile,
+        hiddenOnlyFile,
+      ]);
+      if (!fullDoc || !emptyChartDoc || !hiddenOnlyDoc) throw new Error("Workbooks not indexed.");
+
+      // Hidden-sheet-only workbook says only the hidden sheet, never that its sheets are empty.
+      expect(hiddenOnlyDoc.status).toBe("no-text");
+      expect(notReadLineOfDocument(hiddenOnlyDoc)).toBe('1 hidden sheet ("Secret") not read.');
 
       // Cell notes (legacy + threaded), sheet text box (not cell-linked), and readable chartsheet are searchable.
       expect((await core.searchDocumentText("tariffs rise next quarter")).length).toBe(1);
       expect((await core.searchDocumentText("港口费率下季度调整")).length).toBe(1);
       expect((await core.searchDocumentText("THREADED_NOTE_WORD")).length).toBe(1);
+      expect((await core.searchDocumentText("4,000 deposit for the spring booking")).length).toBe(
+        1,
+      );
       expect((await core.searchDocumentText("SHEET_TEXTBOX_NOTE")).length).toBe(1);
       expect((await core.searchDocumentText("表格文本框说明")).length).toBe(1);
       expect((await core.searchDocumentText("CHARTSHEET_REVENUE_TITLE")).length).toBe(1);
@@ -454,19 +495,45 @@ describe("every place in a file is read or said", () => {
       expect((await core.searchDocumentText("LINKED_CELL_REPEAT")).length).toBe(0);
       expect((await core.searchDocumentText("Threaded comment")).length).toBe(0);
 
-      // Cell notes keep author attribution and [comment by ...] marks in mirrored copies & hosted Passages.
+      // Cell notes keep cell + row/column context in marks & Citations, while stored text stays the note's own.
       const pages = storedUnits(dataFolder, fullDoc.id);
       const extraUnit = pages.find((u) => u.kind === "section" && u.label?.sheet === "Visible");
       if (!extraUnit) throw new Error("Missing Visible sheet extra unit.");
+      expect(extraUnit.text).not.toContain("D3");
+      expect(extraUnit.text).not.toContain("Venue, September");
       expect(extraUnit.label?.comments).toEqual([
-        { target: "comment1", author: "王丽华" },
-        { target: "comment2", author: "Reviewer" },
+        { target: "comment1", author: "王丽华", cell: "A2", cellLabel: "Item" },
+        { target: "comment2", author: "Reviewer", cell: "A1" },
+        { target: "comment3", author: "Ann Lee", cell: "D3", cellLabel: "Venue, September" },
       ]);
       const bodyText = formatUnitBodyText(extraUnit);
-      expect(bodyText).toContain("[comment by 王丽华] 线程批注内容 THREADED_NOTE_WORD");
+      expect(bodyText).toContain("[comment by 王丽华 on A2: Item] 线程批注内容 THREADED_NOTE_WORD");
       expect(bodyText).toContain(
-        "[comment by Reviewer] Assumes harbour tariffs rise next quarter.",
+        "[comment by Reviewer on A1] Assumes harbour tariffs rise next quarter.",
       );
+      expect(bodyText).toContain(
+        "[comment by Ann Lee on D3: Venue, September] Includes the 4,000 deposit for the spring booking.",
+      );
+      const noteCited = await core.recheckCitation({
+        mindId: null,
+        documentId: fullDoc.id,
+        contentHash: fullDoc.contentHash,
+        pageFrom: extraUnit.page ?? 2,
+        pageTo: extraUnit.page ?? 2,
+        quote: "Includes the 4,000 deposit for the spring booking.",
+      });
+      expect(noteCited).toMatchObject({
+        check: "found",
+        location: { kind: "section", comment: { author: "Ann Lee", cell: "D3" } },
+      });
+      if ("location" in noteCited && noteCited.location) {
+        expect(formatLocation(noteCited.location, t("en"))).toBe(
+          "§ Visible, comment by Ann Lee on D3",
+        );
+        expect(formatLocation(noteCited.location, t("zh-CN"))).toBe(
+          "§ Visible，Ann Lee 在 D3 的批注",
+        );
+      }
       // Rows unit stays untouched at page 1.
       expect(pages[0]?.kind).toBe("rows");
       expect(pages[0]?.page).toBe(1);
@@ -608,6 +675,102 @@ describe("every place in a file is read or said", () => {
     }
   });
 
+  test("range-based comment marks preserve attribution on continuation Passages and identical body words", async () => {
+    const dataFolder = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const seenPassages: string[] = [];
+    const model = checkingModel({
+      "The late clause says TAIL_MARKER_99.": {
+        reply: (call) => {
+          for (const r of call.results.filter((each) => each.tool === "search_documents")) {
+            for (const p of shownPassages(r.text)) seenPassages.push(p.text);
+          }
+          return { text: "Verdict: unsupported\nExplanation: Only in a comment.\nEvidence: []" };
+        },
+      },
+    });
+    const core = startCore(dataFolder, { createChatModel: () => model });
+    try {
+      await core.saveChatProvider({
+        kind: "anthropic",
+        apiKey: "sk-test",
+        modelId: "claude-sonnet-4-6",
+      });
+      const longComment = `${Array.from({ length: 120 }, (_, i) => `Sentence ${i + 1} explains reviewer feedback about schedule terms.`).join(" ")} Final sentence mentions TAIL_MARKER_99.`;
+      const pdfFile = await writeSourceFile(
+        sources,
+        "LongAndSame.pdf",
+        buildPdf([
+          {
+            lines: ["Approved."],
+            marks: [
+              {
+                subtype: "FreeText",
+                rect: [50, 500, 300, 540],
+                title: "Reviewer",
+                contents: "Approved.",
+              },
+              {
+                subtype: "FreeText",
+                rect: [50, 420, 300, 460],
+                title: "Editor",
+                contents: longComment,
+              },
+            ],
+          },
+        ]),
+      );
+      const [doc] = await addAndProcess(core, [pdfFile]);
+      if (!doc) throw new Error("PDF not indexed.");
+      const units = storedUnits(dataFolder, doc.id);
+      const page1 = units[0];
+      if (!page1) throw new Error("Missing page 1.");
+
+      // Body "Approved." stays unmarked; only the anchored comment "Approved." gets marked.
+      const whole = formatUnitBodyText(page1);
+      expect(whole.startsWith("Approved.\n\n[comment by Reviewer] Approved.")).toBe(true);
+
+      // A later Passage starting inside the long comment still starts with [comment by Editor].
+      const hits = await core.searchPassages("TAIL_MARKER_99", {
+        mode: "keyword",
+        documentIds: [doc.id],
+      });
+      const tailPassage = hits.find(
+        (p) => p.text.includes("TAIL_MARKER_99") && !p.text.includes("Sentence 1 "),
+      );
+      if (!tailPassage) throw new Error("Expected a continuation Passage inside the long comment.");
+      const hostedMarked = markedPassage(
+        {
+          ...tailPassage,
+          seq: 1,
+          documentKind: "pdf",
+          contentHash: doc.contentHash,
+          windowFrom: 0,
+          windowTo: 0,
+        },
+        () => [page1],
+      )?.(tailPassage.text, 0);
+      expect(hostedMarked?.startsWith("[comment by Editor] ")).toBe(true);
+
+      // Built-in Check (`citations.ts:show`) also marks the continuation Passage at its start.
+      const mind = await core.createMind({ title: "Long Comment Check" });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note("The late clause says TAIL_MARKER_99.")]);
+      await client.settled();
+      await core.checkMind({ requestId: crypto.randomUUID(), mindId: mind.id, mode: "all" });
+      expect(
+        seenPassages.some(
+          (text) =>
+            text.includes("TAIL_MARKER_99") &&
+            text.includes("[comment by Editor]") &&
+            !text.includes("Sentence 1 "),
+        ),
+      ).toBe(true);
+    } finally {
+      core.close();
+    }
+  });
+
   test("Word charts are read; substantive Word headers are reported while page numbers, dates, and repeated titles stay silent", async () => {
     const dataFolder = await createTempDataFolder();
     const sources = await createSourceFolder();
@@ -689,7 +852,13 @@ describe("every place in a file is read or said", () => {
         buildDeck({
           commentAuthor: "陈明",
           commentText: "PPTX_SLIDE_COMMENT 幻灯片批注内容",
-          footer: "CONFIDENTIAL_SLIDE_FOOTER",
+          modernReplies: {
+            author: "Alice",
+            text: "MODERN_PARENT_COMMENT",
+            replyAuthor: "Bob",
+            replyText: "MODERN_REPLY_COMMENT",
+          },
+          footer: "INTERNAL_SLIDE_FOOTER",
         }),
       );
       const emptyFooter = await writeSourceFile(
@@ -700,10 +869,21 @@ describe("every place in a file is read or said", () => {
       const [deckDoc, plainDoc] = await addAndProcess(core, [withFooter, emptyFooter]);
       if (!deckDoc || !plainDoc) throw new Error("Decks not indexed.");
 
-      // Comment is searchable; footer stays unread and is reported.
+      // Comment and modern comment replies are searchable; footer stays unread and is reported.
       expect((await core.searchDocumentText("PPTX_SLIDE_COMMENT")).length).toBe(1);
       expect((await core.searchDocumentText("幻灯片批注内容")).length).toBe(1);
-      expect((await core.searchDocumentText("CONFIDENTIAL_SLIDE_FOOTER")).length).toBe(0);
+      expect((await core.searchDocumentText("MODERN_PARENT_COMMENT")).length).toBe(1);
+      expect((await core.searchDocumentText("MODERN_REPLY_COMMENT")).length).toBe(1);
+      expect((await core.searchDocumentText("INTERNAL_SLIDE_FOOTER")).length).toBe(0);
+
+      const deckUnits = storedUnits(dataFolder, deckDoc.id);
+      const deckSlide = deckUnits[0];
+      if (!deckSlide) throw new Error("Missing slide 1 unit.");
+      const deckBody = formatUnitBodyText(deckSlide);
+      const parentPos = deckBody.indexOf("[comment by Alice] MODERN_PARENT_COMMENT");
+      const replyPos = deckBody.indexOf("[comment by Bob] MODERN_REPLY_COMMENT");
+      expect(parentPos).toBeGreaterThan(-1);
+      expect(replyPos).toBeGreaterThan(parentPos);
 
       if (!deckDoc.unreadParts) throw new Error("Expected unreadParts for slide footers.");
       expect(deckDoc.unreadParts.slideFooters).toBe(true);

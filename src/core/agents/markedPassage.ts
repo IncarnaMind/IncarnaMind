@@ -14,9 +14,9 @@ export function markedPassage(
   const { pageFrom, pageTo, documentKind, text } = passage;
   if (pageFrom === null || pageTo === null) return undefined;
   if (documentKind !== "xlsx" && documentKind !== "csv") {
-    return (shown) => {
+    return (shown, start) => {
       const parts = partsOfPassage(passage, unitsFrom(pageFrom, pageTo));
-      return toldOfPicture(withCommentMarks(shown, parts), parts);
+      return toldOfPicture(withCommentMarks(shown, text, parts, start), parts);
     };
   }
   // A sheet's rows set aside or out of view are marked, and its wide rows labelled, as an agent reads them (#3963).
@@ -24,6 +24,6 @@ export function markedPassage(
     const units = unitsFrom(pageFrom, pageTo);
     return units.some((unit) => unit.kind === "rows")
       ? sheetRowsGivenOut(shown, text, units, start, focus)
-      : withCommentMarks(shown, units);
+      : withCommentMarks(shown, text, units, start);
   };
 }

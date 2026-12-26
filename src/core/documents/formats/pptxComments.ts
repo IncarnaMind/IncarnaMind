@@ -60,7 +60,14 @@ export async function readDeckCommentAuthors(
   return authors;
 }
 
-/** Comments attached to one slide, in document order, each with its author when known. */
+const bodyOf = (el: ReturnType<typeof child>) => {
+  if (!el) return "";
+  const textEl = child(el, "text");
+  const txBody = child(el, "txBody");
+  return textEl ? textOf(textEl).trim() : txBody ? paragraphs(txBody).join("\n").trim() : "";
+};
+
+/** Comments attached to one slide, in document order, with modern replies after the comment they answer. */
 export async function readSlideComments(
   pkg: OfficePackage,
   slideRels: Relationships,
@@ -72,16 +79,18 @@ export async function readSlideComments(
     try {
       const root = parseXml((await pkg.zip.readText(rel.target)) ?? "");
       for (const cm of descendants(root, "cm")) {
-        const textEl = child(cm, "text");
-        const txBody = child(cm, "txBody");
-        const text = textEl
-          ? textOf(textEl).trim()
-          : txBody
-            ? paragraphs(txBody).join("\n").trim()
-            : "";
-        if (!text) continue;
-        const author = authors.get(cm.attrs.authorId ?? "") ?? null;
-        comments.push({ author, text });
+        const text = bodyOf(cm);
+        if (text) comments.push({ author: authors.get(cm.attrs.authorId ?? "") ?? null, text });
+        const replyLst = child(cm, "replyLst");
+        for (const reply of replyLst ? descendants(replyLst, "reply") : []) {
+          const replyText = bodyOf(reply);
+          if (replyText) {
+            comments.push({
+              author: authors.get(reply.attrs.authorId ?? "") ?? null,
+              text: replyText,
+            });
+          }
+        }
       }
     } catch {
       // A broken comment part leaves the slide's own text readable.

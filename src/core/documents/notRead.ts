@@ -68,7 +68,7 @@ export function stillReadingLineOfPages(pages: readonly number[]): string {
 export function notReadLineOfParts(
   parts: UnreadParts | null | undefined,
   unknown = false,
-  options?: { atWholeLimit?: boolean; includeHidden?: boolean },
+  options?: { atWholeLimit?: boolean },
 ): string | null {
   const said = [
     sheetsNotReadLine(parts, unknown, options),
@@ -130,7 +130,7 @@ function otherPartsLine(parts: UnreadParts): string | null {
 function sheetsNotReadLine(
   parts: UnreadParts | null | undefined,
   unknown: boolean,
-  options?: { atWholeLimit?: boolean; includeHidden?: boolean },
+  options?: { atWholeLimit?: boolean },
 ): string | null {
   const atWholeLimit = options?.atWholeLimit === true;
   if (!parts) {
@@ -195,7 +195,7 @@ function unreadLineOf(
   const partsLine = notReadLineOfParts(document.unreadParts, document.unreadPartsUnknown);
   if (partsLine !== null) {
     return document.status === "no-text" && document.kind
-      ? withNoText(document.kind, partsLine)
+      ? withNoText(document.kind, partsLine, document.unreadParts)
       : partsLine;
   }
   if (
@@ -223,10 +223,26 @@ const NO_TEXT: Readonly<Record<string, string>> = {
 
 /**
  * What else of a Document with no text wasn't read, after why it has none (#4032): a scan's
- * attached files are never said as if the rest of it had been read.
+ * attached files are never said as if the rest of it had been read. A workbook whose unread parts
+ * include sheets (such as a hidden sheet holding its only words) isn't called empty.
  */
-export function withNoText(kind: DocumentKind, line: string | null): string | null {
-  return line === null ? null : `${NO_TEXT[noTextReason(kind)] ?? NO_TEXT.empty} ${line}`;
+export function withNoText(
+  kind: DocumentKind,
+  line: string | null,
+  parts?: UnreadParts | null,
+): string | null {
+  if (line === null) return null;
+  if (
+    kind === "xlsx" &&
+    parts &&
+    (parts.hiddenSheets.length > 0 ||
+      parts.sheetsNotRead.length > 0 ||
+      (parts.chartSheets?.length ?? 0) > 0 ||
+      (parts.damagedSheets?.length ?? 0) > 0)
+  ) {
+    return line;
+  }
+  return `${NO_TEXT[noTextReason(kind)] ?? NO_TEXT.empty} ${line}`;
 }
 
 export const MAX_NAMED_PARTIAL = 3;

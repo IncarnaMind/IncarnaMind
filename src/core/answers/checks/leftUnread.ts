@@ -18,7 +18,10 @@ const placesOn = (
   );
 
 /** A deck's large pictures, without one that stands on several slides: a logo, a background. */
-function unreadOfSlides(slides: readonly SlideOutline[]): FileUnread {
+function unreadOfSlides(
+  slides: readonly SlideOutline[],
+  unreadParts: Document["unreadParts"],
+): FileUnread {
   const slidesOf = new Map<string, Set<number>>();
   for (const { number, images } of slides)
     for (const { part } of images)
@@ -35,16 +38,23 @@ function unreadOfSlides(slides: readonly SlideOutline[]): FileUnread {
           .map(() => number),
       ),
     ),
-    places: slides.flatMap(({ number, unread }) =>
-      placesOn(number, { chart: unread?.charts, textBox: unread?.textBoxes }),
-    ),
+    places: [
+      ...placesOn(null, { slideFooter: unreadParts?.slideFooters ? 1 : 0 }),
+      ...slides.flatMap(({ number, unread }) =>
+        placesOn(number, { chart: unread?.charts, textBox: unread?.textBoxes }),
+      ),
+    ],
   };
 }
 
 /** A Word file's, each by the words nearest it. */
-const unreadOfWord = (pictures: readonly string[]): FileUnread => ({
+const unreadOfWord = (
+  pictures: readonly string[],
+  unreadParts: Document["unreadParts"],
+): FileUnread => ({
   pages: [],
   pictures: pictures.map((words) => ({ page: null, words })),
+  ...(unreadParts?.headers && { places: placesOn(null, { header: 1 }) }),
 });
 
 /**
@@ -93,9 +103,11 @@ async function unreadOfSheets(
     units.find(({ label }) => (label?.sheet ?? "") === name)?.page ?? null;
   const {
     hiddenSheets = [],
+    chartSheets = [],
     sheetsNotRead = [],
     damagedSheets = [],
     rowsCut = [],
+    notWorkedFormulas = 0,
   } = unreadParts ?? {};
   const over = kind === "xlsx" ? await options.readSheetsLeftOut(id, new Set(hiddenSheets)) : [];
   const damaged = new Set([
@@ -108,7 +120,11 @@ async function unreadOfSheets(
       (over ?? []).flatMap((each) => Array(each.pictures).fill(pageOf(each.sheet))),
     ),
     places: [
-      ...placesOn(null, { hiddenSheet: hiddenSheets.length }),
+      ...placesOn(null, {
+        hiddenSheet: hiddenSheets.length,
+        chartSheet: chartSheets.length,
+        unworkedFormula: notWorkedFormulas,
+      }),
       ...sheetsNotRead.flatMap((name) => placesOn(pageOf(name), { sheet: 1 })),
       ...[...damaged].flatMap((name) => placesOn(pageOf(name), { damagedSheet: 1 })),
       ...rowsCut.map(
@@ -147,8 +163,12 @@ export async function leftUnreadOf(
     units: readonly UnitText[] | undefined;
   },
 ): Promise<FileUnread> {
-  if (slides) return unreadOfSlides(slides);
-  if (word) return unreadOfWord(word.pictures.map(({ words }) => words));
+  if (slides) return unreadOfSlides(slides, document.unreadParts);
+  if (word)
+    return unreadOfWord(
+      word.pictures.map(({ words }) => words),
+      document.unreadParts,
+    );
   if (document.kind === "xlsx" || document.kind === "csv")
     return unreadOfSheets(options, document, units);
   const readFromPictures = units.flatMap(({ page, label, text }) =>
