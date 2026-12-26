@@ -1,6 +1,6 @@
 import { SPEAKER_ME } from "../../shared/speakers";
 import type { Cue } from "../documents/formats/vtt";
-import { isEcho, repeats, wordsOf } from "./echoLines";
+import { isEcho, repeats, wordSpansOf, wordsOf } from "./echoLines";
 
 /** Whether `line` has the words of `part`, one after the other: the end of a line read once more. */
 function holds(line: string, part: string): boolean {
@@ -25,7 +25,10 @@ export function alreadySaid(cues: readonly Cue[], cue: Cue): boolean {
     return (each.speaker === SPEAKER_ME) === (cue.speaker === SPEAKER_ME) && shared > length / 2;
   });
   const length = cue.endMs - cue.startMs;
-  const says = (text: string) => holds(text, cue.text) || repeats(cue.text, [text]);
+  const says = (text: string) =>
+    holds(text, cue.text) ||
+    (!(holds(cue.text, text) && wordsOf(cue.text).length > wordsOf(text).length) &&
+      repeats(cue.text, [text]));
   const isSaid = (each: Cue) => {
     const shared = Math.min(each.endMs, cue.endMs) - Math.max(each.startMs, cue.startMs);
     const past = length - (each.endMs - each.startMs);
@@ -42,6 +45,32 @@ export function alreadySaid(cues: readonly Cue[], cue: Cue): boolean {
   );
 }
 
+/** A continuation after unchanged written lines, null when none, undefined when not a prefix. */
+export function continuationOf(cue: Cue, pieces: readonly Cue[]): Cue | null | undefined {
+  if (pieces.length === 0) return undefined;
+  const ordered = [...pieces].sort((a, b) => a.startMs - b.startMs);
+  const previous = wordsOf(ordered.map((each) => each.text).join(" "));
+  const all = wordsOf(cue.text);
+  if (previous.length === 0 || !previous.every((word, at) => word === all[at])) return undefined;
+  if (previous.length === all.length) return null;
+  const spans = wordSpansOf(cue.text);
+  if (spans.length !== all.length || spans.some((span, at) => span.word !== all[at]))
+    return undefined;
+  const at = spans[previous.length]?.at;
+  const last = ordered.at(-1);
+  if (at === undefined || !last) return undefined;
+  const words = cue.words
+    ?.filter((word) => word.at >= at)
+    .map((word) => ({ ...word, at: word.at - at }));
+  return {
+    startMs: words?.[0]?.at === 0 ? words[0].ms : last.endMs,
+    endMs: cue.endMs,
+    text: cue.text.slice(at),
+    speaker: last.speaker,
+    ...(words?.length && { words }),
+  };
+}
+
 /**
  * The lines that are a piece of `cue`, a stretch read again that starts before they do: a reading
  * that began in the middle of a sentence has only the end of it. An echo takes no line's place.
@@ -56,6 +85,19 @@ export function piecesOf(cue: Cue, cues: readonly Cue[]): Cue[] {
       holds(cue.text, each.text)
     );
   });
+}
+
+export function replayedCue(cue: Cue, cues: Cue[]) {
+  const pieces = piecesOf(cue, cues);
+  const rest = continuationOf(cue, pieces);
+  return {
+    cues:
+      rest === undefined && pieces.length > 0
+        ? cues.filter((each) => !pieces.includes(each))
+        : cues,
+    added: rest === undefined ? cue : rest,
+    echoChecked: rest !== undefined,
+  };
 }
 
 /** A line a cloud service sent twice. Two people may say the same words at once. */

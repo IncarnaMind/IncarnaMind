@@ -81,7 +81,7 @@ import { addFailed, type FailedSpeech, missingStretches, tryAgain } from "./fail
 import { withGap, withoutAudio } from "./gaps";
 import type { CaptureHealthRecords } from "./health";
 import { addRange, notInFile, partsIn, type Range } from "./ranges";
-import { alreadySaid, piecesOf, sentAlready } from "./saidAlready";
+import { alreadySaid, replayedCue, sentAlready } from "./saidAlready";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio } from "./tracks";
@@ -557,8 +557,8 @@ export function createTranscripts(options: TranscriptsOptions) {
     return numberedVoice(number);
   }
 
-  function addCue(state: State, cue: Cue): void {
-    if (isEcho(cue, state.cues)) return;
+  function addCue(state: State, cue: Cue, echoChecked = false): void {
+    if (!echoChecked && isEcho(cue, state.cues)) return;
     // Lines caught up from disk fill in before later ones: keep them in time order.
     let at = state.cues.length;
     while (at > 0 && (state.cues[at - 1] as Cue).startMs > cue.startMs) at--;
@@ -623,10 +623,12 @@ export function createTranscripts(options: TranscriptsOptions) {
       ...(words.length > 0 && { words }),
     };
     if (text && !(live ? sentAlready : alreadySaid)(state.cues, cue)) {
-      const pieces = live ? [] : piecesOf(cue, state.cues);
-      if (pieces.length > 0) state.cues = state.cues.filter((each) => !pieces.includes(each));
-      addCue(state, cue);
-      if (label && speaker === SPEAKER_THEM) state.firstVoice.add(cue);
+      const next = live
+        ? { cues: state.cues, added: cue, echoChecked: false }
+        : replayedCue(cue, state.cues);
+      state.cues = next.cues;
+      if (next.added) addCue(state, next.added, next.echoChecked);
+      if (next.added && label && speaker === SPEAKER_THEM) state.firstVoice.add(next.added);
     }
     if (segment.failed) {
       const speech = { fromMs: startMs, toMs: endMs, source: found.source };
@@ -2069,8 +2071,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       const state = load(meetingId);
       // Cut off right after a Resume that followed Stop, before the Transcript took it in.
       if (afterStop(state) && !reopen(state)) return;
-      const fromMs = Math.max(state.doneMs, state.cues.at(-1)?.endMs ?? 0);
-      state.pending = addRange(state.pending, { fromMs, toMs: recordedMs });
+      state.pending = addRange(state.pending, { fromMs: state.doneMs, toMs: recordedMs });
       if (!nothingToRead(state)) state.state = "behind";
       persist(state);
     },
