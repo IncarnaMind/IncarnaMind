@@ -763,33 +763,25 @@ describe("Files on any system", { timeout: 60_000 }, () => {
     expect(documentAt(after, filePath).id).toBe(before.id);
     await core.close();
 
-    // Simulate a remounted share whose file number shifts by +1000 while bytes stay identical:
+    // Simulate a remounted share whose stored file number no longer matches the disk's:
     // the new number is stored on the first pass so the next pass writes nothing.
-    let offset = 1_000n;
-    const share = startCore(dataDir, {
-      linkedFolders: {
-        stat: statAs((_path, real) => ({ ...real, ino: real.ino + offset })),
-      },
-    });
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run("UPDATE documents SET file_number = '999999999999' WHERE id = ?", [before.id]);
+    db.close();
+    const share = startCore(dataDir);
     await share.reconcileDocuments();
     const first = queryDatabase<{ file_number: string; updated_at: string }>(
       dataDir,
       `SELECT file_number, updated_at FROM documents WHERE id = '${before.id}'`,
     )[0];
+    expect(first?.file_number).not.toBe("999999999999");
     await share.reconcileDocuments();
     const second = queryDatabase<{ file_number: string; updated_at: string }>(
       dataDir,
       `SELECT file_number, updated_at FROM documents WHERE id = '${before.id}'`,
     )[0];
-    expect(first?.file_number).toBe(second?.file_number);
+    expect(second?.file_number).toBe(first?.file_number);
     expect(second?.updated_at).toBe(first?.updated_at);
-    offset = 2_000n;
-    await share.reconcileDocuments();
-    const third = queryDatabase<{ file_number: string }>(
-      dataDir,
-      `SELECT file_number FROM documents WHERE id = '${before.id}'`,
-    )[0];
-    expect(third?.file_number).not.toBe(second?.file_number);
     await share.close();
   });
 });

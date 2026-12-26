@@ -257,6 +257,10 @@ export async function statFile(path: string): Promise<Stats | undefined> {
   }
 }
 
+/** Exact `Stats.mtimeMs` from a `BigIntStats` (whose own `.mtimeMs` truncates sub-millisecond precision). */
+export const mtimeMsOf = (info: Pick<BigIntStats, "mtimeNs">): number =>
+  Number(info.mtimeNs / 1_000_000_000n) * 1_000 + Number(info.mtimeNs % 1_000_000_000n) / 1e6;
+
 /** A file's metadata and disk identity in one syscall, or undefined if there is no file at the path. */
 export async function statFileBig(path: string): Promise<BigIntStats | undefined> {
   if (!isPathHere(path)) return undefined;

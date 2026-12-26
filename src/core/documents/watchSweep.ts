@@ -6,7 +6,7 @@
 import type { BigIntStats, Dirent, Stats } from "node:fs";
 import { lstat, opendir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { errorCodeOf, isGone, isInside, relativePath } from "./files";
+import { errorCodeOf, isGone, isInside, mtimeMsOf, relativePath } from "./files";
 
 const STAT_CONCURRENCY = 32;
 /** Directories modified within this window are re-listed even if mtimeMs matches (coarse clocks). */
@@ -41,7 +41,7 @@ export type TreeScanResult =
 export type DirScanResult = TreeScanResult | { kind: "unchanged"; unreadableDirs: UnreadableDir[] };
 
 const fileSignature = (info: BigIntStats) =>
-  `f:${info.size}:${info.mtimeMs}:${info.ino > 0n ? info.ino : ""}`;
+  `f:${info.size}:${mtimeMsOf(info)}:${info.ino > 0n ? info.ino : ""}`;
 
 async function probeRoot(root: string): Promise<Stats | "gone" | { unreadable: string }> {
   try {
@@ -133,7 +133,7 @@ export async function scanTreeSnapshot(
           const info = await lstat(abs, { bigint: true });
           if (info.isDirectory()) {
             if (options.recursive) {
-              dirs.set(abs, Number(info.mtimeMs));
+              dirs.set(abs, mtimeMsOf(info));
               queue.push({ abs, rel });
             }
           } else if (info.isFile()) {
@@ -147,7 +147,7 @@ export async function scanTreeSnapshot(
   }
 
   const okDirs = await statInBatches(dirsToStat, options.isCancelled, (path, info) => {
-    if (info.isDirectory()) dirs.set(path, Number(info.mtimeMs));
+    if (info.isDirectory()) dirs.set(path, mtimeMsOf(info));
   });
   if (!okDirs) return { kind: "cancelled" };
 
@@ -210,7 +210,7 @@ export async function scanChangedDirs(
         return;
       }
       const prev = previous.dirs.get(dir);
-      const mtimeMs = Number(info.mtimeMs);
+      const mtimeMs = mtimeMsOf(info);
       if (prev !== mtimeMs || nowMs - mtimeMs < HOT_DIR_MS) {
         changedDirs.push({ path: dir, mtimeMs });
       }
@@ -285,7 +285,7 @@ export async function scanChangedDirs(
           if (info.isDirectory()) {
             if (!options.recursive) continue;
             seenSubDirs.add(abs);
-            if (!next.dirs.has(abs)) queue.push({ path: abs, mtimeMs: Number(info.mtimeMs) });
+            if (!next.dirs.has(abs)) queue.push({ path: abs, mtimeMs: mtimeMsOf(info) });
           } else if (info.isFile()) {
             seenFiles.add(abs);
             next.files.set(abs, fileSignature(info));
@@ -308,7 +308,7 @@ export async function scanChangedDirs(
     if (newDirsToStat.length > 0) {
       const batch = newDirsToStat.splice(0);
       const okNew = await statInBatches(batch, options.isCancelled, (dir, info) => {
-        if (info.isDirectory()) queue.push({ path: dir, mtimeMs: Number(info.mtimeMs) });
+        if (info.isDirectory()) queue.push({ path: dir, mtimeMs: mtimeMsOf(info) });
       });
       if (!okNew) return { kind: "cancelled" };
     }

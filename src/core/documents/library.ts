@@ -66,6 +66,7 @@ import {
   isLegacyCopy,
   isOnlineOnly,
   kindOf,
+  mtimeMsOf,
   nameAt,
   nameFromPath,
   parentOf,
@@ -381,7 +382,7 @@ export function createLibrary(options: LibraryOptions) {
       path,
       kind,
       size: Number(info.size),
-      mtimeMs: Number(info.mtimeMs),
+      mtimeMs: mtimeMsOf(info),
       onlineOnly,
       identity: fileIdentity(info),
       owner,
@@ -505,17 +506,12 @@ export function createLibrary(options: LibraryOptions) {
   ): Promise<boolean> {
     const place = placeOf(row.path, file.owner, file.vaultRoot);
     const placeChanged = placeDiffers(row, place);
-    const seenIdentity =
-      !file.onlineOnly && row.file_number !== null && file.identity
-        ? customStat
-          ? await identify(row.path)
-          : file.identity
-        : null;
-    if (closed) return true;
     const identityMoved =
+      !customStat &&
+      !file.onlineOnly &&
       row.file_number !== null &&
-      seenIdentity?.number != null &&
-      (row.file_number !== seenIdentity.number || row.file_device !== seenIdentity.device);
+      file.identity?.number != null &&
+      (row.file_number !== file.identity.number || row.file_device !== file.identity.device);
     const unchanged =
       row.size === file.size && row.file_mtime_ms === file.mtimeMs && !identityMoved;
     const hashedAt = hashedAtMs.get(row.id) ?? Date.parse(row.updated_at);
@@ -1781,7 +1777,7 @@ export function createLibrary(options: LibraryOptions) {
             path: real,
             kind,
             size: Number(info.size),
-            mtimeMs: Number(info.mtimeMs),
+            mtimeMs: mtimeMsOf(info),
             onlineOnly: false,
             identity: fileIdentity(info),
             owner,
