@@ -39,7 +39,7 @@ export function TranscriptionKeyForm({
     setting?: string;
   };
   /** `unchecked`: kept in Local mode without the check Save would make. */
-  onSaved(saved: { unchecked: boolean; chosen: boolean }): void;
+  onSaved(saved: { unchecked: boolean; chosen: boolean; savedOnly: boolean }): void;
   onCancel(): void;
 }) {
   const t = useT();
@@ -79,9 +79,10 @@ export function TranscriptionKeyForm({
       // The User left the form while the key was checked: it is kept, nothing is chosen.
       if (!mounted()) return;
       key.clear();
-      choosingRoute = Boolean(choosing);
-      const chosen = choosing ? await choosing.choose() : false;
-      onSaved({ unchecked, chosen });
+      const savedOnly = localMode || useAppStore.getState().embedding?.localOnly === true;
+      choosingRoute = Boolean(choosing) && !savedOnly;
+      const chosen = choosing && choosingRoute ? await choosing.choose() : false;
+      onSaved({ unchecked, chosen, savedOnly });
     } catch (failure) {
       if (mounted()) {
         setProblem(
@@ -177,7 +178,11 @@ export function TranscriptionKeyForm({
           className={buttonStyle("primary", "sm")}
         >
           {t(
-            busy ? "meetings.key.checking" : choosing ? "setup.step.useThis" : "meetings.key.save",
+            busy
+              ? "meetings.key.checking"
+              : choosing && !localMode
+                ? "setup.step.useThis"
+                : "meetings.key.save",
           )}
         </button>
         <button

@@ -3,7 +3,7 @@ import type { CommandId } from "../../shared/commands";
 import { translate } from "../../shared/i18n";
 import type { BroughtIn } from "./addedDraft";
 import { describeError } from "./errors";
-import type { Words, WordsInLine } from "./lineNames";
+import { undid, type Words, type WordsInLine } from "./lineNames";
 
 /**
  * Undo instead of asking (docs/agents/interaction.md, rule 4): a change the User
@@ -396,7 +396,7 @@ export const useUndo = create<UndoState>()((set, get) => {
         }
         if (get().running?.change !== change) return;
         const note = change.undoneNote?.() ?? null;
-        const takenBack = change.takenBack?.() ?? null;
+        const takenBack = change.takenBack ? change.takenBack() : undid(change.said);
         const tookNothing = change.takenBack !== undefined && takenBack === null;
         set((state) => ({
           undone: tookNothing ? state.undone : change.redo ? [...state.undone, change] : [],

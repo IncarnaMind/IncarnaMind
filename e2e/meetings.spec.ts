@@ -10,6 +10,7 @@ import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
   boxBottom,
   boxOf,
+  capture,
   closeSettings,
   createDataFolder,
   dismissChatSetup,
@@ -18,6 +19,7 @@ import {
   forceQuit,
   frontMindName,
   launchApp,
+  markSteps,
   motionSettled,
   openDocumentAt,
   openMeetingDetails,
@@ -103,6 +105,15 @@ test("a meeting records from the + menu, after one sheet the first time, turning
   await dismissChatSetup(window);
   await assertNoBuiltInChatModel(window);
   await useOutputLocation(window, sources);
+  await markSteps(window, {
+    started: true,
+    hidden: false,
+    seen: false,
+    indexed: false,
+    askedOwn: false,
+    askedReady: false,
+    citationChecked: false,
+  });
   // From the first run: the + menu offers "Record a meeting" at its top level, with nothing to
   // turn on first (#763).
   await window.getByTestId("plus-menu").click();
@@ -125,6 +136,8 @@ test("a meeting records from the + menu, after one sheet the first time, turning
   // The first recording on this device starts from its one sheet, recording both sides, with no
   // start block (#3762, #1252).
   const control = await recordMeeting(window);
+  await expect(window.getByTestId("start-guide")).toHaveCount(0);
+  await capture(window, "meeting-without-start-guide");
   await expect(frontMindName(window)).toHaveText(/^Meeting, \d{1,2} [A-Z][a-z]+$/);
   await expect(window.getByTestId("end-hint")).toHaveText(
     "Write the agenda, or anything you want to cover…",

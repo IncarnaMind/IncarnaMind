@@ -75,5 +75,6 @@ export const messages = {
   "undo.tabNeighboursClosed": "两侧的标签页都已关闭",
   "undo.tabPinnedSince": "置顶的标签页已改变",
   "undo.title": "撤销（{shortcut}）",
+  "undo.undid": "已撤销：{action}",
   "undo.tryAgain": "重试",
 } satisfies Record<keyof typeof english, string>;

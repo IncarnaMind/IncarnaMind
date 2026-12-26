@@ -36,6 +36,11 @@ export type Words = (t: Translate) => string;
 /** `Words` for a line a name in it is cut in (`saidInLine`). */
 export type WordsInLine = (t: Translate, cut: (name: string) => string) => string;
 
+export const undid =
+  (said: WordsInLine): WordsInLine =>
+  (t, cut) =>
+    t("undo.undid", { action: said(t, cut) });
+
 export interface Said {
   message: string;
   /** `message` with every name whole, for the tooltip and the accessible name; absent when none was cut. */

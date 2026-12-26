@@ -6,7 +6,7 @@ export const messages = {
   "analysis.call.error.none": "The analysis stopped with an error",
   "analysis.call.outOfMemory": "The analysis ran out of memory and was stopped",
   "analysis.call.preparing": "Downloading Python: {downloaded} of {total} MB",
-  "analysis.call.preparing.unpacking": "Getting Python ready…",
+  "analysis.call.preparing.unpacking": "Unpacking Python…",
   "analysis.call.ran": "Ran an analysis on {document}",
   "analysis.call.ran.none": "Ran an analysis",
   "analysis.call.running": "Running the analysis…",

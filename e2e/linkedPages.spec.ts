@@ -8,6 +8,7 @@ import { briefing, LINES, SITE_HOST, siteAnswer } from "../tests/helpers/linkedB
 import { buildPdf } from "../tests/helpers/pdf";
 import { openDocumentFromAll } from "./all";
 import {
+  capture,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -86,6 +87,31 @@ async function still(window: Page, name: string): Promise<void> {
   if (!SCREENSHOTS) return;
   await motionSettled(window);
   await window.screenshot({ path: join(SCREENSHOTS, `${name}-${language}.png`) });
+}
+
+for (const lang of ["en", "zh-CN"] as const) {
+  test(`Add web pages focuses the addresses and keeps invalid lines when it adds the others (${lang})`, async () => {
+    language = lang;
+    const { app, window } = await launchApp(join(root, "data"), { web: port });
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, lang);
+      await window.getByTestId("plus-menu").click();
+      await window.getByTestId("plus-more").click();
+      await window.getByTestId("plus-add-web-page").click();
+      const dialog = window.getByTestId("add-web-page-dialog");
+      const box = dialog.getByTestId("add-web-page-addresses");
+      await expect(box).toBeFocused();
+      await box.fill(`${SITE}/cyclists\nnot a web address\nanother invalid address`);
+      await dialog.getByTestId("add-web-page-confirm").click();
+      await expect(box).toHaveValue("not a web address\nanother invalid address");
+      await expect(dialog.getByTestId("add-web-page-invalid")).toHaveCount(2);
+      await expect.poll(() => heard.includes("/cyclists")).toBe(true);
+      await capture(window, `add-web-pages-invalid-${lang}`);
+    } finally {
+      await app.close();
+    }
+  });
 }
 
 // protects=a draft full of links says which pages are missing and gets them in with one press, its addresses shown first (ADR-0022), a page that failed keeping its reason, and a sentence's card naming its own missing page, in English and Chinese; fails_when=a site is asked before Add, the count doesn't fall, the reason is lost, or the pages land outside the file's Folder
