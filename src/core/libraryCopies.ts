@@ -50,9 +50,12 @@ export function copiesToRemove(
   now: string,
   replacing: boolean,
 ): string[] {
-  const [newest, ...older] = copies;
+  const [newest, ...older] = copies.filter((copy) => ageOf(copy, now) >= 0);
   if (!newest) return [];
-  if (replacing) return older.map((copy) => copy.id);
+  if (replacing) {
+    if (copies[0] === newest) return copies.slice(1).map((copy) => copy.id);
+    return copies.filter((copy) => copy.id !== newest.id).map((copy) => copy.id);
+  }
   const young = older.filter((copy) => ageOf(copy, now) < KEPT_DAYS * DAY_MS);
   const update = young.find((copy) => copy.beforeUpdate);
   const daily = young.filter((copy) => !copy.beforeUpdate).slice(0, DAILY - 1);
@@ -118,11 +121,9 @@ export function createLibraryCopies(options: {
   }
 
   async function due(store: LibraryCopyStore): Promise<boolean> {
-    const [newest, ...older] = await store.list();
+    const [newest, ...older] = (await store.list()).filter((copy) => ageOf(copy, now()) >= 0);
     if (!newest) return true;
     const age = ageOf(newest, now());
-    // The computer's clock was set back since.
-    if (age < 0) return true;
     if (age < DAY_MS) {
       restUntil = Date.parse(newest.madeAt) + DAY_MS;
       return false;

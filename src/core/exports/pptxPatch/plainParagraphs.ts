@@ -52,6 +52,44 @@ function addedParagraph(
   return { source: beside, runs: splitLinesWithSource(text, source) };
 }
 
+function splitLengths(
+  oldText: string,
+  newText: string,
+  spans: readonly { piece: ExistingPiece; start: number; end: number }[],
+): { prefixLen: number; suffixLen: number } {
+  const minLen = Math.min(oldText.length, newText.length);
+  let maxPrefix = 0;
+  while (maxPrefix < minLen && oldText[maxPrefix] === newText[maxPrefix]) maxPrefix += 1;
+  let maxSuffix = 0;
+  while (
+    maxSuffix < minLen &&
+    oldText[oldText.length - 1 - maxSuffix] === newText[newText.length - 1 - maxSuffix]
+  ) {
+    maxSuffix += 1;
+  }
+  if (maxPrefix + maxSuffix <= minLen) return { prefixLen: maxPrefix, suffixLen: maxSuffix };
+
+  const boundaries = new Set<number>([0, oldText.length]);
+  for (const span of spans) boundaries.add(span.end);
+  const delta = oldText.length - minLen;
+  let best = maxPrefix;
+  let bestScore = -1;
+  for (let p = minLen - maxSuffix; p <= maxPrefix; p += 1) {
+    const start = p;
+    const end = p + delta;
+    const keepsSpecial = spans.every(
+      (span) => span.piece.kind === "r" || span.end <= start || span.start >= end,
+    );
+    const hits = (boundaries.has(start) ? 1 : 0) + (boundaries.has(end) ? 1 : 0);
+    const score = (keepsSpecial ? 10 : 0) + hits;
+    if (score >= bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  return { prefixLen: best, suffixLen: minLen - best };
+}
+
 /**
  * Maps proposed plain paragraphs onto existing XML runs, fields, and line breaks (#149 M2):
  * - Unchanged paragraphs keep every piece's source verbatim so `writtenInPlace` keeps their XML byte-for-byte.
@@ -98,30 +136,17 @@ export function editedParagraphsFor(
       };
     }
 
-    // Locate longest common prefix and non-overlapping longest common suffix.
-    let prefixLen = 0;
-    const minLen = Math.min(oldText.length, newText.length);
-    while (prefixLen < minLen && oldText[prefixLen] === newText[prefixLen]) prefixLen += 1;
-
-    let suffixLen = 0;
-    while (
-      suffixLen < minLen - prefixLen &&
-      oldText[oldText.length - 1 - suffixLen] === newText[newText.length - 1 - suffixLen]
-    ) {
-      suffixLen += 1;
-    }
-
-    const oldMidStart = prefixLen;
-    const oldMidEnd = oldText.length - suffixLen;
-    const newMid = newText.slice(prefixLen, newText.length - suffixLen);
-
-    // Compute piece spans in oldText.
     const spans: Array<{ piece: ExistingPiece; start: number; end: number }> = [];
     let offset = 0;
     for (const piece of shown) {
       spans.push({ piece, start: offset, end: offset + piece.text.length });
       offset += piece.text.length;
     }
+
+    const { prefixLen, suffixLen } = splitLengths(oldText, newText, spans);
+    const oldMidStart = prefixLen;
+    const oldMidEnd = oldText.length - suffixLen;
+    const newMid = newText.slice(prefixLen, newText.length - suffixLen);
 
     // Fast path: edit falls strictly inside a single regular run (no newlines added) -> keep in-place!
     if (!newMid.includes("\n")) {

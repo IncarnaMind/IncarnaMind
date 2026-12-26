@@ -21,7 +21,7 @@ export const messages = {
   "error.startup.library.openAnyway": "Open anyway",
   "error.startup.library.restore": "Restore the copy of {when}",
   "error.startup.library.restoreMoves":
-    "Restoring first moves what is there now into a folder named “Old data”.",
+    "Restoring moves current files, including audio of later Meetings, to the “Old data” folder.",
   "error.startup.library.restoreTitle": "Restore your notes from a copy",
   "error.startup.library.show": "Show the folder",
   "error.startup.library.startEmpty": "Start empty",

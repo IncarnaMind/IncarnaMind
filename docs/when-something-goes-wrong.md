@@ -32,7 +32,7 @@ Setting up, files that couldn't be read, and an AI program that isn't found or s
 - **It doesn't open after an update — what you see:** `IncarnaMind couldn’t start` with the reason. Click `Relaunch` once. With `Update IncarnaMind to open your data`, a newer version saved your data: click `Download the latest version`. Your data stays as it was.
 - **It says the file that holds your notes is missing, empty or damaged:** click the first button to restore the newest copy, kept for up to a week. What is there now moves into a folder named “Old data”. With no copy, put your own backup back, or tell us before you click `Start empty`.
 - **It says so while you work:** click `Restart to restore`.
-- **Not in the copies:** original decks, Word files and meeting audio, which stay where they are. A lost disk takes the copies too, so back up the data folder.
+- **Not in copies:** original decks, Word files or audio. Recordings of Meetings absent from the copy move to “Old data”. Back up your data folder: copies share its disk.
 - **Nothing shows at all:** restart the computer, then tell us. Never delete the data folder: it holds your notes.
 
 ## Word repairs an exported file

@@ -638,7 +638,7 @@ export async function startWorld(program: Program) {
     let deleted = false;
     /** How many of its lines a finished check leaves with a result: one written since has none. */
     let toJudge = LINES.length;
-    let changed = false;
+    let changes = 0;
     const user = meanwhile({
       gone: () => deleted,
       async remove() {
@@ -647,8 +647,8 @@ export async function startWorld(program: Program) {
       },
       async change() {
         await change();
-        if (work === "note check" && !changed) toJudge--;
-        changed = true;
+        if (work === "note check" && changes === 0) toJudge--;
+        changes++;
       },
       stop: async () => void (await app.core.stopItemCheck(item)),
     });
@@ -704,9 +704,11 @@ export async function startWorld(program: Program) {
       for (const { text, state } of landed)
         if (state === "supported" && !said.supported.has(text))
           broken.push(`marked Supported with no answer that said so: ${text}`);
-      for (const text of said.taken)
-        if (!(changed && text === LINES[3]) && !landed.some((now) => now.text === text))
+      for (const text of said.taken) {
+        const replaced = (changes > 0 && text === LINES[3]) || (changes > 1 && text === LOG[4]);
+        if (!replaced && !landed.some((now) => now.text === text))
           broken.push(`a result that had landed was lost: ${text}`);
+      }
       const [state] = await app.core.checkStates([item]);
       if (state?.kind === "checking") broken.push("the check still reads as running");
       if (landed.length < toJudge && state?.kind === "checked" && !state.partly)

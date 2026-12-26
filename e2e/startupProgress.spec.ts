@@ -684,6 +684,9 @@ for (const language of ["en", "zh-CN"] as const)
     const [problem] = await problemsShown();
     expect(problem).toMatchObject({
       visibleWindows: 0,
+      content: expect.stringContaining(
+        language === "en" ? "audio of later Meetings" : "之后会议的录音会先移到“Old data”文件夹里",
+      ),
       buttons: [
         expect.stringMatching(restoreButton[language]),
         ...(language === "en"

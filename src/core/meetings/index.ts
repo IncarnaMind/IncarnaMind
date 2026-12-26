@@ -911,10 +911,12 @@ export function createMeetings(options: MeetingsOptions) {
    * When the audio goes once a stretch ends: a deletion due and not yet done (a Delete now that
    * failed, a day ended just now) stays due, so the next sweep, or Resume, does it (#687).
    */
-  const dueOr = (row: Pick<MeetingRow, "audio_expires_at">, otherwise: string | null) =>
-    row.audio_expires_at !== null && row.audio_expires_at <= now()
-      ? row.audio_expires_at
-      : otherwise;
+  const dueOr = (row: Pick<MeetingRow, "audio_expires_at">, otherwise: string | null) => {
+    const stored = row.audio_expires_at;
+    if (stored === null) return otherwise;
+    if (stored <= now()) return stored;
+    return otherwise !== null && stored > otherwise ? stored : otherwise;
+  };
 
   const recordedOf = (periods: Period[]) => {
     const last = periods.at(-1);

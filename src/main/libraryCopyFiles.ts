@@ -109,7 +109,10 @@ export function faultIn(file: string): string | null {
   try {
     db = new DatabaseSync(file, { readOnly: true });
     const found = db.prepare("PRAGMA quick_check(1)").get()?.quick_check;
-    return found === "ok" ? null : String(found);
+    if (found !== "ok") return String(found);
+    return Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0) > 0
+      ? null
+      : "The copy has no Library schema.";
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   } finally {

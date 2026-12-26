@@ -9,9 +9,11 @@ import type { LibraryCopy } from "../core/libraryCopies";
 import { translate } from "../shared/i18n";
 import { systemReason } from "../shared/systemReasons";
 import {
+  cancelLibraryRestore,
   type LibraryLoss,
   libraryLoss,
   moveLibraryAside,
+  RestorePendingError,
   restoreLibraryCopy,
 } from "./libraryAside";
 import { createLibraryCopiesAdapter } from "./libraryCopyStore";
@@ -31,20 +33,27 @@ import {
 
 export async function showStartupError(logger: FileLogger, error: unknown): Promise<void> {
   logger.exception("app.startFailed", error);
-  const loss = libraryLoss(error);
+  let failure = error;
+  const loss = failure instanceof RestorePendingError ? null : libraryLoss(failure);
   if (loss) {
-    await askAboutLibrary(logger, loss);
-    return;
+    try {
+      await askAboutLibrary(logger, loss);
+      return;
+    } catch (pending) {
+      if (!(pending instanceof RestorePendingError)) throw pending;
+      logger.exception("app.restorePending", pending);
+      failure = pending;
+    }
   }
   const language = systemLanguage();
-  const options = startupDialog(error, language, app.getPath("userData"));
+  const options = startupDialog(failure, language, app.getPath("userData"));
   const ask = () => dialog.showMessageBox({ type: "error", ...options });
   let { response } = await ask();
   while (response === REPORT_BUTTON) {
     await saveReport(logger, language);
     ({ response } = await ask());
   }
-  if (error instanceof DataFromNewerVersionError) {
+  if (failure instanceof DataFromNewerVersionError) {
     if (response === DOWNLOAD_BUTTON) {
       await systemBrowser.open(RELEASES_PAGE).catch((openError: unknown) => {
         logger.exception("app.startFailed", openError);
@@ -77,7 +86,10 @@ export async function askAboutLibrary(
     const { choices, ...options } = libraryDialog(loss, language, dataDir, copy?.madeAt);
     const { response } = await dialog.showMessageBox({ type: "error", ...options });
     const choice: LibraryChoice = choices[response] ?? "quit";
-    if (choice === "openAnyway") return true;
+    if (choice === "openAnyway") {
+      cancelLibraryRestore(dataDir);
+      return true;
+    }
     if (choice === "report") {
       await saveReport(logger, language);
       continue;
@@ -116,6 +128,7 @@ function restore(
   try {
     restoreLibraryCopy(dataDir, copy);
   } catch (error) {
+    if (error instanceof RestorePendingError) throw error;
     logger.exception("app.restoreFailed", error);
     showFailure(translate(language, "error.startup.library.notRestored"), error, language);
     return false;
@@ -130,6 +143,7 @@ function startEmpty(logger: FileLogger, dataDir: string, language: Language): bo
   try {
     moveLibraryAside(dataDir);
   } catch (error) {
+    if (error instanceof RestorePendingError) throw error;
     logger.exception("app.startEmptyFailed", error);
     showFailure(translate(language, "error.startup.library.notMoved"), error, language);
     return false;
