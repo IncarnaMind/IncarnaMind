@@ -79,7 +79,7 @@ export function AgentFolderList({
         className="mt-1 flex max-h-48 flex-col overflow-y-auto rounded-lg border border-rule [&>:where(:not(:first-child))]:border-t [&>:where(:not(:first-child))]:border-rule"
       >
         {rows.map((row) => {
-          const name = row.path ?? row.name ?? t("library.unsorted");
+          const name = row.name ?? t("library.unsorted");
           const sharer = row.sharedWith.find((id) => chosen.has(id));
           const sharedBy = sharer ? (rows.find((each) => each.id === sharer)?.name ?? "") : null;
           const withWords =

@@ -11,7 +11,7 @@ import {
   type LinkedFolder,
   NOT_IN_A_FOLDER_ID,
 } from "../../core/api";
-import { buildFolderTree, flattenFolderTree, folderPathLabel } from "./folders";
+import { buildFolderTree, flattenFolderTree } from "./folders";
 import { isListedDocument } from "./meetingTranscript";
 
 export interface AgentFolderRow {
@@ -19,8 +19,6 @@ export interface AgentFolderRow {
   id: string;
   /** The Folder's name; null for Not in a Folder, which the interface names. */
   name: string | null;
-  /** The Folder's path ("Thesis › Chapter 2") for a sub-Folder; omitted at the top level. */
-  path?: string;
   /** How many Documents an agent given it reads: its own and its inner Folders' up to a wall. */
   documents: number;
   /** 0 at the top level. */
@@ -176,7 +174,6 @@ export function agentFolderRows(
     ...flattenFolderTree(buildFolderTree(folders)).map(({ folder, depth }) => ({
       id: folder.id,
       name: folder.name,
-      ...(depth > 0 && { path: folderPathLabel(folders, folder.id) }),
       documents: counts.get(folder.id) ?? 0,
       depth,
       walled: folder.keepInside,
