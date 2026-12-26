@@ -5,6 +5,7 @@ import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { keywordText } from "../../src/core/documents/keywords";
 import {
   CURRENT_SINCE,
+  KEYWORDS_INDEX_VERSION,
   NAME_INDEX_CURRENT_SINCE,
   OWN_INDEX_CURRENT_SINCE,
   PROCESSING_VERSION,
@@ -424,7 +425,7 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     ).toEqual([
       {
         processing_version: CURRENT_SINCE.text,
-        keywords_version: PROCESSING_VERSION,
+        keywords_version: KEYWORDS_INDEX_VERSION,
       },
     ]);
     // Its name still finds its Passages, which their own words don't.
@@ -513,7 +514,7 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     expect(version()).toEqual([{ keywords_version: NAME_INDEX_CURRENT_SINCE - 1 }]);
     second.upgradeKeywordIndex();
     await vi.waitFor(() => expect(holdsTheName()).toBe(0), { timeout: 30_000 });
-    expect(version()).toEqual([{ keywords_version: PROCESSING_VERSION }]);
+    expect(version()).toEqual([{ keywords_version: KEYWORDS_INDEX_VERSION }]);
     second.close();
   });
 
@@ -587,7 +588,7 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     await vi.waitFor(
       () =>
         expect(queryDatabase(dataDir, "SELECT keywords_version FROM documents")).toEqual(
-          Array(3).fill({ keywords_version: PROCESSING_VERSION }),
+          Array(3).fill({ keywords_version: KEYWORDS_INDEX_VERSION }),
         ),
       { timeout: 30_000 },
     );

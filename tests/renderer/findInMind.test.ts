@@ -334,4 +334,35 @@ describe("replace", () => {
     expect(replaceAllInMind(editor, "m2", "sqm", {})).toBe(1);
     expect(editor.state.doc.textContent).toContain("5 sqm and 5 m².");
   });
+
+  test("a combining accent in a bold run after a plain letter is covered by folded Find and rejected by exact/Match case (#5248)", () => {
+    const splitAccent = docOf([text("cafe"), text("\u0301", ["bold"]), text(" open")]);
+    const folded = findMatches(splitAccent, "cafe");
+    expect(folded).toHaveLength(1);
+    expect(folded[0]?.parts.map((p) => splitAccent.textBetween(p.from, p.to))).toEqual([
+      "cafe",
+      "\u0301",
+    ]);
+    expect(splitAccent.textBetween(folded[0]?.from ?? 0, folded[0]?.to ?? 0)).toBe("cafe\u0301");
+
+    // Match case and Replace (exact) never split a letter from a combining accent that follows it.
+    expect(findMatches(splitAccent, "cafe", { matchCase: true })).toEqual([]);
+    expect(findMatches(splitAccent, "cafe", { exact: true })).toEqual([]);
+    const exactFull = findMatches(splitAccent, "cafe\u0301", { exact: true });
+    expect(exactFull).toHaveLength(1);
+    expect(exactFull[0]?.parts.map((p) => splitAccent.textBetween(p.from, p.to))).toEqual([
+      "cafe",
+      "\u0301",
+    ]);
+
+    // Same for a single-run decomposed accent.
+    const singleRun = docOf([text("cafe\u0301")]);
+    expect(findMatches(singleRun, "cafe", { exact: true })).toEqual([]);
+    expect(findMatches(singleRun, "cafe", { matchCase: true })).toEqual([]);
+    expect(found(singleRun, "cafe")).toEqual(["cafe\u0301"]);
+
+    // An inline node between the letter and the accent still separates them.
+    const separated = docOf([text("cafe"), citation("q", "found"), text("\u0301", ["bold"])]);
+    expect(found(separated, "cafe")).toEqual(["cafe"]);
+  });
 });

@@ -13,7 +13,11 @@ import { describe, expect, test, vi } from "vitest";
 import { DATABASE_FILE, type Document } from "../../src/core";
 import type { TextRecognizer } from "../../src/core/adapters";
 import { keywordText } from "../../src/core/documents/keywords";
-import { CURRENT_SINCE, PROCESSING_VERSION } from "../../src/core/documents/processing";
+import {
+  CURRENT_SINCE,
+  KEYWORDS_INDEX_VERSION,
+  PROCESSING_VERSION,
+} from "../../src/core/documents/processing";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "../helpers/core";
@@ -166,7 +170,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     // The rows are this version's; the Passages, and what the next start reads them for, are not.
     expect(versions(dataDir, word.id)).toEqual({
       processing_version: 6,
-      keywords_version: PROCESSING_VERSION,
+      keywords_version: KEYWORDS_INDEX_VERSION,
     });
     second.close();
 
@@ -178,7 +182,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     expect(found[0]?.text).toContain(FINANCE);
     expect(versions(dataDir, word.id)).toEqual({
       processing_version: PROCESSING_VERSION,
-      keywords_version: PROCESSING_VERSION,
+      keywords_version: KEYWORDS_INDEX_VERSION,
     });
     third.close();
   });
@@ -206,7 +210,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     await vi.waitFor(() => expect(rowsWith(dataDir, "budget")).toBe(0), { timeout: 30_000 });
     expect(versions(dataDir, book.id)).toEqual({
       processing_version: 12,
-      keywords_version: PROCESSING_VERSION,
+      keywords_version: KEYWORDS_INDEX_VERSION,
     });
     second.close();
 
@@ -217,7 +221,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     expect(found.map((row) => row.documentId)).toEqual([book.id]);
     expect(versions(dataDir, book.id)).toEqual({
       processing_version: PROCESSING_VERSION,
-      keywords_version: PROCESSING_VERSION,
+      keywords_version: KEYWORDS_INDEX_VERSION,
     });
     third.close();
   });
@@ -250,7 +254,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     for (const id of [transcript.id, page.id]) {
       expect(versions(dataDir, id)).toEqual({
         processing_version: 6,
-        keywords_version: PROCESSING_VERSION,
+        keywords_version: KEYWORDS_INDEX_VERSION,
       });
     }
     second.close();
@@ -300,7 +304,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
       () =>
         expect(versions(dataDir, page.id)).toEqual({
           processing_version: 9,
-          keywords_version: PROCESSING_VERSION,
+          keywords_version: KEYWORDS_INDEX_VERSION,
         }),
       { timeout: 30_000 },
     );
@@ -337,7 +341,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     await vi.waitFor(() => expect(rowsWith(dataDir, "away")).toBe(0), { timeout: 30_000 });
     expect(versions(dataDir, document.id)).toEqual({
       processing_version: 14,
-      keywords_version: PROCESSING_VERSION,
+      keywords_version: KEYWORDS_INDEX_VERSION,
     });
     second.close();
 
@@ -380,7 +384,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     await vi.waitFor(() => expect(rowsWith(dataDir, "library")).toBe(0), { timeout: 30_000 });
     expect(versions(dataDir, word.id)).toEqual({
       processing_version: CURRENT_SINCE.text,
-      keywords_version: PROCESSING_VERSION,
+      keywords_version: KEYWORDS_INDEX_VERSION,
     });
     // Nothing was read, no Passage changed, and no vector was made again.
     expect(passages()).toEqual(before);

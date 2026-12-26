@@ -593,7 +593,9 @@ export async function runItem(
     case "note": {
       store.openMind(item.mindId);
       const editor = await noteShowing(item.blockId);
-      if (editor) cursorAtBlock(editor, item.blockId);
+      const first = item.highlights[0];
+      const mark = first ? item.excerpt.slice(first.start, first.end) : undefined;
+      if (editor) cursorAtBlock(editor, item.blockId, mark);
       return;
     }
     case "passage":
