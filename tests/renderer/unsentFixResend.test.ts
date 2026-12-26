@@ -6,9 +6,12 @@
  *   row when open (or on the folded pill when closed), never overwriting the Note input box.
  */
 import { DOMParser } from "linkedom";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {
   AgentPairing,
+  ClaudeCodeInstallState,
   NoteComposedRequest,
   NoteFixRequest,
   NoteRequestInput,
@@ -22,8 +25,32 @@ const page = new DOMParser().parseFromString("<html><body></body></html>", "text
 const view = page.defaultView;
 const claude = { id: "p1", name: "Claude Code", client: "claude-code" } as AgentPairing;
 
+const listeners = new Map<string, Set<(payload: unknown) => void>>();
+const emit = (event: string, payload: unknown) => {
+  for (const fn of listeners.get(event) ?? []) fn(payload);
+};
+
 const bridge = {
-  on: () => () => undefined,
+  on: (event: string, listener: (payload: unknown) => void) => {
+    const set = listeners.get(event) ?? new Set();
+    set.add(listener);
+    listeners.set(event, set);
+    return () => set.delete(listener);
+  },
+  getClaudeCodeInstallState: async (): Promise<ClaudeCodeInstallState> => ({ kind: "idle" }),
+  getClaudeCodeInstallAvailability: async () => ({
+    supported: true,
+    installed: true,
+    updatable: true,
+    cliAgentPresent: true,
+    directory: "",
+  }),
+  openClaudeCodeSignIn: async () => ({ kind: "awaiting-sign-in" as const }),
+  installClaudeCode: async () => ({
+    kind: "installing" as const,
+    stage: "downloading" as const,
+    directory: "",
+  }),
   askCalls: [] as NoteRequestInput[],
   askResult: {
     kind: "started",
@@ -69,7 +96,12 @@ const methods = new Proxy(bridge, {
 Object.assign(view, { incarnamind: methods, incarnamindFiles: methods });
 vi.stubGlobal("window", view);
 vi.stubGlobal("document", page);
-vi.stubGlobal("navigator", { userAgent: "node" });
+vi.stubGlobal("HTMLElement", view.HTMLElement);
+vi.stubGlobal("Element", view.Element);
+vi.stubGlobal("Node", view.Node);
+vi.stubGlobal("Event", view.Event);
+vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+vi.stubGlobal("navigator", { userAgent: "node", onLine: true, languages: ["en"] });
 
 const {
   askedFromTurn,
@@ -85,6 +117,12 @@ const { isUnsentRowProblem, storedPreflightTurnOf } = await import(
 const { failureProblemText } = await import(
   "../../src/renderer/src/components/noteAsk/noteAskProblemText"
 );
+const { FailureLine } = await import("../../src/renderer/src/components/noteAsk/NoteAskPill");
+const { restorePreflightDraft } = await import(
+  "../../src/renderer/src/components/noteAsk/noteAskStop"
+);
+const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
+const { useAppStore } = await import("../../src/renderer/src/store");
 const { useUndo } = await import("../../src/renderer/src/undo");
 
 const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -92,7 +130,19 @@ const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof tra
 const zh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
   translate("zh-CN", key, params);
 
-beforeEach(() => {
+const roots: Root[] = [];
+const containers: HTMLElement[] = [];
+
+afterEach(async () => {
+  while (roots.length > 0) {
+    const root = roots.pop();
+    await act(async () => root?.unmount());
+  }
+  while (containers.length > 0) containers.pop()?.remove();
+  vi.useRealTimers();
+});
+
+beforeEach(async () => {
   bridge.askCalls = [];
   bridge.askResult = {
     kind: "started",
@@ -104,6 +154,8 @@ beforeEach(() => {
   bridge.linkAskCalls = [];
   bridge.discarded = [];
   bridge.restored = [];
+  await act(async () => emit("claudeCodeInstall.changed", { kind: "idle" }));
+  useAppStore.setState({ settings: { language: "en", user: {}, device: {} } } as never);
   useUndo.setState({ done: [], undone: [], line: null, running: null, making: 0, places: [] });
   useNoteColumns.setState({
     open: true,
@@ -372,5 +424,128 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
     });
     expect(bridge.linkAskCalls).toEqual([]);
     expect(bridge.discarded).toEqual([]);
+  });
+
+  // protects=a folded Note reopened with an unsent preflight turn restores its words into an empty input once without clobbering existing drafts, offers only Sign in while signed out, offers Try again once signed in or updated, and sends the request once replacing the unsent row; fails_when=words vanish on reopen, Sign in and Try again show together, Try again is missing after sign-in/update, or a retry sends or leaves duplicates
+  test("restores unsent preflight words on reopen and offers Try again once signed in or updated", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime("2026-12-26T10:00:00.000Z");
+    await preloadAgentsToAsk("mind-1");
+
+    const signedOutTurn = {
+      id: "turn-reopen-1",
+      mindId: "mind-1",
+      mindTitle: "Draft",
+      mindDeleted: false,
+      request: "What are the repayment dates?",
+      quote: "",
+      reply: "",
+      outcome: "unsent",
+      problem: "signed-out",
+      at: "2026-12-26T09:59:00.000Z",
+      citations: [],
+      checkDoc: null,
+      questions: [],
+      closed: [],
+      mode: null,
+      changedCount: 0,
+      agent: "Claude Code",
+      client: "claude-code",
+      pairingId: "p1",
+    } as NoteTurn;
+
+    // Restores into empty input once, and does not re-fill if the User clears it.
+    restorePreflightDraft("mind-1", signedOutTurn);
+    expect(useNoteColumns.getState().draftByMind["mind-1"]).toBe("What are the repayment dates?");
+    setNoteDraft("mind-1", "");
+    restorePreflightDraft("mind-1", signedOutTurn);
+    expect(useNoteColumns.getState().draftByMind["mind-1"]).toBeUndefined();
+
+    // Never clobbers an existing draft or inline-row problem.
+    setNoteDraft("mind-1", "What are the repayment dates?");
+    restorePreflightDraft("mind-1", {
+      ...signedOutTurn,
+      id: "turn-row-problem",
+      problem: "document-not-shared",
+      request: "Other words",
+    });
+    expect(useNoteColumns.getState().draftByMind["mind-1"]).toBe("What are the repayment dates?");
+
+    const ask = askFromStoredTurn(signedOutTurn, "conv-1", "Claude Code", "p1");
+    expect(ask.unsent).toBe(true);
+    const container = page.createElement("div", {}) as unknown as HTMLElement;
+    page.body.append(container as unknown as Node);
+    const root = createRoot(container);
+    roots.push(root);
+    containers.push(container);
+    await act(async () =>
+      root.render(
+        createElement(FailureLine, {
+          ask,
+          mindId: "mind-1",
+          className: "note-ask-problem-line",
+          turn: signedOutTurn,
+        }),
+      ),
+    );
+
+    // While still signed out: Sign in only, never both Sign in and Try again.
+    expect(container.querySelector('[data-testid="note-ask-sign-in"]')?.textContent).toBe(
+      "Sign in",
+    );
+    expect(container.querySelector('[data-testid="note-ask-try-again"]')).toBeNull();
+
+    // Once signed in (including outside sign-in noticed via checkClaudeCodeAuth): Try again only.
+    vi.setSystemTime("2026-12-26T10:01:00.000Z");
+    await act(async () => emit("claudeCodeInstall.changed", { kind: "signed-in" }));
+    expect(container.textContent).toContain("Signed in to Claude Code.");
+    expect(container.querySelector('[data-testid="note-ask-sign-in"]')).toBeNull();
+    const tryAgain = container.querySelector('[data-testid="note-ask-try-again"]') as
+      | (Element & { click(): void })
+      | null;
+    expect(tryAgain?.textContent).toBe("Try again");
+
+    // Clicking Try again (even double-clicked) sends once, replaces and discards the unsent row,
+    // and clears the matching restored draft.
+    await act(async () => {
+      tryAgain?.dispatchEvent(new view.Event("click", { bubbles: true }));
+      tryAgain?.dispatchEvent(new view.Event("click", { bubbles: true }));
+    });
+    expect(bridge.askCalls).toHaveLength(1);
+    expect(bridge.askCalls[0]?.words).toBe("What are the repayment dates?");
+    expect(bridge.askCalls[0]?.replacingTurnId).toBe("turn-reopen-1");
+    expect(bridge.discarded).toEqual([["conv-1", "turn-reopen-1"]]);
+    expect(useNoteColumns.getState().draftByMind["mind-1"]).toBeUndefined();
+
+    // Too-old Claude Code: Update only before updating, Try again once updated.
+    const tooOldTurn = {
+      ...signedOutTurn,
+      id: "turn-reopen-2",
+      problem: "too-old" as const,
+      at: "2026-12-26T10:02:00.000Z",
+    };
+    const tooOldAsk = askFromStoredTurn(tooOldTurn, "conv-1", "Claude Code", "p1");
+    await act(async () =>
+      root.render(
+        createElement(FailureLine, {
+          ask: tooOldAsk,
+          mindId: "mind-1",
+          className: "note-ask-problem-line",
+          turn: tooOldTurn,
+        }),
+      ),
+    );
+    expect(container.querySelector('[data-testid="note-ask-update"]')?.textContent).toBe(
+      "Update from Anthropic",
+    );
+    expect(container.querySelector('[data-testid="note-ask-try-again"]')).toBeNull();
+
+    vi.setSystemTime("2026-12-26T10:03:00.000Z");
+    await act(async () => emit("claudeCodeInstall.changed", { kind: "signed-in" }));
+    expect(container.textContent).toContain("Claude Code is updated.");
+    expect(container.querySelector('[data-testid="note-ask-update"]')).toBeNull();
+    expect(container.querySelector('[data-testid="note-ask-try-again"]')?.textContent).toBe(
+      "Try again",
+    );
   });
 });

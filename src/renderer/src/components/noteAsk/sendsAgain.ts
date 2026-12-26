@@ -2,6 +2,8 @@ import type { NoteTurnProblem } from "../../../../core/api";
 
 /** The ways a run stops part way that sending it again can mend. */
 const RETRIED: ReadonlySet<NoteTurnProblem> = new Set<NoteTurnProblem>([
+  "signed-out",
+  "too-old",
   "plan-limit",
   "timeout",
   "stalled",

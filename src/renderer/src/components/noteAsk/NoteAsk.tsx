@@ -74,6 +74,7 @@ import {
   findThisNoteRunningAsk,
   resolveNoteAskFootState,
   selectFootConversationIfNeeded,
+  useRestorePreflightDraft,
 } from "./noteAskStop";
 import { NoteAskOtherNotes, NoteAskQueuedStub } from "./OtherNoteRunningLine";
 import { focusInPlace, QuestionCard } from "./OwnAsk";
@@ -493,11 +494,9 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const storedPreflightTurn = !going
     ? storedPreflightTurnOf(cachedTurns, storedRanAt, shownOpen)
     : undefined;
+  useRestorePreflightDraft(mindId, storedPreflightTurn);
   const storedPreflightFailure = storedPreflightTurn
-    ? {
-        ...askFromStoredTurn(storedPreflightTurn, conversationId, agent, pairingId),
-        turnId: null,
-      }
+    ? askFromStoredTurn(storedPreflightTurn, conversationId, agent, pairingId)
     : undefined;
   const lastRanTurn = storedRanAt >= 0 ? cachedTurns?.[storedRanAt] : undefined;
   const storedFoldedTurn =

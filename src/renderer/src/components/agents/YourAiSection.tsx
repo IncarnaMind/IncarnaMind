@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
-import type { AgentClient, AgentPairing, AgentSettings, LibraryGroup } from "../../../../core/api";
+import { Fragment, useCallback, useState } from "react";
+import type { AgentClient, AgentPairing, LibraryGroup } from "../../../../core/api";
 import { unitsOf } from "../../../../shared/i18n/join";
 import {
   resetClaudeCodeInstall,
@@ -33,116 +33,15 @@ import { ConnectManyDialog } from "./ConnectManyDialog";
 import { type ManyAgentsChoice, useManyAgentConnection } from "./ConnectManyFields";
 import { CustomAcpProgramRow } from "./CustomAcpProgramRow";
 import { leftBehindBy } from "./leftBehind";
-import { OwnAiProgramsSection } from "./OwnAiProgramsSection";
+import { OwnAiProgramsSection, RefreshProgramsButton } from "./OwnAiProgramsSection";
+import { type AgentsRead, useAgentsRead } from "./useAgentsRead";
 import { useSignedInHandoff } from "./useSignedInHandoff";
+
+export { type AgentsRead, useAgentsRead };
 
 /** One empty list for every read before the Library is: a new one each time would redraw forever. */
 const NO_FOLDERS: readonly LibraryGroup[] = [];
 const NO_PAIRINGS: readonly AgentPairing[] = [];
-
-export interface AgentsRead {
-  settings: AgentSettings | null;
-  /** The agents' settings couldn't be read: Your AI says so, and the rest of the page shows. */
-  failed: boolean;
-  /** The agents IncarnaMind can be set up in; none listed when they couldn't be read. */
-  clients: readonly AgentClient[] | null;
-  /** The agents to connect couldn't be listed: where the list goes, one line says so. */
-  clientsFailed: boolean;
-  /**
-   * Connecting is off with an agent connected, so the switch shows; once shown it stays while
-   * Settings is open, a provider's page and back included, not going from under the pointer.
-   */
-  switchShown: boolean;
-  setSettings(settings: AgentSettings): void;
-  /** Reads again what couldn't be read. */
-  retry(): void;
-  /** Whether the list of installed programs is currently refreshing. */
-  refreshing?: boolean;
-  /** Re-scans PATH and login-shell PATH for installed programs without restarting. */
-  refreshClients?(): void;
-}
-
-/** What Your AI shows, read with the rest of Settings › AI and kept as it changes. */
-export function useAgentsRead(): AgentsRead {
-  const [settings, setSettings] = useState<AgentSettings | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [clients, setClients] = useState<readonly AgentClient[] | null>(null);
-  const [clientsFailed, setClientsFailed] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [switchShown, setSwitchShown] = useState(false);
-  if (
-    !switchShown &&
-    settings &&
-    !settings.enabled &&
-    settings.pairings.some((each) => !(settings.tickedOnly ?? []).includes(each.id))
-  ) {
-    setSwitchShown(true);
-  }
-  // A failed read stays said until one succeeds: the page doesn't go blank while Try again waits.
-  const read = useCallback(() => {
-    core.getAgents().then(
-      (next) => {
-        setSettings(next);
-        setFailed(false);
-      },
-      (failure: unknown) => {
-        console.error("Couldn't read the agents' settings for Settings › AI:", failure);
-        setFailed(true);
-      },
-    );
-  }, []);
-  const list = useCallback(() => {
-    setRefreshing(true);
-    core.listAgentClients().then(
-      (next) => {
-        setClients(next);
-        setClientsFailed(false);
-        setRefreshing(false);
-      },
-      (failure: unknown) => {
-        console.error("Couldn't list the agents to connect for Settings › AI:", failure);
-        setClients((shown) => shown ?? []);
-        setClientsFailed(true);
-        setRefreshing(false);
-      },
-    );
-  }, []);
-  useEffect(() => {
-    read();
-    list();
-    const offAgents = core.on("agents.changed", (next) => {
-      setFailed(false);
-      setSettings(next);
-      list();
-    });
-    const offInstall = core.on("claudeCodeInstall.changed", (next) => {
-      if (next.kind === "awaiting-sign-in" || next.kind === "signed-in" || next.kind === "idle") {
-        list();
-      }
-    });
-    window.addEventListener("focus", list);
-    return () => {
-      window.removeEventListener("focus", list);
-      offAgents();
-      offInstall();
-    };
-  }, [read, list]);
-  const retry = () => {
-    if (failed) read();
-    if (clientsFailed) list();
-  };
-  return {
-    settings,
-    failed,
-    clients,
-    clientsFailed,
-    switchShown,
-    setSettings,
-    retry,
-    refreshing,
-    refreshClients: list,
-  };
-}
 
 /**
  * Settings › AI › Your AI (#351, #3645): the AI the User already uses (Claude Code, Codex, Claude's
@@ -419,13 +318,21 @@ export function YourAiSection({
         testId="agents-connected"
         title={t("setupPage.ai.title")}
         action={
-          <RepairAll
-            ids={externalConnected
-              .filter((pairing) => repair.needs?.has(pairing.id))
-              .map((pairing) => pairing.id)}
-            ready={repair.needs !== null}
-            onRepaired={() => void repair.read()}
-          />
+          <span className="flex items-center gap-3">
+            <RepairAll
+              ids={externalConnected
+                .filter((pairing) => repair.needs?.has(pairing.id))
+                .map((pairing) => pairing.id)}
+              ready={repair.needs !== null}
+              onRepaired={() => void repair.read()}
+            />
+            {showPrograms && foundPrograms.length === 0 && !clientsFailed && (
+              <RefreshProgramsButton
+                refreshing={refreshing}
+                onRefresh={() => (refreshClients ?? retry)()}
+              />
+            )}
+          </span>
         }
       >
         <div className="flex flex-col gap-3">

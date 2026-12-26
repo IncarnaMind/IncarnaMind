@@ -163,6 +163,8 @@ export interface NoteAsk {
   asked: NoteAsked;
   /** Program id when known from the pairing or stored turn. */
   client?: string;
+  /** True when the turn failed before reaching the AI (an `unsent` row in the conversation). */
+  unsent?: true;
   /** Stop was pressed and the run or editor hand-over is settling (#4392). */
   stopping?: true;
 }
@@ -983,8 +985,9 @@ export async function askInNote(
     ...(start.pairing.client && { client: start.pairing.client }),
     state: start.kind === "started" ? "working" : "failed",
     doing: null,
-    startedAt: start.kind === "started" ? (sending?.startedAt ?? new Date().toISOString()) : null,
+    startedAt: sending?.startedAt ?? new Date().toISOString(),
     problem: start.kind === "problem" ? start.problem : null,
+    ...(start.kind === "problem" && { unsent: true as const }),
     versions: start.kind === "problem" ? (start.versions ?? null) : null,
     reply: "",
     citations: [],
@@ -1313,6 +1316,7 @@ export function askFromStoredTurn(
     agent: turnAgentName(turn, fallbackAgent),
     ...(turn.client && { client: turn.client }),
     state: turn.outcome === "stopped" ? "stopped" : "failed",
+    ...(turn.outcome === "unsent" && { unsent: true as const }),
     doing: null,
     startedAt: turn.at,
     problem: turn.problem,

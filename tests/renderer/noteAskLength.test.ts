@@ -588,6 +588,37 @@ describe("Typed limit of 20,000 sends whole; 20,001 warns inline and keeps the t
     }
   });
 
+  // protects=asking from Home when preflight fails (signed-out, too-old, offline) restores the typed question into the opened Note's input draft instead of losing it from sight; fails_when=HomeAsk clears askWords without setting draftByMind on the opened Note
+  test.each(["signed-out", "too-old", "offline"] as const)(
+    "HomeAsk restores the typed question into the opened Note's input on %s preflight failure",
+    async (problem) => {
+      bridge.askInNote.mockResolvedValueOnce({
+        kind: "problem",
+        pairing: claude,
+        problem,
+        conversationId: "conv-home",
+        turnId: `turn-home-${problem}`,
+      });
+      const openMind = vi.fn();
+      useAppStore.setState({ openMind } as never);
+      const mounted = await mount(createElement(HomeAsk, { starting: false, empty: false }));
+      try {
+        const input = mounted.container.querySelector('[data-testid="home-ask-input"]');
+        if (!input) throw new Error("Missing Home input");
+        await act(async () => setControlValue(input, "What are the repayment dates?"));
+        await act(async () => pressEnter(input));
+        const openedId = openMind.mock.calls[0]?.[0] as string | undefined;
+        expect(openedId).toBeDefined();
+        expect(useHomeView.getState().askWords).toBe("");
+        expect(useNoteColumns.getState().draftByMind[openedId as string]).toBe(
+          "What are the repayment dates?",
+        );
+      } finally {
+        await mounted.unmount();
+      }
+    },
+  );
+
   // protects=ChangeCardFollowUp sends 20,000 characters, blocks 20,001 inline, and keeps typed text (#822); fails_when=20,000 fails or 20,001 sends or loses text
   test("ChangeCardFollowUp sends 20,000 characters and blocks 20,001 inline with text kept", async () => {
     const mounted = await mount(

@@ -12,6 +12,7 @@ Object.defineProperty(page, "styleSheets", { value: [] });
 const view = page.defaultView;
 
 const setOwnAiProgram = vi.fn();
+const listAgentClients = vi.fn(async (_options?: { refresh?: boolean }) => [] as AgentClient[]);
 const listAgentsToAsk = vi.fn(
   async (_mindId: string | null, _docId?: string) => [] as AgentPairing[],
 );
@@ -19,7 +20,18 @@ const listNoteAgents = vi.fn(async (_mindId: string | null) => [] as AgentPairin
 const ownAiRunsHere = vi.fn(async () => ["claude-code", "codex", "kimi-code"] as string[]);
 const bridge = {
   on: () => () => undefined,
-  getAgents: async () => ({ pairings: [] as AgentPairing[] }),
+  getAgents: async () => ({
+    enabled: false,
+    paused: null,
+    pairings: [] as AgentPairing[],
+    skills: [],
+    skillsOutOfDate: [],
+    awaitingInstall: [],
+    shimsOutOfDate: [],
+    hostedEnabled: [],
+    tickedOnly: [],
+  }),
+  listAgentClients,
   setOwnAiProgram,
   listAgentsToAsk,
   listNoteAgents,
@@ -62,6 +74,7 @@ const { backgroundAgentNow } = await import("../../src/renderer/src/ownAiInNote"
 const yourAiPath = "../../src/renderer/src/components/agents/YourAiSection.tsx";
 const {
   YourAiSection,
+  useAgentsRead,
 }: {
   YourAiSection: ComponentType<{
     settings: AgentSettings | null;
@@ -74,6 +87,9 @@ const {
     refreshing?: boolean;
     refreshClients?(): void;
   }>;
+  useAgentsRead(): {
+    refreshClients?: () => void;
+  };
 } = await import(yourAiPath);
 
 const CLIENTS: AgentClient[] = [
@@ -349,5 +365,72 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
     await preloadAgentsToAsk(null, "doc-1");
     expect(backgroundAgentNow("mind-kimi")?.id).toBe("p-kimi");
     expect(agentsToAsk(null, "doc-1")).toEqual([]);
+  });
+
+  // protects=Settings › AI with no CLI program installed still offers Refresh without duplicating Install rows, and Refresh asks core.listAgentClients({ refresh: true }) to re-read the login shell PATH; fails_when=Refresh is missing when zero programs are found or Refresh skips refresh:true
+  test("shows Refresh when zero CLI programs are installed without duplicating Install rows, and passes refresh:true on click", async () => {
+    const noneInstalled = CLIENTS.map((client) => ({
+      ...client,
+      installed: false,
+      noteConversationReady: false,
+    }));
+    const emptySettings: AgentSettings = {
+      enabled: false,
+      paused: null,
+      pairings: [],
+      skills: [],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+      hostedEnabled: [],
+      tickedOnly: [],
+    };
+    useAppStore.setState({
+      chatReadiness: { ready: false, reason: "no-provider" },
+      connectorsOn: false,
+      settings: { language: "en", user: {}, device: {} },
+    } as never);
+    const refreshClients = vi.fn();
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        createElement(YourAiSection, {
+          settings: emptySettings,
+          failed: false,
+          clients: noneInstalled,
+          clientsFailed: false,
+          switchShown: false,
+          setSettings: () => undefined,
+          retry: () => undefined,
+          refreshClients,
+        }),
+      );
+    });
+    const refreshButtons = container.querySelectorAll('[data-testid="agents-programs-refresh"]');
+    expect(refreshButtons).toHaveLength(1);
+    expect(container.querySelector('[data-testid="agents-programs-missing"]')).toBeNull();
+    await act(async () => (refreshButtons[0] as unknown as { click(): void }).click());
+    expect(refreshClients).toHaveBeenCalledTimes(1);
+
+    // useAgentsRead passes undefined on mount and { refresh: true } on explicit Refresh.
+    listAgentClients.mockClear();
+    listAgentClients.mockResolvedValue(noneInstalled);
+    let triggerRefresh: (() => void) | undefined;
+    function Reader() {
+      triggerRefresh = useAgentsRead().refreshClients;
+      return null;
+    }
+    const readerBox = page.createElement("div", {});
+    page.body.append(readerBox);
+    const readerRoot = createRoot(readerBox);
+    roots.push(readerRoot);
+    await act(async () => readerRoot.render(createElement(Reader)));
+    expect(listAgentClients).toHaveBeenCalledWith(undefined);
+    listAgentClients.mockClear();
+    await act(async () => triggerRefresh?.());
+    expect(listAgentClients).toHaveBeenCalledWith({ refresh: true });
   });
 });

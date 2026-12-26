@@ -5,8 +5,21 @@
  * - In a Note's foot (`!inColumn`), Stop belongs only to a run working in this Note and never
  *   stops another Note's run.
  */
+import { useEffect } from "react";
 import type { NoteTurn } from "../../../../core/api";
-import { isGoing, type NoteAsk, selectConversation } from "../../ownAiInNote";
+import {
+  askAgainInNote,
+  isGoing,
+  type NoteAsk,
+  type NoteAsked,
+  type StoredTurnAsk,
+  selectConversation,
+  sendUnsent,
+  setNoteDraft,
+  useNoteAsks,
+  useNoteColumns,
+} from "../../ownAiInNote";
+import { isUnsentRowProblem } from "../../ownAiTurnRestore";
 
 export interface NoteAskStopTarget {
   canStop: boolean;
@@ -145,5 +158,59 @@ export function selectFootConversationIfNeeded(
     (footConversationId !== selectedConversationId || footAsk.pairingId !== selectedPairingId)
   ) {
     selectConversation(footAsk.pairingId, footConversationId, footAsk.mindId);
+  }
+}
+
+const restoredPreflightTurns = new Set<string>();
+const retryingTurns = new Set<string>();
+
+/** Restores an unsent preflight turn's words into an empty Note input once per window session. */
+export function restorePreflightDraft(mindId: string, turn: NoteTurn | undefined): void {
+  if (
+    !turn ||
+    turn.mindId !== mindId ||
+    turn.outcome !== "unsent" ||
+    isUnsentRowProblem(turn.problem) ||
+    turn.request.trim() === "" ||
+    restoredPreflightTurns.has(turn.id)
+  )
+    return;
+  restoredPreflightTurns.add(turn.id);
+  if ((useNoteColumns.getState().draftByMind[mindId] ?? "").trim() !== "") return;
+  setNoteDraft(mindId, turn.request);
+  useNoteAsks.setState((state) => ({
+    restoredDraftByMind: {
+      ...state.restoredDraftByMind,
+      [mindId]: { turnId: turn.id, words: turn.request },
+    },
+  }));
+}
+
+export function useRestorePreflightDraft(mindId: string, turn: NoteTurn | undefined): void {
+  useEffect(() => restorePreflightDraft(mindId, turn), [mindId, turn]);
+}
+
+/** Retries a failed or unsent turn once; unsent preflight rows are replaced in place on success. */
+export async function retryFailedAsk(
+  ask: NoteAsk,
+  mindId: string,
+  again: NoteAsked,
+  turn?: NoteTurn | StoredTurnAsk,
+): Promise<void> {
+  const key = ask.turnId ?? `${ask.conversationId ?? mindId}:${again.words}`;
+  if (retryingTurns.has(key)) return;
+  retryingTurns.add(key);
+  try {
+    if (ask.unsent && ask.conversationId !== null && ask.turnId !== null) {
+      const unsentTurn =
+        turn && "id" in turn
+          ? turn
+          : { ...again, ...turn, id: ask.turnId, request: again.words, quote: again.quote };
+      await sendUnsent(ask.conversationId, mindId, unsentTurn);
+    } else {
+      await askAgainInNote(mindId, again, ask.conversationId);
+    }
+  } finally {
+    retryingTurns.delete(key);
   }
 }
