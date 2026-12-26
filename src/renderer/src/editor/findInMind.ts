@@ -115,7 +115,7 @@ export const FindInMind = Extension.create({
               return { query: "", options: {}, matches: [], current: -1, marked: null };
             }
             if (meta && "mark" in meta) {
-              return { query: "", options: {}, matches: [], current: -1, marked: meta.mark };
+              return { ...state, marked: meta.mark };
             }
             if (meta && "query" in meta) {
               const options = meta.options ?? state.options;
@@ -131,20 +131,27 @@ export const FindInMind = Extension.create({
             if (meta && "step" in meta) {
               const count = state.matches.length;
               if (count === 0) return state;
-              return { ...state, current: (state.current + meta.step + count) % count };
+              return {
+                ...state,
+                current: (state.current + meta.step + count) % count,
+                marked: null,
+              };
             }
             if (meta && "at" in meta) {
               if (state.matches.length === 0) return state;
               const at = Math.min(Math.max(meta.at, 0), state.matches.length - 1);
-              return { ...state, current: at };
+              return { ...state, current: at, marked: null };
             }
-            if (state.marked) {
-              const { from, to } = tr.selection;
-              const movedAway =
-                tr.selectionSet && (from < state.marked.from || to > state.marked.to);
-              if (tr.docChanged || movedAway) return { ...state, marked: null };
+            const clearMark =
+              state.marked !== null &&
+              state.marked !== undefined &&
+              (tr.docChanged ||
+                (tr.selectionSet &&
+                  (tr.selection.from < state.marked.from || tr.selection.to > state.marked.to)));
+            const nextMarked = clearMark ? null : (state.marked ?? null);
+            if ((!tr.docChanged && !myNotesToggled(tr)) || state.query === "") {
+              return clearMark ? { ...state, marked: null } : state;
             }
-            if ((!tr.docChanged && !myNotesToggled(tr)) || state.query === "") return state;
             const kept = state.matches[state.current];
             const matches = findMatches(tr.doc, state.query, state.options, hidden);
             const from = kept ? tr.mapping.map(kept.from) : -1;
@@ -153,7 +160,7 @@ export const FindInMind = Extension.create({
               options: state.options,
               matches,
               current: stayAt(matches, from, state.current),
-              marked: null,
+              marked: nextMarked,
             };
           },
         },
@@ -161,46 +168,49 @@ export const FindInMind = Extension.create({
           decorations(editorState) {
             const state = KEY.getState(editorState);
             if (!state) return DecorationSet.empty;
-            if (state.matches.length === 0) {
-              const marked = state.marked;
-              if (!marked) return DecorationSet.empty;
-              const size = editorState.doc.content.size;
-              return DecorationSet.create(
-                editorState.doc,
-                marked.parts
-                  .filter((part) => part.from >= 0 && part.to <= size && part.to > part.from)
-                  .map((part) =>
-                    Decoration.inline(part.from, part.to, {
-                      class: "find-match find-match--current",
-                    }),
-                  ),
-              );
-            }
-            // Replace all can leave 10,000 matches: draw a bounded stretch of them, and the current
-            // one wherever it is, so the editor stays responsive; the count still names them all.
-            const shown: { match: (typeof state.matches)[number]; index: number }[] = [];
-            for (let index = 0; index < state.matches.length && index < MOST_DECORATED; index++) {
-              const match = state.matches[index];
-              if (match) shown.push({ match, index });
-            }
-            if (state.current >= MOST_DECORATED) {
-              const match = state.matches[state.current];
-              if (match) shown.push({ match, index: state.current });
-            }
-            return DecorationSet.create(
-              editorState.doc,
-              shown.flatMap(({ match, index }) => {
+            const decorations: Decoration[] = [];
+            if (state.matches.length > 0) {
+              // Replace all can leave 10,000 matches: draw a bounded stretch of them, and the current
+              // one wherever it is, so the editor stays responsive; the count still names them all.
+              const shown: { match: (typeof state.matches)[number]; index: number }[] = [];
+              for (let index = 0; index < state.matches.length && index < MOST_DECORATED; index++) {
+                const match = state.matches[index];
+                if (match) shown.push({ match, index });
+              }
+              if (state.current >= MOST_DECORATED) {
+                const match = state.matches[state.current];
+                if (match) shown.push({ match, index: state.current });
+              }
+              for (const { match, index } of shown) {
                 const className =
                   index === state.current ? "find-match find-match--current" : "find-match";
                 const fn = footnoteAt(editorState.doc, match.from);
                 if (fn) {
-                  return [Decoration.node(fn.pos, fn.pos + fn.node.nodeSize, { class: className })];
+                  decorations.push(
+                    Decoration.node(fn.pos, fn.pos + fn.node.nodeSize, { class: className }),
+                  );
+                } else {
+                  for (const part of match.parts) {
+                    decorations.push(Decoration.inline(part.from, part.to, { class: className }));
+                  }
                 }
-                return match.parts.map((part) =>
-                  Decoration.inline(part.from, part.to, { class: className }),
-                );
-              }),
-            );
+              }
+            }
+            if (state.marked) {
+              const size = editorState.doc.content.size;
+              for (const part of state.marked.parts) {
+                if (part.from >= 0 && part.to <= size && part.to > part.from) {
+                  decorations.push(
+                    Decoration.inline(part.from, part.to, {
+                      class: "find-match find-match--current",
+                    }),
+                  );
+                }
+              }
+            }
+            return decorations.length > 0
+              ? DecorationSet.create(editorState.doc, decorations)
+              : DecorationSet.empty;
           },
         },
       }),

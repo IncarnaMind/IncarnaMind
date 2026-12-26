@@ -1,8 +1,10 @@
 import type { UnitKind, UnitLabel } from "../../shared/units";
 import type { Database } from "../storage";
 import { keywordText } from "./keywords";
+import { KEYWORDS_INDEX_VERSION } from "./ownIndexVersion";
 import { withOwnKeywords } from "./ownText";
 import type { PageText } from "./passages";
+import type { KeywordsJob } from "./processing";
 import { transcriptPassageSpeakers } from "./transcriptSearch";
 
 /**
@@ -158,4 +160,74 @@ export function createPassageIndex(
   }
 
   return { index, reindexPassages, keywordJob };
+}
+
+/**
+ * Queues off-thread keyword upgrades one Document at a time; a request arriving while a run is
+ * already active triggers one rescan when the current queue drains so newly stale Documents are
+ * not stranded until restart without looping on rows that cannot upgrade.
+ */
+export function createKeywordUpgrader<
+  Row extends { id: string; kind: string; content_hash: string | null; keywords_version: number },
+>(deps: {
+  db: Database;
+  isClosed: () => boolean;
+  find: (id: string) => Row | undefined;
+  keywordJob: (row: Row) => KeywordsJob | null;
+  enqueue: (job: KeywordsJob) => void;
+}) {
+  let next: (() => void) | null = null;
+  let again = false;
+
+  const stop = () => {
+    again = false;
+    next = null;
+  };
+
+  const start = () => {
+    if (deps.isClosed()) return;
+    if (next) {
+      again = true;
+      return;
+    }
+    const queue = deps.db
+      .all<{ id: string }>(
+        `SELECT id FROM documents d
+         WHERE d.deleted_at IS NULL
+           AND d.keywords_version < ?
+           AND d.status IN ('ready', 'embedding', 'waiting-for-model')
+           AND EXISTS (SELECT 1 FROM passages p
+                       WHERE p.document_id = d.id AND p.deleted_at IS NULL)
+         ORDER BY d.created_at, d.rowid`,
+        [BigInt(KEYWORDS_INDEX_VERSION)],
+      )
+      .map((row) => row.id);
+    const step = () => {
+      for (;;) {
+        if (deps.isClosed()) {
+          stop();
+          return;
+        }
+        const id = queue.shift();
+        if (id === undefined) {
+          next = null;
+          if (again) {
+            again = false;
+            start();
+          }
+          return;
+        }
+        const row = deps.find(id);
+        if (!row || row.keywords_version >= KEYWORDS_INDEX_VERSION) continue;
+        const job = deps.keywordJob(row);
+        if (!job) continue;
+        deps.enqueue(job);
+        return;
+      }
+    };
+    next = step;
+    step();
+  };
+
+  return { start, advance: () => next?.(), stop };
 }

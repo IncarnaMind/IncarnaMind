@@ -54,6 +54,15 @@ function namesInUnits(units: readonly PageText[], speakers: TranscriptSpeakers):
   return [...names].join(" ");
 }
 
+/** Distinct User-given speaker names spoken in `units`, or "" when none are set. */
+export function transcriptPassageSpeakerNames(
+  units: readonly PageText[],
+  speakersJson: string | null,
+): string {
+  const { speakers } = readStoredSpeakers(speakersJson);
+  return hasNamedSpeakers(speakers) ? namesInUnits(units, speakers) : "";
+}
+
 /**
  * Distinct User-given speaker names spoken in each Passage's `[page_from, page_to]` range, keyed
  * by `seq`. Empty map when the Transcript has no named speakers.

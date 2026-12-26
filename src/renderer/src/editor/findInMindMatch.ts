@@ -1,12 +1,24 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { BLOCK_ID_ATTRIBUTE, FOOTNOTE_NODE } from "../../../core/api";
-import { foldString, foldWithPositions, lowerExact } from "../../../shared/findFold";
+import { foldString, lowerExact } from "../../../shared/findFold";
 import { plainSpaces } from "../../../shared/plainSpaces";
+import {
+  BREAK,
+  blockIndexOf,
+  isProposedInsertNode,
+  type SearchMode,
+  type TextCut,
+  wordStartsOf,
+} from "./findInMindBlockIndex";
 
 /** How find matches, as the bar offers it (⌘F, ⌥⌘F): Word's Match case and Whole word. */
 export interface FindOptions {
   matchCase?: boolean;
   wholeWord?: boolean;
+  /** Match only at the start of a word (as search does: "cat" matches "catapult", not "concatenate"). */
+  wordStart?: boolean;
+  /** Skip unaccepted proposed insertions, matching Note search's accepted text. */
+  skipProposed?: boolean;
   /** Match as typed (accents, width and traditional/simplified count); set when Replace is open. */
   exact?: boolean;
   /** Search inside inline footnotes (default true; false for spelling correction). */
@@ -24,139 +36,6 @@ export interface FindMatch {
 const WORD_CHAR = /[\p{Script=Latin}\p{Nd}_]/u;
 /** A combining mark: an exact match never splits a base letter from an accent that follows it. */
 const COMBINING_MARK = /\p{M}/u;
-
-/** Stands between text that has a node between it, so a match never runs across one. */
-const BREAK = "\u0000";
-
-type SearchMode = "folded" | "exactLower" | "exactRaw";
-
-interface TextCut {
-  readonly offset: number;
-  readonly end: number;
-}
-
-interface BlockIndex {
-  text: string;
-  /** True when the block has one text run starting at offset 0 with 1:1 UTF-16 offsets. */
-  simple: boolean;
-  /** Relative offsets inside `block.content` (`null` when `simple` is true). */
-  from: Int32Array | null;
-  to: Int32Array | null;
-  /** Text-node boundaries inside `block.content`, for splitting a match's `parts` across marks. */
-  cuts: readonly TextCut[] | null;
-}
-
-/** Per-block caches (ProseMirror blocks are immutable), keeping raw/exact apart from folded. */
-const blockFoldedCache = new WeakMap<ProseMirrorNode, BlockIndex>();
-const blockExactLowerCache = new WeakMap<ProseMirrorNode, BlockIndex>();
-const blockExactRawCache = new WeakMap<ProseMirrorNode, BlockIndex>();
-
-function buildBlockIndex(block: ProseMirrorNode, mode: SearchMode): BlockIndex {
-  if (block.childCount === 0) {
-    return { text: "", simple: true, from: null, to: null, cuts: null };
-  }
-  if (block.childCount === 1 && block.firstChild?.isText) {
-    const raw = plainSpaces(block.firstChild.text ?? "");
-    if (mode === "exactRaw") return { text: raw, simple: true, from: null, to: null, cuts: null };
-    if (mode === "exactLower") {
-      return { text: lowerExact(raw), simple: true, from: null, to: null, cuts: null };
-    }
-    const folded = foldWithPositions(raw);
-    if (folded.from === null || folded.to === null) {
-      return { text: folded.text, simple: true, from: null, to: null, cuts: null };
-    }
-    return {
-      text: folded.text,
-      simple: false,
-      from: Int32Array.from(folded.from),
-      to: Int32Array.from(folded.to),
-      cuts: null,
-    };
-  }
-
-  // Group contiguous text runs (no inline node between them) before folding so a combining accent
-  // in a styled run after a plain letter folds with its base letter (#5248).
-  const stretches: { start: number; raw: string }[] = [];
-  const cuts: TextCut[] = [];
-  let prevEnd = -1;
-  block.forEach((child, offset) => {
-    if (!child.isText || !child.text) return;
-    const raw = plainSpaces(child.text);
-    const end = offset + child.nodeSize;
-    cuts.push({ offset, end });
-    const current = stretches.at(-1);
-    if (current && prevEnd === offset) current.raw += raw;
-    else stretches.push({ start: offset, raw });
-    prevEnd = end;
-  });
-
-  if (stretches.length === 0) return { text: "", simple: true, from: null, to: null, cuts: null };
-
-  const chunks: { text: string; start: number; from: number[] | null; to: number[] | null }[] = [];
-  let total = 0;
-  for (let s = 0; s < stretches.length; s++) {
-    if (s > 0) {
-      chunks.push({ text: BREAK, start: -1, from: null, to: null });
-      total += 1;
-    }
-    const stretch = stretches[s] as (typeof stretches)[number];
-    if (mode === "exactRaw") {
-      chunks.push({ text: stretch.raw, start: stretch.start, from: null, to: null });
-      total += stretch.raw.length;
-    } else if (mode === "exactLower") {
-      const text = lowerExact(stretch.raw);
-      chunks.push({ text, start: stretch.start, from: null, to: null });
-      total += text.length;
-    } else {
-      const folded = foldWithPositions(stretch.raw);
-      chunks.push({ text: folded.text, start: stretch.start, from: folded.from, to: folded.to });
-      total += folded.text.length;
-    }
-  }
-
-  if (total === 0) return { text: "", simple: true, from: null, to: null, cuts: null };
-  const from = new Int32Array(total);
-  const to = new Int32Array(total);
-  const parts: string[] = new Array(chunks.length);
-  let cursor = 0;
-  for (let c = 0; c < chunks.length; c++) {
-    const chunk = chunks[c] as (typeof chunks)[number];
-    parts[c] = chunk.text;
-    const len = chunk.text.length;
-    if (chunk.start < 0) {
-      from[cursor] = -1;
-      to[cursor] = -1;
-      cursor += len;
-    } else if (chunk.from !== null && chunk.to !== null) {
-      for (let i = 0; i < len; i++) {
-        from[cursor] = chunk.start + (chunk.from[i] ?? 0);
-        to[cursor] = chunk.start + (chunk.to[i] ?? 0);
-        cursor++;
-      }
-    } else {
-      for (let i = 0; i < len; i++) {
-        from[cursor] = chunk.start + i;
-        to[cursor] = chunk.start + i + 1;
-        cursor++;
-      }
-    }
-  }
-  return { text: parts.join(""), simple: false, from, to, cuts };
-}
-
-function blockIndexOf(block: ProseMirrorNode, mode: SearchMode): BlockIndex {
-  const cache =
-    mode === "exactRaw"
-      ? blockExactRawCache
-      : mode === "exactLower"
-        ? blockExactLowerCache
-        : blockFoldedCache;
-  const cached = cache.get(block);
-  if (cached) return cached;
-  const built = buildBlockIndex(block, mode);
-  cache.set(block, built);
-  return built;
-}
 
 /** A block or inline footnote that holds searchable text runs. */
 export const isSearchable = (node: ProseMirrorNode) =>
@@ -176,13 +55,15 @@ export function footnoteAt(
 
 function partsForSpan(
   cuts: readonly TextCut[] | null,
+  startIndex: number,
   base: number,
   firstFrom: number,
   lastTo: number,
 ): { from: number; to: number }[] {
   if (!cuts || cuts.length <= 1) return [{ from: base + firstFrom, to: base + lastTo }];
   const parts: { from: number; to: number }[] = [];
-  for (const cut of cuts) {
+  for (let i = startIndex; i < cuts.length; i++) {
+    const cut = cuts[i] as TextCut;
     if (cut.end <= firstFrom) continue;
     if (cut.offset >= lastTo) break;
     const from = Math.max(firstFrom, cut.offset);
@@ -199,20 +80,29 @@ function searchBlock(
   needleHasBreak: boolean,
   mode: SearchMode,
   wholeWord: boolean,
+  wordStart: boolean,
+  skipProposed: boolean,
   matches: FindMatch[],
 ): void {
-  const index = blockIndexOf(block, mode);
+  const index = blockIndexOf(block, mode, skipProposed);
   const { text } = index;
   if (text.length < needle.length) return;
   const base = blockPos + 1;
   const nLen = needle.length;
   const firstWord = wholeWord && WORD_CHAR.test(needle[0] ?? "");
   const lastWord = wholeWord && WORD_CHAR.test(needle[nLen - 1] ?? "");
+  let wordStarts: Set<number> | null = null;
+  const atWordStart = (at: number): boolean => {
+    if (!wordStart) return true;
+    wordStarts ??= wordStartsOf(block, index, skipProposed);
+    return wordStarts.has(at);
+  };
 
   if (index.simple) {
     for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
       const end = at + nLen;
       if (mode !== "folded" && end < text.length && COMBINING_MARK.test(text[end] ?? "")) continue;
+      if (!atWordStart(at)) continue;
       if (wholeWord) {
         if (firstWord && at > 0 && WORD_CHAR.test(text[at - 1] ?? "")) continue;
         if (lastWord && end < text.length && WORD_CHAR.test(text[end] ?? "")) continue;
@@ -226,6 +116,8 @@ function searchBlock(
 
   const fromArr = index.from as Int32Array;
   const toArr = index.to as Int32Array;
+  const cuts = index.cuts;
+  let cutAt = 0;
   for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
     const end = at + nLen;
     if (needleHasBreak) {
@@ -245,11 +137,15 @@ function searchBlock(
     if ((at > 0 && fromArr[at - 1] === firstFrom) || (end < text.length && toArr[end] === lastTo)) {
       continue;
     }
+    if (!atWordStart(at)) continue;
     if (wholeWord) {
       if (firstWord && at > 0 && WORD_CHAR.test(text[at - 1] ?? "")) continue;
       if (lastWord && end < text.length && WORD_CHAR.test(text[end] ?? "")) continue;
     }
-    const parts = partsForSpan(index.cuts, base, firstFrom, lastTo);
+    if (cuts && cuts.length > 1) {
+      while (cutAt < cuts.length && (cuts[cutAt]?.end ?? 0) <= firstFrom) cutAt++;
+    }
+    const parts = partsForSpan(cuts, cutAt, base, firstFrom, lastTo);
     matches.push({ from: base + firstFrom, to: base + lastTo, parts });
   }
 }
@@ -269,6 +165,8 @@ function walkMatches(
   if (needle.length === 0) return [];
   const needleHasBreak = needle.includes(BREAK);
   const wholeWord = options.wholeWord === true;
+  const wordStart = options.wordStart === true;
+  const skipProposed = options.skipProposed === true;
   const includeFootnotes = options.footnotes !== false;
   const hasHidden = hidden.length > 0;
   const matches: FindMatch[] = [];
@@ -276,15 +174,36 @@ function walkMatches(
 
   const visit = (node: ProseMirrorNode, pos: number): boolean => {
     if (hasHidden && hidden.some((range) => pos >= range.from && pos < range.to)) return false;
+    if (skipProposed && isProposedInsertNode(node)) return false;
     if (node.type.name === FOOTNOTE_NODE) {
       if (!includeFootnotes) return false;
       const before = matches.length;
-      searchBlock(node, pos, needle, needleHasBreak, mode, wholeWord, matches);
+      searchBlock(
+        node,
+        pos,
+        needle,
+        needleHasBreak,
+        mode,
+        wholeWord,
+        wordStart,
+        skipProposed,
+        matches,
+      );
       if (matches.length > before) hasFootnoteMatch = true;
       return false;
     }
     if (!node.isTextblock) return true;
-    searchBlock(node, pos, needle, needleHasBreak, mode, wholeWord, matches);
+    searchBlock(
+      node,
+      pos,
+      needle,
+      needleHasBreak,
+      mode,
+      wholeWord,
+      wordStart,
+      skipProposed,
+      matches,
+    );
     return includeFootnotes;
   };
 
