@@ -10,8 +10,10 @@ import * as Y from "yjs";
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
 import { withoutInertBrackets } from "../../../shared/inertBrackets";
 import { markValueOf } from "../../../shared/markKeys";
+import { type OmittedColumnCells, omittedColumnCells } from "../../../shared/omittedColumns";
 import { readTextColor, readTextFont, readTextSize } from "../../../shared/paragraphFormat";
 import { readProposalAttribute, readProposalRef, TABLE_PARTS } from "../../../shared/proposals";
+import { spanOf } from "../../../shared/tableRows";
 import { readWordAtom } from "../../../shared/wordFiles";
 import { marksOfRun } from "../../answers/blocks";
 import { type ListPlace, listPlaceOf } from "./lists";
@@ -191,10 +193,18 @@ export function mindJson(
   elements: Map<NodeJSON, Y.XmlElement>,
   review?: ReviewReading,
   rowChange?: unknown,
+  omitted?: OmittedColumnCells,
 ): NodeJSON | null {
+  if (omitted?.dropped.has(element)) return null;
   const own = element.getAttribute(PROPOSAL_ATTRIBUTE);
   const attribute = readProposalAttribute(own);
   if (attribute?.kind === "insert" && !pendingOf(attribute, review)) return null;
+  const childOmitted =
+    element.nodeName === "table"
+      ? omittedColumnCells(element, (ref) => !pendingOf(ref, review))
+      : element.nodeName === "tableRow"
+        ? omitted
+        : undefined;
   const content: NodeJSON[] = [];
   for (const child of element.toArray()) {
     if (child instanceof Y.XmlText) {
@@ -213,14 +223,23 @@ export function mindJson(
       }
     } else if (child instanceof Y.XmlElement) {
       const inRow = TABLE_PARTS.has(element.nodeName);
-      const node = mindJson(child, elements, review, inRow ? (own ?? rowChange) : null);
+      const node = mindJson(
+        child,
+        elements,
+        review,
+        inRow ? (own ?? rowChange) : null,
+        childOmitted,
+      );
       if (node) content.push(node);
     }
   }
+  const attrs = element.getAttributes();
+  const cut = omitted?.narrowed.get(element);
   const node: NodeJSON = {
     type: element.nodeName,
     attrs: {
-      ...element.getAttributes(),
+      ...attrs,
+      ...(cut ? { colspan: spanOf(attrs.colspan) - cut } : {}),
       ...(!attribute && rowChange ? { [PROPOSAL_ATTRIBUTE]: rowChange } : {}),
     },
     content,

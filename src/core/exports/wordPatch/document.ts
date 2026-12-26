@@ -86,6 +86,7 @@ import {
 } from "./paragraph";
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
+import { CellProperties, removeRowMark, Wrapping } from "./tableRows";
 import {
   extractNodeColumnWidths,
   patchSameShapeTableSizes,
@@ -164,28 +165,6 @@ function writeFormat(properties: Properties, now: ParagraphFormat, before: Parag
   else if (changes.jc) properties.set("w:jc", `<w:jc w:val="${changes.jc}"/>`);
 }
 
-/** CT_TcPr's children, in order. */
-const CELL_ORDER = [
-  "w:cnfStyle",
-  "w:tcW",
-  "w:gridSpan",
-  "w:hMerge",
-  "w:vMerge",
-  "w:tcBorders",
-  "w:shd",
-  "w:noWrap",
-  "w:tcMar",
-  "w:textDirection",
-  "w:tcFitText",
-  "w:vAlign",
-  "w:hideMark",
-  "w:headers",
-  "w:cellIns",
-  "w:cellDel",
-  "w:cellMerge",
-  "w:tcPrChange",
-];
-
 const isTable = (element: XmlElement | null | undefined) => element?.name === "w:tbl";
 
 export class DocumentPatch {
@@ -211,6 +190,8 @@ export class DocumentPatch {
   private readonly forced = new Set<XmlElement>();
   /** New paragraphs' characters that Enter carried out of an imported paragraph (`carry`). */
   private readonly carried = new Map<Counterpart, (Token | null)[]>();
+  /** Someone's tracked changes from the file still waiting anywhere in the Note. */
+  private readonly waitingWordChanges = new Set<string>();
   private readonly math: MathCatalog;
 
   constructor(private readonly input: DocumentPatchInput) {
@@ -243,6 +224,7 @@ export class DocumentPatch {
       (counterpart) => {
         this.orderOf.set(counterpart.node, this.order.length);
         this.order.push(counterpart);
+        this.noteWaitingWordChanges(counterpart);
         this.forceForComments(counterpart);
         if (!counterpart.list) return;
         this.listItems.set(counterpart.list.list, [
@@ -287,7 +269,19 @@ export class DocumentPatch {
       removedHere: (source) => input.plan.leavesDeletion(source),
       mathOrigin: (latex) => this.math.inlineOrigin(latex),
       lookCurrent: input.lookCurrent,
+      waitingWordChanges: this.waitingWordChanges,
     };
+  }
+
+  private noteWaitingWordChanges(counterpart: Counterpart): void {
+    const add = (pending: Pendings) => {
+      if (isWordChange(pending.inserted)) this.waitingWordChanges.add(pending.inserted.id);
+      if (isWordChange(pending.deleted)) this.waitingWordChanges.add(pending.deleted.id);
+    };
+    add(counterpart.pending);
+    if (counterpart.kind === "paragraph") {
+      for (const token of this.input.tokensOf(counterpart.node)) add(token.pending);
+    }
   }
 
   /** Copied as it was, a paragraph has no runs a comment's range could start and end in. */
@@ -412,7 +406,11 @@ export class DocumentPatch {
           continue;
         }
         const tokens = this.tokensOfWritten(counterpart, based ?? null);
-        for (const each of alignTokens(based ? this.baseTokensOf(based) : [], tokens)) {
+        for (const each of alignTokens(
+          based ? this.baseTokensOf(based) : [],
+          tokens,
+          this.waitingWordChanges,
+        )) {
           if (each.step === "delete") continue;
           const token = tokens[each.y] as Token;
           const suggested = waits || each.step === "proposed";
@@ -467,8 +465,19 @@ export class DocumentPatch {
       visit(counterpart);
       if (counterpart.kind !== "table") continue;
       for (const row of counterpart.node.content ?? []) {
-        for (const cell of row.content ?? [])
-          this.collect(counterpartsOf(cell.content ?? [], keyOf, reading), keyOf, visit, reading);
+        const rowPending = nodePendings(row, reading);
+        for (const cell of row.content ?? []) {
+          const cellPending = { ...rowPending, ...nodePendings(cell, reading) };
+          this.collect(
+            counterpartsOf(cell.content ?? [], keyOf, reading).map((inner) => ({
+              ...inner,
+              pending: { ...cellPending, ...inner.pending },
+            })),
+            keyOf,
+            visit,
+            reading,
+          );
+        }
       }
     }
   }
@@ -1274,10 +1283,18 @@ export class DocumentPatch {
           isHeaderRow,
         )
       : [];
+    const basePendings = baseRows.map((row) => nodePendings(row, this.baseReading));
     const pendings = rows.map((row) => nodePendings(row, this.input.reading));
-    const taken = baseRows.flatMap((row, r) =>
-      this.input.review.rowTakenOut(origins.get(row), pendings[r] ?? {}),
-    );
+    const taken = baseRows.flatMap((row, r) => {
+      const tr = origins.get(row);
+      const was = basePendings[r] ?? {};
+      const now = pendings[r] ?? {};
+      if (now.deleted && now.deleted.id !== was.deleted?.id)
+        return this.input.review.rowTakenOut(tr, now);
+      if (tr && isWordChange(was.deleted) && now.deleted?.id !== was.deleted.id)
+        return removeRowMark(this.text, tr, "w:del");
+      return [];
+    });
     // A row both resized and waiting to go has its properties written once, not patched twice.
     const clash = taken.some(({ from }) =>
       sizes.some((size) => from >= size.from && from <= size.to),
@@ -1289,10 +1306,11 @@ export class DocumentPatch {
     const splices: Splice[] = [...sizes, ...taken];
     rows.forEach((row, r) => {
       const baseRow = baseRows[r] as NodeJSON;
+      const baseRowPending = basePendings[r] ?? {};
       (row.content ?? []).forEach((cell, c) => {
         const baseCell = (baseRow.content ?? [])[c] as NodeJSON;
         const tc = origins.get(baseCell);
-        if (tc) splices.push(...this.cell(tc, baseCell, cell));
+        if (tc) splices.push(...this.cell(tc, baseCell, cell, baseRowPending));
         else this.paddingLost(cell);
       });
     });
@@ -1317,12 +1335,21 @@ export class DocumentPatch {
       });
   }
 
-  private cell(tc: XmlElement, baseCell: NodeJSON, cell: NodeJSON): Splice[] {
+  private cell(
+    tc: XmlElement,
+    baseCell: NodeJSON,
+    cell: NodeJSON,
+    baseRowPending: Pendings = {},
+  ): Splice[] {
     const tcPr = child(tc, "w:tcPr");
+    const basePending = { ...baseRowPending, ...nodePendings(baseCell, this.baseReading) };
     return this.container({
       element: tc,
       contentStart: tcPr ? endOf(tcPr) : (tc.openEnd ?? startOf(tc)),
-      base: this.baseOf(baseCell.content ?? []),
+      base: this.baseOf(baseCell.content ?? []).map((each) => ({
+        ...each,
+        pending: { ...basePending, ...each.pending },
+      })),
       current: this.currentOf(cell.content ?? []),
       extra: this.input.base.merged.get(baseCell) ?? [],
     });
@@ -1375,14 +1402,18 @@ export class DocumentPatch {
         : `<w:tblGrid>${columnWidths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>`;
 
     // Where each of the Mind's cells came from: the cell whose paragraphs it holds.
-    const baseCells = new Map<string, { tc: XmlElement; tr: XmlElement; node: NodeJSON }>();
+    const baseCells = new Map<
+      string,
+      { tc: XmlElement; tr: XmlElement; node: NodeJSON; rowPending: Pendings }
+    >();
     for (const baseRow of based.counterpart.node.content ?? []) {
       const tr = this.input.base.origins.get(baseRow);
+      const rowPending = nodePendings(baseRow, this.baseReading);
       for (const baseCell of baseRow.content ?? []) {
         const tc = this.input.base.origins.get(baseCell);
         if (!tr || !tc) continue;
         for (const inner of counterpartsOf(baseCell.content ?? [], this.baseKey)) {
-          if (inner.key) baseCells.set(inner.key, { tc, tr, node: baseCell });
+          if (inner.key) baseCells.set(inner.key, { tc, tr, node: baseCell, rowPending });
         }
       }
     }
@@ -1420,7 +1451,7 @@ export class DocumentPatch {
       let removed = "";
       for (; removedTo < until; removedTo++) {
         const { tr, node } = baseRows[removedTo] as { tr: XmlElement; node: NodeJSON };
-        if (used.has(tr)) continue;
+        if (used.has(tr) || hasWordChange(nodePendings(node, this.baseReading))) continue;
         const sources = (node.content ?? []).flatMap((cell) =>
           counterpartsOf(cell.content ?? [], this.baseKey).flatMap((inner) =>
             this.sourcesIn(inner),
@@ -1449,7 +1480,11 @@ export class DocumentPatch {
       const tblPrEx = tr ? child(tr, "w:tblPrEx") : undefined;
       if (tblPrEx) rowXml += sliceOf(text, tblPrEx);
       const baseRow = tr ? baseRows.find((each) => each.tr === tr)?.node : undefined;
-      rowXml += rebuiltRowProperties(text, tr, row, baseRow, header);
+      const basePending = baseRow ? nodePendings(baseRow, this.baseReading) : {};
+      const rowPending = nodePendings(row, this.input.reading);
+      const resolvedDel =
+        isWordChange(basePending.deleted) && rowPending.deleted?.id !== basePending.deleted.id;
+      rowXml += rebuiltRowProperties(text, tr, row, baseRow, header, resolvedDel);
       const cellWrappers = new Wrapping(text);
       let cellChain: XmlElement[] = [];
       let column = 0;
@@ -1471,7 +1506,13 @@ export class DocumentPatch {
         rowXml += cellWrappers.to(cellChain) + this.rebuiltCell(node, fresh, slot.cell, width);
       }
       const whole = `${rowXml}${cellWrappers.to([])}</w:tr>`;
-      const changed = this.input.review.waiting(whole, nodePendings(row, this.input.reading));
+      const waitingRow: Pendings = {
+        ...(rowPending.inserted?.id !== basePending.inserted?.id && {
+          inserted: rowPending.inserted,
+        }),
+        ...(rowPending.deleted?.id !== basePending.deleted?.id && { deleted: rowPending.deleted }),
+      };
+      const changed = this.input.review.waiting(whole, waitingRow);
       xml += !tr && userInsert ? trackBlocks(changed, userInsert, this.input.ids) : changed;
     });
     xml += removedRows(baseRows.length);
@@ -1480,7 +1521,7 @@ export class DocumentPatch {
 
   private rebuiltCell(
     node: NodeJSON,
-    origin: { tc: XmlElement; node: NodeJSON } | null,
+    origin: { tc: XmlElement; node: NodeJSON; rowPending: Pendings } | null,
     shape: TableCell,
     width: number,
   ): string {
@@ -1494,7 +1535,7 @@ export class DocumentPatch {
     let content: string;
     if (origin) {
       const { tc } = origin;
-      const splices = this.cell(tc, origin.node, node);
+      const splices = this.cell(tc, origin.node, node, origin.rowPending);
       const start = startOf(tc);
       const patched = applySplices(
         sliceOf(text, tc),
@@ -1562,59 +1603,6 @@ export class DocumentPatch {
       }
     }
     return removed;
-  }
-}
-
-/** The properties of a wrapper (a content control's, custom XML's), written when it is opened. */
-const WRAPPER_PROPERTIES = new Set(["w:sdtPr", "w:sdtEndPr", "w:customXmlPr"]);
-
-/**
- * Wrappers (content controls, custom XML) around rows or cells as a table is
- * written again: opened and closed so that exactly those a row or cell was in
- * are open. One closed once isn't opened again, so its id isn't written twice.
- */
-class Wrapping {
-  private open: XmlElement[] = [];
-  private readonly closed = new Set<XmlElement>();
-
-  constructor(private readonly text: string) {}
-
-  to(chain: readonly XmlElement[]): string {
-    const wanted = chain.filter((each) => this.open.includes(each) || !this.closed.has(each));
-    let same = 0;
-    while (same < this.open.length && same < wanted.length && this.open[same] === wanted[same])
-      same++;
-    let xml = "";
-    for (let at = this.open.length - 1; at >= same; at--) {
-      const element = this.open[at] as XmlElement;
-      xml += closeTag(element);
-      this.closed.add(element);
-    }
-    for (const element of wanted.slice(same)) {
-      xml += openTag(this.text, element);
-      for (const each of elements(element)) {
-        if (WRAPPER_PROPERTIES.has(each.name)) xml += sliceOf(this.text, each);
-      }
-    }
-    this.open = wanted;
-    return xml;
-  }
-}
-
-/** A cell's properties, changed in place. */
-class CellProperties {
-  private readonly properties: Properties;
-  constructor(xml: string) {
-    this.properties = Properties.ofOrder("w:tcPr", xml, CELL_ORDER);
-  }
-  set(name: string, xml: string): void {
-    this.properties.set(name, xml);
-  }
-  remove(...names: string[]): void {
-    this.properties.remove(...names);
-  }
-  toXml(): string {
-    return this.properties.toXml() || "<w:tcPr/>";
   }
 }
 

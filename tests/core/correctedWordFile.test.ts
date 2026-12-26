@@ -10,11 +10,12 @@ import {
   MIND_COMMENTS_FIELD,
   MIND_PROPOSAL_REQUESTS_FIELD,
 } from "../../src/core/api";
+import { outOfDateProposals, pendingProposals } from "../../src/shared/proposals";
 import { optionsWith } from "../helpers/agentChanges";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { fieldsOf, rejectedParagraphs, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { editMind, writeMind } from "../helpers/minds";
+import { editMind, resolveChanges, writeMind } from "../helpers/minds";
 import { packageFaults } from "../helpers/sentPackage";
 import {
   commented,
@@ -513,6 +514,231 @@ describe("a corrected Word file", () => {
       document.match(/<w:commentRangeStart [^>]*>(.*?)<w:commentRangeEnd/s) ?? [];
     expect(plain(held)).toContain(on);
     expect(packageFaults(parts)).toEqual([]);
+  });
+
+  // protects=splitting a colleague's waiting insertion into a new paragraph and typing similar words in the first leaves Reject All with the original text, not a broken sentence without its figure (#5192); fails_when=the split-out insertion is taken for accepted in the first paragraph so typed words go out untracked
+  test("keeps typed words tracked after splitting a colleague's insertion into a new paragraph", async () => {
+    const body = paragraph(
+      run("港口人工成本核定为26,631万元。") +
+        tracked("ins", 101, "王丽", "货运收入核定为94,142万元。"),
+    );
+    const { document } = await sent(
+      { body },
+      (client) =>
+        editMind(client, (blocks) => {
+          const [first] = blocks;
+          if (!first?.content) return blocks;
+          const [own, ...theirs] = first.content;
+          if (!own || theirs.length === 0) return blocks;
+          return [
+            {
+              ...first,
+              content: [{ ...own, text: `${own.text ?? ""} 货运收入核定为32,594万元。` }],
+            },
+            { type: "paragraph", attrs: { id: crypto.randomUUID() }, content: theirs },
+            ...blocks.slice(1),
+          ];
+        }),
+      { trackChanges: true },
+    );
+    expect(rejectedParagraphs(document).filter(Boolean)).toEqual([
+      "港口人工成本核定为26,631万元。",
+    ]);
+  });
+
+  // protects=a table row a tracked change in a Word file removes is shown as a tracked removal in the Note, becomes out of date if a cell in it is filled, and exports cleanly when left waiting, rejected or accepted (#5192); fails_when=the row shows as normal, the filled figure vanishes when the removal is rejected, or accepting leaves a User deletion behind
+  test("shows a Word file's removed table row as a tracked removal and resolves it cleanly", async () => {
+    const body =
+      table([
+        ["Quay", "Berths"],
+        ["North", "12"],
+        ["South", ""],
+      ]).replace(
+        '<w:tr><w:tc><w:p><w:r><w:t xml:space="preserve">South</w:t></w:r></w:p></w:tc>',
+        '<w:tr><w:trPr><w:del w:id="41" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"/></w:trPr><w:tc><w:p><w:del w:id="42" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"><w:r><w:delText xml:space="preserve">South</w:delText></w:r></w:del></w:p></w:tc>',
+      ) + paragraph("After.");
+    const open = async () => {
+      const core = startCore(await createTempDataFolder());
+      await core.updateSettings({ user: { authorName: USER, language: "en" } });
+      const { mindId, client } = await importWordBytes(
+        core,
+        await createTempDataFolder(),
+        wordFile({ body }),
+        { name: "Report.docx", origin: "own" },
+      );
+      return { core, mindId, client };
+    };
+
+    // Untouched: imported as a single pending word: removal on the tableRow, exported intact.
+    const untouched = await open();
+    const pending = pendingProposals(untouched.client.blocks);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.id).toMatch(/^word:/);
+    expect([...outOfDateProposals(untouched.client.blocks)]).toEqual([]);
+    const unchangedDoc =
+      unzip((await untouched.core.exportMind(untouched.mindId, { format: "docx" })).data)
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    expect(unchangedDoc).toContain('<w:del w:id="41" w:author="Dana Kim"');
+    untouched.core.close();
+
+    // Filling a cell marks the row removal out of date; rejecting keeps the row and the figure.
+    const filled = await open();
+    editMind(filled.client, (blocks) =>
+      blocks.map((block) =>
+        block.type === "table"
+          ? {
+              ...block,
+              content: block.content?.map((row, r) =>
+                r === 2
+                  ? {
+                      ...row,
+                      content: row.content?.map((cell, c) =>
+                        c === 1
+                          ? {
+                              ...cell,
+                              content: [
+                                { type: "paragraph", content: [{ type: "text", text: "88" }] },
+                              ],
+                            }
+                          : cell,
+                      ),
+                    }
+                  : row,
+              ),
+            }
+          : block,
+      ),
+    );
+    await filled.client.settled();
+    expect([...outOfDateProposals(filled.client.blocks)]).toEqual([
+      pendingProposals(filled.client.blocks)[0]?.id,
+    ]);
+    await resolveChanges(filled.client, "reject");
+    await filled.client.settled();
+    const rejectedDoc =
+      unzip((await filled.core.exportMind(filled.mindId, { format: "docx" })).data)
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    expect(rowOf(rejectedDoc, "South")).not.toContain("<w:del ");
+    expect(rowOf(rejectedDoc, "South")).toContain("88");
+    filled.core.close();
+
+    // Accepting removes the row cleanly with no User deletion left behind.
+    const accepted = await open();
+    await resolveChanges(accepted.client, "accept");
+    await accepted.client.settled();
+    const acceptedDoc =
+      unzip(
+        (
+          await accepted.core.exportMind(accepted.mindId, {
+            format: "docx",
+            trackChanges: true,
+          })
+        ).data,
+      )
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    expect(acceptedDoc).not.toContain("South");
+    expect(acceptedDoc).not.toContain(`w:author="${USER}"`);
+    accepted.core.close();
+  });
+
+  // protects=a row the User adds to a table with an open suggested column has the same cell count as the other rows in a clean copy and Markdown (#5192); fails_when=the User's added row keeps an extra cell in a clean copy
+  test.each([
+    [
+      "an added column",
+      [
+        ["Quay", "Cost", "Depth"],
+        ["North", "1,200", "9m"],
+        ["South", "800", "7m"],
+      ],
+    ],
+    [
+      "a wider table replacement",
+      [
+        ["Quay", "Berths", "Depth"],
+        ["North", "12", "9m"],
+        ["South", "8", "7m"],
+      ],
+    ],
+  ])("drops cells in %s from rows the User added in a clean copy", async (_, nextTable) => {
+    const withColumn = markdownOf(nextTable);
+    const addRow = (client: MindClient) =>
+      editMind(client, (blocks) =>
+        blocks.map((block) =>
+          block.type === "table"
+            ? {
+                ...block,
+                content: [
+                  ...(block.content ?? []),
+                  {
+                    type: "tableRow",
+                    content: Array.from(
+                      { length: block.content?.[0]?.content?.length ?? 3 },
+                      (_, at) => (at === 0 ? "East" : at === 1 ? "15" : ""),
+                    ).map((text) => ({
+                      type: "tableCell",
+                      attrs: { colspan: 1, rowspan: 1 },
+                      content: [
+                        { type: "paragraph", content: text ? [{ type: "text", text }] : [] },
+                      ],
+                    })),
+                  },
+                ],
+              }
+            : block,
+        ),
+      );
+    const cellCounts = (xml: string) =>
+      (xml.match(/<w:tr\b[^>]*>.*?<\/w:tr>/gs) ?? []).map(
+        (row) => (row.match(/<w:tc\b/g) ?? []).length,
+      );
+
+    // Imported Word file clean copy:
+    const { document, parts } = await sent(
+      { body: table(QUAYS) + paragraph("After.") },
+      (client) => {
+        suggested(client, [{ kind: "rewrite", at: 0, text: withColumn }]);
+        addRow(client);
+      },
+      { cleanCopy: true },
+    );
+    expect(cellCounts(document)).toEqual([2, 2, 2, 2]);
+    expect(document).toContain("East");
+    expect(document).not.toContain("Depth");
+    expect(packageFaults(parts)).toEqual([]);
+
+    // Native Note clean copy and Markdown:
+    const core = startCore(await createTempDataFolder());
+    const { id } = await core.createMind();
+    const client = await connectToMind(core, id);
+    writeMind(
+      client,
+      (markdownToBlocks(markdownOf(QUAYS)) as JSONContent[]).map((block) =>
+        mapped(block, (node) =>
+          /^(?:table|paragraph)$/.test(node.type ?? "")
+            ? { ...node, attrs: { ...node.attrs, id: crypto.randomUUID() } }
+            : node,
+        ),
+      ),
+    );
+    suggested(client, [{ kind: "rewrite", at: 0, text: withColumn }]);
+    addRow(client);
+    await client.settled();
+    const clean =
+      unzip((await core.exportMind(id, { format: "docx", cleanCopy: true })).data)
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    const markdown = new TextDecoder().decode(
+      (await core.exportMind(id, { format: "markdown" })).data,
+    );
+    core.close();
+    expect(cellCounts(clean)).toEqual([2, 2, 2, 2]);
+    expect(clean).toContain("East");
+    expect(clean).not.toContain("Depth");
+    expect(markdown).toContain("| East | 15 |");
+    expect(markdown).not.toContain("Depth");
   });
 
   // protects=the same in a Note that never was a Word file (#5192); fails_when=the suggested row is in the clean copy or the Markdown, or in the Word file with no change on it

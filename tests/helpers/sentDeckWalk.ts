@@ -13,6 +13,7 @@ import { unzip } from "./docx";
 import { handOver, started, structured } from "./handedFiles";
 import { random } from "./random";
 import {
+  boxAt,
   type Changed,
   editedOf,
   type Letter,
@@ -350,6 +351,7 @@ export class DeckWalk {
       h: 40 + Math.round(next() * 200),
     };
     const place = { slide, part: `ppt/slides/slide${slide}.xml`, shape: shapeId };
+    this.steps.push(`  box on ${slide}/${shapeId}`);
     await this.edit([{ kind: "box", slide, shape: shapeId, box }], {
       lines: [],
       changed: [{ place, box: true }],
@@ -439,11 +441,14 @@ export class DeckWalk {
     this.suggestions.push({ id: proposalId, expect, had: this.standing(expect) });
   }
 
-  /** The words, notes or chart a suggestion is about, as the deck has them. */
+  /** The words, box, notes or chart a suggestion is about, as the deck has them. */
   private standing({ lines, notes, chart }: Expected): string {
     const parts = unzip(this.bytes);
     return JSON.stringify([
-      lines.map(({ place }) => linesAt(this.xml(place.slide), place)),
+      lines.map(({ place }) => [
+        linesAt(this.xml(place.slide), place),
+        boxAt(this.xml(place.slide), place),
+      ]),
       notes && notesAt(parts, notes.slide),
       chart && xmlOf(parts, `ppt/charts/chart${chart.slide}.xml`),
     ]);

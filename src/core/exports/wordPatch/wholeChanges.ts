@@ -27,7 +27,7 @@ export function withWordChanges(
           },
         },
   );
-  if (!inserted || !base) return changed;
+  if ((!inserted && !deleted) || !base) return changed;
   const typed = new Set(
     alignTokens(base(), changed).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
   );

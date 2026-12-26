@@ -96,7 +96,10 @@ export function runText(
         break;
       }
       case "oMath":
-        text += mathText(element);
+        text += mathText(
+          element,
+          marks.hides ? { hides: marks.hides, hidden: marks.hidden } : undefined,
+        );
         break;
       case "txbxContent":
         if (marks.boxes) marks.boxes.push(element);
