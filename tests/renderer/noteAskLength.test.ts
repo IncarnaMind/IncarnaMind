@@ -1793,4 +1793,90 @@ describe("Selection over 20,000 characters is never sliced across all five entry
       await mount2.unmount();
     }
   });
+
+  // protects=a signed-out Codex asked from Home opens the Note showing the signed-out reason with the User's words in the input box; fails_when=the opened Note drops the words or hides Codex's signed-out problem
+  test("signed-out Codex asked from Home shows the reason in the opened Note with the words in the box", async () => {
+    const codex: AgentPairing = {
+      id: "pair-codex",
+      name: "Codex",
+      client: "codex",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+      lastUsedAt: null,
+      createdAt: "2026-12-26T00:00:00.000Z",
+    };
+    bridge.listAgentsToAsk.mockResolvedValue([codex]);
+    bridge.listNoteAgents.mockResolvedValue([codex]);
+    bridge.ownAiRunsHere.mockResolvedValue(["codex"]);
+    await preloadAgentsToAsk(null);
+
+    const opened: string[] = [];
+    const previousOpenMind = useAppStore.getState().openMind;
+    useAppStore.setState({
+      openMind: (id: string) => {
+        opened.push(id);
+      },
+    } as never);
+
+    bridge.askInNote.mockResolvedValueOnce({
+      kind: "problem",
+      pairing: codex,
+      problem: "signed-out",
+      conversationId: "conv-codex-home",
+      turnId: "turn-codex-home",
+    });
+
+    const homeMount = await mount(createElement(HomeAsk, { starting: false, empty: false }));
+    try {
+      const homeInput = homeMount.container.querySelector('[data-testid="home-ask-input"]');
+      expect(homeInput).not.toBeNull();
+      if (!homeInput) return;
+      await act(async () => {
+        setControlValue(homeInput, "What are the repayment dates?");
+      });
+      await act(async () => {
+        pressEnter(homeInput);
+      });
+      expect(opened).toHaveLength(1);
+      expect(useHomeView.getState().askWords).toBe("");
+    } finally {
+      await homeMount.unmount();
+      useAppStore.setState({ openMind: previousOpenMind } as never);
+    }
+
+    const openedMindId = opened[0];
+    expect(openedMindId).toBeDefined();
+    if (!openedMindId) return;
+    await preloadAgentsToAsk(openedMindId);
+
+    const schema = getSchema(noteExtensions());
+    const doc = schema.node("doc", null, [
+      schema.node("paragraph", { id: "p-1" }, [schema.text("Draft body.")]),
+    ]);
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1, 1) });
+    const editor = {
+      get state() {
+        return state;
+      },
+      isDestroyed: false,
+      isEditable: true,
+      on: vi.fn(),
+      off: vi.fn(),
+    } as unknown as Editor;
+
+    const noteMount = await mount(createElement(NoteAsk, { mindId: openedMindId, editor }));
+    try {
+      const noteInput = noteMount.container.querySelector('[data-testid="note-ask-input"]');
+      expect((noteInput as HTMLTextAreaElement | null)?.value).toBe(
+        "What are the repayment dates?",
+      );
+      const problem = noteMount.container.querySelector('[data-testid="note-ask-problem"]');
+      expect(problem?.textContent).toContain(tEn("noteAsk.problem.signed-out", { agent: "Codex" }));
+      expect(
+        noteMount.container.querySelector('[data-testid="note-ask-try-again"]')?.textContent,
+      ).toBe("Try again");
+    } finally {
+      await noteMount.unmount();
+    }
+  });
 });

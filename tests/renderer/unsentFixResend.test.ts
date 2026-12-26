@@ -558,108 +558,112 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
     );
   });
 
-  // protects=live Try again on an unsent turn with a selection keeps quote and selection and discards the unsent row, while a stored-only quoted turn offers no Try again; fails_when=Try again drops selection/quote or a stored-only quoted turn exposes Try again
-  test("Try again keeps live quote and selection and discards the unsent row, while stored-only quoted turn offers no Try again", async () => {
-    await preloadAgentsToAsk("mind-sel");
-    const selection = [{ blockId: "p-1", before: "", after: "" }];
-    const storedTurn = {
-      id: "turn-sel-1",
-      mindId: "mind-sel",
-      mindTitle: "Draft",
-      mindDeleted: false,
-      request: "Shorten this",
-      quote: "Revenue was $10M.",
-      reply: "",
-      outcome: "unsent",
-      problem: "offline",
-      at: "2026-12-26T10:00:00.000Z",
-      citations: [],
-      checkDoc: null,
-      questions: [],
-      closed: [],
-      mode: null,
-      changedCount: 0,
-      agent: "Claude Code",
-      client: "claude-code",
-      pairingId: "p1",
-    } as NoteTurn;
-    const liveAsk = {
-      ...askFromStoredTurn(storedTurn, "conv-1", "Claude Code", "p1"),
-      asked: { words: "Shorten this", quote: "Revenue was $10M.", selection },
-    };
+  // protects=live Try again on an unsent offline or no-answer turn with a selection keeps quote and selection and discards the unsent row, while a stored-only quoted turn offers no Try again; fails_when=Try again drops selection/quote or a stored-only quoted turn exposes Try again
+  test.each(["offline", "no-answer"] as const)(
+    "Try again on %s keeps live quote and selection and discards the unsent row, while stored-only quoted turn offers no Try again",
+    async (problem) => {
+      await preloadAgentsToAsk("mind-sel");
+      const selection = [{ blockId: "p-1", before: "", after: "" }];
+      const turnId = `turn-sel-${problem}`;
+      const storedTurn = {
+        id: turnId,
+        mindId: "mind-sel",
+        mindTitle: "Draft",
+        mindDeleted: false,
+        request: "Shorten this",
+        quote: "Revenue was $10M.",
+        reply: "",
+        outcome: "unsent",
+        problem,
+        at: "2026-12-26T10:00:00.000Z",
+        citations: [],
+        checkDoc: null,
+        questions: [],
+        closed: [],
+        mode: null,
+        changedCount: 0,
+        agent: "Claude Code",
+        client: "claude-code",
+        pairingId: "p1",
+      } as NoteTurn;
+      const liveAsk = {
+        ...askFromStoredTurn(storedTurn, "conv-1", "Claude Code", "p1"),
+        asked: { words: "Shorten this", quote: "Revenue was $10M.", selection },
+      };
 
-    // Even once cachedTurns holds the stored turn, resolveNoteAskLine keeps the live footAsk.
-    const liveResolved = resolveNoteAskLine({
-      cachedTurns: [storedTurn],
-      footAsk: liveAsk,
-      going: false,
-      shownOpen: false,
-      mindId: "mind-sel",
-      conversationId: "conv-1",
-      agent: "Claude Code",
-      pairingId: "p1",
-    });
-    expect(liveResolved.lineAsk).toBe(liveAsk);
+      // Even once cachedTurns holds the stored turn, resolveNoteAskLine keeps the live footAsk.
+      const liveResolved = resolveNoteAskLine({
+        cachedTurns: [storedTurn],
+        footAsk: liveAsk,
+        going: false,
+        shownOpen: false,
+        mindId: "mind-sel",
+        conversationId: "conv-1",
+        agent: "Claude Code",
+        pairingId: "p1",
+      });
+      expect(liveResolved.lineAsk).toBe(liveAsk);
 
-    const container = page.createElement("div", {}) as unknown as HTMLElement;
-    page.body.append(container as unknown as Node);
-    const root = createRoot(container);
-    roots.push(root);
-    containers.push(container);
-    await act(async () =>
-      root.render(
-        createElement(FailureLine, {
-          ask: liveAsk,
-          mindId: "mind-sel",
-          className: "note-ask-problem-line",
-          turn: storedTurn,
-        }),
-      ),
-    );
+      const container = page.createElement("div", {}) as unknown as HTMLElement;
+      page.body.append(container as unknown as Node);
+      const root = createRoot(container);
+      roots.push(root);
+      containers.push(container);
+      await act(async () =>
+        root.render(
+          createElement(FailureLine, {
+            ask: liveAsk,
+            mindId: "mind-sel",
+            className: "note-ask-problem-line",
+            turn: storedTurn,
+          }),
+        ),
+      );
 
-    const tryAgain = container.querySelector('[data-testid="note-ask-try-again"]') as
-      | (Element & { click(): void })
-      | null;
-    expect(tryAgain?.textContent).toBe("Try again");
-    await act(async () => {
-      tryAgain?.dispatchEvent(new view.Event("click", { bubbles: true }));
-    });
-    expect(bridge.askCalls).toHaveLength(1);
-    expect(bridge.askCalls[0]).toMatchObject({
-      mindId: "mind-sel",
-      words: "Shorten this",
-      quote: "Revenue was $10M.",
-      selection,
-      replacingTurnId: "turn-sel-1",
-    });
-    expect(bridge.discarded).toEqual([["conv-1", "turn-sel-1"]]);
+      const tryAgain = container.querySelector('[data-testid="note-ask-try-again"]') as
+        | (Element & { click(): void })
+        | null;
+      expect(tryAgain?.textContent).toBe("Try again");
+      await act(async () => {
+        tryAgain?.dispatchEvent(new view.Event("click", { bubbles: true }));
+      });
+      expect(bridge.askCalls).toHaveLength(1);
+      expect(bridge.askCalls[0]).toMatchObject({
+        mindId: "mind-sel",
+        words: "Shorten this",
+        quote: "Revenue was $10M.",
+        selection,
+        replacingTurnId: turnId,
+      });
+      expect(bridge.discarded).toEqual([["conv-1", turnId]]);
 
-    // From the stored record alone (after restart), a quoted turn offers no Try again.
-    const storedResolved = resolveNoteAskLine({
-      cachedTurns: [storedTurn],
-      footAsk: undefined,
-      going: false,
-      shownOpen: false,
-      mindId: "mind-sel",
-      conversationId: "conv-1",
-      agent: "Claude Code",
-      pairingId: "p1",
-    });
-    const storedLineAsk = storedResolved.lineAsk;
-    expect(storedLineAsk).toBeDefined();
-    if (!storedLineAsk) return;
-    await act(async () =>
-      root.render(
-        createElement(FailureLine, {
-          ask: storedLineAsk,
-          mindId: "mind-sel",
-          className: "note-ask-problem-line",
-          turn: storedTurn,
-        }),
-      ),
-    );
-    expect(container.querySelector('[data-testid="note-ask-try-again"]')).toBeNull();
-  });
+      // From the stored record alone (after restart), a quoted turn offers no Try again.
+      const storedResolved = resolveNoteAskLine({
+        cachedTurns: [storedTurn],
+        footAsk: undefined,
+        going: false,
+        shownOpen: false,
+        mindId: "mind-sel",
+        conversationId: "conv-1",
+        agent: "Claude Code",
+        pairingId: "p1",
+      });
+      const storedLineAsk = storedResolved.lineAsk;
+      expect(storedLineAsk).toBeDefined();
+      if (!storedLineAsk) return;
+      await act(async () =>
+        root.render(
+          createElement(FailureLine, {
+            ask: storedLineAsk,
+            mindId: "mind-sel",
+            className: "note-ask-problem-line",
+            turn: storedTurn,
+          }),
+        ),
+      );
+      expect(container.querySelector('[data-testid="note-ask-try-again"]')).toBeNull();
+    },
+  );
 
   // protects=restorePreflightDraft only puts plain whole-Note user-typed words back into the box, never quoted, fix, composed, reviseProposal, quoteCheck, or purpose turns; fails_when=a non-plain turn leaks generated prompt text or quote-stripped words into the input box
   test.each([
