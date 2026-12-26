@@ -44,7 +44,6 @@ import type { WordMade, WordSaved, WordSource } from "../../exports/agentWordFil
 import type { Language } from "../../language";
 import type { LibraryLists } from "../../library/lists";
 import type { NoteTranscript } from "../../meetings/oneItem";
-import type { Footnote } from "../../mindText";
 import type { OutsideCallInfo } from "../../ownAiUsage";
 import type { AiRequestPlace } from "../../usageEvents";
 import type { AskedChecks, SingleSentenceCheckScope } from "../askedChecks";
@@ -242,7 +241,7 @@ export interface AgentAccessDeps
   /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
   beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   /** A Mind as Markdown, each Citation's footnote as `footnote` words it (see ../exports). */
-  mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
+  mindMarkdown: import("./plainNoteRead").MindMarkdown;
   /** Live Document ids of a Note's chosen Search scope, or null when unscoped: `search` default only (#4275). */
   noteSearchScope?(mindId: string): readonly string[] | null;
   /** Whether every Document named by a check mark's chosen Search scope lies within `reach` (#4275). */

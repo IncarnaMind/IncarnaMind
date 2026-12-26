@@ -105,7 +105,7 @@ export interface AgentProposed extends AgentToldCitations {
   removed?: string;
   /** Paragraph names this call wrote, as stretches (e.g. "¶12 to ¶19"), or waiting notice (#4033). */
   wrote?: string;
-  /** Where a change landed and how previously read paragraph names moved. */
+  /** Plain-language note when opening `¶+` landed at the end because the last call was a read (#4033). */
   placed?: string;
   /** Headings and tables this call wrote, in the named read's form, at most 12 (#4033). */
   outline?: string[];

@@ -435,7 +435,7 @@ export function createAgentServer(
     "read_passages",
     {
       title: "Read Passages",
-      description: `Read a Document: whole when it fits, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for \`[:…]\` handles in Notes, replies or report_check (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, each \`part\` with the \`plan\` list_minds or part 1 gives, in its \`cited\`; all at once if they fit, else a few at a time and say which were not read. \`documentId\`/\`documentIds\` also accept exact Document names (no list_minds first).`,
+      description: `Read a Document: whole when it fits, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for \`[:…]\` handles in Notes, replies or report_check (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`. \`documentId\`/\`documentIds\` also accept exact Document names (no list_minds first).`,
       inputSchema: z.object({
         documentId: z.string().optional(),
         folderId: z.string().optional(),

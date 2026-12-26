@@ -130,10 +130,10 @@ export const messages = {
   "agents.propose.namesFromTo": "{from} to {to}",
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",
-  "agents.propose.renamed.one": "{from} is now {to}.",
-  "agents.propose.renamed.range": "{from} to {end} are now {to} to {newEnd}.",
-  "agents.propose.renamed.more": "Other names may have moved; read them before use.",
-  "agents.propose.removedShown": "Content removed by this change is still shown as removed.",
+  "agents.propose.removedShown.one":
+    "{names} is removed; it stays struck out in the Note and keeps its name until the User keeps the change.",
+  "agents.propose.removedShown.other":
+    "{names} are removed; they stay struck out in the Note and keep their names until the User keeps the change.",
   "agents.propose.namesNoRecord":
     "IncarnaMind has no record of which paragraph names you read on this note: read it first with read_mind (named: true).",
   "agents.propose.namesNoRecordFrom":

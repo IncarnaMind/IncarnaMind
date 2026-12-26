@@ -86,7 +86,6 @@ export function buildProposeResultBody(params: {
   askedHere: boolean;
   isConversation: boolean;
   removed: string | null;
-  renamed?: string;
   removedShown?: string;
   wroteText: string | undefined;
   outline: string[] | undefined;
@@ -124,9 +123,7 @@ export function buildProposeResultBody(params: {
       ? params.wroteText
       : t("agents.propose.wroteWaiting", { names: params.wroteText })
     : undefined;
-  const placed = [formatProposePlaced(written, applied, t), params.renamed]
-    .filter(Boolean)
-    .join(" ");
+  const placed = formatProposePlaced(written, applied, t);
   const removed = [params.removed, params.removedShown].filter(Boolean).join(" ");
   const paragraphByBlock = new Map(
     written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
@@ -166,7 +163,7 @@ export function buildProposeResultBody(params: {
       version: written.now.version,
       lastParagraph,
       ...(wroteNames !== undefined && { wrote: wroteNames }),
-      ...(placed !== "" && { placed }),
+      ...(placed !== undefined && { placed }),
       ...(params.outline !== undefined && { outline: params.outline }),
       ...(params.outlineLeft !== undefined && { outlineLeft: params.outlineLeft }),
       ...told,

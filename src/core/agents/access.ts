@@ -96,8 +96,6 @@ import {
   ACTIONABLE_CHANGE_NOT_KEPT,
   askedChangeApplies,
   countedBy,
-  countsByRequest,
-  countsMoved,
   countsOf,
   EXPLAIN_IN_LINES,
   EXPLAIN_TOO,
@@ -107,6 +105,7 @@ import {
   rowsSaid,
   takenOutLine,
 } from "./access/changeParse";
+import { countsByRequest, countsMoved, removedStillShown } from "./access/changeResults";
 import { createCheckDirect } from "./access/checkDirect";
 import { createCheckEntry } from "./access/checkEntry";
 import { createCheckedItem } from "./access/checkedItem";
@@ -271,7 +270,6 @@ import {
   newerVersionStopReport,
   stoppedCheckMindId,
 } from "./newerVersionCheck";
-import { renamedWrite, showsRemoved } from "./noteChangeInfo";
 import { type AskedChange, isFirstWriteAddOnly, placeChanges, type Say } from "./noteWritePlace";
 import {
   invalidNoteWrite,
@@ -5423,10 +5421,11 @@ export function createAgentAccess(
           });
           const kinds = changeKinds(blocks, mine);
           const isAccept = mode === "core-accept";
-          const removedShown =
-            !isAccept &&
-            placed.some((change) => change.kind !== "add") &&
-            showsRemoved(blocks, request);
+          const removedIds = new Set(
+            placed.flatMap((change) =>
+              change.kind === "remove" ? (note.paragraphs[change.at]?.blockId ?? []) : [],
+            ),
+          );
           const stagedRanges = staging?.();
           const summary = isAccept || isStage ? summarizeProposalChanges(blocks, mine) : null;
           const resolved = isAccept
@@ -5477,7 +5476,7 @@ export function createAgentAccess(
           return {
             ...proposed,
             kinds,
-            removedShown,
+            removedIds,
             summary,
             aiUse,
             stateVector,
@@ -5794,9 +5793,9 @@ export function createAgentAccess(
             askedHere,
             isConversation: grant?.kind === "conversation",
             removed: takenOutLine(written.takenOut, !applied, t),
-            renamed: renamedWrite(written, t),
-            removedShown:
-              written.removedShown && !appliedNow ? t("agents.propose.removedShown") : undefined,
+            removedShown: !appliedNow
+              ? removedStillShown(written.now.paragraphs, written.removedIds, t)
+              : undefined,
             wroteText: wroteStretch?.text,
             outline,
             outlineLeft,

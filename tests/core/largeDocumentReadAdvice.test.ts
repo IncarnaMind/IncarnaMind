@@ -14,14 +14,11 @@ const save = (name: string, text: string | Uint8Array) => {
 };
 
 test("large Documents are read in parts that fit and unanswered parts are disclosed", async () => {
-  const instructions: string[] = [];
-  const descriptions: string[] = [];
   const finalStates: string[] = [];
   for (const format of ["text", "pdf"] as const) {
     let current = "";
     let ended = 0;
     const run = runner(async (agent, request) => {
-      instructions.push(request.instructions);
       save(`${current}-conversation-prompt.txt`, request.prompt);
       save(`${current}-conversation-instructions.txt`, request.instructions);
       const tools = await agent.listTools();
@@ -74,10 +71,6 @@ test("large Documents are read in parts that fit and unanswered parts are disclo
       propose: true,
     });
     const agent = await connectLegacyAgent(launch);
-    descriptions.push(
-      (await agent.listTools()).tools.find((tool) => tool.name === "read_passages")?.description ??
-        "",
-    );
     const mind = await core.createMind({ title: "Report", folderId: folder.id });
     core.on("agents.noteTurn", (turn) => {
       if (turn.state !== "working") ended++;
@@ -115,9 +108,6 @@ test("large Documents are read in parts that fit and unanswered parts are disclo
       core.close();
     }
   }
-  expect(instructions).toHaveLength(4);
   expect(finalStates).toHaveLength(4);
-  for (const instruction of instructions) expect(instruction).toContain("find a fact by keyword");
-  for (const description of descriptions) expect(description).toContain("a few at a time");
   for (const state of finalStates) expect(state).toContain("which parts you didn’t read");
 }, 600_000);

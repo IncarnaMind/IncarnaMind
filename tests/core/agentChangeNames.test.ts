@@ -3,7 +3,6 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { expect, test } from "vitest";
-import { translate } from "../../src/shared/i18n";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { ownAiWithFiles } from "../helpers/conversationFilesOn";
@@ -35,13 +34,14 @@ const table: JSONContent = {
 };
 
 test.each(["en", "zh-CN"] as const)(
-  "a Note change tells its moved names and still-visible removals (%s)",
+  "a Note change names whole removals and a plain read shows applied changes (%s)",
   async (language) => {
     let target = "";
     let current = "";
     let kind = "";
     let ended = 0;
     const results = new Map<string, { status?: string; placed?: string; removed?: string }>();
+    const plainReads = new Map<string, string>();
     const run = runner(async (agent) => {
       const before = await agent.callTool({
         name: "read_mind",
@@ -56,19 +56,34 @@ test.each(["en", "zh-CN"] as const)(
       const b = nameFor("Bullet to rewrite.");
       const m = nameFor("Middle paragraph.");
       const c = nameFor("Cell before.");
+      const f = nameFor("Final paragraph.");
+      const tableName = `¶${Number(c.slice(1)) - 1}`;
       const changes =
         kind === "bullet"
           ? [{ paragraph: b, text: "Bullet rewritten." }]
           : kind === "remove"
             ? [{ paragraph: m, remove: true }]
-            : kind === "insert"
-              ? [{ paragraph: `${m}+`, text: "Inserted paragraph." }]
-              : kind === "cell"
-                ? [{ paragraph: c, text: "Cell after." }]
-                : [
-                    { paragraph: b, text: "Bullet rewritten." },
-                    { paragraph: `${m}+`, text: "Inserted paragraph." },
-                  ];
+            : kind === "remove-two"
+              ? [
+                  { paragraph: m, remove: true },
+                  { paragraph: f, remove: true },
+                ]
+              : kind === "remove-table"
+                ? [{ paragraph: tableName, remove: true }]
+                : kind === "insert"
+                  ? [{ paragraph: `${m}+`, text: "Inserted paragraph." }]
+                  : kind === "cell"
+                    ? [{ paragraph: c, text: "Cell after." }]
+                    : kind === "mixed"
+                      ? [
+                          { paragraph: b, text: "Bullet rewritten." },
+                          { paragraph: `${m}+`, text: "Inserted paragraph." },
+                          { paragraph: f, remove: true },
+                        ]
+                      : [
+                          { paragraph: b, text: "Bullet rewritten." },
+                          { paragraph: `${m}+`, text: "Inserted paragraph." },
+                        ];
       const result = await agent.callTool({
         name: "propose_changes",
         arguments: { mindId: target, version: named.version, changes },
@@ -87,11 +102,16 @@ test.each(["en", "zh-CN"] as const)(
         name: "read_mind",
         arguments: { mindId: target, named: true },
       });
+      const plain = await agent.callTool({ name: "read_mind", arguments: { mindId: target } });
+      const plainText = resultText(plain);
+      plainReads.set(current, plainText);
+      save(`${language}-${current}-plain.txt`, plainText);
       save(`${language}-${current}-after.txt`, resultText(after));
       const text = (after.structuredContent as { markdown: string }).markdown;
-      expect(text).toContain(
-        `${current === "applied-insert" || current === "applied-two" ? "¶8" : "¶7"} Final paragraph.`,
-      );
+      if (kind !== "mixed" && kind !== "remove-two")
+        expect(text).toContain(
+          `${current === "applied-insert" || current === "applied-two" ? "¶8" : "¶7"} Final paragraph.`,
+        );
       return { kind: "finished", reply: "Done." };
     });
     const adapters = await ownAiWithFiles(run.adapter);
@@ -110,7 +130,16 @@ test.each(["en", "zh-CN"] as const)(
     });
     try {
       for (const mode of ["applied", "waiting"])
-        for (const which of ["bullet", "remove", "insert", "cell", "two"]) {
+        for (const which of [
+          "bullet",
+          "remove",
+          "remove-two",
+          "remove-table",
+          "insert",
+          "cell",
+          "two",
+          "mixed",
+        ]) {
           current = `${mode}-${which}`;
           kind = which;
           const mind = await core.createMind({ title: "Report", folderId: folder.id });
@@ -139,19 +168,25 @@ test.each(["en", "zh-CN"] as const)(
             JSON.stringify(shownWithChanges(client), null, 2),
           );
         }
-      const mapping = translate(language, "agents.propose.renamed.range", {
-        from: "¶4",
-        end: "¶7",
-        to: "¶5",
-        newEnd: "¶8",
-      });
-      for (const key of ["applied-insert", "applied-two"])
-        expect(results.get(key)?.placed).toContain(mapping);
+      expect(plainReads.get("applied-bullet")).toContain("Bullet rewritten.");
+      expect(plainReads.get("applied-bullet")).not.toContain("Bullet to rewrite.");
+      expect(plainReads.get("applied-insert")).toContain("Inserted paragraph.");
+      expect(plainReads.get("applied-remove")).not.toContain("Middle paragraph.");
+      expect(plainReads.get("waiting-insert")).not.toContain("Inserted paragraph.");
+      expect(plainReads.get("waiting-insert")).toContain(language === "en" ? "waiting" : "待");
+      expect(plainReads.get("applied-mixed")).toContain("Inserted paragraph.");
+      expect(plainReads.get("applied-mixed")).not.toContain("Final paragraph.");
+      expect(results.get("applied-mixed")?.removed).toContain("¶8");
+      expect(results.get("waiting-mixed")?.removed).toContain("¶7");
       for (const mode of ["applied", "waiting"]) {
-        for (const which of ["bullet", "remove", "cell", "two"])
-          expect(results.get(`${mode}-${which}`)?.removed).toContain(
-            translate(language, "agents.propose.removedShown"),
-          );
+        expect(results.get(`${mode}-remove-two`)?.removed).toContain("¶3");
+        expect(results.get(`${mode}-remove-two`)?.removed).toContain("¶7");
+        expect(results.get(`${mode}-remove-table`)?.removed).toContain("¶4");
+      }
+      for (const mode of ["applied", "waiting"]) {
+        expect(results.get(`${mode}-remove`)?.removed).toContain("¶3");
+        for (const which of ["bullet", "cell", "two"])
+          expect(results.get(`${mode}-${which}`)?.removed).toBeUndefined();
         expect(results.get(`${mode}-insert`)?.removed).toBeUndefined();
       }
       expect(results.get("waiting-insert")?.placed).toBeUndefined();
@@ -162,7 +197,7 @@ test.each(["en", "zh-CN"] as const)(
   180_000,
 );
 
-test("a ranged read names only its own moved paragraphs and leaves unseen ones protected", async () => {
+test("a ranged read leaves unseen shifted names protected", async () => {
   const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
   const folder = await core.createLibraryGroup({ name: "Reports", description: "" });
   await core.setAgentsEnabled(true);
@@ -196,8 +231,7 @@ test("a ranged read names only its own moved paragraphs and leaves unseen ones p
       },
     });
     const answer = inserted.structuredContent as { version: string; placed?: string };
-    expect(answer.placed).toContain("¶2 is now ¶3");
-    expect(answer.placed).not.toContain("¶4");
+    expect(answer.placed).toBeUndefined();
     const next = await agent.callTool({
       name: "propose_changes",
       arguments: {
@@ -214,7 +248,7 @@ test("a ranged read names only its own moved paragraphs and leaves unseen ones p
   }
 }, 60_000);
 
-test("an immediately removed paragraph is gone and the moved names are reported", async () => {
+test("an immediately removed paragraph is gone rather than reported as struck out", async () => {
   const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
   const folder = await core.createLibraryGroup({ name: "Reports", description: "" });
   await core.setAgentsEnabled(true);
@@ -251,10 +285,63 @@ test("an immediately removed paragraph is gone and the moved names are reported"
       removed?: string;
     };
     expect(answer.status).toBe("applied");
-    expect(answer.placed).toContain("¶3 to ¶4 are now ¶2 to ¶3");
+    expect(answer.placed).toBeUndefined();
     expect(answer.removed).toBeUndefined();
   } finally {
     await agent.close();
+    core.close();
+  }
+}, 60_000);
+
+test("a change held in the conversation Note stays out of its plain read", async () => {
+  let target = "";
+  let result: { status?: string } | undefined;
+  let plain = "";
+  let ended = false;
+  const run = runner(async (agent) => {
+    const read = await agent.callTool({
+      name: "read_mind",
+      arguments: { mindId: target, named: true },
+    });
+    const version = (read.structuredContent as { version: string }).version;
+    const change = await agent.callTool({
+      name: "propose_changes",
+      arguments: { mindId: target, version, changes: [{ paragraph: "¶1", text: "Replacement." }] },
+    });
+    result = change.structuredContent as { status?: string };
+    plain = resultText(await agent.callTool({ name: "read_mind", arguments: { mindId: target } }));
+    return { kind: "finished", reply: "Done." };
+  });
+  const adapters = await ownAiWithFiles(run.adapter);
+  const { core } = await startAgentsCore(checkingModel({}, []), adapters, { modelSetUp: false });
+  try {
+    const folder = await core.createLibraryGroup({ name: "Reports", description: "" });
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const mind = await core.createMind({ title: "Report", folderId: folder.id });
+    target = mind.id;
+    const client = await connectToMind(core, target);
+    writeMind(client, [
+      note("The long original text belongs to the User and must wait for their decision."),
+    ]);
+    await client.settled();
+    core.on("agents.noteTurn", (turn) => {
+      if (turn.state !== "working") ended = true;
+    });
+    expect(await core.askInNote({ mindId: target, words: "Rewrite this." })).toMatchObject({
+      kind: "started",
+    });
+    await expect.poll(() => ended, { timeout: 30000 }).toBe(true);
+    expect(result?.status).toBe("waiting");
+    expect(plain).toContain("The long original text");
+    expect(plain).not.toContain("Replacement.");
+    expect(plain).toContain("waiting and is not in this text");
+  } finally {
     core.close();
   }
 }, 60_000);

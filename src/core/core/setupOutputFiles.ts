@@ -10,10 +10,11 @@ import { noteWriterOf } from "../../shared/noteWriter";
 import { wordFileOf } from "../../shared/wordFiles";
 import { silentLogger } from "../activityLog";
 import type { StoredHandedFile } from "../agentFiles";
+import { copyWithApplied } from "../agents/access/plainNoteRead";
 import type { HandedFileAsked } from "../agents/ask";
 import { withTabFences } from "../agents/tabs";
 import { textTitleOf, wordItemOf } from "../agents/wordFiles";
-import { type ExportFile, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
+import { type ExportFile, MIND_CONTENT_FIELD, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
 import { createWallGate } from "../checkRecord/wallGate";
 import { agentWallWording, withheldChipText } from "../checkRecord/wallWording";
 import { NotFoundError } from "../errors";
@@ -69,7 +70,11 @@ export function setupOutputFiles(ctx: Stage13) {
   const renderAgentMarkdown = (
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
-    { withRanges = false, whole = false } = {},
+    {
+      withRanges = false,
+      whole = false,
+      appliedRequests,
+    }: { withRanges?: boolean; whole?: boolean; appliedRequests?: ReadonlySet<string> } = {},
   ) => {
     const mind = checkTargets.mind(mindId) ?? minds.get(mindId);
     const { language } = settings.get();
@@ -87,7 +92,9 @@ export function setupOutputFiles(ctx: Stage13) {
         }
       : null;
     // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
-    const { blocks, title } = checkTargets.peek(mind.id, (fragment) => {
+    const { blocks, title } = checkTargets.peek(mind.id, (stored) => {
+      const copy = copyWithApplied(stored, appliedRequests);
+      const fragment = copy ? copy.getXmlFragment(MIND_CONTENT_FIELD) : stored;
       // A Note's first tab starts at its first Block (#3414): the heading after it opens it.
       const [start, next] = fragment.toArray();
       const first =
@@ -106,7 +113,7 @@ export function setupOutputFiles(ctx: Stage13) {
                 }),
               })
             : mind.autoTitle);
-      return {
+      const result = {
         blocks: readBlocks(fragment, {
           includeQuestions: true,
           ...(!whole && {
@@ -127,6 +134,8 @@ export function setupOutputFiles(ctx: Stage13) {
         }),
         title: resolvedTitle,
       };
+      copy?.destroy();
+      return result;
     });
     const safeBlocks = wallWriting ? withholdWalledTextFigures(blocks, wallWriting, true) : blocks;
     // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
@@ -146,7 +155,8 @@ export function setupOutputFiles(ctx: Stage13) {
   const agentMarkdown = (
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
-  ): string => renderAgentMarkdown(mindId, footnote).text;
+    appliedRequests?: ReadonlySet<string>,
+  ): string => renderAgentMarkdown(mindId, footnote, { appliedRequests }).text;
   const agentMarkdownCopy = (
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
