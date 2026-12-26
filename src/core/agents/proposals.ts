@@ -131,6 +131,13 @@ import { type BoxedItem, boxedItem, rebuiltFrom, rebuiltPlaceOf } from "./checkl
 import { CITATION_TOKEN } from "./citations";
 import { visualUserNameReplacer, withNoteUserName } from "./conversationUserName";
 import {
+  figureShown,
+  figureWithheld,
+  figureWrittenAsWords,
+  type WithheldFigure,
+  wrongFigureShown,
+} from "./figureHandles";
+import {
   type ChosenPart,
   type ChosenWords,
   chosenReader,
@@ -245,6 +252,8 @@ export interface NamedNote {
 export interface NamedWords {
   /** A Citation of the Note: its token; null when there is none to give, for a handle. */
   citation(attributes: Attributes): string | null;
+  /** Withheld label for a calculated figure behind a wall; null when its shown figure may appear. */
+  figure?: WithheldFigure;
   /** Before the words of a paragraph with changes waiting, and of one being written. */
   waiting: string;
   busy: string;
@@ -306,13 +315,6 @@ const listOf = (kind: string): keyof HeldIds =>
   kind === "note" ? "footnotes" : kind === "figure" ? "figures" : "citations";
 const escapeHandles = (text: string) => text.replace(/\[(?=(?:note|kept|figure):\d)/g, "\\[");
 const unescapeHandles = (text: string) => text.replace(/\\\[(?=(?:note|kept|figure):\d)/g, "[");
-/** The figure a calculated figure shows, as the User reads it. */
-const figureShown = (node: Y.XmlElement): string => {
-  const figure: unknown = node.getAttribute("figure");
-  const shown =
-    typeof figure === "object" && figure !== null && "shown" in figure ? figure.shown : null;
-  return typeof shown === "string" ? shown.replace(/[\]\n]/g, " ").trim() : "";
-};
 
 /**
  * Words with a word joiner after each "[" that reads as a marker as written ("[1]", "[^1]",
@@ -607,7 +609,8 @@ function shownText(selection: Selection, words: NamedWords, held?: HeldIds): str
         const node = selection.figures[Number(figure) - 1];
         if (!node) return whole;
         const kept = numbered(held?.figures, inlineIdOf(node), Number(figure));
-        return kept > 0 ? handle("figure", kept, figureShown(node)) : "";
+        const shown = figureWithheld(node, words.figure) ?? figureShown(node);
+        return kept > 0 ? handle("figure", kept, shown) : "";
       }
       if (citation !== undefined) {
         const n = Number(citation);
@@ -1472,6 +1475,8 @@ export interface ProposeOptions {
   /** Given, the pictures and charts in the paragraphs it adds are put in place (#3413). */
   visuals?: NoteVisuals;
   newId(): string;
+  /** Withheld label for a calculated figure behind a wall; null when its shown figure may appear. */
+  withheldFigure?: WithheldFigure;
   /** Given, a Checkpoint of the Note just before the changes reach it: they apply at once (#3371). */
   checkpoint?(): void;
   /** True when the change will apply at once even though its Checkpoint is saved on the editor thread (#3839). */
@@ -1638,8 +1643,15 @@ function rewriteText(
   const sentHandles = [...written.matchAll(HANDLE)].map((match) =>
     handleKey(match[1] ?? "", Number(match[2])),
   );
-  refuseFigureShown(name, selection.figures, written);
-  refuseFigureAsWords(name, figuresLeft(selection.figures, sentHandles), selection.text, written);
+  refuseFigureShown(name, selection.figures, written, options.withheldFigure);
+  refuseFigureAsWords(
+    name,
+    selection.figures,
+    sentHandles,
+    selection.text,
+    written,
+    options.withheldFigure,
+  );
   const { formulas, ownDollars } = selectionFormulas(selection.segments);
   let rewrite = attempt(inertBeforeNumbers);
   if (!sameMarkers(markersRead(rewrite.text, formulas, ownDollars), rewrite.placed)) {
@@ -2439,7 +2451,7 @@ function writeNamed(
   options: ProposeOptions,
 ): Wrote<Written> {
   const own = options.own;
-  const tabled = tableChangesIn(blocks, note, asked, own);
+  const tabled = tableChangesIn(blocks, note, asked, own, options.withheldFigure);
   const changes = tabled.changes;
   if (!own || !hasOwnProposals(own)) return writeChanges(blocks, note, changes, options, tabled);
   // What this change does to a table never leaves an earlier change of the run undecidable (#3958).
@@ -2901,59 +2913,30 @@ function refuseHandle(name: string, handle: string): never {
  * Refuses a figure's handle that shows another figure than the one its number names: kept by
  * it, the figure would stand where words were sent that say it is something else (#3958).
  */
-function refuseFigureShown(name: string, figures: readonly Y.XmlElement[], written: string): void {
-  for (const match of written.matchAll(HANDLE)) {
-    if (match[1] !== "figure") continue;
-    const n = Number(match[2]);
-    const node = figures[n - 1];
-    const sent = /^\[figure:\d+ ([^\]\n]*)\]$/.exec(match[0])?.[1]?.trim() ?? "";
-    if (!node || sent === "" || sent === figureShown(node)) continue;
-    throw new ChangeRefused("agents.propose.figureShown", name, null, {
-      handle: match[0],
-      kept: handle("figure", n, figureShown(node)),
-    });
-  }
+function refuseFigureShown(
+  name: string,
+  figures: readonly Y.XmlElement[],
+  written: string,
+  withheld?: WithheldFigure,
+): void {
+  const wrong = wrongFigureShown(figures, written, HANDLE, withheld);
+  if (wrong) throw new ChangeRefused("agents.propose.figureShown", name, null, wrong);
 }
 
 function refuseFigure(name: string, handle: string): never {
   throw new ChangeRefused("agents.propose.figureHandle", name, null, { handle });
 }
 
-/** The figures of `figures` whose handle `kept` leaves out, with the handle each was read by. */
-function figuresLeft(
-  figures: readonly Y.XmlElement[],
-  kept: readonly string[],
-): { shown: string; handle: string }[] {
-  return figures.flatMap((node, at) =>
-    kept.includes(handleKey("figure", at + 1))
-      ? []
-      : [{ shown: figureShown(node), handle: handle("figure", at + 1, figureShown(node)) }],
-  );
-}
-
-/**
- * Refuses words that write out a calculated figure whose handle they leave out: more of its
- * figure as words than the words read held, so it would stand there as words no one calculated.
- */
 function refuseFigureAsWords(
   name: string,
-  figures: readonly { shown: string; handle: string }[],
+  figures: readonly Y.XmlElement[],
+  kept: readonly string[],
   read: string,
   written: string,
+  withheld?: WithheldFigure,
 ): void {
-  const count = (text: string, shown: string) => {
-    const at = new RegExp(
-      `(?<![\\p{L}\\p{N}])${shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`,
-      "gu",
-    );
-    return (text.replace(HANDLE, " ").match(at) ?? []).length;
-  };
-  for (const { shown, handle } of figures) {
-    if (!/\p{N}/u.test(shown)) continue;
-    if (count(written, shown) > count(read, shown)) {
-      throw new ChangeRefused("agents.propose.figureWords", name, null, { figure: shown, handle });
-    }
-  }
+  const bad = figureWrittenAsWords(figures, kept, read, written, HANDLE, withheld);
+  if (bad) throw new ChangeRefused("agents.propose.figureWords", name, null, bad);
 }
 
 /**
@@ -3126,6 +3109,7 @@ export function tableChangesIn(
   note: NamedNote,
   changes: readonly NamedChange[],
   own?: OwnProposals,
+  withheldFigure?: (node: Y.XmlElement) => string | null,
 ): { changes: NamedChange[]; tables: TableRows[]; used: Map<string, Set<string>> } {
   const used = new Map<string, Set<string>>();
   for (const change of changes) {
@@ -3221,7 +3205,7 @@ export function tableChangesIn(
       continue;
     }
     const text = withoutName(change.text);
-    if (table) refuseFigureShown(name, tableHeldNodes(table).figures, text);
+    if (table) refuseFigureShown(name, tableHeldNodes(table).figures, text, withheldFigure);
     const sent = tableTextOf(text);
     if (change.kind === "add") {
       // A table sent after one of its own cells under the same heading row is more of its rows.
@@ -3354,9 +3338,11 @@ export function tableChangesIn(
       );
       refuseFigureAsWords(
         outcome.kind === "cells" ? named : outcome.name,
-        figuresLeft(table ? tableHeldNodes(table).figures : [], sentHandles),
+        table ? tableHeldNodes(table).figures : [],
+        sentHandles,
         read.rows.flatMap((each) => each.cells.map((cell) => cell.shown)).join("\n"),
         sentText,
+        withheldFigure,
       );
       const left = read.rows
         .flatMap((each) => each.cells.flatMap((cell) => cell.at))

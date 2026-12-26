@@ -66,7 +66,7 @@ export function createNoteReadWrite(
     const own = wrote(pairing, mind.id);
     const naming = namingOf(own, mind.id);
     const { note, settled, doc } = deps.mindBlocks(mind.id, (blocks) => ({
-      note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
+      note: namedNote(blocks, namedWords(pairing, inScope, cited, live, mind.id), naming),
       settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
       doc: blocks.doc,
     }));
