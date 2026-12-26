@@ -25,7 +25,7 @@ export const useAnswers = create<AnswersState>()((set, get) => ({
 
   loadModels() {
     if (get().models) return;
-    set({ models: [], modelsLoaded: false });
+    set({ models: [] });
     core.listChatModels().then(
       (models) => set({ models, modelsLoaded: true }),
       () => set({ models: null, modelsLoaded: true }),

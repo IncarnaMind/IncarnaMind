@@ -105,10 +105,7 @@ export function AiSettings() {
     hosts !== null &&
     rerankAnswered &&
     checkDecision !== undefined &&
-    (!readiness ||
-      noModelSetUp(readiness) ||
-      modelsLoaded ||
-      (groups !== null && groups.length > 0)) &&
+    (!readiness || noModelSetUp(readiness) || modelsLoaded || Boolean(groups?.length)) &&
     (agents.settings !== null || agents.failed) &&
     agents.clients !== null &&
     (servicesAnswered || services.state !== "loading");

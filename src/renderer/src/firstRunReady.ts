@@ -18,15 +18,48 @@ export function awaitWorkspacePreload(): Promise<void> {
 
 const EXTRACTING_STATES: ReadonlySet<Document["status"]> = new Set(["queued", "extracting"]);
 
+async function waitForFolderScan(linkedFolderId: string, deadline: number): Promise<void> {
+  if (typeof core.listLinkedFolders !== "function") return;
+  const remaining = () => Math.max(0, deadline - Date.now());
+  const isScanning = (folders: readonly { id: string; status: string }[]) =>
+    folders.some((folder) => folder.id === linkedFolderId && folder.status === "scanning");
+  const initial = await core.listLinkedFolders().catch(() => []);
+  if (!isScanning(initial) || remaining() <= 0) return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const stop = core.on("linkedFolders.changed", (folders) => {
+      if (!isScanning(folders)) finish();
+    });
+    const timer = setTimeout(finish, remaining());
+    void core
+      .listLinkedFolders()
+      .then((latest) => {
+        if (!isScanning(latest)) finish();
+      })
+      .catch(() => undefined);
+  });
+}
+
 /**
- * Waits briefly for a newly created example folder's Documents to finish extracting so the
- * example Note's Citations are already checked and numbered before first paint (#5269).
+ * Waits briefly for a newly created example folder's scan and Document extraction to finish so the
+ * example Note's Citations and scope chip paint settled on frame one (#5269).
  */
 export async function waitForExampleDocuments(
   linkedFolderId: string | null | undefined,
   timeoutMs = 2500,
 ): Promise<void> {
-  if (!linkedFolderId) return;
+  if (!linkedFolderId || typeof core.listDocuments !== "function") return;
+  const deadline = Date.now() + timeoutMs;
+  await waitForFolderScan(linkedFolderId, deadline);
+  const remaining = Math.max(0, deadline - Date.now());
+  if (remaining <= 0) return;
   const initial = await core.listDocuments({ linkedFolderId }).catch(() => []);
   const pending = new Set(
     initial.filter((doc) => EXTRACTING_STATES.has(doc.status)).map((doc) => doc.id),
@@ -48,7 +81,7 @@ export async function waitForExampleDocuments(
         if (pending.size === 0) finish();
       }
     });
-    const timer = setTimeout(finish, timeoutMs);
+    const timer = setTimeout(finish, remaining);
     void core
       .listDocuments({ linkedFolderId })
       .then((latest) => {
