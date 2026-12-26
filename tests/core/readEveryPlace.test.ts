@@ -21,7 +21,7 @@ import { keywordSearch } from "../../src/core/documents/search";
 import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
-import { formatLocation } from "../../src/shared/locations";
+import { englishLocation, formatLocation } from "../../src/shared/locations";
 import type { Anchor, UnitKind, UnitLabel, UnitText } from "../../src/shared/units";
 import { unreadPartsCounts, unreadPartsText } from "../../src/shared/unreadFiles";
 import { checkingModel } from "../helpers/checks";
@@ -559,7 +559,7 @@ describe("every place in a file is read or said", () => {
         { target: "comment1", author: "Reviewer" },
         { target: "comment2", author: null },
       ]);
-      const marked = markedPassage(
+      const marker = markedPassage(
         {
           seq: 1,
           passageId: "p1",
@@ -575,9 +575,15 @@ describe("every place in a file is read or said", () => {
           text: page1.text,
         },
         () => [page1],
-      )?.(page1.text, 0);
+      );
+      const marked = marker?.(page1.text, 0);
       expect(marked).toContain("[comment by Reviewer] PDF_FREETEXT_COMMENT");
       expect(marked).toContain("[comment] ANONYMOUS_FREETEXT_NOTE");
+      const citedMarked = marker?.(
+        page1.text.replace("PDF_FREETEXT_COMMENT", "[:1.1ab] PDF_FREETEXT_COMMENT"),
+        0,
+      );
+      expect(citedMarked).toContain("[:1.1ab] [comment by Reviewer] PDF_FREETEXT_COMMENT");
 
       // Citation location labels the FreeText quote as a comment by its author in both languages.
       const cited = await core.recheckCitation({
@@ -594,6 +600,7 @@ describe("every place in a file is read or said", () => {
       });
       if ("location" in cited && cited.location) {
         expect(formatLocation(cited.location, t("en"))).toBe("p. 1, comment by Reviewer");
+        expect(englishLocation(cited.location)).toBe("p. 1, comment by Reviewer");
         expect(formatLocation(cited.location, t("zh-CN"))).toBe("第 1 页，Reviewer 的批注");
       }
     } finally {
@@ -867,10 +874,28 @@ describe("every place in a file is read or said", () => {
 
   test("extractors expose expected metadata in one pass", async () => {
     const docx = await extractDocx(
-      buildDocx({ title: "Report", header: "NORTHERN PORT NOTICE", chartTitle: "Sales" }),
+      buildDocx({ title: "Unpaid Invoices", header: "Paid", chartTitle: "Sales" }),
     );
     expect(docx.unreadHeaders).toBe(true);
     expect(docx.units.map((u) => u.text).join("\n")).toContain("Sales");
+
+    const civilDocx = await extractDocx(buildDocx({ title: "Report", header: "CIVIL" }));
+    expect(civilDocx.unreadHeaders).toBe(true);
+
+    // Malformed docProps/core.xml must not abort extraction when a header is present.
+    const brokenCoreDocx = zipBytes({
+      "[Content_Types].xml": `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>`,
+      "_rels/.rels": `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+      "word/_rels/document.xml.rels": `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdH1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>`,
+      "word/document.xml": `${XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:r><w:t>Body text survives malformed core properties.</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/></w:sectPr></w:body></w:document>`,
+      "word/header1.xml": `${XML}<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>NORTHERN PORT NOTICE</w:t></w:r></w:p></w:hdr>`,
+      "docProps/core.xml": "<!DOCTYPE broken><cp:coreProperties>",
+    });
+    const survived = await extractDocx(brokenCoreDocx);
+    expect(survived.units.map((u) => u.text).join("\n")).toContain(
+      "Body text survives malformed core properties.",
+    );
+    expect(survived.unreadHeaders).toBe(true);
 
     const xlsx = await extractXlsx(buildWorkbook({ includeNotes: true, chartSheet: "empty" }));
     expect(xlsx.workbook.chartSheetsNotRead).toEqual(["ChartTab"]);

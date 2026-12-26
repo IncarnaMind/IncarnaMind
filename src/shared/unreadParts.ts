@@ -116,7 +116,9 @@ export function unreadPartsText(
         chartSheets.length === 1
           ? "unread.parts.chartSheets.one"
           : "unread.parts.chartSheets.other",
-        { names: namesText(chartSheets, t) },
+        {
+          names: chartSheets.map((name) => `“${name}”`).join(t("unread.parts.names.separator")),
+        },
       ),
     );
   }

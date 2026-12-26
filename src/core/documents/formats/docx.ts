@@ -550,18 +550,17 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
       titleCandidates.push(paragraph.text);
     if (titleCandidates.length >= 3) break;
   }
-  const coreXml =
-    running.headers.length > 0 && zip.has("docProps/core.xml")
-      ? await zip.readText("docProps/core.xml").catch(() => undefined)
-      : undefined;
-  if (coreXml) {
-    const coreTitle = descendants(parseXml(coreXml), "title")[0];
-    if (coreTitle) {
-      const titleText = coreTitle.children
+  if (running.headers.length > 0 && zip.has("docProps/core.xml")) {
+    try {
+      const coreXml = await zip.readText("docProps/core.xml");
+      const coreTitle = coreXml ? descendants(parseXml(coreXml), "title")[0] : undefined;
+      const titleText = coreTitle?.children
         .filter((each) => typeof each === "string")
         .join("")
         .trim();
       if (titleText) titleCandidates.push(titleText);
+    } catch {
+      // Unreadable or broken core properties leave header classification with body titles alone.
     }
   }
   const unreadHeaders = hasSubstantiveHeaders(running.headers, titleCandidates);

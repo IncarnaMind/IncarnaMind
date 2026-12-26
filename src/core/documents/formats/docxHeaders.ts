@@ -6,7 +6,7 @@
 import { SAYS } from "../../../shared/inlineText";
 import { normaliseText } from "../../../shared/text";
 
-const ROMAN = /^[ivxlcdm]+\.?$/i;
+const ROMAN = /^(?=[ivxlcdm])m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})\.?$/i;
 
 const PAGE_NUMBER =
   /^(?:[-–—·•|/\s]*)(?:(?:pp?\.?|pages?)\s*)?\d+(?:\s*(?:of|\/|-|–|—)\s*\d+)?(?:[-–—·•|/\s]*)$|^(?:第\s*\d+\s*[页頁](?:\s*[/／]?\s*共\s*\d+\s*[页頁])?|\d+\s*[页頁]|共\s*\d+\s*[页頁])$/iu;
@@ -33,15 +33,20 @@ const wordsKey = (text: string): string =>
       .match(/[\p{L}\p{N}]+/gu) ?? []
   ).join(" ");
 
+const matchesTitle = (title: string, key: string): boolean => {
+  if (title === key) return true;
+  if (key.length < 3) return false;
+  if (/\p{Script=Han}/u.test(key)) return key.length >= 4 && title.startsWith(key);
+  return title.startsWith(`${key} `) || title.endsWith(` ${key}`) || title.includes(` ${key} `);
+};
+
 function isTrivialPart(part: string, titleKeys: readonly string[]): boolean {
   const trimmed = part.trim();
   if (!trimmed || !SAYS.test(trimmed)) return true;
   if (PAGE_NUMBER.test(trimmed) || ROMAN.test(trimmed) || DATE_TEXT.test(trimmed)) return true;
   const key = wordsKey(trimmed);
   if (!key) return true;
-  return titleKeys.some(
-    (title) => title === key || (key.length >= 3 && (title.startsWith(key) || title.includes(key))),
-  );
+  return titleKeys.some((title) => matchesTitle(title, key));
 }
 
 /**

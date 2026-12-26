@@ -6,6 +6,15 @@ export const commentMark = (author: string | null): string =>
 
 const headOf = (text: string) => text.trim().slice(0, 200);
 
+const CITE_HANDLE_PREFIX = /^(?:\[:[^\]\n]+\]\s*)+/;
+
+const matchAtParagraph = (rest: string, head: string): number => {
+  const prefix = CITE_HANDLE_PREFIX.exec(rest)?.[0].length ?? 0;
+  const body = rest.slice(prefix);
+  const length = Math.min(body.length, head.length);
+  return length > 0 && body.slice(0, length) === head.slice(0, length) ? prefix : -1;
+};
+
 /**
  * Adds `[comment by Author]` / `[comment]` before each comment block in `shown`, matching how
  * `withUnitMarks` places inner marks in built-in Passages, without adding lines so line numbers in
@@ -27,16 +36,20 @@ export function withCommentMarks(shown: string, units: readonly UnitText[]): str
   let marked = "";
   let from = 0;
   for (const { head, mark } of marks) {
-    if (from === 0 && marked === "" && shown.startsWith(head)) {
-      marked = `${mark} `;
-      continue;
+    if (from === 0 && marked === "") {
+      const prefix = matchAtParagraph(shown, head);
+      if (prefix >= 0) {
+        marked = `${shown.slice(0, prefix)}${mark} `;
+        from = prefix;
+        continue;
+      }
     }
     for (let at = shown.indexOf("\n\n", from); at >= 0; at = shown.indexOf("\n\n", at + 1)) {
       const rest = shown.slice(at + 2);
-      const length = Math.min(rest.length, head.length);
-      if (length > 0 && rest.slice(0, length) === head.slice(0, length)) {
-        marked += `${shown.slice(from, at)}\n\n${mark} `;
-        from = at + 2;
+      const prefix = matchAtParagraph(rest, head);
+      if (prefix >= 0) {
+        marked += `${shown.slice(from, at)}\n\n${rest.slice(0, prefix)}${mark} `;
+        from = at + 2 + prefix;
         break;
       }
     }

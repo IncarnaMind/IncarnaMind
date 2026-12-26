@@ -92,8 +92,27 @@ function leftOutOf(blocks: Y.XmlFragment): string[] {
 /** A check's results and records, read out of its document. */
 export function carriedCheckOf(blocks: Y.XmlFragment): CarriedCheck {
   const { doc } = blocks;
+  const checked = doc ? verificationOf(doc)?.documentId : undefined;
   const { [VERIFICATION_KEY]: _file, ...settings } = (doc?.getMap(MIND_SETTINGS_FIELD).toJSON() ??
     {}) as Record<string, unknown>;
+  const recordOf = (field: (typeof RECORDS)[number]): Record<string, unknown> => {
+    const raw = (doc?.getMap(field).toJSON() ?? {}) as Record<string, unknown>;
+    if (field !== MIND_CHECK_UNREAD_FIELD || !checked) return raw;
+    return Object.fromEntries(
+      Object.entries(raw).flatMap(([request, files]) => {
+        if (!Array.isArray(files)) return [[request, files]];
+        const kept = files.filter(
+          (each) =>
+            !(
+              typeof each === "object" &&
+              each !== null &&
+              (each as { documentId?: unknown }).documentId === checked
+            ),
+        );
+        return kept.length > 0 ? [[request, kept]] : [];
+      }),
+    );
+  };
   return {
     results: markedSentences(blocks).flatMap(({ element, from, to, check }) =>
       check.state === "checking"
@@ -102,7 +121,7 @@ export function carriedCheckOf(blocks: Y.XmlFragment): CarriedCheck {
     ),
     leftOut: leftOutOf(blocks),
     settings,
-    records: Object.fromEntries(RECORDS.map((field) => [field, doc?.getMap(field).toJSON() ?? {}])),
+    records: Object.fromEntries(RECORDS.map((field) => [field, recordOf(field)])),
   };
 }
 

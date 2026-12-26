@@ -60,6 +60,7 @@ function appendPageComments(
   comments: readonly { author: string | null; text: string }[] | undefined,
 ): TextUnit {
   if (!comments || comments.length === 0) return unit;
+  if (unit.label?.scan && unit.label.comments?.length) return unit;
   let text = unit.text;
   const anchors: Anchor[] = [...(unit.anchors ?? [])];
   const added: UnitComment[] = [...(unit.label?.comments ?? [])];

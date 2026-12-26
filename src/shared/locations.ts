@@ -381,6 +381,7 @@ export const englishLocation = (location: CitationLocation, wording: SpeakerWord
           to: location.to,
           ...(location.lines ? { lines: location.lines } : {}),
           ...(location.lines && location.printed ? { printed: location.printed } : {}),
+          ...(location.comment ? { comment: location.comment } : {}),
         }
       : location,
     english,
