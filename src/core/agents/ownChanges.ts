@@ -7,9 +7,10 @@
  * of a Note whose document has left memory since can't be taken back; the Checkpoint saved before
  * it can still be restored.
  */
-import * as Y from "yjs";
+import type * as Y from "yjs";
 import { agentOwnChangeRequestId } from "../../shared/agentOwnChanges";
 import { originMaps } from "../../shared/blockOrigins";
+import { noteUndoManager } from "../../shared/undoKeepWords";
 import {
   type AgentChangeStep,
   MIND_CONTENT_FIELD,
@@ -135,7 +136,7 @@ export function createOwnChanges(
       const note = stepsOf(mindId);
       if (!note) return { value: content.edit(mindId, change), step: null };
       const origin = {};
-      const manager = new Y.UndoManager(
+      const manager = noteUndoManager(
         [
           note.doc.getXmlFragment(MIND_CONTENT_FIELD),
           ...originMaps(note.doc),

@@ -8,6 +8,7 @@
  * attributes, as a check's result sets, leave every step in place. As shown as hidden: the history
  * a tab keeps (../tabCopies).
  */
+import { defaultDeleteFilter, defaultProtectedNodes } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../../core/api";
 import { FROM_CORE } from "../mindCopies";
@@ -40,7 +41,8 @@ function guardOf(doc: Y.Doc, history: UndoStack): Guard {
   const written = (events: Y.YEvent<Y.AbstractType<unknown>>[], transaction: Y.Transaction) => {
     if (transaction.origin !== FROM_CORE) return;
     const steps = [...history.undoStack, ...history.redoStack];
-    const deletes = (item: Y.Item) => !item.deleted && history.deleteFilter(item);
+    const deletes = (item: Y.Item) =>
+      !item.deleted && defaultDeleteFilter(item, defaultProtectedNodes);
     for (const step of stepsWrittenIn(events, steps, deletes)) touched.add(step);
   };
   // Once every observer has run: an editor of the copy draws the change in its own, and redrawing

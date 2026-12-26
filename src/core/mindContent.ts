@@ -2,13 +2,20 @@ import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import {
   CONTENT_SCHEMA_VERSION,
-  CONTENT_SCHEMA_VERSION_KEY,
   type EditCause,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
 } from "./api";
-import { InvalidInputError, MindReadOnlyError } from "./errors";
-import { readContentVersion } from "./mindAccess";
+import { InvalidInputError, MindReadOnlyError, NotFoundError } from "./errors";
+import {
+  contentVersionOf,
+  hasPendingMindChanges,
+  holdsBytes,
+  MindDamagedError,
+  missesEarlier,
+  stampContentVersion,
+  TABLE_NAME,
+} from "./mindContentAccess";
 import { unlessRefused } from "./refusedWrites";
 import type { Database } from "./storage";
 import {
@@ -18,55 +25,13 @@ import {
   docFromUpdatesAsync,
 } from "./storage/yjsUpdates";
 
+export * from "./mindContentAccess";
 export { COMPACT_AFTER_UPDATES };
 
 /** The origin of the core's own changes to a Mind's document. */
 const CORE_ORIGIN = Symbol("the core");
 
-/** What is stored for a Mind doesn't decode as a Yjs document. */
-export class MindDamagedError extends Error {
-  constructor(
-    readonly mindId: string,
-    cause: unknown,
-  ) {
-    super(`Mind ${mindId}'s stored document can't be read.`, { cause });
-    this.name = "MindDamagedError";
-  }
-}
-
 export type MindContent = ReturnType<typeof createMindContent>;
-
-/**
- * A table's element name as a stored row writes it: rows are v1 updates, which write each
- * element's name as its length and then its letters. A row without these bytes holds no table;
- * one with them may, or may hold them in its words or attributes.
- */
-const TABLE_NAME = new Uint8Array([5, ...new TextEncoder().encode("table")]);
-
-export function holdsBytes(bytes: Uint8Array, part: Uint8Array): boolean {
-  const [first = 0] = part;
-  for (let at = bytes.indexOf(first); at !== -1; at = bytes.indexOf(first, at + 1)) {
-    if (part.every((byte, each) => bytes[at + each] === byte)) return true;
-  }
-  return false;
-}
-
-/** The content schema version recorded in a Mind's document; a Mind that records none is version 1. */
-export const contentVersionOf = (doc: Y.Doc): number =>
-  readContentVersion(doc.getMap(MIND_SETTINGS_FIELD).get(CONTENT_SCHEMA_VERSION_KEY));
-
-/** Records that this version wrote the document. Call it inside the transaction that changes it. */
-function stampContentVersion(doc: Y.Doc): void {
-  const settings = doc.getMap(MIND_SETTINGS_FIELD);
-  const recorded = settings.get(CONTENT_SCHEMA_VERSION_KEY);
-  // Never lowered: a document that records a newer version keeps it. Absent or malformed reads as 1.
-  if (
-    recorded !== readContentVersion(recorded) ||
-    readContentVersion(recorded) < CONTENT_SCHEMA_VERSION
-  ) {
-    settings.set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION);
-  }
-}
 
 interface LoadedMind {
   doc: Y.Doc;
@@ -127,16 +92,6 @@ export interface MindContentOptions {
 /** How long to wait before storing again after each failed try; the last repeats. */
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 
-/** Whether an update starts past what the document has of one of its clients: it builds on a change the document never got. */
-function missesEarlier(doc: Y.Doc, update: Uint8Array): boolean {
-  const { from } = Y.parseUpdateMeta(update);
-  const have = Y.decodeStateVector(Y.encodeStateVector(doc));
-  return [...from].some(([client, clock]) => clock > (have.get(client) ?? 0));
-}
-
-export const hasPendingMindChanges = (doc: Y.Doc) =>
-  doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
-
 /**
  * The authoritative Yjs document of each Mind being edited (ADR-0003).
  *
@@ -194,8 +149,24 @@ export function createMindContent(
     loaded.delete(mindId);
   };
 
+  const liveInMemory = (mindId: string) => {
+    const mind = loaded.get(mindId);
+    if (mind?.deletedAt) throw new NotFoundError({ key: "error.mind.notFound" });
+    return mind;
+  };
+
   /** What is stored for the Mind, in order. A Mind waiting in Recently deleted has all its rows marked deleted. */
-  const storedRows = (mindId: string, deleted: boolean) => updates.readRows(mindId, deleted);
+  const storedRows = (mindId: string, deleted: boolean) => {
+    const rows = updates.readRows(mindId, deleted);
+    if (
+      !deleted &&
+      rows.length === 0 &&
+      db.get("SELECT id FROM minds WHERE id = ? AND deleted_at IS NOT NULL", [mindId])
+    ) {
+      throw new NotFoundError({ key: "error.mind.notFound" });
+    }
+    return rows;
+  };
 
   const yieldTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -205,14 +176,21 @@ export function createMindContent(
   const docOf = docFromUpdates;
 
   /** A new document holding what is stored for the Mind, and how many rows that took. */
-  const fromStorage = (mindId: string, deleted = false) => updates.load(mindId, { deleted });
+  const fromStorage = (mindId: string, deleted = false) => {
+    const rows = storedRows(mindId, deleted);
+    return {
+      doc: docOf(rows),
+      rows: rows.length,
+      singleRow: rows.length === 1 && rows[0] ? Uint8Array.from(rows[0].data) : null,
+    };
+  };
 
   const peekStored = <T>(
     mindId: string,
     deleted: boolean,
     look: (blocks: Y.XmlFragment) => T,
   ): T => {
-    const mind = loaded.get(mindId);
+    const mind = deleted ? loaded.get(mindId) : liveInMemory(mindId);
     if (mind) return look(mind.doc.getXmlFragment(MIND_CONTENT_FIELD));
     const { doc } = fromStorage(mindId, deleted);
     try {
@@ -256,7 +234,7 @@ export function createMindContent(
   };
 
   const load = (mindId: string): LoadedMind => {
-    const existing = loaded.get(mindId);
+    const existing = liveInMemory(mindId);
     if (existing) return existing;
     const { doc, rows, singleRow } = fromStorage(mindId);
     const mind = adopt(mindId, doc, rows, singleRow);
@@ -400,7 +378,7 @@ export function createMindContent(
      * isn't loaded is read from what is stored and left unloaded, writing nothing.
      */
     contentVersion(mindId: string): number {
-      const mind = loaded.get(mindId);
+      const mind = liveInMemory(mindId);
       if (mind) return contentVersionOf(mind.doc);
       const { doc } = fromStorage(mindId);
       try {
@@ -419,7 +397,7 @@ export function createMindContent(
       mindId: string,
       accessForVersion: (version: number) => A,
     ): { access: A; state?: Uint8Array } {
-      const existing = loaded.get(mindId);
+      const existing = liveInMemory(mindId);
       if (existing) {
         const access = accessForVersion(contentVersionOf(existing.doc));
         return access === "edit"
@@ -445,7 +423,7 @@ export function createMindContent(
      * written to: it is not kept in memory and nothing is rewritten.
      */
     storedState(mindId: string): Uint8Array {
-      const mind = loaded.get(mindId);
+      const mind = liveInMemory(mindId);
       if (mind) return Y.encodeStateAsUpdate(mind.doc);
       const { doc } = fromStorage(mindId);
       try {
@@ -470,7 +448,7 @@ export function createMindContent(
      * row's. Null when it is stored in several rows.
      */
     storedStateUndecoded(mindId: string): Uint8Array | null {
-      const mind = loaded.get(mindId);
+      const mind = liveInMemory(mindId);
       if (mind) return Y.encodeStateAsUpdate(mind.doc);
       const rows = storedRows(mindId, false);
       return rows.length === 1 && rows[0] ? Uint8Array.from(rows[0].data) : null;
@@ -520,7 +498,7 @@ export function createMindContent(
       }) => Promise<T>,
       needsAsync?: (blocks: Y.XmlFragment) => boolean,
     ): Promise<T> {
-      const mind = loaded.get(mindId);
+      const mind = liveInMemory(mindId);
       if (mind) {
         const t0 = performance.now();
         const state = Y.encodeStateAsUpdate(mind.doc);
@@ -711,7 +689,7 @@ export function createMindContent(
      * that isn't loaded is read from what is stored and left unloaded.
      */
     readSettings<T>(mindId: string, look: (settings: Y.Map<unknown>) => T): T {
-      const mind = loaded.get(mindId);
+      const mind = liveInMemory(mindId);
       if (mind) return look(mind.doc.getMap(MIND_SETTINGS_FIELD));
       const { doc } = fromStorage(mindId);
       try {
@@ -771,7 +749,7 @@ export function createMindContent(
     },
 
     isLoaded(mindId: string): boolean {
-      return loaded.has(mindId);
+      return loaded.get(mindId)?.deletedAt === null;
     },
 
     /**
@@ -827,10 +805,28 @@ export function createMindContent(
      * The Mind's restore committed: what still waits is live again, and the unsaved-changes
      * notice hears of it. Only now: had the restore rolled back, the Mind is still deleted.
      */
-    restored(mindId: string, deletedAt: string): void {
+    restored(mindId: string, _deletedAt: string): void {
       const mind = loaded.get(mindId);
-      if (mind?.deletedAt !== deletedAt) return;
+      if (!mind) return;
+      if (!mind.unsaved) {
+        unload(mindId);
+        return;
+      }
+      const { doc } = fromStorage(mindId);
+      try {
+        Y.applyUpdate(mind.doc, Y.encodeStateAsUpdate(doc));
+      } finally {
+        doc.destroy();
+      }
       mind.deletedAt = null;
+      mind.doc.transact(() => {
+        if (
+          contentVersionOf(mind.doc) <= CONTENT_SCHEMA_VERSION &&
+          options.upgrade?.(mind.doc.getXmlFragment(MIND_CONTENT_FIELD))
+        )
+          stampContentVersion(mind.doc);
+      }, CORE_ORIGIN);
+      flush(mindId, mind);
       const { unsaved } = mind;
       if (unsaved) {
         options.unsaved?.(mindId, {

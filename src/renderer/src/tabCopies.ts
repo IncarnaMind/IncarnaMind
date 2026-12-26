@@ -6,10 +6,11 @@
  * the same copy and history, so ⌘Z there takes back what the User did before. Another tab or window
  * showing the Note has a copy and a history of its own, and a Note opened later starts with none.
  */
-import { defaultDeleteFilter, defaultProtectedNodes, ySyncPluginKey } from "@tiptap/y-tiptap";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD, type WindowLayout } from "../../core/api";
 import { isRecord } from "../../shared/record";
+import { noteUndoManager } from "../../shared/undoKeepWords";
 import { core } from "./core";
 import { takeAgentOwnChanges } from "./editor/agentOwnUndo";
 import { historyEditor, keepHistory } from "./editor/keptHistories";
@@ -184,9 +185,8 @@ function storedNotePlace(kept: unknown): NotePlace | null {
 
 /** The history y-tiptap would make for one editor, made once for the tab (`yUndoPlugin`). */
 const historyOf = (doc: Y.Doc) =>
-  new Y.UndoManager(doc.getXmlFragment(MIND_CONTENT_FIELD), {
+  noteUndoManager(doc.getXmlFragment(MIND_CONTENT_FIELD), {
     trackedOrigins: new Set([ySyncPluginKey]),
-    deleteFilter: (item) => defaultDeleteFilter(item, defaultProtectedNodes),
     captureTransaction: (transaction) => transaction.meta.get("addToHistory") !== false,
   });
 

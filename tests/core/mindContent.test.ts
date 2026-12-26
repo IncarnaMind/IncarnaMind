@@ -16,6 +16,7 @@ import { migrate, openDatabase } from "../../src/core/storage";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { readFigures } from "../../src/shared/figures";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import { refuseWrites } from "../helpers/failingStorage";
 import { appendParagraph, connectToMind, typeInto } from "../helpers/mindClient";
 
 /** How many update rows the Mind has in storage: one once compacted. */
@@ -38,6 +39,67 @@ function paragraphUpdate(text: string): Uint8Array {
 }
 
 describe("Mind content", () => {
+  // protects=late reads and writes cannot recreate a deleted Note as an empty one; fails_when=deleted rows are mistaken for a new Note.
+  test("refuses late content access after deletion, including an empty Note", () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    const at = "2026-01-01T00:00:00.000Z";
+    const content = createMindContent(
+      db,
+      () => at,
+      () => {},
+    );
+    for (const id of ["with-words", "empty"]) {
+      db.run("INSERT INTO minds (id, created_at, updated_at) VALUES (?, ?, ?)", [id, at, at]);
+    }
+    content.apply("with-words", paragraphUpdate("Earlier words"));
+    for (const id of ["with-words", "empty"]) {
+      content.remove(id, at);
+      db.run("UPDATE minds SET deleted_at = ? WHERE id = ?", [at, id]);
+      content.removed(id, at);
+      expect(() => content.read(id, () => null)).toThrow(NotFoundError);
+      expect(() => content.peek(id, () => null)).toThrow(NotFoundError);
+      expect(() => content.edit(id, () => null)).toThrow(NotFoundError);
+      expect(() => content.apply(id, paragraphUpdate("Late words"))).toThrow(NotFoundError);
+      expect(() => content.prepareOpen(id, () => "edit")).toThrow(NotFoundError);
+      db.run("UPDATE minds SET deleted_at = NULL WHERE id = ?", [id]);
+      content.restore(id, at);
+      content.restored(id, at);
+    }
+    expect(content.read("with-words", (blocks) => blocks.toString())).toContain("Earlier words");
+    expect(content.read("empty", (blocks) => blocks.length)).toBe(0);
+    content.closeAll();
+    db.close();
+  });
+
+  // protects=unsaved words survive deletion and Restore while storage refuses new rows; fails_when=restoring discards the in-memory document or its waiting changes.
+  test("restores a Note with changes that still cannot be stored", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const mind = await core.createMind();
+    const client = await connectToMind(core, mind.id);
+    appendParagraph(client, "Earlier words");
+    await client.settled();
+    const allowWrites = refuseWrites(dataDir);
+    try {
+      appendParagraph(client, "Waiting words");
+      await client.settled();
+      await core.deleteMind(mind.id);
+      await core.restore([{ kind: "mind", id: mind.id }]);
+      const restored = await connectToMind(core, mind.id);
+      expect(restored.blocks.toString()).toContain("Earlier words");
+      expect(restored.blocks.toString()).toContain("Waiting words");
+    } finally {
+      allowWrites();
+    }
+    expect(await core.saveChangesAgain()).toBeNull();
+    core.close();
+    const reopened = startCore(dataDir);
+    const restored = await connectToMind(reopened, mind.id);
+    expect(restored.blocks.toString()).toContain("Earlier words");
+    expect(restored.blocks.toString()).toContain("Waiting words");
+    reopened.close();
+  });
   test("a new Mind opens with no Blocks", async () => {
     const core = startCore(await createTempDataFolder());
     const mind = await core.createMind({ title: "Empty" });
