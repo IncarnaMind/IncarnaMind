@@ -140,7 +140,7 @@ test("a Word file with a hidden equation read by version 45 is read again", asyn
     )
     .toEqual([
       { processing_version: PROCESSING_VERSION, metadata_version: METADATA_VERSION },
-      { processing_version: 45, metadata_version: METADATA_VERSION },
+      { processing_version: PROCESSING_VERSION, metadata_version: METADATA_VERSION },
     ]);
   await waitForProcessing(second, [hiding.id]);
   const text = (await second.readDocumentText(hiding.id)).pages.map(({ text }) => text).join("\n");

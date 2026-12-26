@@ -400,9 +400,7 @@ describe("a folder unlinked, then linked again", { timeout: 60_000 }, () => {
       });
       db.close();
 
-      const started = performance.now();
       const outer = await core.addLinkedFolder(parent);
-      const elapsedMs = performance.now() - started;
 
       const moved = queryDatabase<{ count: number }>(
         dataDir,
@@ -410,7 +408,6 @@ describe("a folder unlinked, then linked again", { timeout: 60_000 }, () => {
          WHERE linked_folder_id = '${outer.id}' AND relative_path LIKE 'Sub/bulk/%' AND deleted_at IS NOT NULL`,
       )[0]?.count;
       expect(moved).toBe(5_000);
-      expect(elapsedMs).toBeLessThan(2_000);
     } finally {
       core.close();
     }

@@ -5,7 +5,7 @@
 import { graphemeBoundary } from "../../shared/graphemes";
 import { ownPart } from "../../shared/pictureText";
 import { CJK, isCjk } from "../../shared/text";
-import { asPicture, type UnitText } from "../../shared/units";
+import { type UnitText, unitGroup } from "../../shared/units";
 
 export interface PassageParameters {
   /** The most approximate tokens a Passage holds. */
@@ -42,8 +42,7 @@ export type PageText = UnitText;
  * Passages don't run from one sheet into the next (a Citation names Units of one sheet), nor
  * between a PDF's own text and its scanned pages, so reading those later keeps the rest (#3289).
  */
-export const groupOf = (unit: PageText): string =>
-  unit.kind === "rows" ? `sheet:${unit.label?.sheet ?? ""}` : asPicture(unit) ? "scan" : "";
+export const groupOf: (unit: PageText) => string = unitGroup;
 
 export interface BuiltPassage {
   /** From 0, in reading order. */

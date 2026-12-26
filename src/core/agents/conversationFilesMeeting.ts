@@ -1,6 +1,7 @@
 import { clockTime } from "../../shared/clock";
 import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
+import { withCommentMarks } from "../answers/commentMarks";
 import { withCueMarks } from "../answers/cueMarks";
 import { unitWithSheetRowMarks } from "../answers/sheetRows";
 import { wideUnitText } from "../answers/wideRows";
@@ -184,7 +185,9 @@ export function formatUnitBodyText(unit: UnitText, speakers?: TranscriptSpeakers
     const filled = unitWithWorkedValues(unit);
     return wideUnitText(filled) ?? unitWithSheetRowMarks(filled);
   }
-  if (unit.kind !== "cues" || !unit.anchors || unit.anchors.length === 0) return unit.text;
+  if (unit.kind !== "cues" || !unit.anchors || unit.anchors.length === 0) {
+    return withCommentMarks(unit.text, [unit]);
+  }
   return withCueMarks(unit.text, [unit], speakers ?? null);
 }
 

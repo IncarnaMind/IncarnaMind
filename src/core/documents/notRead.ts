@@ -63,8 +63,7 @@ export function stillReadingLineOfPages(pages: readonly number[]): string {
 
 /**
  * One short line saying what parts of a Document were not read (#3962); null when everything was
- * read (or, unless `includeHidden` is set, when only hidden sheets were left out). Stays bounded
- * to one short line regardless of how many sheets or files were left out.
+ * read. Stays bounded to one short line regardless of how many sheets or files were left out.
  */
 export function notReadLineOfParts(
   parts: UnreadParts | null | undefined,
@@ -74,9 +73,16 @@ export function notReadLineOfParts(
   const said = [
     sheetsNotReadLine(parts, unknown, options),
     damagedLine(parts?.damagedSheets ?? []),
+    chartSheetsLine(parts?.chartSheets ?? []),
     parts ? otherPartsLine(parts) : null,
   ].filter((each): each is string => each !== null);
   return said.length > 0 ? said.join(" ") : null;
+}
+
+function chartSheetsLine(sheets: readonly string[]): string | null {
+  if (sheets.length === 0) return null;
+  if (sheets.length === 1) return `1 chart sheet ("${shortName(sheets[0] ?? "")}") not read.`;
+  return `${sheets.length} chart sheets not read.`;
 }
 
 /** The sheets whose part is missing or broken (#3963): read up to the damage, or not at all. */
@@ -108,6 +114,16 @@ function otherPartsLine(parts: UnreadParts): string | null {
     } else if (names.length > 1) sentences.push(`${names.length} files ${where} weren't read.`);
   }
   if (parts.hiddenText) sentences.push("Its hidden text wasn't read.");
+  if (parts.headers) sentences.push("Its headers weren't read.");
+  if (parts.slideFooters) sentences.push("Its slide footers weren't read.");
+  if ((parts.notWorkedFormulas ?? 0) > 0) {
+    const n = parts.notWorkedFormulas ?? 0;
+    sentences.push(
+      n === 1
+        ? "1 formula result couldn't be worked out."
+        : `${fmt(n)} formula results couldn't be worked out.`,
+    );
+  }
   return sentences.length > 0 ? sentences.join(" ") : null;
 }
 
@@ -117,7 +133,6 @@ function sheetsNotReadLine(
   options?: { atWholeLimit?: boolean; includeHidden?: boolean },
 ): string | null {
   const atWholeLimit = options?.atWholeLimit === true;
-  const includeHidden = options?.includeHidden === true;
   if (!parts) {
     return unknown
       ? "Part of this file wasn't read for search; use run_analysis to read up to 200,000 rows / 2,000,000 cells."
@@ -142,7 +157,6 @@ function sheetsNotReadLine(
     clauses.push(`${parts.sheetsNotRead.length} other sheets`);
   }
   const hiddenOnly = clauses.length === 0;
-  if (hiddenOnly && !includeHidden) return null;
   if (parts.hiddenSheets.length === 1) {
     clauses.push(`1 hidden sheet ("${shortName(parts.hiddenSheets[0] ?? "")}")`);
   } else if (parts.hiddenSheets.length > 1) {

@@ -33,10 +33,12 @@ import { type TextUnit, UnitBuilder } from "../../../shared/units";
 import { cellTable, headingRowsOf, isFigure } from "../tableCells";
 import { addComments, commentAnchors, commentsAt, type DocxComment } from "./docxCommentAnchors";
 import { rowsOf } from "./docxControls";
+import { hasSubstantiveHeaders } from "./docxHeaders";
 import { drawnNumbers } from "./docxNumbers";
 import { type RunMarks, runText } from "./docxRuns";
 import { type DocxStyles, docxStyles } from "./docxStyles";
 import { type WordPicture, wordPicturesIn } from "./drawnPicture";
+import { chartText as readChartText } from "./officeChart";
 import { mainRootOf, OfficePackage, partOfType, type Relationships } from "./officePackage";
 import { type ReadTable, tablesIn } from "./unitTables";
 import { type HidesRun, hidesRuns } from "./wordHidden";
@@ -60,8 +62,8 @@ interface Paragraph extends RunMarks {
   sectionEnd?: XmlElement;
 }
 
-const holdsMarks = ({ references, starts, drawings = [] }: RunMarks) =>
-  references.length > 0 || starts.length > 0 || drawings.length > 0;
+const holdsMarks = ({ references, starts, drawings = [], charts = [] }: RunMarks) =>
+  references.length > 0 || starts.length > 0 || drawings.length > 0 || charts.length > 0;
 
 /** The text of paragraphs read, without those read only for their comments, joined by `separator`. */
 const textOf = (paragraphs: readonly Paragraph[], separator: string) =>
@@ -110,7 +112,7 @@ function readBlocks(
       const styleId = pPr && child(pPr, "w:pStyle")?.attrs["w:val"];
       const outline = pPr && child(pPr, "w:outlineLvl")?.attrs["w:val"];
       const boxes: XmlElement[] = [];
-      const marks: RunMarks = { references: [], starts: [], drawings: [] };
+      const marks: RunMarks = { references: [], starts: [], drawings: [], charts: [] };
       const hides = (rPr: XmlElement | undefined) => styles.hides(rPr, styleId);
       const hidden: string[] = [];
       const text = runText(element, { ...marks, boxes, hides, hidden }, styles.raised).trim();
@@ -136,7 +138,8 @@ function readBlocks(
       const collected = rowsOf(element, new Set(), () => {}).map(
         ({ element: row, cells: held }) => {
           const drawings: XmlElement[] = [];
-          const marks: RunMarks = { references: [], starts: [], drawings };
+          const charts: string[] = [];
+          const marks: RunMarks = { references: [], starts: [], drawings, charts };
           const trPr = child(row, "w:trPr");
           const skipped = (name: string) =>
             Array.from({ length: gridCount(trPr && child(trPr, name), 0) }, () => "");
@@ -154,6 +157,7 @@ function readBlocks(
               marks.references.push(...paragraph.references);
               marks.starts.push(...paragraph.starts);
               drawings.push(...(paragraph.drawings ?? []));
+              charts.push(...(paragraph.charts ?? []));
             }
             const vMerge = child(child(cell, "w:tcPr") ?? cell, "w:vMerge");
             const continues =
@@ -256,8 +260,9 @@ async function runningTexts(
   rels: Relationships,
   sections: readonly (XmlElement | undefined)[],
   styles: Reading,
-): Promise<string[]> {
+): Promise<{ texts: string[]; headers: string[] }> {
   const parts = new Map<string, string>();
+  const headerParts = new Set<string>();
   const textOfPart = async (part: string) => {
     let text = parts.get(part);
     if (text === undefined) {
@@ -280,13 +285,16 @@ async function runningTexts(
       const kind = local(reference.name);
       if (kind !== "headerReference" && kind !== "footerReference") continue;
       const target = rels.get(reference.attrs["r:id"] ?? "");
-      if (target && !target.external)
+      if (target && !target.external) {
         current.set(`${kind} ${reference.attrs["w:type"] ?? "default"}`, target.target);
+        if (kind === "headerReference") headerParts.add(target.target);
+      }
     }
     const written = await Promise.all([...new Set(current.values())].map(textOfPart));
     texts.push([...new Set(written.filter(Boolean))].join("\n"));
   }
-  return texts;
+  const headers = [...headerParts].map((part) => parts.get(part) ?? "").filter(Boolean);
+  return { texts, headers };
 }
 
 function readTables(paragraphs: readonly Paragraph[]): Map<number, ReadTable> {
@@ -338,6 +346,8 @@ export interface DocxResult {
   hidden: string[];
   /** The pictures its text shows, in order, each with the Unit it stands in. */
   pictures: (WordPicture & { unit: number })[];
+  /** Whether any header holds text beyond page numbers, dates, or the title repeated. */
+  unreadHeaders?: true;
 }
 
 /** The relationship types an object embedded in the text is kept under: another package, or OLE. */
@@ -377,6 +387,18 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     ],
     styles,
   );
+  const chartTexts = new Map<string, string>();
+  for (const id of new Set(paragraphs.flatMap((paragraph) => paragraph.charts ?? []))) {
+    const rel = rels.get(id);
+    if (!rel || rel.external || !rel.type.endsWith("/chart")) continue;
+    try {
+      const xml = await zip.readText(rel.target);
+      const text = xml ? readChartText(xml).trim() : "";
+      if (text) chartTexts.set(id, text);
+    } catch {
+      // Unreadable chart part leaves the document's body text intact.
+    }
+  }
 
   const units: TextUnit[] = [];
   const headings: DocxHeading[] = [];
@@ -401,7 +423,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     const unitTables = tablesIn(tableRows, tables);
     if (!builder.empty) {
       const heading = path.filter(Boolean);
-      const runningText = [...new Set([...inSections].map((each) => running[each] ?? ""))]
+      const runningText = [...new Set([...inSections].map((each) => running.texts[each] ?? ""))]
         .filter(Boolean)
         .join("\n");
       units.push({
@@ -426,6 +448,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
   };
 
   let read = 0;
+  let chartCount = 0;
   // A long section is split where it was before numbers were read, so its Citations keep their part.
   let length = 0;
   paragraphs.forEach((paragraph, index) => {
@@ -458,6 +481,19 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
         tableRows.push({ table, index });
         rowCounts.set(table, index + 1);
       }
+      inSections.add(section);
+    }
+    for (const id of paragraph.charts ?? []) {
+      const text = chartTexts.get(id);
+      if (!text) continue;
+      if (length + text.length > MAX_SECTION_CHARS && !builder.empty) {
+        flush();
+        part++;
+        length = 0;
+      }
+      chartCount++;
+      length += text.length + (builder.empty ? 0 : 1);
+      builder.add(text, `chart${chartCount}`);
       inSections.add(section);
     }
     pending.push(...commentsAt(paragraph, index, anchors));
@@ -506,12 +542,35 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
       anchors: notes.anchors,
     });
   }
+  const titleCandidates: string[] = [];
+  for (const paragraph of paragraphs) {
+    if (!paragraph.text) continue;
+    if (paragraph.level === 0 || paragraph.level === 1) titleCandidates.push(paragraph.text);
+    else if (titleCandidates.length === 0 && paragraph.text.length <= 200)
+      titleCandidates.push(paragraph.text);
+    if (titleCandidates.length >= 3) break;
+  }
+  if (running.headers.length > 0 && zip.has("docProps/core.xml")) {
+    try {
+      const coreXml = await zip.readText("docProps/core.xml");
+      const coreTitle = coreXml ? descendants(parseXml(coreXml), "title")[0] : undefined;
+      const titleText = coreTitle?.children
+        .filter((each) => typeof each === "string")
+        .join("")
+        .trim();
+      if (titleText) titleCandidates.push(titleText);
+    } catch {
+      // Unreadable or broken core properties leave header classification with body titles alone.
+    }
+  }
+  const unreadHeaders = hasSubstantiveHeaders(running.headers, titleCandidates);
   return {
     units,
     headings,
     headingStyles: [...styles.levels].filter(([, level]) => level > 0).map(([id]) => id),
     unreadable: pkg.unreadable,
     hidden: styles.hidden,
+    ...(unreadHeaders && { unreadHeaders: true as const }),
     // One after the last of the text stands in the last section.
     paragraphs: body ? descendants(body, "w:p").length : 0,
     pictures: pictures.map((each) => ({ ...each, unit: Math.min(each.unit, sections) })),

@@ -141,7 +141,7 @@ import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
 import { openDocumentPicture } from "./obsidianVaultImages";
 import { countStops, createOpenings } from "./openings";
-import { createPassageIndex } from "./passageIndex";
+import { createPassageIndex, keywordJobFor } from "./passageIndex";
 import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { createPictureQueue } from "./pictures/queue";
@@ -150,6 +150,7 @@ import {
   CURRENT_SINCE,
   HAN_CURRENT_SINCE,
   type KeywordsJob,
+  keywordsCurrentSince,
   MISNAMED_CURRENT_SINCE,
   OWN_INDEX_CURRENT_SINCE,
   PDF_PASSAGES_CURRENT_SINCE,
@@ -163,6 +164,7 @@ import {
   type ScanJob,
   type TableJob,
   type TextJob,
+  WORKED_INDEX_CURRENT_SINCE,
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
@@ -1176,7 +1178,7 @@ export function createDocuments(options: DocumentsOptions) {
     const version = { documentId: row.id, contentHash };
     const cited = options.citedQuotes?.(row.id) ?? [];
     const restated = restateQuotes(db, version, pages, cited, at, hiddenWordsIn(result.parts));
-    if (row.keywords_version < OWN_INDEX_CURRENT_SINCE) reindexPassages(row.id);
+    if (row.keywords_version < keywordsCurrentSince(row.kind)) reindexPassages(row.id);
     const recorded = storeTheRest(row, result, at);
     recordReadAgain(db, row.id, { ...result, readHiddenSheets });
     if (row.kind === "markdown") syncVaultAliases(db, row.id);
@@ -1234,7 +1236,7 @@ export function createDocuments(options: DocumentsOptions) {
       // name from an older pipeline; its name match would then count twice (#2042).
       if (
         (result.outcome !== "ready" || keptReading !== null) &&
-        row.keywords_version < OWN_INDEX_CURRENT_SINCE
+        row.keywords_version < keywordsCurrentSince(row.kind)
       ) {
         reindexPassages(row.id);
         // The rows are this version's now; the Passages they were built from, and so the
@@ -1375,7 +1377,7 @@ export function createDocuments(options: DocumentsOptions) {
       // NAME_INDEX_CURRENT_SINCE, still holds its name in every Passage's row (#2042). Kept
       // windows and joined in place Passages aren't the rebuilt ones, so the words come from
       // the stored text, never from a rebuilt Passage at the same position.
-      if (unchanged && row.keywords_version < OWN_INDEX_CURRENT_SINCE) {
+      if (unchanged && row.keywords_version < keywordsCurrentSince(row.kind)) {
         if (passagesSame) {
           reindexPassages(
             row.id,
@@ -1535,12 +1537,13 @@ export function createDocuments(options: DocumentsOptions) {
     if (closed || keywordUpgradeNext) return;
     const stale = db.all<{ id: string }>(
       `SELECT id FROM documents d
-       WHERE d.deleted_at IS NULL AND d.keywords_version < ?
+       WHERE d.deleted_at IS NULL
+         AND (d.keywords_version < ? OR (d.kind = 'xlsx' AND d.keywords_version < ?))
          AND d.status IN ('ready', 'embedding', 'waiting-for-model')
          AND EXISTS (SELECT 1 FROM passages p
                      WHERE p.document_id = d.id AND p.deleted_at IS NULL)
        ORDER BY d.created_at, d.rowid`,
-      [BigInt(OWN_INDEX_CURRENT_SINCE)],
+      [BigInt(OWN_INDEX_CURRENT_SINCE), BigInt(WORKED_INDEX_CURRENT_SINCE)],
     );
     const queue = stale.map((row) => row.id);
     const next = () => {
@@ -1555,19 +1558,10 @@ export function createDocuments(options: DocumentsOptions) {
           return;
         }
         const row = find(id);
-        if (!row || row.keywords_version >= OWN_INDEX_CURRENT_SINCE) continue;
-        const passages = db.all<{ seq: number; text: string }>(
-          `SELECT seq, text FROM passages
-           WHERE document_id = ? AND deleted_at IS NULL ORDER BY position`,
-          [id],
-        );
-        if (passages.length === 0) continue;
-        processor.enqueue({
-          task: "keywords",
-          documentId: id,
-          contentHash: row.content_hash ?? "",
-          passages,
-        });
+        if (!row || row.keywords_version >= keywordsCurrentSince(row.kind)) continue;
+        const job = keywordJobFor(db, row);
+        if (!job) continue;
+        processor.enqueue(job);
         return;
       }
     };
@@ -1721,7 +1715,7 @@ export function createDocuments(options: DocumentsOptions) {
   function writeKeywordUpgrade(job: KeywordsJob, result: WorkerResult): void {
     if (result.outcome !== "keywords" || result.documentId !== job.documentId) return;
     const row = find(job.documentId);
-    if (!row || row.keywords_version >= OWN_INDEX_CURRENT_SINCE) return;
+    if (!row || row.keywords_version >= keywordsCurrentSince(row.kind)) return;
     if ((row.content_hash ?? "") !== job.contentHash) return;
     const live = new Set(
       db

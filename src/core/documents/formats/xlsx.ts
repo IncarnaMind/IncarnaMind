@@ -46,6 +46,7 @@ import {
   watchedChunks,
   wordsKept,
 } from "./xlsxRows";
+import { finishWorkbookExtras, readExtrasForSheets } from "./xlsxSheetExtras";
 import { readFont, readStyles, struckStyles, type WorkbookStyles } from "./xlsxStyles";
 import {
   child,
@@ -399,13 +400,18 @@ export async function readWorkbook(
   };
   const names = definedNames(workbook, entries);
   if (names.length > 0) facts.names = names;
-  const read = {
+  const extraParts =
+    !looks && !only
+      ? await readExtrasForSheets(pkg, sheets, parts, drawingIds, chartSheetFlags, sheetsNotRead)
+      : {};
+  const read: Workbook = {
     sheets,
     truncated: visibleTruncated || truncated,
     hiddenSheets,
     rowsCut,
     sheetsNotRead,
     damagedSheets: [...damaged.keys()],
+    ...extraParts,
     facts,
     unreadable: pkg.unreadable,
     ...(stringsCut && { stringsCut: true as const }),
@@ -632,6 +638,7 @@ export async function extractXlsx(
     throw new ExtractionError("unreadable", "No sheet of the workbook could be read whole.");
   const units = gridUnits(workbook.sheets, true, 1, workbook.facts);
   await putWorkedValues(units, workbook, () => readWorkbook(bytes, limits, undefined, true));
+  finishWorkbookExtras(units, workbook);
   return { units, workbook };
 }
 

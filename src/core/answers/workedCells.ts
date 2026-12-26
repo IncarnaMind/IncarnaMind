@@ -304,3 +304,33 @@ export function workedValuesIn(
   const lead = workedLine(tally);
   return lead ? { shown: lines.join("\n"), lead } : none;
 }
+
+const OUTSIDE_MARKER = "; in cells the rows below don't show: ";
+
+/**
+ * `shown`, a part of a sheet's Passage `text` from `start` on, with its worked-out formula values
+ * filled for keyword indexing (`passages_fts`); unworked placeholders and the reader's header line
+ * are left out, and worked-out cells whose rows had no stored text are appended.
+ */
+export function workedIndexText(
+  shown: string,
+  text: string,
+  units: readonly UnitText[],
+  start: number,
+): string {
+  if (!units.some((unit) => unit.label?.worked)) return shown;
+  const workedOnly = units.map((unit) =>
+    unit.label?.notWorked ? { ...unit, label: { ...unit.label, notWorked: undefined } } : unit,
+  );
+  const filled = workedValuesIn(shown, text, workedOnly, start);
+  if (!filled.lead) return filled.shown;
+  const at = filled.lead.indexOf(OUTSIDE_MARKER);
+  if (at < 0) return filled.shown;
+  const extra = filled.lead
+    .slice(at + OUTSIDE_MARKER.length, -1)
+    .split("; ")
+    .map((entry) => entry.replace(/^[A-Z]{1,3}\d+\s*=\s*/, ""))
+    .filter(Boolean)
+    .join("\t");
+  return extra ? `${filled.shown}\n${extra}` : filled.shown;
+}

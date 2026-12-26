@@ -71,10 +71,10 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
     expect(twoHundred).toContain("200,000 rows");
     expect((twoHundred ?? "").length).toBeLessThan(180);
 
-    // A workbook whose only unread part is a hidden sheet stays null unless includeHidden is set.
-    expect(
-      notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] }),
-    ).toBeNull();
+    // A workbook whose only unread part is a hidden sheet still says so.
+    expect(notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] })).toBe(
+      '1 hidden sheet ("Secret") not read.',
+    );
     expect(
       notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] }, false, {
         includeHidden: true,

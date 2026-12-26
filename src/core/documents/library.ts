@@ -537,7 +537,8 @@ export function createLibrary(options: LibraryOptions) {
         file.onlineOnly &&
         (file.stub || (row.size === file.size && (unchanged || row.file_mtime_ms === null)))
       ) {
-        blocked.clear(row.path);
+        if (!file.stub || !blocked.get(row.path)?.changed) blocked.clear(row.path);
+        else if (blocked.note(row.path, "online-only", true)) changes.announced.add(row.id);
       } else if (file.onlineOnly) cantRead("online-only");
       else blocked.clear(row.path);
       looking.delete(row.path);
