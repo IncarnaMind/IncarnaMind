@@ -35,6 +35,7 @@ export function createScrollFollow(nearEndPx: number): ScrollFollow {
     onWheel(deltaY, box) {
       if (deltaY < 0 && box.scrollHeight > box.clientHeight + AT_END_PX) {
         following = false;
+        if (Number.isFinite(box.scrollTop)) lastTop = box.scrollTop;
       } else if (deltaY > 0 && !following && gapOf(box) <= nearEndPx) {
         following = true;
       }
@@ -44,12 +45,12 @@ export function createScrollFollow(nearEndPx: number): ScrollFollow {
       const top = box.scrollTop;
       const gap = gapOf(box);
       const wentUp = top < lastTop;
-      const wentDown = top > lastTop;
-      lastTop = top;
+      const wentDown = top > lastTop + AT_END_PX;
+      if (Number.isFinite(top)) lastTop = top;
       if (wentUp && gap > AT_END_PX) {
         following = false;
       } else if (following) {
-        if (gap > nearEndPx) following = false;
+        if (!(gap <= nearEndPx)) following = false;
       } else if (wentDown && gap <= nearEndPx) {
         following = true;
       }
@@ -57,7 +58,19 @@ export function createScrollFollow(nearEndPx: number): ScrollFollow {
     },
     sync(box, nextFollowing) {
       following = nextFollowing;
-      lastTop = box.scrollTop;
+      lastTop = Number.isFinite(box.scrollTop) ? box.scrollTop : 0;
     },
   };
+}
+
+/** Keeps a followed scroll container pinned to its end when its viewport resizes (#1741). */
+export function observeFollowEnd(container: HTMLElement, follow: ScrollFollow): () => void {
+  if (typeof ResizeObserver === "undefined") return () => undefined;
+  const observer = new ResizeObserver(() => {
+    if (!follow.following) return;
+    container.scrollTop = container.scrollHeight;
+    follow.sync(container, true);
+  });
+  observer.observe(container);
+  return () => observer.disconnect();
 }

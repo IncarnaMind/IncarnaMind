@@ -49,4 +49,29 @@ describe("createScrollFollow", () => {
     // Scrolling down into the near-end band turns following back on.
     expect(follow.onScroll({ scrollTop: 460, scrollHeight: 1000, clientHeight: 500 })).toBe(true);
   });
+
+  // protects=sub-pixel rounding after wheel up cannot re-enable following, and unmeasured containers (NaN gap) still pause on scroll (#1741); fails_when=sub-pixel jitter or NaN keeps following on
+  test("sub-pixel jitter after wheel up and unmeasured heights do not keep following on", () => {
+    const follow = createScrollFollow(FOLLOW_PX);
+    const atBottom = { scrollTop: 232, scrollHeight: 416, clientHeight: 184 };
+    follow.sync(atBottom, true);
+
+    expect(follow.onWheel(-5000, atBottom)).toBe(false);
+    expect(follow.onScroll({ scrollTop: 232.5, scrollHeight: 416.5, clientHeight: 184 })).toBe(
+      false,
+    );
+
+    const unmeasured = createScrollFollow(FOLLOW_PX);
+    unmeasured.sync(
+      { scrollTop: Number.NaN, scrollHeight: Number.NaN, clientHeight: Number.NaN },
+      true,
+    );
+    expect(
+      unmeasured.onScroll({
+        scrollTop: 120,
+        scrollHeight: Number.NaN,
+        clientHeight: Number.NaN,
+      }),
+    ).toBe(false);
+  });
 });

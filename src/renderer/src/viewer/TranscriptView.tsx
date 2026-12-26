@@ -25,7 +25,7 @@ import { useLanguage, useT } from "../i18n";
 import { openSpeakerReview } from "../meetingSpeakerReview";
 import { isLive, useMeetings } from "../meetings";
 import { durationLabel } from "../meetingTime";
-import { createScrollFollow } from "../scrollFollow";
+import { createScrollFollow, observeFollowEnd } from "../scrollFollow";
 import { type SpeakersStep, useAppStore, type ViewerTarget } from "../store";
 import { addTranscriptAction } from "../transcriptActions";
 import { addLineToNote } from "../transcriptNotes";
@@ -744,6 +744,11 @@ function TranscriptContent({
       follow.current.sync(container, true);
     }
   }, [parts.length, partials]);
+
+  useEffect(
+    () => (scroller.current ? observeFollowEnd(scroller.current, follow.current) : undefined),
+    [],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed again beside the quote each step goes to
   useLayoutEffect(() => {
