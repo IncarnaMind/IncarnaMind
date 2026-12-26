@@ -56,6 +56,7 @@ import { loadConnectedAgents, preloadAgentsToAsk, refreshRunsHere } from "./askY
 import { loadCanvases } from "./canvases";
 import { documentsAdded, folderLinked, folderUnlinked, linkedFolderPaused } from "./changes";
 import { loadCitedIn, withCitedInSelection } from "./citedIn";
+import { preloadItemVersions } from "./components/versions/useVersions";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
@@ -117,6 +118,7 @@ import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
 import { recordUsage } from "./usage";
 import { wallChange, wallLines } from "./walls";
+import { preloadWorkspace, waitForExampleDocuments } from "./workspaceLoader";
 
 type Status = { kind: "loading" } | { kind: "ready" } | { kind: "failed"; message: string };
 
@@ -1248,15 +1250,17 @@ export const useAppStore = create<AppState>()((set, get) => {
     async finishSetup(work) {
       if (get().setup?.from !== "work") return;
       try {
+        const workspaceReady = preloadWorkspace();
         const lead = await core.finishFirstRunSetup(work);
         let openedTabId: string | null = null;
         // First run ends in the example, where the User can ask at once (#3791).
         if (lead?.mindId) {
-          await startGettingStarted();
           showNotesOf(lead.mindId);
           await Promise.all([
+            startGettingStarted(),
             preloadAgentsToAsk(lead.mindId, undefined, 150),
             preloadAgentsToAsk(null, undefined, 150),
+            waitForExampleDocuments(lead.linkedFolderId),
           ]);
           const opened = await get().changeLayout({
             type: "open",
@@ -1272,7 +1276,14 @@ export const useAppStore = create<AppState>()((set, get) => {
         const [settings, every] = await Promise.all([
           readSettings(core),
           readEveryExample(),
-          ...(openedTabId && lead?.mindId ? [preloadTabCopy(openedTabId, lead.mindId)] : []),
+          get().refreshLibrary(),
+          workspaceReady,
+          ...(openedTabId && lead?.mindId
+            ? [
+                preloadTabCopy(openedTabId, lead.mindId),
+                preloadItemVersions({ kind: "mind", id: lead.mindId }),
+              ]
+            : []),
         ]);
         set({ settings, ...examplesBy(every, settings.device.work) });
         void get().updateSettings({ device: { openedBefore: true } });

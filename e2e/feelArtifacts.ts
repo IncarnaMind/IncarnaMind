@@ -67,6 +67,8 @@ export interface ShiftSource {
   name: string;
   /** `data-testid` values of strict ancestors of the shifted element. */
   within: readonly string[];
+  /** Optional element tag and rect change (`x,y w×h -> x,y w×h`) for diagnosing shifts. */
+  detail?: string;
 }
 
 export interface ShiftEntry {
@@ -80,6 +82,7 @@ export interface RecordedShift {
   value: number;
   moved: string[];
   hadRecentInput?: true;
+  details?: string[];
 }
 
 export interface InputDistribution {
@@ -279,24 +282,33 @@ export function unexpectedShiftsForStep(
       if (shift.at - firstAt <= 100) excused.add(shift);
     }
   }
+  const detailsOf = (sources: readonly ShiftSource[]) =>
+    sources.flatMap((source) => (source.detail ? [source.detail] : []));
   const out: RecordedShift[] = noInput
     .filter((shift) => !excused.has(shift))
-    .map((shift) => ({ value: shift.value, moved: movedNames(shift.sources) }));
+    .map((shift) => {
+      const details = detailsOf(shift.sources);
+      return {
+        value: shift.value,
+        moved: movedNames(shift.sources),
+        ...(details.length > 0 && { details }),
+      };
+    });
   if (acted.length > 0) {
     for (const shift of entries) {
       if (shift.value <= 0 || !shift.hadRecentInput) continue;
-      const outside = [
-        ...new Set(
-          shift.sources
-            .filter(
-              (source) =>
-                source.name !== "(gone)" && !source.within.some((id) => acted.includes(id)),
-            )
-            .map((source) => source.name),
-        ),
-      ];
+      const outsideSources = shift.sources.filter(
+        (source) => source.name !== "(gone)" && !source.within.some((id) => acted.includes(id)),
+      );
+      const outside = [...new Set(outsideSources.map((source) => source.name))];
       if (outside.length > 0) {
-        out.push({ value: shift.value, moved: outside, hadRecentInput: true });
+        const details = detailsOf(outsideSources);
+        out.push({
+          value: shift.value,
+          moved: outside,
+          hadRecentInput: true,
+          ...(details.length > 0 && { details }),
+        });
       }
     }
   }

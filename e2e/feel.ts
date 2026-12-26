@@ -219,9 +219,19 @@ async function observe(window: Page): Promise<void> {
   await window.evaluate((inputEvents) => {
     const holder = globalThis as unknown as { feel?: FeelEntries };
     if (holder.feel) return;
-    const describeSource = (node: Node | null): ShiftSource => {
+    const formatRect = (rect?: DOMRectReadOnly) =>
+      rect
+        ? `${Math.round(rect.x)},${Math.round(rect.y)} ${Math.round(rect.width)}x${Math.round(rect.height)}`
+        : "?";
+    const describeSource = (source: {
+      node: Node | null;
+      previousRect?: DOMRectReadOnly;
+      currentRect?: DOMRectReadOnly;
+    }): ShiftSource => {
+      const node = source.node;
       const element = node instanceof Element ? node : (node?.parentElement ?? null);
-      if (!element) return { name: "(gone)", within: [] };
+      const rectChange = `${formatRect(source.previousRect)} -> ${formatRect(source.currentRect)}`;
+      if (!element) return { name: "(gone)", within: [], detail: `(gone) ${rectChange}` };
       const named = element.closest("[data-testid]");
       const name = named
         ? (named.getAttribute("data-testid") ?? "")
@@ -233,7 +243,15 @@ async function observe(window: Page): Promise<void> {
         const id = cur.getAttribute("data-testid");
         if (id) within.push(id);
       }
-      return { name, within };
+      const snippet = (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 32);
+      const tag = `${element.tagName.toLowerCase()}${
+        element.classList.length > 0 ? `.${[...element.classList].slice(0, 2).join(".")}` : ""
+      }`;
+      return {
+        name,
+        within,
+        detail: `${tag}[${name}]${snippet ? ` "${snippet}"` : ""} ${rectChange}`,
+      };
     };
     // TypeScript's DOM types have no layout shift yet.
     const isShift = (
@@ -241,7 +259,11 @@ async function observe(window: Page): Promise<void> {
     ): entry is PerformanceEntry & {
       value: number;
       hadRecentInput: boolean;
-      sources?: { node: Node | null }[];
+      sources?: {
+        node: Node | null;
+        previousRect?: DOMRectReadOnly;
+        currentRect?: DOMRectReadOnly;
+      }[];
     } => "value" in entry && "hadRecentInput" in entry;
     // CDP Input.imeSetComposition / Input.insertText don't refresh Blink's 500 ms hadRecentInput
     // timer the way hardware keystrokes in a real OS IME do; track recent IME events so normal
@@ -258,7 +280,7 @@ async function observe(window: Page): Promise<void> {
           at: shift.startTime,
           value: shift.value,
           hadRecentInput: shift.hadRecentInput || recentIme,
-          sources: (shift.sources ?? []).map((source) => describeSource(source.node)),
+          sources: (shift.sources ?? []).map((source) => describeSource(source)),
         });
       }
     };

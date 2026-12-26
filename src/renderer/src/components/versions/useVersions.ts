@@ -77,28 +77,50 @@ export const useVersionView = create<VersionViewStore>()((set) => ({
     }),
 }));
 
+const versionListCache = new Map<string, ItemVersionList>();
+
+function versionKey(kind: VersionTarget["kind"], id: string): string {
+  return `${kind}:${id}`;
+}
+
+/** Preloads an item's version list so `VersionChip` renders on first paint without shifting controls (#5269). */
+export async function preloadItemVersions(target: VersionTarget): Promise<void> {
+  try {
+    const loaded = await core.listVersions(target);
+    versionListCache.set(versionKey(target.kind, target.id), loaded);
+  } catch {
+    // Item may not exist or may have been deleted concurrently.
+  }
+}
+
 /** Loads and stays subscribed to the unified version list for a Note, Canvas, or Document. */
 export function useItemVersions(target: VersionTarget | null): {
   list: ItemVersionList | null;
   loading: boolean;
   reload(): void;
 } {
-  const [list, setList] = useState<ItemVersionList | null>(null);
-  const [loading, setLoading] = useState(false);
   const kind = target?.kind ?? null;
   const id = target?.id ?? null;
+  const key = kind && id ? versionKey(kind, id) : null;
+  const [list, setList] = useState<ItemVersionList | null>(() =>
+    key ? (versionListCache.get(key) ?? null) : null,
+  );
+  const [loading, setLoading] = useState(false);
 
   const load = useCallback(() => {
     if (!kind || !id) {
       setList(null);
       return;
     }
+    const cached = versionListCache.get(versionKey(kind, id));
+    if (cached) setList(cached);
     let active = true;
     setLoading(true);
     core
       .listVersions({ kind, id })
       .then(
         (loaded) => {
+          versionListCache.set(versionKey(kind, id), loaded);
           if (active) setList(loaded);
         },
         () => {

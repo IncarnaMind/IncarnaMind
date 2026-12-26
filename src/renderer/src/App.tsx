@@ -6,6 +6,7 @@ import { ProblemMark } from "./components/ProblemLine";
 import { useLanguage, useT } from "./i18n";
 import { setMotionPreference } from "./motion";
 import { useAppStore } from "./store";
+import { registerWorkspacePreloader } from "./workspaceLoader";
 
 let interactiveServices: Promise<void> | null = null;
 function loadInteractiveServices(): Promise<void> {
@@ -47,6 +48,7 @@ function loadWorkspace(): Promise<{ default: typeof import("./Workspace").Worksp
     });
   return workspaceModule;
 }
+registerWorkspacePreloader(loadWorkspace);
 const Workspace = lazy(loadWorkspace);
 
 export function App() {
