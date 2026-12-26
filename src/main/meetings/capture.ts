@@ -163,14 +163,15 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
         microphoneRelay?.start({ microphone, systemAudio: request.systemAudio });
         started = true;
       };
-      const open = () => {
-        begin().catch((error: unknown) => {
-          log.error("meeting.captureFailed", {
-            message: error instanceof Error ? error.message : String(error),
-          });
-          sink.state("microphone", "ended");
-          if (request.systemAudio) sink.state("system", "ended");
+      const reportFailure = (error: unknown) => {
+        log.error("meeting.captureFailed", {
+          message: error instanceof Error ? error.message : String(error),
         });
+        sink.state("microphone", "ended");
+        if (request.systemAudio) sink.state("system", "ended");
+      };
+      const open = () => {
+        begin().catch(reportFailure);
       };
       const activate = () => {
         if (stopping) return;
@@ -181,8 +182,21 @@ export function createElectronAudioCapture(windows: CaptureWindows, log: Logger)
         use.onGone(onGone);
         open();
       };
-      if (wait) void wait.then(activate);
-      else activate();
+      if (wait) {
+        void wait.then(() => {
+          try {
+            activate();
+          } catch (error) {
+            detach();
+            use?.release();
+            use = null;
+            microphoneRelay = null;
+            reportFailure(error);
+          }
+        });
+      } else {
+        activate();
+      }
 
       return {
         setMicrophone(on) {

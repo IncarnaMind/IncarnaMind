@@ -274,7 +274,10 @@ describe("a Transcript the disk could not read", { timeout: 60_000 }, () => {
       const cues = readVtt(readFileSync(saved.savedPath as string, "utf8")).cues;
       const mine = cues.filter((cue) => cue.speaker === "Me");
       const theirs = cues.filter((cue) => cue.speaker === "Them");
+      const lastWrittenEndMs = writtenBefore.at(-1)?.endMs ?? 0;
+      expect(lastWrittenEndMs).toBeGreaterThan(0);
       expect(theirs.length).toBeGreaterThan(0);
+      expect(theirs[0]?.startMs).toBeLessThan(lastWrittenEndMs);
       expect(mine.map((cue) => cue.text)).toEqual(writtenBefore.map((cue) => cue.text));
     } finally {
       await second.core.close();

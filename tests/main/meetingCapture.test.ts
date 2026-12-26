@@ -340,3 +340,73 @@ test("a session stopped while waiting on the previous stop never starts or leaks
     vi.useRealTimers();
   }
 });
+
+// protects=a window failure after waiting for the previous stop tells the sink and log and lets stop() settle without leaks; fails_when=the error becomes an unhandled rejection or leaves the Meeting thinking it is recording
+test("a window failure after waiting on the previous stop notifies the sink and settles stop cleanly", async () => {
+  vi.useFakeTimers();
+  try {
+    const sent: string[] = [];
+    let users = 0;
+    let calls = 0;
+    const loaded = Promise.resolve();
+    const contents = {
+      isDestroyed: () => false,
+      send(channel: string) {
+        sent.push(channel);
+      },
+    };
+    const say = (channel: string, ...args: unknown[]) => {
+      for (const listener of electron.listeners.get(channel) ?? []) {
+        listener({ sender: contents }, ...args);
+      }
+    };
+    const windows: CaptureWindows = {
+      chooseScreen: () => undefined,
+      use(): CaptureWindowUse {
+        calls++;
+        if (calls === 2) throw new Error("Capture window failed to open.");
+        users++;
+        let released = false;
+        return {
+          contents: contents as unknown as WebContents,
+          loaded,
+          onGone: () => undefined,
+          release() {
+            if (released) return;
+            released = true;
+            users--;
+          },
+        };
+      },
+    };
+
+    const logger = recordingLog();
+    const capture = createElectronAudioCapture(windows, logger.log);
+    const first = heard();
+    const second = heard();
+
+    const session1 = capture.start({ systemAudio: true }, first.sink);
+    await vi.advanceTimersByTimeAsync(0);
+    const stop1 = session1.stop();
+
+    const session2 = capture.start({ systemAudio: true }, second.sink);
+    say(CAPTURE_CHANNELS.stopped);
+    await stop1;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(second.states).toEqual(["microphone ended", "system ended"]);
+    expect(logger.entries).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        event: "meeting.captureFailed",
+        fields: { message: "Capture window failed to open." },
+      }),
+    );
+
+    await session2.stop();
+    expect(users).toBe(0);
+    expect(listening()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
