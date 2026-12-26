@@ -39,9 +39,6 @@ import { importWordBytes } from "./wordMinds";
 const USER = "Robin Vale";
 const REMARK = "Ask Dana before this goes out, says";
 
-/** A row a tracked change removes: the Note shows it as any other, and a cell in it can be filled. */
-const REMOVED_ROW = /<w:tr>(?:(?!<\/w:tr>).)*?<w:trPr>(?:(?!<\/w:trPr>).)*<w:del .*?<\/w:tr>/gs;
-
 const markOf = (node: JSONContent, type: string) => node.marks?.find((mark) => mark.type === type);
 const isGone = (node: JSONContent) =>
   markOf(node, "proposalDelete") !== undefined || node.attrs?.proposal?.kind === "delete";
@@ -553,8 +550,7 @@ export class WordWalk {
       const body = acceptedParagraphs(unfielded(xml))
         .filter((each) => !/\t1$/.test(each))
         .flatMap(figuresIn);
-      const removed = figuresIn((xml.match(REMOVED_ROW) ?? []).map(plainText).join(" "));
-      const mine = note.filter((each) => !footnoted.has(each) && !removed.includes(each));
+      const mine = note.filter((each) => !footnoted.has(each));
       const theirs = body.filter((each) => inNote.has(each));
       const missing = mine.filter((each) => !theirs.includes(each));
       if (missing.length > 0) say(`the file lacks ${missing.join(" ")}`);

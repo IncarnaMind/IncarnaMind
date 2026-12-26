@@ -235,9 +235,11 @@ export function rebuiltRowProperties(
   row: NodeJSON,
   baseRow: NodeJSON | undefined,
   header: boolean,
+  resolvedDel = false,
 ): string {
   const trPr = tr ? child(tr, "w:trPr") : undefined;
   const props = Properties.ofOrder("w:trPr", trPr ? sliceOf(text, trPr) : "", ROW_ORDER);
+  if (resolvedDel) props.remove("w:del");
   if (header) props.set("w:tblHeader", "<w:tblHeader/>");
   else props.remove("w:tblHeader");
   const heightPx = rowHeightOf(row);

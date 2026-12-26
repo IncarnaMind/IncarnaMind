@@ -10,11 +10,12 @@ import {
   MIND_COMMENTS_FIELD,
   MIND_PROPOSAL_REQUESTS_FIELD,
 } from "../../src/core/api";
+import { outOfDateProposals, pendingProposals } from "../../src/shared/proposals";
 import { optionsWith } from "../helpers/agentChanges";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { fieldsOf, rejectedParagraphs, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { editMind, writeMind } from "../helpers/minds";
+import { editMind, resolveChanges, writeMind } from "../helpers/minds";
 import { packageFaults } from "../helpers/sentPackage";
 import {
   commented,
@@ -543,6 +544,104 @@ describe("a corrected Word file", () => {
     expect(rejectedParagraphs(document).filter(Boolean)).toEqual([
       "港口人工成本核定为26,631万元。",
     ]);
+  });
+
+  // protects=a table row a tracked change in a Word file removes is shown as a tracked removal in the Note, becomes out of date if a cell in it is filled, and exports cleanly when left waiting, rejected or accepted (#5192); fails_when=the row shows as normal, the filled figure vanishes when the removal is rejected, or accepting leaves a User deletion behind
+  test("shows a Word file's removed table row as a tracked removal and resolves it cleanly", async () => {
+    const body =
+      table([
+        ["Quay", "Berths"],
+        ["North", "12"],
+        ["South", ""],
+      ]).replace(
+        '<w:tr><w:tc><w:p><w:r><w:t xml:space="preserve">South</w:t></w:r></w:p></w:tc>',
+        '<w:tr><w:trPr><w:del w:id="41" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"/></w:trPr><w:tc><w:p><w:del w:id="42" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"><w:r><w:delText xml:space="preserve">South</w:delText></w:r></w:del></w:p></w:tc>',
+      ) + paragraph("After.");
+    const open = async () => {
+      const core = startCore(await createTempDataFolder());
+      await core.updateSettings({ user: { authorName: USER, language: "en" } });
+      const { mindId, client } = await importWordBytes(
+        core,
+        await createTempDataFolder(),
+        wordFile({ body }),
+        { name: "Report.docx", origin: "own" },
+      );
+      return { core, mindId, client };
+    };
+
+    // Untouched: imported as a single pending word: removal on the tableRow, exported intact.
+    const untouched = await open();
+    const pending = pendingProposals(untouched.client.blocks);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.id).toMatch(/^word:/);
+    expect([...outOfDateProposals(untouched.client.blocks)]).toEqual([]);
+    const unchangedDoc =
+      unzip((await untouched.core.exportMind(untouched.mindId, { format: "docx" })).data)
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    expect(unchangedDoc).toContain('<w:del w:id="41" w:author="Dana Kim"');
+    untouched.core.close();
+
+    // Filling a cell marks the row removal out of date; rejecting keeps the row and the figure.
+    const filled = await open();
+    editMind(filled.client, (blocks) =>
+      blocks.map((block) =>
+        block.type === "table"
+          ? {
+              ...block,
+              content: block.content?.map((row, r) =>
+                r === 2
+                  ? {
+                      ...row,
+                      content: row.content?.map((cell, c) =>
+                        c === 1
+                          ? {
+                              ...cell,
+                              content: [
+                                { type: "paragraph", content: [{ type: "text", text: "88" }] },
+                              ],
+                            }
+                          : cell,
+                      ),
+                    }
+                  : row,
+              ),
+            }
+          : block,
+      ),
+    );
+    await filled.client.settled();
+    expect([...outOfDateProposals(filled.client.blocks)]).toEqual([
+      pendingProposals(filled.client.blocks)[0]?.id,
+    ]);
+    await resolveChanges(filled.client, "reject");
+    await filled.client.settled();
+    const rejectedDoc =
+      unzip((await filled.core.exportMind(filled.mindId, { format: "docx" })).data)
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    expect(rowOf(rejectedDoc, "South")).not.toContain("<w:del ");
+    expect(rowOf(rejectedDoc, "South")).toContain("88");
+    filled.core.close();
+
+    // Accepting removes the row cleanly with no User deletion left behind.
+    const accepted = await open();
+    await resolveChanges(accepted.client, "accept");
+    await accepted.client.settled();
+    const acceptedDoc =
+      unzip(
+        (
+          await accepted.core.exportMind(accepted.mindId, {
+            format: "docx",
+            trackChanges: true,
+          })
+        ).data,
+      )
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    expect(acceptedDoc).not.toContain("South");
+    expect(acceptedDoc).not.toContain(`w:author="${USER}"`);
+    accepted.core.close();
   });
 
   // protects=a row the User adds to a table with an open suggested column has the same cell count as the other rows in a clean copy and Markdown (#5192); fails_when=the User's added row keeps an extra cell in a clean copy

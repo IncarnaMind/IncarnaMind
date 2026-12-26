@@ -1,23 +1,5 @@
-import type { NodeJSON } from "../../../shared/blockJson";
 import { isWordChange, type Pendings } from "../../mindText";
 import { alignTokens, type Token } from "./paragraph";
-
-/** Someone's tracked changes from the file still waiting anywhere in the Note. */
-export function waitingWordChangesOf(
-  counterparts: readonly { kind: string; node: NodeJSON; pending: Pendings }[],
-  tokensOf: (node: NodeJSON) => readonly Token[],
-): Set<string> {
-  const ids = new Set<string>();
-  const add = ({ inserted, deleted }: Pendings) => {
-    if (isWordChange(inserted)) ids.add(inserted.id);
-    if (isWordChange(deleted)) ids.add(deleted.id);
-  };
-  for (const each of counterparts) {
-    add(each.pending);
-    if (each.kind === "paragraph") for (const token of tokensOf(each.node)) add(token.pending);
-  }
-  return ids;
-}
 
 /**
  * Tokens with someone's change to their whole paragraph from the file
@@ -45,7 +27,7 @@ export function withWordChanges(
           },
         },
   );
-  if (!inserted || !base) return changed;
+  if ((!inserted && !deleted) || !base) return changed;
   const typed = new Set(
     alignTokens(base(), changed).flatMap((each) => (each.step === "insert" ? [each.y] : [])),
   );
