@@ -12,6 +12,7 @@ import { openDeckApp, walkDeck } from "../helpers/sentDeckWalk";
 import { markdownNote, readMarkdown, seen } from "../helpers/sentMarkdown";
 import { sheetFaults } from "../helpers/sentSheet";
 import { walkWordFile } from "../helpers/sentWordWalk";
+import { measureLibreOfficeWordCitations } from "../helpers/wordCitationLibreOffice";
 
 /*
  * Files as the User corrects and sends them (#5189): made by seed from the parts real ones hold,
@@ -105,5 +106,36 @@ describe("a file the User corrects and sends", () => {
     for (const seed of seeds(COUNT * 4))
       bad.push(...told(seed, [], await sheetFaults(random(seed))));
     expect(bad).toEqual([]);
+  });
+
+  // protects=Word Citations survive a real LibreOffice save with >=95% restored, none on the wrong sentence, and judgements kept only on unchanged sentences (#4949); fails_when=Citations are lost, misplaced onto another sentence, or a judgement survives on an edited sentence
+  test("Word Citations after LibreOffice save", { timeout: 180_000 }, async () => {
+    if (process.env.SHARD && process.env.SHARD !== "1") return;
+    const measurements = await measureLibreOfficeWordCitations(office, { full: true });
+    for (const m of measurements) {
+      console.log(
+        `[word-citations-lo] ${m.name}/${m.mode}: restored=${m.restored}/${m.expected} ` +
+          `footnoteOnly=${m.footnoteOnly} lost=${m.lost} wrongSentence=${m.wrongSentence} ` +
+          `judgementsUnchanged=${m.judgementsKeptOnUnchanged}/${m.judgementsExpectedOnUnchanged} ` +
+          `judgementsOnChanged=${m.judgementsOnChanged} noterefs=${m.noterefsExported} ` +
+          `fileIdPreserved=${m.fileIdPreserved} report=${JSON.stringify(m.report)}`,
+      );
+      for (const diag of m.diagnostics) console.log(`  [diag] ${diag}`);
+    }
+    const enFull = measurements.find((m) => m.name === "en-all-kinds" && m.mode === "unchanged");
+    const zhFull = measurements.find((m) => m.name === "zh-all-kinds" && m.mode === "unchanged");
+    expect(enFull?.noterefsExported ?? 0).toBeGreaterThanOrEqual(1);
+    expect(zhFull?.noterefsExported ?? 0).toBeGreaterThanOrEqual(1);
+    for (const m of measurements) {
+      expect(m.wrongSentence, `${m.name}/${m.mode} wrongSentence`).toBe(0);
+      expect(m.judgementsOnChanged, `${m.name}/${m.mode} judgementsOnChanged`).toBe(0);
+      expect(m.restored / m.expected, `${m.name}/${m.mode} restore rate`).toBeGreaterThanOrEqual(
+        0.95,
+      );
+      expect(
+        m.judgementsKeptOnUnchanged,
+        `${m.name}/${m.mode} judgementsKeptOnUnchanged`,
+      ).toBeGreaterThanOrEqual(Math.ceil(m.judgementsExpectedOnUnchanged * 0.95));
+    }
   });
 });
