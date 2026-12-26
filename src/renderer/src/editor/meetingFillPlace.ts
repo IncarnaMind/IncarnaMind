@@ -25,6 +25,7 @@ function decorations(
   doc: ProseMirrorNode,
   addedBlockIds: readonly string[],
   afterBlockId: string | null,
+  getSlot: () => HTMLElement,
 ): DecorationSet {
   let at: number | null = null;
   if (addedBlockIds.length > 0) {
@@ -40,22 +41,12 @@ function decorations(
     });
   }
   return DecorationSet.create(doc, [
-    Decoration.widget(
-      at ?? doc.content.size,
-      () => {
-        const slot = document.createElement("div");
-        slot.setAttribute("contenteditable", "false");
-        slot.dataset.testid = "meeting-fill-place";
-        slot.className = "my-3";
-        return slot;
-      },
-      {
-        key: "meeting-fill-place",
-        side: -1,
-        stopEvent: () => true,
-        ignoreSelection: true,
-      },
-    ),
+    Decoration.widget(at ?? doc.content.size, getSlot, {
+      key: "meeting-fill-place",
+      side: -1,
+      stopEvent: () => true,
+      ignoreSelection: true,
+    }),
   ]);
 }
 
@@ -63,6 +54,16 @@ export const MeetingFillPlace = Extension.create({
   name: "meetingFillPlace",
 
   addProseMirrorPlugins() {
+    let slot: HTMLDivElement | null = null;
+    const getSlot = () => {
+      if (!slot) {
+        slot = document.createElement("div");
+        slot.setAttribute("contenteditable", "false");
+        slot.dataset.testid = "meeting-fill-place";
+        slot.className = "my-3";
+      }
+      return slot;
+    };
     return [
       new Plugin<FillPlace>({
         key: meetingFillPlaceKey,
@@ -84,7 +85,7 @@ export const MeetingFillPlace = Extension.create({
             return {
               addedBlockIds,
               afterBlockId,
-              marks: decorations(state.doc, addedBlockIds, afterBlockId),
+              marks: decorations(state.doc, addedBlockIds, afterBlockId, getSlot),
             };
           },
         },
