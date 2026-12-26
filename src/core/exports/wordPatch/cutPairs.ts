@@ -208,17 +208,35 @@ function mendFields(
     }
     const [first, last] = [found[0], found.at(-1)];
     if (!first || !last) continue;
-    const between = found
-      .slice(1)
-      .map((each, at) => out.slice(found[at]?.to ?? each.from, each.from))
-      .join("");
+    const gaps = found.slice(1).map((each, at) => out.slice(found[at]?.to ?? each.from, each.from));
     const whole = first.member === members[0] && last.member === members.at(-1);
+    let between = "";
+    const keptGaps = gaps.map((gap) => {
+      if (!tracked || !whole || !gap.trim()) {
+        between += gap;
+        return "";
+      }
+      const wrapped = `<root>${gap}</root>`;
+      let kept = "";
+      for (const child of elements(parseXml(wrapped))) {
+        const properties = elements(child).find((each) => each.name === "w:pPr");
+        const mark = properties && elements(properties).find((each) => each.name === "w:rPr");
+        if (child.name === "w:p" && mark && elements(mark).some((each) => each.name === "w:del"))
+          kept += sliceOf(wrapped, child);
+        else between += sliceOf(wrapped, child);
+      }
+      return kept;
+    });
     if (whole ? !between.trim() : tracked) continue;
     const kept = found.map((each) => out.slice(each.from, each.to));
     if (first.member !== members[0]) kept[0] = withHead(kept[0] ?? "", head);
     if (last.member !== members.at(-1))
       kept[kept.length - 1] = (kept.at(-1) ?? "").replace(/<\/w:p>$/, `${tail}</w:p>`);
-    out = out.slice(0, first.from) + kept.join("") + between + out.slice(last.to);
+    out =
+      out.slice(0, first.from) +
+      kept.map((part, at) => (keptGaps[at - 1] ?? "") + part).join("") +
+      between +
+      out.slice(last.to);
   }
   return out;
 }
