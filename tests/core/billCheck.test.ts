@@ -3,7 +3,15 @@
  * given them and as they show after it: in a Word file, a workbook, the AI's own app and a Note.
  */
 import { beforeAll, describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { lineSumsReader } from "../../src/core/answers/checks/tableTotals";
+import {
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+} from "../../src/core/api";
 import type { Language } from "../../src/core/language";
+import type { Verification } from "../../src/shared/verification";
 import { buildAgentShim } from "../helpers/agents";
 import { checkedFilesCore } from "../helpers/checkedFiles";
 import {
@@ -513,3 +521,63 @@ test("a Note made from a checked file keeps its results", async () => {
     });
   await core.close();
 }, 60_000);
+
+// protects=ADR-0022: a table with a left-out cell gives no beside values alongside a total, just as it gives no gaps or workings; fails_when=lineSumsReader returns beside on a table holding a left-out cell
+test("a table with a left-out cell gives no beside values alongside a total", () => {
+  const doc = new Y.Doc();
+  const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  const cell = (name: "tableHeader" | "tableCell", id: string, text: string, leftOut = false) => {
+    const para = new Y.XmlElement("paragraph");
+    para.setAttribute("id", id);
+    if (leftOut) para.setAttribute(INCLUDE_IN_CONTEXT_ATTRIBUTE, false as unknown as string);
+    const run = new Y.XmlText();
+    run.insert(0, text);
+    para.insert(0, [run]);
+    const wrap = new Y.XmlElement(name);
+    wrap.insert(0, [para]);
+    return { wrap, para };
+  };
+  const header = new Y.XmlElement("tableRow");
+  header.insert(0, [
+    cell("tableHeader", "h1", "Item").wrap,
+    cell("tableHeader", "h2", "Hours").wrap,
+    cell("tableHeader", "h3", "Rate").wrap,
+    cell("tableHeader", "h4", "Amount").wrap,
+  ]);
+  const item = cell("tableCell", "c1", "Widget");
+  const hours = cell("tableCell", "c2", "12");
+  const rate = cell("tableCell", "c3", "85");
+  const amount = cell("tableCell", "c4", "1120");
+  const body = new Y.XmlElement("tableRow");
+  body.insert(0, [item.wrap, hours.wrap, rate.wrap, amount.wrap]);
+  const tbl = new Y.XmlElement("table");
+  tbl.setAttribute("id", "t1");
+  tbl.insert(0, [header, body]);
+  blocks.insert(0, [tbl]);
+
+  const verification: Verification = {
+    documentId: "doc-1",
+    documentName: "Invoice.xlsx",
+    pages: { h1: 1, h2: 1, h3: 1, h4: 1, c1: 1, c2: 1, c3: 1, c4: 1 },
+    claims: null,
+    comments: false,
+    workbook: {
+      sheet: "Report",
+      range: null,
+      formulaBlocks: [],
+      typedBlocks: ["c2", "c3", "c4"],
+      cells: { c1: "Report!A2", c2: "Report!B2", c3: "Report!C2", c4: "Report!D2" },
+      checked: 0,
+      unsaved: 0,
+      unchecked: 0,
+      differs: [],
+    },
+  };
+  doc.getMap(MIND_SETTINGS_FIELD).set("verification", verification);
+
+  const line = { element: amount.para, blockId: "c4", text: "1120", from: 0, to: 4, occurrence: 0 };
+  expect(lineSumsReader(verification)(line)?.beside).toBe("Hours: 12 | Rate: 85");
+
+  rate.para.setAttribute(INCLUDE_IN_CONTEXT_ATTRIBUTE, false as unknown as string);
+  expect(lineSumsReader(verification)(line)?.beside).toBeUndefined();
+});

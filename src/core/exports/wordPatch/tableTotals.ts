@@ -246,22 +246,31 @@ function addedAgain(
   [now, nowCells]: [Side, readonly XmlElement[]],
   totals: ReadonlyMap<XmlElement, string>,
 ): string | null {
-  const shown = readNumber(result);
-  if (!shown || field.nested) return null;
+  if (field.nested) return null;
   const formulas = new Set(now.formulas.map((each) => around(now, each.begin, "w:tc")));
   if (nowCells.some((each) => formulas.has(each) && !totals.has(each))) return null;
   const old = wasCells.map((each) => cellText(each, was.own));
   const texts = nowCells.map((each) => totals.get(each) ?? cellText(each, now.own));
+  if (old.length === texts.length && old.every((each, at) => each === texts[at])) return result;
+  const shown = readNumber(result);
+  if (!shown) return null;
   const manners = new Set([result, ...old].map(mannerOf));
   if (texts.map(mannerOf).some((each) => each !== null && !manners.has(each))) return null;
   const [before, after] = [old.map(readNumber), texts.map(readNumber)];
-  const sums = SUMS.flatMap((sum) =>
-    same(adds(sum(before)).value, shown.value, shown.decimals) ? [adds(sum(after))] : [],
-  );
-  const [first] = sums;
-  if (!first || !sums.every((each) => same(each.value, first.value, shown.decimals))) return null;
-  if (readsTwoWays(shown, before, after, first.value)) return null;
-  return written(shown, first, after, field.switches.has("#"));
+  const matched = SUMS.flatMap((sum) => {
+    const oldSlice = sum(before);
+    if (!same(adds(oldSlice).value, shown.value, shown.decimals)) return [];
+    const nowSlice = sum(after);
+    const unchanged =
+      oldSlice.length === nowSlice.length && oldSlice.every((_, at) => old[at] === texts[at]);
+    return [{ sum: adds(nowSlice), unchanged }];
+  });
+  const [first] = matched;
+  if (!first) return null;
+  if (matched.every((each) => each.unchanged)) return result;
+  if (!matched.every((each) => same(each.sum.value, first.sum.value, shown.decimals))) return null;
+  if (readsTwoWays(shown, before, after, first.sum.value)) return null;
+  return written(shown, first.sum, after, field.switches.has("#"));
 }
 
 /** The main part with its tables' totals worked out again, and those that still say an old one. */

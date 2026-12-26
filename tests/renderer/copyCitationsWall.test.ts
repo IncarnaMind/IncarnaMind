@@ -40,6 +40,8 @@ import {
   copyEditorNode,
   writeClipboardText,
 } from "../../src/renderer/src/clipboard";
+import { useComparisonCells } from "../../src/renderer/src/comparisonCellState";
+import { comparisonCellCopySlice } from "../../src/renderer/src/comparisonCells";
 import {
   COPY_INCOMPLETE_ATTRIBUTE,
   CopyCitations,
@@ -4086,5 +4088,167 @@ describe("a copied check's kept verdict under a wall (#4346)", () => {
         if (mark.type.name === "claimCheck") checks.push(mark.attrs.id);
     });
     expect(checks).toEqual(["chk-kept"]);
+  });
+});
+
+describe("comparison table cell copy under a wall", () => {
+  // protects=copying one cell, several cells, or all cells from a comparison table withholds walled rows' prose, source names, quotes, and hidden HTML data, matching CopyCitations; fails_when=a walled row's text or hidden attributes reach clipboard HTML or plain text
+  test("withholds walled row prose, citations, and hidden HTML data for one cell, several, and all", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en", user: { authorName: null } };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            id: "cmp-1",
+            questions: [
+              { id: "q1", text: "Revenue", label: "Revenue" },
+              { id: "q2", text: "Margin", label: "Margin" },
+            ],
+          },
+          content: [
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: secretDoc.id, documentName: secretDoc.name },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q1", status: "done" },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [
+                        { type: "text", text: "Secret profit was $914,200 " },
+                        { type: CITATION_NODE, attrs: secretCitation },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q2", status: "done" },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "Confidential margin 42%" }],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: openDoc.id, documentName: openDoc.name },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q1", status: "done" },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [
+                        { type: "text", text: "Open revenue was $100,000 " },
+                        { type: CITATION_NODE, attrs: openCitation },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q2", status: "done" },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "Public margin 18%" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const editor = mountEditor({ content });
+    onTestFinished(() => useComparisonCells.getState().clearSelection("cmp-1"));
+    const handleOf = (documentId: string, questionId: string) => ({
+      editor,
+      tableId: "cmp-1",
+      documentId,
+      questionId,
+      anchor: editor.view.dom,
+      mindId: "mind-1",
+    });
+    const serialize = (handle: ReturnType<typeof handleOf>) => {
+      const slice = comparisonCellCopySlice(handle);
+      if (!slice) throw new Error("Expected a comparison cell copy slice.");
+      const serialized = editor.view.serializeForClipboard(slice);
+      return {
+        rawHtml: serialized.dom.innerHTML,
+        shown: shownHtml(serialized.dom.innerHTML),
+        text: serialized.text,
+      };
+    };
+
+    // 1. Copying one cell of a walled row.
+    const secretQ1 = handleOf(secretDoc.id, "q1");
+    useComparisonCells.getState().select(secretQ1, "single");
+    const oneWalled = serialize(secretQ1);
+    for (const out of [oneWalled.rawHtml, oneWalled.shown, oneWalled.text]) {
+      expect(out).not.toContain("Secret profit");
+      expect(out).not.toContain("$914,200");
+      expect(out).not.toContain("Secret Ledger");
+      expect(out).not.toContain(secretDoc.id);
+      expect(out).not.toContain("p-secret");
+      expect(out).toContain("Kept inside its Folder");
+    }
+
+    // 2. Copying several cells spanning walled and open rows.
+    const openQ1 = handleOf(openDoc.id, "q1");
+    useComparisonCells.getState().select(secretQ1, "single");
+    useComparisonCells.getState().select(openQ1, "range");
+    const several = serialize(secretQ1);
+    for (const out of [several.rawHtml, several.shown, several.text]) {
+      expect(out).not.toContain("Secret profit");
+      expect(out).not.toContain("$914,200");
+      expect(out).not.toContain("Secret Ledger");
+      expect(out).not.toContain(secretDoc.id);
+      expect(out).toContain("Kept inside its Folder");
+      expect(out).toContain("Open revenue was $100,000");
+      expect(out).toContain("Open Report");
+    }
+
+    // 3. Copying all cells of the table.
+    useComparisonCells.getState().selectAll(secretQ1);
+    const all = serialize(secretQ1);
+    for (const out of [all.rawHtml, all.shown, all.text]) {
+      expect(out).not.toContain("Secret profit");
+      expect(out).not.toContain("Confidential margin 42%");
+      expect(out).not.toContain("$914,200");
+      expect(out).not.toContain("Secret Ledger");
+      expect(out).not.toContain(secretDoc.id);
+      expect(out).toContain("Kept inside its Folder");
+      expect(out).toContain("Open revenue was $100,000");
+      expect(out).toContain("Public margin 18%");
+    }
+
+    // 4. Missing Library state fails closed for every row.
+    storeState.library = null;
+    const unloaded = serialize(secretQ1);
+    for (const out of [unloaded.rawHtml, unloaded.shown, unloaded.text]) {
+      expect(out).not.toContain("Secret profit");
+      expect(out).not.toContain("Open revenue was $100,000");
+      expect(out).not.toContain("Public margin 18%");
+      expect(out).not.toContain("Open Report");
+      expect(out).toContain("Kept inside its Folder");
+    }
   });
 });
