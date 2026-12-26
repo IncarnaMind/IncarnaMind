@@ -41,6 +41,8 @@ export interface CheckDraw {
   narrow?: SingleSentenceCheckScope;
   /** Widens this draw's search scope to all shared Documents (within any work wall) (#4392). */
   allDocuments?: boolean;
+  /** When set, settles walled chart/figure/chip sentences as kept-inside before reading tasks. */
+  settleAgent?: string;
 }
 
 export interface CheckShare {
