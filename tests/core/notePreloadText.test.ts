@@ -2059,4 +2059,274 @@ describe("Send the Note's text with a request from it (#4852)", () => {
     blocks.delete(3, 1);
     expect(liveCaretWords(blocks, "d", 200)).toBe("");
   });
+
+  // protects=cursor words omit left-out cells and nested list items at any depth, unfound cursor words are never echoed, and a block with left-out parts is still recognised; fails_when=a left-out cell, nested list item, queued turn, or unfound cursor string enters the AI request
+  it("keeps left-out cells, nested list items, queued edits, and unfound cursor words out of the request", async () => {
+    const blocks = new Y.Doc().getXmlFragment("content");
+    const text = (words: string) => {
+      const run = new Y.XmlText();
+      run.insert(0, words);
+      return run;
+    };
+    const element = (
+      name: string,
+      children: (Y.XmlElement | Y.XmlText)[],
+      attrs: Record<string, unknown> = {},
+    ) => {
+      const made = new Y.XmlElement(name);
+      for (const [key, value] of Object.entries(attrs)) {
+        made.setAttribute(key, value as unknown as string);
+      }
+      made.insert(0, children);
+      return made;
+    };
+    const leftOutCell = element(
+      "tableCell",
+      [element("paragraph", [text("Hidden margin 99%")], { includeInContext: false })],
+      { includeInContext: false },
+    );
+    const openCell = element("tableCell", [element("paragraph", [text("Visible Q3 revenue")])]);
+    const tableBlock = element("table", [element("tableRow", [openCell, leftOutCell])], {
+      id: "tbl-1",
+    });
+    const nestedList = element(
+      "bulletList",
+      [
+        element("listItem", [
+          element("paragraph", [text("Parent open item")]),
+          element("bulletList", [
+            element(
+              "listItem",
+              [element("paragraph", [text("Nested secret item")], { includeInContext: false })],
+              { includeInContext: false },
+            ),
+            element("listItem", [element("paragraph", [text("Nested open item")])]),
+          ]),
+        ]),
+      ],
+      { id: "list-1" },
+    );
+    blocks.insert(0, [tableBlock, nestedList]);
+
+    // findCaretBlockId still recognises a Block that holds a left-out part.
+    expect(findCaretBlockId(blocks, "Visible Q3 revenue")).toBe("tbl-1");
+    expect(findCaretBlockId(blocks, "Parent open item Nested open item")).toBe("list-1");
+    expect(liveCaretWords(blocks, "tbl-1", 200)).toBe("Visible Q3 revenue");
+    expect(liveCaretWords(blocks, "tbl-1", 200)).not.toContain("Hidden margin");
+    expect(liveCaretWords(blocks, "list-1", 200)).toBe("Parent open item Nested open item");
+    expect(liveCaretWords(blocks, "list-1", 200)).not.toContain("Nested secret");
+
+    // End-to-end through askInNote: beside a left-out cell, nested list item, unfound cursor,
+    // and a cell left out while the turn waits in the queue.
+    let releaseTurn1: () => void = () => {};
+    let turn1Started: () => void = () => {};
+    const turn1StartedPromise = new Promise<void>((resolve) => {
+      turn1Started = resolve;
+    });
+    const turn1Gate = new Promise<void>((resolve) => {
+      releaseTurn1 = resolve;
+    });
+    let runIndex = 0;
+    const { core, folder, pairing, prompts, askAndWait } = await setupHarness(async () => {
+      runIndex += 1;
+      if (runIndex === 4) {
+        turn1Started();
+        await turn1Gate;
+      }
+      return { kind: "finished", reply: "Ok." };
+    });
+
+    const mind = await core.createMind({ title: "Cursor Privacy", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "table",
+        attrs: { id: "t-caret" },
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Open metric" }] }],
+              },
+              {
+                type: "tableCell",
+                attrs: { includeInContext: false },
+                content: [
+                  {
+                    type: "paragraph",
+                    attrs: { includeInContext: false },
+                    content: [{ type: "text", text: "Secret salary 888" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: "bulletList",
+        attrs: { id: "l-caret" },
+        content: [
+          {
+            type: "listItem",
+            content: [
+              { type: "paragraph", content: [{ type: "text", text: "Outer bullet" }] },
+              {
+                type: "bulletList",
+                content: [
+                  {
+                    type: "listItem",
+                    attrs: { includeInContext: false },
+                    content: [
+                      {
+                        type: "paragraph",
+                        attrs: { includeInContext: false },
+                        content: [{ type: "text", text: "Inner secret 777" }],
+                      },
+                    ],
+                  },
+                  {
+                    type: "listItem",
+                    content: [
+                      { type: "paragraph", content: [{ type: "text", text: "Inner open" }] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    await client.settled();
+
+    // 1. Cursor beside a left-out cell (and even if caller passed raw text): only open words go out.
+    await askAndWait({
+      mindId: mind.id,
+      pairingId: pairing.id,
+      conversationId: null,
+      words: "Summarize this table",
+      caret: "Open metric",
+    });
+    expect(prompts[0]).toContain("Open metric");
+    expect(prompts[0]).not.toContain("Secret salary 888");
+
+    // 2. Cursor in a nested list with a left-out inner item.
+    await askAndWait({
+      mindId: mind.id,
+      pairingId: pairing.id,
+      conversationId: null,
+      words: "Tighten this list",
+      caret: "Outer bullet Inner open",
+    });
+    expect(prompts[1]).toContain("Outer bullet Inner open");
+    expect(prompts[1]).not.toContain("Inner secret 777");
+
+    // 3. Words the core cannot find in the Note as it stands are never echoed.
+    await askAndWait({
+      mindId: mind.id,
+      pairingId: pairing.id,
+      conversationId: null,
+      words: "Check this",
+      caret: "Secret salary 888",
+    });
+    expect(prompts[2]).not.toContain("Secret salary 888");
+    expect(prompts[2]).not.toContain("The User's cursor is in the paragraph:");
+
+    // 4. Cell left out while a follow-up turn waits in the queue.
+    writeMind(client, [
+      {
+        type: "table",
+        attrs: { id: "t-queue" },
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Public line" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [{ type: "text", text: "Queued secret 666" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const started = await core.askInNote({
+      mindId: mind.id,
+      pairingId: pairing.id,
+      conversationId: null,
+      words: "First turn",
+    });
+    expect(started.kind).toBe("started");
+    await turn1StartedPromise;
+
+    const queued = await core.askInNote({
+      mindId: mind.id,
+      pairingId: pairing.id,
+      conversationId: started.kind === "started" ? started.conversationId : undefined,
+      words: "Second turn with queued cursor",
+      caret: "Public line Queued secret 666",
+    });
+    expect(queued.kind).toBe("sent");
+
+    // User leaves out the second cell before the queued turn delivers.
+    writeMind(client, [
+      {
+        type: "table",
+        attrs: { id: "t-queue" },
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Public line" }] }],
+              },
+              {
+                type: "tableCell",
+                attrs: { includeInContext: false },
+                content: [
+                  {
+                    type: "paragraph",
+                    attrs: { includeInContext: false },
+                    content: [{ type: "text", text: "Queued secret 666" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const queuedDone = new Promise<void>((resolve) => {
+      const off = core.on("agents.noteTurn", (event) => {
+        if (queued.kind === "sent" && event.turnId === queued.turnId && event.state === "landed") {
+          off();
+          resolve();
+        }
+      });
+    });
+    releaseTurn1();
+    await queuedDone;
+
+    const queuedPrompt = prompts[4] ?? "";
+    expect(queuedPrompt).toContain("Public line");
+    expect(queuedPrompt).not.toContain("Queued secret 666");
+    await core.close();
+  });
 });
