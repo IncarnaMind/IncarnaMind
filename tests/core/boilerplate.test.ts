@@ -1,5 +1,6 @@
-import { describe, expect, test } from "vitest";
-import { stripBoilerplate } from "../../src/core/documents/boilerplate";
+import { describe, expect, test, vi } from "vitest";
+import { stripBoilerplate, wordsAlone } from "../../src/core/documents/boilerplate";
+import * as text from "../../src/shared/text";
 
 /** Body lines that differ from page to page in their words, not only their numbers. */
 const BODIES = [
@@ -17,7 +18,177 @@ const BODIES = [
   "Charts give heights above datum.",
 ];
 
+const wholeWords = (written: string) =>
+  ` ${(
+    text
+      .normaliseText(written)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  ).join(" ")} `;
+
 describe("Running headers, footers and page numbers", () => {
+  test("compares running lines as whole-text normalisation does across seeded text", () => {
+    const seed = 0x5247;
+    console.info(`Running-line text seed: ${seed}`);
+    let state = seed;
+    const next = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state;
+    };
+    const alphabet = [
+      "a",
+      "B",
+      "é",
+      "“",
+      "”",
+      "’",
+      "–",
+      "—",
+      "…",
+      "•",
+      "-",
+      "\u2010",
+      "\u2011",
+      "\u00ad",
+      "\u0000",
+      "Ａ",
+      "中",
+      "\n",
+      "\r",
+      " ",
+      "\u00a0",
+    ];
+    for (let index = 0; index < 8000; index++) {
+      const length = (next() >>> 8) % 80;
+      const written = Array.from({ length }, () => alphabet[(next() >>> 8) % alphabet.length]).join(
+        "",
+      );
+      expect(wordsAlone(written), `seed ${seed}, case ${index}: ${JSON.stringify(written)}`).toBe(
+        wholeWords(written),
+      );
+    }
+  });
+
+  test.each([
+    "inter-\nnational",
+    "inter‐\nnational",
+    "inter‑\nnational",
+    "inter—\nnational",
+    "中\n文",
+    "A\n\u00ad中",
+    "中\u0000\nB",
+  ])("keeps whole-text comparisons across an unsafe line break: %s", (written) => {
+    expect(wordsAlone(written)).toBe(wholeWords(written));
+  });
+
+  test("plain typography compares like normalisation, including at line breaks", () => {
+    const latin = Array.from({ length: 0x100 - 0xc0 }, (_, index) =>
+      String.fromCharCode(index + 0xc0),
+    ).filter((character) => /[\p{L}]/u.test(character));
+    const punctuation = ["‘", "’", "“", "”", "–", "—", "…", "•", "\u00a0"];
+    for (const character of [...latin, ...punctuation]) {
+      for (const written of [`A${character}b`, `A${character}\nb`, `A\n${character}b`]) {
+        expect(wordsAlone(written), JSON.stringify(written)).toBe(wholeWords(written));
+      }
+    }
+  });
+
+  test("handles ordinary typography without normalising the whole document", () => {
+    const bodies = Array.from(
+      { length: 4 },
+      (_, index) =>
+        `${index === 0 ? "Annual Report 2026 " : ""}${BODIES[index]} café “harbour” — • steady…`,
+    );
+    const pages = bodies.map((body, index) => ({
+      page: index + 1,
+      text: `Annual Report 2026\n${body}`,
+    }));
+    const normalize = vi.spyOn(text, "normaliseText");
+    try {
+      expect(stripBoilerplate(pages).map((page) => page.text)).toEqual(bodies);
+      expect(normalize).not.toHaveBeenCalledWith(bodies.join("\n"));
+    } finally {
+      normalize.mockRestore();
+    }
+  });
+
+  test("only normalises the line with an invisible character", () => {
+    const written = "First café — sentence.\nharbour\u00adside\nAnother “line”…";
+    const expected = wholeWords(written);
+    const normalize = vi.spyOn(text, "normaliseText");
+    try {
+      expect(wordsAlone(written)).toBe(expected);
+      expect(normalize).toHaveBeenCalledWith("harbour\u00adside");
+      expect(normalize).not.toHaveBeenCalledWith(written);
+    } finally {
+      normalize.mockRestore();
+    }
+  });
+
+  test("does not compare the whole body when only page numbers repeat", () => {
+    const bodies = BODIES.slice(0, 4).map((body) => `${body} Ａ`);
+    const pages = bodies.map((body, index) => ({
+      page: index + 1,
+      text: `${body}\nPage ${index + 1} of 4`,
+    }));
+    const normalize = vi.spyOn(text, "normaliseText");
+    try {
+      expect(stripBoilerplate(pages).map((page) => page.text)).toEqual(bodies);
+      expect(normalize).not.toHaveBeenCalledWith(bodies.join("\n"));
+    } finally {
+      normalize.mockRestore();
+    }
+  });
+
+  test("finds an ASCII running line already in a long body without normalising the whole body", () => {
+    const bodies = Array.from({ length: 4 }, (_, index) =>
+      `${index === 0 ? "Annual Report 2026 " : ""}${`Page ${index + 1} has its own harbour notes. `.repeat(12)}`.trimEnd(),
+    );
+    const pages = bodies.map((body, index) => ({
+      page: index + 1,
+      text: `Annual Report 2026\n${body}`,
+    }));
+    const normalize = vi.spyOn(text, "normaliseText");
+    try {
+      expect(stripBoilerplate(pages).map((page) => page.text)).toEqual(bodies);
+      expect(normalize).not.toHaveBeenCalledWith(bodies.join("\n"));
+    } finally {
+      normalize.mockRestore();
+    }
+  });
+
+  test.each([
+    "Annual Re-\nport 2026",
+    "Annual Re\u00adport 2026",
+    "Annual\u0000 Report 2026",
+    "Ａｎｎｕａｌ Ｒｅｐｏｒｔ ２０２６",
+  ])("recognises a running line already in the body after text normalisation: %s", (written) => {
+    const bodies = Array.from({ length: 4 }, (_, index) =>
+      `${index === 0 ? `${written} ` : ""}${`Page ${index + 1} has its own harbour notes. `.repeat(12)}`.trimEnd(),
+    );
+    const pages = bodies.map((body, index) => ({
+      page: index + 1,
+      text: `Annual Report 2026\n${body}`,
+    }));
+    expect(stripBoilerplate(pages).map((page) => page.text)).toEqual(bodies);
+  });
+
+  test.each(["Annual Re-Port 2026", "Annual Re-\nPort 2026"])(
+    "keeps a running line whose words differ from a hyphenated body: %s",
+    (written) => {
+      const bodies = Array.from({ length: 4 }, (_, index) =>
+        `${index === 0 ? `${written} ` : ""}${`Page ${index + 1} has its own harbour notes. `.repeat(12)}`.trimEnd(),
+      );
+      const pages = bodies.map((body, index) => ({
+        page: index + 1,
+        text: `Annual Report 2026\n${body}`,
+      }));
+      expect(stripBoilerplate(pages).map((page) => page.text)).toEqual([
+        `Annual Report 2026\n${bodies[0]}`,
+        ...bodies.slice(1),
+      ]);
+    },
+  );
   test("lines repeated at the edges of enough pages are read once, and page numbers not at all", () => {
     const pages = [1, 2, 3, 4].map((number) => ({
       page: number,
