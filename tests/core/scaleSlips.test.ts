@@ -356,6 +356,65 @@ describe("a “supported” on such a quote", () => {
     60_000,
   );
 
+  test.each([
+    [
+      "the sentence language beside an English caption",
+      "收入41.26亿美元。",
+      "Revenue was $412.6 million.",
+      "Revenue of the company from the sale of marine pumps and related services across the worldwide distribution network (USD million)",
+    ],
+    [
+      "a headcount beside a scaled amount",
+      "Revenue was $41.3 and headcount was 32,000 employees.",
+      "收入为4,130万美元，员工为3,200人。",
+      "USD million",
+    ],
+  ])(
+    "keeps checking %s",
+    async (_label, sentence, source, caption) => {
+      const paragraph = (text: string): JSONContent => ({
+        type: "paragraph",
+        attrs: { id: crypto.randomUUID() },
+        content: [{ type: "text", text }],
+      });
+      const cell = (text: string): JSONContent => ({
+        type: "tableCell",
+        attrs: { colspan: 1, rowspan: 1 },
+        content: [paragraph(text)],
+      });
+      const table: JSONContent = {
+        type: "table",
+        attrs: { id: crypto.randomUUID() },
+        content: [{ type: "tableRow", content: [cell(sentence)] }],
+      };
+      let reports = 0;
+      const checked = await checkOnOwnAi(
+        [paragraph(caption), table],
+        async (agent, given) => {
+          const found = await called(agent, "search", { query: source, cited: true });
+          const cite = (found.given.passages ?? [])
+            .map(({ text }) => citeOf(text, source))
+            .find(Boolean);
+          reports++;
+          return (given.sentences ?? []).map(({ n, text }) =>
+            text.includes(sentence)
+              ? {
+                  n,
+                  verdict: reports === 1 ? "supported" : "contradicted",
+                  cites: [cite],
+                  explanation: source,
+                }
+              : { n, verdict: "nothing to check" },
+          );
+        },
+        { "Report.md": source },
+      );
+      expect(reports).toBe(2);
+      expect(checked.states).toContain("contradicted");
+    },
+    60_000,
+  );
+
   test("never lands however often it is given, and ends Not checked", async () => {
     const { told, states, claims } = await answering("全年出货量为3,200万台。", SHIPPED, SHIPPED, [
       "supported",

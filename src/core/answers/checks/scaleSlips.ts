@@ -89,7 +89,7 @@ function amountsOf(text: string, stated: readonly StatedUnit[] = []): Amount[] {
   );
 }
 
-function amountsInTable(text: string, contexts: readonly string[]): Amount[] {
+function amountsInTable(amounts: readonly Amount[], contexts: readonly string[]): Amount[] {
   const stated = contexts.flatMap(scalesOf);
   if (stated.some((unit) => unit.except || unit.unplacedCurrency)) return [];
   if (new Set(stated.map((unit) => unit.scale)).size !== 1) return [];
@@ -97,7 +97,7 @@ function amountsInTable(text: string, contexts: readonly string[]): Amount[] {
   if (new Set(named.map((unit) => JSON.stringify(unit.unit))).size > 1) return [];
   const unit = named[0] ?? stated[0];
   if (!unit) return [];
-  return amountsOf(text).flatMap((amount) => {
+  return amounts.flatMap((amount) => {
     const figure = amount.figure;
     if (figure.scaleWord !== null || !sameKind(figure.unit, unit.unit)) return [];
     return [
@@ -197,21 +197,23 @@ export function scaleSlipOf(
   says: string | null,
   tableContext: readonly string[] = [],
 ): ScaleSlip | null {
-  if (
-    !quotes.some(({ quote }) => inDifferentLanguages(quote, [sentence, ...tableContext].join(" ")))
-  )
-    return null;
+  const languageText = /\p{L}/u.test(sentence) ? sentence : tableContext.join(" ");
+  if (!quotes.some(({ quote }) => inDifferentLanguages(quote, languageText))) return null;
   try {
     // A cell alone takes its scale from its table's heading, which isn't in its words.
     const raw = amountsOf(sentence);
     const inTable = raw.every(({ figure }) => figure.scaleWord === null)
-      ? amountsInTable(sentence, tableContext)
+      ? amountsInTable(raw, tableContext)
       : [];
     const unique = new Set(inTable.map(({ value }) => value));
-    const said = unique.size === 1 ? inTable : raw.filter(({ whole }) => whole);
+    const converted = new Set(inTable.map(({ unscaled }) => unscaled));
+    const said =
+      unique.size === 1
+        ? [...inTable, ...raw.filter((amount) => amount.whole && !converted.has(amount))]
+        : raw.filter(({ whole }) => whole);
     if (said.length === 0) return null;
     const read = quotes.map(({ quote, around }) => ({
-      foreign: inDifferentLanguages(quote, [sentence, ...tableContext].join(" ")),
+      foreign: inDifferentLanguages(quote, languageText),
       amounts: amountsOf(quote, scalesOf(`${quote}\n${around?.() ?? ""}`)),
     }));
     const quoted = read.flatMap(({ amounts }) => amounts);
