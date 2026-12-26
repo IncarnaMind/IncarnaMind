@@ -11,6 +11,7 @@ import {
   QUESTION_BLOCK,
   WORD_BLOCK_NODE,
 } from "../../src/core";
+import { FindInMind, findStateOf } from "../../src/renderer/src/editor/findInMind";
 import { openFootnoteOf } from "../../src/renderer/src/editor/footnoteSchema";
 import {
   cursorAtBlock,
@@ -195,7 +196,7 @@ describe("opening a Note search hit at its Block (#5248)", () => {
     const host = document.body.appendChild(document.createElement("div"));
     const editor = new Editor({
       element: host,
-      extensions: [...noteExtensions(), NoteTabs],
+      extensions: [...noteExtensions(), NoteTabs, FindInMind],
       content: {
         type: "doc",
         content: [
@@ -264,19 +265,31 @@ describe("opening a Note search hit at its Block (#5248)", () => {
     expect(cursorAtBlock(editor, "tab-2", "Appendix")).toBe(true);
     expect(noteTabsOf(editor.state).open).toBe(1);
 
-    // Text hit opens its tab and selects/marks the matched words.
+    // Text hit opens its tab, places a collapsed caret at the match (so ⌘K still opens Search),
+    // and marks the matched words with Find's highlight decoration.
     expect(cursorAtBlock(editor, "p-1", "First")).toBe(true);
-    openNoteTab(editor, 0);
     expect(noteTabsOf(editor.state).open).toBe(0);
-    expect(
-      editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to),
-    ).toBe("First");
+    expect(editor.state.selection.empty).toBe(true);
+    const firstMark = findStateOf(editor).marked;
+    expect(firstMark && editor.state.doc.textBetween(firstMark.from, firstMark.to)).toBe("First");
+    expect(editor.state.selection.from).toBe(firstMark?.from);
 
     expect(cursorAtBlock(editor, "p-2", "Rotterdam")).toBe(true);
     expect(noteTabsOf(editor.state).open).toBe(1);
+    expect(editor.state.selection.empty).toBe(true);
+    const rotterdamMark = findStateOf(editor).marked;
     expect(
-      editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to),
+      rotterdamMark && editor.state.doc.textBetween(rotterdamMark.from, rotterdamMark.to),
     ).toBe("Rotterdam");
+    expect(host.querySelector(".find-match--current")?.textContent).toBe("Rotterdam");
+
+    // Moving the cursor away clears the temporary mark.
+    editor.view.dispatch(
+      editor.state.tr.setSelection(
+        TextSelection.create(editor.state.doc, (rotterdamMark?.from ?? 1) - 1),
+      ),
+    );
+    expect(findStateOf(editor).marked).toBeNull();
 
     // Footnote hit opens the footnote.
     expect(cursorAtBlock(editor, "p-2", "Schiphol")).toBe(true);

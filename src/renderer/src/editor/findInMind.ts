@@ -16,6 +16,8 @@ export interface FindState {
   matches: readonly FindMatch[];
   /** The match the next and previous steps start from; -1 with none. */
   current: number;
+  /** A single jump-to match marked from ⌘K until the User edits or moves away (#5248). */
+  marked?: FindMatch | null;
 }
 
 const KEY = new PluginKey<FindState>("findInMind");
@@ -82,7 +84,14 @@ type FindMeta =
   | { query: string; options?: FindOptions }
   | { step: 1 | -1 }
   | { at: number }
+  | { mark: FindMatch }
   | { clear: true };
+
+/** Meta key for marking a single matched stretch on a transaction without opening Find. */
+export const markFoundMeta = (match: FindMatch): [PluginKey<FindState>, FindMeta] => [
+  KEY,
+  { mark: match },
+];
 
 /**
  * Find in the Mind (#115): the matches of a query are marked in the text, one
@@ -98,12 +107,16 @@ export const FindInMind = Extension.create({
       new Plugin<FindState>({
         key: KEY,
         state: {
-          init: () => ({ query: "", options: {}, matches: [], current: -1 }),
+          init: () => ({ query: "", options: {}, matches: [], current: -1, marked: null }),
           apply(tr, state, _old, editorState) {
             const meta = tr.getMeta(KEY) as FindMeta | undefined;
             const hidden = myNotesHidden(editorState);
-            if (meta && "clear" in meta)
-              return { query: "", options: {}, matches: [], current: -1 };
+            if (meta && "clear" in meta) {
+              return { query: "", options: {}, matches: [], current: -1, marked: null };
+            }
+            if (meta && "mark" in meta) {
+              return { query: "", options: {}, matches: [], current: -1, marked: meta.mark };
+            }
             if (meta && "query" in meta) {
               const options = meta.options ?? state.options;
               const matches = findMatches(tr.doc, meta.query, options, hidden);
@@ -112,6 +125,7 @@ export const FindInMind = Extension.create({
                 options,
                 matches,
                 current: matches.length > 0 ? 0 : -1,
+                marked: null,
               };
             }
             if (meta && "step" in meta) {
@@ -124,6 +138,12 @@ export const FindInMind = Extension.create({
               const at = Math.min(Math.max(meta.at, 0), state.matches.length - 1);
               return { ...state, current: at };
             }
+            if (state.marked) {
+              const { from, to } = tr.selection;
+              const movedAway =
+                tr.selectionSet && (from < state.marked.from || to > state.marked.to);
+              if (tr.docChanged || movedAway) return { ...state, marked: null };
+            }
             if ((!tr.docChanged && !myNotesToggled(tr)) || state.query === "") return state;
             const kept = state.matches[state.current];
             const matches = findMatches(tr.doc, state.query, state.options, hidden);
@@ -133,13 +153,29 @@ export const FindInMind = Extension.create({
               options: state.options,
               matches,
               current: stayAt(matches, from, state.current),
+              marked: null,
             };
           },
         },
         props: {
           decorations(editorState) {
             const state = KEY.getState(editorState);
-            if (!state || state.matches.length === 0) return DecorationSet.empty;
+            if (!state) return DecorationSet.empty;
+            if (state.matches.length === 0) {
+              const marked = state.marked;
+              if (!marked) return DecorationSet.empty;
+              const size = editorState.doc.content.size;
+              return DecorationSet.create(
+                editorState.doc,
+                marked.parts
+                  .filter((part) => part.from >= 0 && part.to <= size && part.to > part.from)
+                  .map((part) =>
+                    Decoration.inline(part.from, part.to, {
+                      class: "find-match find-match--current",
+                    }),
+                  ),
+              );
+            }
             // Replace all can leave 10,000 matches: draw a bounded stretch of them, and the current
             // one wherever it is, so the editor stays responsive; the count still names them all.
             const shown: { match: (typeof state.matches)[number]; index: number }[] = [];

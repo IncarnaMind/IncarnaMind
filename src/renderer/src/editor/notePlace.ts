@@ -8,10 +8,10 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import { ANSWER_BLOCK, BLOCK_ID_ATTRIBUTE, NOTE_TAB_NODE, QUESTION_BLOCK } from "../../../core/api";
 import { findBlock } from "./blockCommands";
+import { markFoundMeta } from "./findInMind";
 import { findMatchesInBlock, footnoteAt } from "./findInMindMatch";
 import { openFootnote } from "./footnoteSchema";
 import { noteTabsOf, openNoteTab, openTabAt } from "./noteTabs";
-import { keepMenuClosed } from "./selectionDismissal";
 
 /** Where something goes in: it replaces `from`–`to` (an empty line), or goes in at `from` when they are equal. */
 export interface NotePlace {
@@ -98,9 +98,12 @@ export function cursorAtBlock(editor: Editor, blockId: string, mark?: string): b
       openFootnote(editor, fn.id);
       return true;
     }
-    keepMenuClosed(editor, hit.from, hit.to);
+    const [key, meta] = markFoundMeta(hit);
     view.dispatch(
-      state.tr.setSelection(TextSelection.create(state.doc, hit.from, hit.to)).scrollIntoView(),
+      state.tr
+        .setSelection(TextSelection.create(state.doc, hit.from))
+        .setMeta(key, meta)
+        .scrollIntoView(),
     );
     view.focus();
     return true;
