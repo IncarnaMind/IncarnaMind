@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentClient, AgentSettings } from "../../../../core/api";
 import { refreshClaudeCodeInstallAvailability } from "../../claudeCodeInstall";
 import { core } from "../../core";
@@ -33,6 +33,7 @@ export function useAgentsRead(): AgentsRead {
   const [clientsFailed, setClientsFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [switchShown, setSwitchShown] = useState(false);
+  const listSeq = useRef(0);
   if (
     !switchShown &&
     settings &&
@@ -55,15 +56,18 @@ export function useAgentsRead(): AgentsRead {
     );
   }, []);
   const list = useCallback((refresh = false) => {
+    const seq = ++listSeq.current;
     setRefreshing(true);
     core.listAgentClients(refresh ? { refresh: true } : undefined).then(
       (next) => {
+        if (seq !== listSeq.current) return;
         setClients(next);
         setClientsFailed(false);
         setRefreshing(false);
         if (refresh) refreshClaudeCodeInstallAvailability();
       },
       (failure: unknown) => {
+        if (seq !== listSeq.current) return;
         console.error("Couldn't list the agents to connect for Settings › AI:", failure);
         setClients((shown) => shown ?? []);
         setClientsFailed(true);

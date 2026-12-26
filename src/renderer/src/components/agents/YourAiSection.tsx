@@ -318,7 +318,7 @@ export function YourAiSection({
         testId="agents-connected"
         title={t("setupPage.ai.title")}
         action={
-          <span className="flex items-center gap-3">
+          <>
             <RepairAll
               ids={externalConnected
                 .filter((pairing) => repair.needs?.has(pairing.id))
@@ -332,7 +332,7 @@ export function YourAiSection({
                 onRefresh={() => (refreshClients ?? retry)()}
               />
             )}
-          </span>
+          </>
         }
       >
         <div className="flex flex-col gap-3">

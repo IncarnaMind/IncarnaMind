@@ -729,6 +729,7 @@ function heard(event: NoteTurnEvent): void {
     ...(event.endedAtAsk && { endedAtAsk: true }),
     held: event.held,
     ...(event.reading !== undefined && { reading: event.reading }),
+    ...(was?.turnId === event.turnId && was.unsent && { unsent: true as const }),
     ...(stopState.shouldKeepStopping(was, event, startedBy) && { stopping: true as const }),
     asked: keptAsked,
   };
@@ -1028,6 +1029,7 @@ export async function askInNote(
       putConversation(conversationId, {
         ...current,
         ...(stopping && { stopping }),
+        ...(base.unsent && { unsent: true as const }),
         asked: recordedAsked,
       });
       if (stopping) void core.stopInNote(conversationId);
