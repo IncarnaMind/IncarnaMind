@@ -263,3 +263,65 @@ export function sheetNames(rows: Rows, ranges: readonly string[], csv: boolean):
   });
   return { tables, headingCells, rowLabels };
 }
+
+const cleanLabel = (text: string): string =>
+  text
+    .replace(/[\]\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * Row label and column heading of a cell on a sheet ("Venue, September"), for cell-note marks.
+ * Returns undefined when the sheet has neither for that cell.
+ */
+export function cellContextReader(sheet: { cells: readonly Cell[]; merges: readonly string[] }) {
+  const rows = new Map<number, Cell[]>();
+  for (const cell of sheet.cells) {
+    const list = rows.get(cell.row);
+    if (list) list.push(cell);
+    else rows.set(cell.row, [cell]);
+  }
+  for (const list of rows.values()) list.sort((a, b) => a.column - b.column);
+  const names = sheetNames(rows, sheet.merges, false);
+  const firstRow = [...rows.keys()].sort((a, b) => a - b)[0];
+  return (ref: string): string | undefined => {
+    const pos = parseCellRef(ref);
+    if (!pos) return undefined;
+    const rowCells = rows.get(pos.row) ?? [];
+    const leftCell = rowCells.find((cell) => cell.column < pos.column && cleanLabel(cell.value));
+    const mergedRow = !leftCell
+      ? names.rowLabels.find(
+          (each) => each.top <= pos.row && pos.row <= each.bottom && each.cell.column < pos.column,
+        )?.cell
+      : undefined;
+    const rowLabel = cleanLabel(leftCell?.value ?? mergedRow?.value ?? "");
+    const table = [...names.tables].reverse().find((each) => each.from <= pos.row);
+    let colLabel = "";
+    if (table && !table.headings.includes(pos.row)) {
+      for (const headingRow of [...table.headings].reverse()) {
+        const hit = names.headingCells
+          .get(headingRow)
+          ?.find((cell) => cell.column === pos.column && cleanLabel(cell.value));
+        if (hit) {
+          colLabel = cleanLabel(hit.value);
+          break;
+        }
+      }
+      if (
+        !colLabel &&
+        table.headings.length === 0 &&
+        firstRow !== undefined &&
+        firstRow < pos.row
+      ) {
+        const top = rows
+          .get(firstRow)
+          ?.find((cell) => cell.column === pos.column && !isFigure(cell));
+        if (top) colLabel = cleanLabel(top.value);
+      }
+    }
+    const parts = [rowLabel, colLabel].filter(
+      (each, at, all) => each !== "" && all.indexOf(each) === at,
+    );
+    return parts.length > 0 ? parts.join(", ").slice(0, 100) : undefined;
+  };
+}

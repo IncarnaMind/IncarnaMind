@@ -25,6 +25,11 @@ import { formatTime } from "./dates";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
 import { LIST_NUMBER_END } from "./listNumbers";
+import {
+  commentAt,
+  parseLocationComment as parseComment,
+  formatLocationComment as withComment,
+} from "./locationComments";
 import type { TextRange } from "./quoteMatch";
 import { parseRowsLocation, rowsCited } from "./rowsCited";
 import { formatSectionHeading } from "./sectionLabels";
@@ -102,9 +107,13 @@ export function parseLocation(value: unknown): CitationLocation | null {
         to,
         ...(printed ? { printed } : {}),
         ...(lines ? { lines } : {}),
+        ...parseComment(location.comment),
       });
     }
     case "slide":
+      return isCount(from) && isCount(to) && to >= from
+        ? withArea({ kind, from, to, ...parseComment(location.comment) })
+        : null;
     case "lines":
       return isCount(from) && isCount(to) && to >= from ? withArea({ kind, from, to }) : null;
     case "time": {
@@ -127,11 +136,6 @@ export function parseLocation(value: unknown): CitationLocation | null {
       return parsed ? withArea(parsed) : null;
     }
     case "section": {
-      const comment = location.comment;
-      const author =
-        typeof comment === "object" && comment !== null
-          ? (comment as Record<string, unknown>).author
-          : undefined;
       const paragraphs =
         typeof location.paragraphs === "object" && location.paragraphs !== null
           ? (location.paragraphs as Record<string, unknown>)
@@ -141,9 +145,7 @@ export function parseLocation(value: unknown): CitationLocation | null {
         heading: typeof location.heading === "string" ? location.heading : null,
         ...(location.start === true ? { start: true } : {}),
         ...(location.notes === true ? { notes: true } : {}),
-        ...(author !== undefined
-          ? { comment: { author: typeof author === "string" && author ? author : null } }
-          : {}),
+        ...parseComment(location.comment),
         ...(paragraphs &&
         isCount(paragraphs.from) &&
         isCount(paragraphs.to) &&
@@ -253,14 +255,19 @@ export function formatLocation(
         });
       }
       const page = t("location.page", { range: span(from, to) });
-      return location.lines
+      const placed = location.lines
         ? `${page} · ${t(location.lines.to !== location.lines.from ? "location.lines.other" : "location.lines.one", { range: span(location.lines.from, location.lines.to) })}`
         : page;
+      return withComment(placed, location.comment, t);
     }
     case "slide":
-      return t(location.to !== location.from ? "location.slide.other" : "location.slide.one", {
-        range: span(location.from, location.to),
-      });
+      return withComment(
+        t(location.to !== location.from ? "location.slide.other" : "location.slide.one", {
+          range: span(location.from, location.to),
+        }),
+        location.comment,
+        t,
+      );
     case "rows": {
       const range = span(location.from, location.to);
       const plural = location.to !== location.from;
@@ -315,10 +322,7 @@ export function formatLocation(
           { range: span(paragraphs.from, paragraphs.to) },
         );
       }
-      if (!comment) return section ?? "";
-      return comment.author
-        ? after("location.section.comment", "location.comment", { author: comment.author })
-        : after("location.section.comment.anonymous", "location.comment.anonymous", {});
+      return withComment(section, comment, t);
     }
     case "properties":
       return t("location.properties");
@@ -365,6 +369,7 @@ export const englishLocation = (location: CitationLocation, wording: SpeakerWord
           to: location.to,
           ...(location.lines ? { lines: location.lines } : {}),
           ...(location.lines && location.printed ? { printed: location.printed } : {}),
+          ...(location.comment ? { comment: location.comment } : {}),
         }
       : location,
     english,
@@ -472,21 +477,6 @@ function partsByUnit(
   return parts;
 }
 
-/**
- * The Word comment a section's text has at `offset`, by its author (see
- * `UnitLabel.comments`); null when the offset is in the section's own text.
- */
-function commentAt(unit: UnitText, offset: number): { author: string | null } | null {
-  for (const anchor of anchorsOf(unit)) {
-    if (anchor.start > offset || offset >= anchor.end || !anchor.target.startsWith("comment")) {
-      continue;
-    }
-    const comment = unit.label?.comments?.find((each) => each.target === anchor.target);
-    return { author: comment?.author ?? null };
-  }
-  return null;
-}
-
 // A Word, Markdown, RTF or HTML file with no headings has no place but its paragraphs (#3657).
 function numbersParagraphs({ label }: UnitText): boolean {
   if (label?.paragraphs) return true;
@@ -576,14 +566,22 @@ export function locationOf(
     return from <= to ? { from, to } : whole;
   };
   switch (kind) {
-    case "slide":
-      return first.page === null || last.page === null
-        ? null
-        : { kind, from: first.page, to: last.page };
+    case "slide": {
+      if (first.page === null || last.page === null) return null;
+      const comment = parts[0] ? commentAt(units[parts[0].unit] ?? first, parts[0].start) : null;
+      return { kind, from: first.page, to: last.page, ...(comment && { comment }) };
+    }
     case "page": {
       if (first.page === null || last.page === null) return null;
       const printed = printedNames(first, last);
-      return { kind, from: first.page, to: last.page, ...(printed && { printed }) };
+      const comment = parts[0] ? commentAt(units[parts[0].unit] ?? first, parts[0].start) : null;
+      return {
+        kind,
+        from: first.page,
+        to: last.page,
+        ...(printed && { printed }),
+        ...(comment && { comment }),
+      };
     }
     case "text":
       return null;
@@ -669,7 +667,8 @@ export type RequestedLocation =
  * English or Chinese (", comment by Reviewer", "，王丽华 的批注"): the
  * section alone names the Unit (#76).
  */
-const A_COMMENT = /\s*(?:[,，;(]\s*(?:a\s+)?comment(?:\s+by\b.*)?|[,，]\s*[^,，]*批注)\)?$/iu;
+const A_COMMENT =
+  /\s*(?:[,，;(]\s*(?:a\s+)?comment(?:\s+(?:by|on)\b.*)?|[,，]\s*[^,，]*批注)\)?$/iu;
 
 /** What a web page's Location adds after its section: ", ¶ 3", "，第 3 段" (#261), ", figure 2", "，图 2". */
 const A_PARAGRAPH =
@@ -701,12 +700,13 @@ export function parseRequestedLocation(input: string): RequestedLocation | null 
       .trim();
   }
   if (!text) return null;
-  let match = new RegExp(String.raw`^(?:pp?\.?|pages?)\s*${RANGE}$`, "i").exec(text);
+  const bare = text.replace(A_COMMENT, "").trim();
+  let match = new RegExp(String.raw`^(?:pp?\.?|pages?)\s*${RANGE}$`, "i").exec(bare);
   if (match) return { kind: "page", ...range(match[1], match[2]) };
   match = new RegExp(
     String.raw`^slides?\s*${RANGE}(?:\s*[(,]?\s*(?:speaker\s+)?notes\)?)?$`,
     "i",
-  ).exec(text);
+  ).exec(bare);
   if (match) return { kind: "slide", ...range(match[1], match[2]) };
   match = new RegExp(String.raw`^lines?\s*${RANGE}$`, "i").exec(text);
   if (match) return { kind: "lines", ...range(match[1], match[2]) };

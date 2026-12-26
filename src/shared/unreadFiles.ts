@@ -19,8 +19,26 @@ import {
 } from "../core/api";
 import { isRecord } from "../core/errors";
 import type { MessageKey, MessageParams } from "./i18n";
+import {
+  cloneUnreadParts,
+  encodingDisplayName,
+  parseUnreadParts,
+  partsOf,
+  sheetsUnreadOf,
+  unreadOfParts,
+  unreadPartsText,
+} from "./unreadParts";
 import { UNREAD_REASON_KEYS, unreadReasonText } from "./unreadReasons";
 import { verificationOf } from "./verification";
+
+export {
+  encodingDisplayName,
+  parseUnreadParts,
+  partsOf,
+  sheetsUnreadOf,
+  unreadOfParts,
+  unreadPartsText,
+};
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -94,119 +112,6 @@ export function failureExtension(
 
 const REASONS = Object.keys(UNREAD_REASON_KEYS) as UnreadReason[];
 
-const withThousandSeparators = (number: number) =>
-  String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-
-/** Names as a line lists them: each quoted, at most a few, then how many more. */
-function namesText(names: readonly string[], t: Translate): string {
-  const shown = names.slice(0, NAMED_PARTS).map((name) => `“${name}”`);
-  const more = names.length - shown.length;
-  return [...shown, ...(more > 0 ? [t("unread.more", { count: more })] : [])].join(
-    t("unread.parts.names.separator"),
-  );
-}
-
-/** A line names at most this many attached or embedded files, then counts the rest. */
-const NAMED_PARTS = 3;
-
-/** Human-readable display name for a stored text encoding label (#4032). */
-const ENCODING_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  "utf-8": "UTF-8",
-  "utf-16le": "UTF-16LE",
-  "utf-16be": "UTF-16BE",
-  gb18030: "GB18030",
-  shift_jis: "Shift-JIS",
-  big5: "Big5",
-  "euc-jp": "EUC-JP",
-  "euc-kr": "EUC-KR",
-  "windows-1250": "Windows-1250",
-  "windows-1251": "Windows-1251",
-  "windows-1252": "Windows-1252",
-  "windows-1253": "Windows-1253",
-  "windows-1254": "Windows-1254",
-  "windows-1255": "Windows-1255",
-  "windows-1256": "Windows-1256",
-  "windows-1257": "Windows-1257",
-  "windows-1258": "Windows-1258",
-  "windows-874": "Windows-874",
-  "iso-8859-15": "ISO-8859-15",
-  "koi8-r": "KOI8-R",
-};
-
-export function encodingDisplayName(encoding: string): string {
-  return ENCODING_DISPLAY_NAMES[encoding.toLowerCase()] ?? encoding.toUpperCase();
-}
-
-/**
- * What of a Document wasn't read: a workbook's hidden sheets and the sheets its rows were cut
- * short in, named (#740); a text's unreadable characters or uncertain encoding, and a PDF's
- * attached files and a Word file's embedded ones (#4032).
- */
-export function unreadPartsText(
-  parts: UnreadParts,
-  t: Translate,
-  options?: { linked?: boolean },
-): string {
-  const segments: string[] = [];
-  if (parts.characters) {
-    segments.push(t(options?.linked ? "unread.parts.charactersLinked" : "unread.parts.characters"));
-  } else if (parts.encoding) {
-    segments.push(
-      t(options?.linked ? "unread.parts.encodingLinked" : "unread.parts.encoding", {
-        encoding: encodingDisplayName(parts.encoding),
-      }),
-    );
-  }
-  const attachments = parts.attachments ?? [];
-  if (attachments.length > 0) {
-    segments.push(
-      t(
-        attachments.length === 1
-          ? "unread.parts.attachments.one"
-          : "unread.parts.attachments.other",
-        { names: namesText(attachments, t) },
-      ),
-    );
-  }
-  const embedded = parts.embedded ?? [];
-  if (embedded.length > 0) {
-    segments.push(
-      t(embedded.length === 1 ? "unread.parts.embedded.one" : "unread.parts.embedded.other", {
-        names: namesText(embedded, t),
-      }),
-    );
-  }
-  if (parts.hiddenText) segments.push(t("unread.parts.hiddenText"));
-  if (parts.hiddenSheets.length > 0) {
-    segments.push(
-      t(
-        parts.hiddenSheets.length === 1
-          ? "unread.parts.hiddenNames.one"
-          : "unread.parts.hiddenNames.other",
-        {
-          names: parts.hiddenSheets
-            .map((name) => `“${name}”`)
-            .join(t("unread.parts.names.separator")),
-        },
-      ),
-    );
-  }
-  for (const each of parts.rowsCut) {
-    segments.push(
-      each.sheet === ""
-        ? t("unread.parts.rowsFile", { from: withThousandSeparators(each.from) })
-        : t("unread.parts.rows", { names: each.sheet, from: withThousandSeparators(each.from) }),
-    );
-  }
-  for (const sheet of parts.sheetsNotRead) {
-    segments.push(t("unread.parts.notRead", { names: sheet }));
-  }
-  for (const sheet of parts.damagedSheets ?? []) {
-    segments.push(t("unread.parts.damaged", { names: sheet }));
-  }
-  return segments.join(t("unread.parts.separator"));
-}
-
 /**
  * "Contract.doc: Format not read yet (.doc)…", as the list and the check record say it. A scan's
  * line says it is one, then what of it else wasn't read: the files attached to it (#4032).
@@ -225,63 +130,6 @@ export function unreadFileText(
         : why;
   return `${file.name}${t("unread.file.reason", { reason })}`;
 }
-
-/** A stored UnreadParts, or null when there is none or it isn't one. */
-export function parseUnreadParts(json: string | null): UnreadParts | null {
-  if (json === null) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(json);
-  } catch {
-    return null;
-  }
-  const parts = partsOf(value);
-  return parts && unreadOfParts(parts) ? parts : null;
-}
-
-/** An UnreadParts a Mind's check kept, or one read from storage; null when it isn't one. */
-export function partsOf(value: unknown): UnreadParts | null {
-  if (!isRecord(value)) return null;
-  const names = (list: unknown): string[] | null =>
-    Array.isArray(list) && list.every((each) => typeof each === "string") ? list : null;
-  const hiddenSheets = names(value.hiddenSheets);
-  const sheetsNotRead = names(value.sheetsNotRead);
-  const rowsCut = Array.isArray(value.rowsCut)
-    ? value.rowsCut.flatMap((each): { sheet: string; from: number }[] =>
-        isRecord(each) &&
-        typeof each.sheet === "string" &&
-        typeof each.from === "number" &&
-        Number.isInteger(each.from) &&
-        each.from >= 1
-          ? [{ sheet: each.sheet, from: each.from }]
-          : [],
-      )
-    : null;
-  if (!hiddenSheets || !sheetsNotRead || !rowsCut) return null;
-  const attachments = names(value.attachments);
-  const embedded = names(value.embedded);
-  const damagedSheets = names(value.damagedSheets);
-  const encoding =
-    typeof value.encoding === "string" && value.encoding !== "" ? value.encoding : undefined;
-  return {
-    hiddenSheets,
-    rowsCut,
-    sheetsNotRead,
-    ...(damagedSheets && damagedSheets.length > 0 && { damagedSheets }),
-    ...(value.characters === true && { characters: true as const }),
-    ...(encoding && { encoding }),
-    ...(attachments && attachments.length > 0 && { attachments }),
-    ...(embedded && embedded.length > 0 && { embedded }),
-    ...(value.hiddenText === true && { hiddenText: true as const }),
-  };
-}
-
-/** Whether a workbook said some of its sheets or rows weren't read (#740). */
-export const sheetsUnreadOf = (parts: UnreadParts): boolean =>
-  parts.hiddenSheets.length > 0 ||
-  parts.rowsCut.length > 0 ||
-  parts.sheetsNotRead.length > 0 ||
-  (parts.damagedSheets?.length ?? 0) > 0;
 
 /** A Document's unread parts once an earlier reading's text is kept: no encoding, its characters unsure (#4032). */
 export function keptReadingParts({ encoding: _encoding, ...parts }: UnreadParts): UnreadParts {
@@ -305,15 +153,6 @@ export function requiredSheetsOf(
   const withRows = sheets.filter((each) => !each.empty).map((each) => each.name);
   return [...new Set([...withRows, ...(parts?.damagedSheets ?? [])])];
 }
-
-/** Whether a Document said some of it wasn't read (#740, #4032). */
-export const unreadOfParts = (parts: UnreadParts): boolean =>
-  sheetsUnreadOf(parts) ||
-  parts.characters === true ||
-  (typeof parts.encoding === "string" && parts.encoding !== "") ||
-  (parts.attachments?.length ?? 0) > 0 ||
-  (parts.embedded?.length ?? 0) > 0 ||
-  parts.hiddenText === true;
 
 export { unreadPartsCounts } from "./unreadPartsCounts";
 
@@ -393,19 +232,7 @@ export function recordCheckUnread(
         extension,
         documentId,
         pages: [...pages],
-        ...(parts && {
-          parts: {
-            hiddenSheets: [...parts.hiddenSheets],
-            rowsCut: parts.rowsCut.map((each) => ({ ...each })),
-            sheetsNotRead: [...parts.sheetsNotRead],
-            ...(parts.damagedSheets && { damagedSheets: [...parts.damagedSheets] }),
-            ...(parts.characters && { characters: true }),
-            ...(parts.encoding && { encoding: parts.encoding }),
-            ...(parts.attachments && { attachments: [...parts.attachments] }),
-            ...(parts.embedded && { embedded: [...parts.embedded] }),
-            ...(parts.hiddenText && { hiddenText: true }),
-          },
-        }),
+        ...(parts && { parts: cloneUnreadParts(parts) }),
         ...(linked && { linked: true }),
       })),
     );

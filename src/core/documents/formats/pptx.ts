@@ -19,18 +19,12 @@ import {
   hasTypedLabels,
   paragraphs,
   placeholderType,
-  textBoxesIn,
 } from "./drawingText";
 import type { ShownImage } from "./drawnPicture";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { chartText as readChartText } from "./officeChart";
-import {
-  mainRootOf,
-  OfficePackage,
-  type Relationship,
-  type Relationships,
-  relationshipOfType,
-} from "./officePackage";
+import { mainRootOf, OfficePackage, type Relationship, type Relationships } from "./officePackage";
+import { appendSlideComments, readSlideComments, readSlideNotes } from "./pptxComments";
 import {
   groupPlacing,
   numberAttr,
@@ -44,7 +38,6 @@ import { child, descendants, elements, parseXml, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
 
 const REL_SLIDE = "/slide";
-const REL_NOTES = "/notesSlide";
 const REL_IMAGE = "/image";
 const REL_CHART = "/chart";
 
@@ -110,6 +103,8 @@ interface Collected {
   diagrams: { relIds: XmlElement; block: string[] }[];
   /** Charts of the kinds PowerPoint 2016 added (waterfall, funnel…), which aren't read. */
   newerCharts: number;
+  /** Whether any slide footer placeholder held text (left unread). */
+  hasFooter: boolean;
   /** Each box in the file's order: which of the lists above it is, and where it sits. */
   boxes: { kind: SlideBox["kind"]; at: number; place: Rect | null }[];
 }
@@ -162,6 +157,7 @@ function collect(
         const lines = paragraphs(txBody);
         if (lines.length === 0) break;
         const type = placeholderType(shape);
+        if (type === "ftr" && /[\p{L}\p{N}]/u.test(lines.join(" "))) into.hasFooter = true;
         if (type === "sldNum" || type === "dt" || type === "ftr") break;
         const place = placeOf(shape, placing);
         if ((type === "title" || type === "ctrTitle") && into.title === null) {
@@ -244,6 +240,8 @@ export interface PptxResult {
   slides: SlideOutline[];
   /** Relationships parts that couldn't be read; the rest was read without what they name. */
   unreadable: string[];
+  /** Whether any slide had non-empty footer text (left unread). */
+  unreadFooters?: true;
 }
 
 export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
@@ -276,8 +274,10 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
     .filter((rel): rel is Relationship => rel?.type.endsWith(REL_SLIDE) ?? false)
     .map((rel) => rel.target);
 
+  const commentAuthors = await readSlideComments.authors(pkg, presentationRels);
   const units: TextUnit[] = [];
   const slides: SlideOutline[] = [];
+  let hasUnreadFooters = false;
   for (const [index, part] of slideParts.entries()) {
     const number = index + 1;
     const xml = await zip.readText(part);
@@ -292,9 +292,13 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       charts: [],
       diagrams: [],
       newerCharts: 0,
+      hasFooter: false,
       boxes: [],
     };
-    if (tree) collect(tree, rels, collected);
+    if (tree) {
+      collect(tree, rels, collected);
+      hasUnreadFooters ||= collected.hasFooter;
+    }
     for (const { relIds, block } of collected.diagrams)
       block.push(...(await diagramLines(zip, relIds, rels)));
     for (const rows of collected.tables) {
@@ -326,19 +330,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       }
     }
 
-    const notesRel = relationshipOfType(rels, REL_NOTES);
-    const notes: string[] = [];
-    let notesBoxes = 0;
-    if (notesRel) {
-      const notesXml = await zip.readText(notesRel.target);
-      const notesTree = notesXml && descendants(parseXml(notesXml), "p:spTree")[0];
-      if (notesTree) notesBoxes = textBoxesIn(notesTree);
-      for (const shape of notesTree ? descendants(notesTree, "p:sp") : []) {
-        if (placeholderType(shape) !== "body") continue;
-        const txBody = child(shape, "p:txBody");
-        if (txBody) notes.push(...paragraphs(txBody));
-      }
-    }
+    const { notes, notesBoxes } = await readSlideNotes(zip, rels);
 
     const builder = new UnitBuilder();
     if (collected.title) builder.add(collected.title, "title");
@@ -362,7 +354,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       if (image.alt && !FILE_NAME.test(image.alt)) builder.add(image.alt, `image${at + 1}`);
     });
     if (notes.length) builder.add(notes.join("\n"), "notes", "\n\n");
-
+    const slideComments = await appendSlideComments(builder, pkg, rels, commentAuthors);
     const hidden = root?.attrs.show === "0";
     const tables = collected.tables.flatMap(
       (rows) =>
@@ -378,22 +370,21 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
         ...(collected.title ? { title: collected.title } : {}),
         ...(hidden ? { hidden } : {}),
         ...(tables.length > 0 ? { tables } : {}),
+        ...(slideComments.length > 0 ? { comments: slideComments } : {}),
       },
       text: builder.text,
       anchors: builder.anchors,
     });
-    const linesOf = (kind: SlideBox["kind"], at: number): string[] => {
-      switch (kind) {
-        case "title":
-          return collected.title ? [collected.title] : [];
-        case "text":
-          return collected.blocks[at] ?? [];
-        case "table":
-          return (collected.tables[at] ?? []).map((row) => row.cells.join(" | "));
-        case "chart":
-          return (charts[at] ?? "").split("\n").filter(Boolean);
-      }
-    };
+    const linesOf = (kind: SlideBox["kind"], at: number): string[] =>
+      kind === "title"
+        ? collected.title
+          ? [collected.title]
+          : []
+        : kind === "text"
+          ? (collected.blocks[at] ?? [])
+          : kind === "table"
+            ? (collected.tables[at] ?? []).map((row) => row.cells.join(" | "))
+            : (charts[at] ?? "").split("\n").filter(Boolean);
     slides.push({
       number,
       hidden,
@@ -410,7 +401,12 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       unread: { charts: collected.newerCharts + typedCharts, textBoxes: notesBoxes },
     });
   }
-  return { units, slides, unreadable: pkg.unreadable };
+  return {
+    units,
+    slides,
+    unreadable: pkg.unreadable,
+    ...(hasUnreadFooters && { unreadFooters: true as const }),
+  };
 }
 
 /** The largest image the outline shows, in bytes. */

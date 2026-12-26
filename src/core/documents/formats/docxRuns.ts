@@ -14,6 +14,8 @@ export interface RunMarks {
   starts: string[];
   /** The drawings and older pictures in it. */
   drawings?: XmlElement[];
+  /** Chart relationship ids (`c:chart/@r:id`) inside drawings in this paragraph. */
+  charts?: string[];
   /** Its text boxes, which are lines of their own; read in place where there is no list for them. */
   boxes?: XmlElement[];
   /** The fields open where it is read: whether the words there are a field's code or its result. */
@@ -129,6 +131,11 @@ export function runText(
         marks.drawings?.push(element);
         text += runText(element, marks, raisedStyles);
         break;
+      case "chart": {
+        const id = element.attrs["r:id"];
+        if (id) marks.charts?.push(id);
+        break;
+      }
       default:
         // r, hyperlink, ins, smartTag, fldSimple, sdtContent, …
         text += runText(element, marks, raisedStyles);

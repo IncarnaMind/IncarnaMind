@@ -250,7 +250,7 @@ describe.each(LANGUAGES)("a Word file with hidden text, $language", (words) => {
       })
       .toEqual([
         { processing_version: PROCESSING_VERSION, metadata_version: METADATA_VERSION },
-        { processing_version: 44, metadata_version: METADATA_VERSION },
+        { processing_version: PROCESSING_VERSION, metadata_version: METADATA_VERSION },
         { processing_version: PROCESSING_VERSION, metadata_version: METADATA_VERSION },
       ]);
     await waitForProcessing(third, [hiding.id, whole.id]);
