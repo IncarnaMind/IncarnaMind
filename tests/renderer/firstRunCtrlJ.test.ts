@@ -48,6 +48,7 @@ const CHATGPT: AgentPairing = {
 };
 
 const workspaceGate = deferred<void>();
+let workspaceMounts = 0;
 let pendingAllAgents: Promise<AgentPairing[]> | null = null;
 let pendingMindAgents: Promise<AgentPairing[]> | null = null;
 const askedCalls: unknown[] = [];
@@ -136,9 +137,14 @@ vi.mock("../../src/renderer/src/components/firstRun/YourAiStep", async () => {
 });
 vi.mock("../../src/renderer/src/Workspace", async () => {
   await workspaceGate.promise;
-  const { createElement } = await import("react");
+  const { createElement, useEffect } = await import("react");
   return {
-    Workspace: () => createElement("div", { "data-testid": "mock-workspace" }, "ready"),
+    Workspace: () => {
+      useEffect(() => {
+        workspaceMounts++;
+      }, []);
+      return createElement("div", { "data-testid": "mock-workspace" }, "ready");
+    },
   };
 });
 
@@ -231,6 +237,15 @@ test("SetupPage waits for Workspace to load before closing so Ctrl+J is never dr
     expect(container.querySelector('[data-testid="mock-workspace"]')).not.toBeNull();
   });
   expect(container.querySelector('[data-testid="first-run-setup"]')).toBeNull();
+
+  // Re-rendering App afterwards (e.g. an appearance change) keeps Workspace mounted without remounting.
+  const mountsBefore = workspaceMounts;
+  await act(async () => {
+    useAppStore.setState({
+      settings: { device: { motion: "reduced", appearance: "dark" } } as never,
+    });
+  });
+  expect(workspaceMounts).toBe(mountsBefore);
 });
 
 // protects=Ctrl+J pressed while the Note's askable agents are still loading waits for them and asks instead of doing nothing (#1741); fails_when=composer.focus is disabled or no-ops while byMind[mindId] is pending

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { showAppearance } from "./appearance";
 import { AppShell } from "./components/AppShell";
 import { FocusAfterSetup } from "./components/firstRun/FocusAfterSetup";
@@ -44,6 +44,7 @@ export function App() {
   useEffect(() => showAppearance(appearance), [appearance]);
 
   const [afterSetup, setAfterSetup] = useState(false);
+  const workspaceComponent = useRef<ComponentType | null>(null);
   useEffect(() => {
     if (setup) setAfterSetup(true);
     if (setup?.from === "work") void preloadWorkspace().catch(() => undefined);
@@ -71,18 +72,13 @@ export function App() {
       </p>
     );
   }
-  const LoadedWorkspace = workspaceLoadedNow();
-  if (LoadedWorkspace) {
-    return (
-      <>
-        <LoadedWorkspace />
-        {afterSetup && <FocusAfterSetup />}
-      </>
-    );
+  if (workspaceComponent.current === null) {
+    workspaceComponent.current = workspaceLoadedNow() ?? Workspace;
   }
+  const ActiveWorkspace = workspaceComponent.current;
   return (
     <Suspense fallback={<AppShell />}>
-      <Workspace />
+      <ActiveWorkspace />
       {afterSetup && <FocusAfterSetup />}
     </Suspense>
   );
