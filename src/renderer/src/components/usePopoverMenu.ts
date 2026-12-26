@@ -1,4 +1,3 @@
-import { computePosition, flip, offset, shift } from "@floating-ui/dom";
 import {
   type KeyboardEvent,
   type PointerEvent,
@@ -17,16 +16,27 @@ import {
   markPointerLast,
   openMenuFromRightClick,
   placeMenu,
+  placeSubmenu,
   wasPointerLast,
 } from "./popoverMenuPlace";
-import { isSlidingTo, onceRested, type Point } from "./submenuSlide";
+import {
+  closeSubmenusBut,
+  isCrossingToOther,
+  isStationaryShift,
+  markMenuMutated,
+  markSubmenuEntered,
+  menuPointerHandlers,
+  openSubmenus,
+  type Point,
+  recordApex,
+  registerSubmenuOpener,
+  stopMenuCrossing,
+} from "./submenuSlide";
 import { useFocusReturn } from "./useFocusReturn";
 import { usePlacedOnResize } from "./usePlacedOnResize";
 
 export { openMenuFromRightClick };
 
-const GAP_PX = 4;
-const EDGE_PX = 8;
 /** Menu items of every kind: plain, radio and checkbox. */
 const ITEMS = '[role^="menuitem"]';
 /** Letters typed this close together jump to a name; a pause starts a new one. */
@@ -126,23 +136,6 @@ function typedTo(
   return item;
 }
 
-function openSubmenus(menu: HTMLElement | null): { trigger: HTMLElement; submenu: HTMLElement }[] {
-  return Array.from(
-    menu?.querySelectorAll<HTMLButtonElement>('[aria-haspopup="menu"]') ?? [],
-  ).flatMap((trigger) => {
-    const submenu = trigger.popoverTargetElement;
-    return submenu instanceof HTMLElement && submenu.matches(":popover-open")
-      ? [{ trigger, submenu }]
-      : [];
-  });
-}
-
-function closeSubmenusBut(menu: HTMLElement | null, item: Element): void {
-  for (const { trigger, submenu } of openSubmenus(menu)) {
-    if (trigger !== item) submenu.hidePopover();
-  }
-}
-
 /**
  * Marks the item the browser focuses as the popover shows. Opened from the
  * keyboard, the menu renders just before it shows, when nothing in it can take
@@ -205,30 +198,21 @@ export function usePopoverMenu({
   const first = focus === "first";
   /** Whether the User has pressed a key or the pointer in the menu since it opened. */
   const touched = useRef(false);
-  const apex = useRef<Point | null>(null);
-  const crossing = useRef<{ row: Element; stop: () => void } | null>(null);
+  const pointer = useRef<ReturnType<typeof menuPointerHandlers> | null>(null);
+  if (!pointer.current) {
+    pointer.current = menuPointerHandlers(
+      () => menu.current,
+      () => {
+        touched.current = true;
+      },
+    );
+  }
   /** Where the User was when the menu opened, to give the focus back to. */
   const focusReturn = useFocusReturn();
   /** Esc asked for the focus back: it is given once the popover has closed (see `onToggle`). */
   const returnWanted = useRef(false);
   /** Opened by `show` with `quiet`: it takes no focus. */
   const quiet = useRef(false);
-
-  const stopCrossing = () => {
-    crossing.current?.stop();
-    crossing.current = null;
-  };
-  const keepWhileCrossing = (row: Element) => {
-    stopCrossing();
-    const stop = onceRested(() => {
-      crossing.current = null;
-      // The pointer may have reached the submenu since its last move over the menu.
-      for (const { submenu } of openSubmenus(menu.current)) {
-        if (!submenu.matches(":hover")) closeSubmenusBut(menu.current, row);
-      }
-    });
-    crossing.current = { row, stop };
-  };
 
   const place = useCallback(() => {
     const anchor = button.current;
@@ -250,10 +234,7 @@ export function usePopoverMenu({
   }, [open, openSeq, first, place]);
 
   useEffect(() => {
-    if (open) return;
-    apex.current = null;
-    crossing.current?.stop();
-    crossing.current = null;
+    if (!open) pointer.current?.reset();
   }, [open]);
 
   // Esc closes it even with nothing in it to take the focus, as a menu that says it has nothing
@@ -293,9 +274,15 @@ export function usePopoverMenu({
     const element = menu.current;
     if (!open || !element) return;
     const observer = new MutationObserver(() => {
+      markMenuMutated(element);
       if (element.matches(":popover-open")) fitMenuHeight(element);
       else place();
-      if (!touched.current && element.matches(":popover-open")) focusFirst(element, first);
+      if (
+        !touched.current &&
+        element.matches(":popover-open") &&
+        openSubmenus(element).length === 0
+      )
+        focusFirst(element, first);
     });
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
@@ -408,48 +395,9 @@ export function usePopoverMenu({
         focusFirst(menu.current, first);
       },
       onKeyDown,
-      onPointerDown: () => {
-        touched.current = true;
-      },
-      onPointerOver: (event: PointerEvent) => {
-        const item = event.target instanceof Element ? event.target.closest(ITEMS) : null;
-        if (!item) return;
-        const onItsWay = openSubmenus(menu.current).some(
-          ({ trigger, submenu }) =>
-            trigger !== item &&
-            apex.current !== null &&
-            isSlidingTo(
-              { x: event.clientX, y: event.clientY },
-              apex.current,
-              submenu.getBoundingClientRect(),
-            ),
-        );
-        if (onItsWay) keepWhileCrossing(item);
-        else {
-          stopCrossing();
-          closeSubmenusBut(menu.current, item);
-        }
-      },
-      onPointerMove: (event: PointerEvent) => {
-        const point = { x: event.clientX, y: event.clientY };
-        const item = event.target instanceof Element ? event.target.closest(ITEMS) : null;
-        const open = openSubmenus(menu.current);
-        if (open.some(({ trigger }) => trigger === item)) {
-          apex.current = point;
-          stopCrossing();
-        } else if (item && crossing.current) {
-          const onItsWay = open.some(
-            ({ submenu }) =>
-              apex.current !== null &&
-              isSlidingTo(point, apex.current, submenu.getBoundingClientRect()),
-          );
-          if (onItsWay) keepWhileCrossing(item);
-          else {
-            stopCrossing();
-            closeSubmenusBut(menu.current, item);
-          }
-        }
-      },
+      onPointerDown: (event: PointerEvent) => pointer.current?.onPointerDown(event),
+      onPointerOver: (event: PointerEvent) => pointer.current?.onPointerOver(event),
+      onPointerMove: (event: PointerEvent) => pointer.current?.onPointerMove(event),
     },
   };
 }
@@ -488,39 +436,50 @@ export function useSubmenu() {
     if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
   };
 
-  const placeBeside = () => {
-    const anchor = item.current;
-    const submenu = menu.current;
-    if (!anchor || !submenu) return;
-    void computePosition(anchor, submenu, {
-      placement: "right-start",
-      strategy: "fixed",
-      middleware: [
-        offset({ mainAxis: GAP_PX, crossAxis: -GAP_PX }),
-        flip(),
-        shift({ padding: EDGE_PX }),
-      ],
-    }).then(({ x, y }) => {
-      Object.assign(submenu.style, { left: `${x}px`, top: `${y}px` });
-    });
-  };
+  const placeBeside = () => placeSubmenu(item.current, menu.current);
 
   usePlacedOnResize(open, placeBeside);
+
+  const openerRef = useRef<(point?: Point) => void>(() => undefined);
+  openerRef.current = (point) => {
+    markPointerLast();
+    show(false);
+    const trigger = item.current;
+    const host = trigger?.closest<HTMLElement>('[role="menu"]');
+    if (host && trigger && point) recordApex(host, trigger, point);
+  };
+  const unregister = useRef<(() => void) | null>(null);
+  const itemRef = useCallback((node: HTMLButtonElement | null) => {
+    unregister.current?.();
+    unregister.current = null;
+    item.current = node;
+    if (node) unregister.current = registerSubmenuOpener(node, (point) => openerRef.current(point));
+  }, []);
 
   return {
     open,
     close: hide,
     itemProps: {
-      ref: item,
+      ref: itemRef,
       role: "menuitem" as const,
       "aria-haspopup": "menu" as const,
       "aria-expanded": open,
       popoverTarget: id,
       // Shown already by the pointer coming onto it, a click mustn't close it again.
       popoverTargetAction: "show" as const,
-      onPointerEnter: () => {
+      onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
+        const trigger = item.current;
+        const host = trigger?.closest<HTMLElement>('[role="menu"]') ?? null;
+        const point = { x: event.clientX, y: event.clientY };
+        if (
+          host &&
+          trigger &&
+          (isStationaryShift(host, point) || isCrossingToOther(host, trigger, point))
+        )
+          return;
         markPointerLast();
         show(false);
+        if (host && trigger) recordApex(host, trigger, point);
       },
       onKeyDown: (event: KeyboardEvent) => {
         if (event.key !== "ArrowRight" && event.key !== "Enter" && event.key !== " ") return;
@@ -532,12 +491,16 @@ export function useSubmenu() {
       ref: menu,
       id,
       popover: "auto" as const,
+      onPointerEnter: () => {
+        markSubmenuEntered(item.current?.closest<HTMLElement>('[role="menu"]') ?? null);
+      },
       onBeforeToggle: (event: ToggleEvent<HTMLDivElement>) => {
         setOpen(event.newState === "open");
         if (event.newState === "open") {
           menu.current?.toggleAttribute("data-pointer-open", wasPointerLast());
           placeBeside();
         } else {
+          stopMenuCrossing(item.current?.closest<HTMLElement>('[role="menu"]') ?? null);
           const skip = skipExit.current;
           skipExit.current = false;
           if (!skip && menu.current) exit(menu.current, {});
