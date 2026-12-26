@@ -1,6 +1,6 @@
 import { SIMPLIFIED } from "../../shared/hanVariants";
 import { joinUnits, locationOf, quoteInUnits } from "../../shared/locations";
-import { cleanQuote } from "../../shared/quotedSpans";
+import { hasPictureText, ownPart } from "../../shared/pictureText";
 import {
   findQuote,
   type MatchOptions,
@@ -9,21 +9,14 @@ import {
 } from "../../shared/quoteMatch";
 import { foldRadicals } from "../../shared/text";
 import { sameRun } from "../../shared/units";
-import {
-  type AnnotationAnchor,
-  type CitedSelection,
-  MAX_CITED_PAGES,
-  type SelectedPart,
-} from "../api";
+import { MAX_CITED_PAGES, type SelectedPart } from "../api";
 import { BOILERPLATE_PARAMETERS } from "../documents/boilerplate";
 import type { PageText } from "../documents/passages";
-import { type Matching, matchingOf } from "./citations";
-import type { RecheckDocuments } from "./recheckDocuments";
+import type { Matching } from "./citations";
 
 export const CONTEXT_LENGTHS = [60, 24, 8] as const;
 export const MOST_PLACES = 50;
 const PLACES_WINDOW = 20_000;
-const AROUND = 80;
 const HAS_CJK = /[\u3400-\u9fff\uf900-\ufaff]/u;
 const NON_WORD = /[^\p{L}\p{N}]+/gu;
 
@@ -61,10 +54,9 @@ export const isShortQuote = (text: string): boolean => {
   return k.length < (HAS_CJK.test(k) ? 10 : 24);
 };
 
-export const isStrongSide = (text: string, fullEdge = false): boolean => {
+export const isStrongSide = (text: string): boolean => {
   const k = keyOf(text, false);
-  const cjk = HAS_CJK.test(k);
-  return k.length >= (fullEdge ? (cjk ? 3 : 6) : cjk ? 6 : 16);
+  return k.length >= (HAS_CJK.test(k) ? 6 : 16);
 };
 
 export function uniquePlace(places: readonly MatchPlace[]): MatchPlace | null {
@@ -97,8 +89,7 @@ export function shortOnOldUnits(
   return null;
 }
 
-/** Pre-indexed flat word key over all units so whole-document re-anchoring only parses candidate windows. */
-export function buildFlatIndex(units: readonly PageText[], lostLigatures: boolean) {
+function indexFlat(units: readonly PageText[], lostLigatures: boolean) {
   const starts: number[] = [];
   let flat = "";
   for (const unit of units) {
@@ -133,6 +124,18 @@ export function buildFlatIndex(units: readonly PageText[], lostLigatures: boolea
   };
 }
 
+/** Pre-indexed flat word key over all units so whole-document re-anchoring only parses candidate windows. */
+export function buildFlatIndex(units: readonly PageText[], lostLigatures: boolean) {
+  const full = indexFlat(units, lostLigatures);
+  if (!units.some(hasPictureText)) return full;
+  const own = indexFlat(units.map(ownPart), lostLigatures);
+  return (probe: string): [number, number][] | null => {
+    const a = own(probe);
+    const b = full(probe);
+    return a && b ? [...a, ...b] : null;
+  };
+}
+
 function placesOf(text: string, quote: string, options: MatchOptions): TextRange[][] {
   const places: TextRange[][] = [];
   const overlap = quote.length * 2 + 200;
@@ -149,14 +152,15 @@ function placesOf(text: string, quote: string, options: MatchOptions): TextRange
   return places;
 }
 
-export function matchesInSlice(
-  among: readonly PageText[],
+function matchesInJoined(
+  searched: readonly PageText[],
+  original: readonly PageText[],
   text: string,
   before: string,
   after: string,
   options: MatchOptions,
 ): MatchPlace[] {
-  const { text: joined, starts } = joinUnits(among);
+  const { text: joined, starts } = joinUnits(searched);
   const spans = placesOf(joined, `${before}${text}${after}`, options);
   const results: MatchPlace[] = [];
   for (const span of spans) {
@@ -178,20 +182,34 @@ export function matchesInSlice(
     }
     const pStart = place[0]?.start ?? 0;
     const pEnd = place.at(-1)?.end ?? 0;
-    const first = among.findIndex(
+    const first = searched.findIndex(
       (unit, index) => (starts[index] ?? 0) + unit.text.length > pStart,
     );
-    const last = among.findLastIndex((_, index) => (starts[index] ?? 0) < pEnd);
+    const last = searched.findLastIndex((_, index) => (starts[index] ?? 0) < pEnd);
     if (first < 0 || last < first) continue;
-    const covered = among.slice(first, last + 1);
+    const covered = original.slice(first, last + 1);
     const whole = covered[0]?.kind === "text";
     if (!whole) {
       if (covered.length > MAX_CITED_PAGES) continue;
       const [u0, u1] = covered;
       if (u0 && u1 && (u0.page === null || u1.page !== u0.page + 1 || !sameRun(u0, u1))) continue;
     }
-    const offset = starts[first] ?? 0;
-    const found = place.map((range) => ({ start: range.start - offset, end: range.end - offset }));
+    const { starts: origStarts } = joinUnits(covered);
+    const found =
+      searched === original
+        ? place.map((r) => ({
+            start: r.start - (starts[first] ?? 0),
+            end: r.end - (starts[first] ?? 0),
+          }))
+        : place.flatMap((range) =>
+            covered.flatMap((_, k) => {
+              const base = starts[first + k] ?? 0;
+              const from = Math.max(range.start, base);
+              const to = Math.min(range.end, base + (searched[first + k]?.text.length ?? 0));
+              const shift = (origStarts[k] ?? 0) - base;
+              return from < to ? [{ start: from + shift, end: to + shift }] : [];
+            }),
+          );
     results.push({
       covered,
       found,
@@ -201,6 +219,20 @@ export function matchesInSlice(
     });
   }
   return results;
+}
+
+export function matchesInSlice(
+  among: readonly PageText[],
+  text: string,
+  before: string,
+  after: string,
+  options: MatchOptions,
+): MatchPlace[] {
+  if (among.some(hasPictureText)) {
+    const own = matchesInJoined(among.map(ownPart), among, text, before, after, options);
+    if (own.length > 0) return own;
+  }
+  return matchesInJoined(among, among, text, before, after, options);
 }
 
 export function withoutRunningLines(
@@ -248,57 +280,4 @@ export function unitAround(
     if (on.length === 1) return on[0];
   }
   return undefined;
-}
-
-/** Shifts a moved highlight's stored anchor onto its new unit(s), leaving unfound anchors untouched. */
-export function movedAnchor(
-  anchor: AnnotationAnchor,
-  pageFrom: number | null,
-  pageTo: number | null,
-): AnnotationAnchor {
-  if (pageFrom === null) return anchor;
-  const to = pageTo ?? pageFrom;
-  const known = anchor.parts.flatMap((part) => (part.unit === null ? [] : [part.unit]));
-  const minUnit = known.length > 0 ? Math.min(...known) : null;
-  let changed = false;
-  const parts = anchor.parts.map((part) => {
-    if (part.unit === null || minUnit === null) return part;
-    const shifted = Math.min(to, Math.max(pageFrom, part.unit + (pageFrom - minUnit)));
-    if (shifted === part.unit) return part;
-    changed = true;
-    return { ...part, unit: shifted };
-  });
-  const unitChanged = anchor.unit !== undefined && anchor.unit !== pageFrom;
-  if (!changed && !unitChanged) return anchor;
-  return {
-    ...anchor,
-    parts,
-    ...(anchor.unit !== undefined && { unit: pageFrom }),
-  };
-}
-
-/** Captures surrounding words from the matched unit(s) when a newly created highlight lacks them. */
-export function captureSelectionAround(
-  documents: RecheckDocuments,
-  documentId: string,
-  cited: CitedSelection,
-  parts: readonly SelectedPart[],
-  around: { before?: string; after?: string } | undefined,
-): { before?: string; after?: string } | undefined {
-  if (parts.length === 0 || cited.contentHash === null || cited.quote.trim() === "") return around;
-  const hasBefore = (parts[0]?.before ?? around?.before ?? "") !== "";
-  const hasAfter = (parts.at(-1)?.after ?? around?.after ?? "") !== "";
-  if (hasBefore && hasAfter) return around;
-  const covered = documents.pageTexts(documentId, cited.contentHash, cited.pageFrom, cited.pageTo);
-  if (covered.length === 0) return around;
-  const matching = matchingOf(covered);
-  const found = quoteInUnits(covered, cleanQuote(cited.quote), { ...matching, unique: true });
-  if (!found || found.length === 0) return around;
-  const joined = joinUnits(covered).text;
-  const start = found[0]?.start ?? 0;
-  const end = found.at(-1)?.end ?? 0;
-  const before = hasBefore ? around?.before : joined.slice(Math.max(0, start - AROUND), start);
-  const after = hasAfter ? around?.after : joined.slice(end, end + AROUND);
-  if (!before && !after) return around;
-  return { ...(before ? { before } : {}), ...(after ? { after } : {}) };
 }

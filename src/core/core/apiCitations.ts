@@ -1,7 +1,7 @@
 import { parseQuotedWords, quoteNotAtItsPlace } from "../../shared/citations";
 import { parseLocation } from "../../shared/locations";
 import { citeSelection } from "../answers/citations";
-import { captureSelectionAround } from "../answers/selectionIndex";
+import { captureSelectionAround } from "../answers/selectionAnchor";
 import type { AnnotationColour } from "../api";
 import { parseCheckedDocument, passageResult } from "../documents/evidence";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";

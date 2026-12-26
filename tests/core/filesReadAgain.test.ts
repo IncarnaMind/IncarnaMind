@@ -879,4 +879,60 @@ describe("a Library read again", () => {
       colour: "blue",
     });
   });
+
+  // protects=a missing highlight that gains a positive restatement on a same-bytes reread is checked again and returns; fails_when=restateAnnotations updates the quote and anchor while leaving missing=1 and the same content_hash so reanchor skips it
+  test("a missing highlight that gains a positive restatement on a same-bytes reread returns", async () => {
+    const dataDir = await createTempDataFolder();
+    const path = join(await createSourceFolder(), "Ferries.xlsx");
+    const stamp = "1899-12-30 14:03:00";
+    await writeFile(
+      path,
+      timetable("Ferries", [
+        ["Ferry", "Leaves"],
+        ["Northern Star", time(14, 3)],
+      ]),
+    );
+    const first = opened(startCore(dataDir));
+    const [document] = (await addAndProcess(first, [path])) as [Document];
+    first.close();
+
+    asReadBefore(dataDir, document, { "\t14:03": `\t${stamp}` });
+    readAgainFrom(dataDir, document, PROCESSING_VERSION);
+    const second = opened(startCore(dataDir));
+    const highlight = await second.createAnnotation({
+      documentId: document.id,
+      parts: [{ unit: null, text: stamp, before: "Northern Star\t" }],
+      colour: "yellow",
+      note: "Check departure.",
+    });
+    expect(highlight).toMatchObject({ missing: false, quote: stamp });
+    second.close();
+
+    // Mark the highlight missing on the same version (as an earlier left-out reread leaves it).
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        `UPDATE document_annotations
+           SET passage_id = NULL, check_state = 'not-found', check_reason = 'quote-not-on-pages', missing = 1
+         WHERE id = ?`,
+        [highlight.id],
+      );
+    } finally {
+      db.close();
+    }
+
+    // Trigger a same-bytes reread that restates 1899-12-30 14:03:00 -> 14:03.
+    readAgainFrom(dataDir, document, EARLIER_VERSION);
+    const third = opened(startCore(dataDir));
+    await waitForProcessing(third, [document.id]);
+
+    const [recovered] = await third.listAnnotations(document.id);
+    expect(recovered).toMatchObject({
+      id: highlight.id,
+      missing: false,
+      check: "found",
+      quote: "14:03",
+      note: "Check departure.",
+    });
+  });
 });

@@ -6,11 +6,12 @@
 
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { describe, expect, test } from "vitest";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
 import type { Core, Document } from "../../src/core";
 import { reanchorSelections } from "../../src/core/answers/reanchorSelection";
 import type { PageText } from "../../src/core/documents/passages";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -20,6 +21,8 @@ import {
 } from "../helpers/documents";
 import { docxOf, xlsxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
+import { tableLines } from "../helpers/picturedFiles";
+import { pictureReader } from "../helpers/pictureReader";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
 
 const MARKDOWN = `# Costs
@@ -1331,6 +1334,77 @@ describe("annotations", () => {
     }
   });
 
+  // protects=a cross-page highlight survives picture words read on the first page when a cover page is inserted; fails_when=matchesInSlice joins picture OCR between the two pages' own text and marks the highlight missing
+  test("a cross-page highlight moves with its pages even when the first page has picture words", async () => {
+    const dataDir = await createTempDataFolder();
+    const { adapters } = pictureReader(tableLines([["Figure 1", "Harbour chart"]]));
+    const core = startCore(dataDir, adapters);
+    try {
+      const sources = await createSourceFolder();
+      const jpeg = readFileSync(join(__dirname, "../fixtures/scans/en-small.jpg"));
+      const firstHalf = "The dredge spoil shall be deposited beyond the outer marker";
+      const secondHalf = "and surveyed within fourteen days of completion.";
+      const pictured = {
+        lines: [firstHalf],
+        scan: jpeg,
+        scanAt: [384, 216, 72, 400] as [number, number, number, number],
+      };
+      const path = await writeSourceFile(
+        sources,
+        "PicturedSpan.pdf",
+        buildPdf([{ lines: ["Intro page."] }, { lines: [firstHalf] }, { lines: [secondHalf] }]),
+      );
+      const [document] = await addAndProcess(core, [path]);
+      if (!document) throw new Error("Missing pictured span doc.");
+
+      const span = await core.createAnnotation({
+        documentId: document.id,
+        parts: [
+          { unit: 2, text: firstHalf },
+          { unit: 3, text: secondHalf },
+        ],
+        colour: "pink",
+        note: "Across pictured page.",
+      });
+      expect(span).toMatchObject({ missing: false, pageFrom: 2, pageTo: 3 });
+
+      await writeFile(
+        path,
+        buildPdf([
+          { lines: ["Cover."] },
+          { lines: ["Intro page."] },
+          pictured,
+          { lines: [secondHalf] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [document.id]);
+      await vi.waitFor(
+        () =>
+          expect(
+            queryDatabase<{ pictures_read: string | null }>(
+              dataDir,
+              "SELECT pictures_read FROM documents WHERE id = ?",
+              [document.id],
+            )[0]?.pictures_read,
+          ).toContain("PP-OCR"),
+        15_000,
+      );
+
+      const [moved] = await core.listAnnotations(document.id);
+      expect(moved).toMatchObject({
+        id: span.id,
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+        pageTo: 4,
+        note: "Across pictured page.",
+      });
+    } finally {
+      core.close();
+    }
+  }, 30_000);
+
   // protects=a drawn region with words moves to the words' new page at the same area while a picture region without words stays on its page number; fails_when=a word region stays behind or loses its area, or a picture region shifts pages
   test("a drawn region with words follows them at the same place, while a picture region stays on its page", async () => {
     const core = startCore(await createTempDataFolder());
@@ -1794,6 +1868,14 @@ describe("annotations", () => {
         unit: 2,
         text: "3 months",
         note: "Deposit term",
+      },
+      {
+        name: "page-edge short quote changed, same short edge on another page",
+        before: [intro, { lines: ["5% rent due."] }, { lines: ["5% rent due."] }],
+        after: [intro, { lines: ["7% rent due."] }, { lines: ["5% rent due."] }],
+        unit: 2,
+        text: "5%",
+        note: "Edge rate",
       },
     ];
 

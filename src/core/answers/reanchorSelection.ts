@@ -7,6 +7,7 @@ import type { AnnotationAnchor, CitedArea, CitedSelection, SelectedPart } from "
 import type { PageText } from "../documents/passages";
 import { type CheckResult, matchingOf, type PageRange, unsureWordsCovered } from "./citations";
 import type { RecheckDocuments } from "./recheckDocuments";
+import { movedAnchor } from "./selectionAnchor";
 import {
   buildFlatIndex,
   CONTEXT_LENGTHS,
@@ -17,7 +18,6 @@ import {
   type MatchPlace,
   MOST_PLACES,
   matchesInSlice,
-  movedAnchor,
   shortOnOldUnits,
   uniquePlace,
   unitAround,
@@ -217,7 +217,7 @@ export function reanchorSelections(
             places = [byBefore];
           else if (byAfter && !byBefore) places = [byAfter];
         }
-      } else if (!short || isStrongSide(before || after, full)) {
+      } else if (!short || isStrongSide(before || after)) {
         places = findAcross(text, before, after);
       }
       if (places.length === 0) continue;

@@ -113,34 +113,25 @@ export function restateAnnotations(
         row.quote !== ""
       ) {
         const anchor = JSON.parse(row.anchor) as AnnotationAnchor;
-        const oldBefore = anchor.parts[0]?.before ?? "";
-        const oldAfter = anchor.parts.at(-1)?.after ?? "";
+        const oldBefore = anchor.parts[0]?.before ?? anchor.around?.before ?? "";
+        const oldAfter = anchor.parts.at(-1)?.after ?? anchor.around?.after ?? "";
         if (anchor.parts.length > 0 && (oldBefore !== "" || oldAfter !== "")) {
-          const whole = joinUnits(
-            pages.filter(
-              ({ page }) =>
-                row.page_from === null ||
-                (page !== null && page >= row.page_from && page <= (row.page_to ?? row.page_from)),
-            ),
-          ).text;
+          const parts = partsAt(pages, {
+            quote: row.quote,
+            pageFrom: row.page_from,
+            pageTo: row.page_to,
+            location,
+          });
           if (
-            (oldBefore !== "" && !whole.includes(oldBefore)) ||
-            (oldAfter !== "" && !whole.includes(oldAfter))
+            parts.length > 0 &&
+            (parts[0]?.before !== oldBefore || parts.at(-1)?.after !== oldAfter)
           ) {
-            const parts = partsAt(pages, {
-              quote: row.quote,
-              pageFrom: row.page_from,
-              pageTo: row.page_to,
-              location,
-            });
-            if (parts.length > 0) {
-              db.run("UPDATE document_annotations SET anchor = ?, updated_at = ? WHERE seq = ?", [
-                JSON.stringify({ ...anchor, parts }),
-                at,
-                BigInt(row.seq),
-              ]);
-              moved = true;
-            }
+            db.run("UPDATE document_annotations SET anchor = ?, updated_at = ? WHERE seq = ?", [
+              JSON.stringify({ ...anchor, parts }),
+              at,
+              BigInt(row.seq),
+            ]);
+            moved = true;
           }
         }
       }
@@ -149,9 +140,10 @@ export function restateAnnotations(
     const { now } = found;
     const anchor = row.anchor === null ? null : (JSON.parse(row.anchor) as AnnotationAnchor);
     const parts = partsAt(pages, now);
+    const clearHash = row.missing !== 0 && row.source === "user";
     db.run(
       `UPDATE document_annotations SET quote = ?, page_from = ?, page_to = ?, location = ?,
-         anchor = ?, updated_at = ? WHERE seq = ?`,
+         anchor = ?,${clearHash ? " content_hash = NULL," : ""} updated_at = ? WHERE seq = ?`,
       [
         now.quote,
         unitOf(now.pageFrom),
