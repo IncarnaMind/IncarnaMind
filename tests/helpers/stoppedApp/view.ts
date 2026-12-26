@@ -371,10 +371,10 @@ export function rowsIn({ places }: Pick<World, "places">): Record<string, number
     // Shadow tables (`*_idx`, `*_data`) count SQLite's FTS5 B-tree pages, which vary with when a
     // start stopped and how segments merged; `*_docsize` counts indexed rows instead.
     const tables = db.all<{ name: string; deletes: number }>(
-      `SELECT name, EXISTS (SELECT 1 FROM pragma_table_info(name) WHERE name = 'deleted_at') AS deletes
-       FROM pragma_table_list
-       WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%'
-       ORDER BY name`,
+      `SELECT t.name, EXISTS (SELECT 1 FROM pragma_table_info(t.name) WHERE name = 'deleted_at') AS deletes
+       FROM pragma_table_list t
+       WHERE t.schema = 'main' AND t.type = 'table' AND t.name NOT LIKE 'sqlite_%'
+       ORDER BY t.name`,
     );
     const counts: [string, number][] = tables.map(({ name, deletes }) => [
       name,
