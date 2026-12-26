@@ -10,7 +10,7 @@ import {
 import { useViewerHandle } from "../commands/handles";
 import { clearFindHighlights, showFindHighlights } from "./findHighlights";
 import { findInText } from "./findText";
-import { type LineAnchors, useLineAnchor } from "./lineAnchors";
+import { type LineAnchors, scrollTranscriptTo, useLineAnchor } from "./lineAnchors";
 import type { PartRow } from "./transcriptTurnRows";
 
 export interface TranscriptFindMatch {
@@ -173,11 +173,7 @@ export function useTranscriptFind({
     const scroller = container.current;
     if (!scroller) return;
     onNavigate();
-    const rect = shown.range.getBoundingClientRect();
-    const view = scroller.getBoundingClientRect();
-    if (rect.top < view.top + 48 || rect.bottom > view.bottom - 48) {
-      scroller.scrollTop += rect.top - view.top - view.height / 3;
-    }
+    scrollTranscriptTo(scroller, shown.range, shown.line, true);
   }, [paint, open, matches, bounded, navSeq, list, container, onNavigate]);
 
   useEffect(() => () => clearFindHighlights(owner), [owner]);

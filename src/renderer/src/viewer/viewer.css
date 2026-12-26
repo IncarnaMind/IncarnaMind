@@ -419,6 +419,8 @@
    */
   .transcript-turn {
     @apply relative -mx-2 grid-cols-[var(--transcript-time)_minmax(0,1fr)_auto] rounded-sm px-2;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 76px;
   }
   /*
    * The action stands level with the line the pointer rests on, moved down to it by its top

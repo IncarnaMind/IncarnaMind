@@ -134,3 +134,25 @@ export function useLineAnchor(anchors: LineAnchors, phase: AnchorPhase, put: () 
   latest.current = put;
   useLayoutEffect(() => anchors.register(phase, () => latest.current()), [anchors, phase]);
 }
+
+/**
+ * Scrolls `scroller` so `target` sits a third down the viewport, even when `element` lives in an
+ * off-screen `content-visibility: auto` turn whose inner range rect is zero before scrolling.
+ */
+export function scrollTranscriptTo(
+  scroller: HTMLElement,
+  target: { getBoundingClientRect(): DOMRect },
+  element: Element,
+  onlyIfOutside = false,
+): void {
+  const view = scroller.getBoundingClientRect();
+  let rect = target.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) {
+    const box = (element.closest("[data-turn]") ?? element).getBoundingClientRect();
+    scroller.scrollTop = Math.max(0, scroller.scrollTop + box.top - view.top - view.height / 3);
+    rect = target.getBoundingClientRect();
+  }
+  if (rect.width === 0 && rect.height === 0) return;
+  if (onlyIfOutside && rect.top >= view.top + 48 && rect.bottom <= view.bottom - 48) return;
+  scroller.scrollTop = Math.max(0, scroller.scrollTop + rect.top - view.top - view.height / 3);
+}

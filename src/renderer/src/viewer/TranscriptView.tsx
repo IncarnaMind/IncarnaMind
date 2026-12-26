@@ -34,7 +34,7 @@ import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, citedPlaceGoneLine } from "./citedPlace";
 import { markQuote, textNodes, unmarkQuote } from "./domQuote";
 import { FileStates } from "./FileStates";
-import { useLineAnchor, useLineAnchors } from "./lineAnchors";
+import { scrollTranscriptTo, useLineAnchor, useLineAnchors } from "./lineAnchors";
 import { MicrophonePausedRow } from "./MicrophonePausedRow";
 import { NotesUnnamedLine } from "./NotesUnnamedLine";
 import { PdfFindBar } from "./PdfFindBar";
@@ -709,11 +709,7 @@ function TranscriptContent({
     const placed = markCited(body);
     setHighlighted((count) => (placed?.marks?.length ? count + 1 : 0));
     if (placed?.anchor) {
-      const top =
-        placed.anchor.getBoundingClientRect().top -
-        container.getBoundingClientRect().top +
-        container.scrollTop;
-      container.scrollTop = Math.max(0, top - container.clientHeight / 3);
+      scrollTranscriptTo(container, placed.anchor, placed.anchor);
       follow.current.sync(container, false);
     }
   }, [
