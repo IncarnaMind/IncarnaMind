@@ -31,16 +31,23 @@ const SetupPage = lazy(async () => {
   ]);
   return { default: setupPage.SetupPage };
 });
-const Workspace = lazy(async () => {
-  const [, , , , workspace] = await Promise.all([
+let workspaceModule: Promise<{ default: typeof import("./Workspace").Workspace }> | null = null;
+function loadWorkspace(): Promise<{ default: typeof import("./Workspace").Workspace }> {
+  workspaceModule ??= Promise.all([
     loadInteractiveServices(),
     import("./windowMemory").then((module) => module.installWindowMemory()),
     import("./notesInUse").then((module) => module.installNotesInUse()),
     import("./writtenChecks").then((module) => module.installWrittenChecks()),
     import("./Workspace"),
-  ]);
-  return { default: workspace.Workspace };
-});
+  ])
+    .then(([, , , , workspace]) => ({ default: workspace.Workspace }))
+    .catch((error) => {
+      workspaceModule = null;
+      throw error;
+    });
+  return workspaceModule;
+}
+const Workspace = lazy(loadWorkspace);
 
 export function App() {
   const status = useAppStore((state) => state.status);
@@ -66,6 +73,9 @@ export function App() {
   const [afterSetup, setAfterSetup] = useState(false);
   useEffect(() => {
     if (setup) setAfterSetup(true);
+    // Warm the Workspace bundle while first-run setup is on screen so finishing setup never
+    // flashes AppShell before the example Note draws (#5269).
+    if (setup?.from === "work") void loadWorkspace().catch(() => undefined);
   }, [setup]);
 
   // The frame shows at once; the data fills it in as it arrives.

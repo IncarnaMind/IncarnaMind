@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { OutputSettings } from "../../../core/api";
 import { core } from "../core";
 import { errorMessage, settingSaveMessage } from "../errors";
+import { cachedOutputSettings, rememberOutputSettings } from "../generalSettingsCache";
 import { translateNow, useT } from "../i18n";
 import { folderName } from "../linkedFolders";
 import { chooseOutputLocation } from "../outputFiles";
@@ -27,22 +28,21 @@ const TARGET = ["output-location"] as const;
 export function OutputLocationSettings() {
   const t = useT();
   const titleId = useId();
-  const [settings, setSettings] = useState<OutputSettings | null>(null);
+  const [settings, setSettings] = useState<OutputSettings | null>(cachedOutputSettings);
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const [saveProblem, setSaveProblem] = useState<{ error: unknown; setting: string } | null>(null);
   const [rowProblem, setRowProblem] = useState<{ id: string; error: unknown } | null>(null);
 
   useEffect(() => {
     let current = true;
-    core.getOutputSettings().then(
-      (loaded) => {
-        if (current) setSettings(loaded);
-      },
-      (failure: unknown) => {
-        if (current) setLoadProblem(errorMessage(failure, translateNow));
-      },
-    );
-    const stop = core.on("outputSettings.changed", setSettings);
+    const apply = (loaded: OutputSettings) => {
+      rememberOutputSettings(loaded);
+      if (current) setSettings(loaded);
+    };
+    core.getOutputSettings().then(apply, (failure: unknown) => {
+      if (current) setLoadProblem(errorMessage(failure, translateNow));
+    });
+    const stop = core.on("outputSettings.changed", apply);
     return () => {
       current = false;
       stop();
@@ -59,7 +59,10 @@ export function OutputLocationSettings() {
     setSaveProblem(null);
     try {
       const updated = await chooseOutputLocation();
-      if (updated) setSettings(updated);
+      if (updated) {
+        rememberOutputSettings(updated);
+        setSettings(updated);
+      }
     } catch (failure) {
       setSaveProblem({ error: failure, setting: t("outputLocation.title") });
     }
@@ -68,7 +71,9 @@ export function OutputLocationSettings() {
   const changeLinked = async (linkedFolderId: string, allowed: boolean) => {
     setRowProblem(null);
     try {
-      setSettings(await core.setLinkedFolderWriting(linkedFolderId, allowed));
+      const updated = await core.setLinkedFolderWriting(linkedFolderId, allowed);
+      rememberOutputSettings(updated);
+      setSettings(updated);
     } catch (failure) {
       setRowProblem({ id: linkedFolderId, error: failure });
     }

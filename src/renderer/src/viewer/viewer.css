@@ -140,6 +140,9 @@
     .viewer-header {
       @apply gap-px;
     }
+    .viewer-header .note-check {
+      min-width: 0;
+    }
     .viewer-divider {
       @apply mx-0.5;
     }

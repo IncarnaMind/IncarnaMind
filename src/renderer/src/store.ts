@@ -111,6 +111,7 @@ import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
 import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
 import { saveSpeakers } from "./speakersInNotes";
+import { preloadTabCopy } from "./tabCopies";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -1248,6 +1249,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (get().setup?.from !== "work") return;
       try {
         const lead = await core.finishFirstRunSetup(work);
+        let openedTabId: string | null = null;
         // First run ends in the example, where the User can ask at once (#3791).
         if (lead?.mindId) {
           await startGettingStarted();
@@ -1256,13 +1258,22 @@ export const useAppStore = create<AppState>()((set, get) => {
             preloadAgentsToAsk(lead.mindId, undefined, 150),
             preloadAgentsToAsk(null, undefined, 150),
           ]);
-          await get().changeLayout({
+          const opened = await get().changeLayout({
             type: "open",
             item: { kind: "mind", mindId: lead.mindId },
             where: { in: "place" },
           });
+          openedTabId =
+            opened?.groups
+              .flatMap((group) => group.tabs)
+              .find((tab) => tab.item.kind === "mind" && tab.item.mindId === lead.mindId)?.id ??
+            null;
         } else await get().openHome();
-        const [settings, every] = await Promise.all([readSettings(core), readEveryExample()]);
+        const [settings, every] = await Promise.all([
+          readSettings(core),
+          readEveryExample(),
+          ...(openedTabId && lead?.mindId ? [preloadTabCopy(openedTabId, lead.mindId)] : []),
+        ]);
         set({ settings, ...examplesBy(every, settings.device.work) });
         void get().updateSettings({ device: { openedBefore: true } });
       } catch (error) {

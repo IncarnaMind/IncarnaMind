@@ -78,107 +78,6 @@ export const KNOWN: readonly Known[] = [
     max: 0.03,
     issue: 5269,
   },
-  {
-    flow: "meeting",
-    step: "stop and write notes",
-    kind: "shift",
-    moved: ["mind-editor", "meeting-fill-line"],
-    max: 0.008,
-    issue: 5269,
-    sometimes: true,
-  },
-  {
-    flow: "meeting",
-    step: "start a meeting",
-    kind: "shift",
-    moved: ["tab-group", "tab-list", "mind-tab"],
-    max: 0.006,
-    issue: 5269,
-    sometimes: true,
-  },
-  {
-    flow: "first-run",
-    step: "finish setup",
-    kind: "shift",
-    moved: ["tab-group", "answer", "citation-chip-text"],
-    max: 0.015,
-    issue: 5269,
-    sometimes: true,
-  },
-  {
-    flow: "first-run",
-    step: "open and check the file",
-    kind: "shift",
-    moved: [
-      "note-check-place",
-      "pdf-zoom-in",
-      "pdf-zoom-out",
-      "pdf-fit-width",
-      "pdf-next-page",
-      "file-every-result",
-      "file-check-card",
-    ],
-    max: 0.003,
-    issue: 5269,
-    sometimes: true,
-  },
-  {
-    flow: "first-open",
-    step: "open a Citation",
-    kind: "shift",
-    moved: [
-      "citation-card",
-      "applied-change-card",
-      "applied-change-narrow",
-      "note-controls",
-      "tab-group",
-      "note-ask-box",
-      "mind-pane",
-    ],
-    max: 0.5,
-    issue: 5269,
-    sometimes: true,
-  },
-  {
-    flow: "chinese",
-    step: "open Settings in Chinese",
-    kind: "shift",
-    moved: [
-      "mind-pane",
-      "saved-web-pages-settings",
-      "notification-settings",
-      "evidence-settings",
-      "background-settings",
-      "author-name-settings",
-    ],
-    max: 0.04,
-    issue: 5269,
-    sometimes: true,
-  },
-  {
-    flow: "chinese",
-    step: "compose Chinese through IME",
-    kind: "shift",
-    moved: ["mind-pane", "mind-editor"],
-    max: 0.012,
-    issue: 5269,
-    sometimes: true,
-  },
-  {
-    flow: "settings",
-    step: "change the model",
-    kind: "shift",
-    moved: [
-      "check-decision-settings",
-      "rerank-settings",
-      "check-writes-settings",
-      "model-default-row-transcription",
-      "ai-document-search",
-    ],
-    max: 0.02,
-    issue: 5269,
-    sometimes: true,
-  },
 ];
 
 interface StepRecord {
@@ -344,13 +243,21 @@ async function observe(window: Page): Promise<void> {
       hadRecentInput: boolean;
       sources?: { node: Node | null }[];
     } => "value" in entry && "hadRecentInput" in entry;
+    // CDP Input.imeSetComposition / Input.insertText don't refresh Blink's 500 ms hadRecentInput
+    // timer the way hardware keystrokes in a real OS IME do; track recent IME events so normal
+    // paragraph wrapping inside actedOn is measured the same as keyboard typing (#5269).
+    let lastImeInputAt = Number.NEGATIVE_INFINITY;
     const onShifts = (entries: PerformanceEntryList) => {
       for (const shift of entries) {
         if (!isShift(shift)) continue;
+        const recentIme =
+          !shift.hadRecentInput &&
+          shift.startTime - lastImeInputAt >= 0 &&
+          shift.startTime - lastImeInputAt <= 500;
         feel.shifts.push({
           at: shift.startTime,
           value: shift.value,
-          hadRecentInput: shift.hadRecentInput,
+          hadRecentInput: shift.hadRecentInput || recentIme,
           sources: (shift.sources ?? []).map((source) => describeSource(source.node)),
         });
       }
@@ -389,6 +296,15 @@ async function observe(window: Page): Promise<void> {
           seen.push({ at: event.timeStamp, on: nameOf(event.target) });
           dispatched.set(type, seen.slice(-64));
           feel.dispatchedTimes.push(event.timeStamp);
+          if (
+            type === "compositionstart" ||
+            type === "compositionupdate" ||
+            type === "compositionend" ||
+            (event instanceof InputEvent &&
+              (event.inputType === "insertCompositionText" || event.inputType === "insertText"))
+          ) {
+            lastImeInputAt = event.timeStamp;
+          }
         },
         { capture: true, passive: true },
       );
@@ -516,7 +432,7 @@ export interface FeelFinishResult {
 
 export interface StepOptions {
   /** Names what the action itself moves once, when it lands >500 ms after the key. */
-  moves?: string;
+  moves?: string | readonly string[];
   /**
    * Names the `data-testid` container(s) the step types into: shifts during recent input
    * (`hadRecentInput: true`) whose moved elements fall outside these containers fail the step.

@@ -241,14 +241,15 @@ export function classifyInputWait(sample: {
 
 /**
  * Selects unexpected shifts for one step:
- * - Shifts without recent input are always unexpected, except one shift whose moved elements all
- *   match `moves`.
+ * - Shifts without recent input are always unexpected, except what the action itself moves
+ *   (`moves`): one shift for a single name, or the contiguous frames (`<= 100 ms`) of one
+ *   multi-part transition (e.g. a split pane opening and its anchored popover repositioning).
  * - When `actedOn` is set (e.g. `"mind-editor"` on a typing step), shifts during recent input
  *   whose moved elements fall outside `actedOn` are also unexpected.
  */
 export function unexpectedShiftsForStep(
   entries: readonly ShiftEntry[],
-  options: { moves?: string; actedOn?: string | readonly string[] } = {},
+  options: { moves?: string | readonly string[]; actedOn?: string | readonly string[] } = {},
 ): RecordedShift[] {
   const acted =
     options.actedOn === undefined
@@ -260,15 +261,26 @@ export function unexpectedShiftsForStep(
     ...new Set(sources.map((source) => source.name)),
   ];
   const noInput = entries.filter((shift) => shift.value > 0 && !shift.hadRecentInput);
-  const asked =
-    options.moves === undefined
-      ? undefined
-      : noInput.find((shift) => {
-          const names = movedNames(shift.sources);
-          return names.length > 0 && names.every((each) => each === options.moves);
-        });
+  const excused = new Set<ShiftEntry>();
+  if (typeof options.moves === "string") {
+    const target = options.moves;
+    const asked = noInput.find((shift) => {
+      const names = movedNames(shift.sources);
+      return names.length > 0 && names.every((each) => each === target);
+    });
+    if (asked) excused.add(asked);
+  } else if (options.moves !== undefined && options.moves.length > 0) {
+    const allowed = options.moves;
+    let firstAt: number | null = null;
+    for (const shift of noInput) {
+      const names = movedNames(shift.sources);
+      if (names.length === 0 || !names.every((each) => allowed.includes(each))) continue;
+      if (firstAt === null) firstAt = shift.at;
+      if (shift.at - firstAt <= 100) excused.add(shift);
+    }
+  }
   const out: RecordedShift[] = noInput
-    .filter((shift) => shift !== asked)
+    .filter((shift) => !excused.has(shift))
     .map((shift) => ({ value: shift.value, moved: movedNames(shift.sources) }));
   if (acted.length > 0) {
     for (const shift of entries) {

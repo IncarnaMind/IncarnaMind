@@ -412,4 +412,45 @@ describe("feelArtifacts", () => {
       { value: 0.03, moved: ["mind-editor"], hadRecentInput: true },
     ]);
   });
+
+  test("excuses one multi-element transition window in moves while still flagging later or unrelated shifts", () => {
+    const entries = [
+      {
+        at: 600,
+        value: 0.38,
+        hadRecentInput: false,
+        sources: [
+          { name: "tab-group", within: [] },
+          { name: "mind-pane", within: ["tab-group"] },
+        ],
+      },
+      {
+        at: 616,
+        value: 0.03,
+        hadRecentInput: false,
+        sources: [{ name: "citation-card", within: [] }],
+      },
+      // A second jump >100 ms later still fails even if it names allowed elements.
+      {
+        at: 850,
+        value: 0.02,
+        hadRecentInput: false,
+        sources: [{ name: "mind-pane", within: ["tab-group"] }],
+      },
+      // An unlisted element inside the same window still fails.
+      {
+        at: 620,
+        value: 0.01,
+        hadRecentInput: false,
+        sources: [{ name: "sidebar", within: [] }],
+      },
+    ];
+
+    expect(
+      unexpectedShiftsForStep(entries, { moves: ["tab-group", "mind-pane", "citation-card"] }),
+    ).toEqual([
+      { value: 0.02, moved: ["mind-pane"] },
+      { value: 0.01, moved: ["sidebar"] },
+    ]);
+  });
 });

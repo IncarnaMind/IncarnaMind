@@ -77,6 +77,7 @@ export function AiSettings() {
   const language = useLanguage();
   const readiness = useAppStore((state) => state.chatReadiness);
   const groups = useAnswers((state) => state.models);
+  const modelsLoaded = useAnswers((state) => state.modelsLoaded);
   const loadModels = useAnswers((state) => state.loadModels);
   const [providers, setProviders] = useState<ChatProvider[] | null>(null);
   const [view, setView] = useState<View>({ page: "list" });
@@ -104,6 +105,10 @@ export function AiSettings() {
     hosts !== null &&
     rerankAnswered &&
     checkDecision !== undefined &&
+    (!readiness ||
+      noModelSetUp(readiness) ||
+      modelsLoaded ||
+      (groups !== null && groups.length > 0)) &&
     (agents.settings !== null || agents.failed) &&
     agents.clients !== null &&
     (servicesAnswered || services.state !== "loading");

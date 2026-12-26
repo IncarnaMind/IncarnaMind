@@ -16,7 +16,7 @@ import {
   useWatchDocumentsSince,
 } from "../editor/AddedDocumentsLine";
 import { checkCardPlacing } from "../editor/CheckBadge";
-import { CheckButton } from "../editor/CheckButton";
+import { CheckButton, useJustCheckedRun } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { askedAgain } from "../editor/checkCardStage";
 import { useCardPlace } from "../editor/checkPlace";
@@ -126,7 +126,8 @@ export function ItemCheckButton({
       : backgroundRun && asked
         ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
         : null;
-  const readProblem = unreadable && progress === null;
+  const running = progress !== null;
+  const readProblem = unreadable && !running;
   const problem = readProblem
     ? { words: t("checks.resultsUnreadable"), next: "again" as const }
     : outcome && !appRunning
@@ -137,7 +138,7 @@ export function ItemCheckButton({
     item,
     wordFile !== null &&
       counted.length > 0 &&
-      !progress &&
+      !running &&
       !unreadable &&
       (!shownAsked || askedFailed)
       ? (version ?? null)
@@ -165,12 +166,13 @@ export function ItemCheckButton({
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
       outcome,
       appRunning,
+      justChecked: useJustCheckedRun(`${key}\n${version ?? ""}`, running),
     },
     t,
     language,
   );
-  const failedView = readProblem
-    ? checkButtonOf(
+  const view = readProblem
+    ? (checkButtonOf(
         {
           state: null,
           running: null,
@@ -182,9 +184,8 @@ export function ItemCheckButton({
         },
         t,
         language,
-      )
-    : null;
-  const view = failedView ?? normalView;
+      ) ?? normalView)
+    : normalView;
 
   const retryRead = () => {
     setRetryingRead(true);
@@ -223,11 +224,11 @@ export function ItemCheckButton({
     forgetFileChanged(key);
     if (item.kind !== "file" || !item.contentHash) return runCheck();
     setOpen(false);
-    const current = { kind: "file", documentId: item.documentId } as const;
+    const { documentId } = item;
     void useAppStore
       .getState()
-      .openDocument({ documentId: item.documentId }, { as: "here" })
-      .then(() => pressCheckFrom(current));
+      .openDocument({ documentId }, { as: "here" })
+      .then(() => pressCheckFrom({ kind: "file", documentId }));
   };
   const onPress = (from: HTMLElement) => {
     anchor.current = from;
@@ -264,7 +265,6 @@ export function ItemCheckButton({
       : null,
     onClose: () => setOpen(false),
   });
-  const running = progress !== null;
   const onAgain = !running && !cardProblem ? () => runCheck(!unfinished && again === 0) : null;
   const restLeads =
     onAgain !== null && unfinished && again === 0 && stage?.kind === "partly-checked";
