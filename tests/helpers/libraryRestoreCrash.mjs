@@ -67,7 +67,7 @@ fs.renameSync = (from, to) => {
   )
     stop();
   if (phase === "marked" && String(to).endsWith("incarnamind.db.restored")) stop();
-  if (phase === "installed" && String(from).endsWith("incarnamind.db.restored")) stop();
+  if (phase === "installed" && String(from).endsWith("incarnamind.db.installing")) stop();
 };
 syncBuiltinESMExports();
 const { restoreLibraryCopy } = await import("../../src/main/libraryAside.ts");

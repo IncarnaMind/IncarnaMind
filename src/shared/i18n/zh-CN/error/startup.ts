@@ -17,7 +17,7 @@ export const messages = {
   "error.startup.library.openAnyway": "仍然打开",
   "error.startup.library.restore": "恢复 {when} 的副本",
   "error.startup.library.restoreMoves":
-    "恢复前，现有的文件会先移到“Old data”文件夹里。副本之后创建的会议，其录音会移到其中并一直保留，直到你将其删除。",
+    "恢复前，现有的文件和之后会议的录音会先移到“Old data”文件夹里。",
   "error.startup.library.restoreTitle": "从副本恢复笔记",
   "error.startup.library.show": "显示文件夹",
   "error.startup.library.startEmpty": "从空白开始",

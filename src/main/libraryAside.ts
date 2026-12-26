@@ -16,7 +16,8 @@ import type { LibraryCopy } from "../core/libraryCopies";
 import { databaseDamaged, openDatabase } from "../core/storage";
 import { COPIES_FOLDER, flush, flushFolder, libraryCopyPath, namesIn } from "./libraryCopyFiles";
 import { renewRestoreDates } from "./libraryRestoreDates";
-import { moveLaterMeetings } from "./libraryRestoreMeetings";
+import { completeInstalled, installedCopy, installRestored } from "./libraryRestoreInstall";
+import { moveLaterMeetings, putLaterMeetingsBack } from "./libraryRestoreMeetings";
 import { secretNamesIn } from "./secretsFile";
 
 /**
@@ -73,6 +74,14 @@ export class LibraryGoneError extends Error {
   }
 }
 
+/** A started restore still needs to finish before the Library can be opened. */
+export class RestorePendingError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "RestorePendingError";
+  }
+}
+
 /** Throws `LibraryGoneError` before SQLite can make a new database where the User's was. */
 export function assertLibraryThere(dataDir: string): void {
   const size = statSync(join(dataDir, DATABASE_FILE), { throwIfNoEntry: false })?.size;
@@ -92,6 +101,7 @@ export function libraryLoss(error: unknown): LibraryLoss | null {
  * and returns that folder. Every file moves or none does.
  */
 export function moveLibraryAside(dataDir: string, now = new Date()): string {
+  cancelLibraryRestore(dataDir);
   const aside = makeAsideFolder(dataDir, now);
   moveInto(aside, dataDir, (name) => LIBRARY_ENTRIES.has(name) || DATABASE_FILES.has(name));
   return aside;
@@ -108,60 +118,138 @@ export function restoreLibraryCopy(
   copy: Pick<LibraryCopy, "id">,
   now = new Date(),
 ): string {
-  const unfinished = finishLibraryRestore(dataDir);
-  if (unfinished) return unfinished;
+  const pending = unfinishedRestore(dataDir);
+  if (pending) {
+    const hadDatabase = hasOldDatabase(dataDir, pending);
+    try {
+      finishRestore(dataDir, pending);
+    } catch (error) {
+      withdrawAfterFailure(dataDir, pending, hadDatabase, error);
+      throw error;
+    }
+    return pending;
+  }
   const aside = makeAsideFolder(dataDir, now);
   const temporary = join(aside, `${DATABASE_FILE}.preparing`);
   const restored = join(aside, `${DATABASE_FILE}.restored`);
+  const hadDatabase = existsSync(join(dataDir, DATABASE_FILE));
+  let prepared = false;
   try {
-    copyFileSync(libraryCopyPath(dataDir, copy), temporary);
-    const db = openDatabase(temporary);
     try {
-      disconnectWithoutKeys(db, secretNamesIn(dataDir), now.toISOString());
-      renewRestoreDates(db, join(dataDir, DATABASE_FILE), now);
+      copyFileSync(libraryCopyPath(dataDir, copy), temporary);
+      const db = openDatabase(temporary);
+      try {
+        disconnectWithoutKeys(db, secretNamesIn(dataDir), now.toISOString());
+        renewRestoreDates(db, join(dataDir, DATABASE_FILE), now);
+      } finally {
+        db.close();
+      }
+      flush(temporary);
+      renameSync(temporary, restored);
+      prepared = true;
     } finally {
-      db.close();
+      rmSync(temporary, { force: true });
     }
-    flush(temporary);
-    renameSync(temporary, restored);
     flushFolder(aside);
     flushFolder(dataDir);
-  } finally {
-    rmSync(temporary, { force: true });
+    finishRestore(dataDir, aside);
+  } catch (error) {
+    if (prepared) withdrawAfterFailure(dataDir, aside, hadDatabase, error);
+    throw error;
   }
-  finishRestore(dataDir, aside);
   return aside;
 }
 
 export function finishLibraryRestore(dataDir: string): string | null {
-  let unfinished: string | null = null;
-  for (const name of namesIn(dataDir).filter((item) =>
-    /^Old data \d{4}-\d\d-\d\d(?: \(\d+\))?$/.test(item),
-  )) {
+  const aside = unfinishedRestore(dataDir);
+  if (aside) finishRestore(dataDir, aside);
+  return aside;
+}
+
+export function cancelLibraryRestore(dataDir: string): void {
+  try {
+    const aside = unfinishedRestore(dataDir);
+    if (aside) withdrawRestore(dataDir, aside, hasOldDatabase(dataDir, aside));
+  } catch (error) {
+    throw new RestorePendingError(error);
+  }
+}
+
+function unfinishedRestore(dataDir: string): string | null {
+  const found: string[] = [];
+  for (const name of namesIn(dataDir)
+    .filter((item) => /^Old data \d{4}-\d\d-\d\d(?: \(\d+\))?$/.test(item))
+    .sort()) {
     const aside = join(dataDir, name);
     if (!lstatSync(aside).isDirectory()) continue;
-    const restored = join(aside, `${DATABASE_FILE}.restored`);
     for (const ending of ["", "-wal", "-shm", "-journal"])
       rmSync(join(aside, `${DATABASE_FILE}.preparing${ending}`), { force: true });
-    if (!existsSync(restored)) continue;
-    if (unfinished) throw new Error("More than one Library restore is unfinished.");
-    unfinished = aside;
+    if (existsSync(join(aside, `${DATABASE_FILE}.restored`))) found.push(aside);
   }
-  if (unfinished) finishRestore(dataDir, unfinished);
-  return unfinished;
+  const chosen = found.find((aside) => existsSync(join(aside, DATABASE_FILE))) ?? found[0];
+  if (!chosen) return null;
+  for (const aside of found) {
+    if (aside === chosen) continue;
+    const name = freeName(namesIn(aside), `${DATABASE_FILE}.restore-unused`);
+    renameSync(join(aside, `${DATABASE_FILE}.restored`), join(aside, name));
+    flushFolder(aside);
+  }
+  return chosen;
+}
+
+function hasOldDatabase(dataDir: string, aside: string): boolean {
+  return existsSync(join(aside, DATABASE_FILE)) || existsSync(join(dataDir, DATABASE_FILE));
+}
+
+function withdrawAfterFailure(
+  dataDir: string,
+  aside: string,
+  hadDatabase: boolean,
+  failure: unknown,
+): void {
+  try {
+    withdrawRestore(dataDir, aside, hadDatabase);
+  } catch (error) {
+    const first = failure instanceof Error ? failure.message : String(failure);
+    const second = error instanceof Error ? error.message : String(error);
+    throw new RestorePendingError(new AggregateError([failure, error], `${first}; ${second}`));
+  }
+}
+
+function withdrawRestore(dataDir: string, aside: string, hadDatabase: boolean): void {
+  const restored = join(aside, `${DATABASE_FILE}.restored`);
+  const database = join(dataDir, DATABASE_FILE);
+  if (!existsSync(restored) && existsSync(database)) renameSync(database, restored);
+  if (installedCopy(dataDir, aside, !hadDatabase)) rmSync(database);
+  putLaterMeetingsBack(dataDir, aside, restored);
+  for (const name of DATABASE_FILES) {
+    const from = join(aside, name);
+    if (!existsSync(from)) continue;
+    const to = join(dataDir, name);
+    if (existsSync(to)) throw new Error(`The Library already has ${name}.`);
+    renameSync(from, to);
+  }
+  if (hadDatabase && !existsSync(database)) throw new Error("The original Library is missing.");
+  rmSync(`${database}.installing`, { force: true });
+  flushFolder(aside);
+  flushFolder(dataDir);
+  rmSync(restored, { force: true });
+  flushFolder(aside);
 }
 
 function finishRestore(dataDir: string, aside: string): void {
+  if (installedCopy(dataDir, aside)) {
+    completeInstalled(dataDir, aside);
+    return;
+  }
   for (const name of CLEARED_AT_START) {
     if (existsSync(join(dataDir, name))) keepAgain(join(dataDir, name), join(aside, name));
   }
-  moveLaterMeetings(dataDir, aside, join(aside, `${DATABASE_FILE}.restored`));
   moveInto(aside, dataDir, (name) => DATABASE_FILES.has(name));
+  moveLaterMeetings(dataDir, aside, join(aside, `${DATABASE_FILE}.restored`));
   flushFolder(aside);
   flushFolder(dataDir);
-  renameSync(join(aside, `${DATABASE_FILE}.restored`), join(dataDir, DATABASE_FILE));
-  flushFolder(aside);
-  flushFolder(dataDir);
+  installRestored(dataDir, aside);
 }
 
 /** The folders whose files the core deletes at a start that finds no row for them. */

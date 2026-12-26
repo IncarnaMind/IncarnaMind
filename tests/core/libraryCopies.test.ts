@@ -111,6 +111,40 @@ describe("the copies of the Library", () => {
     await core.close();
   });
 
+  it("keeps one new copy and the later-dated copies after the clock goes back ten days", async () => {
+    const { clock, copies, open } = await start();
+    for (const age of [0, 1, 2]) copies.put(age);
+    const before = copies.copies.map((copy) => copy.id);
+    clock.advance(-10 * DAY);
+    const core = open();
+    try {
+      await until(() => copies.tried >= 1);
+      await quietFor(8);
+      expect(copies.tried).toBe(1);
+      expect(copies.copies).toHaveLength(4);
+      expect(copies.copies.map((copy) => copy.id)).toEqual(expect.arrayContaining(before));
+      expect(copies.ages()).toContain(0);
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("a deletion for good replaces future-dated copies too", async () => {
+    const { clock, copies, open } = await start();
+    for (const age of [0, 1, 2]) copies.put(age);
+    clock.advance(-10 * DAY);
+    const core = open();
+    try {
+      await until(() => copies.tried === 1 && copies.copies.length === 4);
+      clock.advance(1_000);
+      await deleteForGood(core);
+      await until(() => copies.copies.length === 1);
+      expect(copies.ages()).toEqual([0]);
+    } finally {
+      await core.close();
+    }
+  });
+
   it("the one from before the update stays too, for seven days", async () => {
     const { clock, copies, open } = await start();
     copies.put(6, { beforeUpdate: true });

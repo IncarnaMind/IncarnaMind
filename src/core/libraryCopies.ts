@@ -50,9 +50,12 @@ export function copiesToRemove(
   now: string,
   replacing: boolean,
 ): string[] {
-  const [newest, ...older] = copies;
+  const [newest, ...older] = copies.filter((copy) => ageOf(copy, now) >= 0);
   if (!newest) return [];
-  if (replacing) return older.map((copy) => copy.id);
+  if (replacing) {
+    if (copies[0] === newest) return copies.slice(1).map((copy) => copy.id);
+    return copies.filter((copy) => copy.id !== newest.id).map((copy) => copy.id);
+  }
   const young = older.filter((copy) => ageOf(copy, now) < KEPT_DAYS * DAY_MS);
   const update = young.find((copy) => copy.beforeUpdate);
   const daily = young.filter((copy) => !copy.beforeUpdate).slice(0, DAILY - 1);

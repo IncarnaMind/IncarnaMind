@@ -5,6 +5,14 @@ import { replaceFile } from "../core/meetings/replaceFile";
 import { flush, flushFolder, namesIn } from "./libraryCopyFiles";
 
 export function moveLaterMeetings(dataDir: string, aside: string, restored: string): void {
+  moveMeetings(dataDir, aside, restored, false);
+}
+
+export function putLaterMeetingsBack(dataDir: string, aside: string, restored: string): void {
+  moveMeetings(dataDir, aside, restored, true);
+}
+
+function moveMeetings(dataDir: string, aside: string, restored: string, back: boolean): void {
   const db = new DatabaseSync(restored, { readOnly: true });
   let known: Set<string>;
   try {
@@ -36,19 +44,15 @@ export function moveLaterMeetings(dataDir: string, aside: string, restored: stri
     const match = /^([0-9a-f-]{36})\.(?:vtt|json)$/i.exec(name);
     return match?.[1] ? [match[1]] : [];
   });
+  const from = back ? aside : dataDir;
+  const to = back ? dataDir : aside;
   for (const id of new Set([...meetingIds, ...transcriptIds])) {
     if (known.has(id)) continue;
-    move(join(dataDir, "meetings", id), join(aside, "meetings", id));
-    move(
-      join(dataDir, "meetings", `${id}.health.json`),
-      join(aside, "meetings", `${id}.health.json`),
-    );
+    move(join(from, "meetings", id), join(to, "meetings", id));
+    move(join(from, "meetings", `${id}.health.json`), join(to, "meetings", `${id}.health.json`));
     for (const ext of ["vtt", "json"])
-      move(
-        join(dataDir, "Transcripts", `${id}.${ext}`),
-        join(aside, "Transcripts", `${id}.${ext}`),
-      );
-    relocateTranscriptState(dataDir, aside, id);
+      move(join(from, "Transcripts", `${id}.${ext}`), join(to, "Transcripts", `${id}.${ext}`));
+    relocateTranscriptState(from, to, id);
   }
 }
 
@@ -61,8 +65,8 @@ function move(from: string, to: string): void {
   flushFolder(dirname(to));
 }
 
-function relocateTranscriptState(dataDir: string, aside: string, id: string): void {
-  const file = join(aside, "Transcripts", `${id}.json`);
+function relocateTranscriptState(from: string, to: string, id: string): void {
+  const file = join(to, "Transcripts", `${id}.json`);
   if (!existsSync(file)) return;
   let state: unknown;
   try {
@@ -75,8 +79,8 @@ function relocateTranscriptState(dataDir: string, aside: string, id: string): vo
     return;
   }
   if (typeof state !== "object" || state === null || !("savedPath" in state)) return;
-  if (state.savedPath !== join(dataDir, "Transcripts", `${id}.vtt`)) return;
-  state.savedPath = join(aside, "Transcripts", `${id}.vtt`);
+  if (state.savedPath !== join(from, "Transcripts", `${id}.vtt`)) return;
+  state.savedPath = join(to, "Transcripts", `${id}.vtt`);
   replaceFile(file, Buffer.from(JSON.stringify(state), "utf8"));
   flush(file);
   flushFolder(dirname(file));
