@@ -218,7 +218,7 @@ jobs:
   sandbox-and-python-linux:
     name: OS sandbox and bundled Python (Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
