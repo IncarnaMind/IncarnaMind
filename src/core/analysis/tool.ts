@@ -276,7 +276,7 @@ function workbookNote(
       }
     }
   }
-  const notRead = notReadLineOfParts(unread, unknown, { atWholeLimit, includeHidden: true });
+  const notRead = notReadLineOfParts(unread, unknown, { atWholeLimit });
   if (notRead) parts.push(notRead);
   return parts.length > 0 ? parts.join(" ") : null;
 }

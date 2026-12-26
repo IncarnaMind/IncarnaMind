@@ -4,9 +4,13 @@ import { readWordAtom } from "./wordFiles";
 export const UNREAD_KINDS = [
   "page",
   "hiddenSheet",
+  "chartSheet",
   "sheet",
   "damagedSheet",
   "rows",
+  "unworkedFormula",
+  "header",
+  "slideFooter",
   "textBox",
   "control",
   "table",

@@ -129,8 +129,9 @@ export function withSetAsideMarks(shown: string, text: string, units: readonly U
       if (!mark) return line;
       const plain = own[index] ?? "";
       // A mark the Passage already gives at the line's start, such as its Unit's, stays first.
-      if (plain !== "" && line.endsWith(plain) && line !== plain)
-        return `${line.slice(0, line.length - plain.length)}${mark} ${plain}`;
+      const leadingUnit = /^(?:\[[^\]\n\t]*\] )+/.exec(line)?.[0] ?? "";
+      if (leadingUnit && !plain.startsWith(leadingUnit))
+        return `${leadingUnit}${mark} ${line.slice(leadingUnit.length)}`;
       return `${mark} ${line}`;
     })
     .join("\n")}`;

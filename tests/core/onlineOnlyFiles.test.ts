@@ -137,3 +137,31 @@ test("evicting an already-indexed file to a macOS .icloud stub does not mark it 
     core.close();
   }
 });
+
+// protects=a Document already marked as changed and unread keeps that mark when its file becomes an .icloud stub; fails_when=the stub branch clears the changed mark
+test("a Document already marked changed keeps that mark when its file becomes an .icloud stub", async (context) => {
+  const folder = await createSourceFolder();
+  const path = await writeSourceFile(folder, "Paper.md", TIDES);
+  const core = startCore(await createTempDataFolder(), windows());
+  try {
+    const [doc] = await linkAndProcess(core, folder);
+    if (!doc) throw new Error("Nothing was linked.");
+    // Grow the file and take it off disk so reconcile marks it changed-online.
+    await truncate(path, 0);
+    await truncate(path, Buffer.byteLength(TIDES) + 64);
+    if ((await lstat(path)).blocks !== 0) context.skip("This disk keeps no sparse files.");
+    await core.reconcileDocuments();
+    expect((await core.listUnreadFiles()).find((each) => each.documentId === doc.id)?.reason).toBe(
+      "changed-online",
+    );
+    // Now evict to a macOS .icloud placeholder stub: the changed mark must stay.
+    await rm(path);
+    await writeSourceFile(folder, ".Paper.md.icloud", "bplist00stub");
+    await core.reconcileDocuments();
+    expect((await core.listUnreadFiles()).find((each) => each.documentId === doc.id)?.reason).toBe(
+      "changed-online",
+    );
+  } finally {
+    core.close();
+  }
+});

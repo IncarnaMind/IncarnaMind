@@ -1051,7 +1051,7 @@ export function createDocuments(options: DocumentsOptions) {
     coordinator.embedWithCurrentModel(true);
   };
 
-  const { index, reindexPassages, keywordJobPassages } = createPassageIndex(db, (id, hash, a, b) =>
+  const { index, reindexPassages, keywordJob } = createPassageIndex(db, (id, hash, a, b) =>
     pageTexts(id, hash, a, b),
   );
   const resolveVaultLinks = createVaultLinkResolver(db);
@@ -1176,8 +1176,13 @@ export function createDocuments(options: DocumentsOptions) {
     const version = { documentId: row.id, contentHash };
     const cited = options.citedQuotes?.(row.id) ?? [];
     const restated = restateQuotes(db, version, pages, cited, at, hiddenWordsIn(result.parts));
-    if (row.keywords_version < KEYWORDS_INDEX_VERSION) reindexPassages(row.id);
     const recorded = storeTheRest(row, result, at);
+    if (row.keywords_version < KEYWORDS_INDEX_VERSION) {
+      reindexPassages(
+        row.id,
+        new Map(result.passages.map((passage) => [passage.position, passage])),
+      );
+    }
     recordReadAgain(db, row.id, { ...result, readHiddenSheets });
     if (row.kind === "markdown") syncVaultAliases(db, row.id);
     if (restated.length > 0) options.quotesRestated?.(version, pages, restated);
@@ -1544,7 +1549,8 @@ export function createDocuments(options: DocumentsOptions) {
     if (closed || keywordUpgradeNext) return;
     const stale = db.all<{ id: string }>(
       `SELECT id FROM documents d
-       WHERE d.deleted_at IS NULL AND d.keywords_version < ?
+       WHERE d.deleted_at IS NULL
+         AND d.keywords_version < ?
          AND d.status IN ('ready', 'embedding', 'waiting-for-model')
          AND EXISTS (SELECT 1 FROM passages p
                      WHERE p.document_id = d.id AND p.deleted_at IS NULL)
@@ -1565,14 +1571,9 @@ export function createDocuments(options: DocumentsOptions) {
         }
         const row = find(id);
         if (!row || row.keywords_version >= KEYWORDS_INDEX_VERSION) continue;
-        const passages = keywordJobPassages(id);
-        if (passages.length === 0) continue;
-        processor.enqueue({
-          task: "keywords",
-          documentId: id,
-          contentHash: row.content_hash ?? "",
-          passages,
-        });
+        const job = keywordJob(row);
+        if (!job) continue;
+        processor.enqueue(job);
         return;
       }
     };
@@ -3796,7 +3797,7 @@ export function createDocuments(options: DocumentsOptions) {
         const parts = parseUnreadParts(row.unread_parts);
         const unknown = row.unread_parts !== null && parts === null;
         const partly = notReadLineOfParts(parts, unknown);
-        let line = row.status === "no-text" ? withNoText(row.kind, partly) : partly;
+        let line = row.status === "no-text" ? withNoText(row.kind, partly, parts) : partly;
         if (
           line === null &&
           row.kind !== "image" &&

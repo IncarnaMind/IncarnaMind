@@ -25,7 +25,7 @@ export const QUOTE_PAIRS: readonly (readonly [string, string])[] = [
  * view ("[rows out of view in the file but current: rows 5–9 filtered out]").
  */
 const LOCATION_MARK =
-  /\[(?:p\.\s*\d+(?:[–-]\d+)?|slides?\s+\d+(?:[–-]\d+)?|(?:[^\]\n]{1,100},\s*)?rows?\s+\d+(?:[–-]\d+)?(?:, (?:struck through|hidden))*|rows (?:out of view in the file|the file sets aside)[^\]\n]{0,300}|lines?\s+\d+(?:[–-]\d+)?|§[^\]\n]{0,200}|speaker notes|comment(?: by [^\]\n]{1,100})?|\d{1,2}:\d{2}(?::\d{2})?(?: [^\]\n]{1,60})?)\]/gi;
+  /\[(?:p\.\s*\d+(?:[–-]\d+)?|slides?\s+\d+(?:[–-]\d+)?|(?:[^\]\n]{1,100},\s*)?rows?\s+\d+(?:[–-]\d+)?(?:, (?:struck through|hidden))*|rows (?:out of view in the file|the file sets aside)[^\]\n]{0,300}|lines?\s+\d+(?:[–-]\d+)?|§[^\]\n]{0,200}|speaker notes|comment(?: by [^\]\n]{1,100})?(?: on [A-Z]{1,3}\d+(?:: [^\]\n]{1,120})?)?|\d{1,2}:\d{2}(?::\d{2})?(?: [^\]\n]{1,60})?)\]/gi;
 
 /**
  * The quote as the model meant it: without location marks, without the

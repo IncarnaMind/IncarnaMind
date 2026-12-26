@@ -1,8 +1,45 @@
+import type { UnitKind, UnitLabel } from "../../shared/units";
 import type { Database } from "../storage";
 import { keywordText } from "./keywords";
-import { ownKeywordText } from "./ownText";
+import { withOwnKeywords } from "./ownText";
 import type { PageText } from "./passages";
 import { transcriptPassageSpeakers } from "./transcriptSearch";
+
+/**
+ * A Document version's rows Units when any of them holds worked-out formula values (`label.worked`);
+ * empty otherwise so non-worked Documents pay no extra page read.
+ */
+export function workedUnitsOf(db: Database, documentId: string, contentHash?: string): PageText[] {
+  const hash =
+    contentHash ??
+    db.get<{ content_hash: string }>("SELECT content_hash FROM documents WHERE id = ?", [
+      documentId,
+    ])?.content_hash;
+  if (!hash) return [];
+  const hasWorked =
+    db.get(
+      `SELECT 1 FROM document_pages
+       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
+         AND kind = 'rows' AND json_extract(label, '$.worked') IS NOT NULL
+       LIMIT 1`,
+      [documentId, hash],
+    ) !== undefined;
+  if (!hasWorked) return [];
+  return db
+    .all<{ page: number | null; text: string; kind: string; label: string | null }>(
+      `SELECT page, text, kind, label FROM document_pages
+       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND kind = 'rows'
+       ORDER BY page`,
+      [documentId, hash],
+    )
+    .map((row) => ({
+      page: row.page,
+      text: row.text,
+      kind: row.kind as UnitKind,
+      label: row.label ? (JSON.parse(row.label) as UnitLabel) : null,
+      anchors: null,
+    }));
+}
 
 /** What a Document's Passages are indexed by for keyword search: their words, and their own words. */
 export function createPassageIndex(
@@ -37,28 +74,45 @@ export function createPassageIndex(
     );
   }
 
-  /** Live Passages of `id` for an off-thread keyword upgrade job, with Transcript speaker names. */
-  function keywordJobPassages(id: string): { seq: number; text: string; extra?: string }[] {
-    const passages = db.all<{
+  /** Builds a `KeywordsJob` payload for a Document's live Passages, with speaker names and worked rows Units. */
+  function keywordJob(row: { id: string; kind: string; content_hash: string | null }) {
+    const rows = db.all<{
       seq: number;
       page_from: number | null;
       page_to: number | null;
       text: string;
     }>(
       "SELECT seq, page_from, page_to, text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
-      [id],
+      [row.id],
     );
-    const extras = speakerExtras(id, passages);
-    return passages.map(({ seq, text }) => {
+    if (rows.length === 0) return null;
+    const extras = speakerExtras(row.id, rows);
+    const passages = rows.map(({ seq, text, page_from, page_to }) => {
       const extra = extras?.get(seq);
-      return extra ? { seq, text, extra } : { seq, text };
+      return {
+        seq,
+        text,
+        pageFrom: page_from,
+        pageTo: page_to,
+        ...(extra ? { extra } : {}),
+      };
     });
+    const units =
+      row.kind === "xlsx" ? workedUnitsOf(db, row.id, row.content_hash ?? undefined) : [];
+    return {
+      task: "keywords" as const,
+      documentId: row.id,
+      contentHash: row.content_hash ?? "",
+      passages,
+      ...(units.length > 0 && { units }),
+    };
   }
 
   /**
    * Rewrites a Document's live Passages' index rows: from the words its
    * processing gave each of them, keyed by position, or else from its stored
-   * text, adding Transcript speaker names when set. Run in a transaction.
+   * text (with worked-out workbook values), adding Transcript speaker names when set.
+   * Run in a transaction.
    */
   function reindexPassages(
     id: string,
@@ -74,6 +128,16 @@ export function createPassageIndex(
       "SELECT seq, position, page_from, page_to, text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
       [id],
     );
+    const built = keywords
+      ? null
+      : withOwnKeywords(
+          passages.map((each) => ({
+            ...each,
+            pageFrom: each.page_from,
+            pageTo: each.page_to,
+          })),
+          workedUnitsOf(db, id),
+        );
     const extras = speakerExtras(id, passages);
     const append = (base: string, extra: string) => (base ? `${base} ${extra}` : extra);
     for (let at = 0; at < passages.length; at += 1) {
@@ -81,22 +145,17 @@ export function createPassageIndex(
       if (!passage) continue;
       db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(passage.seq)]);
       db.run("DELETE FROM passages_own_fts WHERE rowid = ?", [BigInt(passage.seq)]);
-      const pre = keywords?.get(passage.position);
+      const pre = keywords?.get(passage.position) ?? built?.[at];
+      if (!pre) continue;
       const rawExtra = extras?.get(passage.seq);
       const extra = rawExtra ? keywordText(rawExtra) : "";
-      if (pre) {
-        index(
-          passage.seq,
-          extra ? append(pre.keywords, extra) : pre.keywords,
-          extra ? append(pre.ownKeywords, extra) : pre.ownKeywords,
-        );
-      } else {
-        const full = keywordText(passage.text);
-        const own = ownKeywordText(passages[at - 1]?.text, passage.text, full);
-        index(passage.seq, extra ? append(full, extra) : full, extra ? append(own, extra) : own);
-      }
+      index(
+        passage.seq,
+        extra ? append(pre.keywords, extra) : pre.keywords,
+        extra ? append(pre.ownKeywords, extra) : pre.ownKeywords,
+      );
     }
   }
 
-  return { index, reindexPassages, keywordJobPassages };
+  return { index, reindexPassages, keywordJob };
 }
