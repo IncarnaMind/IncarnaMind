@@ -231,9 +231,9 @@ The owner checks the ChatGPT plan by hand before a release, in a development bui
 
 ```sh
 export INCARNAMIND_DATA_DIR="$(mktemp -d)"
-npm run dev -- --use-mock-keychain
+npm run dev -- -- --use-mock-keychain
 ```
 
-Sign in with the ChatGPT plan in Settings → AI, run a small check against a test Note, then quit and remove `$INCARNAMIND_DATA_DIR`.
+Confirm in Settings → AI that the temporary profile is using the mock keychain (not a real system keychain prompt) before signing in; if the mock keychain cannot store the sign-in, stay on API keys instead. After a small check against a test Note, quit and remove `$INCARNAMIND_DATA_DIR`.
 
 Agents never use a person's sign-in, never link a keychain, never touch a profile under the real home folder, and never read, type or handle a sign-in code or token. A test run by an agent uses the scripted model and local fake endpoints.
