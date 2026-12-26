@@ -147,6 +147,16 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
     (resumeProblems) => ({ resumeProblems }),
   );
 
+  const putMeeting = (meeting: Meeting) =>
+    set((state) => ({
+      meetings: [meeting, ...state.meetings.filter((each) => each.id !== meeting.id)],
+      ...(meeting.status !== "ready" ? stopStarting(meeting.id)(state) : {}),
+    }));
+  const openInGroup = (id: string) =>
+    useAppStore
+      .getState()
+      .changeLayout({ type: "open", item: { kind: "mind", mindId: id }, where: { in: "group" } });
+
   // Asked for twice quickly, a memo is made once.
   let makingMemo = false;
   const memoNow = async () => {
@@ -168,18 +178,11 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
             ? { folderId: inFront.folderId }
             : undefined,
       );
-      // Listed at once, so its Mind shows the bar from its first paint.
-      set((state) => ({
-        meetings: [memo, ...state.meetings.filter((each) => each.id !== memo.id)],
-      }));
+      putMeeting(memo);
       useAppStore.setState({ bodyToFocus: memo.mindId });
       if (!emptyInFront) {
         await preloadAgentsToAsk(memo.mindId);
-        await useAppStore.getState().changeLayout({
-          type: "open",
-          item: { kind: "mind", mindId: memo.mindId },
-          where: { in: "group" },
-        });
+        await openInGroup(memo.mindId);
       }
     } catch (error) {
       useAppStore.getState().reportError(error);
@@ -188,16 +191,16 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
     }
   };
 
-  /** A Meeting just made, shown (`show`) and started at once (#3762). */
-  const startMade = async (meeting: Meeting, show: () => Promise<unknown>) => {
+  /** A Meeting just made: started before opening a new tab so its timer and foot draw on frame one (#5269). */
+  const startMade = async (meeting: Meeting, openTab?: () => Promise<unknown>) => {
     set((state) => ({ starting: { ...state.starting, [meeting.id]: true } }));
-    // The notes come first in a meeting: the text has the cursor, as in a Mind made with ⌘T.
     useAppStore.setState({ bodyToFocus: meeting.mindId });
-    await show();
-    await get().start(meeting.id, meeting.systemAudio);
-    // The core's event can come after start() returns, and showing the start block between
-    // would flash it: the Meeting leaves "starting" with its status, or here if the start failed.
+    await Promise.all([
+      ...(openTab ? [preloadAgentsToAsk(meeting.mindId)] : []),
+      get().start(meeting.id, meeting.systemAudio),
+    ]);
     if (meeting.id in get().problems) set(stopStarting(meeting.id));
+    await openTab?.();
   };
 
   let makingMeeting = false;
@@ -223,23 +226,8 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
           mindId ? { mindId } : folderId ? { folderId } : undefined,
         );
         created = meeting.id;
-        if (mindId) {
-          // Listed at once, so the Note shows its start or its bar from the next paint.
-          set((state) => ({
-            meetings: [meeting, ...state.meetings.filter((each) => each.id !== meeting.id)],
-          }));
-          await startMade(meeting, async () => undefined);
-        } else {
-          await preloadAgentsToAsk(meeting.mindId);
-          await startMade(meeting, () =>
-            // A tab of its own, as New Mind opens one: never in place of the Mind the User is in.
-            useAppStore.getState().changeLayout({
-              type: "open",
-              item: { kind: "mind", mindId: meeting.mindId },
-              where: { in: "group" },
-            }),
-          );
-        }
+        putMeeting(meeting);
+        await startMade(meeting, mindId ? undefined : () => openInGroup(meeting.mindId));
       } catch (error) {
         useAppStore.getState().reportError(error);
         if (created) set({ ...stopStarting(created)(get()), startToFocus: null });
@@ -297,7 +285,10 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
     clearCantRecord: () => set({ cantRecord: false }),
 
     async start(meetingId, systemAudio) {
-      await attempt(meetingId, () => core.startMeeting({ meetingId, systemAudio }));
+      await attempt(meetingId, async () => {
+        const started = await core.startMeeting({ meetingId, systemAudio });
+        if (started) putMeeting(started);
+      });
     },
 
     pause: (meetingId) => attempt(meetingId, () => core.pauseMeeting(meetingId)),

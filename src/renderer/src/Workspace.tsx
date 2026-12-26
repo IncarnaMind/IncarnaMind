@@ -38,6 +38,7 @@ import { files } from "./core";
 import { useDragState } from "./dragDrop";
 import { useEscapeToDismiss } from "./escapeDismiss";
 import { useExamplesMenu, useExportMenu } from "./exportMenu";
+import { preloadGeneralSettings } from "./generalSettingsCache";
 import { useT } from "./i18n";
 import { currentTabOf, useCardWidth } from "./layoutSlice";
 import type { Words } from "./lineNames";
@@ -66,6 +67,7 @@ function loadSettingsDialog(): Promise<SettingsDialogComponent> {
   loadingSettingsDialog ??= Promise.all([
     import("./components/SettingsDialog"),
     ensureModelCatalog(),
+    preloadGeneralSettings(),
   ])
     .then(([module]) => {
       loadedSettingsDialog = module.SettingsDialog;
@@ -155,6 +157,7 @@ export function Workspace() {
     void useMeetingOffers.getState().load();
     void useCalendars.getState().load();
     void useComingUp.getState().load();
+    void preloadGeneralSettings();
     loadCallHelpOffer();
   }, []);
 

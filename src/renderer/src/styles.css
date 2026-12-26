@@ -7094,6 +7094,8 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    /* Keep the inline-flex box flush with the 20px line box so switching to plain text never shifts blocks below (#5269). */
+    vertical-align: top;
 
     &::before {
       content: "";

@@ -145,6 +145,8 @@ export interface CheckButtonInput {
   ranToEnd?: boolean;
   /** What its card's head says: the two never disagree on a check that left sentences. */
   stage?: CardStage | null;
+  /** Minimum sentence count reserved in `widest` before the file's own count is known (#5269). */
+  minWidestSentences?: number;
 }
 
 /**
@@ -173,7 +175,7 @@ export function checkButtonOf(
     tone: "neutral" as const,
     fresh: input.justChecked,
     widest: widestRunningWords(
-      Math.max(input.running?.total ?? 0, state?.checkable ?? 0),
+      Math.max(input.running?.total ?? 0, state?.checkable ?? 0, input.minWidestSentences ?? 0),
       t,
       language,
     ),

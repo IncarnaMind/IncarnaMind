@@ -115,10 +115,26 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
   });
   await window.getByTestId("note-ask-input").focus();
   const chip = editorOf(window).getByTestId("citation-chip").first();
-  await feel.step("open a Citation", async () => {
-    await pointAndClick(window, chip);
-    await expect(window.getByTestId("citation-card")).toBeVisible();
-  });
+  // Clicking a Citation opens the cited Document in a group beside the Note, which intentionally
+  // moves the Note pane and its anchored cards when paint lands >500 ms after the click (#5269).
+  await feel.step(
+    "open a Citation",
+    async () => {
+      await pointAndClick(window, chip);
+      await expect(window.getByTestId("citation-card")).toBeVisible();
+    },
+    {
+      moves: [
+        "tab-group",
+        "note-controls",
+        "mind-pane",
+        "note-ask-box",
+        "applied-change-card",
+        "applied-change-narrow",
+        "citation-card",
+      ],
+    },
+  );
   await feel.step("close the Citation", async () => {
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("citation-card")).toBeHidden();
