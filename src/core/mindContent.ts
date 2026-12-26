@@ -156,17 +156,7 @@ export function createMindContent(
   };
 
   /** What is stored for the Mind, in order. A Mind waiting in Recently deleted has all its rows marked deleted. */
-  const storedRows = (mindId: string, deleted: boolean) => {
-    const rows = updates.readRows(mindId, deleted);
-    if (
-      !deleted &&
-      rows.length === 0 &&
-      db.get("SELECT id FROM minds WHERE id = ? AND deleted_at IS NOT NULL", [mindId])
-    ) {
-      throw new NotFoundError({ key: "error.mind.notFound" });
-    }
-    return rows;
-  };
+  const storedRows = (mindId: string, deleted: boolean) => updates.readRows(mindId, deleted);
 
   const yieldTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -176,21 +166,14 @@ export function createMindContent(
   const docOf = docFromUpdates;
 
   /** A new document holding what is stored for the Mind, and how many rows that took. */
-  const fromStorage = (mindId: string, deleted = false) => {
-    const rows = storedRows(mindId, deleted);
-    return {
-      doc: docOf(rows),
-      rows: rows.length,
-      singleRow: rows.length === 1 && rows[0] ? Uint8Array.from(rows[0].data) : null,
-    };
-  };
+  const fromStorage = (mindId: string, deleted = false) => updates.load(mindId, { deleted });
 
   const peekStored = <T>(
     mindId: string,
     deleted: boolean,
     look: (blocks: Y.XmlFragment) => T,
   ): T => {
-    const mind = deleted ? loaded.get(mindId) : liveInMemory(mindId);
+    const mind = loaded.get(mindId);
     if (mind) return look(mind.doc.getXmlFragment(MIND_CONTENT_FIELD));
     const { doc } = fromStorage(mindId, deleted);
     try {
@@ -206,6 +189,10 @@ export function createMindContent(
     rows: number,
     singleRow: Uint8Array | null = null,
   ): LoadedMind => {
+    if (db.get("SELECT id FROM minds WHERE id = ? AND deleted_at IS NOT NULL", [mindId])) {
+      doc.destroy();
+      throw new NotFoundError({ key: "error.mind.notFound" });
+    }
     const upgraded = upgradeLoaded(mindId, doc);
     const mind: LoadedMind = {
       doc,
@@ -378,7 +365,7 @@ export function createMindContent(
      * isn't loaded is read from what is stored and left unloaded, writing nothing.
      */
     contentVersion(mindId: string): number {
-      const mind = liveInMemory(mindId);
+      const mind = loaded.get(mindId);
       if (mind) return contentVersionOf(mind.doc);
       const { doc } = fromStorage(mindId);
       try {
@@ -397,9 +384,10 @@ export function createMindContent(
       mindId: string,
       accessForVersion: (version: number) => A,
     ): { access: A; state?: Uint8Array } {
-      const existing = liveInMemory(mindId);
+      const existing = loaded.get(mindId);
       if (existing) {
         const access = accessForVersion(contentVersionOf(existing.doc));
+        if (access === "edit") liveInMemory(mindId);
         return access === "edit"
           ? { access }
           : { access, state: Y.encodeStateAsUpdate(existing.doc) };
@@ -423,7 +411,7 @@ export function createMindContent(
      * written to: it is not kept in memory and nothing is rewritten.
      */
     storedState(mindId: string): Uint8Array {
-      const mind = liveInMemory(mindId);
+      const mind = loaded.get(mindId);
       if (mind) return Y.encodeStateAsUpdate(mind.doc);
       const { doc } = fromStorage(mindId);
       try {
@@ -448,7 +436,7 @@ export function createMindContent(
      * row's. Null when it is stored in several rows.
      */
     storedStateUndecoded(mindId: string): Uint8Array | null {
-      const mind = liveInMemory(mindId);
+      const mind = loaded.get(mindId);
       if (mind) return Y.encodeStateAsUpdate(mind.doc);
       const rows = storedRows(mindId, false);
       return rows.length === 1 && rows[0] ? Uint8Array.from(rows[0].data) : null;
@@ -498,7 +486,7 @@ export function createMindContent(
       }) => Promise<T>,
       needsAsync?: (blocks: Y.XmlFragment) => boolean,
     ): Promise<T> {
-      const mind = liveInMemory(mindId);
+      const mind = loaded.get(mindId);
       if (mind) {
         const t0 = performance.now();
         const state = Y.encodeStateAsUpdate(mind.doc);
@@ -689,7 +677,7 @@ export function createMindContent(
      * that isn't loaded is read from what is stored and left unloaded.
      */
     readSettings<T>(mindId: string, look: (settings: Y.Map<unknown>) => T): T {
-      const mind = liveInMemory(mindId);
+      const mind = loaded.get(mindId);
       if (mind) return look(mind.doc.getMap(MIND_SETTINGS_FIELD));
       const { doc } = fromStorage(mindId);
       try {

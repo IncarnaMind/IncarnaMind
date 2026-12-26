@@ -58,7 +58,17 @@ describe("Mind content", () => {
       db.run("UPDATE minds SET deleted_at = ? WHERE id = ?", [at, id]);
       content.removed(id, at);
       expect(() => content.read(id, () => null)).toThrow(NotFoundError);
-      expect(() => content.peek(id, () => null)).toThrow(NotFoundError);
+      expect(content.peek(id, (blocks) => blocks.length)).toBe(0);
+      expect(content.isLoaded(id)).toBe(false);
+      expect(
+        content.readPersisted(id, (doc) => doc.getXmlFragment(MIND_CONTENT_FIELD).length),
+      ).toBe(0);
+      expect(content.storedState(id)).toBeInstanceOf(Uint8Array);
+      expect(content.storedStateUndecoded(id)).toBeNull();
+      expect(content.contentVersion(id)).toBe(1);
+      expect(content.isLoaded(id)).toBe(false);
+      expect(content.prepareOpen(id, () => "read-only")).toMatchObject({ access: "read-only" });
+      expect(content.isLoaded(id)).toBe(false);
       expect(() => content.edit(id, () => null)).toThrow(NotFoundError);
       expect(() => content.apply(id, paragraphUpdate("Late words"))).toThrow(NotFoundError);
       expect(() => content.prepareOpen(id, () => "edit")).toThrow(NotFoundError);
