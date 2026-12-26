@@ -1434,7 +1434,7 @@ export function createTranscripts(options: TranscriptsOptions) {
               speaker: () =>
                 speakerOf(
                   source,
-                  state.callHeard === true && audio.atMs >= (state.roomBeforeMs ?? 0),
+                  state.callHeard === true && from >= (state.roomBeforeMs ?? 0),
                   state.memo,
                 ),
               ...(again && { again }),
