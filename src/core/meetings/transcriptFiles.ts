@@ -82,10 +82,12 @@ export function readTranscriptFiles(
   };
   const json = join(folder, `${meetingId}.json`);
   const settings = read(json);
-  if (settings !== null) saved = { ...saved, ...(JSON.parse(settings) as SavedTranscript) };
+  const stored = settings === null ? null : (JSON.parse(settings) as Partial<SavedTranscript>);
+  if (stored) saved = { ...saved, ...stored };
   const local = join(folder, `${meetingId}.vtt`);
   const vtt = saved.savedPath ? (read(saved.savedPath) ?? read(local)) : read(local);
   if (vtt !== null) ({ cues, gaps } = readVtt(vtt));
+  if (stored?.doneMs === undefined) saved.doneMs = cues.at(-1)?.endMs ?? 0;
   return { saved, cues, gaps };
 }
 
