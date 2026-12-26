@@ -25,6 +25,8 @@ describe("Find in Document matches as the User reads (#1464)", () => {
     expect(findInText("İstanbul café 財務報表", "istanbul cafe 财务报表")).toEqual([
       { start: 0, end: 18 },
     ]);
+    // Expanded ligatures do not double-count the same original character.
+    expect(findInText("ﬀ", "f")).toEqual([{ start: 0, end: 1 }]);
     expect(foldText("ＡＢＣ")).toBe("abc");
   });
 

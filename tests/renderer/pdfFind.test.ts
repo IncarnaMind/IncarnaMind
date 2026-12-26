@@ -123,5 +123,10 @@ describe("pdfFind", () => {
     expect(findInPageText(1, foldedLen, "bar", 0)).toEqual([
       { page: 1, index: 0, runs: [{ item: 0, start: 10, end: 13 }] },
     ]);
+    // Surrogate pairs fold as complete code points, and explicit "-" still matches a line-end hyphen.
+    expect(findInPageText(1, { items: [{ str: "𐐀" }] }, "𐐀", 0)).toEqual([
+      { page: 1, index: 0, runs: [{ item: 0, start: 0, end: 2 }] },
+    ]);
+    expect(findInPageText(1, hyphenSource, "-", 0)).toHaveLength(2);
   });
 });

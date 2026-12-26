@@ -206,7 +206,7 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
     core.close();
   });
 
-  test("comma numbers, multi-char Chinese prefixes, English singular/plural, and line-broken hyphenated words match in keyword search", async () => {
+  test("comma numbers, multi-char Chinese prefixes, and line-broken hyphenated words match in keyword search", async () => {
     const core = startCore(await createTempDataFolder());
     const sources = await createSourceFolder();
     await addAndProcess(core, [
@@ -216,11 +216,6 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
         "Turnover reached 1,200,000 while tax was 41250.\n",
       ),
       await writeSourceFile(sources, "Nanjing.txt", "南京市税务局公布了季度数据。\n"),
-      await writeSourceFile(
-        sources,
-        "Legal.txt",
-        "All contracts with local companies and branches apply.\n",
-      ),
       await writeSourceFile(
         sources,
         "Broken.txt",
@@ -234,9 +229,6 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
     expect(await names("41,250")).toContain("Figures");
     expect(await names("南京")).toContain("Nanjing");
     expect(await names("税务")).toContain("Nanjing");
-    expect(await names("contract")).toContain("Legal");
-    expect(await names("company")).toContain("Legal");
-    expect(await names("branch")).toContain("Legal");
     expect(await names("self-reported")).toContain("Broken");
     await core.close();
   });

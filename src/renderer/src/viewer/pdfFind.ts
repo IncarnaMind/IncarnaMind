@@ -61,14 +61,31 @@ export function findInPageText(
 
   const { units: rawUnits } = normaliseWithOffsets(withoutLineSoftHyphen(raw));
   const units: MatchUnit[] = [];
-  for (const unit of rawUnits) {
-    const folded = foldSegment(unit.char);
+  for (let idx = 0; idx < rawUnits.length; idx++) {
+    const unit = rawUnits[idx];
+    if (!unit) continue;
+    let piece = unit.char;
+    let end = unit.end;
+    const code = piece.charCodeAt(0);
+    const next = rawUnits[idx + 1];
+    if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      next &&
+      next.char.charCodeAt(0) >= 0xdc00 &&
+      next.char.charCodeAt(0) <= 0xdfff
+    ) {
+      piece += next.char;
+      end = next.end;
+      idx++;
+    }
+    const folded = foldSegment(piece);
     if (folded === "") continue;
     for (let i = 0; i < folded.length; i++) {
       units.push({
         char: folded[i] as string,
         start: unit.start,
-        end: unit.end,
+        end,
         ...(unit.optional && { optional: true }),
         ...(unit.removed && { removed: true }),
       });
@@ -76,13 +93,15 @@ export function findInPageText(
   }
 
   const matches: PdfFindMatch[] = [];
+  let lastEndRaw = -1;
   for (let first = 0; first < units.length; first++) {
     const unit = units[first];
-    if (!unit || unit.removed || unit.char !== needle[0]) continue;
+    if (!unit || (unit.removed && !unit.optional) || unit.char !== needle[0]) continue;
     const last = matchAt(units, needle, first);
     if (last < 0) continue;
     const startRaw = unit.start;
     const endRaw = (units[last] as MatchUnit).end;
+    if (startRaw < lastEndRaw) continue;
     const runs: PdfFindSpan[] = [];
     for (let pos = startRaw; pos < endRaw; pos++) {
       const origin = origins[pos];
@@ -96,6 +115,7 @@ export function findInPageText(
     }
     if (runs.length > 0) {
       matches.push({ page, index: startIndex + matches.length, runs });
+      lastEndRaw = endRaw;
       first = last;
     }
   }

@@ -133,7 +133,7 @@ export function findMatches(
     }
     return true;
   });
-  return matches;
+  return matches.sort((a, b) => a.from - b.from || a.to - b.to);
 }
 
 /** Whether [from, to) lies purely inside text runs of one searchable container, crossing no inline node. */

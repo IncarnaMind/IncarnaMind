@@ -275,6 +275,9 @@ describe("replace", () => {
     expect(found(doc, "abc")).toEqual(["ＡＢＣ"]);
     expect(found(doc, "财务报表")).toEqual(["財務報表"]);
     expect(found(doc, "tide")).toEqual(["tide", "tide", "tide"]);
+    // Matches stay in document order (body before footnote, footnote, body after footnote).
+    const positions = findMatches(doc, "tide").map((m) => m.from);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
 
     expect(replaceAllInMind(editor, "tide", "wave", {})).toBe(3);
     expect(found(editor.state.doc, "tide")).toEqual([]);

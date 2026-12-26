@@ -58,10 +58,14 @@ export function findInText(text: string, query: string): TextSpan[] {
   if (needle === "") return [];
   const folded = foldWithPositions(text);
   const spans: TextSpan[] = [];
+  let lastEnd = -1;
   for (const span of spansOf(folded.text, needle)) {
     const start = folded.from[span.start];
     const end = folded.to[span.end - 1];
-    if (start !== undefined && end !== undefined) spans.push({ start, end });
+    if (start !== undefined && end !== undefined && start >= lastEnd) {
+      spans.push({ start, end });
+      lastEnd = end;
+    }
   }
   return spans;
 }

@@ -56,17 +56,18 @@ describe("finding the words of a search in text", () => {
     const sources = await createSourceFolder();
     const core = startCore(dataFolder);
     try {
-      const [hyphenDoc, cjkDoc] = await addAndProcess(core, [
+      const [hyphenDoc, cjkDoc, phraseDoc] = await addAndProcess(core, [
         await writeSourceFile(
           sources,
           "Hyphen.txt",
-          "An inter-\nnational self-\nreported survey.\n",
+          "An inter-\nnational self-\nreported éco-\nfriendly survey.\n",
         ),
         await writeSourceFile(sources, "CjkSpaces.txt", "报告显示 财 务 报 表 已发布。\n"),
+        await writeSourceFile(sources, "Notable.txt", "A notable discovery was recorded.\n"),
       ]);
-      if (!hyphenDoc || !cjkDoc) throw new Error("Documents were not added.");
+      if (!hyphenDoc || !cjkDoc || !phraseDoc) throw new Error("Documents were not added.");
 
-      for (const query of ["international", "self-reported", "selfreported"]) {
+      for (const query of ["international", "self-reported", "selfreported", "éco-friendly"]) {
         const hits = await core.searchDocumentText(query);
         expect(
           hits.map((h) => h.documentId),
@@ -74,6 +75,8 @@ describe("finding the words of a search in text", () => {
         ).toEqual([hyphenDoc.id]);
         expect(hits[0]?.highlights.length, query).toBeGreaterThan(0);
       }
+      // An ordinary two-word phrase without a hyphen never collapses into one word ("no table" != "notable").
+      expect(await core.searchDocumentText("no table")).toEqual([]);
 
       const cjkHits = await core.searchDocumentText("财务报表");
       expect(cjkHits.map((h) => h.documentId)).toEqual([cjkDoc.id]);

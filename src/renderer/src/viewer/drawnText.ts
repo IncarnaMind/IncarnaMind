@@ -78,6 +78,8 @@ export interface DrawnPlace {
 /** Each place `query` is in the words drawn, ignoring case, width, accents and script variants. */
 export function placesOf(drawn: DrawnText, query: string): DrawnPlace[] {
   const places: DrawnPlace[] = [];
+  let lastEndNode = -1;
+  let lastEndExclusive = -1;
   for (const span of spansOf(drawn.folded, findNeedle(query))) {
     const startIdx = drawn.nodeIndex[span.start] ?? -1;
     const endIdx = drawn.nodeIndex[span.end - 1] ?? -1;
@@ -90,12 +92,15 @@ export function placesOf(drawn: DrawnText, query: string): DrawnPlace[] {
       endNode &&
       startOffset !== undefined &&
       endExclusive !== undefined &&
-      endExclusive > 0
+      endExclusive > 0 &&
+      (startIdx > lastEndNode || (startIdx === lastEndNode && startOffset >= lastEndExclusive))
     ) {
       places.push({
         from: { node: startNode, offset: startOffset },
         to: { node: endNode, offset: endExclusive - 1 },
       });
+      lastEndNode = endIdx;
+      lastEndExclusive = endExclusive;
     }
   }
   return places;

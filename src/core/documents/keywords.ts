@@ -203,8 +203,8 @@ export function otherForm(word: string): string | null {
   return [whole.replace(/\B(?=(?:\d{3})+$)/g, ","), ...decimals].join(".");
 }
 
-/** A hyphenated word of non-CJK letters (e.g. "self-reported") in normalised query text. */
-const HYPHEN_WORD = /\b\p{L}+(?:-\p{L}+)+\b/gu;
+/** A hyphenated word of non-CJK letters (e.g. "self-reported", "éco-friendly") in normalised query text. */
+const HYPHEN_WORD = /(?<![\p{L}\p{N}])\p{L}+(?:-\p{L}+)+(?![\p{L}\p{N}])/gu;
 
 const quoted = (term: string) => `"${term.replaceAll('"', '""')}"`;
 
@@ -214,23 +214,6 @@ const quoted = (term: string) => `"${term.replaceAll('"', '""')}"`;
  * stays exact.
  */
 const TWO_PLUS_HAN = /^[\u3400-\u9fff]{2,}$/;
-const ASCII_WORD = /^[a-z]{3,}$/;
-
-/** Regular English singular/plural counterparts of an ASCII word, with no custom word list. */
-function englishCounterparts(word: string): string[] {
-  if (!ASCII_WORD.test(word) || STOPWORDS.has(word)) return [];
-  const out: string[] = [];
-  if (/[^aeiou]y$/.test(word)) out.push(`${word.slice(0, -1)}ies`);
-  else if (/(?:s|x|z|ch|sh)$/.test(word)) out.push(`${word}es`);
-  else out.push(`${word}s`);
-  if (word.length >= 4 && word.endsWith("ies")) out.push(`${word.slice(0, -3)}y`);
-  else if (word.length >= 5 && /(?:ches|shes|xes|zes|sses)$/.test(word))
-    out.push(word.slice(0, -2));
-  else if (word.length >= 4 && word.endsWith("s") && !/(?:ss|us|is)$/.test(word)) {
-    out.push(word.slice(0, -1));
-  }
-  return out.filter((each) => each !== word && !STOPWORDS.has(each));
-}
 
 /** Formats precomputed `keywordTerms` into an FTS5 OR query, or null when empty. */
 export function keywordQueryFromTerms(terms: readonly string[]): string | null {
@@ -247,7 +230,6 @@ export function keywordQueryFromTerms(terms: readonly string[]): string | null {
     add(TWO_PLUS_HAN.test(term) ? `${quoted(term)}*` : quoted(term));
     const other = otherForm(term);
     if (other !== null) add(quoted(other));
-    for (const alt of englishCounterparts(term)) add(quoted(alt));
   }
   return parts.join(" OR ");
 }

@@ -33,14 +33,22 @@ const withoutAccents = (word: string) =>
 const HAN = /[\u3400-\u9fff]/g;
 const simplified = (text: string) => text.replace(HAN, (char) => SIMPLIFIED.get(char) ?? char);
 
-/** A hyphenated word of non-CJK letters (e.g. "self-reported") in normalised query text. */
-const HYPHEN_WORD = /\b\p{L}+(?:-\p{L}+)+\b/gu;
+/** A hyphenated word of non-CJK letters (e.g. "self-reported", "éco-friendly") in normalised query text. */
+const HYPHEN_WORD = /(?<![\p{L}\p{N}])\p{L}+(?:-\p{L}+)+(?![\p{L}\p{N}])/gu;
+const SINGLE_HYPHEN_WORD = /^\p{L}+(?:-\p{L}+)+$/u;
 const SINGLE_HAN = /^[\u3400-\u9fff]$/;
 const LATIN_WORD = /^\p{L}+$/u;
 
-/** Whether `term` is a hyphenated word's split parts (e.g. ["self", "reported"]), not a Han run. */
-const isHyphenTerm = (term: readonly string[]) =>
-  term.length >= 2 && term.every((word) => LATIN_WORD.test(word) && !SINGLE_HAN.test(word));
+/** Terms explicitly built from a hyphenated word (not an ordinary multi-word phrase like "no table"). */
+const hyphenTerms = new WeakSet<readonly string[]>();
+const isHyphenTerm = (term: readonly string[]) => hyphenTerms.has(term);
+
+const markHyphen = (parts: string[]): string[] => {
+  if (parts.length >= 2 && parts.every((word) => LATIN_WORD.test(word) && !SINGLE_HAN.test(word))) {
+    hyphenTerms.add(parts);
+  }
+  return parts;
+};
 
 /** The words a search looks for (see `keywordTerms`), each as its tokens, accents off. */
 export function searchTerms(query: string, alsoLeftOut?: ReadonlySet<string>): string[][] {
@@ -51,8 +59,11 @@ export function searchTerms(query: string, alsoLeftOut?: ReadonlySet<string>): s
       .split("-")
       .map((part) => withoutAccents(part.toLowerCase()))
       .filter(Boolean);
-    if (parts.length >= 2) {
-      hyphenParts.set(parts.join(" "), parts);
+    if (
+      parts.length >= 2 &&
+      parts.every((part) => LATIN_WORD.test(part) && !SINGLE_HAN.test(part))
+    ) {
+      hyphenParts.set(parts.join(" "), markHyphen(parts));
       return " ";
     }
     return word;
@@ -96,8 +107,10 @@ export function termQuery(term: readonly string[]): string {
 
 /** The query's words as they were typed, one after another; null for a single word, which `searchTerms` finds. */
 export function phraseTerm(query: string): string[] | null {
+  const normalised = normaliseText(query).trim();
   const words = keywordText(query).split(" ").filter(Boolean).map(withoutAccents);
-  return words.length > 1 ? words : null;
+  if (words.length <= 1) return null;
+  return SINGLE_HYPHEN_WORD.test(normalised) ? markHyphen(words) : words;
 }
 
 interface Token {
