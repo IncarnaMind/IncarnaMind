@@ -91,6 +91,10 @@ export interface PassageReading {
 
 export interface PassageWindowFormatterDeps {
   passageReading(passage: WindowedPassage, window: { start: number; end: number }): PassageReading;
+  speakerFocus?(
+    passage: WindowedPassage,
+    terms: readonly string[],
+  ): { quote: string; at: number } | null;
   notCited(passageId: string): boolean;
   /** The folder that tells the Document from another of its name the pairing reaches. */
   folderBeside?(pairing: AdmittedPairing, documentId: string): string | undefined;
@@ -165,17 +169,25 @@ export function formatSearchPassage(
   const own = trimmed ? passage.text.slice(ownStart) : passage.text;
   const quoted = quote === undefined ? null : deps.citeSentence(passage, quote);
   const known = !trimmed && best !== undefined;
-  const ownSentence = isLocatedCitation(quoted) || known ? null : deps.bestSentence(own, terms);
+  const speaker =
+    quote === undefined && !known && matchingTerms(terms, passage.text).length === 0
+      ? (deps.speakerFocus?.(passage, terms) ?? null)
+      : null;
+  const skipBest = isLocatedCitation(quoted) || known || speaker !== null;
+  const ownSentence = skipBest ? null : deps.bestSentence(own, terms);
   const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
   const citation = isLocatedCitation(quoted)
     ? quoted
     : known
       ? best
-      : deps.citeSentence(passage, ownMatch ? ownSentence : deps.bestSentence(passage.text, terms));
+      : deps.citeSentence(
+          passage,
+          speaker ? speaker.quote : ownMatch ? ownSentence : deps.bestSentence(passage.text, terms),
+        );
   const found = isLocatedCitation(citation) ? citation : null;
   const useOwn = trimmed && !isLocatedCitation(quoted) && ownMatch;
   const shownSource = useOwn ? own : passage.text;
-  const focus = focusOf(shownSource, windowQuoteOf(shownSource, found), terms);
+  const focus = speaker ?? focusOf(shownSource, windowQuoteOf(shownSource, found), terms);
   const subWindow = excerptWindow(shownSource, focus.quote, focus.at);
   const window = useOwn
     ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }

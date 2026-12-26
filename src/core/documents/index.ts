@@ -1132,6 +1132,8 @@ export function createDocuments(options: DocumentsOptions) {
     replaced: boolean;
     /** Some of its Passages were replaced, the rest kept (`storeTheRest`). */
     changed?: boolean;
+    /** Speakers changed mid-staging; queue an off-thread keyword upgrade after finalize. */
+    speakersStale?: boolean;
   }
 
   /**
@@ -1205,6 +1207,7 @@ export function createDocuments(options: DocumentsOptions) {
     job: ProcessingJob,
     read: ProcessingResult,
     staged = false,
+    stagedSpeakers: string | null = null,
   ): Recorded | undefined {
     if (read.outcome === "stopped") return undefined;
     let taken: ProcessingResult = read;
@@ -1467,6 +1470,12 @@ export function createDocuments(options: DocumentsOptions) {
         : !model.isSwitching?.() && status === "embedding" && activeSlot === 1
           ? model.id
           : null;
+      const speakersStale =
+        result.outcome === "ready" &&
+        !unchanged &&
+        staged &&
+        row.kind === "transcript" &&
+        row.speakers !== stagedSpeakers;
       db.run(
         `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
            unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?,
@@ -1487,7 +1496,7 @@ export function createDocuments(options: DocumentsOptions) {
           parts,
           result.outcome === "ready" && job.readHiddenSheets ? 1 : 0,
           BigInt(PROCESSING_VERSION),
-          BigInt(KEYWORDS_INDEX_VERSION),
+          BigInt(speakersStale ? KEYWORDS_INDEX_VERSION - 1 : KEYWORDS_INDEX_VERSION),
           nextModel0,
           unchanged ? 1 : 0,
           nextModel1,
@@ -1519,8 +1528,9 @@ export function createDocuments(options: DocumentsOptions) {
       ) {
         reindexPassages(job.documentId);
       }
-      return { status, replaced: !unchanged };
+      return { status, replaced: !unchanged, ...(speakersStale && { speakersStale: true }) };
     });
+    if (recorded?.speakersStale) upgradeKeywordIndex();
     // After the row names this version, so each quote is cited against the pages it came with.
     if (recorded && taken.outcome === "ready" && taken.fileAnnotations) {
       options.fileAnnotations?.(job.documentId, taken.contentHash, taken.fileAnnotations);
@@ -1912,9 +1922,10 @@ export function createDocuments(options: DocumentsOptions) {
     result: ProcessingResult,
     early: boolean,
     staged: boolean,
+    stagedSpeakers: string | null = null,
   ): void {
     const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
-    const recorded = record(job, result, staged);
+    const recorded = record(job, result, staged, stagedSpeakers);
     if (recorded === undefined) return; // deleted, or queued again, while processing
     refusedReads.stored(job.documentId);
     pictures?.again(job.documentId);
@@ -1974,8 +1985,8 @@ export function createDocuments(options: DocumentsOptions) {
       indexedStatus(row) === null &&
       !hasLivePages(db, row.id)
     ) {
-      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, () => {
-        finishSettle(job, result, false, true);
+      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, (s) => {
+        finishSettle(job, result, false, true, s);
         openings.rested(job.documentId);
       });
       return;
@@ -4394,6 +4405,7 @@ export function createDocuments(options: DocumentsOptions) {
         query,
         searchLimit(options?.limit),
         excludedIds(options?.excludeDocumentIds),
+        pageTexts,
       ).map((match) => saidAt(match, query));
     },
 

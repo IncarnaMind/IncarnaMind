@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { liveDocumentOf } from "../../../shared/citations";
 import { gap, unitsOf } from "../../../shared/i18n/join";
 import { shownSpeaker } from "../../../shared/speakers";
-import { saidBetween, withCueMarks } from "../../answers/cueMarks";
+import { saidBetween, transcriptSpeakerFocus, withCueMarks } from "../../answers/cueMarks";
 import { NOT_IN_A_FOLDER_ID } from "../../api";
 import type { WindowedPassage } from "../../documents/search";
 import { CITATION_TOKEN } from "../citations";
@@ -179,22 +179,24 @@ export function createAccessScope(
       ...(before !== undefined && { before }),
     };
   };
+  const speakerOfDoc = (documentId: string) =>
+    liveDocumentOf({ documentId }, deps.liveDocuments())?.speakers ?? null;
+  const speakerLabel = (who: Parameters<typeof shownSpeaker>[0], ms: number, lbl: string) =>
+    shownSpeaker(who, ms, lbl, t);
+  const speakerFocus = (passage: WindowedPassage, terms: readonly string[]) =>
+    transcriptSpeakerFocus(passage, terms, speakerOfDoc, deps.pageTexts, speakerLabel);
   const passageReading = (
     passage: WindowedPassage,
     window = { start: 0, end: passage.text.length },
   ): PassageReading => {
     if (passage.documentKind !== "transcript") {
-      const location = label(
-        deps.citing.locate(passage),
-        passage.pageFrom,
-        passage.pageTo,
-        passage.documentId,
-      );
-      const { documentId, contentHash } = passage;
-      const marked = markedPassage(passage, (from, to) =>
-        deps.pageTexts(documentId, contentHash, from, to),
-      );
-      return { location, marked };
+      const { documentId, contentHash, pageFrom, pageTo } = passage;
+      return {
+        location: label(deps.citing.locate(passage), pageFrom, pageTo, documentId),
+        marked: markedPassage(passage, (from, to) =>
+          deps.pageTexts(documentId, contentHash, from, to),
+        ),
+      };
     }
     if (passage.pageFrom === null || passage.pageTo === null) return { location: null };
     const units = deps.pageTexts(
@@ -204,12 +206,12 @@ export function createAccessScope(
       passage.pageTo,
     );
     const span = saidBetween(passage.text, units);
-    const speakers = liveDocumentOf(
-      { documentId: passage.documentId },
-      deps.liveDocuments(),
-    )?.speakers;
-    const marked = withCueMarks(passage.text, units, speakers, window, (who, ms, label) =>
-      shownSpeaker(who, ms, label, t),
+    const marked = withCueMarks(
+      passage.text,
+      units,
+      speakerOfDoc(passage.documentId),
+      window,
+      speakerLabel,
     );
     return {
       location: span ? label({ kind: "time", ...span }, null, null, passage.documentId) : null,
@@ -320,6 +322,7 @@ export function createAccessScope(
     textBefore,
     placeOf,
     passageReading,
+    speakerFocus,
     partialFor,
     unreadOf,
     unreadLine,

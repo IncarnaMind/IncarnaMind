@@ -33,6 +33,7 @@ import {
   addAndProcess,
   createSourceFolder,
   waitForDocuments,
+  waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
 import { connectToMind, type MindClient, typeInto } from "../helpers/mindClient";
@@ -957,4 +958,73 @@ describe("tab titles, chart titles, chips, Word parts, equations and Transcript 
     ]);
     upgraded.close();
   });
+
+  test("speaker names set while a long Transcript is still being read are searchable as soon as it finishes, and numeric speaker names match", async () => {
+    const cues: string[] = ["WEBVTT", ""];
+    const padding = "The vessel inspection at the north quay proceeded on schedule. ".repeat(15);
+    for (let i = 0; i < 260; i++) {
+      const startSec = i * 5;
+      const endSec = startSec + 4;
+      const fmt = (sec: number) => {
+        const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+        const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+        const s = String(sec % 60).padStart(2, "0");
+        return `${h}:${m}:${s}.000`;
+      };
+      cues.push(
+        `${fmt(startSec)} --> ${fmt(endSec)}`,
+        `<v ${i === 0 ? "Speaker 1" : "Speaker 2"}>Line ${i + 1}: ${padding}`,
+        "",
+      );
+    }
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const longVtt = await writeSourceFile(sources, "LongHarbourCall.vtt", cues.join("\n"));
+    const numericDoc = await writeSourceFile(
+      sources,
+      "BigFigure.txt",
+      "Total capital was 1,200,000 dollars this quarter.\n",
+    );
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    // Add the long Transcript (>250 Units so it takes the staged path) and name Speaker 1 immediately,
+    // before reading finishes.
+    const { documents } = await core.addDocuments([longVtt]);
+    const transcript = documents[0];
+    if (!transcript) throw new Error("No Transcript added");
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: {
+        labels: { "Speaker 1": "Alex 1200" },
+        lines: {},
+      },
+    });
+    await waitForProcessing(core, [transcript.id], 60_000);
+    const pageRows = queryDatabase<{ count: number }>(
+      dataDir,
+      "SELECT count(*) AS count FROM document_pages WHERE document_id = ? AND deleted_at IS NULL",
+      [transcript.id],
+    )[0]?.count;
+    expect(pageRows ?? 0).toBeGreaterThan(250);
+    await addAndProcess(core, [numericDoc]);
+
+    // First save must already index "Alex 1200" without calling setTranscriptSpeakers a second time.
+    const byName = await core.searchDocumentText("Alex");
+    expect(byName).toHaveLength(1);
+    expect(byName[0]).toMatchObject({ documentId: transcript.id, atMs: 0 });
+    expect(byName[0]?.excerpt).toContain("Alex 1200:");
+    expect(
+      (await core.searchPassages("Alex", { mode: "keyword" })).map((p) => p.documentId),
+    ).toContain(transcript.id);
+
+    // Numeric speaker name matches "1200" and "1,200", while still rejecting "1,200,000".
+    const byNumber = await core.searchDocumentText("1200");
+    expect(byNumber.map((m) => m.documentId)).toEqual([transcript.id]);
+    expect(byNumber[0]?.excerpt).toContain("Alex 1200:");
+    expect(marked(byNumber[0] as DocumentTextMatch)).toEqual(["1200"]);
+
+    const byCommaNumber = await core.searchDocumentText("1,200");
+    expect(byCommaNumber.map((m) => m.documentId)).toEqual([transcript.id]);
+  }, 60_000);
 });

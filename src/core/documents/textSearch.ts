@@ -2,6 +2,8 @@ import type { DocumentTextMatch } from "../api";
 import type { Database } from "../storage";
 import { excerptOf, holdsNumbers, phraseTerm, searchTerms, termQuery } from "../wordSearch";
 import { compareDocuments } from "./documentOrder";
+import type { PageText } from "./passages";
+import { transcriptPassageSpeakerNames } from "./transcriptSearch";
 
 /** How many of a Document's best Passages a text search looks at for one that holds the words. */
 const PASSAGES_PER_DOCUMENT = 3;
@@ -18,6 +20,12 @@ export function textSearch(
   query: string,
   limit: number,
   excludeIds: readonly string[] = [],
+  pageTexts?: (
+    documentId: string,
+    contentHash: string,
+    from: number | null,
+    to: number | null,
+  ) => PageText[],
 ): DocumentTextMatch[] {
   const terms = searchTerms(query);
   if (terms.length === 0) return [];
@@ -91,9 +99,24 @@ export function textSearch(
       atMs: null,
     });
   };
+  const speakerTextOf = (row: ReturnType<typeof ranked>[number]): string | undefined => {
+    if (!pageTexts) return undefined;
+    const doc = db.get<{ kind: string; content_hash: string | null; speakers: string | null }>(
+      "SELECT kind, content_hash, speakers FROM documents WHERE id = ? AND deleted_at IS NULL",
+      [row.document_id],
+    );
+    if (doc?.kind !== "transcript" || doc.speakers === null || !doc.content_hash) return undefined;
+    return transcriptPassageSpeakerNames(
+      pageTexts(row.document_id, doc.content_hash, row.page_from, row.page_to),
+      doc.speakers,
+    );
+  };
   const add = (row: ReturnType<typeof ranked>[number], words: string[][]) => {
     if (matches.length === limit || seen.has(row.document_id)) return;
-    if (!holdsNumbers(row.text, words)) return;
+    if (!holdsNumbers(row.text, words)) {
+      const extra = speakerTextOf(row);
+      if (!extra || !holdsNumbers(`${row.text} ${extra}`, words)) return;
+    }
     const { excerpt, highlights } = excerptOf(row.text, words);
     if (highlights.length === 0) {
       if (!fallback.has(row.document_id)) fallback.set(row.document_id, row);

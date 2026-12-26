@@ -1,7 +1,10 @@
 import type { Database } from "../storage";
 import { insertPagesFast, insertPassagesFast } from "./fastInsert";
-import type { ProcessingJob, ProcessingResult } from "./processing";
+import { keywordText } from "./keywords";
+import type { PageText } from "./passages";
+import type { ProcessedPassage, ProcessingJob, ProcessingResult } from "./processing";
 import { softDeleteStaged } from "./stagedCleanup";
+import { transcriptPassageSpeakers } from "./transcriptSearch";
 
 export {
   cleanupStagedOnClose,
@@ -49,6 +52,33 @@ export function readStoredPages<T>(
 }
 
 const yieldMacrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function withStagedSpeakers(
+  slice: readonly ProcessedPassage[],
+  pages: readonly PageText[],
+  speakersJson: string | null,
+): readonly ProcessedPassage[] {
+  if (speakersJson === null || slice.length === 0) return slice;
+  const extras = transcriptPassageSpeakers(
+    pages,
+    speakersJson,
+    slice.map((passage, at) => ({ seq: at, page_from: passage.pageFrom, page_to: passage.pageTo })),
+  );
+  if (extras.size === 0) return slice;
+  const append = (base: string, extra: string) => (base ? `${base} ${extra}` : extra);
+  return slice.map((passage, at) => {
+    const raw = extras.get(at);
+    if (!raw) return passage;
+    const extra = keywordText(raw);
+    return extra
+      ? {
+          ...passage,
+          keywords: append(passage.keywords, extra),
+          ownKeywords: append(passage.ownKeywords, extra),
+        }
+      : passage;
+  });
+}
 
 /**
  * Stages Passages and Pages of a large initial Document (`processing_version = 0`) in bounded
@@ -131,7 +161,11 @@ export function createChunkedRecorder(deps: {
       active.clear();
     },
 
-    start(job: ProcessingJob, result: ReadyResult, finalize: () => void): void {
+    start(
+      job: ProcessingJob,
+      result: ReadyResult,
+      finalize: (stagedSpeakers: string | null) => void,
+    ): void {
       const token = Symbol(job.documentId);
       active.set(job.documentId, { token, contentHash: result.contentHash });
       const alive = () =>
@@ -145,12 +179,17 @@ export function createChunkedRecorder(deps: {
           const versionMoment = deps.versionAt(job.documentId);
           // Mark `processing_version = 0` atomically before inserting any chunk so searches,
           // checks, and crash recovery recognize partial rows as unfinalized staging (#231).
-          deps.db.transaction(() => {
+          const stagedSpeakers = deps.db.transaction(() => {
             softDeleteStaged(deps.db, deps.now, job.documentId, result.contentHash);
             deps.db.run(
               "UPDATE documents SET processing_version = 0 WHERE id = ? AND status = 'extracting' AND deleted_at IS NULL",
               [job.documentId],
             );
+            const doc = deps.db.get<{ kind: string; speakers: string | null }>(
+              "SELECT kind, speakers FROM documents WHERE id = ? AND deleted_at IS NULL",
+              [job.documentId],
+            );
+            return doc?.kind === "transcript" ? doc.speakers : null;
           });
 
           for (let i = 0; i < result.passages.length; i += BULK_PASSAGE_CHUNK) {
@@ -158,7 +197,11 @@ export function createChunkedRecorder(deps: {
               if (!deps.isClosed()) await cleanupInChunks(job.documentId, result.contentHash);
               return;
             }
-            const slice = result.passages.slice(i, i + BULK_PASSAGE_CHUNK);
+            const slice = withStagedSpeakers(
+              result.passages.slice(i, i + BULK_PASSAGE_CHUNK),
+              result.pages,
+              stagedSpeakers,
+            );
             deps.db.transaction(() =>
               insertPassagesFast(
                 deps.db,
@@ -196,7 +239,7 @@ export function createChunkedRecorder(deps: {
             return;
           }
           active.delete(job.documentId);
-          finalize();
+          finalize(stagedSpeakers);
         } catch (error) {
           if (active.get(job.documentId)?.token === token) active.delete(job.documentId);
           if (!deps.isClosed()) deps.onFailed(job.documentId, result.contentHash, error);

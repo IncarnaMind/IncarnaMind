@@ -475,4 +475,47 @@ describe("an outside agent and the User's meetings", { timeout: 120_000 }, () =>
     await core.moveToFolder({ mindIds: [recorded.party.mindId], folderId: null });
     expect(await partyFound()).toEqual([]);
   });
+
+  it("shows the matched speaker's turn in timedText when a long Transcript Passage matches only by speaker name", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const filler =
+      "The committee reviewed the routine harbour dredging timetable and quay maintenance checklist in detail.";
+    const cues: string[] = ["WEBVTT", ""];
+    for (let i = 0; i < 15; i++) {
+      const start = String(i * 4).padStart(2, "0");
+      const end = String(i * 4 + 3).padStart(2, "0");
+      cues.push(`00:00:${start}.000 --> 00:00:${end}.000`, `<v Speaker 1>${filler} (${i + 1})`, "");
+    }
+    cues.push(
+      "00:01:00.000 --> 00:01:04.000",
+      "<v Speaker 2>We approve the slipway reopening on Friday.",
+      "",
+    );
+    const vtt = await writeSourceFile(sources, "LongBoardCall.vtt", cues.join("\n"));
+    const core = startCore(dataDir, { agents: await agentsAdapter(dataDir) });
+    const folder = await core.createLibraryGroup({ name: "Board", description: "" });
+    const [transcript] = await addAndProcess(core, [vtt]);
+    if (!transcript) throw new Error("No Transcript");
+    await core.assignDocumentGroup(transcript.id, folder.id);
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: {
+        labels: { "Speaker 1": "Chair", "Speaker 2": "Morwenna Pascoe" },
+        lines: {},
+      },
+    });
+    await core.setAgentsEnabled(true);
+    const agent = await connectLegacyAgent(
+      (await core.connectAgent({ name: "Claude Code", folderIds: [folder.id] })).launch,
+    );
+
+    const result = structured<{
+      passages: { passageId: string; text: string; timedText?: string }[];
+      matched?: { passages: number; documents: number };
+    }>(await agent.callTool({ name: "search", arguments: { query: "Morwenna Pascoe" } }));
+    expect(result.passages).toHaveLength(1);
+    expect(result.passages[0]?.timedText).toContain("Morwenna Pascoe]");
+    expect(result.passages[0]?.timedText).toContain("We approve the slipway reopening on Friday.");
+  });
 });
