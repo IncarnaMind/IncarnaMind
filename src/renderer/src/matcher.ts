@@ -1,5 +1,5 @@
 import type { TextRange } from "../../core/api";
-import { SIMPLIFIED } from "../../shared/hanVariants";
+import { foldWithPositions } from "../../shared/findFold";
 import { readLoosely } from "./looseChinese";
 import { pinyinReadings } from "./pinyin";
 
@@ -45,7 +45,6 @@ interface Folded extends Spelling {
   loose: Spelling | null;
 }
 
-const MARKS = /\p{Mn}/gu;
 const HAN = /\p{Script=Han}/u;
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const LETTERS = /^[a-z]+$/;
@@ -114,22 +113,7 @@ function spell(text: string, syllables: (string | null)[], initialsOnly: boolean
 function fold(name: string): Folded {
   const known = folds.get(name);
   if (known) return known;
-  let text = "";
-  const from: number[] = [];
-  const to: number[] = [];
-  let at = 0;
-  for (const character of name) {
-    const plain = (SIMPLIFIED.get(character) ?? character)
-      .normalize("NFD")
-      .replace(MARKS, "")
-      .toLowerCase();
-    text += plain;
-    for (let unit = 0; unit < plain.length; unit++) {
-      from.push(at);
-      to.push(at + character.length);
-    }
-    at += character.length;
-  }
+  const { text, from, to } = foldWithPositions(name);
   // By UTF-16 unit, as every offset here is: a Chinese character is one, an emoji two.
   const units = Array.from({ length: text.length }, (_, index) => index);
   const readings = units.map((index) => {

@@ -9,7 +9,7 @@ import {
 } from "react";
 import { useViewerHandle } from "../commands/handles";
 import { clearFindHighlights, showFindHighlights } from "./findHighlights";
-import { findNeedle, foldText, spansOf } from "./findText";
+import { findInText } from "./findText";
 import { type LineAnchors, useLineAnchor } from "./lineAnchors";
 import type { PartRow } from "./transcriptTurnRows";
 
@@ -24,10 +24,9 @@ export function findTranscriptMatches(
   parts: readonly PartRow[],
   query: string,
 ): TranscriptFindMatch[] {
-  const needle = findNeedle(query);
-  if (needle === "") return [];
+  if (query.trim() === "") return [];
   return parts.flatMap((row) =>
-    spansOf(foldText(row.part.text), needle).map((span) => ({ lineId: row.id, ...span })),
+    findInText(row.part.text, query).map((span) => ({ lineId: row.id, ...span })),
   );
 }
 

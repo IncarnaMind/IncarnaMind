@@ -76,4 +76,52 @@ describe("pdfFind", () => {
     expect(grouped.get(1)).toEqual([{ item: 0, start: 0, end: 4, matchIndex: 0 }]);
     expect(grouped.get(5)).toEqual([{ item: 2, start: 1, end: 5, matchIndex: 1 }]);
   });
+
+  test("matches line-end hyphens both ways, spaced Chinese, accents, ligatures, and traditional/simplified", () => {
+    const hyphenSource = {
+      items: [
+        { str: "An inter-", hasEOL: true },
+        { str: "national and self-", hasEOL: true },
+        { str: "reported study.", hasEOL: false },
+      ],
+    };
+    expect(findInPageText(1, hyphenSource, "international", 0)).toEqual([
+      {
+        page: 1,
+        index: 0,
+        runs: [
+          { item: 0, start: 3, end: 9 },
+          { item: 1, start: 0, end: 8 },
+        ],
+      },
+    ]);
+    for (const q of ["self-reported", "selfreported"]) {
+      expect(findInPageText(1, hyphenSource, q, 0), q).toEqual([
+        {
+          page: 1,
+          index: 0,
+          runs: [
+            { item: 1, start: 13, end: 18 },
+            { item: 2, start: 0, end: 8 },
+          ],
+        },
+      ]);
+    }
+
+    const cjkSpaced = { items: [{ str: "报告显示 财 务 报 表 已发布。" }] };
+    expect(findInPageText(1, cjkSpaced, "財務報表", 0)).toEqual([
+      { page: 1, index: 0, runs: [{ item: 0, start: 5, end: 12 }] },
+    ]);
+
+    const foldedLen = { items: [{ str: "ﬁne cafe\u0301 bar" }] };
+    expect(findInPageText(1, foldedLen, "fine", 0)).toEqual([
+      { page: 1, index: 0, runs: [{ item: 0, start: 0, end: 3 }] },
+    ]);
+    expect(findInPageText(1, foldedLen, "cafe", 0)).toEqual([
+      { page: 1, index: 0, runs: [{ item: 0, start: 4, end: 9 }] },
+    ]);
+    expect(findInPageText(1, foldedLen, "bar", 0)).toEqual([
+      { page: 1, index: 0, runs: [{ item: 0, start: 10, end: 13 }] },
+    ]);
+  });
 });

@@ -190,10 +190,66 @@ export function boundClosestQuery(query: string): string {
     : joinedTerms([...new Set([...start.terms, ...end.terms])]);
 }
 
+/** A number of four digits or more, with commas in threes or without. */
+const NUMBER = /^(?:\d{1,3}(?:,\d{3})+|\d{4,})(?:\.\d+)?$/;
+export const withoutCommas = (word: string) =>
+  NUMBER.test(word) ? word.replaceAll(",", "") : null;
+
+/** A number written the other way: 41,250 for 41250, and 41250 for 41,250; null for any other word. */
+export function otherForm(word: string): string | null {
+  const plain = withoutCommas(word);
+  if (plain === null || plain !== word) return plain;
+  const [whole = "", ...decimals] = word.split(".");
+  return [whole.replace(/\B(?=(?:\d{3})+$)/g, ","), ...decimals].join(".");
+}
+
+/** A hyphenated word of non-CJK letters (e.g. "self-reported") in normalised query text. */
+const HYPHEN_WORD = /\b\p{L}+(?:-\p{L}+)+\b/gu;
+
+const quoted = (term: string) => `"${term.replaceAll('"', '""')}"`;
+
+/**
+ * A multi-character Chinese word (`南京`) also matches as a prefix (`南京市`) so Check and AI
+ * search don't miss words segmented as longer compounds; a space-joined single-Han run (`五 粮 液`)
+ * stays exact.
+ */
+const TWO_PLUS_HAN = /^[\u3400-\u9fff]{2,}$/;
+const ASCII_WORD = /^[a-z]{3,}$/;
+
+/** Regular English singular/plural counterparts of an ASCII word, with no custom word list. */
+function englishCounterparts(word: string): string[] {
+  if (!ASCII_WORD.test(word) || STOPWORDS.has(word)) return [];
+  const out: string[] = [];
+  if (/[^aeiou]y$/.test(word)) out.push(`${word.slice(0, -1)}ies`);
+  else if (/(?:s|x|z|ch|sh)$/.test(word)) out.push(`${word}es`);
+  else out.push(`${word}s`);
+  if (word.length >= 4 && word.endsWith("ies")) out.push(`${word.slice(0, -3)}y`);
+  else if (word.length >= 5 && /(?:ches|shes|xes|zes|sses)$/.test(word))
+    out.push(word.slice(0, -2));
+  else if (word.length >= 4 && word.endsWith("s") && !/(?:ss|us|is)$/.test(word)) {
+    out.push(word.slice(0, -1));
+  }
+  return out.filter((each) => each !== word && !STOPWORDS.has(each));
+}
+
 /** Formats precomputed `keywordTerms` into an FTS5 OR query, or null when empty. */
 export function keywordQueryFromTerms(terms: readonly string[]): string | null {
   if (terms.length === 0) return null;
-  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  const add = (expr: string) => {
+    if (!seen.has(expr)) {
+      seen.add(expr);
+      parts.push(expr);
+    }
+  };
+  for (const term of terms) {
+    add(TWO_PLUS_HAN.test(term) ? `${quoted(term)}*` : quoted(term));
+    const other = otherForm(term);
+    if (other !== null) add(quoted(other));
+    for (const alt of englishCounterparts(term)) add(quoted(alt));
+  }
+  return parts.join(" OR ");
 }
 
 /**
@@ -201,5 +257,11 @@ export function keywordQueryFromTerms(terms: readonly string[]): string | null {
  * phrase, any of them. Null when nothing is left to search for.
  */
 export function keywordQuery(query: string): string | null {
-  return keywordQueryFromTerms(keywordTerms(query));
+  const terms = keywordTerms(query);
+  const extra: string[] = [];
+  for (const match of normaliseText(query).matchAll(HYPHEN_WORD)) {
+    const joined = match[0].replaceAll("-", "").toLowerCase();
+    if (joined && !terms.includes(joined) && !extra.includes(joined)) extra.push(joined);
+  }
+  return keywordQueryFromTerms(extra.length > 0 ? [...terms, ...extra] : terms);
 }

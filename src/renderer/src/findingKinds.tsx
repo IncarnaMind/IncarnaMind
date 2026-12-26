@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import type { LibrarySnapshot } from "../../core/api";
 import type { CommandId } from "../../shared/commands";
-import { displayName } from "../../shared/documentNames";
+import { displayName, documentAliases } from "../../shared/documentNames";
 import { isListedMind } from "../../shared/listedMinds";
 import { mindName } from "../../shared/naming";
 import { useCanvases } from "./canvases";
@@ -211,10 +211,11 @@ findable.register({
     const places = placesOf(documents, linkedFolders);
     return documents.filter(isListedDocument).map((document): FoundObject => {
       const groupId = folderOf.get(document.id);
+      const aliases = documentAliases(document);
       return {
         ref: { kind: "document", id: document.id },
         name: nameWithPlace(displayName(document), places.get(document.id) ?? null),
-        ...(document.aliases && { aliases: document.aliases }),
+        ...(aliases && { aliases }),
         meta: withFolder(t(KIND_LABELS[document.kind]), groupId ? folders.get(groupId) : undefined),
         icon: (className) => <DocumentLineIcon kind={document.kind} className={className} />,
       };

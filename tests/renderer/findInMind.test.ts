@@ -256,4 +256,31 @@ describe("replace", () => {
     expect(replaceAllInMind(editor, "tide", "wave", {})).toBe(10_000);
     expect(editor.state.doc.textContent.match(/wave/g)).toHaveLength(10_000);
   });
+
+  test("finds and replaces inside footnotes alongside body text, and folds accents, width, ligatures and script with exact marks", () => {
+    const editor = headlessEditor();
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        paragraph(
+          text("ﬁne cafe\u0301 ＡＢＣ 財務報表 tide "),
+          { type: "footnote", content: [text("See tide and café here.")] },
+          text(" after tide."),
+        ),
+      ],
+    });
+    const doc = editor.state.doc;
+    expect(found(doc, "fine")).toEqual(["ﬁne"]);
+    expect(found(doc, "cafe")).toEqual(["cafe\u0301", "café"]);
+    expect(found(doc, "abc")).toEqual(["ＡＢＣ"]);
+    expect(found(doc, "财务报表")).toEqual(["財務報表"]);
+    expect(found(doc, "tide")).toEqual(["tide", "tide", "tide"]);
+
+    expect(replaceAllInMind(editor, "tide", "wave", {})).toBe(3);
+    expect(found(editor.state.doc, "tide")).toEqual([]);
+    expect(found(editor.state.doc, "wave")).toEqual(["wave", "wave", "wave"]);
+    // Footnote content itself was replaced and body text after the footnote stayed intact.
+    expect(editor.state.doc.textContent).toContain("See wave and café here.");
+    expect(editor.state.doc.textContent).toContain("after wave.");
+  });
 });

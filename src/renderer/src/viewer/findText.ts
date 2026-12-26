@@ -1,30 +1,19 @@
+import { foldWithPositions } from "../../../shared/findFold";
+
 /** A stretch of a text, by its UTF-16 offsets: `start` in it, `end` after it. */
 export interface TextSpan {
   start: number;
   end: number;
 }
 
-/**
- * One character as Find in Document compares it: case and full- or half-width forms ignored, so
- * "ＡＢＣ" finds "abc" and "，" finds ",". A character whose folded form isn't one character keeps
- * its own lower case, so a folded text has the same offsets as the text.
- */
-export function foldForFind(char: string): string {
-  if (char < "\u0080") return char.toLowerCase();
-  const folded = char.normalize("NFKC").toLocaleLowerCase();
-  return folded.length === 1 ? folded : char.toLocaleLowerCase();
-}
-
-/** `text` folded one character at a time (`foldForFind`), as long as `text`. */
+/** `text` folded through the shared Find folder (case, width, accents, traditional/simplified). */
 export function foldText(text: string): string {
-  let folded = "";
-  for (let index = 0; index < text.length; index++) folded += foldForFind(text[index] ?? "");
-  return folded;
+  return foldWithPositions(text).text;
 }
 
 /** What a query looks for: its words folded, without the spaces around them; "" finds nothing. */
 export function findNeedle(query: string): string {
-  return foldText(query.trim());
+  return foldWithPositions(query.trim()).text;
 }
 
 /**
@@ -59,7 +48,22 @@ export function spansOf(haystack: string, needle: string): TextSpan[] {
   return spans;
 }
 
-/** Every place `query` is in `text`, ignoring case and width, none overlapping. */
+/**
+ * Every place `query` is in `text`, ignoring case, width, accents and traditional/simplified
+ * variants, none overlapping, with UTF-16 spans mapped back to `text` even when folding changes
+ * the string's length.
+ */
 export function findInText(text: string, query: string): TextSpan[] {
-  return spansOf(foldText(text), findNeedle(query));
+  const needle = findNeedle(query);
+  if (needle === "") return [];
+  const folded = foldWithPositions(text);
+  const spans: TextSpan[] = [];
+  for (const span of spansOf(folded.text, needle)) {
+    const start = folded.from[span.start];
+    const end = folded.to[span.end - 1];
+    if (start !== undefined && end !== undefined) spans.push({ start, end });
+  }
+  return spans;
 }
+
+export { foldWithPositions };

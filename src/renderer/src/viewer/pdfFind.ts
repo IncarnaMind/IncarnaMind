@@ -1,4 +1,6 @@
-import { findNeedle, foldForFind, spansOf } from "./findText";
+import { foldSegment, foldWithPositions } from "../../../shared/findFold";
+import { type MatchUnit, matchAt } from "../../../shared/quoteMatchAt";
+import { normaliseText, normaliseWithOffsets, withoutLineSoftHyphen } from "../../../shared/text";
 
 export interface PageTextItem {
   str: string;
@@ -26,8 +28,10 @@ export interface PdfFindRun extends PdfFindSpan {
 }
 
 /**
- * Finds every case- and width-insensitive occurrence of `query` on a PDF page's text runs,
- * including phrases split across adjacent runs or line breaks.
+ * Finds every occurrence of `query` on a PDF page's text runs, ignoring case, width, accents,
+ * traditional/simplified variants, spaces inserted around CJK glyphs, and line-end hyphenation
+ * (matching "self-\nreported" as both "selfreported" and "self-reported"), through the shared
+ * normalised-to-raw offset map (`normaliseWithOffsets` + `matchAt`).
  */
 export function findInPageText(
   page: number,
@@ -35,33 +39,52 @@ export function findInPageText(
   query: string,
   startIndex: number,
 ): PdfFindMatch[] {
-  const needle = findNeedle(query);
+  const needle = foldWithPositions(normaliseText(query)).text;
   if (needle === "") return [];
 
-  const chars: string[] = [];
+  let raw = "";
   const origins: ({ item: number; offset: number } | null)[] = [];
-
   for (let item = 0; item < source.items.length; item++) {
     const entry = source.items[item];
     if (!entry) continue;
     const text = entry.str;
     for (let offset = 0; offset < text.length; offset++) {
-      chars.push(foldForFind(text[offset] ?? ""));
+      raw += text[offset] ?? "";
       origins.push({ item, offset });
     }
-    if (entry.hasEOL && text.length > 0 && !/\s$/.test(text)) {
-      const next = source.items[item + 1]?.str ?? "";
-      if (next.length > 0 && !/^\s/.test(next)) {
-        chars.push(" ");
-        origins.push(null);
-      }
+    if (entry.hasEOL && !text.endsWith("\n")) {
+      raw += "\n";
+      origins.push(null);
+    }
+  }
+  if (raw === "") return [];
+
+  const { units: rawUnits } = normaliseWithOffsets(withoutLineSoftHyphen(raw));
+  const units: MatchUnit[] = [];
+  for (const unit of rawUnits) {
+    const folded = foldSegment(unit.char);
+    if (folded === "") continue;
+    for (let i = 0; i < folded.length; i++) {
+      units.push({
+        char: folded[i] as string,
+        start: unit.start,
+        end: unit.end,
+        ...(unit.optional && { optional: true }),
+        ...(unit.removed && { removed: true }),
+      });
     }
   }
 
   const matches: PdfFindMatch[] = [];
-  for (const { start: at, end } of spansOf(chars.join(""), needle)) {
+  for (let first = 0; first < units.length; first++) {
+    const unit = units[first];
+    if (!unit || unit.removed || unit.char !== needle[0]) continue;
+    const last = matchAt(units, needle, first);
+    if (last < 0) continue;
+    const startRaw = unit.start;
+    const endRaw = (units[last] as MatchUnit).end;
     const runs: PdfFindSpan[] = [];
-    for (let pos = at; pos < end; pos++) {
+    for (let pos = startRaw; pos < endRaw; pos++) {
       const origin = origins[pos];
       if (!origin) continue;
       const prev = runs.at(-1);
@@ -73,6 +96,7 @@ export function findInPageText(
     }
     if (runs.length > 0) {
       matches.push({ page, index: startIndex + matches.length, runs });
+      first = last;
     }
   }
   return matches;

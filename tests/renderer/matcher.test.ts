@@ -101,4 +101,12 @@ describe("Chinese names by pinyin, and typos", () => {
     expect(marked("cmm r", "重命名 Rename")).toEqual(["重命名", "R"]);
     expect(marked("hang zhang", "行长 (bank)")).toEqual(["行长"]);
   });
+
+  test("full-width characters, decomposed accents, and file-extension aliases match cleanly", () => {
+    expect(marked("abc 123", "ＡＢＣ １２３")).toEqual(["ＡＢＣ", "１２３"]);
+    expect(marked("cafe", "cafe\u0301 notes")).toEqual(["cafe\u0301"]);
+    expect(
+      matchName(queryWords("Harbour Report.pdf"), "Harbour Report", ["Harbour Report.pdf"]),
+    ).not.toBeNull();
+  });
 });

@@ -1,4 +1,4 @@
-import { BLOCK_BREAK, findNeedle, foldText, spansOf } from "./findText";
+import { BLOCK_BREAK, findNeedle, foldWithPositions, spansOf } from "./findText";
 
 /** Words that are the viewer's own, not the Document's: a slide's number, a button, a hidden copy. */
 const NOT_THE_DOCUMENT =
@@ -12,12 +12,16 @@ const BLOCK =
 const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
 
-/** The words a viewer draws, folded for Find, with the text node each run of them is in. */
+/** The words a viewer draws, folded for Find, with exact original DOM positions for every unit. */
 export interface DrawnText {
   folded: string;
   nodes: Text[];
-  /** Where each node's words start in `folded`. */
-  starts: number[];
+  /** For each UTF-16 unit of `folded`, index into `nodes` (-1 for synthetic separators). */
+  nodeIndex: number[];
+  /** Inclusive UTF-16 start offset inside its Text node. */
+  from: number[];
+  /** Exclusive UTF-16 end offset inside its Text node. */
+  to: number[];
 }
 
 /**
@@ -25,21 +29,33 @@ export interface DrawnText {
  * between two lines of one block.
  */
 export function drawnText(root: Element): DrawnText {
-  const drawn: DrawnText = { folded: "", nodes: [], starts: [] };
+  const drawn: DrawnText = { folded: "", nodes: [], nodeIndex: [], from: [], to: [] };
   let lastBlock: Element | null = null;
   let lineBreak = false;
+  const pushSeparator = (char: string) => {
+    drawn.folded += char;
+    drawn.nodeIndex.push(-1);
+    drawn.from.push(0);
+    drawn.to.push(0);
+  };
   const read = (parent: Node, block: Element) => {
     for (let node = parent.firstChild; node; node = node.nextSibling) {
       if (node.nodeType === TEXT_NODE) {
         const text = node as Text;
         if (text.data === "") continue;
-        if (drawn.nodes.length > 0 && block !== lastBlock) drawn.folded += BLOCK_BREAK;
-        else if (drawn.nodes.length > 0 && lineBreak) drawn.folded += "\n";
+        if (drawn.nodes.length > 0 && block !== lastBlock) pushSeparator(BLOCK_BREAK);
+        else if (drawn.nodes.length > 0 && lineBreak) pushSeparator("\n");
         lastBlock = block;
         lineBreak = false;
+        const idx = drawn.nodes.length;
         drawn.nodes.push(text);
-        drawn.starts.push(drawn.folded.length);
-        drawn.folded += foldText(text.data);
+        const folded = foldWithPositions(text.data);
+        drawn.folded += folded.text;
+        for (let i = 0; i < folded.text.length; i++) {
+          drawn.nodeIndex.push(idx);
+          drawn.from.push(folded.from[i] ?? 0);
+          drawn.to.push(folded.to[i] ?? 0);
+        }
       } else if (node.nodeType === ELEMENT_NODE) {
         const element = node as Element;
         if (element.tagName === "BR") lineBreak = true;
@@ -59,13 +75,28 @@ export interface DrawnPlace {
   to: { node: Text; offset: number };
 }
 
-/** Each place `query` is in the words drawn, ignoring case and width. */
+/** Each place `query` is in the words drawn, ignoring case, width, accents and script variants. */
 export function placesOf(drawn: DrawnText, query: string): DrawnPlace[] {
   const places: DrawnPlace[] = [];
   for (const span of spansOf(drawn.folded, findNeedle(query))) {
-    const from = placeOf(drawn, span.start);
-    const to = placeOf(drawn, span.end - 1);
-    if (from && to) places.push({ from, to });
+    const startIdx = drawn.nodeIndex[span.start] ?? -1;
+    const endIdx = drawn.nodeIndex[span.end - 1] ?? -1;
+    const startNode = startIdx >= 0 ? drawn.nodes[startIdx] : undefined;
+    const endNode = endIdx >= 0 ? drawn.nodes[endIdx] : undefined;
+    const startOffset = drawn.from[span.start];
+    const endExclusive = drawn.to[span.end - 1];
+    if (
+      startNode &&
+      endNode &&
+      startOffset !== undefined &&
+      endExclusive !== undefined &&
+      endExclusive > 0
+    ) {
+      places.push({
+        from: { node: startNode, offset: startOffset },
+        to: { node: endNode, offset: endExclusive - 1 },
+      });
+    }
   }
   return places;
 }
@@ -78,19 +109,4 @@ export function rangesOf(drawn: DrawnText, query: string): Range[] {
     range.setEnd(to.node, to.offset + 1);
     return range;
   });
-}
-
-/** The node holding the character at `at` in `folded`, and the character's offset in it. */
-function placeOf(drawn: DrawnText, at: number): { node: Text; offset: number } | null {
-  let low = 0;
-  let high = drawn.starts.length - 1;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if ((drawn.starts[middle] ?? 0) <= at) low = middle;
-    else high = middle - 1;
-  }
-  const node = drawn.nodes[low];
-  const start = drawn.starts[low];
-  if (!node || start === undefined || at - start >= node.data.length) return null;
-  return { node, offset: at - start };
 }
