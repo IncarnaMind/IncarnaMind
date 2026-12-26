@@ -1,10 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { readVtt } from "../../src/core/documents/formats/vtt";
-import { readForResume } from "../../src/core/meetings/transcriptFiles";
+import { readForResume, readTranscriptFiles } from "../../src/core/meetings/transcriptFiles";
 import { createFakeSpeechEngine } from "../../src/core/transcription/fake";
-import { createTempDataFolder } from "../helpers/core";
+import { createTempDataFolder, manualClock } from "../helpers/core";
 import { audioPartsOf, transcribingCore, transcriptOf, until } from "../helpers/transcription";
 
 const refusal = vi.hoisted(() => ({ path: "" }));
@@ -225,5 +225,59 @@ describe("a Transcript the disk could not read", { timeout: 60_000 }, () => {
     expect(cues.slice(0, readVtt(vtt).cues.length)).toEqual(readVtt(vtt).cues);
     expect(audioPartsOf(dataDir, meeting.id)).not.toHaveLength(0);
     second.core.close();
+  });
+
+  // protects=Retry on an unreadable Transcript with no saved state file keeps the full queued range so the other side's speech before the last written line is transcribed without duplicating lines already written; fails_when=readForResume trims the queued range by the guessed last-line endMs
+  test("retry on an unreadable Transcript with no state file transcribes both sides without duplicating written lines", async () => {
+    const dataDir = await createTempDataFolder();
+    const crashedDir = await createTempDataFolder();
+    const clock = manualClock();
+
+    const first = await transcribingCore(dataDir, {
+      clock,
+      engine: { maxSpeechMs: 15_000 },
+      capture: { systemAudio: true },
+    });
+    const meeting = await first.core.createMeeting();
+    await first.core.startMeeting({ meetingId: meeting.id });
+    for (let ms = 0; ms < 11_000; ms += 100) {
+      clock.advance(100);
+      const micQuiet = !((ms >= 0 && ms < 2000) || (ms >= 8000 && ms < 10_000));
+      first.capture.push("microphone", 100, micQuiet);
+      first.capture.push("system", 100, false);
+    }
+    await until(first.core, meeting.id, ({ lines }) => lines >= 2);
+    cpSync(dataDir, crashedDir, { recursive: true });
+    await first.core.close();
+
+    const path = (ext: string) => join(crashedDir, "Transcripts", `${meeting.id}.${ext}`);
+    const writtenBefore = readVtt(readFileSync(path("vtt"), "utf8")).cues;
+    expect(writtenBefore.filter((cue) => cue.speaker === "Me").length).toBeGreaterThanOrEqual(2);
+    expect(writtenBefore.filter((cue) => cue.speaker === "Them")).toEqual([]);
+    // No state file: ordinary recovery keeps the last-line endMs guess.
+    rmSync(path("json"), { force: true });
+    expect(readTranscriptFiles(join(crashedDir, "Transcripts"), meeting.id).saved.doneMs).toBe(
+      writtenBefore.at(-1)?.endMs ?? 0,
+    );
+
+    // Transcript can't be read during crash recovery and Stop, then becomes readable before Retry.
+    refusal.path = path("vtt");
+    const second = await transcribingCore(crashedDir, {
+      clock,
+      engine: { maxSpeechMs: 15_000 },
+    });
+    try {
+      await second.core.stopMeeting(meeting.id);
+      refusal.path = "";
+      await second.core.retryTranscript(meeting.id);
+      const saved = await until(second.core, meeting.id, ({ state }) => state === "saved");
+      const cues = readVtt(readFileSync(saved.savedPath as string, "utf8")).cues;
+      const mine = cues.filter((cue) => cue.speaker === "Me");
+      const theirs = cues.filter((cue) => cue.speaker === "Them");
+      expect(theirs.length).toBeGreaterThan(0);
+      expect(mine.map((cue) => cue.text)).toEqual(writtenBefore.map((cue) => cue.text));
+    } finally {
+      await second.core.close();
+    }
   });
 });
