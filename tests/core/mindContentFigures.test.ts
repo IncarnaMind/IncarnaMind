@@ -10,21 +10,27 @@ import {
   isCited,
 } from "../../src/core/answers/citedVersions";
 import {
+  BLOCK_ID_ATTRIBUTE,
   type Citation,
   CONTENT_SCHEMA_VERSION,
   type FigureInput,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_FIGURE_RUNS_FIELD,
   MIND_SETTINGS_FIELD,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
 import { createVersionRetention } from "../../src/core/documents/retention";
+import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { createMindContent } from "../../src/core/mindContent";
 import { migrate, openDatabase } from "../../src/core/storage";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { figureRunsFor, installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
+import { pendingProposals, recordProposalRequest } from "../../src/shared/proposals";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -140,6 +146,82 @@ function input(documentId: string): FigureInput {
 afterEach(() => vi.restoreAllMocks());
 
 describe("core ownership of calculated figures", () => {
+  // protects=the app starts and restores a deleted Meeting Note with retained figures, staged text and unfinished notes; fails_when=background retention adopts its deleted content or the restored Note loses its figure or keeps staging.
+  test("starts with a deleted Meeting Note and keeps its figure and words on Restore", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, { audioCapture: createFakeCapture() });
+    const meeting = await core.createMeeting();
+    const client = await connectToMind(core, meeting.mindId);
+    const analysis = run(["a"]);
+    analysis.inputs = [
+      { kind: "figure", name: "analysis", input: input("analysis"), sha256: "b".repeat(64) },
+    ];
+    client.doc.transact(() => {
+      append(client.doc, "a");
+      installFigureRuns(client.doc, [analysis]);
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, "staged-block");
+      const text = new Y.XmlText();
+      text.insert(0, "Original words", {
+        [PROPOSAL_DELETE_MARK]: { id: "proposal", request: "staged" },
+      });
+      text.insert(14, "Waiting agent text", {
+        [PROPOSAL_INSERT_MARK]: { id: "proposal", request: "staged" },
+        [GENERATED_MARK]: {},
+      });
+      paragraph.insert(0, [text]);
+      client.blocks.push([paragraph]);
+      recordProposalRequest(client.doc, "staged", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair",
+        createdAt: "2026-11-28T09:00:00.000Z",
+        staging: true,
+      });
+    });
+    await client.settled();
+    expect(pendingProposals(client.blocks)).toHaveLength(1);
+    expect(core.retention.retainedBy("note-figure", meeting.mindId)).toHaveLength(2);
+    await core.deleteMind(meeting.mindId);
+    const purged = await core.createMind();
+    await core.deleteMind(purged.id);
+    await core.deletePermanently([{ kind: "mind", id: purged.id }]);
+    core.retention.retain("note-figure", purged.id, [
+      { documentId: "old", contentHash: "old-version" },
+    ]);
+    core.close();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE meetings SET fill = ? WHERE id = ?", [
+        JSON.stringify({
+          state: "filling",
+          mode: "sections",
+          local: true,
+          problem: null,
+          blocks: [],
+          unwritten: true,
+        }),
+        meeting.id,
+      ]);
+    } finally {
+      db.close();
+    }
+    const reopened = startCore(dataDir);
+    expect(reopened.retention.retainedBy("note-figure", meeting.mindId)).toHaveLength(2);
+    await reopened.restore([{ kind: "mind", id: meeting.mindId }]);
+    await expect
+      .poll(
+        async () =>
+          (await reopened.listMeetings()).find((each) => each.id === meeting.id)?.fill?.state,
+      )
+      .not.toBe("filling");
+    const restored = await connectToMind(reopened, meeting.mindId);
+    expect(kept(restored.doc)).toHaveLength(1);
+    expect(pendingProposals(restored.blocks)).toEqual([]);
+    expect(restored.blocks.toString()).toContain("Original words");
+    expect(restored.blocks.toString()).not.toContain("Waiting agent text");
+    reopened.close();
+  });
   test("a figure the editor deletes leaves the records as they were", async () => {
     const core = startCore(await createTempDataFolder());
     const mind = await core.createMind();

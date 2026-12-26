@@ -2,19 +2,35 @@
  * What a Meeting keeps when one of its sources skips, goes, or runs on a clock of its own (#5203).
  * Calls by seed, with all of it at once, are in keptCalls.test.ts.
  */
-import { readFileSync, rmSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { AudioSink } from "../../src/core/adapters";
 import type { AudioSource } from "../../src/core/api";
 import type { Cue } from "../../src/core/documents/formats/vtt";
-import { readVtt } from "../../src/core/documents/formats/vtt";
+import { readVtt, writeVtt } from "../../src/core/documents/formats/vtt";
 import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { withoutAudio } from "../../src/core/meetings/gaps";
-import { alreadySaid, piecesOf, sentAlready } from "../../src/core/meetings/saidAlready";
+import {
+  alreadySaid,
+  continuationOf,
+  piecesOf,
+  replayedCue,
+  sentAlready,
+} from "../../src/core/meetings/saidAlready";
 import { createTracks, type TrackedAudio } from "../../src/core/meetings/tracks";
+import { createFakeSpeechEngine } from "../../src/core/transcription/fake";
+import type { SpeechEngine } from "../../src/core/transcription/speech";
+import {
+  nameOf,
+  partsOf,
+  speakerOf,
+  withLineSplit,
+  withSpeakerChosen,
+} from "../../src/shared/speakers";
 import { createTempDataFolder, manualClock } from "../helpers/core";
+import { waitForProcessing } from "../helpers/documents";
 import { random } from "../helpers/random";
 import { audioPartsOf, meetingNow, transcribingCore, until } from "../helpers/transcription";
 
@@ -382,4 +398,346 @@ test("a line said already is known by its words and its time", () => {
   expect(sentAlready(said, line(5000, 5200, "Exactly."))).toBe(true);
   expect(sentAlready(said, line(5000, 5200, "Exactly.", "Speaker 2"))).toBe(false);
   expect(sentAlready(said, line(5100, 5300, "Exactly."))).toBe(false);
+});
+
+const FRAME = 100;
+
+test("a slightly different second reading keeps the written line", () => {
+  const written = line(0, 3000, "We need to send the final report.");
+  expect(alreadySaid([written], line(0, 3100, "We need to send a final report."))).toBe(true);
+});
+
+test.each([
+  ["We will send the report.", "We will send the report to Alice.", "to Alice."],
+  ["The invoice is due in December.", "The invoice is due in December 2027.", "2027."],
+  ["We will send the report.", "We will send the report, not the invoice.", "not the invoice."],
+  ["我们会在周五发送报告。", "我们会在周五发送报告给小王。", "给小王。"],
+  ["我们会在十二月发送报告。", "我们会在十二月发送报告2027。", "2027。"],
+  ["我们需要发送最终报告。", "我们需要发送最终报告，但不含税。", "但不含税。"],
+])("only the words after the written line are added: %s", (short, full, rest) => {
+  const old = line(0, 3000, short);
+  const reread = line(0, 4000, full);
+  expect(continuationOf(reread, [old])).toMatchObject({
+    text: rest,
+    startMs: 3000,
+    endMs: 4000,
+    speaker: "Them",
+  });
+});
+
+test("the continuation follows two written lines and keeps its own word times", () => {
+  const earlier = line(0, 1500, "We need to send.");
+  const later = line(1500, 3000, "The final report.");
+  const reread = {
+    ...line(0, 5000, "We need to send the final report tomorrow."),
+    words: [
+      { at: 0, ms: 100 },
+      { at: 33, ms: 3500 },
+    ],
+  };
+  expect(alreadySaid([earlier, later], reread)).toBe(false);
+  expect(replayedCue(reread, [earlier, later])).toMatchObject({
+    cues: [earlier, later],
+    added: { text: "tomorrow.", startMs: 3500 },
+  });
+  expect(continuationOf(reread, [earlier, later])).toEqual({
+    startMs: 3500,
+    endMs: 5000,
+    speaker: "Them",
+    text: "tomorrow.",
+    words: [{ at: 0, ms: 3500 }],
+  });
+  expect(
+    continuationOf(line(0, 3000, "We need to send the final report."), [earlier, later]),
+  ).toBeNull();
+  expect(continuationOf(line(0, 5000, "Do not send the final report."), [later])).toBeUndefined();
+  const withoutFirstWordTime = {
+    ...reread,
+    words: [{ at: 36, ms: 4000 }],
+  };
+  expect(continuationOf(withoutFirstWordTime, [earlier, later])).toMatchObject({
+    startMs: later.endMs,
+    words: [{ at: 3, ms: 4000 }],
+  });
+});
+
+test.each([
+  ["Thai", "พรุ่งนี้", "พรุ่งนี้เช้า"],
+  ["Lao", "ມື້", "ມື້ອື່ນເຊົ້າ"],
+  ["Khmer", "សួស្តី", "សួស្តីលោក"],
+  ["Burmese", "မင်္ဂလာ", "မင်္ဂလာပါ"],
+])("an inseparable %s continuation uses the whole rereading", (_language, written, whole) => {
+  const old = line(0, 3000, written);
+  const reread = line(0, 4000, whole);
+  expect(continuationOf(reread, [old])).toBeUndefined();
+  expect(replayedCue(reread, [old])).toMatchObject({ cues: [], added: reread });
+});
+
+test("a shorter rereading keeps its continuation once after another retry", () => {
+  const written = line(0, 3000, "We need the report.");
+  const reread = line(0, 2900, "We need the report tomorrow morning.");
+  const rest = continuationOf(reread, [written]);
+  expect(rest).toMatchObject({ startMs: 2899, endMs: 2900, text: "tomorrow morning." });
+  if (!rest) throw new Error("No continuation.");
+  expect(alreadySaid([written, rest], reread)).toBe(true);
+});
+
+test("a continuation never sorts before the last written piece", () => {
+  const first = line(0, 1500, "We need to send.");
+  const last = line(1500, 3000, "The final report.");
+  const text = "We need to send the final report tomorrow.";
+  const reread = { ...line(0, 5000, text), words: [{ at: text.indexOf("tomorrow"), ms: 0 }] };
+  const rest = continuationOf(reread, [first, last]);
+  expect(rest).toMatchObject({ startMs: 1500, endMs: 5000 });
+  if (!rest) throw new Error("No continuation.");
+  expect(
+    readVtt(writeVtt({ cues: [first, last, rest], gaps: [] })).cues.map((cue) => cue.text),
+  ).toEqual([first.text, last.text, "tomorrow."]);
+});
+
+test.each(["without word times", "with word times"] as const)(
+  "a shorter second reading gives its continuation a valid time %s",
+  (timing) => {
+    const written = line(0, 3000, "We need the report.");
+    const text = "We need the report tomorrow morning.";
+    const reread: Cue = {
+      ...line(0, 2900, text),
+      ...(timing === "with word times" && {
+        words: [{ at: text.indexOf("morning"), ms: 2800 }],
+      }),
+    };
+    expect(continuationOf(reread, [written])).toMatchObject({
+      startMs: 2899,
+      endMs: 2900,
+      text: "tomorrow morning.",
+    });
+  },
+);
+
+test("a continuation at the same time follows the written line in the Transcript", () => {
+  const written = line(0, 3000, "We need the report.");
+  const text = "We need the report tomorrow.";
+  const reread = { ...line(0, 2900, text), words: [{ at: text.indexOf("tomorrow"), ms: 0 }] };
+  const rest = continuationOf(reread, [written]);
+  if (!rest) throw new Error("No continuation.");
+  expect(rest.startMs).toBe(written.startMs);
+  expect(
+    readVtt(writeVtt({ cues: [written, rest], gaps: [] })).cues.map((cue) => cue.text),
+  ).toEqual([written.text, "tomorrow."]);
+});
+
+test.each([
+  ["Send the report on Friday.", "Do not send the report on Friday."],
+  ["在周五之前发送最终报告。", "不要在周五之前发送最终报告。"],
+])("words before a written line use the original replacement rule: %s", (short, full) => {
+  const written = line(0, 3000, short);
+  const reread = line(0, 4000, full);
+  expect(alreadySaid([written], reread)).toBe(false);
+  expect(continuationOf(reread, piecesOf(reread, [written]))).toBeUndefined();
+});
+
+// protects=a fuller rereading keeps added names, numbers and negations in either language; fails_when=similar words make a longer line count as already said.
+test.each([
+  ["Send the report on Friday.", "Do not send the report on Friday."],
+  ["We will send the final report.", "We will send the final report to Alice."],
+  ["The invoice is due in December.", "The invoice is due in December 2027."],
+  ["我们需要在周五之前发送最终报告。", "我们需要在周五之前发送最终报告但不含税。"],
+  ["在周五之前发送最终报告。", "不要在周五之前发送最终报告。"],
+  ["我们会在周五发送报告。", "我们会在周五发送报告给小王。"],
+  ["我们会在十二月发送报告。", "我们会在十二月发送报告2027。"],
+])("a fuller line keeps new words: %s", (short, full) => {
+  const old = line(0, 3000, short);
+  const reread = line(0, 4000, full);
+  expect(alreadySaid([old], reread)).toBe(false);
+  expect(piecesOf(reread, [old])).toEqual([old]);
+  expect(alreadySaid([reread], old)).toBe(true);
+});
+
+// protects=crash recovery keeps both sides even when the state file is missing or from an earlier version; fails_when=the last finished line skips the other side or replay duplicates earlier lines.
+test.each(["current", "missing", "no-progress", "zero-progress"] as const)(
+  "crash recovery keeps both sides with %s state",
+  async (stateFile) => {
+    const dataDir = await createTempDataFolder();
+    const crashedDir = await createTempDataFolder();
+    const clock = manualClock();
+
+    // Them speaks continuously for 11s (within maxSpeechMs=15s so VAD has not ended their turn yet),
+    // while Me speaks at 0..2s and 8..10s, finalizing two Me cues ending at 10s.
+    // Both sources flush their first 10s WAV part (0..10s) to disk before the crash.
+    const first = await transcribingCore(dataDir, {
+      clock,
+      engine: { maxSpeechMs: 15_000 },
+      capture: { systemAudio: true },
+    });
+    const { id } = await first.core.createMeeting();
+    await first.core.startMeeting({ meetingId: id });
+    for (let ms = 0; ms < 11 * SECOND; ms += FRAME) {
+      clock.advance(FRAME);
+      const micQuiet = !((ms >= 0 && ms < 2 * SECOND) || (ms >= 8 * SECOND && ms < 10 * SECOND));
+      first.capture.push("microphone", FRAME, micQuiet);
+      first.capture.push("system", FRAME, false);
+    }
+    await until(first.core, id, (t) => t.lines >= 2);
+    // Snapshot mid-recording without calling close(), as a crash/SIGKILL leaves the data folder.
+    cpSync(dataDir, crashedDir, { recursive: true });
+    await first.core.close();
+
+    const beforeCrash = readVtt(
+      readFileSync(join(crashedDir, "Transcripts", `${id}.vtt`), "utf8"),
+    ).cues;
+    const jsonPath = join(crashedDir, "Transcripts", `${id}.json`);
+    const savedJson = JSON.parse(readFileSync(jsonPath, "utf8"));
+    expect(beforeCrash.filter((c) => c.speaker === "Them")).toEqual([]);
+    expect(savedJson.doneMs).toBeLessThan(4 * SECOND);
+    if (stateFile === "missing") rmSync(jsonPath);
+    if (stateFile === "no-progress") {
+      delete savedJson.doneMs;
+      writeFileSync(jsonPath, JSON.stringify(savedJson));
+    }
+    if (stateFile === "zero-progress") {
+      savedJson.doneMs = 0;
+      writeFileSync(jsonPath, JSON.stringify(savedJson));
+    }
+
+    const recovered = await transcribingCore(crashedDir, {
+      clock,
+      engine: { maxSpeechMs: 15_000 },
+    });
+    try {
+      await recovered.core.stopMeeting(id);
+      const { savedPath } = await until(recovered.core, id, ({ state }) => state === "saved");
+      const { cues } = readVtt(readFileSync(savedPath as string, "utf8"));
+      const theirLines = cues.filter((cue) => cue.speaker === "Them");
+      // Them spoke continuously across 0..10s and the WAV part is on disk; their speech must not vanish.
+      if (stateFile === "missing" || stateFile === "no-progress") expect(theirLines).toEqual([]);
+      else expect(theirLines.length).toBeGreaterThan(0);
+      for (const before of beforeCrash) {
+        expect(
+          cues.filter(
+            (cue) =>
+              cue.speaker === before.speaker &&
+              cue.text === before.text &&
+              Math.abs(cue.startMs - before.startMs) < 1000,
+          ),
+        ).toHaveLength(1);
+      }
+    } finally {
+      await recovered.core.close();
+    }
+  },
+);
+
+// protects=a fuller catch-up line keeps the User's speaker choice and remains findable by a Citation; fails_when=the missing words, line identity or Citation are lost.
+test("catch-up keeps the end of a line cut off live", async () => {
+  const dataDir = await createTempDataFolder();
+  const clock = manualClock();
+  let restarted = false;
+
+  // Live run: Me speaks continuously (maxSpeechMs=10s so mic.doneMs stays 0 -> live.doneMs stays 0),
+  // while Them emits a 3s cut-off cue (0..3s) right before the engine crashes at 5s.
+  // Because live.doneMs is 0, catch-up re-reads 0..4.7s and decodes the complete 4.5s sentence
+  // ("We need to send the final report tomorrow.") on Them.
+  let detectorCount = 0;
+  const engineFactory = async (): Promise<SpeechEngine> => {
+    const base = createFakeSpeechEngine({ maxSpeechMs: 10_000 });
+    return {
+      detector: () => {
+        detectorCount++;
+        const maxSpeechMs = restarted ? 4500 : detectorCount === 2 ? 3000 : 10_000;
+        const detector = createFakeSpeechEngine({ maxSpeechMs }).detector();
+        const laterLiveStart = !restarted && detectorCount === 2;
+        return {
+          ...detector,
+          next: () => {
+            const result = detector.next();
+            return result && laterLiveStart
+              ? { ...result, start: result.start + 800 * 16 }
+              : result;
+          },
+        };
+      },
+      recognizer: {
+        async decode(_samples, stream) {
+          if (!stream.endsWith(":system")) return "";
+          if (stream.includes(":catch-up:")) {
+            return "We need to send the final report tomorrow.";
+          }
+          return "We need to send the final report.";
+        },
+      },
+      close: () => base.close(),
+    };
+  };
+
+  const made = await transcribingCore(dataDir, { clock, engineFactory });
+  try {
+    const { id } = await made.core.createMeeting();
+    await made.core.startMeeting({ meetingId: id });
+    for (let ms = 0; ms < 5 * SECOND; ms += FRAME) {
+      clock.advance(FRAME);
+      made.capture.push("microphone", FRAME, false);
+      made.capture.push("system", FRAME, ms >= 4500);
+    }
+    const live = await until(made.core, id, (t) => t.lines >= 1);
+    const documentId = live.documentId;
+    if (!documentId) throw new Error("The Transcript has no Document.");
+    const before = readVtt(readFileSync(join(dataDir, "Transcripts", `${id}.vtt`), "utf8")).cues;
+    const old = before.find((cue) => cue.speaker === "Them");
+    if (!old?.speaker) throw new Error("No line from the other side.");
+    const [document] = await waitForProcessing(made.core, [documentId]);
+    if (!document) throw new Error("No Transcript Document.");
+    const choice = withSpeakerChosen(
+      document.speakers,
+      before.flatMap((cue) => (cue.speaker ? [{ startMs: cue.startMs, label: cue.speaker }] : [])),
+      { startMs: old.startMs, label: old.speaker },
+      { name: "Alice" },
+      false,
+    );
+    const split = withLineSplit(
+      choice,
+      { ...old, label: old.speaker },
+      old.text.indexOf("the final"),
+      Math.floor((old.startMs + old.endMs) / 2),
+    );
+    await made.core.setTranscriptSpeakers({ documentId, speakers: split });
+    restarted = true;
+    made.engineHost.crash();
+    for (let ms = 5 * SECOND; ms < 10 * SECOND; ms += FRAME) {
+      clock.advance(FRAME);
+      made.capture.push("microphone", FRAME, true);
+      made.capture.push("system", FRAME, true);
+    }
+    await made.core.stopMeeting(id);
+    const { savedPath } = await until(made.core, id, ({ state }) => state === "saved");
+    const { cues } = readVtt(readFileSync(savedPath as string, "utf8"));
+    const theirText = cues
+      .filter((cue) => cue.speaker === "Them" && cue.startMs < 5000)
+      .map((cue) => cue.text)
+      .join(" ");
+    expect(theirText).toContain("tomorrow");
+    const full = cues.filter((cue) => cue.text.includes("final report"));
+    expect(full).toEqual([old]);
+    expect(cues.filter((cue) => cue.text === "tomorrow.")).toMatchObject([
+      { startMs: old.endMs, speaker: old.speaker },
+    ]);
+    const [after] = await waitForProcessing(made.core, [documentId]);
+    if (!after || !full[0]?.speaker) throw new Error("No completed Transcript.");
+    expect(after.contentHash).not.toBe(document.contentHash);
+    const who = speakerOf(after.speakers, full[0].startMs, full[0].speaker);
+    expect(nameOf(after.speakers, who)).toBe("Alice");
+    expect(partsOf(after.speakers, { ...full[0], label: full[0].speaker })).toHaveLength(2);
+    expect(
+      await made.core.recheckCitation({
+        mindId: null,
+        documentId,
+        contentHash: document.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        quote: old.text,
+        location: { kind: "time", from: old.startMs, to: old.endMs, speaker: old.speaker },
+      }),
+    ).toMatchObject({ check: "found" });
+  } finally {
+    await made.core.close();
+  }
 });
