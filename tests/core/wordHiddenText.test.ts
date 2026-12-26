@@ -11,6 +11,7 @@ import {
   type Document,
   type RecheckResult,
 } from "../../src/core";
+import { METADATA_VERSION } from "../../src/core/documents/metadataVersion";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
 import { citationNode } from "../../src/shared/blockJson";
@@ -194,8 +195,9 @@ describe.each(LANGUAGES)("a Word file with hidden text, $language", (words) => {
     asReadBefore(dataDir, whole);
     // Cited as the earlier version reads it, before this one looks at its files.
     withDatabase(dataDir, (db) =>
-      db.run("UPDATE documents SET processing_version = ?, metadata_version = 7", [
+      db.run("UPDATE documents SET processing_version = ?, metadata_version = ?", [
         BigInt(PROCESSING_VERSION),
+        BigInt(METADATA_VERSION),
       ]),
     );
 
@@ -247,9 +249,9 @@ describe.each(LANGUAGES)("a Word file with hidden text, $language", (words) => {
         timeout: 20_000,
       })
       .toEqual([
-        { processing_version: PROCESSING_VERSION, metadata_version: 7 },
-        { processing_version: 44, metadata_version: 7 },
-        { processing_version: PROCESSING_VERSION, metadata_version: 7 },
+        { processing_version: PROCESSING_VERSION, metadata_version: METADATA_VERSION },
+        { processing_version: 44, metadata_version: METADATA_VERSION },
+        { processing_version: PROCESSING_VERSION, metadata_version: METADATA_VERSION },
       ]);
     await waitForProcessing(third, [hiding.id, whole.id]);
     const text = await textOf(third, hiding.id);

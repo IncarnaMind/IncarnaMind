@@ -515,6 +515,133 @@ describe("a corrected Word file", () => {
     expect(packageFaults(parts)).toEqual([]);
   });
 
+  // protects=splitting a colleague's waiting insertion into a new paragraph and typing similar words in the first leaves Reject All with the original text, not a broken sentence without its figure (#5192); fails_when=the split-out insertion is taken for accepted in the first paragraph so typed words go out untracked
+  test("keeps typed words tracked after splitting a colleague's insertion into a new paragraph", async () => {
+    const body = paragraph(
+      run("港口人工成本核定为26,631万元。") +
+        tracked("ins", 101, "王丽", "货运收入核定为94,142万元。"),
+    );
+    const { document } = await sent(
+      { body },
+      (client) =>
+        editMind(client, (blocks) => {
+          const [first] = blocks;
+          if (!first?.content) return blocks;
+          const [own, ...theirs] = first.content;
+          if (!own || theirs.length === 0) return blocks;
+          return [
+            {
+              ...first,
+              content: [{ ...own, text: `${own.text ?? ""} 货运收入核定为32,594万元。` }],
+            },
+            { type: "paragraph", attrs: { id: crypto.randomUUID() }, content: theirs },
+            ...blocks.slice(1),
+          ];
+        }),
+      { trackChanges: true },
+    );
+    expect(rejectedParagraphs(document).filter(Boolean)).toEqual([
+      "港口人工成本核定为26,631万元。",
+    ]);
+  });
+
+  // protects=a row the User adds to a table with an open suggested column has the same cell count as the other rows in a clean copy and Markdown (#5192); fails_when=the User's added row keeps an extra cell in a clean copy
+  test.each([
+    [
+      "an added column",
+      [
+        ["Quay", "Cost", "Depth"],
+        ["North", "1,200", "9m"],
+        ["South", "800", "7m"],
+      ],
+    ],
+    [
+      "a wider table replacement",
+      [
+        ["Quay", "Berths", "Depth"],
+        ["North", "12", "9m"],
+        ["South", "8", "7m"],
+      ],
+    ],
+  ])("drops cells in %s from rows the User added in a clean copy", async (_, nextTable) => {
+    const withColumn = markdownOf(nextTable);
+    const addRow = (client: MindClient) =>
+      editMind(client, (blocks) =>
+        blocks.map((block) =>
+          block.type === "table"
+            ? {
+                ...block,
+                content: [
+                  ...(block.content ?? []),
+                  {
+                    type: "tableRow",
+                    content: Array.from(
+                      { length: block.content?.[0]?.content?.length ?? 3 },
+                      (_, at) => (at === 0 ? "East" : at === 1 ? "15" : ""),
+                    ).map((text) => ({
+                      type: "tableCell",
+                      attrs: { colspan: 1, rowspan: 1 },
+                      content: [
+                        { type: "paragraph", content: text ? [{ type: "text", text }] : [] },
+                      ],
+                    })),
+                  },
+                ],
+              }
+            : block,
+        ),
+      );
+    const cellCounts = (xml: string) =>
+      (xml.match(/<w:tr\b[^>]*>.*?<\/w:tr>/gs) ?? []).map(
+        (row) => (row.match(/<w:tc\b/g) ?? []).length,
+      );
+
+    // Imported Word file clean copy:
+    const { document, parts } = await sent(
+      { body: table(QUAYS) + paragraph("After.") },
+      (client) => {
+        suggested(client, [{ kind: "rewrite", at: 0, text: withColumn }]);
+        addRow(client);
+      },
+      { cleanCopy: true },
+    );
+    expect(cellCounts(document)).toEqual([2, 2, 2, 2]);
+    expect(document).toContain("East");
+    expect(document).not.toContain("Depth");
+    expect(packageFaults(parts)).toEqual([]);
+
+    // Native Note clean copy and Markdown:
+    const core = startCore(await createTempDataFolder());
+    const { id } = await core.createMind();
+    const client = await connectToMind(core, id);
+    writeMind(
+      client,
+      (markdownToBlocks(markdownOf(QUAYS)) as JSONContent[]).map((block) =>
+        mapped(block, (node) =>
+          /^(?:table|paragraph)$/.test(node.type ?? "")
+            ? { ...node, attrs: { ...node.attrs, id: crypto.randomUUID() } }
+            : node,
+        ),
+      ),
+    );
+    suggested(client, [{ kind: "rewrite", at: 0, text: withColumn }]);
+    addRow(client);
+    await client.settled();
+    const clean =
+      unzip((await core.exportMind(id, { format: "docx", cleanCopy: true })).data)
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    const markdown = new TextDecoder().decode(
+      (await core.exportMind(id, { format: "markdown" })).data,
+    );
+    core.close();
+    expect(cellCounts(clean)).toEqual([2, 2, 2, 2]);
+    expect(clean).toContain("East");
+    expect(clean).not.toContain("Depth");
+    expect(markdown).toContain("| East | 15 |");
+    expect(markdown).not.toContain("Depth");
+  });
+
   // protects=the same in a Note that never was a Word file (#5192); fails_when=the suggested row is in the clean copy or the Markdown, or in the Word file with no change on it
   test("leaves a suggested row out of a clean copy and Markdown", async () => {
     const core = startCore(await createTempDataFolder());

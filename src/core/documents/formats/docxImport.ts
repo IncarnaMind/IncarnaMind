@@ -1320,8 +1320,13 @@ class Reader {
     const styleId = (pPr && child(pPr, "w:pStyle")?.attrs["w:val"]) ?? this.styles.defaultId;
     const level = this.headingLevel(styleId, pPr);
     const list = this.listOf(styleId, pPr, level !== null);
+    this.paragraphLook = this.look.paragraph(p, this.tableLook);
     const displayLatex =
-      level === null && list === null && this.pending.length === 0 && this.openComments.size === 0
+      level === null &&
+      list === null &&
+      this.pending.length === 0 &&
+      this.openComments.size === 0 &&
+      !(this.keptWhole === HIDDEN_KEPT && this.hidesInMath(p).length > 0)
         ? standaloneOmml(p, pPr)
         : null;
     if (displayLatex !== null && this.acceptEquationForm("display", displayLatex, p)) {
@@ -1333,7 +1338,6 @@ class Reader {
         list: null,
       };
     }
-    this.paragraphLook = this.look.paragraph(p, this.tableLook);
     const node =
       level === null
         ? paragraphNode("paragraph", {})
@@ -1618,17 +1622,23 @@ class Reader {
           break;
         case "m:oMath":
         case "m:oMathPara": {
-          const latex = this.inNote || this.keepMathAsAtom ? null : ommlToLatex(element, false);
+          const hidden = this.keptWhole === HIDDEN_KEPT ? this.hidesInMath(element) : [];
+          const latex =
+            this.inNote || this.keepMathAsAtom || hidden.length > 0
+              ? null
+              : ommlToLatex(element, false);
           if (latex !== null && this.acceptEquationForm("inline", latex, element)) {
             const mathNode: NodeJSON = { type: "inlineMath", attrs: { latex } };
             this.origins.set(mathNode, element);
             out.push(mathNode);
           } else {
+            const label = mathText(
+              element,
+              this.keptWhole === HIDDEN_KEPT ? { hides: this.hides } : undefined,
+            );
+            const info = element.name === "m:oMathPara" ? { display: true } : undefined;
             out.push(
-              this.atom("equation", this.place(element), {
-                label: mathText(element),
-                ...(element.name === "m:oMathPara" && { info: { display: true } }),
-              }),
+              this.atom("equation", this.place(element), { label, ...withHidden(info, hidden) }),
             );
           }
           break;
@@ -1756,6 +1766,12 @@ class Reader {
 
   private readonly hides = (rPr: XmlElement | undefined): boolean =>
     this.look.run(rPr, this.paragraphLook, 0).look.hidden === true;
+
+  private hidesInMath(element: XmlElement): string[] {
+    const hidden: string[] = [];
+    mathText(element, { hides: this.hides, hidden });
+    return hidden;
+  }
 
   /** Whether a run is hidden text to keep as is. */
   private keepsHidden(run: XmlElement): boolean {
