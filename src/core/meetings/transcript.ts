@@ -41,7 +41,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { messageOf } from "../../shared/errorMessage";
 import {
@@ -62,12 +62,10 @@ import type {
   TranscriptSpeakers,
   TranscriptState,
 } from "../api";
-import { hashBytes } from "../documents/files";
 import {
   type Cue,
   type GapReason,
   MIN_GAP_MS,
-  readVtt,
   type TranscriptGap,
   writeVtt,
 } from "../documents/formats/vtt";
@@ -83,11 +81,11 @@ import { addFailed, type FailedSpeech, missingStretches, tryAgain } from "./fail
 import { withGap, withoutAudio } from "./gaps";
 import type { CaptureHealthRecords } from "./health";
 import { addRange, notInFile, partsIn, type Range } from "./ranges";
-import { replaceFile } from "./replaceFile";
 import { alreadySaid, piecesOf, sentAlready } from "./saidAlready";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio } from "./tracks";
+import * as transcriptFiles from "./transcriptFiles";
 import { afterStop, unfinishedAfterStop } from "./transcriptState";
 import type { Heard, Live, LiveStream, Reading } from "./transcriptStreams";
 import type { MeetingWords } from "./words";
@@ -125,30 +123,7 @@ const COUNTED_AHEAD_MS = 10_000;
 
 const SAMPLE_RATE_MS = 16;
 
-/** What is kept in "<meeting>.json". */
-interface Saved {
-  documentId: string | null;
-  /** How far live text got, in the Meeting's time: everything before has its final text. */
-  doneMs: number;
-  /** Stretches to transcribe once the Meeting stops. */
-  pending: Range[];
-  /** Speech the engine failed on, read once more after Stop (#5203). */
-  failed?: FailedSpeech[];
-  savedPath: string | null;
-  /** Stopped with nothing transcribed. */
-  empty?: boolean;
-  /** The number each speaker a cloud service told apart has, by stream and its own label. */
-  voices?: Record<string, number>;
-  /** The speaker pass (#138): it runs after the save, again after a quit cut it short. */
-  speakers?: "due" | "done" | "failed";
-  /**
-   * The computer's sound has had sound in it: it is being recorded, so the microphone is the
-   * User's alone. Until then a macOS that isn't allowing it can't be told from a quiet call.
-   */
-  callHeard?: boolean;
-}
-
-interface State extends Saved {
+interface State extends transcriptFiles.SavedTranscript {
   meetingId: string;
   cues: Cue[];
   gaps: TranscriptGap[];
@@ -313,20 +288,22 @@ export function createTranscripts(options: TranscriptsOptions) {
 
   // ---- Files ----
 
-  function load(meetingId: string): State {
+  const readFiles = (meetingId: string) => transcriptFiles.readTranscriptFiles(folder, meetingId);
+
+  function load(meetingId: string, files?: ReturnType<typeof readFiles>): State {
     const known = states.get(meetingId);
     if (known) return known;
-    let saved: Saved = { documentId: null, doneMs: 0, pending: [], savedPath: null };
+    let saved: transcriptFiles.SavedTranscript = {
+      documentId: null,
+      doneMs: 0,
+      pending: [],
+      savedPath: null,
+    };
     let cues: Cue[] = [];
     let gaps: TranscriptGap[] = [];
     let unreadable = false;
     try {
-      if (existsSync(jsonPath(meetingId))) {
-        saved = { ...saved, ...(JSON.parse(readFileSync(jsonPath(meetingId), "utf8")) as Saved) };
-      }
-      const vtt =
-        saved.savedPath && existsSync(saved.savedPath) ? saved.savedPath : vttPath(meetingId);
-      if (existsSync(vtt)) ({ cues, gaps } = readVtt(readFileSync(vtt, "utf8")));
+      ({ saved, cues, gaps } = files ?? readFiles(meetingId));
     } catch (error) {
       unreadable = true;
       log.error("transcript.unreadable", { meetingId, message: messageOf(error) });
@@ -380,39 +357,21 @@ export function createTranscripts(options: TranscriptsOptions) {
     return state;
   }
 
-  // A Transcript an earlier version saved outside the data folder (#763) has its Document on that
-  // file: lines written to the data folder's would never reach it.
-  const canReopen = (state: State) =>
-    !state.unreadable && (state.savedPath === null || state.savedPath === vttPath(state.meetingId));
-
   /**
    * A stopped Meeting records again (#3762): its Transcript takes the lines that follow in the same
    * file and Document, its own kept as they are, and is saved again at the next Stop. What that
    * Stop hadn't done yet is left for the next one.
    */
   function reopen(state: State): boolean {
-    if (!canReopen(state)) return false;
-    state.reopened++;
-    state.savedPath = null;
-    state.finishing = null;
-    state.separating = null;
-    delete state.speakers;
-    state.problem = null;
-    state.state = state.cues.length > 0 ? "behind" : "waiting";
+    if (!transcriptFiles.reopenTranscript(state, vttPath(state.meetingId))) return false;
     persist(state);
     log.info("transcript.reopened", { meetingId: state.meetingId, lines: state.cues.length });
     return true;
   }
 
-  function writeWhole(path: string, data: string): SnapshotFile {
-    mkdirSync(folder, { recursive: true });
-    const bytes = Buffer.from(data, "utf8");
-    replaceFile(path, bytes);
-    return { path, contentHash: hashBytes(bytes), size: bytes.byteLength, mtimeMs: Date.now() };
-  }
-
   function persist(state: State): void {
-    const saved: Saved = {
+    if (state.unreadable) return;
+    const saved: transcriptFiles.SavedTranscript = {
       documentId: state.documentId,
       doneMs: state.doneMs,
       // The last lines of a stream that ended are lost with the engine, however the app ends: the
@@ -426,7 +385,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       ...(state.callHeard && { callHeard: true }),
     };
     try {
-      writeWhole(jsonPath(state.meetingId), JSON.stringify(saved));
+      transcriptFiles.writeTranscriptFile(folder, jsonPath(state.meetingId), JSON.stringify(saved));
     } catch (error) {
       log.error("transcript.saveFailed", { meetingId: state.meetingId, message: messageOf(error) });
     }
@@ -436,10 +395,14 @@ export function createTranscripts(options: TranscriptsOptions) {
 
   /** Writes the lines to the data folder's file, makes the Document on the first, and indexes it again now and then. */
   function writeLines(state: State, { now = false } = {}): void {
-    if (state.cues.length === 0 || state.savedPath) return;
+    if (state.unreadable || state.cues.length === 0 || state.savedPath) return;
     let file: SnapshotFile;
     try {
-      file = writeWhole(vttPath(state.meetingId), transcriptOf(state));
+      file = transcriptFiles.writeTranscriptFile(
+        folder,
+        vttPath(state.meetingId),
+        transcriptOf(state),
+      );
     } catch (error) {
       log.error("transcript.writeFailed", {
         meetingId: state.meetingId,
@@ -1611,13 +1574,18 @@ export function createTranscripts(options: TranscriptsOptions) {
   }
 
   async function save(state: State, run: number): Promise<void> {
+    if (transcriptFiles.refuseUnreadable(state)) return;
     if (state.cues.length === 0) {
       state.state = "empty";
       options.saved?.(state.meetingId);
       return;
     }
     if (!state.documentId) writeLines(state);
-    const file = writeWhole(vttPath(state.meetingId), transcriptOf(state));
+    const file = transcriptFiles.writeTranscriptFile(
+      folder,
+      vttPath(state.meetingId),
+      transcriptOf(state),
+    );
     state.savedPath = file.path;
     state.state = "saved";
     state.problem = null;
@@ -2079,6 +2047,10 @@ export function createTranscripts(options: TranscriptsOptions) {
     stop(meetingId: string): void {
       const state = load(meetingId);
       if (state.savedPath || state.finishing) return;
+      if (transcriptFiles.refuseUnreadable(state)) {
+        options.changed();
+        return;
+      }
       if (nothingSaid(state)) {
         options.changed();
         return;
@@ -2124,7 +2096,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       if (state.speakers === "due") separate(state);
       if (state.savedPath || state.state === "empty") return;
       // Written now, its file would lose the lines it has: they may be readable at the next start.
-      if (state.unreadable) return;
+      if (transcriptFiles.refuseUnreadable(state)) return;
       if (nothingSaid(state)) return;
       state.state = "finishing";
       startFinish(state);
@@ -2135,13 +2107,28 @@ export function createTranscripts(options: TranscriptsOptions) {
      * read, or an earlier version saved it outside the data folder. Null when it can.
      */
     reopenRefused(meetingId: string): "unreadable" | "elsewhere" | null {
-      const state = load(meetingId);
-      if (canReopen(state)) return null;
+      const state = transcriptFiles.readForResume(meetingId, states, load, folder, (error) => {
+        log.error("transcript.unreadable", { meetingId, message: messageOf(error) });
+      });
+      if (transcriptFiles.canReopenTranscript(state, vttPath(meetingId))) return null;
       return state.unreadable ? "unreadable" : "elsewhere";
     },
 
     retry(meetingId: string): void {
-      const state = load(meetingId);
+      let state = load(meetingId);
+      if (state.unreadable && !state.live) {
+        if (state.ending) {
+          void state.ending.then(() => {
+            if (!closed) this.retry(meetingId);
+          });
+          return;
+        }
+        state.pending = [...state.unfinished, ...notInFile(state)].reduce(addRange, state.pending);
+        const finishing = state.state === "failed" || state.state === "finishing";
+        if (this.reopenRefused(meetingId) !== null) return;
+        state = load(meetingId);
+        if (finishing) state.state = "failed";
+      }
       if (state.speakers === "failed") {
         state.speakers = "due";
         persist(state);
