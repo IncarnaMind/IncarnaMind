@@ -18,11 +18,11 @@ Paste the paragraphs under "For your engagement letter" and fill in the brackets
   - An AI program you ask in a note reads text copies of the documents you shared with it, in a folder on your computer. They are removed after an hour without a request. The program also has tools of its own, so it can open other files if its settings let it.
   - A record of what the AI program was sent and read stays in the data folder for 14 days.
   - The AI program keeps its own copy of a conversation. If it has lost that copy, your next request sends it the latest messages again. Deleting it in IncarnaMind also deletes the copy Claude Code, Codex and OpenCode keep; for the others, delete it there.
-  - To keep an AI program to one client's documents, share only that client's Folder with it.
+  - To limit what IncarnaMind shares with an AI program, share only that client's Folder. The program's own tools can still reach other files if its settings let them.
   - If you turn on an optional search service (Cohere or Voyage AI), it receives search matches. If you turn on cloud search, the full text of your documents goes to that service. If you choose cloud transcription, that service receives the audio of your meetings.
   - A searchable text copy of each document is kept in the app's data folder.
   - After 30 days a deleted item leaves only a small record that it existed.
-  - The app keeps copies of its database in the data folder for up to 7 days, to restore your notes from. What you delete for good yourself leaves them with the next copy, usually within minutes; what goes after its 30 days, within 7 days.
+  - The app keeps copies of its database in the data folder for up to 7 days, to restore your notes from. After a restore, what it replaced and files it used stay in “Old data” until you delete that folder. What you delete for good yourself leaves them with the next copy, usually within minutes; what goes after its 30 days, within 7 days.
   - Usage data and crash reports are off unless you agree; test builds you were invited to may send usage data by default.
 
 ## For your engagement letter
