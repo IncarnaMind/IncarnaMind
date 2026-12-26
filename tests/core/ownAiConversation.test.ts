@@ -13566,7 +13566,9 @@ describe("the names a run reads after its own change, in a Note's conversation (
       "¶5 - Sibling item.",
     ]);
     expect(done.removed.result?.status).toBe("applied");
-    expect(done.removed.result?.removed).toBeUndefined();
+    expect(done.removed.result?.removed).toBe(
+      "¶2 is removed; it stays struck out in the note and keeps its name until the User keeps the change.",
+    );
     expect(done.readAfter.slice(1, 5)).toEqual([
       "¶2✗",
       "¶3 - Child one.",
@@ -13646,7 +13648,11 @@ describe("the names a run reads after its own change, in a Note's conversation (
       // protects=what a list item's nested items become when its own paragraph is taken out is what the read after the call said: they stay, at its depth and in order, a numbered list counting on, and the next change on the version the call returned lands (#4033); fails_when=the accept takes the nested items with it, or the next change is refused as the User's
       it(`keeps the nested items of ${what} when ${how}`, async () => {
         const done = await removedFromList(texts, removes, rewrites, window);
-        expect(done.removed.result?.removed).toBeUndefined();
+        expect(done.removed.result?.removed).toBe(
+          removes.length === 1
+            ? `${removes[0]} is removed; it stays struck out in the note and keeps its name until the User keeps the change.`
+            : "¶2 to ¶3 are removed; they stay struck out in the note and keep their names until the User keeps the change.",
+        );
         expect(done.next.refusal).toBeUndefined();
         expect(done.shown).toEqual(shown);
       });

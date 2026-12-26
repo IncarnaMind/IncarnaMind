@@ -74,14 +74,16 @@ export const messages = {
   "agents.read.since.relist": "call list_minds again, then read every part it counts.",
   "agents.read.state.end": "This reaches its end.",
   "agents.read.state.endAfter": "This reaches its end; {parts} gave what comes before.",
+  "agents.read.state.endAfterBeyond":
+    "This reaches its end; {parts} hold what comes before. If you answer without them, say which parts you didn’t read.",
   "agents.read.state.later":
     "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
   "agents.read.state.laterBeyond":
-    "Not the whole Document: the rest of it is in {parts} of plan {plan}. If you answer without them, say in the answer which parts you didn’t read.",
+    "Not the whole Document: later text is in {parts} of plan {plan}. If you answer without every part, say which parts you didn’t read.",
   "agents.read.state.nextLater":
     "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
   "agents.read.state.nextLaterBeyond":
-    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}. If you answer without them, say in the answer what you didn’t read.",
+    "Not the whole Document: next leads to {count} more of its passages and later text is in {parts} of plan {plan}. If you answer without every part, say what you didn’t read.",
   "agents.read.state.whole": "All of it is here.",
   "agents.read.unchecked":
     "{count} sentences of this note hold no check result yet: to tell the User whether they are right, check them with check_mind_yourself, which gives them.",

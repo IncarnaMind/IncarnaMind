@@ -76,6 +76,7 @@ export const messages = {
   "agents.mind.usersChanged": "(用户改过)",
   "agents.mind.usersWrote": "(用户写的)",
   "agents.mind.waiting": "(修订待处理)",
+  "agents.mind.waitingNotInText": "有一项修订待处理，未包含在这段文字中。",
   "agents.mind.yours": "✓",
   "agents.mind.yoursRemoved": "✗",
 } satisfies Record<keyof typeof english, string>;

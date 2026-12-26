@@ -121,6 +121,10 @@ export const messages = {
   "agents.propose.previousWritingTimedOutNoTool":
     "上一段写入的内容未能及时放入笔记，已保留在回复中供用户复制，请勿重新写入。",
   "agents.propose.namesMore": "另外 {count} 个段落",
+  "agents.propose.removedShown.one":
+    "{names} 已删除；在用户保留修改前，它仍在笔记中以删除线显示并保留名称。",
+  "agents.propose.removedShown.other":
+    "{names} 已删除；在用户保留修改前，它们仍在笔记中以删除线显示并保留名称。",
   "agents.propose.namesNoRecord":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",
   "agents.propose.namesNoRecordFrom":

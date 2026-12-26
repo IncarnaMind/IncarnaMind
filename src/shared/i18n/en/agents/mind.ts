@@ -78,6 +78,7 @@ export const messages = {
   "agents.mind.usersWrote": "(the User wrote this)",
   // Before a paragraph an agent reads by name that it can't change now (#352).
   "agents.mind.waiting": "(changes waiting)",
+  "agents.mind.waitingNotInText": "A change is waiting and is not in this text.",
   // On the name of a paragraph this run changed or added from the box at the Note's foot, which the
   // window that asked puts in once the request ends (ADR-0034), or took out: one mark in every
   // language, as read_mind's description names it (#3753).
