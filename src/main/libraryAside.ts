@@ -2,6 +2,7 @@ import {
   copyFileSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   renameSync,
@@ -14,6 +15,8 @@ import { DATABASE_FILE } from "../core/core/types";
 import type { LibraryCopy } from "../core/libraryCopies";
 import { databaseDamaged, openDatabase } from "../core/storage";
 import { COPIES_FOLDER, flush, flushFolder, libraryCopyPath, namesIn } from "./libraryCopyFiles";
+import { renewRestoreDates } from "./libraryRestoreDates";
+import { moveLaterMeetings } from "./libraryRestoreMeetings";
 import { secretNamesIn } from "./secretsFile";
 
 /**
@@ -105,29 +108,60 @@ export function restoreLibraryCopy(
   copy: Pick<LibraryCopy, "id">,
   now = new Date(),
 ): string {
-  const database = join(dataDir, DATABASE_FILE);
-  const restored = `${database}.restored`;
+  const unfinished = finishLibraryRestore(dataDir);
+  if (unfinished) return unfinished;
   const aside = makeAsideFolder(dataDir, now);
+  const temporary = join(aside, `${DATABASE_FILE}.preparing`);
+  const restored = join(aside, `${DATABASE_FILE}.restored`);
   try {
-    copyFileSync(libraryCopyPath(dataDir, copy), restored);
-    const db = openDatabase(restored);
+    copyFileSync(libraryCopyPath(dataDir, copy), temporary);
+    const db = openDatabase(temporary);
     try {
       disconnectWithoutKeys(db, secretNamesIn(dataDir), now.toISOString());
+      renewRestoreDates(db, join(dataDir, DATABASE_FILE), now);
     } finally {
       db.close();
     }
-    flush(restored);
-    for (const name of CLEARED_AT_START) {
-      if (existsSync(join(dataDir, name))) keepAgain(join(dataDir, name), join(aside, name));
-    }
-    moveInto(aside, dataDir, (name) => DATABASE_FILES.has(name));
-  } catch (error) {
-    rmSync(restored, { force: true });
-    throw error;
+    flush(temporary);
+    renameSync(temporary, restored);
+    flushFolder(aside);
+    flushFolder(dataDir);
+  } finally {
+    rmSync(temporary, { force: true });
   }
-  renameSync(restored, database);
-  flushFolder(dataDir);
+  finishRestore(dataDir, aside);
   return aside;
+}
+
+export function finishLibraryRestore(dataDir: string): string | null {
+  let unfinished: string | null = null;
+  for (const name of namesIn(dataDir).filter((item) =>
+    /^Old data \d{4}-\d\d-\d\d(?: \(\d+\))?$/.test(item),
+  )) {
+    const aside = join(dataDir, name);
+    if (!lstatSync(aside).isDirectory()) continue;
+    const restored = join(aside, `${DATABASE_FILE}.restored`);
+    for (const ending of ["", "-wal", "-shm", "-journal"])
+      rmSync(join(aside, `${DATABASE_FILE}.preparing${ending}`), { force: true });
+    if (!existsSync(restored)) continue;
+    if (unfinished) throw new Error("More than one Library restore is unfinished.");
+    unfinished = aside;
+  }
+  if (unfinished) finishRestore(dataDir, unfinished);
+  return unfinished;
+}
+
+function finishRestore(dataDir: string, aside: string): void {
+  for (const name of CLEARED_AT_START) {
+    if (existsSync(join(dataDir, name))) keepAgain(join(dataDir, name), join(aside, name));
+  }
+  moveLaterMeetings(dataDir, aside, join(aside, `${DATABASE_FILE}.restored`));
+  moveInto(aside, dataDir, (name) => DATABASE_FILES.has(name));
+  flushFolder(aside);
+  flushFolder(dataDir);
+  renameSync(join(aside, `${DATABASE_FILE}.restored`), join(dataDir, DATABASE_FILE));
+  flushFolder(aside);
+  flushFolder(dataDir);
 }
 
 /** The folders whose files the core deletes at a start that finds no row for them. */
@@ -147,14 +181,23 @@ function keepAgain(from: string, to: string): void {
   for (const entry of readdirSync(from, { withFileTypes: true })) {
     const [source, target] = [join(from, entry.name), join(to, entry.name)];
     if (entry.isDirectory()) keepAgain(source, target);
-    else if (entry.isFile()) {
+    else if (entry.isFile() && !existsSync(target)) {
       try {
         linkSync(source, target);
       } catch {
-        copyFileSync(source, target);
+        const partial = `${target}.restore-part`;
+        rmSync(partial, { force: true });
+        try {
+          copyFileSync(source, partial);
+          flush(partial);
+          renameSync(partial, target);
+        } finally {
+          rmSync(partial, { force: true });
+        }
       }
     }
   }
+  flushFolder(to);
 }
 
 function makeAsideFolder(dataDir: string, now: Date): string {
@@ -168,6 +211,7 @@ function moveInto(aside: string, dataDir: string, chosen: (name: string) => bool
   const moved: string[] = [];
   try {
     for (const name of namesIn(dataDir).filter(chosen)) {
+      if (existsSync(join(aside, name))) throw new Error(`The old Library already has ${name}.`);
       renameSync(join(dataDir, name), join(aside, name));
       moved.push(name);
     }

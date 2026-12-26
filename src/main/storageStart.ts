@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import { DATABASE_FILE } from "../core/core/types";
 import { heldByAnotherProcess, migrations } from "../core/storage";
-import { assertLibraryThere } from "./libraryAside";
+import { assertLibraryThere, finishLibraryRestore } from "./libraryAside";
 import type { MigrationMessage } from "./migrationWorker";
 import startMigrationWorker from "./migrationWorker?nodeWorker";
 
@@ -44,6 +44,7 @@ export async function migrateOffThread(
   start: (options: { name: string; workerData: { file: string } }) => MigrationThread = (options) =>
     startMigrationWorker(options),
 ): Promise<"current" | "migrated"> {
+  finishLibraryRestore(dataDir);
   assertLibraryThere(dataDir);
   const file = join(dataDir, DATABASE_FILE);
   if (recordsEveryMigration(file)) {

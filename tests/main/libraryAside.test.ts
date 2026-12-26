@@ -145,8 +145,14 @@ describe("a data folder whose database is gone", () => {
       "Notes, settings and what each AI may read go back to that day.",
     );
     expect(english.detail).toContain("a folder named “Old data”");
+    expect(english.detail).toContain(
+      "Audio from Meetings made since the copy moves there and stays until you remove it.",
+    );
     const asked = libraryDialog("asked", "zh-CN", "/data", madeAt);
     expect(asked.title).toBe("从副本恢复笔记");
+    expect(asked.detail).toContain(
+      "副本之后创建的会议，其录音会移到其中并一直保留，直到你将其删除。",
+    );
     expect(asked.buttons[0]).toMatch(/^恢复 12月23日 .*的副本$/);
     expect(asked.buttons.at(-1)).toBe("仍然打开");
     expect(asked.choices.at(-1)).toBe("openAnyway");

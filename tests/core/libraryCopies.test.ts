@@ -98,6 +98,19 @@ describe("the copies of the Library", () => {
     expect(copies.ages()).toEqual([1, 2, 3]);
   });
 
+  it("does not keep making copies when the clock goes back", async () => {
+    const { clock, copies, open } = await start();
+    copies.put(0);
+    copies.put(1);
+    copies.put(2);
+    clock.advance(-DAY);
+    const core = open();
+    await quietFor(5);
+    expect(copies.tried).toBe(0);
+    expect(copies.copies).toHaveLength(3);
+    await core.close();
+  });
+
   it("the one from before the update stays too, for seven days", async () => {
     const { clock, copies, open } = await start();
     copies.put(6, { beforeUpdate: true });

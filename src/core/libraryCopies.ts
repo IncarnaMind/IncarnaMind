@@ -118,11 +118,9 @@ export function createLibraryCopies(options: {
   }
 
   async function due(store: LibraryCopyStore): Promise<boolean> {
-    const [newest, ...older] = await store.list();
+    const [newest, ...older] = (await store.list()).filter((copy) => ageOf(copy, now()) >= 0);
     if (!newest) return true;
     const age = ageOf(newest, now());
-    // The computer's clock was set back since.
-    if (age < 0) return true;
     if (age < DAY_MS) {
       restUntil = Date.parse(newest.madeAt) + DAY_MS;
       return false;
