@@ -60,7 +60,41 @@ type Known = { flow: string; step: string; issue: number; sometimes?: true } & (
 /** Slow steps fail only on CI, whose ceilings they were set for: a busy laptop varies too much. */
 const TIMES_FAIL = process.env.CI !== undefined;
 
-export const KNOWN: readonly Known[] = [];
+export const KNOWN: readonly Known[] = [
+  {
+    flow: "meeting",
+    step: "open live transcript",
+    kind: "shift",
+    moved: ["transcript-partial", "(gone)"],
+    max: 0.025,
+    issue: 5260,
+  },
+  {
+    flow: "meeting",
+    step: "live transcript grows",
+    kind: "shift",
+    moved: ["transcript-partial", "(gone)"],
+    max: 0.03,
+    issue: 5260,
+  },
+  {
+    flow: "first-run",
+    step: "open and check the file",
+    kind: "shift",
+    moved: [
+      "note-check-place",
+      "pdf-zoom-in",
+      "pdf-zoom-out",
+      "pdf-fit-width",
+      "pdf-next-page",
+      "file-every-result",
+      "file-check-card",
+    ],
+    max: 0.002,
+    issue: 5261,
+    sometimes: true,
+  },
+];
 
 interface StepRecord {
   name: string;

@@ -187,7 +187,9 @@ test("typing in a long Mind, its count shown", async () => {
     await openFromAll(window, "Harbour log", false);
     await expect(editorOf(window)).toContainText("Paragraph 1:");
   });
-  await showCountWhileWriting(window);
+  await feel.step("show word count", async () => {
+    await showCountWhileWriting(window);
+  });
 
   await feel.step(
     "type at the start",

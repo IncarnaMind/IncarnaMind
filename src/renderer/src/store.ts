@@ -1252,6 +1252,10 @@ export const useAppStore = create<AppState>()((set, get) => {
         if (lead?.mindId) {
           await startGettingStarted();
           showNotesOf(lead.mindId);
+          await Promise.all([
+            preloadAgentsToAsk(lead.mindId, undefined, 150),
+            preloadAgentsToAsk(null, undefined, 150),
+          ]);
           await get().changeLayout({
             type: "open",
             item: { kind: "mind", mindId: lead.mindId },

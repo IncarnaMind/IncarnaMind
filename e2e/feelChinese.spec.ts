@@ -45,7 +45,9 @@ test("Chinese interface and IME composition in a Note and in All", async () => {
     await openFromAll(window, "港口日志", false);
     await expect(editorOf(window)).toContainText("第 1 段：");
   });
-  await showCountWhileWriting(window);
+  await feel.step("show word count", async () => {
+    await showCountWhileWriting(window);
+  });
 
   await feel.step(
     "compose Chinese through IME",
