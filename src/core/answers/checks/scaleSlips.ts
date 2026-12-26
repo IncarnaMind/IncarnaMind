@@ -4,6 +4,7 @@
  * The AI still decides; code only finds the two amounts, and never makes a sentence supported.
  */
 import {
+  CURRENCY_ISO_CODES,
   type Figure,
   FiguresNotRead,
   type FigureUnit,
@@ -20,6 +21,10 @@ const SAME_DIGITS_BELOW = 1e4;
 /** 万 taken for a unit, or the other way round: a larger gap is between two unlike amounts. */
 const MOST_ZEROS = 4;
 const ENDS_SENTENCE = /[.。!！?？;；]["'”’」』)）\]]*$/u;
+const CURRENCY_MARK = new RegExp(
+  `(?<!\\p{L})(?:${CURRENCY_ISO_CODES}|(?:US|U\\.S\\.|HK|AU|NZ|SG|MX|CA|NT|A|C|S|R)[ \\u00a0]?\\$|CN¥|JP¥|Rs\\.?)(?!\\p{L})`,
+  "giu",
+);
 /** The same measure in both languages. Others are another amount of the same thing: 1 t is 1,000 kg. */
 const SAME_MEASURES = [
   /^(?:t|tonnes?|tons?|t-?CO2e?|吨)$/i,
@@ -215,14 +220,17 @@ export function scaleSlipOf(
   says: string | null,
   tableContext: readonly string[] = [],
 ): ScaleSlip | null {
-  const languageText = /\p{L}/u.test(sentence) ? sentence : tableContext.join(" ");
+  const hasWords = /\p{L}/u.test(sentence.replace(CURRENCY_MARK, ""));
+  const languageText = hasWords ? sentence : tableContext.join(" ");
   if (!quotes.some(({ quote }) => inDifferentLanguages(quote, languageText))) return null;
   try {
     // A cell alone takes its scale from its table's heading, which isn't in its words.
     const raw = amountsOf(sentence);
-    const inTable = raw.every(({ figure }) => figure.scaleWord === null)
-      ? amountsInTable(raw, tableContext)
-      : [];
+    const inTable =
+      !(hasWords && ENDS_SENTENCE.test(sentence.trim())) &&
+      raw.every(({ figure }) => figure.scaleWord === null)
+        ? amountsInTable(raw, tableContext)
+        : [];
     const unique = new Set(inTable.map(({ value }) => value));
     const converted = new Set(inTable.map(({ unscaled }) => unscaled));
     const said =
