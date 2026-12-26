@@ -237,6 +237,7 @@ const lineOf = (change: Undoable): UndoLineState => ({ id: ++lines, change });
 const takenBackLine = (change: Undoable, says: WordsInLine): UndoLineState => ({
   id: ++lines,
   redoes: change,
+  shownAt: change.shownAt,
   told: {
     says,
     action: {
@@ -395,8 +396,7 @@ export const useUndo = create<UndoState>()((set, get) => {
           return;
         }
         if (get().running?.change !== change) return;
-        const note = change.undoneNote?.() ?? null;
-        const takenBack = change.takenBack ? change.takenBack() : undid(change.said);
+        const [note, takenBack] = [change.undoneNote?.() ?? null, undid(change, pageUndoPlace)];
         const tookNothing = change.takenBack !== undefined && takenBack === null;
         set((state) => ({
           undone: tookNothing ? state.undone : change.redo ? [...state.undone, change] : [],

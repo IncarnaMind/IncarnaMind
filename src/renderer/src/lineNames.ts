@@ -36,10 +36,14 @@ export type Words = (t: Translate) => string;
 /** `Words` for a line a name in it is cut in (`saidInLine`). */
 export type WordsInLine = (t: Translate, cut: (name: string) => string) => string;
 
-export const undid =
-  (said: WordsInLine): WordsInLine =>
-  (t, cut) =>
-    t("undo.undid", { action: said(t, cut) });
+export function undid(
+  change: { said: WordsInLine; takenBack?: () => WordsInLine | null; shownAt?: string },
+  page: string,
+): WordsInLine | null {
+  if (change.takenBack) return change.takenBack();
+  if (change.shownAt === page) return null;
+  return (t, cut) => t("undo.undid", { action: change.said(t, cut) });
+}
 
 export interface Said {
   message: string;

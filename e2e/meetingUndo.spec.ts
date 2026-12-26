@@ -192,7 +192,10 @@ for (const language of ["en", "zh-CN"] as const) {
       WORDS[language].transcript,
     );
     expect(await audioLine(window)).toBe(audioSaid);
-    await expect(undoMessage(window)).toHaveCount(0);
+    await expect(undoMessage(window)).toHaveText(
+      `${language === "en" ? "Undid: " : "已撤销："}${WORDS[language].deleted(name)}`,
+    );
+    await expect(window.getByTestId("undo-line").getByTestId("redo-action")).toBeVisible();
     expect(partsOf(meeting.id)).toEqual(parts);
     await opensTranscript(window, meeting.mindId);
     await app.close();

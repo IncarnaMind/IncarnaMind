@@ -7,6 +7,7 @@ import {
   makeInTurn,
   nextToRedo,
   nextToUndo,
+  pageUndoPlace,
   type Undoable,
   UndoRefused,
   undoReady,
@@ -48,6 +49,37 @@ beforeEach(() => {
 });
 
 describe("the undo stack", () => {
+  test("a Settings change shows its Undo and Redo at its own place", async () => {
+    const hide = useUndo.getState().showPlace("settings");
+    const changed = { ...change("Local mode", []), shownAt: "settings" };
+    push(changed);
+    await undo();
+    expect(lineShownAt(useUndo.getState())).toBe("settings");
+    expect(useUndo.getState().line?.told?.action?.testId).toBe("redo-action");
+    hide();
+    expect(lineShownAt(useUndo.getState())).toBeNull();
+  });
+
+  test("a page-owned change with no takenBack line stays silent after Undo", async () => {
+    const changed = { ...change("Page", []), shownAt: pageUndoPlace };
+    push(changed);
+    await undo();
+    expect(useUndo.getState().line).toBeNull();
+    expect(nextToRedo(useUndo.getState())).toBe(changed);
+  });
+
+  test("a page-owned change can still say what it took back", async () => {
+    const changed = {
+      ...change("Page", []),
+      shownAt: pageUndoPlace,
+      takenBack: () => () => "Removed a file",
+    };
+    push(changed);
+    await undo();
+    expect(useUndo.getState().line?.told?.says(noWords, (name) => name)).toBe("Removed a file");
+    expect(nextToRedo(useUndo.getState())).toBe(changed);
+  });
+
   test("an Undo names the change and offers Redo in both languages", async () => {
     const moved: Undoable = {
       ...change("Move", []),

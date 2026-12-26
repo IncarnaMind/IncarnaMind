@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
+import { nameInLine } from "../src/shared/naming";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
@@ -61,6 +62,7 @@ test.afterEach(async () => {
 const WORDS = {
   en: {
     renamed: "Renamed to “",
+    undid: "Undid: ",
     undo: "Undo",
     page: "The tide turns at night under the moon.",
     word: "moon",
@@ -68,6 +70,7 @@ const WORDS = {
   },
   "zh-CN": {
     renamed: "已重命名为“",
+    undid: "已撤销：",
     undo: "撤销",
     page: "夜里潮水随月亮转向，越过礁石。",
     word: "月亮",
@@ -233,7 +236,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
         await pointAndClick(window, pill.getByTestId("undo-action"));
         await expect(frontMindName(window)).toHaveText(original);
-        await expect(pill).toHaveCount(0);
+        await expect(pill.getByTestId("undo-message")).toHaveText(
+          `${words.undid}${words.renamed}${renamed}”`,
+        );
+        await expect(pill.getByTestId("redo-action")).toBeVisible();
 
         // Shown again while the line is up, the sidebar takes it back to its foot.
         await renameInTab(window, `${renamed} again`);
@@ -422,6 +428,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
           await pointAndClick(window, undo);
           await expect(mindName).toHaveText("Tides");
+          await expect(pill.getByTestId("undo-message")).toHaveText(
+            `${words.undid}${words.renamed}${name}”`,
+          );
+          await expect(pill.getByTestId("redo-action")).toBeVisible();
+          await window.keyboard.press("Escape");
           await expect(pill).toHaveCount(0);
           if (!fits)
             await expect
@@ -435,6 +446,11 @@ for (const language of ["en", "zh-CN"] as const) {
           await undo.focus();
           await window.keyboard.press("Enter");
           await expect(frontMindName(window)).toHaveText("Tides");
+          await expect(pill.getByTestId("undo-message")).toHaveText(
+            `${words.undid}${words.renamed}${name}”`,
+          );
+          await expect(pill.getByTestId("redo-action")).toBeVisible();
+          await window.keyboard.press("Escape");
           await expect(pill).toHaveCount(0);
           if (!fits)
             await expect
@@ -615,7 +631,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await pointAndClick(window, pill.getByTestId("undo-action"));
       await expect(second.getByTestId("mind-tab")).toHaveText("Tides");
-      await expect(pill).toHaveCount(0);
+      await expect(pill.getByTestId("undo-message")).toHaveText(
+        `${WORDS[language].undid}${WORDS[language].renamed}${nameInLine(renamed)}”`,
+      );
+      await expect(pill.getByTestId("redo-action")).toBeVisible();
       if (SCREENSHOTS) {
         await window.screenshot({
           path: join(SCREENSHOTS, `undo-pill-three-groups-${language}.png`),
@@ -701,6 +720,11 @@ test("at 1024 px an export's message stands above the pill, and comes down once 
     expect(above.y + above.height).toBeLessThan(pillBox.y);
 
     await pointAndClick(window, pill.getByTestId("undo-action"));
+    await expect(pill.getByTestId("undo-message")).toContainText(
+      `${WORDS.en.undid}${WORDS.en.renamed}`,
+    );
+    await expect(pill.getByTestId("redo-action")).toBeVisible();
+    await window.keyboard.press("Escape");
     await expect(pill).toHaveCount(0);
     await expect.poll(async () => (await boxOf(message)).y).toBeCloseTo(alone.y, 0);
   } finally {
