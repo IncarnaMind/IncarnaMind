@@ -5,6 +5,7 @@ import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   type NoteComposedRequest,
   type NoteSelectionBlock,
   PICTURE_NODE,
@@ -55,13 +56,28 @@ export function selectionEditRequest(
 }
 const CARET_WORDS = 80;
 
+function caretTextOf(node: ProseMirrorNode): string {
+  if (node.attrs[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false) return "";
+  if (node.isText) return node.text ?? "";
+  if (node.type.name === "hardBreak") return " ";
+  if (node.isLeaf) return "";
+  const parts: string[] = [];
+  node.forEach((child) => {
+    const piece = caretTextOf(child);
+    if (piece !== "") parts.push(piece);
+  });
+  return parts.join(node.isTextblock ? "" : " ");
+}
+
 /** The opening words of the paragraph the cursor is in, with nothing selected: where to write. */
 export function caretOf(state: EditorState): string {
   const { empty, $from } = state.selection;
   if (!empty || $from.depth === 0) return "";
-  return state.doc
-    .child($from.index(0))
-    .textBetween(0, state.doc.child($from.index(0)).content.size, " ", "")
+  for (let depth = $from.depth; depth >= 1; depth -= 1) {
+    if ($from.node(depth).attrs[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false) return "";
+  }
+  return caretTextOf(state.doc.child($from.index(0)))
+    .replace(/\s+/gu, " ")
     .trim()
     .slice(0, CARET_WORDS);
 }
