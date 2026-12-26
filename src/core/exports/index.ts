@@ -319,7 +319,6 @@ export function createExports(deps: ExportsDependencies) {
         ...(deps.hasWall !== undefined && { hasWall: deps.hasWall(mind.id) }),
       });
     const gate = gateOf();
-    const chartGate = format === "source-pack" ? gateOf() : gate;
     // What a check read isn't a source of the file: its own gate, so the Saved line doesn't count it.
     const checksGate = gateOf();
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
@@ -464,7 +463,7 @@ export function createExports(deps: ExportsDependencies) {
       return {
         read: replaceWalledCharts(
           readBlocks(fragment, readOptions),
-          chartGate,
+          gate,
           withheldDocumentLabel(t),
           doc,
         ),
@@ -595,7 +594,7 @@ export function createExports(deps: ExportsDependencies) {
       comments: wordComments.written,
       earlierCheckComments,
       // A source pack holds less than was read: its own gate counts only what it shows.
-      gate: chartGate,
+      gate: format === "source-pack" ? gateOf() : gate,
     };
   };
 
