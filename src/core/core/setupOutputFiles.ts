@@ -15,8 +15,12 @@ import type { HandedFileAsked } from "../agents/ask";
 import { withTabFences } from "../agents/tabs";
 import { textTitleOf, wordItemOf } from "../agents/wordFiles";
 import { type ExportFile, MIND_CONTENT_FIELD, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
-import { createWallGate } from "../checkRecord/wallGate";
-import { agentWallWording, withheldChipText } from "../checkRecord/wallWording";
+import {
+  agentWallWritingFor,
+  agentWithheldFigureFor,
+  withheldChipText,
+  withheldComparisonRowName,
+} from "../checkRecord/wallWording";
 import { NotFoundError } from "../errors";
 import { createExports, ExportChangedError } from "../exports";
 import { createAgentWordFiles } from "../exports/agentWordFiles";
@@ -41,16 +45,13 @@ export function setupOutputFiles(ctx: Stage13) {
     exportDependenciesOf,
     folderOfNote,
     handedFiles,
-    hasWallOutside,
     late,
     liveDocument,
-    mayRecheckIn,
     minds,
     newNoteStyle,
     now,
     recordOwnFile,
     settings,
-    walledFolderName,
   } = ctx;
   // New files: in the Output location, or inside a Linked folder the User allowed.
   const outputs = createOutputFiles({
@@ -80,17 +81,7 @@ export function setupOutputFiles(ctx: Stage13) {
     const { language } = settings.get();
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
-    const wallWriting = hasWallOutside(mind.id)
-      ? {
-          gate: createWallGate({
-            documents: documents.names(),
-            keptInside: (documentId) =>
-              mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? ""),
-            hasWall: true,
-          }),
-          ...agentWallWording(t),
-        }
-      : null;
+    const wallWriting = agentWallWritingFor(mind.id, ctx, documents.names(), t);
     // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
     const { blocks, title } = checkTargets.peek(mind.id, (stored) => {
       const copy = copyWithApplied(stored, appliedRequests);
@@ -113,36 +104,33 @@ export function setupOutputFiles(ctx: Stage13) {
                 }),
               })
             : mind.autoTitle);
-      const result = {
-        blocks: readBlocks(fragment, {
-          includeQuestions: true,
-          ...(!whole && {
-            leftOutText: (several) =>
-              t(several ? "agents.mind.leftOutMany" : "agents.mind.leftOut"),
-          }),
-          footnote,
-          ...(wallWriting && {
-            withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
-            withheldDocumentChip: (element) =>
-              withheldChipText(element, wallWriting.gate, wallWriting),
-          }),
-          trimBeforeCitation: true,
-          ...(withRanges && { blockIds: true }),
-          ...(fragment.doc && wordFileOf(fragment.doc)
-            ? { review: theirChangesReading(fragment.doc) }
-            : {}),
+      const read = readBlocks(fragment, {
+        includeQuestions: true,
+        ...(!whole && {
+          leftOutText: (several) => t(several ? "agents.mind.leftOutMany" : "agents.mind.leftOut"),
         }),
-        title: resolvedTitle,
-      };
+        footnote,
+        comparisonText: t,
+        ...(wallWriting && {
+          withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
+          withheldDocumentChip: (element) =>
+            withheldChipText(element, wallWriting.gate, wallWriting),
+          comparisonRowName: (id) => withheldComparisonRowName(id, wallWriting.gate, wallWriting),
+        }),
+        trimBeforeCitation: true,
+        ...(withRanges && { blockIds: true }),
+        ...(fragment.doc && wordFileOf(fragment.doc)
+          ? { review: theirChangesReading(fragment.doc) }
+          : {}),
+      });
+      const blocks = wallWriting
+        ? withholdWalledTextFigures(read, wallWriting, true, fragment.doc)
+        : read;
       copy?.destroy();
-      return result;
+      return { blocks, title: resolvedTitle };
     });
-    const safeBlocks = wallWriting ? withholdWalledTextFigures(blocks, wallWriting, true) : blocks;
-    // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
-    const parts = withTabFences(safeBlocks, (n) =>
-      translate(language, "noteTabs.defaultTitle", { n }),
-    );
-    const inTab = title !== "" && safeBlocks[0]?.kind === "tab";
+    const parts = withTabFences(blocks, (n) => translate(language, "noteTabs.defaultTitle", { n }));
+    const inTab = title !== "" && blocks[0]?.kind === "tab";
     if (inTab) {
       const text = { kind: "text", text: title, marks: NO_MARKS } as const;
       parts.splice(1, 0, { kind: "heading", level: 1, content: [text] });
@@ -308,9 +296,14 @@ export function setupOutputFiles(ctx: Stage13) {
     }
     if (approvedNames && next !== approvedNames.length) throw new ExportChangedError();
   };
+  const agentWithheldFigure = (mindId: string) =>
+    agentWithheldFigureFor(mindId, ctx, documents.names(), (k, p) =>
+      translate(settings.get().language, k, p),
+    );
   return {
     agentMarkdown,
     agentMarkdownCopy,
+    agentWithheldFigure,
     agentWordFiles,
     exportLedger,
     outputs,

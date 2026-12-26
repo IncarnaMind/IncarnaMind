@@ -5159,7 +5159,7 @@ export function createAgentAccess(
             (blocks) =>
               namedNote(
                 blocks,
-                namedWords(admitted, new Set(scopeOf(admitted, undefined)), []),
+                namedWords(admitted, new Set(scopeOf(admitted, undefined)), [], undefined, mind.id),
                 namingOf(wrote(admitted, mind.id)),
               ).paragraphs.at(-1)?.name ?? null,
           ),
@@ -5268,9 +5268,10 @@ export function createAgentAccess(
           );
         };
         const reaches = reachesIn(inScope, deps.liveDocuments());
+        const words = namedWords(pairing, inScope, [], undefined, mind.id);
         assertEditableMind(mind.id);
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
-          const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
+          const note = namedNote(blocks, words, naming);
           const { changes, ...built } = resolveBuiltOnTold({
             blocks,
             note,
@@ -5301,7 +5302,7 @@ export function createAgentAccess(
         };
         /** The Note as the call leaves it, as it tells the agent so. */
         const leftAs = (blocks: Y.XmlFragment) => ({
-          now: namedNote(blocks, namedWords(pairing, inScope, []), naming),
+          now: namedNote(blocks, words, naming),
           settled: settledOf(blocks, pairing.id, reaches),
           rawVersion: settledOf(blocks, "", () => false).version,
           neutralSettled: settledOf(blocks, pairing.id, () => false).version,
@@ -5313,6 +5314,7 @@ export function createAgentAccess(
           notFound: t("agents.answer.notFound"),
           visuals,
           newId: deps.newId,
+          withheldFigure: words.figure,
           ...(naming.chosen && { chosen: naming.chosen }),
           updateCitation: withNamedWords(madeFor?.purpose, input?.changes),
           cannotCite: conversationFiles,

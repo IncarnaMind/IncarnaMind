@@ -4,7 +4,6 @@
  * the Bibliography is added at the end. Numbered, IncarnaMind's own style, keeps its footnotes
  * and is never passed through here.
  */
-import { isWorkbookTextFigure } from "../../shared/calculatedFigures";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import { footnoteSubjectKey } from "../../shared/citations";
 import type { MarkRun } from "../../shared/footnoteNumbers";
@@ -16,8 +15,11 @@ import {
   sourcesOf,
 } from "../../shared/sources";
 import type { CitationFormatRequest, CitedWork, FormattedCitations, StyledRun } from "../api";
-import { type Block, type Inline, NO_MARKS, type Pendings, trimTrailingSpace } from "../mindText";
+import { type Block, type Inline, type Pendings, trimTrailingSpace } from "../mindText";
 import { formatChartsApart } from "./chartClusters";
+
+export { withholdWalledTextFigures } from "./chartWall";
+
 import {
   type FigureInline,
   type FigureWriting,
@@ -275,33 +277,6 @@ export function withFigureNotes(blocks: readonly Block[], figures: FigureWriting
       inline.kind === "figure" ? figureWithNote(inline, figures) : [inline],
     ),
   );
-}
-
-/** Replaces walled workbook text figures (or all walled figures when `allFigures` is set) with their withheld Folder label (#4059, #4915). */
-export function withholdWalledTextFigures(
-  blocks: readonly Block[],
-  writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
-  allFigures = false,
-): Block[] {
-  if (!writing.gate || writing.gate.seesAllDocuments || !writing.withheldLabel) return [...blocks];
-  const rewriteInline = (inline: Inline): Inline => {
-    if (inline.kind === "figure" && (allFigures || isWorkbookTextFigure(inline.figure))) {
-      const withheld = figureWithheldText(inline, writing);
-      if (withheld !== null) {
-        return {
-          kind: "text",
-          text: withheld,
-          marks: NO_MARKS,
-          ...(inline.inserted && { inserted: inline.inserted }),
-          ...(inline.deleted && { deleted: inline.deleted }),
-        };
-      }
-    }
-    return inline.kind === "footnote"
-      ? { ...inline, content: inline.content.map(rewriteInline) }
-      : inline;
-  };
-  return mapInlines(blocks, (content) => content.map(rewriteInline));
 }
 
 /**
