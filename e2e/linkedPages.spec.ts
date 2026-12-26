@@ -46,7 +46,7 @@ const WORDS = {
     missing: (count: number) => `文中链接的 ${count} 个网页不在你的文档中`,
     needsSignIn: "未添加：网页需要登录",
     couldNot: "无法抓取：网页需要登录",
-    byHand: "请在浏览器中打开它，另存为 PDF，再添加文件。",
+    byHand: "请在浏览器中打开这个网页，另存为 PDF，再添加文件。",
     itsLink: "它链接的网页不在你的文档中：kestrelbay.example/members",
   },
 } as const;

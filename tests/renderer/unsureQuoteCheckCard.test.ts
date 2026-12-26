@@ -259,7 +259,7 @@ describe("Check card scan and lookup reasons (#4346)", () => {
       language: "zh-CN" as const,
       word: "61,200",
       unsureNamed: "无法核对这段引文：“61,200”识别自扫描件或图片，请对照原件核对。",
-      unsureUnnamed: "无法核对这段引文：它识别自扫描件或图片，请对照原件核对。",
+      unsureUnnamed: "无法核对这段引文：识别自扫描件或图片，请对照原件核对。",
     },
   ])(
     "formats reasonText accurately ($language)",

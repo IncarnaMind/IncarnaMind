@@ -205,7 +205,7 @@ test("a Canvas that stopped answering is drawn again only when asked", async () 
   const line = second.window.getByTestId("stopped-item");
   await expect(line).toContainText("This Canvas stopped answering last time");
   await setLanguage(second.window, "zh-CN");
-  await expect(line).toContainText("上次打开这个页面时，它停止了响应");
+  await expect(line).toContainText("上次打开这个页面时停止了响应");
   await expect(second.window.getByTestId("canvas-frame")).toHaveCount(0);
   await second.window.getByTestId("stopped-item-open").click();
   await expect(second.window.getByTestId("canvas-frame")).toBeAttached();

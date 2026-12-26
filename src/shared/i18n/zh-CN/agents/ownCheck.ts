@@ -64,7 +64,7 @@ export const messages = {
   "agents.ownCheck.problem.safety":
     "{agent} 的安全规则不允许它核对这段文字。可以换一个 AI 来核对。",
   "agents.ownCheck.problem.certificate":
-    "你所在的网络会检查加密连接，而 {agent} 不接受它的证书。请联系公司的 IT 部门。",
+    "你所在的网络会检查加密连接，而 {agent} 不接受它的证书。请联系 IT 部门。",
   "agents.ownCheck.problem.outside":
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.partly-checked": "部分核对未能完成。其余标记保持不变。再试一次。",

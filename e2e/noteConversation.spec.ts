@@ -1778,7 +1778,7 @@ test("a conversation Claude Code no longer has goes on with its earlier messages
     const turns = await openConversation(app, window);
     await expect(window.getByTestId("note-column-later-only")).toHaveCount(1);
     await expect(turns.last().getByTestId("note-column-later-only")).toHaveText(
-      "Claude Code 只拿到了这个对话较近的消息。",
+      "Claude Code 只有这个对话较近的消息。",
     );
     await capture(window, "later-messages-only-zh");
   } finally {
