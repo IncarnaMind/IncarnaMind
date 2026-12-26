@@ -9,7 +9,7 @@ import type {
   Mind,
 } from "../../core/api";
 import { LANGUAGES } from "../../core/language";
-import { displayName } from "../../shared/documentNames";
+import { displayName, documentAliases } from "../../shared/documentNames";
 import { translate } from "../../shared/i18n";
 import { libraryPresetKeys } from "../../shared/libraryPresets";
 import { mindName } from "../../shared/naming";
@@ -127,11 +127,12 @@ export function allItemsOf(sources: AllSources): AllItem[] {
     if (!isListedDocument(document)) continue;
     const output = outputsByDocument.get(document.id);
     const madeBy = output ? output.program || (document.handedBy ?? "") : document.handedBy;
+    const aliases = documentAliases(document);
     items.push({
       key: `document:${document.id}`,
       ref: { kind: "document", id: document.id },
       name: displayName(document),
-      ...(document.aliases && { aliases: document.aliases }),
+      ...(aliases && { aliases }),
       kind: document.kind,
       folderId: sources.documentFolders.get(document.id) ?? null,
       linkedFolderId: document.linkedFolderId,

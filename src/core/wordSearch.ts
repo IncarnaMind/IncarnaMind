@@ -6,8 +6,16 @@
  * words again in a piece of text, to mark them in a short excerpt.
  * Conversations, the words inside Minds and ⌘K's words in Documents share it.
  */
+import { foldSegment } from "../shared/findFold";
+import { SIMPLIFIED } from "../shared/hanVariants";
+import {
+  type NormalisedUnit,
+  normaliseText,
+  normaliseWithOffsets,
+  withoutLineSoftHyphen,
+} from "../shared/text";
 import type { TextRange } from "./api";
-import { keywordTerms, keywordText } from "./documents/keywords";
+import { keywordTerms, keywordText, otherForm, withoutCommas } from "./documents/keywords";
 
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
 
@@ -22,22 +30,55 @@ const withoutAccents = (word: string) =>
     .replace(/\p{Mn}/gu, "")
     .normalize("NFC");
 
+const HAN = /[\u3400-\u9fff]/g;
+const simplified = (text: string) => text.replace(HAN, (char) => SIMPLIFIED.get(char) ?? char);
+
+/** A hyphenated word of non-CJK letters (e.g. "self-reported", "éco-friendly") in normalised query text. */
+const HYPHEN_WORD = /(?<![\p{L}\p{N}])\p{L}+(?:-\p{L}+)+(?![\p{L}\p{N}])/gu;
+const SINGLE_HYPHEN_WORD = /^\p{L}+(?:-\p{L}+)+$/u;
+const SINGLE_HAN = /^[\u3400-\u9fff]$/;
+const LATIN_WORD = /^\p{L}+$/u;
+
+/** Terms explicitly built from a hyphenated word (not an ordinary multi-word phrase like "no table"). */
+const hyphenTerms = new WeakSet<readonly string[]>();
+const isHyphenTerm = (term: readonly string[]) => hyphenTerms.has(term);
+
+const markHyphen = (parts: string[]): string[] => {
+  if (parts.length >= 2 && parts.every((word) => LATIN_WORD.test(word) && !SINGLE_HAN.test(word))) {
+    hyphenTerms.add(parts);
+  }
+  return parts;
+};
+
 /** The words a search looks for (see `keywordTerms`), each as its tokens, accents off. */
 export function searchTerms(query: string, alsoLeftOut?: ReadonlySet<string>): string[][] {
-  return keywordTerms(query, alsoLeftOut).map((term) => term.split(" ").map(withoutAccents));
+  const normalised = normaliseText(query);
+  const hyphenParts = new Map<string, string[]>();
+  const withoutHyphens = normalised.replace(HYPHEN_WORD, (word) => {
+    const parts = word
+      .split("-")
+      .map((part) => withoutAccents(part.toLowerCase()))
+      .filter(Boolean);
+    if (
+      parts.length >= 2 &&
+      parts.every((part) => LATIN_WORD.test(part) && !SINGLE_HAN.test(part))
+    ) {
+      hyphenParts.set(parts.join(" "), markHyphen(parts));
+      return " ";
+    }
+    return word;
+  });
+  const base = keywordTerms(withoutHyphens, alsoLeftOut).map((term) =>
+    term.split(" ").map(withoutAccents),
+  );
+  if (hyphenParts.size === 0) return base;
+  return [...hyphenParts.values(), ...base];
 }
 
 /** A number of four digits or more, with commas in threes or without. */
 const NUMBER = /^(?:\d{1,3}(?:,\d{3})+|\d{4,})(?:\.\d+)?$/;
-const withoutCommas = (word: string) => (NUMBER.test(word) ? word.replaceAll(",", "") : null);
 
-/** A number written the other way: 41,250 for 41250, and 41250 for 41,250; null for any other word. */
-function otherForm(word: string): string | null {
-  const plain = withoutCommas(word);
-  if (plain === null || plain !== word) return plain;
-  const [whole = "", ...decimals] = word.split(".");
-  return [whole.replace(/\B(?=(?:\d{3})+$)/g, ","), ...decimals].join(".");
-}
+export { otherForm };
 
 /** Whether `word` begins `seen`; 41,250 isn't the beginning of the number 41,250,000. */
 const begins = (seen: string, word: string) =>
@@ -53,19 +94,23 @@ function sameNumber(seen: string, word: string): boolean {
 const quoted = (words: string) => `"${words.replaceAll('"', '""')}"`;
 
 /**
- * The FTS5 query for one term: its tokens as a phrase, the last one a prefix, so
- * "cool" finds "cooling" while the User types; a number is found written the other way too.
+ * The FTS5 query for one term: its tokens as a phrase, the last one a prefix, so "cool" finds
+ * "cooling" while the User types; a number is found written the other way too, and a hyphenated
+ * word ("self-reported") matches both "self reported" and its line-break join "selfreported".
  */
 export function termQuery(term: readonly string[]): string {
   const typed = `${quoted(term.join(" "))} *`;
+  if (isHyphenTerm(term)) return `(${typed} OR ${quoted(term.join(""))} *)`;
   const other = term.length === 1 ? otherForm(term[0] ?? "") : null;
   return other === null ? typed : `(${typed} OR ${quoted(other)})`;
 }
 
 /** The query's words as they were typed, one after another; null for a single word, which `searchTerms` finds. */
 export function phraseTerm(query: string): string[] | null {
+  const normalised = normaliseText(query).trim();
   const words = keywordText(query).split(" ").filter(Boolean).map(withoutAccents);
-  return words.length > 1 ? words : null;
+  if (words.length <= 1) return null;
+  return SINGLE_HYPHEN_WORD.test(normalised) ? markHyphen(words) : words;
 }
 
 interface Token {
@@ -74,38 +119,46 @@ interface Token {
   end: number;
 }
 
-/** The words of `text`, folded as the index folds them, each with where it is, read as asked for. */
-function* tokensOf(text: string): Generator<Token> {
-  for (const segment of segmenter.segment(text)) {
+/**
+ * The words of `units` (from `normaliseWithOffsets`), each with the UTF-16 span of the original
+ * text it came from. `keepOptional` keeps line-end hyphens ("self-reported" as two words), while
+ * false skips them ("inter-national" and "self-reported" as one word), so both ways of joining
+ * across a line break match and highlight the raw text.
+ */
+function tokensFromUnits(units: readonly NormalisedUnit[], keepOptional: boolean): Token[] {
+  const live = units.filter((unit) =>
+    keepOptional ? !unit.removed || unit.optional : !unit.removed && !unit.optional,
+  );
+  if (live.length === 0) return [];
+  const norm = simplified(live.map((unit) => unit.char).join(""));
+  const tokens: Token[] = [];
+  for (const segment of segmenter.segment(norm)) {
     if (!segment.isWordLike) continue;
-    const start = segment.index;
-    const end = start + segment.segment.length;
-    // Folding can split a word in two ("聯合國大會" reads as "联合国 大会"): both point at it.
-    for (const word of keywordText(segment.segment).split(" ")) {
-      if (word) yield { word: withoutAccents(word), start, end };
-    }
+    const first = live[segment.index];
+    const last = live[segment.index + segment.segment.length - 1];
+    if (!first || !last) continue;
+    const word = foldSegment(segment.segment);
+    if (word) tokens.push({ word, start: first.start, end: last.end });
   }
+  return tokens;
 }
 
-/**
- * Where the terms are in `text`, in order, overlapping ones joined. With
- * `within`, only those that end at most that many characters after the first
- * one found starts: the rest of the text isn't read, which an excerpt of a
- * long Passage needs (#240).
- */
-export function findTerms(
-  text: string,
+function scanTokens(
+  tokens: readonly Token[],
   terms: readonly (readonly string[])[],
-  within = Number.POSITIVE_INFINITY,
-): TextRange[] {
-  const tokens: Token[] = [];
-  const found: TextRange[] = [];
+  within: number,
+  found: TextRange[],
+): void {
   let first = Number.POSITIVE_INFINITY;
-  for (const token of tokensOf(text)) {
+  for (let at = 0; at < tokens.length; at++) {
+    const token = tokens[at] as Token;
     if (token.start > first + within) break;
-    tokens.push(token);
-    const at = tokens.length - 1;
     for (const term of terms) {
+      if (isHyphenTerm(term) && begins(token.word, term.join(""))) {
+        found.push({ start: token.start, end: token.end });
+        first = Math.min(first, token.start);
+        continue;
+      }
       const from = at - (term.length - 1);
       const matches =
         from >= 0 &&
@@ -119,6 +172,26 @@ export function findTerms(
       found.push({ start, end: token.end });
       first = Math.min(first, start);
     }
+  }
+}
+
+/**
+ * Where the terms are in `text`, in order, overlapping ones joined. With `within`, only those
+ * that end at most that many characters after the first one found starts. Runs over the shared
+ * normalised-to-raw offset map (`normaliseWithOffsets`), so hyphenated line breaks and spaced CJK
+ * match and highlight their exact spans in `text`.
+ */
+export function findTerms(
+  text: string,
+  terms: readonly (readonly string[])[],
+  within = Number.POSITIVE_INFINITY,
+): TextRange[] {
+  if (terms.length === 0) return [];
+  const { units } = normaliseWithOffsets(withoutLineSoftHyphen(text));
+  const found: TextRange[] = [];
+  scanTokens(tokensFromUnits(units, false), terms, within, found);
+  if (units.some((unit) => unit.optional)) {
+    scanTokens(tokensFromUnits(units, true), terms, within, found);
   }
   found.sort((a, b) => a.start - b.start || a.end - b.end);
   const joined: TextRange[] = [];

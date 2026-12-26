@@ -17,10 +17,17 @@ describe("Find in Document matches as the User reads (#1464)", () => {
     expect(findInText("anything", "   ")).toEqual([]);
   });
 
-  test("a folded text keeps its offsets, so a match maps back to the words drawn", () => {
-    for (const text of ["ＡＢＣ", "ﬁne", "Ǆemal", "①②", "tide"]) {
-      expect(foldText(text)).toHaveLength(text.length);
-    }
+  test("a match maps back to exact original offsets even when folding changes length, accents, or script", () => {
+    expect(findInText("ﬁne cafe\u0301 bar", "fine")).toEqual([{ start: 0, end: 3 }]);
+    expect(findInText("ﬁne cafe\u0301 bar", "ne")).toEqual([{ start: 1, end: 3 }]);
+    expect(findInText("ﬁne cafe\u0301 bar", "cafe")).toEqual([{ start: 4, end: 9 }]);
+    expect(findInText("ﬁne cafe\u0301 bar", "bar")).toEqual([{ start: 10, end: 13 }]);
+    expect(findInText("İstanbul café 財務報表", "istanbul cafe 财务报表")).toEqual([
+      { start: 0, end: 18 },
+    ]);
+    // Expanded ligatures do not double-count the same original character.
+    expect(findInText("ﬀ", "f")).toEqual([{ start: 0, end: 1 }]);
+    expect(foldText("ＡＢＣ")).toBe("abc");
   });
 
   test("white space in a query matches any run of white space, as the page draws it", () => {
@@ -113,10 +120,19 @@ describe("Find in the words a viewer draws (#1464)", () => {
     expect(found(root, "315pilotage")).toEqual([]);
   });
 
-  test("full-width words drawn are found by a half-width query, and Chinese by Chinese", () => {
-    const root = host("<p>ＲＥＶＥＮＵＥ 收入</p><p>revenue，收入</p>");
+  test("full-width, accented, ligature, and traditional/simplified words map back to the exact letters drawn", () => {
+    const root = host("<p>ＲＥＶＥＮＵＥ 收入 ﬁne cafe\u0301 財務報表</p><p>revenue，收入</p>");
     expect(found(root, "revenue")).toEqual(["ＲＥＶＥＮＵＥ", "revenue"]);
     expect(found(root, "收入")).toEqual(["收入", "收入"]);
+    expect(found(root, "fine")).toEqual(["ﬁne"]);
+    expect(found(root, "cafe")).toEqual(["cafe\u0301"]);
+    expect(found(root, "财务报表")).toEqual(["財務報表"]);
+
+    // Mutating a DOM text node invalidates its cached folded form.
+    const textNode = root.firstChild?.firstChild as Text;
+    textNode.data = "Updated 財務報表";
+    expect(found(root, "updated")).toEqual(["Updated"]);
+    expect(found(root, "revenue")).toEqual(["revenue"]);
   });
 });
 
