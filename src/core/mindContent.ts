@@ -12,6 +12,7 @@ import {
   hasPendingMindChanges,
   holdsBytes,
   MindDamagedError,
+  mergeRestoredContent,
   missesEarlier,
   stampContentVersion,
   TABLE_NAME,
@@ -48,6 +49,8 @@ interface LoadedMind {
    * for good, and are stored deleted with it, so Restore brings them back.
    */
   deletedAt: string | null;
+  /** Restored rows must be merged before this document can be opened or stored. */
+  needsRestore: boolean;
   /** Whole-doc state bytes while no update has been emitted since load/compact/encode (#3943). */
   cachedState: Uint8Array | null;
 }
@@ -202,6 +205,7 @@ export function createMindContent(
       cause: undefined,
       unsaved: null,
       deletedAt: null,
+      needsRestore: false,
       cachedState: upgraded === 0 ? singleRow : null,
     };
     // Listening only after loading, so the stored rows aren't stored again. The
@@ -220,9 +224,16 @@ export function createMindContent(
     if (contentVersionOf(mind.doc) <= CONTENT_SCHEMA_VERSION) compact(mindId, mind);
   };
 
+  const ready = (mindId: string, mind: LoadedMind) => {
+    if (!mind.needsRestore) return mind;
+    mergeRestored(mindId, mind);
+    flush(mindId, mind);
+    return mind;
+  };
+
   const load = (mindId: string): LoadedMind => {
     const existing = liveInMemory(mindId);
-    if (existing) return existing;
+    if (existing) return ready(mindId, existing);
     const { doc, rows, singleRow } = fromStorage(mindId);
     const mind = adopt(mindId, doc, rows, singleRow);
     compactLoaded(mindId, mind);
@@ -253,6 +264,12 @@ export function createMindContent(
       for (const update of updates) insert(mindId, update, at);
     });
     return updates.length;
+  };
+
+  const mergeRestored = (mindId: string, mind: LoadedMind) => {
+    if (!mind.needsRestore) return;
+    mergeRestoredContent(mind.doc, () => fromStorage(mindId).doc, options.upgrade, CORE_ORIGIN);
+    mind.needsRestore = false;
   };
 
   /** Reports what the document emitted since the last flush, and hands it over to be stored. */
@@ -287,8 +304,13 @@ export function createMindContent(
   const store = (mindId: string, mind: LoadedMind, updates: readonly Uint8Array[]): boolean => {
     const waiting = mind.unsaved;
     if (!waiting && updates.length === 0) return true;
-    const rows = waiting ? [Y.mergeUpdates([waiting.update, ...updates])] : updates;
+    let rows = waiting ? [Y.mergeUpdates([waiting.update, ...updates])] : updates;
     try {
+      if (mind.needsRestore) {
+        mergeRestored(mindId, mind);
+        const restored = report(mindId, mind).map(({ update }) => update);
+        if (restored.length > 0) rows = [Y.mergeUpdates([...rows, ...restored])];
+      }
       const at = now();
       db.transaction(() => {
         for (const row of rows) insert(mindId, row, at, mind.deletedAt);
@@ -386,6 +408,7 @@ export function createMindContent(
     ): { access: A; state?: Uint8Array } {
       const existing = loaded.get(mindId);
       if (existing) {
+        ready(mindId, existing);
         const access = accessForVersion(contentVersionOf(existing.doc));
         if (access === "edit") liveInMemory(mindId);
         return access === "edit"
@@ -737,7 +760,7 @@ export function createMindContent(
     },
 
     isLoaded(mindId: string): boolean {
-      return loaded.get(mindId)?.deletedAt === null;
+      return loaded.get(mindId)?.deletedAt === null && !loaded.get(mindId)?.needsRestore;
     },
 
     /**
@@ -800,21 +823,14 @@ export function createMindContent(
         unload(mindId);
         return;
       }
-      const { doc } = fromStorage(mindId);
-      try {
-        Y.applyUpdate(mind.doc, Y.encodeStateAsUpdate(doc));
-      } finally {
-        doc.destroy();
-      }
       mind.deletedAt = null;
-      mind.doc.transact(() => {
-        if (
-          contentVersionOf(mind.doc) <= CONTENT_SCHEMA_VERSION &&
-          options.upgrade?.(mind.doc.getXmlFragment(MIND_CONTENT_FIELD))
-        )
-          stampContentVersion(mind.doc);
-      }, CORE_ORIGIN);
-      flush(mindId, mind);
+      mind.needsRestore = true;
+      try {
+        mergeRestored(mindId, mind);
+        flush(mindId, mind);
+      } catch (error) {
+        console.error(`Mind ${mindId}: reading its restored content failed`, error);
+      }
       const { unsaved } = mind;
       if (unsaved) {
         options.unsaved?.(mindId, {
