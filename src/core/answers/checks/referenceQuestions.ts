@@ -19,6 +19,7 @@ import type { CheckDraw, CheckShare } from "./judgedOutside";
 import {
   answered,
   type DirectRefs,
+  deferEmpty,
   namedOf,
   numberedAsks,
   type OfferedBlock,
@@ -272,8 +273,12 @@ export function referenceQuestionsOf<L extends ListLine>(
     answerReferences(mindId, share, task, answer) {
       const ask = share.references?.byTask.get(task);
       if (!ask) return;
-      share.references?.byTask.delete(task);
-      const { lines, recorded, leaves } = applyAnswer(mindId, ask, answer);
+      const deferred = deferEmpty(share.references, task, answer);
+      if (deferred) forgetAsked(share.references, task);
+      else share.references?.byTask.delete(task);
+      const { lines, recorded, leaves } = deferred
+        ? { lines: listOf(mindId).lines, recorded: false, leaves: () => false }
+        : applyAnswer(mindId, ask, answer);
       // Every line the page held, those edited or deleted since too, or the Check never ends.
       const now = new Map(lines.map((line) => [idOf(line), line]));
       for (const id of ask.flatMap((each) => each.lines)) {

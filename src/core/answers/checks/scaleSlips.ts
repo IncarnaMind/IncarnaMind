@@ -62,6 +62,7 @@ interface Amount {
   scaled: number[];
   /** Written with its scale, or in full in a sentence. */
   whole: boolean;
+  unscaled?: Amount;
 }
 
 const figuresOf = (text: string): Figure[] =>
@@ -88,6 +89,33 @@ function amountsOf(text: string, stated: readonly StatedUnit[] = []): Amount[] {
   );
 }
 
+function amountsInTable(text: string, contexts: readonly string[]): Amount[] {
+  const stated = contexts.flatMap(scalesOf);
+  if (stated.some((unit) => unit.except || unit.unplacedCurrency)) return [];
+  if (new Set(stated.map((unit) => unit.scale)).size !== 1) return [];
+  const named = stated.filter((unit) => unit.unit.kind !== "plain");
+  if (new Set(named.map((unit) => JSON.stringify(unit.unit))).size > 1) return [];
+  const unit = named[0] ?? stated[0];
+  if (!unit) return [];
+  return amountsOf(text).flatMap((amount) => {
+    const figure = amount.figure;
+    if (figure.scaleWord !== null || !sameKind(figure.unit, unit.unit)) return [];
+    return [
+      {
+        ...amount,
+        figure: {
+          ...figure,
+          unit: figure.unit.kind === "plain" ? unit.unit : figure.unit,
+          precision: figure.precision == null ? figure.precision : figure.precision * unit.scale,
+        },
+        value: amount.value * unit.scale,
+        whole: true,
+        unscaled: amount,
+      },
+    ];
+  });
+}
+
 /** Whether two figures give one amount, the one rounded as the other is written. */
 const near = (one: Amount, value: number, other: Amount) =>
   Math.abs(one.value - value) <=
@@ -112,6 +140,9 @@ function gives(quoted: Amount, said: Amount): boolean {
   );
 }
 
+const givesEither = (quoted: Amount, said: Amount): boolean =>
+  gives(quoted, said) || (said.unscaled !== undefined && gives(quoted, said.unscaled));
+
 function sameKind(one: FigureUnit, other: FigureUnit): boolean {
   if (one.kind === "plain" || other.kind === "plain") return true;
   if (one.kind === "currency" && other.kind === "currency") return one.code === other.code;
@@ -122,12 +153,10 @@ function sameKind(one: FigureUnit, other: FigureUnit): boolean {
 }
 
 /** How many zeros apart two amounts of the same digits are; 0 for any others. */
-function zerosApart(one: number, other: number): number {
-  if (one === 0 || other === 0) return 0;
-  const zeros = Math.round(Math.log10(one / other));
-  return Math.abs(one / (other * 10 ** zeros) - 1) < 1e-9 && Math.abs(zeros) <= MOST_ZEROS
-    ? zeros
-    : 0;
+function zerosApart(one: Amount, other: Amount, value: number): number {
+  if (one.value === 0 || value === 0) return 0;
+  const zeros = Math.round(Math.log10(one.value / value));
+  return Math.abs(zeros) <= MOST_ZEROS && near(one, value * 10 ** zeros, other) ? zeros : 0;
 }
 
 /** 100 and 1,000 are a power of ten apart by chance; 3.2 and 32 hardly are. */
@@ -135,7 +164,9 @@ const oneDigit = (value: number) => /^\d(?:e|$)/.test(value.toExponential());
 
 function slipBetween(said: Amount, quoted: Amount, inQuote: boolean): ScaleSlip | null {
   if (!sameKind(said.figure.unit, quoted.figure.unit)) return null;
-  const value = [...quoted.scaled, quoted.value].find((each) => zerosApart(said.value, each) !== 0);
+  const value = [...quoted.scaled, quoted.value].find(
+    (each) => zerosApart(said, quoted, each) !== 0,
+  );
   if (value === undefined || Math.max(said.value, value) < SAME_DIGITS_BELOW) return null;
   const measures = [said, quoted].filter(({ figure }) => measureOf(figure.unit) !== null);
   return {
@@ -146,6 +177,7 @@ function slipBetween(said: Amount, quoted: Amount, inQuote: boolean): ScaleSlip 
     settled:
       inQuote &&
       quoted.whole &&
+      said.unscaled === undefined &&
       !said.figure.approximate &&
       !quoted.figure.approximate &&
       said.figure.rangeTo === null &&
@@ -163,21 +195,30 @@ export function scaleSlipOf(
   sentence: string,
   quotes: readonly QuoteRead[],
   says: string | null,
+  tableContext: readonly string[] = [],
 ): ScaleSlip | null {
-  if (!quotes.some(({ quote }) => inDifferentLanguages(quote, sentence))) return null;
+  if (
+    !quotes.some(({ quote }) => inDifferentLanguages(quote, [sentence, ...tableContext].join(" ")))
+  )
+    return null;
   try {
     // A cell alone takes its scale from its table's heading, which isn't in its words.
-    const said = amountsOf(sentence).filter(({ whole }) => whole);
+    const raw = amountsOf(sentence);
+    const inTable = raw.every(({ figure }) => figure.scaleWord === null)
+      ? amountsInTable(sentence, tableContext)
+      : [];
+    const unique = new Set(inTable.map(({ value }) => value));
+    const said = unique.size === 1 ? inTable : raw.filter(({ whole }) => whole);
     if (said.length === 0) return null;
     const read = quotes.map(({ quote, around }) => ({
-      foreign: inDifferentLanguages(quote, sentence),
+      foreign: inDifferentLanguages(quote, [sentence, ...tableContext].join(" ")),
       amounts: amountsOf(quote, scalesOf(`${quote}\n${around?.() ?? ""}`)),
     }));
     const quoted = read.flatMap(({ amounts }) => amounts);
-    const missing = said.filter((each) => !quoted.some((other) => gives(other, each)));
+    const missing = said.filter((each) => !quoted.some((other) => givesEither(other, each)));
     if (missing.length === 0) return null;
     const left = (amounts: readonly Amount[]) =>
-      amounts.filter((each) => !said.some((other) => gives(each, other)));
+      amounts.filter((each) => !said.some((other) => givesEither(each, other)));
     const inQuotes = left(read.flatMap(({ foreign, amounts }) => (foreign ? amounts : [])));
     const inSays = says === null ? [] : left(amountsOf(says));
     const slips = missing.flatMap((each) => [

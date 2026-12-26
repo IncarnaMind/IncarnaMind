@@ -1671,6 +1671,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }
     },
 
+    givenContext(mindId: string, task: string, n: number): string | undefined {
+      const page = given.get(task);
+      return page?.mindId === mindId
+        ? page.sentences[page.numbers.indexOf(n)]?.contextKey
+        : undefined;
+    },
+
     /** How a page asks about a file's reference list and takes its answer (#4244). */
     referenceQuestions: referenceQuestionsOf<Line>(
       content,

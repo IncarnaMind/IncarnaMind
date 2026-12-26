@@ -6726,6 +6726,7 @@ export function createAgentAccess(
             check: itsCheck,
             results: readOn,
             lineOf,
+            contextOf: (n) => deps.givenContext?.(mind.id, task, n),
             aroundOf: ({ passageId }) => deps.passage(passageId)?.text,
             held: (n, problem) => workings.push({ n, problem }),
             t,

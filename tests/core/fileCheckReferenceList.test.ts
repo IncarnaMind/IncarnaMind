@@ -50,6 +50,186 @@ const ZHANG = "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。";
 const UNNUMBERED = [ALDRIDGE, BHATIA].map((entry) => entry.replace(/^\[\d+\] /, ""));
 
 describe("a file's Check leaves its reference list out of its sentences (#4244)", () => {
+  test.each([
+    [
+      "English",
+      false,
+      "# References",
+      PROSE,
+      (n: number) => `[${n}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    ],
+    [
+      "Chinese",
+      false,
+      "# 参考文献",
+      ZH_PROSE,
+      (n: number) => `[${n}] 张三. 港口调查第${n}号[J]. 海洋科学, 2024, 1(2): 1-10.`,
+    ],
+    [
+      "English without an answer",
+      true,
+      "# References",
+      PROSE,
+      (n: number) => `[${n}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    ],
+    [
+      "Chinese without an answer",
+      true,
+      "# 参考文献",
+      ZH_PROSE,
+      (n: number) => `[${n}] 张三. 港口调查第${n}号[J]. 海洋科学, 2024, 1(2): 1-10.`,
+    ],
+  ])(
+    "asks once more about an empty reference answer in %s",
+    async (_language, missing, heading, prose, makeEntry) => {
+      const entries = Array.from({ length: 6 }, (_, at) => makeEntry(at + 1));
+      const body = [
+        ...prose,
+        ...Array.from(
+          { length: 12 },
+          (_, n) =>
+            `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+        ),
+      ];
+      let answers = 0;
+      const run = await checkFile(
+        ["# Coastal overview", ...body, heading, ...entries],
+        (asked) => {
+          answers++;
+          return answers === 1 ? (missing ? undefined : []) : every(asked);
+        },
+        { apart: 1000 },
+      );
+      expect(answers).toBe(2);
+      expect(run.asked).toEqual([...entries, ...entries]);
+      expect(run.checked).toEqual(body);
+      for (const sentence of body)
+        expect(run.drawn.filter((text) => text === sentence)).toHaveLength(1);
+      expect(run.leftOut).toBe(entries.length);
+    },
+    120_000,
+  );
+
+  test("two empty reference answers leave every entry to be checked", async () => {
+    const entries = Array.from(
+      { length: 6 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const body = [
+      ...PROSE,
+      ...Array.from(
+        { length: 12 },
+        (_, n) =>
+          `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+      ),
+    ];
+    let answers = 0;
+    const run = await checkFile(
+      ["# Coastal overview", ...body, "# References", ...entries],
+      () => {
+        answers++;
+        return [];
+      },
+      { apart: 1000 },
+    );
+    expect(answers).toBe(2);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...body, ...entries]);
+  }, 120_000);
+
+  test("an empty answer about four entries is not asked again", async () => {
+    const entries = Array.from(
+      { length: 4 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const body = [
+      ...PROSE,
+      ...Array.from(
+        { length: 12 },
+        (_, n) =>
+          `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+      ),
+    ];
+    let answers = 0;
+    const run = await checkFile(
+      ["# Coastal overview", ...body, "# References", ...entries],
+      () => {
+        answers++;
+        return [];
+      },
+      { apart: 1000 },
+    );
+    expect(answers).toBe(1);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...body, ...entries]);
+  }, 120_000);
+
+  test("an unanswered list is checked when no other sentence remains", async () => {
+    const entries = Array.from(
+      { length: 6 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const run = await checkFile(
+      ["# Coastal overview", ...PROSE, "# References", ...entries],
+      () => [],
+      { apart: 1000 },
+    );
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...PROSE, ...entries]);
+    expect(run.asked.length).toBeLessThanOrEqual(12);
+  }, 120_000);
+
+  test.each([5, 6])(
+    "%i entries in one paragraph count for the retry",
+    async (count) => {
+      const entries = Array.from(
+        { length: count },
+        (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+      );
+      const body = [
+        ...PROSE,
+        ...Array.from(
+          { length: 12 },
+          (_, n) =>
+            `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+        ),
+      ];
+      let answers = 0;
+      const run = await checkFile(
+        ["# Coastal overview", ...body, "# References", entries.join(" ")],
+        (asked) => {
+          answers++;
+          return answers === 1 ? [] : every(asked);
+        },
+        { apart: 1000 },
+      );
+      expect(answers).toBe(2);
+      expect(run.asked).toEqual([...entries, ...entries]);
+      expect(run.checked).toEqual(body);
+      expect(run.leftOut).toBe(entries.length);
+    },
+    120_000,
+  );
+
+  test("prose under References stays checkable after an empty answer", async () => {
+    const prose = Array.from(
+      { length: 6 },
+      (_, n) => `Smith, J. (2025) reported that ${511 + n} vessels called at Berth 1.`,
+    );
+    let answers = 0;
+    const run = await checkFile(
+      ["# Coastal overview", ...PROSE, "# References", ...prose],
+      () => {
+        answers++;
+        return [];
+      },
+      { apart: 1000 },
+    );
+    expect(answers).toBeLessThanOrEqual(2);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...PROSE, ...prose]);
+  }, 120_000);
+
   // protects=a file with no reference list is checked exactly as before #4244; fails_when=a page or report it is given differs by a byte from main's
   test("a file with no reference list is given the very pages it was given before", async () => {
     const { steps, record, asked, leftOut } = await checkFile(
