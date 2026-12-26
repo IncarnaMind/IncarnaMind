@@ -26,6 +26,7 @@ interface Seen {
   line: string;
   /** The line as it was read. */
   raw: string;
+  lineAt: number;
 }
 
 export async function printed(soffice: string, name: string, bytes: Buffer): Promise<Buffer> {
@@ -101,11 +102,37 @@ async function popplerPages(pdf: Buffer): Promise<string[][]> {
 function holding(pages: readonly (readonly string[])[], figure: string): Omit<Seen, "given">[] {
   const whole = new RegExp(`(?<![\\d.,])${escaped(spaced(figure))}(?![\\d]|[.,]\\d)`, "g");
   return pages.flatMap((lines, page) =>
-    lines.flatMap((raw) => {
+    lines.flatMap((raw, lineAt) => {
       const line = spaced(raw);
-      return [...line.matchAll(whole)].map(() => ({ page: page + 1, line, raw }));
+      return [...line.matchAll(whole)].map(() => ({ page: page + 1, line, raw, lineAt }));
     }),
   );
+}
+
+/** Poppler sees each running header on every page; the stored text keeps it once. */
+export function printedFigureOccurrences(pages: readonly (readonly string[])[], figure: string) {
+  const edges = new Map<string, Set<number>>();
+  const atEdge = (page: number, lineAt: number) => {
+    const nonempty = (pages[page - 1] ?? []).flatMap((line, at) => (line.trim() ? [at] : []));
+    return nonempty.slice(0, 4).includes(lineAt) || nonempty.slice(-4).includes(lineAt);
+  };
+  const found = holding(pages, figure);
+  for (const each of found) {
+    if (!atEdge(each.page, each.lineAt)) continue;
+    const numbers = edges.get(each.line) ?? new Set<number>();
+    numbers.add(each.page);
+    edges.set(each.line, numbers);
+  }
+  return found.filter((each) => {
+    const numbers = edges.get(each.line);
+    return (
+      !atEdge(each.page, each.lineAt) ||
+      !numbers ||
+      numbers.size < 3 ||
+      numbers.size < pages.filter((page) => page.some((line) => line.trim())).length * 0.3 ||
+      each.page === Math.min(...numbers)
+    );
+  });
 }
 
 export async function printFindings(
@@ -121,7 +148,7 @@ export async function printFindings(
   for (const each of given) {
     // Two of the same digits, one with a sign or a note's mark, can't be told apart on a page.
     if (given.filter(({ figure }) => figure.includes(each.figure)).length > 1) continue;
-    const there = holding(reference, each.figure);
+    const there = printedFigureOccurrences(reference, each.figure);
     const [first] = there;
     if (!first) continue;
     count++;
