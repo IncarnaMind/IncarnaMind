@@ -841,6 +841,17 @@ test.describe("Long-day retention audit", () => {
         console.log(
           `[Surface ${name}] base=(n:${baseline.nodes},conn:${baseline.connectedNodes},l:${baseline.jsEventListeners},h:${baseline.heapUsedMB}MB) r2=(n:${r2?.nodes},conn:${r2?.connectedNodes},l:${r2?.jsEventListeners},h:${r2?.heapUsedMB}MB) r10=(n:${r10?.nodes},conn:${r10?.connectedNodes},l:${r10?.jsEventListeners},h:${r10?.heapUsedMB}MB) tab=${r10?.tabMB}MB brw=${r10?.browserMB}MB`,
         );
+        if (r2 && r10 && r10.nodes !== r2.nodes) {
+          console.log(
+            `[Surface ${name} ROUNDS]`,
+            rounds
+              .map(
+                (each) =>
+                  `R${each.round}:${each.closed.nodes}(c${each.closed.connectedNodes},l${each.closed.jsEventListeners})`,
+              )
+              .join(" "),
+          );
+        }
         if (snapDiff) {
           console.log(
             `[Surface ${name} DIFF] detached ${snapDiff.detachedBefore}->${snapDiff.detachedAfter}`,
@@ -955,7 +966,7 @@ test.describe("Long-day retention audit", () => {
           await settings.getByTestId("settings-nav-general").click();
         },
         async () => {
-          await window.keyboard.press("Escape");
+          await window.getByTestId("settings-close").click();
           await expect(window.getByTestId("settings")).toHaveCount(0);
         },
       );
