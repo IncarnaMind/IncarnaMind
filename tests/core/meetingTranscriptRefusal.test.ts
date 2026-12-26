@@ -66,8 +66,8 @@ describe("a Transcript the disk could not read", { timeout: 60_000 }, () => {
     },
   );
 
-  // protects=Resume checks even a Transcript already loaded in this app, and the next press keeps its lines once the file can be read; fails_when=the cached state bypasses a new refusal or loses the existing lines.
-  test("a cached Transcript is read again on each Resume", async () => {
+  // protects=Resume uses a Transcript already loaded in this app even while the disk refuses a read, keeping its earlier and later lines; fails_when=the refusal stops recording or a line goes.
+  test("a cached Transcript resumes while its file cannot be read", async () => {
     const dataDir = await createTempDataFolder();
     const recording = await transcribingCore(dataDir);
     const meeting = await recording.core.createMeeting();
@@ -78,14 +78,13 @@ describe("a Transcript the disk could not read", { timeout: 60_000 }, () => {
     await until(recording.core, meeting.id, (transcript) => transcript.lines >= 6);
     const file = join(dataDir, "Transcripts", `${meeting.id}.vtt`);
     const earlier = readVtt(readFileSync(file, "utf8")).cues;
-    refusal.path = file;
-    await expect(recording.core.resumeMeeting(meeting.id)).rejects.toMatchObject({
-      wording: { key: "error.meeting.resumeTranscriptUnreadable" },
+    refusal.path = join(dataDir, "Transcripts", `${meeting.id}.json`);
+    await expect(recording.core.resumeMeeting(meeting.id)).resolves.toMatchObject({
+      status: "recording",
     });
-    refusal.path = "";
-    await recording.core.resumeMeeting(meeting.id);
     recording.record(6000);
     await until(recording.core, meeting.id, (transcript) => transcript.lines > earlier.length);
+    refusal.path = "";
     const lines = readVtt(readFileSync(file, "utf8")).cues;
     expect(lines.slice(0, earlier.length)).toEqual(earlier);
     recording.core.close();

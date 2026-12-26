@@ -169,8 +169,6 @@ interface State extends transcriptFiles.SavedTranscript {
   trying: Promise<void> | null;
   /** Its files couldn't be read at load: a rewrite of them would lose the lines they hold. */
   unreadable: boolean;
-  /** Its files were read into this state, even if a later attempt was refused. */
-  filesRead: boolean;
 }
 
 export interface TranscriptDocuments {
@@ -354,7 +352,6 @@ export function createTranscripts(options: TranscriptsOptions) {
       reopened: 0,
       trying: null,
       unreadable,
-      filesRead: !unreadable,
     };
     states.set(meetingId, state);
     return state;

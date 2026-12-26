@@ -87,31 +87,25 @@ export function writeTranscriptFile(folder: string, path: string, data: string):
   return { path, contentHash: hashBytes(bytes), size: bytes.byteLength, mtimeMs: Date.now() };
 }
 
-/** Reads again for each Resume, keeping recovery work until an unreadable file can be read. */
-export function readForResume<
-  T extends { unreadable: boolean; filesRead: boolean; pending: Range[] },
->(
+/** Tries an unreadable Transcript again, keeping its recovery work when it can be read. */
+export function readForResume<T extends { unreadable: boolean; pending: Range[] }>(
   meetingId: string,
   states: Map<string, T>,
   load: (id: string, files?: ReturnType<typeof readTranscriptFiles>) => T,
   folder: string,
   report: (error: unknown) => void,
 ): T {
-  let state = load(meetingId);
+  const state = load(meetingId);
+  if (!state.unreadable) return state;
   let files: ReturnType<typeof readTranscriptFiles>;
   try {
     files = readTranscriptFiles(folder, meetingId);
   } catch (error) {
-    state.unreadable = true;
     report(error);
     return state;
   }
-  if (!state.filesRead) {
-    states.delete(meetingId);
-    const loaded = load(meetingId, files);
-    loaded.pending = state.pending.reduce(addRange, loaded.pending);
-    state = loaded;
-  }
-  state.unreadable = false;
-  return state;
+  states.delete(meetingId);
+  const loaded = load(meetingId, files);
+  loaded.pending = state.pending.reduce(addRange, loaded.pending);
+  return loaded;
 }
