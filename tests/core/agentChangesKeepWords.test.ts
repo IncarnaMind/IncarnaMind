@@ -41,7 +41,183 @@ function structured<T>(result: unknown): T {
   return structuredContent as T;
 }
 
+async function ownNote(markdown: string) {
+  const { core } = await startAgentsCore(replyingModel());
+  const folder = await core.createLibraryGroup({ name: "Work", description: "" });
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    folderIds: [folder.id],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const { mindId } = structured<{ mindId: string }>(
+    await agent.callTool({ name: "create_mind", arguments: { title: "Draft", markdown } }),
+  );
+  const changes: AgentNoteChange[] = [];
+  core.on("agents.noteChanged", (change) => changes.push(change));
+  const read = async () =>
+    structured<{ version: string; markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+    );
+  const change = async (paragraph: string, text: string) => {
+    const { version } = await read();
+    structured(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId, version, changes: [{ paragraph, text }] },
+      }),
+    );
+    const step = changes.findLast((each) => each.step)?.step;
+    if (!step) throw new Error("No Undo step was made.");
+    return step;
+  };
+  return { core, mindId, read, change };
+}
+
+function descendants(parent: Y.XmlFragment | Y.XmlElement): Y.XmlElement[] {
+  return parent
+    .toArray()
+    .flatMap((child) => (child instanceof Y.XmlElement ? [child, ...descendants(child)] : []));
+}
+
+function typeInside(element: Y.XmlElement, text: string) {
+  const paragraph = [element, ...descendants(element)].find((node) =>
+    node.toArray().some((child) => child instanceof Y.XmlText),
+  );
+  const inline = paragraph?.toArray().find((child) => child instanceof Y.XmlText);
+  if (!(inline instanceof Y.XmlText)) throw new Error("No text to type into.");
+  inline.insert(inline.length, text, { [GENERATED_MARK]: null });
+}
+
+function wordsIn(parent: Y.XmlElement): string {
+  return parent
+    .toArray()
+    .map((child) =>
+      child instanceof Y.XmlElement
+        ? wordsIn(child)
+        : child instanceof Y.XmlText
+          ? (child.toDelta() as { insert: unknown }[])
+              .map((run) => (typeof run.insert === "string" ? run.insert : ""))
+              .join("")
+          : "",
+    )
+    .join("");
+}
+
+function tableRows(client: MindClient): Y.XmlElement[][] {
+  const table = descendants(client.blocks).find((node) => node.nodeName === "table");
+  if (!table) throw new Error("No table.");
+  return table.toArray().map((row) => {
+    if (!(row instanceof Y.XmlElement)) throw new Error("No row.");
+    return row.toArray().map((cell) => {
+      if (!(cell instanceof Y.XmlElement)) throw new Error("No cell.");
+      return cell;
+    });
+  });
+}
+
 describe("a Note changed by an outside agent", () => {
+  it("keeps an added heading and ordered list's attributes with the User's words", async () => {
+    const { core, mindId, change } = await ownNote("Opening paragraph.");
+    const step = await change("¶1+", "### Added heading\n\n4. Added item");
+    const client = await connectToMind(core, mindId);
+    const heading = descendants(client.blocks).find(
+      (node) => node.nodeName === "heading" && node.toString().includes("Added heading"),
+    );
+    const list = descendants(client.blocks).find((node) => node.nodeName === "orderedList");
+    if (!heading || !list) throw new Error("The added heading or list is missing.");
+    const headingId = heading.getAttribute("id");
+    expect(headingId).toBeTruthy();
+    expect(heading.getAttribute("level")).toBe(3);
+    expect(list.getAttribute("start")).toBe(4);
+    typeInside(heading, " USER_HEADING");
+    typeInside(list, " USER_LIST");
+    await client.settled();
+    for (const action of ["undo", "redo", "undo"] as const) {
+      expect(
+        await (action === "undo" ? core.undoAgentChange(step) : core.redoAgentChange(step)),
+      ).toBe("done");
+      await client.settled();
+      const keptHeading = descendants(client.blocks).find(
+        (node) => node.nodeName === "heading" && node.toString().includes("USER_HEADING"),
+      );
+      const keptList = descendants(client.blocks).find(
+        (node) => node.nodeName === "orderedList" && node.toString().includes("USER_LIST"),
+      );
+      expect(keptHeading?.getAttribute("id")).toBe(headingId);
+      expect(keptHeading?.getAttribute("level")).toBe(3);
+      expect(keptList?.getAttribute("start")).toBe(4);
+    }
+  });
+
+  it.each([1, 2])(
+    "keeps all %i added columns aligned when the User types in one",
+    async (count) => {
+      const { core, mindId, read, change } = await ownNote(
+        "| A | D |\n| --- | --- |\n| a | d |\n| a2 | d2 |",
+      );
+      const named = await read();
+      const table = named.markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0];
+      if (!table) throw new Error(`No named table: ${named.markdown}`);
+      const columns =
+        count === 1
+          ? "| A | B | D |\n| --- | --- | --- |\n| a | b | d |\n| a2 | b2 | d2 |"
+          : "| A | B | C | D |\n| --- | --- | --- | --- |\n| a | b | c | d |\n| a2 | b2 | c2 | d2 |";
+      const step = await change(table, columns);
+      const client = await connectToMind(core, mindId);
+      const before = tableRows(client);
+      expect(before.map((row) => row.length)).toEqual([count + 2, count + 2, count + 2]);
+      const cell = before[1]?.[count];
+      if (!cell) throw new Error("No added cell.");
+      typeInside(cell, " USER_WORD");
+      await client.settled();
+      expect(await core.undoAgentChange(step)).toBe("done");
+      await client.settled();
+      const undone = tableRows(client);
+      expect(undone.map((row) => row.length)).toEqual([count + 2, count + 2, count + 2]);
+      for (const [rowIndex, row] of undone.entries()) {
+        for (let col = 1; col <= count; col++) {
+          const kept = row[col];
+          if (!kept) throw new Error("No added cell.");
+          expect(wordsIn(kept)).toBe(rowIndex === 1 && col === count ? " USER_WORD" : "");
+          expect(kept.length).toBeGreaterThan(0);
+        }
+      }
+      expect(undone[0]?.[count + 1]?.toString()).toContain("D");
+      expect(await core.redoAgentChange(step)).toBe("done");
+      await client.settled();
+      const redone = tableRows(client);
+      expect(redone.map((row) => row.length)).toEqual([count + 2, count + 2, count + 2]);
+      expect(redone[1]?.[count]?.toString()).toContain("USER_WORD");
+      expect(redone[0]?.[count]?.toString()).toContain(count === 1 ? "B" : "C");
+      expect(await core.undoAgentChange(step)).toBe("done");
+      await client.settled();
+      expect(tableRows(client).map((row) => row.length)).toEqual([count + 2, count + 2, count + 2]);
+      expect(tableRows(client)[1]?.[count]?.toString()).toContain("USER_WORD");
+    },
+  );
+
+  it.each([1, 2])("removes %i untouched added columns from every row", async (count) => {
+    const { core, mindId, read, change } = await ownNote(
+      "| A | D |\n| --- | --- |\n| a | d |\n| a2 | d2 |",
+    );
+    const named = await read();
+    const table = named.markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0];
+    if (!table) throw new Error("No named table.");
+    const columns =
+      count === 1
+        ? "| A | B | D |\n| --- | --- | --- |\n| a | b | d |\n| a2 | b2 | d2 |"
+        : "| A | B | C | D |\n| --- | --- | --- | --- |\n| a | b | c | d |\n| a2 | b2 | c2 | d2 |";
+    const step = await change(table, columns);
+    const client = await connectToMind(core, mindId);
+    expect(await core.undoAgentChange(step)).toBe("done");
+    await client.settled();
+    expect(tableRows(client).map((row) => row.length)).toEqual([2, 2, 2]);
+    expect(await core.redoAgentChange(step)).toBe("done");
+    await client.settled();
+    expect(tableRows(client).map((row) => row.length)).toEqual([count + 2, count + 2, count + 2]);
+  });
   // protects=an agent change made while the Note is closed can be undone without losing later typing; fails_when=Undo deletes the paragraph holding the User’s words.
   it("Undo and Redo keep words typed into an agent-added paragraph", async () => {
     const { core } = await startAgentsCore(replyingModel());

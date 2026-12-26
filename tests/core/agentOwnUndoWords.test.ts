@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { createOwnChanges } from "../../src/core/agents/ownChanges";
+import { createElement } from "../../src/core/answers/blocks";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 
 function element(name: string, children: (Y.XmlElement | Y.XmlText)[]): Y.XmlElement {
@@ -14,6 +15,85 @@ function block(name: string, text: string): Y.XmlElement {
 }
 
 describe("Undo of an agent's added Blocks", () => {
+  test("Undo restores an attribute the agent changed on an existing Block", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const heading = block("heading", "Existing");
+    heading.setAttribute("id", "original");
+    blocks.push([heading]);
+    const changes = createOwnChanges(
+      {
+        read: (_id, look) => look(blocks),
+        edit: (_id, change, origin) => doc.transact(() => change(blocks), origin),
+        isLoaded: () => true,
+        requireWritable: () => {},
+      },
+      () => "step",
+    );
+    changes.access.editOwnMind("note", () => heading.setAttribute("id", "agent"));
+    expect(changes.undo("step")).toBe("done");
+    expect(heading.getAttribute("id")).toBe("original");
+    expect(changes.redo("step")).toBe("done");
+    expect(heading.getAttribute("id")).toBe("agent");
+    doc.destroy();
+  });
+  test("keeps the span and Block id of an added merged cell with the User's words", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const changes = createOwnChanges(
+      {
+        read: (_id, look) => look(blocks),
+        edit: (_id, change, origin) => doc.transact(() => change(blocks), origin),
+        isLoaded: () => true,
+        requireWritable: () => {},
+      },
+      () => "step",
+    );
+    const table = createElement({
+      type: "table",
+      attrs: { id: "table" },
+      content: [
+        {
+          type: "tableRow",
+          content: [
+            {
+              type: "tableCell",
+              attrs: { colspan: 2, rowspan: 1 },
+              content: [
+                {
+                  type: "paragraph",
+                  attrs: { id: "cell-paragraph" },
+                  content: [{ type: "text", text: "Draft" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    changes.access.editOwnMind("note", (note) => note.push([table]));
+    const row = table.get(0);
+    const cell = row instanceof Y.XmlElement ? row.get(0) : null;
+    const paragraph = cell instanceof Y.XmlElement ? cell.get(0) : null;
+    const text = paragraph instanceof Y.XmlElement ? paragraph.get(0) : null;
+    if (
+      !(
+        cell instanceof Y.XmlElement &&
+        paragraph instanceof Y.XmlElement &&
+        text instanceof Y.XmlText
+      )
+    )
+      throw new Error("No merged cell.");
+    text.insert(text.length, " User words");
+    for (const action of ["undo", "redo", "undo"] as const) {
+      expect(action === "undo" ? changes.undo("step") : changes.redo("step")).toBe("done");
+      expect(cell.getAttribute("colspan")).toBe(2);
+      expect(cell.getAttribute("rowspan")).toBe(1);
+      expect(paragraph.getAttribute("id")).toBe("cell-paragraph");
+      expect(cell.toString()).toContain("User words");
+    }
+    doc.destroy();
+  });
   // protects=typing in the middle of an added paragraph stays at that position after Redo; fails_when=Undo loses or moves the User's words.
   test("keeps words typed in the middle through Undo and Redo", () => {
     const doc = new Y.Doc();
