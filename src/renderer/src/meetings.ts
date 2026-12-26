@@ -12,6 +12,7 @@ import { placedIn } from "./folders";
 import { translateNow } from "./i18n";
 import { currentMindIdOf, currentTabOf } from "./layoutSlice";
 import { fillHeldInEditor, undoFillInEditor } from "./meetingFillSteps";
+import { createMicSwitchTracker } from "./meetingMicSwitch";
 import { useRequests } from "./requests";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
@@ -116,6 +117,8 @@ interface MeetingsState {
   declineScreen(meetingId: string): Promise<void>;
   stopScreen(meetingId: string): Promise<void>;
 }
+
+const micSwitch = createMicSwitchTracker();
 
 /** Meetings (#135), as the core lists them, and what the UI does with them. */
 export const useMeetings = create<MeetingsState>()((set, get, store) => {
@@ -308,30 +311,16 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
       return keep(meetingId, () => core.resumeMeeting(meetingId));
     },
     async setMicrophonePaused(meetingId, paused) {
-      const before = get().meetings.find((each) => each.id === meetingId);
+      const current = () => get().meetings.find((each) => each.id === meetingId);
       const show = (meeting: Meeting) =>
         set((state) => ({
           meetings: state.meetings.map((each) => (each.id === meetingId ? meeting : each)),
         }));
-      // The button answers at once; the core's own answer replaces this one a moment later.
-      const shown = before && {
-        ...before,
-        microphonePausedAtMs: paused
-          ? (before.microphonePausedAtMs ?? meetingTimeAt(before, Date.now()))
-          : null,
-      };
-      if (shown) show(shown);
-      await attempt(meetingId, async () => {
-        try {
-          await core.setMeetingMicrophone({ meetingId, paused });
-        } catch (error) {
-          // Only over the Meeting shown at once: one the core sent since is newer (#2302).
-          if (before && get().meetings.find((each) => each.id === meetingId) === shown) {
-            show(before);
-          }
-          throw error;
-        }
-      });
+      await attempt(meetingId, () =>
+        micSwitch.apply(meetingId, paused, current, show, () =>
+          core.setMeetingMicrophone({ meetingId, paused }),
+        ),
+      );
     },
     stop: (meetingId) => attempt(meetingId, () => core.stopMeeting(meetingId)),
     async discard(meetingId) {
@@ -483,6 +472,7 @@ function showNotes(mindId: string): void {
 core.on("meetings.notesShown", ({ mindId }) => showNotes(mindId));
 
 core.on("meetings.changed", (meetings) => {
+  micSwitch.clear();
   offerUndoOfFill(useMeetings.getState().meetings, meetings);
   useMeetings.setState((state) => ({
     meetings,
