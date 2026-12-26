@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { commandIcon } from "../commands/commandIcons";
 import { commands } from "../commands/registry";
-import type { PaletteItem } from "../palette";
+import type { PaletteGroup, PaletteItem } from "../palette";
 import {
   CheckLineIcon,
   ConversationLineIcon,
@@ -134,5 +134,48 @@ export function PaletteOption({
         </span>
       )}
     </div>
+  );
+}
+
+export function PaletteGroupList({
+  id,
+  group,
+  title,
+  more,
+  children,
+}: {
+  id: string;
+  group: PaletteGroup;
+  title: string;
+  more?: string;
+  children: ReactNode;
+}) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: options in a listbox are grouped by role, which a fieldset can't be.
+    <div role="group" aria-labelledby={id} data-testid="palette-group" data-group={group.id}>
+      <div id={id} className="px-2 pt-3 pb-1 text-small leading-[18px] text-ink-meta">
+        {title}
+      </div>
+      {children}
+      {more && (
+        <p
+          data-testid="palette-group-more"
+          className="px-2 pt-1.5 pb-1 text-small leading-[18px] text-ink-meta"
+        >
+          {more}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function PaletteHint({ keys, label }: { keys: string; label: string }) {
+  return (
+    <span>
+      <span aria-hidden="true">
+        <Key>{keys}</Key>{" "}
+      </span>
+      {label}
+    </span>
   );
 }

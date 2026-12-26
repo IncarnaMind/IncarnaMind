@@ -1,6 +1,5 @@
 import {
   type KeyboardEvent,
-  type ReactNode,
   useEffect,
   useId,
   useLayoutEffect,
@@ -42,10 +41,10 @@ import {
 } from "../palette";
 import { closestGroup, nothingHolds } from "../paletteClosest";
 import { conversationTextGroup, searchSaid } from "../paletteConversations";
-import { isFull, MOST_FOUND, opensInPreview, shortened } from "../paletteShortened";
+import { fullGroups, MOST_FOUND, opensInPreview, shortened } from "../paletteShortened";
 import { useAppStore } from "../store";
 import { SearchLineIcon } from "./icons";
-import { Key, PaletteOption } from "./PaletteOption";
+import { Key, PaletteGroupList, PaletteHint, PaletteOption } from "./PaletteOption";
 import { ProblemMark } from "./ProblemLine";
 import { errorTextClass } from "./ui";
 import { useFocusReturn } from "./useFocusReturn";
@@ -181,14 +180,13 @@ function Palette() {
     [closest, minds, documents, found, t, alike],
   );
 
+  const full = useMemo(
+    () => fullGroups(notes, passages, annotations),
+    [notes, passages, annotations],
+  );
   const groups = useMemo(
-    () =>
-      shortened([...matched, ...nearest], whole, t, [
-        ...(isFull(notes) ? ["notes"] : []),
-        ...(isFull(passages) ? ["meetingText", "documentText"] : []),
-        ...(isFull(annotations) ? ["annotations"] : []),
-      ]),
-    [matched, nearest, whole, t, notes, passages, annotations],
+    () => shortened([...matched, ...nearest], whole, t, full),
+    [matched, nearest, whole, t, full],
   );
 
   const waiting = looking || (none && closest?.query !== text);
@@ -326,14 +324,19 @@ function Palette() {
         className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-2"
       >
         {groups.map((group) => (
-          <Group
+          <PaletteGroupList
             key={group.id}
             id={`${id}-${group.id}`}
             group={group}
             title={t(group.title ?? OWN_TITLES[group.id] ?? "palette.results")}
+            more={
+              whole.has(group.id) && full.includes(group.id)
+                ? t("palette.moreNotShown", { count: String(group.items.length) })
+                : undefined
+            }
           >
             {group.items.map(option)}
-          </Group>
+          </PaletteGroupList>
         ))}
         {problem !== undefined ? (
           <p id={`${id}-status`} role="alert" className={`px-2 pt-3 ${errorTextClass}`}>
@@ -376,13 +379,13 @@ function Palette() {
           </span>
         ) : (
           <>
-            <Hint keys="↑↓" label={t("palette.hint.move")} />
-            <Hint
+            <PaletteHint keys="↑↓" label={t("palette.hint.move")} />
+            <PaletteHint
               keys={keysHere("Enter")}
               label={t(previewable ? "palette.hint.preview" : "palette.hint.open")}
             />
             {opensTab && (
-              <Hint
+              <PaletteHint
                 keys={keysHere("CmdOrCtrl+Enter")}
                 label={t(previewable ? "palette.hint.keepTab" : "palette.hint.openTab")}
               />
@@ -392,38 +395,5 @@ function Palette() {
         <span className="ml-auto min-w-0 truncate">{t("palette.hint.actionsOnly")}</span>
       </div>
     </dialog>
-  );
-}
-
-function Group({
-  id,
-  group,
-  title,
-  children,
-}: {
-  id: string;
-  group: PaletteGroup;
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: options in a listbox are grouped by role, which a fieldset can't be.
-    <div role="group" aria-labelledby={id} data-testid="palette-group" data-group={group.id}>
-      <div id={id} className="px-2 pt-3 pb-1 text-small leading-[18px] text-ink-meta">
-        {title}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function Hint({ keys, label }: { keys: string; label: string }) {
-  return (
-    <span>
-      <span aria-hidden="true">
-        <Key>{keys}</Key>{" "}
-      </span>
-      {label}
-    </span>
   );
 }

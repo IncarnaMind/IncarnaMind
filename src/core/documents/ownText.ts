@@ -102,10 +102,14 @@ export function withOwnKeywords<T extends { text: string }>(
 }
 
 /** What a keyword job gives back for each of a Document's stored Passages, in order. */
-export function keywordRows(passages: readonly { seq: number; text: string }[]) {
-  return withOwnKeywords(passages).map(({ seq, keywords, ownKeywords }) => ({
-    seq,
-    keywords,
-    ownKeywords,
-  }));
+export function keywordRows(passages: readonly { seq: number; text: string; extra?: string }[]) {
+  return withOwnKeywords(passages).map(({ seq, keywords, ownKeywords, extra }) => {
+    const extraKeywords = extra ? keywordText(extra) : "";
+    if (!extraKeywords) return { seq, keywords, ownKeywords };
+    return {
+      seq,
+      keywords: keywords ? `${keywords} ${extraKeywords}` : extraKeywords,
+      ownKeywords: ownKeywords ? `${ownKeywords} ${extraKeywords}` : extraKeywords,
+    };
+  });
 }

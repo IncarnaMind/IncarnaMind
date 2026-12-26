@@ -6,15 +6,27 @@ import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  CHART_NODE,
   type Core,
   DATABASE_FILE,
+  DOCUMENT_CHIP_NODE,
+  type Document,
   type DocumentTextMatch,
   MIND_CONTENT_FIELD,
   type MindTextMatch,
+  NOTE_TAB_NODE,
+  NOTE_TAB_TITLE_ATTRIBUTE,
+  PROPOSAL_ATTRIBUTE,
+  WORD_ATOM_NODE,
+  WORD_BLOCK_NODE,
 } from "../../src/core";
+import { plainWords, readTextOf } from "../../src/core/answers/checks/readText";
+import { elementMarkdown } from "../../src/core/answers/contextText";
+import { KEYWORDS_INDEX_VERSION, PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { createMindContent, type MindContent } from "../../src/core/mindContent";
-import { createMindIndex } from "../../src/core/mindIndex";
+import { createMindIndex, MIND_INDEX_VERSION } from "../../src/core/mindIndex";
 import { createMinds } from "../../src/core/minds";
+import { blockText, plainText } from "../../src/core/mindText";
 import { type Database, migrate, openDatabase, type SqlValue } from "../../src/core/storage";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
@@ -629,3 +641,320 @@ async function workOfOneSave(size: number) {
   expect(index.leadingLines().get(first)?.[0]?.text).toBe("Moorings are let by the year.");
   return { unchanged, saved: taken() };
 }
+
+describe("tab titles, chart titles, chips, Word parts, equations and Transcript speakers (#5248)", () => {
+  const richNoteBlocks = (): JSONContent[] => [
+    {
+      type: NOTE_TAB_NODE,
+      attrs: { id: "tab-appendix", [NOTE_TAB_TITLE_ATTRIBUTE]: "Harbour Appendix" },
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "p-intro" },
+      content: [{ type: "text", text: "Introductory paragraph about tides." }],
+    },
+    {
+      type: CHART_NODE,
+      attrs: { id: "chart-q4", title: "Quarterly Tonnage Chart" },
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "chip-alone" },
+      content: [{ type: DOCUMENT_CHIP_NODE, attrs: { documentId: "doc-1", name: "BerthCharter" } }],
+    },
+    {
+      type: WORD_BLOCK_NODE,
+      attrs: { id: "word-box", kind: "textBox", text: "Exhibit Nine Textbox" },
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "word-atom-alone" },
+      content: [{ type: WORD_ATOM_NODE, attrs: { kind: "field", text: "FiledSchedule" } }],
+    },
+    {
+      type: "blockMath",
+      attrs: { id: "math-block", latex: "\\frac{alpha}{beta} = 42" },
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "math-inline" },
+      content: [
+        { type: "text", text: "Energy" },
+        { type: "inlineMath", attrs: { latex: "mc^2 + gamma" } },
+      ],
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "math-inline-alone" },
+      content: [{ type: "inlineMath", attrs: { latex: "delta_z" } }],
+    },
+    {
+      type: NOTE_TAB_NODE,
+      attrs: {
+        id: "tab-proposed",
+        [NOTE_TAB_TITLE_ATTRIBUTE]: "UnacceptedTabWord",
+        [PROPOSAL_ATTRIBUTE]: { id: "prop-1", request: "req-1", kind: "insert" },
+      },
+    },
+  ];
+
+  test("Note search finds tab titles, chart titles, standalone chips, Word parts and equations without altering Check or AI text", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const [mindId, client] = await mindWith(core, richNoteBlocks());
+
+    // Every new searchable kind is found with its exact blockId.
+    const hits = async (query: string) =>
+      (await core.searchMinds(query)).map((m) => ({ mindId: m.mindId, blockId: m.blockId }));
+
+    expect(await hits("Harbour Appendix")).toEqual([{ mindId, blockId: "tab-appendix" }]);
+    expect(await hits("Quarterly Tonnage")).toEqual([{ mindId, blockId: "chart-q4" }]);
+    expect(await hits("BerthCharter")).toEqual([{ mindId, blockId: "chip-alone" }]);
+    expect(await hits("Exhibit Nine")).toEqual([{ mindId, blockId: "word-box" }]);
+    expect(await hits("FiledSchedule")).toEqual([{ mindId, blockId: "word-atom-alone" }]);
+    expect(await hits("alpha")).toEqual([{ mindId, blockId: "math-block" }]);
+    expect(await hits("gamma")).toEqual([{ mindId, blockId: "math-inline" }]);
+    expect(await hits("delta_z")).toEqual([{ mindId, blockId: "math-inline-alone" }]);
+    // Unaccepted proposals are never indexed.
+    expect(await hits("UnacceptedTabWord")).toEqual([]);
+
+    // Tab title is NOT used as Home's preview line under the Note's name.
+    await core.renameMind(mindId, "Harbour review");
+    const snippet = (await core.listMindSnippets()).find((m) => m.mindId === mindId);
+    expect(snippet?.text).toBe("Introductory paragraph about tides.");
+
+    // Check and AI context text on this exact Note are completely unchanged by search indexing.
+    const topElements = client.doc
+      .getXmlFragment(MIND_CONTENT_FIELD)
+      .toArray()
+      .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
+    const byId = new Map(
+      topElements.map((el) => [String(el.getAttribute(BLOCK_ID_ATTRIBUTE)), el]),
+    );
+
+    // `blockText` and `plainText` remain untouched for all non-prose/Check/AI callers.
+    expect(blockText(byId.get("tab-appendix") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("chart-q4") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("chip-alone") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("word-box") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("word-atom-alone") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("math-block") as Y.XmlElement)).toBe("");
+    expect(blockText(byId.get("math-inline") as Y.XmlElement)).toBe("Energy");
+    expect(blockText(byId.get("math-inline-alone") as Y.XmlElement)).toBe("");
+    expect(plainText(byId.get("math-inline") as Y.XmlElement)).toBe("Energy");
+
+    // Check's own readers (`readTextOf`, `plainWords`) and AI context (`elementMarkdown`).
+    expect(readTextOf(byId.get("p-intro") as Y.XmlElement).text).toBe(
+      "Introductory paragraph about tides.",
+    );
+    expect(plainWords(byId.get("math-inline") as Y.XmlElement)).toBe("Energy");
+    expect(elementMarkdown(byId.get("p-intro") as Y.XmlElement)).toBe(
+      "Introductory paragraph about tides.",
+    );
+    expect(elementMarkdown(byId.get("math-block") as Y.XmlElement)).toBe(
+      "$$\n\\frac{alpha}{beta} = 42\n$$",
+    );
+    expect(elementMarkdown(byId.get("chip-alone") as Y.XmlElement)).toBe("BerthCharter");
+    expect(elementMarkdown(byId.get("word-box") as Y.XmlElement)).toBe("Exhibit Nine Textbox");
+
+    core.close();
+  });
+
+  test("upgrading an existing Library re-indexes Notes from mind_block_reads.version without re-reading Documents", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const [mindId] = await mindWith(first, [
+      ...richNoteBlocks(),
+      note("Budget was 1,200,000,000 in total."),
+    ]);
+    const folder = await createSourceFolder();
+    const [doc] = (await addAndProcess(first, [
+      await writeSourceFile(folder, "Report.txt", "Annual total was 1,200,000,000.\n"),
+    ])) as [Document];
+    first.close();
+
+    // Simulate a pre-upgrade Library: mind_block_reads at version 1 with missing new blocks
+    // and old comma-split FTS tokens for 1,200,000,000.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE mind_block_reads SET version = 1 WHERE mind_id = ?", [mindId]);
+      db.run(
+        "DELETE FROM mind_blocks WHERE mind_id = ? AND block_id IN ('tab-appendix', 'chart-q4', 'math-block')",
+        [mindId],
+      );
+      const numRow = db.get<{ seq: number }>(
+        "SELECT seq FROM mind_blocks WHERE mind_id = ? AND text LIKE '%1,200,000,000%'",
+        [mindId],
+      );
+      if (numRow) {
+        db.run("DELETE FROM mind_blocks_fts WHERE rowid = ?", [BigInt(numRow.seq)]);
+        db.run("INSERT INTO mind_blocks_fts (rowid, text) VALUES (?, ?)", [
+          BigInt(numRow.seq),
+          "budget was 1,200,000,000 in total",
+        ]);
+      }
+      db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
+        BigInt(PROCESSING_VERSION),
+        doc.id,
+      ]);
+    } finally {
+      db.close();
+    }
+
+    const second = startCore(dataDir);
+    const docStatuses: string[] = [];
+    second.on("document.status", (d) => docStatuses.push(d.status));
+
+    // Immediate Note search upgrades the Note index to MIND_INDEX_VERSION without touching Documents.
+    expect((await second.searchMinds("Harbour Appendix")).map((m) => m.blockId)).toEqual([
+      "tab-appendix",
+    ]);
+    expect((await second.searchMinds("Quarterly Tonnage")).map((m) => m.blockId)).toEqual([
+      "chart-q4",
+    ]);
+    expect((await second.searchMinds("alpha")).map((m) => m.blockId)).toEqual(["math-block"]);
+    expect(await second.searchMinds("1200000")).toEqual([]);
+    expect(await second.searchMinds("1200000000")).toHaveLength(1);
+    expect(
+      queryDatabase<{ version: number }>(
+        dataDir,
+        "SELECT version FROM mind_block_reads WHERE mind_id = ? AND deleted_at IS NULL",
+        [mindId],
+      ),
+    ).toEqual([{ version: MIND_INDEX_VERSION }]);
+    expect(docStatuses).toEqual([]);
+
+    // Document keyword upgrade runs without reading the file again.
+    second.upgradeKeywordIndex();
+    await vi.waitFor(
+      () =>
+        expect(
+          queryDatabase<{ processing_version: number; keywords_version: number }>(
+            dataDir,
+            "SELECT processing_version, keywords_version FROM documents WHERE id = ?",
+            [doc.id],
+          ),
+        ).toEqual([
+          { processing_version: PROCESSING_VERSION, keywords_version: KEYWORDS_INDEX_VERSION },
+        ]),
+      { timeout: 15_000 },
+    );
+    expect(docStatuses).toEqual([]);
+    expect(await second.searchPassages("1200000", { mode: "keyword" })).toEqual([]);
+    expect(await second.searchPassages("1200000000", { mode: "keyword" })).toHaveLength(1);
+    second.close();
+  });
+
+  test("Transcript speaker names are searchable, update immediately on rename, keep passages.text untouched, and upgrade without re-reading", async () => {
+    const vtt = [
+      "WEBVTT",
+      "",
+      "00:00:05.000 --> 00:00:09.000",
+      "<v Speaker 1>We should inspect the Rotterdam locks tomorrow.",
+      "",
+      "00:00:12.000 --> 00:00:16.000",
+      "<v Speaker 2>Agreed, the harbour schedule is clear.",
+      "",
+    ].join("\n");
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const vttPath = await writeSourceFile(sources, "HarbourCall.vtt", vtt);
+    const core = startCore(dataDir);
+    const [transcript] = (await addAndProcess(core, [vttPath])) as [Document];
+
+    const passagesBefore = queryDatabase<{ text: string }>(
+      dataDir,
+      "SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+      [transcript.id],
+    );
+
+    // Unnamed "Speaker 1" is not a User-given name, so naming Speaker 1 indexes Dr. Lindqvist.
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: {
+        labels: { "Speaker 1": "Dr. Lindqvist" },
+        lines: {},
+      },
+    });
+
+    const foundText = await core.searchDocumentText("Lindqvist");
+    expect(foundText).toHaveLength(1);
+    expect(foundText[0]).toMatchObject({
+      documentId: transcript.id,
+      atMs: 5000,
+    });
+    expect(foundText[0]?.excerpt).toContain("Dr. Lindqvist:");
+    expect(marked(foundText[0] as DocumentTextMatch)).toEqual(["Lindqvist"]);
+    expect(
+      (await core.searchPassages("Lindqvist", { mode: "keyword" })).map((p) => p.documentId),
+    ).toEqual([transcript.id]);
+
+    // passages.text is untouched.
+    expect(
+      queryDatabase<{ text: string }>(
+        dataDir,
+        "SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+        [transcript.id],
+      ),
+    ).toEqual(passagesBefore);
+
+    // Renaming immediately drops the old name and indexes the new one.
+    await core.setTranscriptSpeakers({
+      documentId: transcript.id,
+      speakers: {
+        labels: { "Speaker 1": "Ms. Sato" },
+        lines: {},
+      },
+    });
+    expect(await core.searchDocumentText("Lindqvist")).toEqual([]);
+    expect(await core.searchPassages("Lindqvist", { mode: "keyword" })).toEqual([]);
+    const renamed = await core.searchDocumentText("Sato");
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0]?.atMs).toBe(5000);
+    expect(marked(renamed[0] as DocumentTextMatch)).toEqual(["Sato"]);
+    core.close();
+
+    // Upgrading a pre-47 Transcript indexes its User-given speaker names without re-reading the file.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
+        BigInt(PROCESSING_VERSION),
+        transcript.id,
+      ]);
+      for (const { seq, text } of db.all<{ seq: number; text: string }>(
+        "SELECT seq, text FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [transcript.id],
+      )) {
+        db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
+        db.run("DELETE FROM passages_own_fts WHERE rowid = ?", [BigInt(seq)]);
+        db.run("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+        db.run("INSERT INTO passages_own_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
+      }
+    } finally {
+      db.close();
+    }
+
+    const upgraded = startCore(dataDir);
+    const statuses: string[] = [];
+    upgraded.on("document.status", (d) => statuses.push(d.status));
+    expect(await upgraded.searchDocumentText("Sato")).toEqual([]);
+    upgraded.upgradeKeywordIndex();
+    await vi.waitFor(
+      async () => {
+        expect(await upgraded.searchDocumentText("Sato")).toHaveLength(1);
+      },
+      { timeout: 15_000 },
+    );
+    expect(statuses).toEqual([]);
+    expect(
+      queryDatabase<{ processing_version: number; keywords_version: number }>(
+        dataDir,
+        "SELECT processing_version, keywords_version FROM documents WHERE id = ?",
+        [transcript.id],
+      ),
+    ).toEqual([
+      { processing_version: PROCESSING_VERSION, keywords_version: KEYWORDS_INDEX_VERSION },
+    ]);
+    upgraded.close();
+  });
+});

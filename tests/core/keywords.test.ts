@@ -232,4 +232,29 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
     expect(await names("self-reported")).toContain("Broken");
     await core.close();
   });
+
+  test("a comma-formatted number matches only that number, never a larger number sharing its prefix (#5248)", async () => {
+    expect(keywordText("1,200,000 and 1,200,000,000")).toBe("1200000 and 1200000000");
+    expect(keywordTerms("1,200,000")).toEqual(["1200000"]);
+    expect(keywordQuery("1200000")).toBe('"1200000"');
+
+    const core = startCore(await createTempDataFolder());
+    const sources = await createSourceFolder();
+    await addAndProcess(core, [
+      await writeSourceFile(sources, "Million.txt", "Annual revenue reached 1,200,000.\n"),
+      await writeSourceFile(sources, "Billion.txt", "Annual revenue reached 1,200,000,000.\n"),
+    ]);
+    const keywordNames = async (query: string) =>
+      (await core.searchPassages(query, { mode: "keyword" })).map((p) => p.documentName);
+    const textIds = async (query: string) =>
+      (await core.searchDocumentText(query)).map((m) => m.excerpt);
+
+    expect(await keywordNames("1200000")).toEqual(["Million"]);
+    expect(await keywordNames("1,200,000")).toEqual(["Million"]);
+    expect(await keywordNames("1200000000")).toEqual(["Billion"]);
+    expect(await keywordNames("200000")).toEqual([]);
+    expect(await textIds("1200000")).toEqual(["Annual revenue reached 1,200,000."]);
+    expect(await textIds("revenue 1200000")).toEqual(["Annual revenue reached 1,200,000."]);
+    await core.close();
+  });
 });

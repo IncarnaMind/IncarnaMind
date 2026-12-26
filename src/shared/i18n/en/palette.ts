@@ -26,6 +26,7 @@ export const messages = {
   "palette.kind.mind": "Note",
   "palette.kind.noteTab": "Tab",
   "palette.label": "Search",
+  "palette.moreNotShown": "Showing the first {count}. Type more to narrow.",
   "palette.placeholder": "Search notes, conversations, Documents, Folders and actions…",
   "palette.results": "Results",
   "palette.searching": "Searching your text and Documents…",

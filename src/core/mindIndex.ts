@@ -12,10 +12,8 @@
  * after the core starts.
  */
 import { randomUUID } from "node:crypto";
-import * as Y from "yjs";
-import { perBlock } from "../shared/memo";
-import { cutAtWord, cutTitle } from "../shared/naming";
-import { BLOCK_ID_ATTRIBUTE, type MindTextMatch } from "./api";
+import { cutTitle } from "../shared/naming";
+import { type MindTextMatch, NOTE_TAB_NODE } from "./api";
 import { keywordText } from "./documents/keywords";
 import { InvalidInputError } from "./errors";
 import type { MindContent } from "./mindContent";
@@ -25,25 +23,21 @@ import {
   mindBlocksWith,
   searchScopedMindBlocks,
 } from "./mindIndexSearch";
-import { blockText } from "./mindText";
+import { LEADING_LINES, type LeadingLine, leadingLinesOf, readTopLevel } from "./mindSearchText";
 import { createWriteRest, isRefusedWrite } from "./refusedWrites";
 import type { Database } from "./storage";
 import { excerptOf, searchTerms } from "./wordSearch";
+
+export type { LeadingLine };
 
 const QUIET_MS = 500;
 const MAX_WAIT_MS = 3_000;
 /** How long the background walk reads before it lets the core answer requests again. */
 const WALK_SLICE_MS = 10;
 const MAX_MINDS = 100;
+export const MIND_INDEX_VERSION = 2;
 
 const IN = "IN (SELECT value FROM json_each(?))";
-
-interface ReadBlock {
-  blockId: string;
-  kind: string;
-  position: number;
-  text: string;
-}
 
 interface StoredBlock {
   seq: number;
@@ -52,33 +46,6 @@ interface StoredBlock {
   position: number;
   text: string;
   deleted: number;
-}
-
-export interface LeadingLine {
-  kind: string;
-  text: string;
-}
-
-const LEADING_LINES = 2;
-/** Enough for a row that cuts it to one line, without carrying a pasted paragraph whole. */
-const LINE_LENGTH = 300;
-
-const firstLine = (text: string) => {
-  const line = text
-    .split("\n")
-    .find((each) => each.trim() !== "")
-    ?.trim();
-  return line && cutAtWord(line, LINE_LENGTH);
-};
-
-function leadingLinesOf(blocks: readonly Pick<ReadBlock, "kind" | "text">[]): LeadingLine[] {
-  const lines: LeadingLine[] = [];
-  for (const block of blocks) {
-    const text = firstLine(block.text);
-    if (text) lines.push({ kind: block.kind, text });
-    if (lines.length === LEADING_LINES) break;
-  }
-  return lines;
 }
 
 /**
@@ -90,23 +57,6 @@ export function lineUnderName(lines: readonly LeadingLine[], name: string): stri
   if (!first) return undefined;
   const named = first.kind === "heading" || first.text === name || cutTitle(first.text) === name;
   return named ? second?.text : first.text;
-}
-
-/** A Block's words, read again only once a change touches it: a long Note is read after each burst of typing. */
-const textOfBlock = perBlock(blockText);
-
-function readTopLevel(blocks: Y.XmlFragment): ReadBlock[] {
-  const read: ReadBlock[] = [];
-  const seen = new Set<string>();
-  blocks.toArray().forEach((child, position) => {
-    if (!(child instanceof Y.XmlElement)) return;
-    const id: unknown = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-    // The editor gives a Block its id just after making it: it is read once it has one.
-    if (typeof id !== "string" || id === "" || seen.has(id)) return;
-    seen.add(id);
-    read.push({ blockId: id, kind: child.nodeName, position, text: textOfBlock(child) });
-  });
-  return read;
 }
 
 /** Drops the words of Minds deleted permanently. Run in the transaction that purges them. */
@@ -148,10 +98,11 @@ export function createMindIndex(options: {
         `SELECT m.id FROM minds m
          LEFT JOIN mind_block_reads r ON r.mind_id = m.id AND r.deleted_at IS NULL
          WHERE m.deleted_at IS NULL AND m.kind = 'mind' AND (
-           r.updated_at IS NULL OR EXISTS (
+           r.updated_at IS NULL OR r.version < ? OR EXISTS (
              SELECT 1 FROM mind_updates u
              WHERE u.mind_id = m.id AND u.deleted_at IS NULL AND u.created_at > r.updated_at))
          ORDER BY coalesce(m.edited_at, m.updated_at) DESC`,
+        [BigInt(MIND_INDEX_VERSION)],
       )
       .map((row) => row.id);
 
@@ -189,6 +140,11 @@ export function createMindIndex(options: {
         .map((row) => [row.block_id, row]),
     );
     const at = now();
+    const reindexAll =
+      (db.get<{ version: number }>(
+        "SELECT version FROM mind_block_reads WHERE mind_id = ? AND deleted_at IS NULL",
+        [mindId],
+      )?.version ?? 0) < MIND_INDEX_VERSION;
     db.transaction(() => {
       for (const block of blocks) {
         const row = stored.get(block.blockId);
@@ -204,13 +160,16 @@ export function createMindIndex(options: {
           continue;
         }
         const textChanged = row.deleted === 1 || row.text !== block.text;
-        if (!textChanged && row.kind === block.kind && row.position === block.position) continue;
+        if (!textChanged && row.kind === block.kind && row.position === block.position) {
+          if (reindexAll) indexWords(row.seq, block.text);
+          continue;
+        }
         db.run(
           `UPDATE mind_blocks SET kind = ?, position = ?, text = ?, updated_at = ?, deleted_at = NULL
            WHERE seq = ?`,
           [block.kind, block.position, block.text, at, row.seq],
         );
-        if (textChanged) indexWords(row.seq, block.text);
+        if (textChanged || reindexAll) indexWords(row.seq, block.text);
       }
       for (const row of stored.values()) {
         if (row.deleted === 1) continue;
@@ -221,9 +180,11 @@ export function createMindIndex(options: {
         ]);
       }
       db.run(
-        `INSERT INTO mind_block_reads (id, mind_id, created_at, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (mind_id) WHERE deleted_at IS NULL DO UPDATE SET updated_at = excluded.updated_at`,
-        [randomUUID(), mindId, at, at],
+        `INSERT INTO mind_block_reads (id, mind_id, version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (mind_id) WHERE deleted_at IS NULL
+         DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at`,
+        [randomUUID(), mindId, BigInt(MIND_INDEX_VERSION), at, at],
       );
     });
   };
@@ -311,6 +272,12 @@ export function createMindIndex(options: {
       const terms = searchTerms(query);
       if (terms.length === 0) return [];
       readChanged();
+      const left = toRead();
+      for (let i = 0; i < MAX_SYNC_READ_SCOPED && left.length > 0; i++) {
+        const id = left[0];
+        if (id === undefined || !index(id)) break;
+        left.shift();
+      }
       return mindBlocksWith(db, query, terms, MAX_MINDS).map(({ row, words }) => ({
         mindId: row.mind_id,
         blockId: row.block_id,
@@ -331,10 +298,10 @@ export function createMindIndex(options: {
           `SELECT m.id FROM minds m
            LEFT JOIN mind_block_reads r ON r.mind_id = m.id AND r.deleted_at IS NULL
            WHERE m.id ${IN} AND m.deleted_at IS NULL AND m.kind = 'mind' AND (
-             r.updated_at IS NULL OR EXISTS (
+             r.updated_at IS NULL OR r.version < ? OR EXISTS (
                SELECT 1 FROM mind_updates u
                WHERE u.mind_id = m.id AND u.deleted_at IS NULL AND u.created_at > r.updated_at))`,
-          [JSON.stringify([...new Set(mindIds)])],
+          [JSON.stringify([...new Set(mindIds)]), BigInt(MIND_INDEX_VERSION)],
         )
         .map((row) => row.id);
       const unsearched = new Set(missing);
@@ -358,10 +325,11 @@ export function createMindIndex(options: {
              SELECT b.mind_id, b.kind, b.text,
                ROW_NUMBER() OVER (PARTITION BY b.mind_id ORDER BY b.position) AS n
              FROM mind_blocks b JOIN minds m ON m.id = b.mind_id
-             WHERE b.deleted_at IS NULL AND m.deleted_at IS NULL AND trim(b.text) <> '')
+             WHERE b.deleted_at IS NULL AND m.deleted_at IS NULL
+               AND b.kind <> ? AND trim(b.text) <> '')
            WHERE n <= ?
            ORDER BY mind_id, n`,
-          [BigInt(LEADING_LINES)],
+          [NOTE_TAB_NODE, BigInt(LEADING_LINES)],
         );
         const filled = new Map<string, LeadingLine[]>();
         for (const row of rows) {

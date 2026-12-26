@@ -164,8 +164,12 @@ function scanTokens(
         from >= 0 &&
         term.every((word, index) => {
           const seen = tokens[from + index]?.word ?? "";
-          if (index < term.length - 1) return seen === word;
-          return begins(seen, word) || (term.length === 1 && sameNumber(seen, word));
+          if (index < term.length - 1) {
+            if (seen === word) return true;
+            const plain = withoutCommas(seen);
+            return plain !== null && plain === (withoutCommas(word) ?? word);
+          }
+          return begins(seen, word) || sameNumber(seen, word);
         });
       const start = tokens[from]?.start;
       if (!matches || start === undefined) continue;
