@@ -76,13 +76,9 @@ import {
   type SharePagePreview,
   WORD_CHANGE_ID,
 } from "../api";
+import { analysisRunWalledFolder, withheldAnalysisTableText } from "../checkRecord/analysisWall";
 import { checkedByLine } from "../checkRecord/labels";
-import {
-  canShowPassage,
-  createWallGate,
-  gateCitation,
-  type WallGate,
-} from "../checkRecord/wallGate";
+import { createWallGate, gateCitation, type WallGate } from "../checkRecord/wallGate";
 import { wallWording, withheldComparisonRowName } from "../checkRecord/wallWording";
 import {
   keptInsideLabel,
@@ -368,6 +364,7 @@ export function createExports(deps: ExportsDependencies) {
       },
       ...(!gate.seesAllDocuments && {
         withheldFootnote: (element) => withheldFootnoteText(element, wallFigureWriting),
+        withheldAnalysisTable: (table) => withheldAnalysisTableText(table, gate, wallFigureWriting),
       }),
       trimBeforeCitation,
       trimBeforeFootnote: true,
@@ -376,18 +373,7 @@ export function createExports(deps: ExportsDependencies) {
         withheldComparisonRowName(id, gate, { withheldLabel: wallFigureWriting.withheldLabel }),
       // A table whose cells the User changed is no longer all the Analysis's: no note says it is.
       tableNote: (run, table) => {
-        if (
-          !gate.seesAllDocuments &&
-          run.inputs.some((each) =>
-            each.kind === "figure"
-              ? !canShowPassage(each.input.citation, gate) ||
-                (each.input.unitStatement !== null &&
-                  !canShowPassage(each.input.unitStatement.citation, gate))
-              : !canShowPassage(each.citation, gate),
-          )
-        ) {
-          return null;
-        }
+        if (!gate.seesAllDocuments && analysisRunWalledFolder(run, gate) !== null) return null;
         return table.doc &&
           tableShownIn(table.doc, nodeOf(table), language, null).state.kind === "differs"
           ? null
@@ -466,6 +452,7 @@ export function createExports(deps: ExportsDependencies) {
           gate,
           withheldDocumentLabel(t),
           doc,
+          fragment,
         ),
         questions: countQuestions(fragment),
         hiddenColumns: fragment.toArray().reduce((count, child) => {

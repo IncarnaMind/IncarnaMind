@@ -492,6 +492,8 @@ export interface ReadOptions {
   withheldFootnote?(element: Y.XmlElement): string | null;
   /** Optional wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s displayed Document name (#4915). */
   withheldDocumentChip?(element: Y.XmlElement): string | null;
+  /** Optional wall-gated replacement for a whole Analysis-bound table. */
+  withheldAnalysisTable?(table: Y.XmlElement): string | null;
   /**
    * Drop the space the editor keeps before a Citation, or the User left before
    * a footnote, so that a footnote's number goes right after the word it
@@ -904,6 +906,12 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
     case NOTE_TAB_NODE:
       return [{ kind: "tab", title: stringAttribute(element, NOTE_TAB_TITLE_ATTRIBUTE).trim() }];
     case "table": {
+      const withheld = options.withheldAnalysisTable?.(element) ?? null;
+      if (withheld !== null) {
+        return [
+          { kind: "paragraph", content: [{ kind: "text", text: withheld, marks: NO_MARKS }] },
+        ];
+      }
       const omitted = omittedColumnCells(element, (ref) => !pendingOf(ref, options.review));
       return [
         tableBlock(

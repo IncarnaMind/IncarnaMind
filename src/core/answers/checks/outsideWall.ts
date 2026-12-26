@@ -10,18 +10,18 @@ import {
   type ClaimCheckScope,
   DOCUMENT_CHIP_NODE,
 } from "../../api";
+import { analysisTableWalledFolder, walledDetailOfSpan } from "../../checkRecord/analysisWall";
 import { createWallGate, type WallGate } from "../../checkRecord/wallGate";
 import {
-  chartWalledFolder,
   chipWalledFolder,
   figureWalledFolder,
   isChartBehindWall,
 } from "../../checkRecord/wallWording";
 import { NotFoundError } from "../../errors";
 import type { MindContent } from "../../mindContent";
-import { layout } from "../../proposals/write";
 import { askedIn, askedOf } from "./checkingMark";
 import { landResult } from "./landingKeep";
+import { findNarrowTarget, type SingleSentenceCheckScope } from "./narrowCheck";
 import { outsidePendingMark } from "./outsideMark";
 import { type MarkedSentence, marksOfElement, type SelectedSentence } from "./sentences";
 import { type Reader, readingOf } from "./standing";
@@ -95,33 +95,7 @@ export function outsideWallGateFor(mindId: string, deps: ChecksWallDeps): WallGa
   });
 }
 
-/**
- * Blocked Folder name if `[from, to)` in `element` holds a walled chart, calculated figure or
- * Document chip (`""` when the Folder name isn't known); null when open. Plain Citations are not
- * checked here.
- */
-export function walledDetailOfSpan(
-  element: Y.XmlElement,
-  from: number,
-  to: number,
-  gate: WallGate,
-): string | null {
-  if (gate.seesAllDocuments) return null;
-  if (element.nodeName === CHART_NODE) {
-    return chartWalledFolder(readChart(element.getAttributes()), gate, element.doc);
-  }
-  for (const { node, start } of layout(element)) {
-    if (!(node instanceof Y.XmlElement) || start < from || start >= to) continue;
-    if (node.nodeName === CALCULATED_FIGURE_NODE) {
-      const folder = figureWalledFolder(node, gate);
-      if (folder !== null) return folder;
-    } else if (node.nodeName === DOCUMENT_CHIP_NODE) {
-      const folder = chipWalledFolder(node, gate);
-      if (folder !== null) return folder;
-    }
-  }
-  return null;
-}
+export { walledDetailOfSpan };
 
 /** Blocked Folder name for a check sentence holding a walled chart, figure or chip; null when open. */
 export const walledDetailOfLine = (
@@ -133,9 +107,19 @@ export const walledDetailOfLine = (
 export function walledElementsIn(blocks: Y.XmlFragment, gate: WallGate): ReadonlySet<Y.XmlElement> {
   const out = new Set<Y.XmlElement>();
   if (gate.seesAllDocuments) return out;
+  const addAll = (node: Y.XmlElement) => {
+    out.add(node);
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlElement) addAll(child);
+    }
+  };
   const visit = (node: Y.XmlElement) => {
     if (node.nodeName === CHART_NODE) {
-      if (isChartBehindWall(readChart(node.getAttributes()), gate, node.doc)) out.add(node);
+      if (isChartBehindWall(readChart(node.getAttributes()), gate, node.doc, blocks)) out.add(node);
+      return;
+    }
+    if (node.nodeName === "table" && analysisTableWalledFolder(node, gate) !== null) {
+      addAll(node);
       return;
     }
     for (const child of node.toArray()) {
@@ -165,9 +149,18 @@ export function outsideWallOmit(
   return elements.size > 0 ? { elements, gate } : undefined;
 }
 
+const hasVerdict = (check: ClaimCheckAttributes): boolean =>
+  (check.state !== "checking" && check.state !== "not-checked") ||
+  (check.parts?.some(
+    (part) =>
+      part.verdict !== null && part.verdict !== "checking" && part.verdict !== "not-checked",
+  ) ??
+    false);
+
 /**
  * Settles any unskipped walled chart, calculated-figure or Document-chip sentence in `mindId` as
- * Not checked (`kept-inside`) when not already carrying a matching standing mark.
+ * Not checked (`kept-inside`), preserving pre-existing verdicts and updating a narrow check's own
+ * pending mark in place.
  */
 export function settleWalledInNote<L extends SelectedSentence & { said: string }>(params: {
   mindId: string;
@@ -175,6 +168,7 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
   gate: WallGate;
   scope: ClaimCheckScope;
   reader: Reader;
+  narrow?: SingleSentenceCheckScope;
   content: Pick<MindContent, "read" | "edit">;
   readLines(blocks: Y.XmlFragment): { lines: readonly L[]; isSkipped(line: L): boolean };
   withResult(
@@ -187,7 +181,8 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
   ): ClaimCheckAttributes;
   now(): Date;
 }): void {
-  const { mindId, agent, gate, scope, reader, content, readLines, withResult, now } = params;
+  const { mindId, agent, gate, scope, reader, narrow, content, readLines, withResult, now } =
+    params;
   if (gate.seesAllDocuments) return;
   const collect = (blocks: Y.XmlFragment) => {
     const { lines, isSkipped } = readLines(blocks);
@@ -197,21 +192,24 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
       isSkipped,
       gate,
       (line, check) => read.ofSentence(line, check).state !== "needs-recheck",
+      narrow,
     );
   };
   if (content.read(mindId, collect).length === 0) return;
   const at = now().toISOString();
   const request = randomUUID();
   content.edit(mindId, (blocks) => {
-    for (const { line, detail } of collect(blocks)) {
-      const mark = outsidePendingMark({
-        id: randomUUID(),
-        request,
-        agent,
-        ...askedIn(line),
-        scope,
-        checkedAt: at,
-      });
+    for (const { line, detail, pending } of collect(blocks)) {
+      const mark =
+        pending ??
+        outsidePendingMark({
+          id: randomUUID(),
+          request,
+          agent,
+          ...askedIn(line),
+          scope,
+          checkedAt: at,
+        });
       landResult(
         line,
         withResult(
@@ -227,15 +225,16 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
   });
 }
 
-/** Unskipped lines holding a walled chart, figure or chip that do not yet carry a matching kept-inside mark. */
+/** Unskipped lines holding a walled chart, figure or chip that may be settled as kept-inside. */
 export function walledLinesToSettle<L extends SelectedSentence>(
   lines: readonly L[],
   isSkipped: (line: L) => boolean,
   gate: WallGate,
   isStanding: (line: L, check: ClaimCheckAttributes) => boolean,
-): { line: L; detail: string | null }[] {
+  narrow?: SingleSentenceCheckScope,
+): { line: L; detail: string | null; pending?: ClaimCheckAttributes }[] {
   if (gate.seesAllDocuments) return [];
-  const out: { line: L; detail: string | null }[] = [];
+  const out: { line: L; detail: string | null; pending?: ClaimCheckAttributes }[] = [];
   for (const line of lines) {
     if (isSkipped(line)) continue;
     const folder = walledDetailOfLine(line, gate);
@@ -244,6 +243,12 @@ export function walledLinesToSettle<L extends SelectedSentence>(
     const marks: MarkedSentence[] = marksOfElement(line.element).filter(
       (mark) => mark.from < line.to && mark.to > line.from && askedOf(mark.check, line),
     );
+    const target = narrow ? findNarrowTarget(line, narrow) : undefined;
+    const pending = target
+      ? marks.find(({ check }) => check.id === target.pendingId && check.state === "checking")
+          ?.check
+      : undefined;
+    if (!pending && marks.some(({ check }) => hasVerdict(check))) continue;
     const already = marks.some(
       ({ check }) =>
         check.state === "not-checked" &&
@@ -251,7 +256,7 @@ export function walledLinesToSettle<L extends SelectedSentence>(
         check.detail === detail &&
         isStanding(line, check),
     );
-    if (!already) out.push({ line, detail });
+    if (!already || pending) out.push({ line, detail, ...(pending && { pending }) });
   }
   return out;
 }

@@ -5,6 +5,7 @@ import { chartHasBlockedValue } from "../../shared/chartWall";
 import { calculatedSources, labelledCitations } from "../../shared/figureRuns";
 import type { Translate } from "../../shared/locations";
 import type { CalculatedFigure, CalculatedFigureAttributes, CitationAttributes } from "../api";
+import { sourceTableWalledFolder, withheldAnalysisTableText } from "./analysisWall";
 import { createWallGate, gateCitation, isWallBlocked, type WallGate } from "./wallGate";
 import { keptInsideLabel, withheldDocumentLabel } from "./withheldLabel";
 
@@ -70,7 +71,7 @@ export function withheldChipText(
     : wording.withheldLabel(outcome.walledFolder ?? "");
 }
 
-/** Withheld-figure callback for named Note reads/writes behind a wall; undefined when open. */
+/** Withheld-figure and Analysis-table callback for named Note reads/writes behind a wall; undefined when open. */
 export function agentWithheldFigureFor(
   mindId: string,
   wall: AgentWallDeps,
@@ -78,7 +79,12 @@ export function agentWithheldFigureFor(
   t: Translate,
 ): ((element: Y.XmlElement) => string | null) | undefined {
   const writing = agentWallWritingFor(mindId, wall, documents, t);
-  return writing ? (element) => withheldFigureElement(element, writing.gate, writing) : undefined;
+  return writing
+    ? (element) =>
+        element.nodeName === "table"
+          ? withheldAnalysisTableText(element, writing.gate, writing)
+          : withheldFigureElement(element, writing.gate, writing)
+    : undefined;
 }
 
 /** What stands in for a comparison table row's Document name behind a wall; undefined when visible. */
@@ -175,15 +181,16 @@ export function citationsWalledFolder(
   return folder;
 }
 
-/** First blocked Folder name for a chart holding any value behind `gate`; null when open. */
+/** First blocked Folder name for a chart holding any value behind `gate` or drawn from a walled Analysis table; null when open. */
 export function chartWalledFolder(
   chart: ChartAttributes,
   gate: WallGate,
   doc: Y.Doc | null = null,
+  fragment: Y.XmlFragment | null = null,
 ): string | null {
   if (gate.seesAllDocuments) return null;
   let folder: string | null = null;
-  const blocked = chartHasBlockedValue(
+  const valueBlocked = chartHasBlockedValue(
     chart,
     (cite) => {
       const found = citationsWalledFolder([cite], gate);
@@ -198,15 +205,18 @@ export function chartWalledFolder(
       return true;
     },
   );
-  return blocked ? (folder ?? "") : null;
+  const sourceFolder = sourceTableWalledFolder(chart, gate, fragment);
+  if (sourceFolder !== null) folder = folder || sourceFolder;
+  return valueBlocked || sourceFolder !== null ? (folder ?? "") : null;
 }
 
-/** Whether `chart` holds at least one value cited or calculated from a Document behind `gate`. */
+/** Whether `chart` holds at least one value behind `gate` or draws from a walled Analysis table. */
 export const isChartBehindWall = (
   chart: ChartAttributes,
   gate: WallGate,
   doc: Y.Doc | null = null,
-): boolean => !gate.seesAllDocuments && chartWalledFolder(chart, gate, doc) !== null;
+  fragment: Y.XmlFragment | null = null,
+): boolean => !gate.seesAllDocuments && chartWalledFolder(chart, gate, doc, fragment) !== null;
 
 /** First blocked Folder name for a `CALCULATED_FIGURE_NODE` behind `gate`; null when open. */
 export function figureWalledFolder(element: Y.XmlElement, gate: WallGate): string | null {

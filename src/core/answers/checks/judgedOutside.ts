@@ -1333,13 +1333,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           gate,
           scope: scope.check.marked,
           reader: scope.reader,
+          narrow,
           content,
           readLines: (blocks) => {
             const note = noteReadOf(blocks);
             const resolvedBasis = resolvedIn(note, skipped);
             return {
               lines: note.lines,
-              isSkipped: (l: Line) => isLineSkipped(l, skipped, resolvedBasis),
+              isSkipped: (l: Line) => isLineSkipped(l, skipped, resolvedBasis, narrow),
             };
           },
           withResult: options.withResult,

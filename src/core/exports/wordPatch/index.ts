@@ -60,7 +60,7 @@ import {
   readBlocks,
   readInlineNodes,
 } from "../../mindText";
-import { replaceWalledCharts } from "../chartWall";
+import { replaceWalledChartsFor } from "../chartWall";
 import { withholdWalledTextFigures } from "../citations";
 import { DocxWriter } from "../docx";
 import { figureWithheldText } from "../figures";
@@ -354,13 +354,15 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   /** Every paragraph's text now, read once, so what reads it twice sees the same tokens. */
   const tokens = new Map<NodeJSON, Token[]>();
   const order: Written[] = [];
-  const readPatchBlock = (element: Y.XmlElement | undefined): Block[] => {
-    if (!element) return [];
-    const read = readBlock(element, options);
-    return figureWriting.gate && figureWriting.withheldLabel
-      ? replaceWalledCharts(read, figureWriting.gate, figureWriting.withheldLabel(""), element.doc)
-      : read;
-  };
+  const readPatchBlock = (element: Y.XmlElement | undefined): Block[] =>
+    element
+      ? replaceWalledChartsFor(
+          readBlock(element, options),
+          figureWriting,
+          element.doc,
+          input.blocks,
+        )
+      : [];
   const visit = (counterparts: readonly Counterpart[]) => {
     for (const counterpart of counterparts) {
       if (counterpart.kind === "paragraph") {

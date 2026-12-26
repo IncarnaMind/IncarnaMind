@@ -10,12 +10,18 @@ import type { Pictures } from "../../src/core/adapters";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
 import {
   ALL_SHARED_ID,
+  ANALYSIS_TABLE_ATTRIBUTE,
+  ANALYSIS_TABLE_NODE,
   CHART_NODE,
   CITATION_NODE,
+  CLAIM_CHECK_MARK,
+  type ClaimCheckAttributes,
   DOCUMENT_CHIP_NODE,
   type Document,
+  type RetainedFigureAnalysis,
 } from "../../src/core/api";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
+import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -181,10 +187,12 @@ function allDocxText(bytes: Uint8Array): string {
 async function createAgentWorld(language: "en" | "zh-CN") {
   let nextAction: ((agent: Agent) => Promise<void>) | null = null;
   let actionError: unknown = null;
+  let actionRan = false;
   const started = await setupCoreWithFiles(async (agent) => {
     const run = nextAction;
     nextAction = null;
     if (run) {
+      actionRan = true;
       try {
         await run(agent);
       } catch (error) {
@@ -216,8 +224,9 @@ async function createAgentWorld(language: "en" | "zh-CN") {
     action: (agent: Agent) => Promise<void>,
   ) => {
     actionError = null;
+    actionRan = false;
     nextAction = action;
-    await waitTurnEnded(
+    const ended = await waitTurnEnded(
       core,
       await core.askInNote({ mindId, words: "Inspect", pairingId }),
       events,
@@ -227,6 +236,8 @@ async function createAgentWorld(language: "en" | "zh-CN") {
       actionError = null;
       throw error;
     }
+    expect(actionRan).toBe(true);
+    expect(ended.state).toBe("landed");
   };
 
   const wallSecret = async () => {
@@ -715,6 +726,597 @@ describe("check_mind_yourself omits walled chart, figure and chip sentences and 
           expect(task).toContain("Secret Merger Ledger");
           expect(task).toContain("Vault Exposure Chart");
         });
+
+        // Wall turned off: normal check (again omitted) gives the previously kept-inside sentences again.
+        await core.updateLibraryGroup(vault.id, {
+          name: "Vault",
+          description: "",
+          keepInside: false,
+        });
+        await runAs(pairing.id, walledNote.mind.id, async (agent) => {
+          const task = JSON.stringify(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: walledNote.mind.id },
+            }),
+          );
+          expect(task).toContain("987,654");
+          expect(task).toContain("Secret Merger Ledger");
+          expect(task).toContain("Vault Exposure Chart");
+        });
+      } finally {
+        core.close();
+      }
+    },
+  );
+
+  it("preserves existing verdicts made before the wall across whole-Note, again, and multi-part checks", async () => {
+    const { core, pairing, secret, open, writeNote, runAs, wallSecret } =
+      await createAgentWorld("en");
+    try {
+      const baseCheck = (
+        id: string,
+        textValue: string,
+        state: "supported" | "contradicted",
+        extra: Partial<ClaimCheckAttributes> = {},
+      ): ClaimCheckAttributes => ({
+        id,
+        request: "req-before-wall",
+        action: "check-against-documents",
+        providerId: "scripted",
+        modelId: "scripted",
+        agent: null,
+        text: textValue,
+        state,
+        reason: null,
+        detail: null,
+        evidence: citationFor(secret, "Figure 987654."),
+        says: state === "contradicted" ? "Source differs." : null,
+        unsupported: null,
+        calculation: null,
+        excluded: [],
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        versions: [
+          { documentId: secret.id, contentHash: secret.contentHash ?? "" },
+          { documentId: open.id, contentHash: open.contentHash ?? "" },
+        ],
+        scope: { folderId: null, widened: true },
+        checkedAt: "2026-10-12T14:30:00.000Z",
+        ...extra,
+      });
+
+      const supportedMark = baseCheck("chk-sup", "Total reached $987,654 in Q1.", "supported");
+      const contradictedMark = baseCheck(
+        "chk-con",
+        "See \uFFFC for merger exposure.",
+        "contradicted",
+      );
+      const partText = "Merger reached $987,654 and berth held 12 ships.";
+      const partsMark = baseCheck("chk-parts", partText, "contradicted", {
+        parts: [
+          {
+            kind: "fact",
+            span: { start: 0, end: 23 },
+            verdict: "supported",
+            reason: null,
+            detail: null,
+            evidence: [citationFor(secret, "Figure 987654.")],
+            says: null,
+            unsupported: null,
+            calculation: null,
+            versions: [{ documentId: secret.id, contentHash: secret.contentHash ?? "" }],
+            excluded: [],
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+          },
+          {
+            kind: "fact",
+            span: { start: 28, end: partText.length },
+            verdict: "contradicted",
+            reason: null,
+            detail: null,
+            evidence: [citationFor(open, "Public berth holds 12 ships.")],
+            says: "Count differs.",
+            unsupported: null,
+            calculation: null,
+            versions: [{ documentId: open.id, contentHash: open.contentHash ?? "" }],
+            excluded: [],
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+          },
+        ],
+      });
+
+      const note = await writeNote("Pre-wall Verdicts", [
+        paragraph(
+          text("Total reached ", [{ type: CLAIM_CHECK_MARK, attrs: supportedMark }]),
+          figureFrom(secret, "$987,654", 987654, "fig-sup"),
+          text(" in Q1.", [{ type: CLAIM_CHECK_MARK, attrs: supportedMark }]),
+        ),
+        paragraph(
+          text("See ", [{ type: CLAIM_CHECK_MARK, attrs: contradictedMark }]),
+          chip(secret.id, secret.name),
+          text(" for merger exposure.", [{ type: CLAIM_CHECK_MARK, attrs: contradictedMark }]),
+        ),
+        paragraph(
+          text("Merger reached ", [{ type: CLAIM_CHECK_MARK, attrs: partsMark }]),
+          figureFrom(secret, "$987,654", 987654, "fig-parts"),
+          text(" and berth held 12 ships.", [{ type: CLAIM_CHECK_MARK, attrs: partsMark }]),
+        ),
+        paragraph(
+          text("Unchecked figure "),
+          figureFrom(secret, "$987,654", 987654, "fig-unchecked"),
+          text(" stays settled."),
+        ),
+        paragraph(text("Public berth holds 12 ships.")),
+      ]);
+
+      await wallSecret();
+
+      // Whole-Note check and check everything again: existing verdicts stay, walled lines still omitted.
+      for (const again of [false, true]) {
+        await runAs(pairing.id, note.mind.id, async (agent) => {
+          const payload = JSON.stringify(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: note.mind.id, ...(again && { again: true }) },
+            }),
+          );
+          expect(payload).not.toContain("987,654");
+          expect(payload).not.toContain("Secret Merger Ledger");
+          expect(payload).toContain("Public berth holds 12 ships.");
+        });
+        const byId = new Map(
+          checkedSentences(note.client.blocks).map(({ check }) => [check.id, check]),
+        );
+        expect(byId.get("chk-sup")?.state).toBe("supported");
+        expect(byId.get("chk-con")?.state).toBe("contradicted");
+        expect(byId.get("chk-parts")?.state).toBe("contradicted");
+        expect(byId.get("chk-parts")?.parts).toHaveLength(2);
+        const settled = checkedSentences(note.client.blocks).filter(
+          ({ check }) => check.state === "not-checked" && check.reason === "kept-inside",
+        );
+        expect(settled).toHaveLength(1);
+      }
+    } finally {
+      core.close();
+    }
+  });
+
+  it("narrow single-sentence check settles only the target and updates its own pending mark", async () => {
+    let nextAction: ((agent: Agent) => Promise<void>) | null = null;
+    let actionError: unknown = null;
+    let actionRan = false;
+    const { core } = await setupCoreWithFiles(async (agent) => {
+      const run = nextAction;
+      nextAction = null;
+      if (run) {
+        actionRan = true;
+        try {
+          await run(agent);
+        } catch (error) {
+          actionError = error;
+        }
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    try {
+      const sources = await createSourceFolder();
+      const [secret, open] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Secret Merger Ledger.md", "Figure 987654."),
+        await writeSourceFile(sources, "Berth Plan.md", "Public berth holds 12 ships."),
+      ]);
+      if (!secret || !open) throw new Error("missing Documents");
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.updateLibraryGroup(vault.id, {
+        name: "Vault",
+        description: "",
+        keepInside: true,
+      });
+      await core.assignDocumentGroup(secret.id, vault.id);
+
+      const mind = await core.createMind({ title: "Narrow Check" });
+      const client = await connectToMind(core, mind.id);
+      const openText = "Public berth holds 12 ships.";
+      const openBlockId = randomUUID();
+      const walledBlockId = randomUUID();
+      writeMind(client, [
+        { type: "paragraph", attrs: { id: openBlockId }, content: [text(openText)] },
+        {
+          type: "paragraph",
+          attrs: { id: walledBlockId },
+          content: [
+            text("Merger reached "),
+            figureFrom(secret, "$987,654", 987654, "fig-narrow-1"),
+            text(" in Q1."),
+          ],
+        },
+        paragraph(text("See "), chip(secret.id, secret.name), text(" for details.")),
+      ]);
+      await client.settled();
+
+      // 1. Narrow check on the open sentence: neither walled sentence is settled.
+      actionRan = false;
+      nextAction = async (agent) => {
+        const res = JSON.stringify(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        expect(res).toContain(openText);
+        expect(res).not.toContain("987,654");
+        expect(res).not.toContain("Secret Merger Ledger");
+      };
+      await core.checkSentences({
+        requestId: "req-narrow-open",
+        mindId: mind.id,
+        action: "check-against-documents",
+        from: { blockId: openBlockId, offset: 0 },
+        to: { blockId: openBlockId, offset: openText.length },
+      });
+      if (actionError) throw actionError;
+      expect(actionRan).toBe(true);
+      expect(
+        checkedSentences(client.blocks).filter(
+          ({ check }) => check.state === "not-checked" && check.reason === "kept-inside",
+        ),
+      ).toHaveLength(0);
+
+      // 2. Narrow check on the first walled sentence: updates its own pending mark (same id and request) and does not settle the second walled sentence.
+      let pendingMarkId: string | undefined;
+      actionRan = false;
+      nextAction = async (agent) => {
+        const pending = checkedSentences(client.blocks).find(
+          ({ check }) => check.request === "req-narrow-walled" && check.state === "checking",
+        );
+        pendingMarkId = pending?.check.id;
+        const res = JSON.stringify(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        expect(res).not.toContain("987,654");
+      };
+      await core.checkSentences({
+        requestId: "req-narrow-walled",
+        mindId: mind.id,
+        action: "check-against-documents",
+        from: { blockId: walledBlockId, offset: 0 },
+        to: { blockId: walledBlockId, offset: 10 },
+      });
+      if (actionError) throw actionError;
+      expect(actionRan).toBe(true);
+      expect(pendingMarkId).toBeDefined();
+      const afterMarks = checkedSentences(client.blocks);
+      expect(afterMarks.filter(({ check }) => check.state === "checking")).toHaveLength(0);
+      const settledWalled = afterMarks.filter(
+        ({ check }) => check.state === "not-checked" && check.reason === "kept-inside",
+      );
+      expect(settledWalled).toHaveLength(1);
+      expect(settledWalled[0]?.check.id).toBe(pendingMarkId);
+      expect(settledWalled[0]?.check.request).toBe("req-narrow-walled");
+      expect(settledWalled[0]?.check.detail).toBe("Vault");
+    } finally {
+      core.close();
+    }
+  });
+});
+
+describe("walled charts inside table cells, quotes and lists, and walled Analysis tables", {
+  timeout: 60_000,
+}, () => {
+  it.each([
+    { language: "en" as const, label: "Kept inside its Folder", kept: "Kept inside Vault" },
+    { language: "zh-CN" as const, label: "仅在所在文件夹内使用", kept: "仅在“Vault”内使用" },
+  ])(
+    "withholds nested charts and Analysis tables + source-table charts across files, AI copy and check records ($language)",
+    async ({ language, label, kept }) => {
+      await buildAgentShim();
+      const { printed, printer } = fakePrinter();
+      let drawnCharts = 0;
+      const pictures: Pictures = {
+        png: async () => {
+          drawnCharts += 1;
+          return PNG;
+        },
+      };
+      const { core } = await startAgentsCore(checkingModel({}), { printer, pictures });
+      try {
+        await core.updateSettings({ user: { language } });
+        await core.setAgentsEnabled(true);
+        const sources = await createSourceFolder();
+        const [secret, open] = await addAndProcess(core, [
+          await writeSourceFile(sources, "Secret Merger Ledger.md", "Figure 987654."),
+          await writeSourceFile(sources, "Berth Plan.md", "Figure 12345."),
+        ]);
+        if (!secret || !open) throw new Error("missing Documents");
+
+        const binding = { id: "run-walled-1", table: { result: "exposure" } };
+        const analysisTableId = "tbl-analysis-walled";
+        const run: RetainedFigureAnalysis = {
+          id: binding.id,
+          language: "python",
+          title: "Merger Exposure Analysis",
+          code: "return 987654",
+          codeSha256: "a".repeat(64),
+          ranAt: "2026-10-12T14:30:00.000Z",
+          inputs: [
+            {
+              kind: "range",
+              name: "ledger",
+              sha256: "b".repeat(64),
+              range: "A1:B2",
+              rows: 1,
+              columns: 2,
+              rowCount: 1,
+              cut: false,
+              citation: citationFor(secret, "Figure 987654."),
+            },
+          ],
+          versions: null,
+          values: [],
+          tables: [
+            {
+              key: binding.table,
+              label: "Exposure by deal",
+              table: {
+                columns: ["Deal", "Amount"],
+                rows: [["Project Vault", 987654]],
+                rowCount: 1,
+                columnCount: 2,
+              },
+              columns: [],
+            },
+          ],
+        };
+
+        const chartFromAnalysisTable: JSONContent = {
+          type: CHART_NODE,
+          attrs: {
+            id: randomUUID(),
+            kind: "bar",
+            title: "Chart From Analysis",
+            source: { kind: "table", blockId: analysisTableId },
+            data: {
+              labelHeading: "Deal",
+              series: ["Amount"],
+              rows: [
+                {
+                  label: "Project Vault",
+                  values: [
+                    {
+                      shown: "$987,654",
+                      value: 987654,
+                      unit: { kind: "currency", code: "USD" },
+                      scale: 1,
+                      fromAnalysis: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+
+        const nestedBlocks: JSONContent[] = [
+          paragraph(text("Open cite."), {
+            type: CITATION_NODE,
+            attrs: citationFor(open, "Figure 12345."),
+          }),
+          // Chart in a table cell
+          {
+            type: "table",
+            attrs: { id: randomUUID() },
+            content: [
+              {
+                type: "tableRow",
+                content: [{ type: "tableCell", content: [walledChartNode(secret, open)] }],
+              },
+            ],
+          },
+          // Chart in a quote
+          { type: "blockquote", content: [walledChartNode(secret, open)] },
+          // Chart in a list
+          {
+            type: "bulletList",
+            content: [{ type: "listItem", content: [walledChartNode(secret, open)] }],
+          },
+          // Analysis table bound to walled run + chart drawn from that Analysis table
+          paragraph(text("Exposure summary "), {
+            type: ANALYSIS_TABLE_NODE,
+            attrs: { [ANALYSIS_TABLE_ATTRIBUTE]: binding },
+          }),
+          {
+            type: "table",
+            attrs: { id: analysisTableId, [ANALYSIS_TABLE_ATTRIBUTE]: binding },
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  { type: "tableHeader", content: [paragraph(text("Deal"))] },
+                  { type: "tableHeader", content: [paragraph(text("Amount"))] },
+                ],
+              },
+              {
+                type: "tableRow",
+                content: [
+                  { type: "tableCell", content: [paragraph(text("Project Vault"))] },
+                  {
+                    type: "tableCell",
+                    content: [
+                      paragraph(
+                        text("$987,654", [
+                          {
+                            type: CLAIM_CHECK_MARK,
+                            attrs: {
+                              id: "chk-analysis-cell",
+                              request: "req-analysis-cell",
+                              action: "check-against-documents",
+                              providerId: "scripted",
+                              modelId: "scripted",
+                              agent: null,
+                              state: "supported",
+                              reason: null,
+                              detail: null,
+                              text: "$987,654",
+                              evidence: citationFor(open, "Figure 12345."),
+                              says: null,
+                              unsupported: null,
+                              calculation: null,
+                              scope: { folderId: null, widened: true },
+                              versions: [
+                                { documentId: open.id, contentHash: open.contentHash ?? "" },
+                              ],
+                              excluded: [],
+                              checkedAt: "2026-10-12T14:30:00.000Z",
+                            },
+                          },
+                        ]),
+                      ),
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          chartFromAnalysisTable,
+        ];
+
+        const makeNote = async (title: string, folderId?: string) => {
+          const mind = await core.createMind({ title, ...(folderId ? { folderId } : {}) });
+          const client = await connectToMind(core, mind.id);
+          client.doc.transact(() => {
+            installFigureRuns(client.doc, [run]);
+          });
+          writeMind(client, nestedBlocks);
+          await client.settled();
+          return { mind, client };
+        };
+
+        const openNote = await makeNote("Open Nested");
+        const connected = await core.connectAgent({
+          name: "NestedReader",
+          folderIds: [ALL_SHARED_ID],
+          propose: false,
+        });
+        const agent = await connectLegacyAgent(connected.launch);
+        try {
+          // Wall off: everything appears in exports and AI copy.
+          const openMd = decode(
+            (await core.exportMind(openNote.mind.id, { format: "markdown" })).data,
+          );
+          expect(openMd).toContain("Project Vault");
+          expect(openMd).toContain("987,654");
+          expect(openMd).toContain("Chart From Analysis");
+          const openCopy = JSON.stringify(
+            await agent.callTool({ name: "read_mind", arguments: { mindId: openNote.mind.id } }),
+          );
+          expect(openCopy).toContain("Project Vault");
+          expect(openCopy).toContain("987,654");
+
+          // Wall on, Note outside Vault
+          const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+          await core.updateLibraryGroup(vault.id, {
+            name: "Vault",
+            description: "",
+            keepInside: true,
+          });
+          await core.assignDocumentGroup(secret.id, vault.id);
+
+          drawnCharts = 0;
+
+          // Exported files: Word, Markdown, HTML, PDF, share-page
+          const docxExp = await core.exportMind(openNote.mind.id, { format: "docx" });
+          const docxXml = allDocxText(docxExp.data);
+          expect(docxXml).toContain(label);
+          expect(docxXml).not.toContain("987,654");
+          expect(docxXml).not.toContain("Project Vault");
+          expect(docxXml).not.toContain("Chart From Analysis");
+          expect(docxXml).not.toContain("Secret Merger Ledger");
+          expect(docxXml).not.toContain("Vault");
+
+          const mdExp = await core.exportMind(openNote.mind.id, { format: "markdown" });
+          const mdText = decode(mdExp.data);
+          expect(mdText).toContain(label);
+          expect(mdText).not.toContain("987,654");
+          expect(mdText).not.toContain("Project Vault");
+          expect(mdText).not.toContain("Chart From Analysis");
+          expect(mdText).not.toContain("```chart");
+
+          const htmlExp = await core.exportMind(openNote.mind.id, { format: "html" });
+          const htmlText = decode(htmlExp.data);
+          expect(htmlText).toContain(label);
+          expect(htmlText).not.toContain("987,654");
+          expect(htmlText).not.toContain("Project Vault");
+          expect(htmlText).not.toContain("Chart From Analysis");
+
+          await core.exportMind(openNote.mind.id, { format: "pdf" });
+          const pdfHtml = `${printed.at(-1)?.body ?? ""}\n${(printed.at(-1)?.notes ?? []).join("\n")}`;
+          expect(pdfHtml).toContain(label);
+          expect(pdfHtml).not.toContain("987,654");
+          expect(pdfHtml).not.toContain("Project Vault");
+          expect(pdfHtml).not.toContain("Chart From Analysis");
+
+          const shareExp = await core.exportMind(openNote.mind.id, {
+            format: "share-page",
+            citationCards: true,
+          });
+          const shareHtml = decode(shareExp.data);
+          expect(shareHtml).toContain(label);
+          expect(shareHtml).not.toContain("987,654");
+          expect(shareHtml).not.toContain("Project Vault");
+          expect(shareHtml).not.toContain("Chart From Analysis");
+
+          expect(drawnCharts).toBe(0);
+
+          // AI's copy: plain read_mind AND named read_mind
+          const walledPlain = JSON.stringify(
+            await agent.callTool({ name: "read_mind", arguments: { mindId: openNote.mind.id } }),
+          );
+          expect(walledPlain).toContain(kept);
+          expect(walledPlain).not.toContain("987,654");
+          expect(walledPlain).not.toContain("Project Vault");
+          expect(walledPlain).not.toContain("Secret Merger Ledger");
+
+          const walledNamed = JSON.stringify(
+            await agent.callTool({
+              name: "read_mind",
+              arguments: { mindId: openNote.mind.id, named: true },
+            }),
+          );
+          expect(walledNamed).toContain(kept);
+          expect(walledNamed).not.toContain("987,654");
+          expect(walledNamed).not.toContain("Project Vault");
+          expect(walledNamed).not.toContain("Secret Merger Ledger");
+
+          // Check record (CSV and PDF): walled Analysis table & source-table chart withheld
+          const recSaved = await core.saveCheckRecord(openNote.mind.id);
+          expect(recSaved.status).toBe("saved");
+          const recHtml = `${printed.at(-1)?.body ?? ""}\n${(printed.at(-1)?.notes ?? []).join("\n")}`;
+          let recCsv = "";
+          if (recSaved.status === "saved") {
+            const csvPath = recSaved.file.path.replace(/\.pdf$/i, ".csv");
+            recCsv = await readFile(csvPath, "utf8");
+            await rm(recSaved.file.path, { force: true });
+            await rm(csvPath, { force: true });
+          }
+          expect(recHtml).toContain(label);
+          expect(recHtml).not.toContain("987,654");
+          expect(recHtml).not.toContain("Project Vault");
+          expect(recHtml).not.toContain("Chart From Analysis");
+          expect(recCsv).toContain(label);
+          expect(recCsv).not.toContain("987,654");
+          expect(recCsv).not.toContain("Project Vault");
+
+          // Wall on, Note inside Vault: nothing withheld.
+          const insideNote = await makeNote("Inside Nested", vault.id);
+          const insideMd = decode(
+            (await core.exportMind(insideNote.mind.id, { format: "markdown" })).data,
+          );
+          expect(insideMd).toContain("Project Vault");
+          expect(insideMd).toContain("987,654");
+          expect(insideMd).toContain("Chart From Analysis");
+          expect(insideMd).not.toContain(label);
+        } finally {
+          await agent.close();
+        }
       } finally {
         core.close();
       }

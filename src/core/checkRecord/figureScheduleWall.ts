@@ -7,6 +7,7 @@ import {
   type CitationAttributes,
   type FigureScheduleRow,
 } from "../api";
+import { analysisTableWalledFolder } from "./analysisWall";
 import { evaluateWall, type WallGate } from "./wallGate";
 import { isChartBehindWall } from "./wallWording";
 import { withheldDocumentLabel } from "./withheldLabel";
@@ -22,21 +23,36 @@ export type RecordFigureRow = FigureScheduleRow & {
   withheldChart?: string;
 };
 
-/** Block ids of charts in `fragment` holding at least one value behind `gate`. */
-export function walledChartIdsIn(fragment: Y.XmlFragment, gate: WallGate): ReadonlySet<string> {
-  const ids = new Set<string>();
-  if (gate.seesAllDocuments) return ids;
+export interface WalledScheduleBlocks {
+  readonly charts: ReadonlySet<string>;
+  readonly analysisTables: ReadonlySet<string>;
+}
+
+/** Block ids of charts and Analysis tables in `fragment` behind `gate`. */
+export function walledScheduleBlocksIn(
+  fragment: Y.XmlFragment,
+  gate: WallGate,
+): WalledScheduleBlocks {
+  const charts = new Set<string>();
+  const analysisTables = new Set<string>();
+  if (gate.seesAllDocuments) return { charts, analysisTables };
   const visit = (node: Y.XmlElement) => {
     if (node.nodeName === CHART_NODE) {
       const id = node.getAttribute(BLOCK_ID_ATTRIBUTE);
       if (
         typeof id === "string" &&
         id !== "" &&
-        isChartBehindWall(readChart(node.getAttributes()), gate, fragment.doc)
+        isChartBehindWall(readChart(node.getAttributes()), gate, fragment.doc, fragment)
       ) {
-        ids.add(id);
+        charts.add(id);
       }
       return;
+    }
+    if (node.nodeName === "table") {
+      const id = node.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (typeof id === "string" && id !== "" && analysisTableWalledFolder(node, gate) !== null) {
+        analysisTables.add(id);
+      }
     }
     for (const child of node.toArray()) {
       if (child instanceof Y.XmlElement) visit(child);
@@ -45,7 +61,18 @@ export function walledChartIdsIn(fragment: Y.XmlFragment, gate: WallGate): Reado
   for (const child of fragment.toArray()) {
     if (child instanceof Y.XmlElement) visit(child);
   }
-  return ids;
+  return { charts, analysisTables };
+}
+
+function analysisTableIdOf(rowId: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(rowId);
+    return Array.isArray(parsed) && parsed[0] === "analysis-table" && typeof parsed[1] === "string"
+      ? parsed[1]
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -58,7 +85,7 @@ export function gateFigureScheduleRow(
   gate: WallGate,
   reach: ReadonlySet<string> | null | undefined,
   t: Translate,
-  walledChartIds?: ReadonlySet<string>,
+  walled?: WalledScheduleBlocks,
 ): RecordFigureRow {
   const candidates: { citation: Partial<CitationAttributes> }[] = [];
   const push = (citation: Partial<CitationAttributes> | null | undefined) => {
@@ -85,11 +112,13 @@ export function gateFigureScheduleRow(
   }
   for (const citation of row.analysisRecord?.citations ?? []) push(citation);
 
-  const chartBlocked =
-    row.locator.kind === "chart" && (walledChartIds?.has(row.locator.blockId) ?? false);
+  const analysisTableId = row.analysisTable ? analysisTableIdOf(row.id) : null;
+  const blockBlocked =
+    (row.locator.kind === "chart" && (walled?.charts.has(row.locator.blockId) ?? false)) ||
+    (analysisTableId !== null && (walled?.analysisTables.has(analysisTableId) ?? false));
   const wall = evaluateWall(candidates, gate);
   const blocked =
-    chartBlocked ||
+    blockBlocked ||
     wall.candidatesBlocked ||
     wall.walledFolders.size > 0 ||
     wall.hasOutsideReach ||
@@ -97,13 +126,13 @@ export function gateFigureScheduleRow(
   if (!blocked) return row;
 
   const withheldDocument =
-    reach == null && (chartBlocked || wall.walledFolders.size > 0)
+    reach == null && (blockBlocked || wall.walledFolders.size > 0)
       ? withheldDocumentLabel(t)
       : null;
 
   return {
     ...row,
-    ...(chartBlocked && { label: "", context: "", withheldChart: withheldDocumentLabel(t) }),
+    ...(blockBlocked && { label: "", context: "", withheldChart: withheldDocumentLabel(t) }),
     source: null,
     sourceInput: null,
     sourceValue: null,
