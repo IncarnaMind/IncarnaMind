@@ -3216,8 +3216,10 @@ export async function pointAndClick(
   // person looks again, and aims where the element now is.
   const now = await target.boundingBox();
   if (now && (Math.abs(now.x + aim.x - x) > 1 || Math.abs(now.y + aim.y - y) > 1)) {
-    x = now.x + aim.x;
-    y = now.y + aim.y;
+    const shownNow = await shownMiddle(target);
+    if (!shownNow) throw new Error(`The element scrolled out of view while aiming: ${target}`);
+    x = now.x + shownNow.x;
+    y = now.y + shownNow.y;
     await window.mouse.move(x, y, { steps: 4 });
   }
   for (const key of modifiers) await window.keyboard.down(key);
