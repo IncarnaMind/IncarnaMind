@@ -17,7 +17,7 @@ import {
 import { createLibraryCopiesAdapter } from "../../src/main/libraryCopyStore";
 import { SECRETS_FILE } from "../../src/main/secretsFile";
 import { migrateOffThread } from "../../src/main/storageStart";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
@@ -131,6 +131,21 @@ describe("a copy of the Library's database", () => {
     expect(newestGoodCopy(dataDir)).toMatchObject({ madeAt: "2026-12-21T18:40:12.000Z" });
   });
 
+  it("neither offers an empty copy nor replaces a good copy with an empty database", async () => {
+    const dataDir = await library("Harbour");
+    expect(makeLibraryCopy(dataDir, { now: new Date("2026-12-23T18:40:12Z") }).outcome).toBe(
+      "made",
+    );
+    const [good] = libraryCopiesIn(dataDir);
+    await writeFile(join(dataDir, COPIES_FOLDER, "incarnamind-2026-12-24T184012Z.db"), "");
+    expect(newestGoodCopy(dataDir)).toEqual(good);
+    await writeFile(join(dataDir, DATABASE_FILE), "");
+    expect(makeLibraryCopy(dataDir, { now: new Date("2026-12-25T18:40:12Z") }).outcome).not.toBe(
+      "made",
+    );
+    expect(newestGoodCopy(dataDir)).toEqual(good);
+  });
+
   it("is made and looked for on a worker thread", async () => {
     const dataDir = await library("Harbour");
     const { store } = createLibraryCopiesAdapter(dataDir, quiet);
@@ -215,6 +230,29 @@ describe("restoring a copy", () => {
     );
     expect(lost).toEqual([]);
     expect(await titles(aside)).toEqual(["Harbour", "Written since"]);
+  });
+
+  it("gives a deleted Note its full time again when a copy comes back", async () => {
+    const dataDir = await createTempDataFolder();
+    const clock = manualClock();
+    const core = startCore(dataDir, { now: clock.now });
+    const mind = await core.createMind({ title: "Restored report" });
+    await core.deleteMind(mind.id);
+    expect(makeLibraryCopy(dataDir).outcome).toBe("made");
+    const [copy] = libraryCopiesIn(dataDir);
+    if (!copy) throw new Error("No copy.");
+    await core.restore([{ kind: "mind", id: mind.id }]);
+    await core.close();
+    clock.advance(31 * 24 * 60 * 60 * 1000);
+    restoreLibraryCopy(dataDir, copy, clock.now());
+    const restored = startCore(dataDir, { now: clock.now });
+    try {
+      expect((await restored.listDeleted()).map((item) => item.id)).toContain(mind.id);
+      await restored.restore([{ kind: "mind", id: mind.id }]);
+      expect((await restored.listMinds()).map((item) => item.id)).toContain(mind.id);
+    } finally {
+      await restored.close();
+    }
   });
 
   it("leaves everything as it was when the copy can't be read", async () => {

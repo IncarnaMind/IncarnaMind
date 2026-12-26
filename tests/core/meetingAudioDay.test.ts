@@ -4,10 +4,14 @@
  * clock the test moves.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
 import { MEETING_AUDIO_KEPT_MS } from "../../src/core/api";
-import { meetingFolder } from "../../src/core/meetings/audioFiles";
-import { createTempDataFolder } from "../helpers/core";
+import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
+import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
+import { openDatabase } from "../../src/core/storage";
+import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { transcribingCore, until } from "../helpers/transcription";
@@ -64,3 +68,57 @@ test("the audio goes a day after Stop, and the Transcript and the notes stay", a
   expect(notes).toContain("Budget agreed.");
   core.close();
 });
+
+test("an ordinary interrupted recording loses its audio a day after its last stretch", async () => {
+  const dataDir = await createTempDataFolder();
+  const clock = manualClock();
+  const capture = createFakeCapture({ now: () => clock.now().getTime() });
+  const first = startCore(dataDir, { now: clock.now, audioCapture: capture });
+  await first.updateSettings({ device: { meetingNoticeAccepted: true } });
+  const meeting = await first.createMeeting();
+  await first.startMeeting({ meetingId: meeting.id, systemAudio: false });
+  for (let tick = 0; tick < 20; tick++) {
+    clock.advance(500);
+    capture.push("microphone", 500);
+  }
+  expect(listParts(meetingFolder(dataDir, meeting.id))).not.toHaveLength(0);
+  clock.advance(MEETING_AUDIO_KEPT_MS + MINUTE);
+  const next = startCore(dataDir, { now: clock.now });
+  try {
+    expect(listParts(meetingFolder(dataDir, meeting.id))).toHaveLength(0);
+  } finally {
+    await next.close();
+    await first.close();
+  }
+});
+
+test.each([1, 48])(
+  "a future audio deadline %i hours away is compared with the last stretch",
+  async (hours) => {
+    const dataDir = await createTempDataFolder();
+    const clock = manualClock();
+    const capture = createFakeCapture({ now: () => clock.now().getTime() });
+    const core = startCore(dataDir, { now: clock.now, audioCapture: capture });
+    await core.updateSettings({ device: { meetingNoticeAccepted: true } });
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id, systemAudio: false });
+    for (let tick = 0; tick < 20; tick++) {
+      clock.advance(500);
+      capture.push("microphone", 500);
+    }
+    const stored = new Date(clock.now().getTime() + hours * 60 * 60 * 1000).toISOString();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run("UPDATE meetings SET audio_expires_at = ? WHERE id = ?", [stored, meeting.id]);
+    db.close();
+    try {
+      const stopped = await core.stopMeeting(meeting.id);
+      expect(stopped.audio.expiresAt).toBe(
+        new Date(
+          clock.now().getTime() + Math.max(hours * 60 * 60 * 1000, MEETING_AUDIO_KEPT_MS),
+        ).toISOString(),
+      );
+    } finally {
+      await core.close();
+    }
+  },
+);

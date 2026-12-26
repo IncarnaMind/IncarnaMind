@@ -3,7 +3,12 @@ import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import { DATABASE_FILE } from "../core/core/types";
 import { heldByAnotherProcess, migrations } from "../core/storage";
-import { assertLibraryThere } from "./libraryAside";
+import {
+  assertLibraryThere,
+  finishLibraryRestore,
+  LibraryGoneError,
+  RestorePendingError,
+} from "./libraryAside";
 import type { MigrationMessage } from "./migrationWorker";
 import startMigrationWorker from "./migrationWorker?nodeWorker";
 
@@ -27,6 +32,14 @@ export class DatabaseHeldError extends Error {
   }
 }
 
+export function storageFailure(error: unknown): unknown {
+  return error instanceof DatabaseHeldError ||
+    error instanceof LibraryGoneError ||
+    error instanceof RestorePendingError
+    ? error
+    : undefined;
+}
+
 /**
  * Brings the content database in `dataDir` up to date on a worker thread, so a first start's
  * migrations, or an update's, leave the main thread free for the window (#2104). Resolves with
@@ -44,6 +57,11 @@ export async function migrateOffThread(
   start: (options: { name: string; workerData: { file: string } }) => MigrationThread = (options) =>
     startMigrationWorker(options),
 ): Promise<"current" | "migrated"> {
+  try {
+    finishLibraryRestore(dataDir);
+  } catch (error) {
+    throw new RestorePendingError(error);
+  }
   assertLibraryThere(dataDir);
   const file = join(dataDir, DATABASE_FILE);
   if (recordsEveryMigration(file)) {

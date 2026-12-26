@@ -27,7 +27,6 @@ import type { CoreHostHooks } from "./coreHost";
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { notifyAnotherCopyInDev } from "./instanceNotice";
 import { updateRecoveryId } from "./instanceUpdate";
-import { LibraryGoneError } from "./libraryAside";
 import { startLogging } from "./logging";
 import { openedAtLogin, usesSystemLoginItems } from "./loginItemStart";
 import { whenPageLoaded } from "./pageLoaded";
@@ -43,7 +42,7 @@ import {
   startAgainIfStalled,
 } from "./startDuringQuit";
 import { serveStoppingItems } from "./stoppingItems";
-import { DatabaseHeldError, migrateOffThread } from "./storageStart";
+import { migrateOffThread, storageFailure } from "./storageStart";
 import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
@@ -574,9 +573,7 @@ app.whenReady().then(async () => {
     () => undefined,
     (error: unknown) => {
       logger.exception("storage.migrateOffThreadFailed", error);
-      return error instanceof DatabaseHeldError || error instanceof LibraryGoneError
-        ? error
-        : undefined;
+      return storageFailure(error);
     },
   );
   startAppearance(app.getPath("userData"));
