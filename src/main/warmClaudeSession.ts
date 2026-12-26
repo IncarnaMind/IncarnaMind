@@ -386,6 +386,27 @@ export function createWarmClaudePool(
         stopGraceTimer = undefined;
       }
     };
+    const finishGracefulStop = (): Record<string, unknown> | undefined => {
+      if (
+        !gracefullyStopping ||
+        !interruptConfirmed ||
+        expectedPromptResults === null ||
+        promptResultsReceived !== expectedPromptResults ||
+        untaken.length > 0
+      ) {
+        return undefined;
+      }
+      clearStopGrace();
+      gracefullyStopped = true;
+      return (
+        lastStopResult ?? {
+          type: "result",
+          subtype: "error_during_execution",
+          is_error: true,
+          result: "",
+        }
+      );
+    };
     const abortReason = () =>
       request.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
     const onRequestAbort = () => {
@@ -407,7 +428,6 @@ export function createWarmClaudePool(
       }
       gracefullyStopping = true;
       held.length = 0;
-      untaken.length = 0;
       clearTimeout(settling);
       settling = undefined;
       const reqId = `interrupt-${++entry.nextRequestId}`;
@@ -513,7 +533,7 @@ export function createWarmClaudePool(
                 control.subtype !== "success" ||
                 hasStillQueued ||
                 queueUnconfirmed ||
-                cancelledCount > untakenCountOnStop ||
+                cancelledCount > untaken.length ||
                 expected < 0 ||
                 promptResultsReceived > expected
               ) {
@@ -522,21 +542,10 @@ export function createWarmClaudePool(
                 hardStop.abort(abortReason());
                 return undefined;
               }
+              if (cancelledCount > 0) untaken.splice(untaken.length - cancelledCount);
               interruptConfirmed = true;
               expectedPromptResults = expected;
-              if (promptResultsReceived === expected) {
-                clearStopGrace();
-                gracefullyStopped = true;
-                return (
-                  lastStopResult ?? {
-                    type: "result",
-                    subtype: "error_during_execution",
-                    is_error: true,
-                    result: "",
-                  }
-                );
-              }
-              return undefined;
+              return finishGracefulStop();
             }
             if (control.request_id === "models" && !initDone) {
               const answer = tookHook(control);
@@ -603,6 +612,7 @@ export function createWarmClaudePool(
                 settling = undefined;
               }
               own.taken?.(id);
+              return finishGracefulStop();
             }
             return undefined;
           }
@@ -688,12 +698,7 @@ export function createWarmClaudePool(
                 hardStop.abort(abortReason());
                 return undefined;
               }
-              if (promptResultsReceived === expectedPromptResults) {
-                clearStopGrace();
-                gracefullyStopped = true;
-                return msg;
-              }
-              return undefined;
+              return finishGracefulStop();
             }
             if (!promptTaken && isTaskNotification) return undefined;
             if (!promptTaken) {
