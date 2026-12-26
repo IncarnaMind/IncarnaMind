@@ -42,6 +42,12 @@ describe("a file the User corrects and sends", () => {
     await buildAgentShim();
   }, 60_000);
 
+  test("Undo keeps another program's suggestion out of the window history", async () => {
+    const { steps, faults } = await walkWordFile(14552028);
+    expect(steps).toContain("a suggestion");
+    expect(faults).toEqual([]);
+  }, 30_000);
+
   // protects=a Word file corrected in any order holds the User's corrections and nothing else that is new, everyone's changes under their own name, no old total, and opens (#5189); fails_when=a part, change or comment is lost or changed, a total is old without a word, the text read again isn't the Note's, or Undo or Reject All doesn't give the first text
   test("Word", { timeout: TIMEOUT }, async () => {
     const bad: string[] = [];

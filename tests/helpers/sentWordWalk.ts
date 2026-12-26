@@ -24,6 +24,7 @@ import {
   outOfDateProposals,
   pendingProposals,
   proposalRequestOf,
+  resolveProposals,
 } from "../../src/shared/proposals";
 import { optionsWith } from "./agentChanges";
 import { createTempDataFolder, startCore } from "./core";
@@ -242,6 +243,7 @@ export class WordWalk {
   /** Another person's change was decided, which leaves no trace to go back by. */
   private decidedTheirs = false;
   private theirs: string[] = [];
+  private agentRequests = new Set<string>();
   /** Who made the changes and comments of the file this Note was made from. */
   private readonly people: Set<string>;
 
@@ -291,6 +293,7 @@ export class WordWalk {
       bytesNamed(this.original, each),
     );
     this.mindId = mindId;
+    this.agentRequests.clear();
     this.client = client;
     this.listen();
     this.first = paragraphsByFigure(blocksOf(client));
@@ -483,16 +486,18 @@ export class WordWalk {
     if (note.paragraphs.length === 0) return;
     const change = changeOf(note);
     if (!change) return;
+    const request = crypto.randomUUID();
     doc.transact(() => {
       try {
         proposeNamed(blocks, note, [change], {
           ...optionsWith(() => crypto.randomUUID()),
-          request: crypto.randomUUID(),
+          request,
         });
+        this.agentRequests.add(request);
       } catch (error) {
         if (!(error instanceof ChangeRefused || error instanceof HeldParagraph)) throw error;
       }
-    });
+    }, "agent");
   }
 
   async step() {
@@ -772,6 +777,17 @@ export class WordWalk {
   async undoneWhole() {
     if (this.restarted) return;
     while (this.undo.undoStack.length > 0) this.undo.undo();
+    await this.client.settled();
+    // Another program's suggestions are not in this window's Undo history.
+    this.client.doc.transact(
+      () =>
+        resolveProposals(
+          this.client.blocks,
+          (ref) => this.agentRequests.has(ref.request),
+          "reject",
+        ),
+      "agent",
+    );
     await this.client.settled();
     const { data } = await this.core.exportMind(this.mindId, { format: "docx" });
     const now = unzip(data);
