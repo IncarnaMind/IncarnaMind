@@ -249,7 +249,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     await act(async () => {
       setLanguage("zh-CN");
     });
-    expect(line()?.textContent).toBe("Claude Code 只拿到了这个对话较近的消息。");
+    expect(line()?.textContent).toBe("Claude Code 只有这个对话较近的消息。");
   });
 
   // protects=the live timeline starts open and groups ten Documents into one expandable row; fails_when=steps start closed, duplicate a long Document, or show percentages

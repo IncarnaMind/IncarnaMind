@@ -70,7 +70,7 @@ export const messages = {
   "figures.foot.ofNot": "{of} 等于 {value}，这里写的是 {total}",
   "figures.foot.omitted": "来源中还有一行“{rows}”，此表中没有。",
   "figures.foot.omitted.many": "来源中还有“{rows}”这几行，此表中没有。",
-  "figures.foot.onWrongRow": "它依据的一行已标记有误。",
+  "figures.foot.onWrongRow": "所依据的一行已标记有误。",
   "figures.foot.rows": "上面各行相加为 {value}",
   "figures.foot.rowsNotTotal": "上面各行相加为 {value}，合计写的是 {total}",
   "figures.foot.separator": "；",

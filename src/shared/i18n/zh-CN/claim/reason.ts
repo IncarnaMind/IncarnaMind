@@ -71,7 +71,7 @@ export const messages = {
   "claim.reason.two-readings.unknown": "这里的数字有多种读法，所以未核对。",
   "claim.reason.unread": "不显示结论：模型没有读取你的文档。",
   "claim.reason.unsure-word": "无法核对这段引文：“{detail}”识别自扫描件或图片，请对照原件核对。",
-  "claim.reason.unsure-word.unnamed": "无法核对这段引文：它识别自扫描件或图片，请对照原件核对。",
+  "claim.reason.unsure-word.unnamed": "无法核对这段引文：识别自扫描件或图片，请对照原件核对。",
   "claim.reason.workbook-changed": "工作簿现在已得不出这个数：请重新提问，按现在的内容再算一次。",
   "claim.reason.workbook-circular": "它的公式相互引用，因此无法核对这个数。",
   "claim.reason.workbook-differs":

@@ -146,7 +146,7 @@ export const messages = {
   "noteAsk.done.waiting.one": "“{title}”中有 1 处修改等你确认。",
   "noteAsk.done.waiting.other": "“{title}”中有 {count} 处修改等你确认。",
   "noteAsk.done.wrote": "写了“{title}”。",
-  "noteAsk.laterOnly": "{agent} 只拿到了这个对话较近的消息。",
+  "noteAsk.laterOnly": "{agent} 只有这个对话较近的消息。",
   "noteAsk.hideConversation": "隐藏对话",
   "noteAsk.kept": "{why}在此之前完成的内容都已保留。",
   "noteAsk.mode.acceptEdits": "自行修改文件",
@@ -206,7 +206,7 @@ export const messages = {
   "noteAsk.problem.offline": "{agent} 无法连接它的 AI 服务。请检查网络连接，或先登录当前网络。",
   "noteAsk.problem.safety": "{agent} 的安全规则不允许它回答这个问题。请换个说法，或换一个 AI。",
   "noteAsk.problem.certificate":
-    "你所在的网络会检查加密连接，而 {agent} 不接受它的证书。请联系公司的 IT 部门。",
+    "你所在的网络会检查加密连接，而 {agent} 不接受它的证书。请联系 IT 部门。",
   "noteAsk.problem.outside": "{agent} 要做这次请求以外的事，已停止。",
   "noteAsk.problem.plan-limit": "{agent} 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.org-plan-off":

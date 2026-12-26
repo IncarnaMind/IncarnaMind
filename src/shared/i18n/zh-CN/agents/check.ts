@@ -146,7 +146,7 @@ export const messages = {
     "已不再与你共享：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
   "agents.check.monthMissing":
     "没有可读取的 {months} 工作簿，因此无法用其他月份算出整个期间的数字，也不能据此说它有误。如果有文档直接写明这个期间的数字，请只引用那处原文重新交回；否则请按 not found 交回，并在说明里写出缺的是哪个月。",
-  "agents.check.monthUnread": "{month}（“{name}”在，但无法读取）",
+  "agents.check.monthUnread": "{month}（“{name}”存在，但无法读取）",
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
     "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",
@@ -179,7 +179,7 @@ export const messages = {
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
   "agents.check.offerTaken": "这些句子正在由其他运行核对或已核对完成，无需再交回结果。",
   "agents.check.onlyGone":
-    "用 only 指定的句子已不在笔记中，没有需要判断或报告的内容。除非用户要求，不要核对其他句子。",
+    "用 only 指定的句子已不在笔记中，没有需要判断或交回的内容。除非用户要求，不要核对其他句子。",
   "agents.check.onlyInvalid": "only 必须是从笔记中复制的非空句子文本列表。",
   "agents.check.onlyNoMatch.one":
     "这篇笔记里没有句子匹配 only 中的：{texts}。未给出页面，也未改动任何内容。",
