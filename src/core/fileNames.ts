@@ -267,7 +267,7 @@ export async function replaceFile(
   const temporary = join(dirname(path), `.${randomUUID()}.partial`);
   try {
     try {
-      const file = await open(temporary, "wx");
+      const file = await open(temporary, "wx", mode);
       try {
         await file.writeFile(data);
         if (mode !== undefined) await file.chmod(mode);
