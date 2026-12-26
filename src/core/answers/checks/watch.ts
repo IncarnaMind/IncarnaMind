@@ -46,6 +46,7 @@ import type {
 } from "../../api";
 import type { BackgroundQueue } from "../../backgroundQueue";
 import type { EvidenceScope } from "../../documents/evidence";
+import { isLeftOut } from "../../leftOut";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import type { RecordCitePlace } from "../../recordCites/referents";
@@ -66,6 +67,7 @@ import {
 } from "./runCheck";
 import { claimsAtOnce } from "./runChecks";
 import {
+  checkText,
   everySentence,
   markedSentences,
   recordReadingOf,
@@ -279,10 +281,12 @@ export function createContradictionWatch(options: WatchOptions) {
           occurrence: sentence.occurrence,
           ...recordReadingOf(sentence),
           text: sentence.text,
+          context: isLeftOut(sentence.element) ? sentence.text : sentence.context,
           scope,
-          ...unitLines.readingForWatch(sentence, units),
+          ...(checkText(sentence).figures && { figures: checkText(sentence).figures }),
           ...(sentence.projection && { said: sentence.projection.said }),
           framing: read.framings.get(sentence),
+          ...unitLines.unitsGiven(sentence, sentence.projection?.said, units),
         },
       ];
     });
