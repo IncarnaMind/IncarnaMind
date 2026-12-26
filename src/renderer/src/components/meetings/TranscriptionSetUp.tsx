@@ -115,8 +115,8 @@ export function TranscriptionSetUp({
             return useAppStore.getState().settings?.device.transcriptionRoute === service.route;
           },
         }}
-        onSaved={({ chosen }) => {
-          if (chosen) onDone();
+        onSaved={({ chosen, savedOnly }) => {
+          if (chosen || savedOnly) onDone();
         }}
         onCancel={onDone}
       />

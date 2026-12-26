@@ -1,4 +1,6 @@
 export const messages = {
+  "memos.audio.confirm": "Delete this recording’s audio for good? The note stays.",
+  "memos.audio.keptWhile": "Audio stays on this computer until a day after the recording.",
   "memos.audio.expired":
     "Restored “{name}” with its transcript; its audio was deleted 24 hours after recording.",
   "memos.audio.expiredAlone":

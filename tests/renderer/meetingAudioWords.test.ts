@@ -56,6 +56,19 @@ describe("A Meeting's audio line (#687)", () => {
     expect(canKeepAudio(deleted)).toBe(false);
     expect(audioSaid(meeting({ kept: false }), en, "en", now)).toBe("No audio was recorded");
   });
+
+  test("a voice memo names the recording, and a Meeting still names the Meeting", () => {
+    const memo = { ...meeting({}), kind: "memo" } as Meeting;
+    const call = { ...meeting({}), kind: "meeting" } as Meeting;
+    expect(audioSaid(memo, en, "en")).toBe(
+      "Audio stays on this computer until a day after the recording.",
+    );
+    expect(audioSaid(memo, zh, "zh-CN")).toBe("音频只存在这台电脑上，录制结束一天后删除。");
+    expect(audioSaid(call, en, "en")).toBe(
+      "Audio stays on this computer until a day after the meeting.",
+    );
+    expect(audioSaid(call, zh, "zh-CN")).toBe("音频只存在这台电脑上，会议结束一天后删除。");
+  });
 });
 
 describe("A stopped Meeting whose transcription stopped before its end (#2957)", () => {

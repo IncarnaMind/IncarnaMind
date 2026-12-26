@@ -612,6 +612,9 @@ test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the und
     await pointAndClick(window, window.getByTestId("undo-action"));
     await expect(window.getByTestId("references")).toHaveCount(0);
     await expect(second.getByTestId("citation-chip").first()).toHaveText("1");
+    await expect(message).toHaveText(`已撤销：${notice}`);
+    await expect(window.getByTestId("undo-line").getByTestId("redo-action")).toBeVisible();
+    await window.keyboard.press("Escape");
     await window.keyboard.type("再写一句。");
     await expect(message).toHaveCount(0);
 

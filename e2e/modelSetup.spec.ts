@@ -3,6 +3,7 @@ import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import {
   acceptPlainTextKeys,
+  capture,
   controlReads,
   createDataFolder,
   dismissChatSetup,
@@ -59,6 +60,36 @@ async function saveOpenAiAsDefault(window: Page): Promise<void> {
 }
 
 for (const language of ["en", "zh-CN"] as const) {
+  test(`a transcription key in Local mode is saved without choosing a cloud service (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    try {
+      await acceptPlainTextKeys(window);
+      await setLocalChatModel(window);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.setLocalOnly(true),
+      );
+      const routeBefore = (await bridge(window).settings()).device.transcriptionRoute;
+      const settings = await openSettings(window, "ai");
+      await settings.getByTestId("models-add-provider").click();
+      await settings
+        .locator('[data-testid="provider-directory-entry"][data-entry="transcription:soniox"]')
+        .click();
+      const form = settings.getByTestId("transcription-key-form-soniox");
+      await expect(form.getByTestId("transcription-key-save")).toHaveText(
+        language === "en" ? "Save" : "保存",
+      );
+      await capture(window, `transcription-key-local-${language}`);
+      await form.getByTestId("transcription-key-input").fill("soniox-a-test-key");
+      await form.getByTestId("transcription-key-save").click();
+      await expect(form).toHaveCount(0);
+      expect((await bridge(window).settings()).device.transcriptionRoute).toBe(routeBefore);
+    } finally {
+      await app.close();
+    }
+  });
+
   test(`Settings › Meetings says a failed read of the services in place, and keeps the saved cloud route (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {

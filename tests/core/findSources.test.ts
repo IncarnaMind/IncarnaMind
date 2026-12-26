@@ -27,6 +27,14 @@ import {
 } from "../helpers/findSourcesTesting";
 
 describe("Find sources: searching", () => {
+  test("an exact paper title comes before looser matches", async () => {
+    const { core } = await setUp();
+    answerConsent(core);
+    const title = "Off-target effects in CRISPR/Cas9 gene editing";
+    const result = found(await core.findSources({ query: title }));
+    expect(result.works[0]?.fields.title).toBe(title);
+  });
+
   test("a search returns ranked results from OpenAlex, arXiv and PubMed, sending only the words and the filters", async () => {
     const { core, services } = await setUp();
     answerConsent(core);

@@ -16,6 +16,7 @@ import { documentInAll, watchFolderAnnouncements } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
+  capture,
   createDataFolder,
   dismissChatSetup,
   interceptOpenExternal,
@@ -78,6 +79,29 @@ async function allowProviders(
     await window.getByTestId("consent-allow").click();
   }
 }
+
+test("an exact title is the first Find sources result", async () => {
+  const { app, window } = await launchApp(dataDir, { sources: services.url });
+  try {
+    await dismissChatSetup(window);
+    await window.getByTestId("plus-menu").click();
+    await window.getByTestId("plus-more").click();
+    await window.getByTestId("plus-find-sources").click();
+    const panel = window.getByTestId("find-sources");
+    const title = "Off-target effects in CRISPR/Cas9 gene editing";
+    await panel.getByTestId("find-sources-query").fill(title);
+    await panel.getByTestId("find-sources-query").press("Enter");
+    await allowProviders(
+      window,
+      ["OpenAlex", "arXiv", "PubMed"],
+      "What you search for: the words and filters, such as years",
+    );
+    await expect(panel.getByTestId("find-sources-result").first()).toContainText(title);
+    await capture(window, "find-sources-exact-title");
+  } finally {
+    await app.close();
+  }
+});
 
 test("+ → More → Find sources… asks each provider once, then adds an open-access paper as a Document in the Folder, a paywalled one as a reference and one open as a web page as a web page", async () => {
   // The source stand-in serves the open copy as the site's page too, so it is the web stand-in.

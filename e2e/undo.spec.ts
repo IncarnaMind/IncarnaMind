@@ -5,6 +5,7 @@ import type { CoreBridge } from "../src/core/api";
 import { allItem, allItemByKey, expectNoteCount, openAll, openFolderInAll } from "./all";
 import {
   addDocuments,
+  capture,
   clickEditItem,
   coreOf,
   createDataFolder,
@@ -118,7 +119,11 @@ test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and aga
   expect(await mindTitles(window)).toEqual(["Vendors"]);
   await leaveText(window);
   await undo(window);
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveCount(0);
+  await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
+    "Undid: Renamed to “Vendors”",
+  );
+  await expect(undoLine(window).getByTestId("redo-action")).toBeVisible();
+  await capture(window, "undo-says-what-it-undid");
   await expect.poll(() => mindTitles(window)).toEqual(["Shortlist"]);
   await redo(window);
   await expect.poll(() => mindTitles(window)).toEqual(["Vendors"]);

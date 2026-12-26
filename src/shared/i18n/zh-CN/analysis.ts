@@ -7,7 +7,7 @@ export const messages = {
   "analysis.call.error.none": "数据分析因出错而停止",
   "analysis.call.outOfMemory": "数据分析内存不足，已停止",
   "analysis.call.preparing": "正在下载 Python：{downloaded} / {total} MB",
-  "analysis.call.preparing.unpacking": "正在准备 Python…",
+  "analysis.call.preparing.unpacking": "正在解压 Python…",
   "analysis.call.ran": "对“{document}”运行了数据分析",
   "analysis.call.ran.none": "运行了数据分析",
   "analysis.call.running": "正在运行数据分析…",
