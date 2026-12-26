@@ -45,6 +45,8 @@ import {
 import { buildPdf } from "../helpers/pdf";
 import { gradientPng } from "../helpers/png";
 import { para, pptxOf, rel, sp, txBody, xfrm } from "../helpers/pptx";
+import { wordFile, paragraph as wordParagraph } from "../helpers/word";
+import { buildZip } from "../helpers/zip";
 
 beforeAll(async () => {
   await buildAgentShim();
@@ -522,3 +524,106 @@ test.each([
   expect((await shown()).card).toBe("未读取：1 个文本框");
   expect(updated.asked.sentences).toEqual([]);
 });
+
+test.each([
+  {
+    language: "en" as const,
+    wordCard: "Not read: headers",
+    deckCard: "Not read: slide footers",
+    chartCard: "Not read: 1 chart sheet",
+    formulaCard: "Not read: 1 formula result that couldn’t be worked out",
+  },
+  {
+    language: "zh-CN" as const,
+    wordCard: "未读取：页眉",
+    deckCard: "未读取：幻灯片页脚",
+    chartCard: "未读取：1 个图表工作表",
+    formulaCard: "未读取：1 个无法算出的公式结果",
+  },
+])(
+  "What Check didn't read names Word headers, slide footers, unread chart sheets and unworked formulas ($language)",
+  async ({ language, wordCard, deckCard, chartCard, formulaCard }) => {
+    const line = duesOf(language, 9);
+    const word = await checkOf(
+      language,
+      "Report.docx",
+      wordFile({
+        body: `${wordParagraph(line)}<w:sectPr><w:headerReference w:type="default" r:id="rIdH1"/></w:sectPr>`,
+        headers: { rIdH1: wordParagraph("NORTHERN PORT — LIABILITY CAP 50000") },
+      }),
+    );
+    expect((await word.shown()).card).toBe(wordCard);
+    await word.core.close();
+
+    const deck = await checkOf(
+      language,
+      "Deck.pptx",
+      pptxOf({
+        slides: [
+          {
+            shapes: [
+              box(2, line),
+              sp({
+                id: 3,
+                name: "Footer",
+                ph: '<p:ph type="ftr"/>',
+                body: txBody(para("NORTHERN PORT FOOTER")),
+              }),
+            ].join(""),
+          },
+        ],
+      }),
+    );
+    expect((await deck.shown()).card).toBe(deckCard);
+    await deck.core.close();
+
+    const chartBook = await checkOf(
+      language,
+      "ChartTab.xlsx",
+      buildZip([
+        {
+          name: "[Content_Types].xml",
+          data: `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>`,
+        },
+        {
+          name: "_rels/.rels",
+          data: `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+        },
+        {
+          name: "xl/workbook.xml",
+          data: `${XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="ChartTab" sheetId="2" r:id="rId2"/></sheets></workbook>`,
+        },
+        {
+          name: "xl/_rels/workbook.xml.rels",
+          data: `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>`,
+        },
+        {
+          name: "xl/worksheets/sheet1.xml",
+          data: `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">${cellOf("A1", "Fact")}</row><row r="2">${cellOf("A2", line)}</row></sheetData></worksheet>`,
+        },
+        {
+          name: "xl/chartsheets/sheet1.xml",
+          data: `${XML}<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>`,
+        },
+      ]),
+    );
+    expect((await chartBook.shown()).card).toBe(chartCard);
+    await chartBook.core.close();
+
+    const unworkedBook = await checkOf(
+      language,
+      "Unworked.xlsx",
+      xlsxPackage({
+        sheets: [
+          {
+            name: "Data",
+            xml: `<sheetData><row r="1">${cellOf("A1", "Fact")}${cellOf("B1", "Calc")}</row><row r="2">${cellOf("A2", line)}<c r="B2"><f>UNKNOWN_FN_XYZ()</f></c></row></sheetData>`,
+          },
+        ],
+      }),
+    );
+    expect((await unworkedBook.shown()).card).toBe(formulaCard);
+    await unworkedBook.core.close();
+  },
+  90_000,
+);

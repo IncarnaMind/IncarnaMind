@@ -40,6 +40,7 @@ interface ReadCells {
 function readCells(pages: readonly Page[]): ReadCells {
   const cells: ReadCells["cells"] = new Map();
   for (const page of pages) {
+    if (page.kind !== "rows") continue;
     const { sheet = "", rows = [], column = 0 } = page.label ?? {};
     page.text.split("\n").forEach((line, at) => {
       if (at < repeatedLines(page.label)) return;

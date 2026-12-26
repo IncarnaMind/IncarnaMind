@@ -25,6 +25,7 @@ import { unreadPartsOf } from "./formats/xlsxRows";
 import { withHiddenWords } from "./hiddenWords";
 import { joinCjkLineWraps, joinPrintedLines, type PrintedText, pageMeasures } from "./lineWrap";
 import { type FileAnnotation, readFileAnnotations } from "./pdfAnnotations";
+import { readFreeTextComments } from "./pdfFreeText";
 import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
 import { passwordProblem } from "./pdfPasswords";
 import { printedLines } from "./printedLines";
@@ -106,6 +107,8 @@ export interface ExtractedText {
   keptBreaks?: ReadonlyMap<number, ReadonlySet<number>>;
   /** PDFs: the highlights and notes the file itself holds (#327). */
   fileAnnotations?: FileAnnotation[];
+  /** PDFs: typed FreeText annotations per page, appended after boilerplate stripping. */
+  pageComments?: ReadonlyMap<number, readonly { author: string | null; text: string }[]>;
   /** Word files, decks and workbooks: relationships parts that couldn't be read; the rest was. */
   unreadable?: readonly string[];
   /** Text, Markdown, CSV, HTML and Transcript files: the encoding label used to decode them (#4032). */
@@ -212,18 +215,27 @@ export async function extractText(
     return { pageCount: null, units, unread: null, parts, textEncoding: encoding };
   }
   if (kind === "docx") {
-    const { units, unreadable, embedded, hidden } = await extractDocx(bytes);
+    const { units, unreadable, embedded, hidden, unreadHeaders } = await extractDocx(bytes);
     return {
       pageCount: null,
       units,
       unread: null,
-      parts: withHiddenWords(partsWith(null, { embedded }), hidden),
+      parts: withHiddenWords(
+        partsWith(null, { embedded, ...(unreadHeaders && { headers: true as const }) }),
+        hidden,
+      ),
       unreadable,
     };
   }
   if (kind === "pptx") {
-    const { units, unreadable } = await extractPptx(bytes);
-    return { pageCount: null, units, unread: null, parts: null, unreadable };
+    const { units, unreadable, unreadFooters } = await extractPptx(bytes);
+    return {
+      pageCount: null,
+      units,
+      unread: null,
+      parts: partsWith(null, { ...(unreadFooters && { slideFooters: true as const }) }),
+      unreadable,
+    };
   }
   const { units, unsure, damaged, encoding } = await readUnits(kind, bytes);
   return {
@@ -241,16 +253,30 @@ export async function extractText(
  */
 function partsWith(
   parts: UnreadParts | null,
-  more: Pick<UnreadParts, "characters" | "encoding" | "attachments" | "embedded">,
+  more: Pick<
+    UnreadParts,
+    "characters" | "encoding" | "attachments" | "embedded" | "headers" | "slideFooters"
+  >,
 ): UnreadParts | null {
-  const { characters, encoding, attachments = [], embedded = [] } = more;
-  if (!characters && !encoding && attachments.length === 0 && embedded.length === 0) return parts;
+  const { characters, encoding, attachments = [], embedded = [], headers, slideFooters } = more;
+  if (
+    !characters &&
+    !encoding &&
+    attachments.length === 0 &&
+    embedded.length === 0 &&
+    !headers &&
+    !slideFooters
+  ) {
+    return parts;
+  }
   return {
     ...(parts ?? { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] }),
     ...(characters && { characters }),
     ...(encoding && { encoding }),
     ...(attachments.length > 0 && { attachments }),
     ...(embedded.length > 0 && { embedded }),
+    ...(headers && { headers }),
+    ...(slideFooters && { slideFooters }),
   };
 }
 
@@ -681,6 +707,7 @@ async function extractPdf(
     const pages: TextUnit[] = [];
     const keptBreaks = new Map<number, ReadonlySet<number>>();
     const fileAnnotations: FileAnnotation[] = [];
+    const pageComments = new Map<number, { author: string | null; text: string }[]>();
     const scanned: number[] = [];
     const lost = new Map<number, "lost" | "maybe">();
     const scanFields = new Map<number, { text: string; anchors: Anchor[] }>();
@@ -714,6 +741,8 @@ async function extractPdf(
         // The file's own highlights and notes (#327): a damaged one is left out, not the page.
         const annotations = await page.getAnnotations();
         fileAnnotations.push(...readFileAnnotations(number, annotations, content.items));
+        const freeText = readFreeTextComments(annotations);
+        if (freeText.length > 0) pageComments.set(number, freeText);
         for (const name of attachedFiles(annotations)) attachments.add(name);
       } catch (error) {
         console.error(`PDF page ${number}: its annotations couldn't be read`, error);
@@ -776,6 +805,7 @@ async function extractPdf(
         parts: partsWith(null, { attachments: [...attachments].filter(Boolean) }),
         keptBreaks,
         fileAnnotations,
+        ...(pageComments.size > 0 && { pageComments }),
       };
     };
     const early = reading?.early;

@@ -21,6 +21,7 @@ import {
 } from "../../../shared/units";
 import { type SheetNames, sheetNames } from "./sheetHeadings";
 import type { SheetLayout, WorkbookLayout } from "./sheetLayout";
+import type { SheetExtra } from "./xlsxSheetExtras";
 
 /** The most rows a block holds. */
 export const BLOCK_ROWS = 100;
@@ -94,6 +95,12 @@ export interface Workbook {
   sheetsNotRead: string[];
   /** Sheets whose part is missing or broken: the rows before the damage are read (#3963). */
   damagedSheets?: string[];
+  /** Chart-only sheets from which no text could be taken. */
+  chartSheetsNotRead?: string[];
+  /** Formula cells saved with no result that couldn't be worked out. */
+  notWorkedFormulas?: number;
+  /** Per-sheet cell notes, text boxes, and chartsheet text read in the same pass. */
+  extras?: SheetExtra[];
   /** The workbook's styles, when the sheet preview asked for them. */
   layout?: WorkbookLayout;
   /** What its formulas need beyond its cells (#2347). */

@@ -258,11 +258,15 @@ export interface UnitFigure {
   unread?: boolean;
 }
 
-/** A Word comment in a section's text: the target of its anchor ("comment3") and who wrote it. */
+/** A comment in a Unit's text: the target of its anchor ("comment3"), who wrote it, and for a cell note its cell. */
 export interface UnitComment {
   target: string;
   /** Null when the file names no author. */
   author: string | null;
+  /** For an Excel cell note: its cell reference ("D3"). */
+  cell?: string;
+  /** Row label and column heading of `cell`, when the sheet has them ("Venue, September"). */
+  cellLabel?: string;
 }
 
 /** A span of a Unit's text and what it stands for in the file, e.g. the cell "B12". */
@@ -470,6 +474,14 @@ export function transcriptCueLines(units: readonly UnitText[]) {
       : [],
   );
 }
+
+/** Passage grouping key: keeps each sheet's rows, sheet extras, and scanned pages in separate Passages. */
+export const unitGroup = (unit: UnitText): string =>
+  unit.kind === "rows" || (unit.kind === "section" && unit.label?.sheet !== undefined)
+    ? `${unit.kind}:${unit.label?.sheet ?? ""}`
+    : asPicture(unit)
+      ? "scan"
+      : "";
 
 /** Whether two Units can be cited together: the same kind, and for rows, the same sheet. */
 export function sameRun(
