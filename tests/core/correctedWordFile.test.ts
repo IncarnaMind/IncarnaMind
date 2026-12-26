@@ -168,6 +168,54 @@ describe("a corrected Word file", () => {
     expect(word?.leftFigures?.figures).toEqual(["1,200", "2,400"]);
   });
 
+  // protects=an untouched column's SUM total keeps its exact saved figure and formatting with no tracked change, while a non-SUM formula in another column is still marked for Word; fails_when=an untouched rounded SUM total is rewritten or tracked
+  test.each([false, true])(
+    "keeps an untouched column's rounded total as saved, tracked %s",
+    async (trackChanges) => {
+      const body = `${table([
+        ["Region", "First", "Second", "Third"],
+        ["North", "100", "1,000.4", "10"],
+        ["South", "200", "1,000.4", "30"],
+        ["Total", "TOTAL_FIRST", "TOTAL_SECOND", "AVG_THIRD"],
+      ])
+        .replace(run("TOTAL_FIRST"), field("=SUM(ABOVE)", "300"))
+        .replace(run("TOTAL_SECOND"), field("=SUM(ABOVE)", "2,001"))
+        .replace(
+          run("AVG_THIRD"),
+          field("=AVERAGE(ABOVE)", "20"),
+        )}${paragraph("After the table.")}`;
+      const { document, word } = await sent({ body }, reworded("100", "150"), { trackChanges });
+      const [firstTotal, secondTotal, avgThird] = fieldsOf(document);
+      expect(JSON.stringify(firstTotal)).toContain("350");
+      expect(secondTotal).toMatchObject({ result: "2,001", dirty: false });
+      expect(document).not.toContain("2,000.8");
+      expect(document).not.toMatch(/w:author="Robin Vale"[^>]*>(?:(?!<\/w:(?:ins|del)>).)*2,001/);
+      expect(avgThird).toMatchObject({ result: "20", dirty: true });
+      expect(word?.leftFigures?.figures).toEqual(["20"]);
+    },
+  );
+
+  // protects=a grand total recomputes when a subtotal it sums changed, while an untouched row's rounded subtotal stays as saved; fails_when=the grand total stays stale or the untouched subtotal is rewritten
+  test("recomputes a grand total from a changed subtotal while keeping an untouched subtotal", async () => {
+    const body = `${table([
+      ["Section", "Q1", "Q2", "Total"],
+      ["North", "100", "200", "SUB_A"],
+      ["South", "1,000.4", "1,000.4", "SUB_B"],
+      ["Grand total", "", "", "GRAND"],
+    ])
+      .replace(run("SUB_A"), field("=SUM(LEFT)", "300"))
+      .replace(run("SUB_B"), field("=SUM(LEFT)", "2,001"))
+      .replace(run("GRAND"), field("=SUM(ABOVE)", "2,301"))}${paragraph("After the table.")}`;
+    const { document, word } = await sent({ body }, reworded("100", "150"), {
+      trackChanges: false,
+    });
+    const [subA, subB, grand] = fieldsOf(document);
+    expect(subA).toMatchObject({ result: "350", dirty: false });
+    expect(subB).toMatchObject({ result: "2,001", dirty: false });
+    expect(grand).toMatchObject({ result: "2,351", dirty: false });
+    expect(word?.leftFigures).toBeUndefined();
+  });
+
   // protects=words the User types in a paragraph a colleague added are the User's own tracked change (#5189); fails_when=they carry the colleague's name, or no name
   test("signs words typed in a colleague's paragraph as the User's", async () => {
     const body = `${paragraph("Terms.")}<w:p><w:pPr><w:rPr><w:ins w:id="1" w:author="Lars Berg" w:date="2026-10-05T16:20:00Z"/></w:rPr></w:pPr>${tracked("ins", 2, "Lars Berg", "The Landlord insures the building.")}</w:p>${paragraph("End.")}`;

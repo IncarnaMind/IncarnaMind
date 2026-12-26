@@ -1,7 +1,15 @@
 /** A form written as lines: each short answer is checked, counted and kept with its own question. */
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { questionGiven, questionNow } from "../../src/core/answers/checks/formLines";
+import {
+  isChoice,
+  questionBeside,
+  questionGiven,
+  questionNow,
+  withSigns,
+} from "../../src/core/answers/checks/formLines";
+import { INCLUDE_IN_CONTEXT_ATTRIBUTE } from "../../src/core/api";
+import { INLINE_NODE } from "../../src/shared/sentences";
 import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
@@ -9,6 +17,7 @@ import { connectToMind } from "../helpers/mindClient";
 import { editMind, note, writeMind } from "../helpers/minds";
 import { clause, numberedWord } from "../helpers/numberedWord";
 import { paragraph, table, wordFile } from "../helpers/word";
+import { importWordBytes } from "../helpers/wordMinds";
 
 const FORM = {
   en: {
@@ -241,5 +250,79 @@ describe("the question of an answer", () => {
     await checked(await writeSourceFile(files, "Form.docx", numberedWord(body)));
     expect(above).toEqual(["Sum insured"]);
     await core.close();
+  }, 60_000);
+
+  // protects=ADR-0022: a left-out cell in a table row never attaches its tick boxes, signs or choices to a neighbour cell, while keeping its own line; fails_when=boxesOf, withSigns or isChoice reads a left-out sibling cell
+  test("never attaches a left-out table cell's tick box, signs or choices to its neighbour", async () => {
+    const secret = "Confidential settlement clause 4.2M";
+    const seenAbove: string[] = [];
+    const { core, files, coast, press } = await checkedFilesCore(
+      FORM.en.facts,
+      (text, _n, lines) => {
+        if (text === "Yes") seenAbove.push(lines);
+        return "supported";
+      },
+    );
+    try {
+      const formBytes = wordFile({
+        body: table([
+          ["Notes", "Choices", "Confirmed"],
+          [
+            `${box(true)}${run(` ${secret}`)}`,
+            `${box(true)}${run(" Yes  ")}${box(false)}${run(" No")}`,
+            "Yes",
+          ],
+        ]),
+      });
+      const { mindId, client } = await importWordBytes(core, files, formBytes, {
+        name: "Questionnaire.docx",
+        origin: "own",
+      });
+      await core.moveToFolder({ mindIds: [mindId], documentIds: [], folderId: coast.id });
+
+      const findParagraph = (needle: string) =>
+        [...client.blocks.createTreeWalker(() => true)].find(
+          (each): each is Y.XmlElement =>
+            each instanceof Y.XmlElement &&
+            each.nodeName === "paragraph" &&
+            each.toString().includes(needle),
+        );
+      const tickPara = findParagraph(secret);
+      const choicePara = findParagraph(" No");
+      const yesPara = findParagraph(">Yes<");
+      if (!tickPara || !choicePara || !yesPara) throw new Error("Missing row paragraphs.");
+
+      // Check once while every cell is included so an earlier result stands on the box.
+      await press({ kind: "note", mindId });
+      expect(seenAbove.join("\n")).toContain(secret);
+
+      // Leave the tick-box and choices cells out of AI context.
+      client.doc.transact(() => {
+        tickPara.setAttribute(INCLUDE_IN_CONTEXT_ATTRIBUTE, false as unknown as string);
+        choicePara.setAttribute(INCLUDE_IN_CONTEXT_ATTRIBUTE, false as unknown as string);
+      });
+      await client.settled();
+
+      // Unit contract: neighbour sees no left-out boxes/signs/choices; left-out cell keeps its own line.
+      expect(questionBeside({ element: yesPara, from: 0, text: "Yes" }, false)).not.toContain(
+        secret,
+      );
+      expect(withSigns(yesPara, `${INLINE_NODE} ${secret}`)).not.toContain("☒");
+      expect(isChoice(yesPara, "Yes")).toBe(false);
+      expect(questionBeside({ element: tickPara, from: 0, text: secret }, false)).toContain(
+        `☒ ${secret}`,
+      );
+
+      // Earlier result beside the now left-out box asks for a new check and rechecks without leaking it.
+      const { health } = await countsOf(core, client, mindId, coast.id);
+      expect(health.recheck.length).toBeGreaterThan(0);
+
+      seenAbove.length = 0;
+      await press({ kind: "note", mindId });
+      expect(seenAbove.join("\n")).not.toContain(secret);
+      expect(seenAbove.join("\n")).not.toContain("☒ Yes");
+    } finally {
+      await core.close();
+    }
   }, 60_000);
 });

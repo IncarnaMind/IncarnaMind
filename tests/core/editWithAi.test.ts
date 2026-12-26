@@ -107,6 +107,37 @@ async function exported(core: Core, mindId: string): Promise<string> {
 }
 
 describe("Edit with AI", () => {
+  // protects=a Note deleted while an edit waits keeps its original words and has no new Proposal on Restore; fails_when=the edit reopens its deleted rows as an empty Note.
+  test("deleting a Note while an edit is waiting keeps its words on Restore", async () => {
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const { core, mind, client } = await setUp(
+      editingModel(async ({ passage }) => {
+        calls++;
+        await waiting;
+        return `${passage} Added.`;
+      }),
+    );
+    const original = paragraph(text("Words to keep."));
+    writeMind(client, [original]);
+    await client.settled();
+    const editing = core
+      .editWithAi(wholeParagraph(client, mind.id, original.attrs.id, "improve"))
+      .catch(() => null);
+    await expect.poll(() => calls).toBe(1);
+    await core.deleteMind(mind.id);
+    release();
+    await editing;
+    await core.restore([{ kind: "mind", id: mind.id }]);
+    const restored = await connectToMind(core, mind.id);
+    expect(shownWithChanges(restored)).toEqual(["Words to keep."]);
+    expect(pendingProposals(restored.blocks)).toEqual([]);
+    core.close();
+  });
+
   test("a request comes back as Proposals, one per place that changed, and nothing changes until they are accepted", async () => {
     const calls: EditCall[] = [];
     const { core, mind, client } = await setUp(

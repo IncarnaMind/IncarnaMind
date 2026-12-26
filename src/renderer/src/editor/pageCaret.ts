@@ -127,18 +127,43 @@ export const PageCaret = Extension.create({
 
   addProseMirrorPlugins() {
     let focusCheckDue = false;
+    let clearTimer: ReturnType<typeof setTimeout> | null = null;
+    let focusToken = 0;
+    const cancelClear = () => {
+      focusToken++;
+      if (clearTimer !== null) {
+        clearTimeout(clearTimer);
+        clearTimer = null;
+      }
+    };
     return [
       new Plugin({
+        view() {
+          return {
+            destroy() {
+              cancelClear();
+              focusCheckDue = false;
+            },
+          };
+        },
         props: {
           handleDOMEvents: {
             focus() {
               // ProseMirror puts its own selection back 20 ms after the focus where the page's
               // differs, and a busy Chromium reports a key's or click's move only after that check:
               // Shift+ArrowLeft or clicking into a Find match right after focus returns was undone (#1741).
+              // Start the clearing timer in a microtask so it runs after ProseMirror sets its own
+              // 20 ms timer, even when an earlier plugin's focus dispatch takes more than 1 ms.
+              cancelClear();
+              const token = focusToken;
               focusCheckDue = true;
-              setTimeout(() => {
-                focusCheckDue = false;
-              }, PROSEMIRROR_FOCUS_CHECK_MS + 1);
+              queueMicrotask(() => {
+                if (token !== focusToken) return;
+                clearTimer = setTimeout(() => {
+                  clearTimer = null;
+                  focusCheckDue = false;
+                }, PROSEMIRROR_FOCUS_CHECK_MS + 1);
+              });
               return false;
             },
             mouseup(view) {

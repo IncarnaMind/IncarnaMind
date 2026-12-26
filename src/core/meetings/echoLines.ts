@@ -22,9 +22,16 @@ const SHORT_WORDS = 4;
 const EVERY_WORD_UP_TO = 6;
 
 const WORD = /\p{Script=Han}|[[\p{L}\p{N}]--\p{Script=Han}]+/gv;
+const WRITTEN_WORD = /\p{Script=Han}|[[\p{L}\p{N}\p{M}]--\p{Script=Han}]+/gv;
 
 /** Words by case and punctuation alone: a Chinese character is a word. */
 export const wordsOf = (text: string) => text.normalize("NFKC").toLowerCase().match(WORD) ?? [];
+
+/** The same words, with their starts in the original text. */
+export const wordSpansOf = (text: string) =>
+  [...text.matchAll(WRITTEN_WORD)].flatMap((match) =>
+    wordsOf(match[0]).map((word) => ({ word, at: match.index })),
+  );
 
 function inOrder(mine: readonly string[], theirs: readonly string[]): number {
   let before = new Array<number>(theirs.length + 1).fill(0);
