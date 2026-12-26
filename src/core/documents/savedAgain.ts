@@ -53,7 +53,12 @@ export function createSavedAgain(deps: SavedAgainDeps) {
     return status !== "queued" && status !== "extracting";
   };
   const behind = (): string[] => {
-    for (const id of reading) if (isRead(id)) reading.delete(id);
+    for (const id of reading) {
+      if (isRead(id)) {
+        reading.delete(id);
+        late.delete(id);
+      }
+    }
     const now = new Set([...library.savedAgain(), ...reading]);
     for (const id of late.keys()) if (!now.has(id)) late.delete(id);
     return [...now];
@@ -75,6 +80,11 @@ export function createSavedAgain(deps: SavedAgainDeps) {
     /** A new version of the Document was found, and waits to be read. */
     changed(documentId: string): void {
       reading.add(documentId);
+    },
+
+    /** A previously late file was checked readable without needing a new read. */
+    clear(documentId: string): void {
+      late.delete(documentId);
     },
 
     /**

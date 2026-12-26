@@ -4,16 +4,32 @@ import { selectionForEdit } from "../editor/editSelection";
 import { requestEditField } from "../editor/selectionCommands";
 import { requestEdit } from "../editWithAi";
 import { focusNoteAsk, noteAskShownNow } from "../ownAiInNote";
-import { noteConnectOf, ownAiPillNow } from "../ownAiPanel";
+import { askablePendingNow, noteConnectOf, ownAiPillNow, readAskedOnNow } from "../ownAiPanel";
 import { useAppStore } from "../store";
 import { noteHandle, viewerHandleInUse } from "./handles";
 import type { Command } from "./registry";
 
 const store = () => useAppStore.getState();
 
-/** ⌘J asks the User's own AI (`ownAiAsk`), or leads to connecting one. */
+/** ⌘J asks the User's own AI (`ownAiAsk`), waits if its list is still loading, or leads to connecting one. */
 function askOrConnect(): void {
-  (ownAiAsk() ?? noAiConnect())?.();
+  (ownAiAsk() ?? pendingAsk() ?? noAiConnect())?.();
+}
+
+let waitingAsk: Promise<void> | null = null;
+
+function pendingAsk(): (() => void) | null {
+  if (!askablePendingNow()) return null;
+  return () => {
+    if (waitingAsk) return;
+    waitingAsk = readAskedOnNow()
+      .then(() => {
+        (ownAiAsk() ?? noAiConnect())?.();
+      })
+      .finally(() => {
+        waitingAsk = null;
+      });
+  };
 }
 
 const focusVisible = (selector: string, ring = false): (() => void) | null => {
@@ -90,7 +106,7 @@ export const assistantCommands: readonly Command[] = [
     group: "main",
     top: 10,
     reversible: true,
-    when: () => ownAiAsk() !== null || noAiConnect() !== null,
+    when: () => ownAiAsk() !== null || askablePendingNow() || noAiConnect() !== null,
     run: askOrConnect,
   },
 ];

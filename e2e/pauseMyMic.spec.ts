@@ -402,6 +402,7 @@ test("Pause my mic in Chinese: the tooltips, the line, ⌘K and the mark in Chin
     .toBeGreaterThan(200);
   await lines.hover();
   await window.mouse.wheel(0, -5000);
+  await expect.poll(() => lines.evaluate((each) => each.scrollTop), LINES_WITHIN).toBe(0);
   await expect(line).toBeVisible();
   await shot(sheet, "mic-line-scrolled-zh");
   await pointAndClick(window, line.getByTestId("meeting-mic-resume"));

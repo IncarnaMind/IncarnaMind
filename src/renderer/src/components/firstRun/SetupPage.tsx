@@ -6,6 +6,7 @@ import { core } from "../../core";
 import { useLanguage } from "../../i18n";
 import { useAppStore } from "../../store";
 import { useTranscriptionServicesRead } from "../../transcriptionServices";
+import { preloadWorkspace } from "../../workspaceLoader";
 import { ConsentDialog } from "../ConsentDialog";
 import { ErrorNotices } from "../ErrorNotices";
 import { LinkAddress } from "../LinkAddress";
@@ -138,7 +139,11 @@ export function SetupPage({
         </p>
         <SetupSteps
           first={{ workOrder, picksSent, step: initialStep, work: initialWork }}
-          onEnd={(work) => void finishSetup(work)}
+          onEnd={(work) => {
+            void preloadWorkspace()
+              .catch(() => undefined)
+              .then(() => finishSetup(work));
+          }}
         />
       </main>
       <PanelBoundary name="overlays">
