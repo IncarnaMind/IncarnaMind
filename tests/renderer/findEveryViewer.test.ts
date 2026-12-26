@@ -200,4 +200,37 @@ describe("Find in a spreadsheet searches its sheets, not the cells drawn (#1464)
     } as Sheet["layout"];
     expect(sheetMatches(foldWorkbook([hiddenSheet]), "secret")).toEqual([]);
   });
+
+  test("searches worked-out formula values in row/column order and skips cells drawn as a dash", () => {
+    const ledger = sheet("Ledger", [
+      [1, 0, "Total"],
+      [3, 0, "250"],
+    ]);
+    ledger.layout = {
+      shown: new Map(),
+      noValue: new Set([cellIndex(1, 1), cellIndex(2, 0), cellIndex(2, 1)]),
+    } as unknown as Sheet["layout"];
+    const worked = new Map([
+      [
+        "Ledger",
+        {
+          cells: new Map([
+            [cellIndex(1, 1), "250"],
+            [cellIndex(2, 0), "250"],
+          ]),
+          numbers: new Map(),
+          // B2 could not be worked out (drawn as "—"): must never match.
+          notWorked: new Set([cellIndex(2, 1)]),
+        },
+      ],
+    ]);
+
+    const folded = foldWorkbook([ledger], worked);
+    expect(sheetMatches(folded, "250")).toEqual([
+      { sheet: 0, row: 1, column: 1, nth: 0 },
+      { sheet: 0, row: 2, column: 0, nth: 0 },
+      { sheet: 0, row: 3, column: 0, nth: 0 },
+    ]);
+    expect(sheetMatches(folded, "\u2014")).toEqual([]);
+  });
 });

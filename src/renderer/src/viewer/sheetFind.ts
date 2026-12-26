@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { Sheet } from "../../../core/documents/formats/grid";
+import type { WorkedCellMap } from "../../../core/documents/formats/xlsxChartSource";
 import { columnName } from "../../../shared/units";
 import { drawnText, rangesOf } from "./drawnText";
 import { clearFindHighlights, showFindHighlights } from "./findHighlights";
@@ -36,6 +37,7 @@ export function useSheetFind({
   active,
   box,
   show,
+  worked,
 }: {
   sheets: readonly Sheet[];
   active: number;
@@ -43,11 +45,16 @@ export function useSheetFind({
   box: RefObject<HTMLDivElement | null>;
   /** Opens the match's sheet and brings its cell into view, if it isn't. */
   show(match: SheetMatch): void;
+  /** Values worked out for formulas the file saved no result for (#3963). */
+  worked?: WorkedCellMap | null;
 }) {
   const owner = useId();
   const findBar = useFindBar({ focusAfter: box });
   const { open, query, searched, navSeq, navigate, steps } = findBar;
-  const folded = useMemo(() => (open ? foldWorkbook(sheets) : null), [open, sheets]);
+  const folded = useMemo(
+    () => (open ? foldWorkbook(sheets, worked) : null),
+    [open, sheets, worked],
+  );
   const [result, setResult] = useState<SheetFindResult>(EMPTY_SHEET_RESULT);
   const lastAsked = useRef<string | null>(null);
   const shownSeq = useRef(-1);

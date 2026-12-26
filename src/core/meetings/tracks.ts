@@ -38,7 +38,7 @@ export interface TrackedAudio {
   system: Int16Array | null;
 }
 
-export function createTracks(startMs: number) {
+export function createTracks(startMs: number, options?: { microphonePaused?: boolean }) {
   /** The first sample not yet let out, in the Meeting's time. */
   let out = sampleAt(startMs);
   /** The computer's sound from `out` on. */
@@ -49,7 +49,7 @@ export function createTracks(startMs: number) {
   let newest = out;
   /** Made when the computer's sound first comes: until then there is no echo to take out. */
   let canceller: EchoCanceller | null = null;
-  let microphonePaused = false;
+  let microphonePaused = options?.microphonePaused ?? false;
   /** The first sample the microphone may have, after the User's last pause. */
   let microphoneFrom = out;
   /** For each source still giving audio: where its audio ends, and how much the other gave since. */

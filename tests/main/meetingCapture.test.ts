@@ -196,3 +196,147 @@ test("a recording whose window died is recorded by another window", async () => 
     vi.useRealTimers();
   }
 });
+
+// protects=a session started while the previous one is still stopping neither hears the first session's last audio/stopped signal nor starts before the first finishes; fails_when=trailing audio reaches the second session, or the first session's stopped signal resolves the second session's stop
+test("a recording started while the previous one is still stopping waits until it finishes so last words stay with the first", async () => {
+  vi.useFakeTimers();
+  try {
+    const sent: string[] = [];
+    let users = 0;
+    const loaded = Promise.resolve();
+    const contents = {
+      isDestroyed: () => false,
+      send(channel: string) {
+        sent.push(channel);
+      },
+    };
+    const say = (channel: string, ...args: unknown[]) => {
+      for (const listener of electron.listeners.get(channel) ?? []) {
+        listener({ sender: contents }, ...args);
+      }
+    };
+    const windows: CaptureWindows = {
+      chooseScreen: () => undefined,
+      use(): CaptureWindowUse {
+        users++;
+        let released = false;
+        return {
+          contents: contents as unknown as WebContents,
+          loaded,
+          onGone: () => undefined,
+          release() {
+            if (released) return;
+            released = true;
+            users--;
+          },
+        };
+      },
+    };
+
+    const capture = createElectronAudioCapture(windows, recordingLog().log);
+    const first = heard();
+    const second = heard();
+
+    const session1 = capture.start({ systemAudio: true }, first.sink);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([CAPTURE_CHANNELS.start]);
+
+    // First session starts stopping, awaiting its window's final flush + `stopped`.
+    const stop1 = session1.stop();
+    expect(sent).toEqual([CAPTURE_CHANNELS.start, CAPTURE_CHANNELS.stop]);
+
+    // Second session starts before the first finishes stopping.
+    const session2 = capture.start({ systemAudio: true }, second.sink);
+    await vi.advanceTimersByTimeAsync(0);
+    // Must not send `start` yet while the first session is still stopping.
+    expect(sent).toEqual([CAPTURE_CHANNELS.start, CAPTURE_CHANNELS.stop]);
+
+    // First session's trailing audio and `stopped` arrive: only session 1 receives them.
+    say(CAPTURE_CHANNELS.audio, "microphone", new Int16Array(320), Date.now());
+    say(CAPTURE_CHANNELS.stopped);
+    await stop1;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(first.audio).toEqual([320]);
+    expect(second.audio).toEqual([]);
+    expect(sent).toEqual([CAPTURE_CHANNELS.start, CAPTURE_CHANNELS.stop, CAPTURE_CHANNELS.start]);
+
+    // Now session 2 records and stops: it must wait for its OWN `stopped`, not return immediately.
+    say(CAPTURE_CHANNELS.audio, "microphone", new Int16Array(160), Date.now());
+    expect(second.audio).toEqual([160]);
+
+    let stop2Settled = false;
+    const stop2 = session2.stop().then(() => {
+      stop2Settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stop2Settled).toBe(false);
+    // Trailing audio for session 2 still arrives before session 2's `stopped`.
+    say(CAPTURE_CHANNELS.audio, "microphone", new Int16Array(240), Date.now());
+    expect(second.audio).toEqual([160, 240]);
+    say(CAPTURE_CHANNELS.stopped);
+    await stop2;
+    expect(stop2Settled).toBe(true);
+    expect(users).toBe(0);
+    expect(listening()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a session stopped while waiting on the previous stop never starts or leaks the window", async () => {
+  vi.useFakeTimers();
+  try {
+    const sent: string[] = [];
+    let users = 0;
+    const loaded = Promise.resolve();
+    const contents = {
+      isDestroyed: () => false,
+      send(channel: string) {
+        sent.push(channel);
+      },
+    };
+    const say = (channel: string, ...args: unknown[]) => {
+      for (const listener of electron.listeners.get(channel) ?? []) {
+        listener({ sender: contents }, ...args);
+      }
+    };
+    const windows: CaptureWindows = {
+      chooseScreen: () => undefined,
+      use(): CaptureWindowUse {
+        users++;
+        let released = false;
+        return {
+          contents: contents as unknown as WebContents,
+          loaded,
+          onGone: () => undefined,
+          release() {
+            if (released) return;
+            released = true;
+            users--;
+          },
+        };
+      },
+    };
+
+    const capture = createElectronAudioCapture(windows, recordingLog().log);
+    const session1 = capture.start({ systemAudio: false }, heard().sink);
+    await vi.advanceTimersByTimeAsync(0);
+    const stop1 = session1.stop();
+
+    const session2 = capture.start({ systemAudio: false }, heard().sink);
+    session2.setMicrophone(false);
+    await session2.stop();
+
+    // Even if session 1's window never replies, the 3s stop limit releases it cleanly.
+    await vi.advanceTimersByTimeAsync(3000);
+    await stop1;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([CAPTURE_CHANNELS.start, CAPTURE_CHANNELS.stop]);
+    expect(users).toBe(0);
+    expect(listening()).toBe(0);
+    void say;
+  } finally {
+    vi.useRealTimers();
+  }
+});
