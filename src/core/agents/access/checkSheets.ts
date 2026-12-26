@@ -30,7 +30,6 @@ import type { AgentCheckTask, CheckAside, DrawnPart } from "./checkTypes";
 import type { createCitationCore } from "./citationCore";
 import type { AdmittedPairing } from "./noteTypes";
 import type { createAccessScope } from "./scope";
-import { tablePageHeadings } from "./tablePageHeadings";
 
 /** What the runs that share a check have read, so each Passage is split once for all of them (#4232). */
 const statementsByShare = new WeakMap<object, PassageStatements<WindowedPassage>>();
@@ -253,7 +252,8 @@ export function createCheckSheets(
     mindId: mind.id,
     title: clipLabel(mindName(mind)),
     task: part.task,
-    ...tablePageHeadings(part.sentences, part.frames),
+    ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
+    sentences: part.sentences,
     ...citedNumbersIn(mind.id, part.sentences),
     ...(part.references && { references: part.references }),
     ...(part.passages !== undefined && { passages: part.passages }),
