@@ -85,6 +85,12 @@ function partsOf(meetingId: string, source: "microphone" | "system"): number[] {
     .sort((a, b) => a - b);
 }
 
+/** True while a part's temporary file is still open inside the Meeting's folder. */
+function writingParts(meetingId: string): boolean {
+  const folder = join(dataDir, "meetings", meetingId);
+  return existsSync(folder) && readdirSync(folder).some((name) => name.endsWith(".writing"));
+}
+
 const fakeAudio = (app: ElectronApplication) =>
   app.evaluate(() => {
     const fake = (globalThis as { incarnamindFakeAudio?: FakeCapture }).incarnamindFakeAudio;
@@ -1076,8 +1082,17 @@ test("recording details: a slow engine, a fallback and a part that can't be save
   await expect(details).toContainText("No audio was lost");
   await shot(window, "meeting-details-slow-fallback-en");
 
-  // Once the first part is saved, a file stands where the meeting's folder was: the next can't be.
-  await expect.poll(() => partsOf(meetingId, "microphone").length, { timeout: 30_000 }).toBe(1);
+  // Once both sources' first parts are saved and closed, a file stands where the meeting's folder
+  // was: on Windows, renaming while the other source still writes hits EPERM (#1741).
+  await expect
+    .poll(
+      () =>
+        partsOf(meetingId, "microphone").length === 1 &&
+        partsOf(meetingId, "system").length === 1 &&
+        !writingParts(meetingId),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   const folder = join(dataDir, "meetings", meetingId);
   await rename(folder, `${folder}-aside`);
   await writeFile(folder, "");
@@ -1172,8 +1187,17 @@ test("with the sheet folded, audio that can't be saved is said over the control,
   const [meeting] = await bridge(window);
   const meetingId = meeting?.id ?? "";
 
-  // Once the first part is saved, a file stands where the meeting's folder was: the next can't be.
-  await expect.poll(() => partsOf(meetingId, "microphone").length, { timeout: 30_000 }).toBe(1);
+  // Once both sources' first parts are saved and closed, a file stands where the meeting's folder
+  // was: on Windows, renaming while the other source still writes hits EPERM (#1741).
+  await expect
+    .poll(
+      () =>
+        partsOf(meetingId, "microphone").length === 1 &&
+        partsOf(meetingId, "system").length === 1 &&
+        !writingParts(meetingId),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   const folder = join(dataDir, "meetings", meetingId);
   await rename(folder, `${folder}-aside`);
   await writeFile(folder, "");

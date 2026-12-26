@@ -10,7 +10,7 @@ const dirs: string[] = [];
 const cores: ReturnType<typeof startCore>[] = [];
 
 afterEach(async () => {
-  for (const core of cores.splice(0)) core.close();
+  for (const core of cores.splice(0)) await core.close();
   for (const dir of dirs.splice(0)) {
     await rm(dir, { recursive: true, force: true });
   }

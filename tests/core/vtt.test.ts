@@ -483,7 +483,10 @@ describe("A .vtt the User adds", () => {
     const [document] = await addAndProcess(core, [
       await writeSourceFile(sources, "Meeting transcript.vtt", FILE),
     ]);
-    expect(document).toMatchObject({ kind: "transcript", status: "ready", keptByApp: false });
+    expect(
+      document,
+      `Transcript processing failed: ${JSON.stringify(document?.failure)}`,
+    ).toMatchObject({ kind: "transcript", status: "ready", keptByApp: false, failure: null });
     const { pages } = await core.readDocumentText(document?.id ?? "");
     const text = pages.map((page) => page.text).join("\n");
     expect(text).toContain(
