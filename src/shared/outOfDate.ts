@@ -7,6 +7,7 @@ import type { NoteHealth } from "./noteHealth";
 const OUT_OF_DATE: ReadonlySet<RecheckReason> = new Set([
   "new-version",
   "document-removed",
+  "document-not-cited",
   "library",
   "scope",
   "search-scope",

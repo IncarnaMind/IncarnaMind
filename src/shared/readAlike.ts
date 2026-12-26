@@ -11,6 +11,7 @@ import { type SavedFromPage, savedPageEntries } from "./savedPages";
 
 export type Versioned = SavedFromPage & {
   contentHash: string;
+  notCited?: boolean;
   readAlike?: readonly string[];
   transcript?: TranscriptVersions;
   restated?: readonly RestatedQuote[];
@@ -25,14 +26,18 @@ const goneKey = (documentId: string, contentHash: string) =>
 
 const recordingKey = (documentId: string) => `recording:${documentId}`;
 
+const notCitedKey = (documentId: string) => `not-cited:${documentId}`;
+
 export function* readAlikeEntries({
   id,
   contentHash,
+  notCited,
   readAlike = [],
   transcript,
   restated,
 }: Versioned): Generator<readonly [string, string]> {
   for (const earlier of readAlike) yield [alikeKey(id, earlier), contentHash];
+  if (notCited) yield [notCitedKey(id), contentHash];
   if (transcript?.recording) yield [recordingKey(id), contentHash];
   for (const { contentHash: earlier, gone } of transcript?.earlier ?? [])
     yield [goneKey(id, earlier), JSON.stringify(gone)];
@@ -42,6 +47,10 @@ export function* readAlikeEntries({
 /** Whether lines are still added to a Document: a Transcript whose Meeting records or is paused. */
 export const stillRecording = (versions: ReadonlyMap<string, string>, documentId: string) =>
   versions.has(recordingKey(documentId));
+
+/** Whether a live Document is marked "Don't cite this Document". */
+export const isNotCited = (versions: ReadonlyMap<string, string>, documentId: string): boolean =>
+  versions.has(notCitedKey(documentId));
 
 /**
  * Each live Document's version now, by its id, the earlier versions that read the same, and which

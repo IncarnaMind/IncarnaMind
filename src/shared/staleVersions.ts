@@ -3,6 +3,7 @@ import type { ClaimCheckNow, RecheckReason } from "./claimChecks";
 import { GRANT_LIBRARY_FACTS, LIBRARY_FACTS, readLibraryVersion } from "./libraryFacts";
 import {
   citesProperty,
+  isNotCited,
   type Quoted,
   quotedReadsOtherwise,
   readsOtherwise,
@@ -60,6 +61,8 @@ export function staleVersions(
     // A carried check relied on every Citation its Answer judged, not only the one that decided.
     if (current === undefined && (restsOnIds.has(version.documentId) || fromAnswer))
       return "document-removed";
+    if (isNotCited(known, version.documentId) && (restsOnIds.has(version.documentId) || fromAnswer))
+      return "document-not-cited";
     if (!readsOtherwise(known, version.documentId, version.contentHash)) continue;
     // A Transcript changes with each line said: a quote stands with its own lines, and what was
     // found nowhere is asked again once, when the Meeting has ended (#5048).
@@ -71,6 +74,8 @@ export function staleVersions(
       ((quoted && quotes.length > 0) || stillRecording(known, version.documentId));
     if (!standing) return "new-version";
   }
+  if (sources.some((each) => each.documentId != null && isNotCited(known, each.documentId)))
+    return "document-not-cited";
   if (sources.some((each) => citesProperty(each) && quotedReadsOtherwise(known, each)))
     return "new-version";
   // The same file, read again since, gives a quote in other words (#5198).

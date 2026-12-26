@@ -174,6 +174,7 @@ import {
 } from "./sentences";
 import { framingReader } from "./standing";
 import { createTextEnds } from "./textEnds";
+import { unitsGiven } from "./unitLinesAbove";
 import { createUnreadRefresh } from "./unreadRefresh";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
@@ -1215,12 +1216,11 @@ export function createChecks(given: ChecksOptions) {
       ...askedIn(sentence),
       scope: owner?.check?.scope ?? scope,
       checkedAt: startedAt,
-      judgedWith: { framing },
+      judgedWith: { framing, ...unitsGiven(sentence) },
     });
     const priorFigures =
       allMarks(blocks).find(
-        (mark) =>
-          mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
+        (m) => m.element === sentence.element && m.from < sentence.to && m.to > sentence.from,
       )?.check ?? null;
     return {
       pending: check,

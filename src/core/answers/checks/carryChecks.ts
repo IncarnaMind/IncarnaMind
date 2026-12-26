@@ -19,6 +19,7 @@ import type { CheckContent } from "./fileChecks";
 import { questionGiven } from "./formLines";
 import { reframedNow } from "./reframedNow";
 import {
+  claimTextOf,
   everySentence,
   markedSentences,
   markOn,
@@ -35,6 +36,7 @@ import {
   workbookTablesFromBlocks,
 } from "./standing";
 import { asLeft } from "./uncheckedText";
+import { carryUnitsOf, unitsCacheFor, unitsNow, withUnitsKey } from "./unitLinesAbove";
 import { createTableCache } from "./verifyTables";
 
 /** The states of a result a check landed. */
@@ -129,12 +131,21 @@ export function carryChecks(
   const landed = content.read(fromMindId, (blocks) => {
     if (byWords) return readBefore(blocks, fromVer, carries);
     const byJudged = new Map<string, ClaimCheckAttributes[]>();
+    const fromTableCache = createTableCache();
     const seen = new Set<string>();
-    for (const { check } of markedSentences(blocks)) {
+    for (const mark of markedSentences(blocks)) {
+      const { check } = mark;
       const judged = check.judgedWith?.file;
       if (seen.has(check.id) || !judged || !carries(check)) continue;
       seen.add(check.id);
-      const key = withQuestion(judged, check.judgedWith?.question);
+      const units = carryUnitsOf(
+        mark,
+        check.text,
+        fromVer,
+        fromTableCache,
+        check.judgedWith?.units,
+      );
+      const key = withUnitsKey(withQuestion(judged, check.judgedWith?.question), units);
       byJudged.set(key, [...(byJudged.get(key) ?? []), check]);
     }
     return byJudged;
@@ -197,6 +208,7 @@ export function carryChecks(
             judgedWith: {
               ...judgedWith,
               ...fileNow(sentence, judgedWith, to, NONE, undefined, tableCache),
+              ...unitsNow(judgedWith, sentence, unitsCacheFor(tableCache)),
             },
           }),
       };
@@ -210,8 +222,9 @@ export function carryChecks(
     const keyOf = (sentence: SelectedSentence) => {
       if (byWords) return alikeKeyOf(sentence, alike, tableCache);
       const judged = judgedWithOf(sentence, to, undefined, resolvedTo, tableCache);
-      const asked = withQuestion(judged, questionGiven(sentence).question);
-      return landed.has(asked) ? asked : judged;
+      const units = carryUnitsOf(sentence, claimTextOf(sentence), to, tableCache);
+      const asked = withUnitsKey(withQuestion(judged, questionGiven(sentence).question), units);
+      return landed.has(asked) ? asked : withUnitsKey(judged, units);
     };
     const lines = everySentence(blocks, { headings: true, figures: !resolvedTo }).map(
       (sentence) => ({

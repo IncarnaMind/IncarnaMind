@@ -101,6 +101,7 @@ import {
   slideOf,
   workbookTablesFromBlocks,
 } from "./standing";
+import { unitsGiven } from "./unitLinesAbove";
 import { slideBlocks, slideText } from "./verifySlides";
 import { createTableCache } from "./verifyTables";
 import {
@@ -618,6 +619,9 @@ export function createVerify(options: VerifyOptions) {
               ...(reach !== null && { outside: true as const }),
               judgedWith: {
                 file: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
+                ...(!verification.slides &&
+                  !verification.sheets &&
+                  unitsGiven(sentence, said.claim)),
               },
             });
             // A line whose sort couldn't be read is shown not checked, never as checked (#3506).

@@ -1,5 +1,6 @@
 export const messages = {
   "claim.recheck.context": "What stands above it has changed since it was checked.",
+  "claim.recheck.document-not-cited": "A Document it was checked against is marked Not cited.",
   "claim.recheck.document-removed": "A Document it was checked against was deleted.",
   "claim.recheck.edited": "The sentence has changed since it was checked.",
   "claim.recheck.figures":
