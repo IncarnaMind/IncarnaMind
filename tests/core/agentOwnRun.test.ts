@@ -238,6 +238,67 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     await buildAgentShim();
   }, 60_000);
 
+  it("a running own-AI Check can finish after restoring a Checkpoint", async () => {
+    let reached = () => {};
+    let release = () => {};
+    const atPage = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const page = await sentencesOf(agent, mindId);
+      reached();
+      await held;
+      const { passages } = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "spring tides" } }),
+      );
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: {
+            citations: passages.map(({ passageId }) => ({
+              passageId,
+              quote: "Spring tides happen twice a month",
+            })),
+          },
+        }),
+      );
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task: page.task,
+          results: [
+            {
+              n: page.sentences.find((s) => s.text === SPRING)?.n,
+              verdict: "supported",
+              cites: [citations.find((c) => c.cite)?.cite],
+            },
+          ],
+        },
+      });
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, claude, marks, ended } = await written(run.adapter);
+    try {
+      expect((await core.checkWithOwnAi(mindId, claude.pairing.id)).kind).toBe("started");
+      await atPage;
+      expect(await marks()).toEqual([]);
+      const cp = await core.saveCheckpoint(mindId, "export");
+      await core.restoreCheckpoint(mindId, cp.id);
+      expect(await marks()).toEqual([]);
+      release();
+      await ended();
+      expect((await marks()).find(([text]) => text === SPRING)?.[1]).toBe("supported");
+    } finally {
+      release();
+      await core.close();
+    }
+  }, 60_000);
+
   // protects=one press with no model set up checks a Note the User wrote on their Claude Code, with no app opened, its marks landing and the windows told; the run is given only the check's Tools and IncarnaMind's own instructions, the Note's text never in its prompt; fails_when=the press falls back to the link, the marks don't land, or the run is given more than the check needs
   it("checks the Note in the background, its marks landing, on a connection that may only read", async () => {
     const run = runner();
