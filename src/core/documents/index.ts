@@ -172,6 +172,7 @@ import { readAlikeOf } from "./readAlike";
 import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { createRefusedReads } from "./refusedReads";
+import { createRefusedScans } from "./refusedScans";
 import {
   forgetRestatedQuotes,
   type RestatedHooks,
@@ -181,6 +182,7 @@ import {
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
+import { waitingFromAnotherReader } from "./scan/otherReader";
 import { MIN_PAGE_TEXT } from "./scan/pages";
 import { keepScannedPdfs } from "./scannedPdfsKept";
 import {
@@ -1755,6 +1757,7 @@ export function createDocuments(options: DocumentsOptions) {
 
   const processor = createProcessor({
     scansAtOnce: options.scansAtOnce,
+    background: db.background,
     onStart(job, warm) {
       reading.started(job.documentId, warm);
       const row = find(job.documentId);
@@ -1930,6 +1933,7 @@ export function createDocuments(options: DocumentsOptions) {
         process(job.documentId);
         return;
       }
+      if (!result.onlineOnly) refusedScans.add(job.documentId);
       checkFile(job.file);
     }
     if (status === "ready") {
@@ -1989,7 +1993,7 @@ export function createDocuments(options: DocumentsOptions) {
       onlineOnly: onlineOnlyAt,
       added(id) {
         vectors.restoreDocument(id);
-        embedWithCurrentModel(true, [id]);
+        db.background(() => embedWithCurrentModel(true, [id]));
         announce(id, true);
       },
       log,
@@ -2066,6 +2070,13 @@ export function createDocuments(options: DocumentsOptions) {
     pictures?.wake();
   }
 
+  function readOn(id: string): void {
+    const row = find(id);
+    if (!row || !stillReading.early(row) || isPaused(id) || processor.has(id)) return;
+    processor.enqueue(jobFor(row, false, true));
+  }
+
+  const refusedScans = createRefusedScans({ readOn, reportError });
   const refusedReads = createRefusedReads({
     db,
     now,
@@ -2384,7 +2395,7 @@ export function createDocuments(options: DocumentsOptions) {
       // Unlinked: the Units Citations point to stay, so those Citations can still be checked.
       remove: (ids, at) => removeFromIndex(ids, at, options.citedUnits?.(ids) ?? []),
       restore,
-      restored,
+      restored: (ids) => restored(ids, true),
       paused: (linkedFolderId, paused) => {
         const rows = db.all<DocumentRow>(
           `SELECT ${COLUMNS} FROM documents
@@ -2551,17 +2562,7 @@ export function createDocuments(options: DocumentsOptions) {
      ORDER BY created_at, rowid`,
   );
   // After a better reader came, many scans are read again: their Citations are found at once.
-  const upgraded = textRecognition
-    ? db
-        .all<{ document_id: string }>(
-          `SELECT DISTINCT dp.document_id FROM documents d
-           JOIN document_pages dp ON dp.document_id = d.id AND dp.content_hash = d.content_hash
-           WHERE d.deleted_at IS NULL AND d.kind IN ('pdf', 'image') AND d.status IN ('queued', 'extracting')
-             AND dp.deleted_at IS NULL AND json_extract(dp.label, '$.scan.reader') != ?`,
-          [textRecognition.reader],
-        )
-        .map((each) => each.document_id)
-    : [];
+  const upgraded = textRecognition ? waitingFromAnotherReader(db, textRecognition.reader) : [];
   if (upgraded.length > 0 && options.citedUnits) {
     const byDocument = new Map<string, CitedUnits[]>(upgraded.map((id) => [id, []]));
     for (const units of options.citedUnits(upgraded)) byDocument.get(units.documentId)?.push(units);
@@ -2572,11 +2573,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (!isPaused(row.id)) processor.enqueue(jobFor(row, false, true));
   }
   // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
-  for (const { documentId } of stillReading.all()) {
-    const row = find(documentId);
-    if (!row || !stillReading.early(row) || isPaused(row.id)) continue;
-    if (!processor.has(row.id)) processor.enqueue(jobFor(row, false, true));
-  }
+  for (const { documentId } of stillReading.all()) readOn(documentId);
   citedAtStart = null;
 
   /**
@@ -2789,12 +2786,12 @@ export function createDocuments(options: DocumentsOptions) {
   const checkHybrid = hybridSearch(checkKeywordSearch);
 
   /** The live Document whose file is to be opened, checked against the disk first. */
-  async function openablePath(idInput: unknown): Promise<DocumentRow> {
+  async function openablePath(idInput: unknown, inBackground = false): Promise<DocumentRow> {
     const id = parseId(idInput);
     const before = find(id);
     if (!before) throw new NotFoundError({ key: "error.document.notFound" });
     // A file is looked at again when it is opened: it may have changed, moved or gone.
-    await library.lookAgain(id);
+    await library.lookAgain(id, inBackground);
     const row = find(id);
     if (!row) throw new NotFoundError({ key: "error.document.notFound" });
     if (row.file_status === "missing")
@@ -2866,8 +2863,11 @@ export function createDocuments(options: DocumentsOptions) {
     }
   }
 
-  /** Picks up Documents `restore` brought back where they were, and announces them. */
-  function restored(ids: readonly string[]): void {
+  /**
+   * Picks up Documents `restore` brought back where they were, and announces them. `looked`: their
+   * files were just looked at.
+   */
+  function restored(ids: readonly string[], looked = false): void {
     const linkedFolders = new Set<string | null>();
     for (const id of ids) {
       const row = find(id);
@@ -2892,22 +2892,22 @@ export function createDocuments(options: DocumentsOptions) {
       // a start (#3289). The delete cancelled its job, and a start while deleted didn't load it.
       if (stillReading.reload(id) && !isPaused(id)) processor.enqueue(jobFor(row));
     }
+    pictures?.wake();
     // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
     for (const id of embedWithCurrentModel(true, ids))
       if (!embedding.isEmbedding(id)) announce(id, true);
     if (model.isSwitching?.()) coordinator.onRebuildProgress();
     for (const linkedFolderId of linkedFolders) library.documentsChanged(linkedFolderId);
-    const copies = db
-      .all<{ path: string; relative_path: string }>(
-        `SELECT path, relative_path FROM documents
-         WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
-           AND source_kind = 'data-folder' AND relative_path IS NOT NULL`,
+    if (looked) return;
+    // Nothing watched its file while it was deleted: edited or gone since, it says so now.
+    const paths = db
+      .all<{ path: string }>(
+        `SELECT path FROM documents
+         WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
         [JSON.stringify(ids)],
       )
-      .filter((row) => isLegacyCopy(dataDir, pathIn(dataDir, row.relative_path)))
-      .map((row) => row.path);
-    // Builds before #1432 removed the copy at delete: one gone shows missing now, not when opened.
-    if (copies.length > 0) library.check(copies).catch(reportError);
+      .map(({ path }) => path);
+    if (paths.length > 0) library.check(paths).catch(reportError);
   }
 
   return {
@@ -4316,8 +4316,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /** The path of a live Document's file, checked to be there, to open in another app. */
-    async filePath(idInput: unknown): Promise<string> {
-      return (await openablePath(idInput)).path;
+    async filePath(idInput: unknown, inBackground = false): Promise<string> {
+      return (await openablePath(idInput, inBackground)).path;
     },
 
     /**
@@ -4552,6 +4552,7 @@ export function createDocuments(options: DocumentsOptions) {
       embedding.close();
       processor.close();
       refusedReads.close();
+      refusedScans.close();
       metadata.close();
       reading.close();
       try {

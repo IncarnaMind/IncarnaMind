@@ -38,8 +38,10 @@ export function createOpenings(db: Database, reportError: (error: unknown) => vo
     if (documentId === undefined) return;
     open.delete(by);
     try {
-      takeMarksOff();
-      rested(documentId);
+      db.background(() => {
+        takeMarksOff();
+        rested(documentId);
+      });
     } catch (error) {
       reportError(error);
     }
@@ -56,14 +58,14 @@ export function createOpenings(db: Database, reportError: (error: unknown) => vo
     /** Throws when the mark can't be written: the file isn't to be opened then. */
     opened(by: object, documentId: string): void {
       if (open.has(by)) return;
-      if (!marked.has(documentId)) mark(documentId, true);
+      if (!marked.has(documentId)) db.background(() => mark(documentId, true));
       marked.add(documentId);
       open.set(by, documentId);
     },
     /** Told once what the job came to is stored: only then does it no longer wait for the file. */
     closed,
     /** The last of a Document is stored after its job let go of the file. */
-    rested,
+    rested: (documentId: string): void => db.background(() => rested(documentId)),
     /**
      * At a start, once every kind of job is told of: a stop counts no longer for a file that nothing
      * waits for, as no job would ever say that it is done with it.
@@ -73,7 +75,9 @@ export function createOpenings(db: Database, reportError: (error: unknown) => vo
         `SELECT id FROM documents WHERE deleted_at IS NULL AND stops > 0 AND ${NOT_STOPPED}`,
       );
       try {
-        for (const { id } of stopped) rested(id);
+        db.background(() => {
+          for (const { id } of stopped) rested(id);
+        });
       } catch (error) {
         if (!isRefusedWrite(error)) throw error;
         reportError(error);
@@ -88,7 +92,10 @@ export function createOpenings(db: Database, reportError: (error: unknown) => vo
         [documentId],
       );
     },
-    /** The app ends in good order: nothing open now is what stopped it. */
+    /**
+     * The app ends in good order: nothing open now is what stopped it. No later try can take the
+     * marks off, so these writes wait for another program as long as the User's own.
+     */
     putAllOff(): void {
       open.clear();
       try {

@@ -13,6 +13,7 @@ import { MY_COMMENTS_KEY } from "../exports/noteComments";
 import { accessFor, isKnownKind, parseKind } from "../mindAccess";
 import { madeMindOptions, parseCreateMindInput, parseMindId } from "../minds";
 import { touchedBy } from "../noteTouches";
+import { unlessRefused } from "../refusedWrites";
 import type { Stage36 } from "./setupFinalWiring";
 import type { Core } from "./types";
 
@@ -63,6 +64,7 @@ export function apiMinds(
     citedIn,
     content,
     convertedCopy,
+    db,
     discardWordCopy,
     documents,
     filePathOf,
@@ -242,7 +244,7 @@ export function apiMinds(
         };
       }
       await wordImports.convertParts(mind.id);
-      rebuildFigureRetention(mind.id);
+      unlessRefused(db, "Tidying a Note as it opened", () => rebuildFigureRetention(mind.id));
       settleUnfinished(mind.id);
       return { mind, access: prepared.access, state: content.state(mind.id) };
     },

@@ -9,6 +9,10 @@ const SQLITE_BUSY = 5;
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
 
+/** How long a write waits for another program to let go of the database. */
+const WAIT_MS = 5_000;
+const BACKGROUND_WAIT_MS = 500;
+
 const realFileOf = (file: string): string | null =>
   file === ":memory:" || file.startsWith("file::memory:") ? null : file;
 
@@ -80,34 +84,46 @@ export function openNodeSqlite(file: string): Database {
     return statement;
   };
   let transactionDepth = 0;
+  let inBackground = false;
+  /** A background write was refused as another program holds the database, and none was taken since. */
+  let held = false;
+  const waitFor = (ms: number) => db.exec(`PRAGMA busy_timeout = ${ms}`);
+  const failed = (error: unknown): unknown => {
+    if (inBackground && !held && heldByAnotherProcess(error)) {
+      held = true;
+      waitFor(0);
+    }
+    return attachPath(error, dbFile);
+  };
 
   return {
     exec(sql) {
       try {
         db.exec(sql);
       } catch (error) {
-        throw attachPath(error, dbFile);
+        throw failed(error);
       }
     },
     run(sql, params: readonly SqlValue[] = []) {
       try {
         prepare(sql, writes).run(...params);
+        held = false;
       } catch (error) {
-        throw attachPath(error, dbFile);
+        throw failed(error);
       }
     },
     get<Row>(sql: string, params: readonly SqlValue[] = []) {
       try {
         return prepare(sql, reads).get(...params) as Row | undefined;
       } catch (error) {
-        throw attachPath(error, dbFile);
+        throw failed(error);
       }
     },
     all<Row>(sql: string, params: readonly SqlValue[] = []) {
       try {
         return prepare(sql, reads).all(...params) as Row[];
       } catch (error) {
-        throw attachPath(error, dbFile);
+        throw failed(error);
       }
     },
     eachRow(sql, params, onRow) {
@@ -116,15 +132,16 @@ export function openNodeSqlite(file: string): Database {
           if (onRow(row as unknown as readonly SqlValue[]) === false) break;
         }
       } catch (error) {
-        throw attachPath(error, dbFile);
+        throw failed(error);
       }
     },
     transaction(fn) {
       if (transactionDepth > 0) return fn();
       try {
         db.exec("BEGIN IMMEDIATE");
+        held = false;
       } catch (error) {
-        throw attachPath(error, dbFile);
+        throw failed(error);
       }
       transactionDepth++;
       try {
@@ -135,9 +152,20 @@ export function openNodeSqlite(file: string): Database {
         // A full disk or an I/O error has SQLite roll back on its own; a second ROLLBACK would
         // throw and hide why the write failed.
         if (db.isTransaction) db.exec("ROLLBACK");
-        throw attachPath(error, dbFile);
+        throw failed(error);
       } finally {
         transactionDepth--;
+      }
+    },
+    background(fn) {
+      if (inBackground || transactionDepth > 0) return fn();
+      inBackground = true;
+      waitFor(held ? 0 : BACKGROUND_WAIT_MS);
+      try {
+        return fn();
+      } finally {
+        inBackground = false;
+        if (db.isOpen) waitFor(WAIT_MS);
       }
     },
     close() {
@@ -158,5 +186,5 @@ function setUp(db: DatabaseSync): void {
   // the journal goes into the database file can damage it (#5195). Other systems ignore it.
   db.exec("PRAGMA checkpoint_fullfsync = ON");
   db.exec("PRAGMA foreign_keys = ON");
-  db.exec("PRAGMA busy_timeout = 5000");
+  db.exec(`PRAGMA busy_timeout = ${WAIT_MS}`);
 }

@@ -88,11 +88,13 @@ export function createPictureStore({
 
   /** Only how far this computer got: the Document isn't another for it, so `updated_at` stays. */
   const setRead = (documentId: string, contentHash: string, read: string | null) =>
-    db.run("UPDATE documents SET pictures_read = ? WHERE id = ? AND content_hash = ?", [
-      read,
-      documentId,
-      contentHash,
-    ]);
+    db.background(() =>
+      db.run("UPDATE documents SET pictures_read = ? WHERE id = ? AND content_hash = ?", [
+        read,
+        documentId,
+        contentHash,
+      ]),
+    );
 
   /** A Unit of a Document's current version, while what is read of it can be used. */
   const rowOf = ({ id, content_hash }: PicturedDocument, page: number) =>
@@ -234,7 +236,7 @@ export function createPictureStore({
      * or is being read again, which stores nothing.
      */
     store(document: PicturedDocument, page: number, pictures: readonly PictureWords[]): boolean {
-      return db.transaction(() => {
+      const stored = () => {
         const row = rowOf(document, page);
         const { id, content_hash } = document;
         if (!row) return false;
@@ -261,7 +263,8 @@ export function createPictureStore({
         );
         insertPassages(id, content_hash, picturePassages(unit, (last?.position ?? -1) + 1));
         return true;
-      });
+      };
+      return db.background(() => db.transaction(stored));
     },
 
     /**

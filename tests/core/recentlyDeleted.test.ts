@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { CitationAttributes, Core, CoreAdapters, Document } from "../../src/core";
@@ -150,6 +150,25 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     expect(embedder.texts.slice(embedded).some((text) => text.includes("full moon"))).toBe(false);
     expect(await readFile(path)).toEqual(file.bytes);
     expect((await stat(path)).mtimeMs).toBe(file.mtimeMs);
+  });
+
+  // protects=a Document brought back after its file was edited or removed has the words of the file it has now, or says it is gone; fails_when=it keeps its old words, or is shown as there, until the next start
+  test("a Document whose file changed while it was deleted is read again, and one whose file went says so (#5195)", async () => {
+    const { core } = await start();
+    const edited = await addText(core, "Rent.md", "The rent is cobalt.");
+    const removed = await addText(core, "Deposit.md", "The deposit is copper.");
+    for (const { id } of [edited, removed]) await core.deleteDocument(id);
+    await writeFile(edited.path, "The rent is amber since May.");
+    await rm(removed.path);
+
+    await core.restore([edited, removed].map(({ id }) => ({ kind: "document", id })));
+
+    const words = async () =>
+      (await core.readDocumentText(edited.id)).pages.map(({ text }) => text).join();
+    await expect.poll(words, { timeout: 10_000 }).toContain("amber");
+    await expect
+      .poll(async () => (await documentOf(core, removed.id))?.fileStatus, { timeout: 10_000 })
+      .toBe("missing");
   });
 
   test("a Document restored outside any Folder comes back with no Organize assignment to wait for (#1433)", async () => {

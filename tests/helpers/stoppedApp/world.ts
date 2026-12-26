@@ -84,10 +84,8 @@ function program(): OwnAiRunner {
       request.started?.();
       const agent = await legacyAgentClient(request.server);
       try {
-        if (
-          request.prompt.includes("check_mind_yourself") &&
-          !/Add this line: |Change the deck /.test(request.prompt)
-        ) {
+        // A check's own request can report results and change nothing.
+        if (request.tools?.includes("report_check") && !request.tools.includes("propose_changes")) {
           return await judging({ drawn: [], bytes: [] })(agent, request);
         }
         const deck = request.prompt.split(CHANGE_DECK)[1]?.split("\n")[0];

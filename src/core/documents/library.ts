@@ -50,9 +50,10 @@ import type {
 } from "../api";
 import { InvalidInputError, NotFoundError } from "../errors";
 import { folderIdFor } from "../folders";
+import { isRefusedWrite } from "../refusedWrites";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
 import { type BlockedWhy, blockedWhy, createBlockedFiles, openRefusal } from "./blockedFiles";
-import { createFilePlaces, onlyVaultDiffers, type VaultChange } from "./filePlaces";
+import { createFilePlaces, onlyVaultDiffers } from "./filePlaces";
 import {
   createIgnore,
   type FileIdentity,
@@ -94,7 +95,14 @@ import {
   savedAgain,
   suggestLayout,
 } from "./libraryHelpers";
-import { FILE_COLUMNS, type FileExchange, type FileRow, type LibraryOptions } from "./libraryTypes";
+import {
+  type Changes,
+  FILE_COLUMNS,
+  type FileExchange,
+  type FileRow,
+  type LibraryOptions,
+  noChanges,
+} from "./libraryTypes";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { createLinkedAgain } from "./linkedAgain";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
@@ -445,33 +453,26 @@ export function createLibrary(options: LibraryOptions) {
 
   type StoredFile = { id: string; linkedFolderId: string | null };
 
-  /** Records what changed about a Document; the pass pushes it once at the end. */
-  interface Changes {
-    announced: Set<string>;
-    moved: Set<string>;
-    folders: Set<string>;
-    vaults: VaultChange[];
-    added?: (documentId: string) => void;
-    /** Documents back with their Linked folder, not announced yet. */
-    back: string[];
+  /** Never waited for, in a pass or beside one: the file can be opened though it isn't read yet. */
+  function stillQueued(row: FileRow, changes: Changes, contentHash?: string): void {
+    try {
+      db.background(() => hooks.stillQueued(row.id, contentHash));
+    } catch (error) {
+      if (!changes.notQueued || !isRefusedWrite(error)) throw error;
+      hooks.reportError(error);
+      changes.notQueued(row.path);
+    }
   }
-
-  const noChanges = (added?: Changes["added"]): Changes => ({
-    announced: new Set(),
-    moved: new Set(),
-    folders: new Set(),
-    vaults: [],
-    back: [],
-    ...(added && { added }),
-  });
 
   function setFileStatus(row: FileRow, status: string, changes: Changes): void {
     if (row.file_status === status) return;
-    db.run("UPDATE documents SET file_status = ?, updated_at = ? WHERE id = ?", [
-      status,
-      now(),
-      row.id,
-    ]);
+    changes.write(() =>
+      db.run("UPDATE documents SET file_status = ?, updated_at = ? WHERE id = ?", [
+        status,
+        now(),
+        row.id,
+      ]),
+    );
     changes.announced.add(row.id);
   }
 
@@ -517,18 +518,20 @@ export function createLibrary(options: LibraryOptions) {
       if (placeChanged && row.file_status === "available" && onlyVaultDiffers(row, place)) {
         changes.vaults.push({ row, vaultRoot: place.vaultRoot });
       } else if (placeChanged || row.file_status !== "available") {
-        writePlace(row, place, () =>
-          db.run(
-            `UPDATE documents SET ${PLACE_COLUMNS}, file_status = 'available', updated_at = ?
-             WHERE id = ?`,
-            [...placeValues(place), now(), row.id],
+        changes.write(() =>
+          writePlace(row, place, () =>
+            db.run(
+              `UPDATE documents SET ${PLACE_COLUMNS}, file_status = 'available', updated_at = ?
+               WHERE id = ?`,
+              [...placeValues(place), now(), row.id],
+            ),
           ),
         );
         changes.announced.add(row.id);
       }
       if (placeChanged) noteMoved(row, place, changes);
-      if (row.file_device === null) await noteIdentity(row);
-      if (row.status === "queued") hooks.stillQueued(row.id);
+      if (row.file_device === null) await noteIdentity(row, changes);
+      if (row.status === "queued") stillQueued(row, changes);
       return true;
     }
     const hashStartMs = Date.now();
@@ -553,7 +556,7 @@ export function createLibrary(options: LibraryOptions) {
       newVersion || fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity);
     // One write: stopped between noting the file as seen and queueing its reading, the app would
     // never compare it again (#4952).
-    const queue = db.transaction(() => {
+    const seen = () => {
       if (seenAnew) {
         writePlace(current, place, () =>
           db.run(
@@ -580,8 +583,8 @@ export function createLibrary(options: LibraryOptions) {
       }
       // Its text replaces the old one's in search once indexed.
       return newVersion ? hooks.toProcess(row.id, true, hashed.contentHash) : undefined;
-    });
-    queue?.();
+    };
+    if (seenAnew || recovered) changes.write(() => db.transaction(seen))?.();
     looking.delete(row.path);
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
     const shown = placeChanged || recovered || current.file_status !== "available";
@@ -589,20 +592,22 @@ export function createLibrary(options: LibraryOptions) {
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
     if (!newVersion && (current.status === "queued" || current.status === "extracting")) {
-      hooks.stillQueued(row.id, hashed.contentHash);
+      stillQueued(row, changes, hashed.contentHash);
     }
     return true;
   }
 
   /** Records which file a Document's is on this computer's disks, unless it moved meanwhile. */
-  async function noteIdentity(row: FileRow): Promise<void> {
+  async function noteIdentity(row: FileRow, changes: Changes): Promise<void> {
     const identity = await identify(row.path);
     if (!identity || closed) return;
-    db.run(`UPDATE documents SET ${IDENTITY_COLUMNS} WHERE id = ? AND path = ?`, [
-      ...identityValues(identity),
-      row.id,
-      row.path,
-    ]);
+    changes.write(() =>
+      db.run(`UPDATE documents SET ${IDENTITY_COLUMNS} WHERE id = ? AND path = ?`, [
+        ...identityValues(identity),
+        row.id,
+        row.path,
+      ]),
+    );
   }
 
   function noteMoved(
@@ -759,7 +764,7 @@ export function createLibrary(options: LibraryOptions) {
     const chosen = nameOnOneLine(row.name) !== nameFromPath(row.path);
     const name = chosen ? row.name : nameFromPath(file.path);
     // One write, as in `checkKnown` (#4952).
-    const queue = writePlace(current, place, () => {
+    const write = () => {
       exchange?.before?.();
       db.run(
         `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
@@ -783,8 +788,8 @@ export function createLibrary(options: LibraryOptions) {
       return seen.newVersion || current.status === "queued"
         ? hooks.toProcess(row.id, seen.newVersion)
         : undefined;
-    });
-    queue?.();
+    };
+    changes.write(() => writePlace(current, place, write))?.();
     // A copy in the data folder isn't needed once the original is linked: the old layout's, or a
     // handed file's, whose versions keep what was handed over (#3499).
     if (isLegacyCopy(options.dataDir, row.path) || handedCopy) {
@@ -802,7 +807,7 @@ export function createLibrary(options: LibraryOptions) {
   ): Promise<string | undefined> {
     const row = file.owner && (await linkedAgain.documentOf(file.owner, file, hashed.contentHash));
     if (!row || closed || !ownerStillActive(file.owner) || documentAt(file.path)) return undefined;
-    db.transaction(() => hooks.restore([row.id]));
+    changes.write(() => db.transaction(() => hooks.restore([row.id])));
     const newVersion = row.content_hash !== hashed.contentHash;
     await relocate(row, file, { size: hashed.size, identity, newVersion }, changes);
     (changes.added ?? hooks.added)(row.id);
@@ -811,7 +816,9 @@ export function createLibrary(options: LibraryOptions) {
   }
 
   function announceBack(changes: Changes): void {
-    if (changes.back.length > 0) hooks.restored(changes.back.splice(0));
+    if (changes.back.length === 0) return;
+    changes.write(() => hooks.restored(changes.back));
+    changes.back = [];
   }
 
   /**
@@ -865,7 +872,9 @@ export function createLibrary(options: LibraryOptions) {
     const there = documentAt(file.path);
     if (there) return there.id;
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
-    const made = db.transaction(() => insertFound(file, hashed, identity, hashStartMs, changes));
+    const made = changes.write(() =>
+      db.transaction(() => insertFound(file, hashed, identity, hashStartMs, changes)),
+    );
     stored(made, changes);
     return made.id;
   }
@@ -891,7 +900,7 @@ export function createLibrary(options: LibraryOptions) {
 
   function stored({ id, linkedFolderId }: StoredFile, changes: Changes): void {
     hooks.announce(id);
-    hooks.toProcess(id)();
+    changes.write(() => hooks.toProcess(id))();
     if (linkedFolderId) changes.folders.add(linkedFolderId);
   }
 
@@ -977,8 +986,8 @@ export function createLibrary(options: LibraryOptions) {
 
   /** The Folders, events and statuses at the end of a pass. */
   function finish(changes: Changes, scanned: Set<string>): void {
-    let foldersChanged = false;
-    for (const id of changes.folders) if (syncFolders(id)) foldersChanged = true;
+    announceBack(changes);
+    for (const id of changes.folders) if (syncFolders(id)) changes.refolded = true;
     for (const id of scanned) {
       const row = folderRow(id);
       if (!row) continue;
@@ -1010,18 +1019,22 @@ export function createLibrary(options: LibraryOptions) {
       }
     }
     watchSingles();
-    if (foldersChanged) hooks.foldersChanged();
+    if (changes.refolded) hooks.foldersChanged();
     for (const id of changes.announced) hooks.announce(id);
     if (changes.moved.size > 0) hooks.moved([...changes.moved]);
     announceFolders();
   }
+
+  /** What passes that were refused had stored and not told of: the next one tells of it. */
+  let untold: Changes | null = null;
 
   async function runPass(request: PassRequest): Promise<void> {
     if (closed) return;
     readAppsFolders();
     missingBefore = missingNow;
     missingNow = new Set();
-    const changes = noChanges();
+    const changes = untold ?? { ...noChanges(), write: (run) => db.background(run) };
+    untold = changes;
     const linked = liveFolders();
     /** Documents looked at, by path, and files found there, by path. */
     const known = new Map<string, FileRow>();
@@ -1159,7 +1172,7 @@ export function createLibrary(options: LibraryOptions) {
     const batchHashStartMs = new Map<string, number>();
     try {
       await processFreshInBatches(fresh, {
-        db,
+        write: (insert) => changes.write(() => db.transaction(insert)),
         isClosed: () => closed,
         shouldSkip: (file) => Boolean(file.owner && removedByUser(file.path, file.owner)),
         hashFile: (path) => {
@@ -1235,9 +1248,10 @@ export function createLibrary(options: LibraryOptions) {
       const owner = row.linked_folder_id ? (ownerOf(row.path, linked) ?? null) : null;
       await gone(row, owner, changes);
     }
-    await writeVaults(changes.vaults);
+    await writeVaults(changes);
     if (closed) return;
-    finish(changes, scanned);
+    changes.write(() => finish(changes, scanned));
+    untold = null;
   }
 
   // --- Trying again -----------------------------------------------------------
@@ -1797,7 +1811,7 @@ export function createLibrary(options: LibraryOptions) {
             },
           );
         }
-        await writeVaults(changes.vaults);
+        await writeVaults(changes);
         finish(changes, new Set());
         return results;
       })().finally(end);
@@ -1805,9 +1819,10 @@ export function createLibrary(options: LibraryOptions) {
 
     /**
      * Compares one Document's file with what was read of it, beside any pass under way: a changed
-     * one is queued to be read. One gone, or in a paused Linked folder, is left to a pass.
+     * one is queued to be read. One gone, or in a paused Linked folder, is left to a pass. With
+     * `inBackground`, for work the User doesn't wait for, its writes are such ones too.
      */
-    async lookAgain(documentId: string): Promise<void> {
+    async lookAgain(documentId: string, inBackground = false): Promise<void> {
       const row = documentById(documentId);
       if (!row) return;
       const owner = ownerOf(row.path) ?? null;
@@ -1815,10 +1830,14 @@ export function createLibrary(options: LibraryOptions) {
       if (!info || owner?.paused) return this.check([row.path]);
       begin();
       try {
-        const changes = noChanges();
+        const changes: Changes = {
+          ...noChanges(),
+          ...(inBackground && { write: (run) => db.background(run) }),
+          notQueued: (path) => request({ paths: [path] }),
+        };
         const file = await foundAt(row.path, row.kind as DocumentKind, info, owner, row.vault_root);
         if (!(await checkKnown(row, file, changes, true))) await gone(row, owner, changes);
-        await writeVaults(changes.vaults);
+        await writeVaults(changes);
         if (!closed) finish(changes, new Set());
       } finally {
         end();

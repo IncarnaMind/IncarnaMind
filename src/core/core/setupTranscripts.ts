@@ -6,6 +6,7 @@ import { linkedTranscriptOf } from "../meetings/oneItem";
 import { createSharedScreens } from "../meetings/screens";
 import { createTranscripts } from "../meetings/transcript";
 import { givenLinesOf, meetingWords } from "../meetings/words";
+import { unlessRefused } from "../refusedWrites";
 import { inToldSpelling, wordsInToldSpelling } from "../transcription/spelling";
 import type { Stage21 } from "./setupTranscriptionModels";
 
@@ -96,7 +97,8 @@ export function setupTranscripts(ctx: Stage21) {
         late.listMeetings?.().find((each) => each.id === meetingId)?.audio.deletedAt != null,
       decoded: (modelId, decodeMs, audioSeconds) =>
         timings.step("transcribe", modelId, decodeMs, audioSeconds),
-      recordSpeed: speeds.record,
+      recordSpeed: (modelId, ratio) =>
+        unlessRefused(db, "Keeping how fast speech is read", () => speeds.record(modelId, ratio)),
       health: captureHealth,
       memo: (meetingId) => isMemo(db, meetingId),
       wordsOf: (meetingId, first) =>

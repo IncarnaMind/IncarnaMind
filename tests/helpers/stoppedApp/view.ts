@@ -54,10 +54,10 @@ export async function atWork(core: Core): Promise<string[]> {
   ];
 }
 
-/** Longer than the first rest after a refused write, after which what is left is tried again. */
-const STILL_MS = 60_000;
+/** Longer than the first rests after a refused write, after which what is left is tried again. */
+const STILL_MS = 30_000;
 
-/** Says of how many are left, each time it is told, whether none went for a minute. */
+/** Says of how many are left, each time it is told, whether none went for that long. */
 function stillness(): (left: number) => boolean {
   let before = Number.POSITIVE_INFINITY;
   let since = Date.now();

@@ -27,7 +27,7 @@ export function fillDisk(dataDir: string, only?: readonly string[]) {
   };
 }
 
-const RESTS_MS = [30_000, 60_000, 120_000, 240_000, 480_000, 600_000];
+const RESTS_MS = [...Array.from({ length: 10 }, (_, at) => 1_000 * 2 ** at), 600_000];
 
 /** Has work that rests after a refused write go on after `ms`; `vi.restoreAllMocks` undoes it. */
 export function shortRests(ms = 300): void {

@@ -5,6 +5,7 @@ import { reframedNow } from "./answers/checks/reframedNow";
 import { framingTitle } from "./answers/checks/standing";
 import type { JudgedWith } from "./api";
 import type { MindContent } from "./mindContent";
+import { isRefusedWrite } from "./refusedWrites";
 import type { Database } from "./storage";
 
 /** A Note's results that read otherwise now, as `reframedNow` gives them, by the result's id. */
@@ -62,6 +63,8 @@ export function createReframedResults(options: {
   const waiting = new Set<string>();
   /** Each Note whose results failed to be worked out, as it was stored then, and how often. */
   const failed = new Map<string, { key: string; tries: number }>();
+  /** What storage refused to keep: used until the Note is stored to again (#5195). */
+  const unkept = new Map<string, { key: string; results: ReframedResults }>();
   let working = false;
   let closed = false;
 
@@ -84,18 +87,29 @@ export function createReframedResults(options: {
 
   const store = (mindId: string, key: string, results: ReframedResults) => {
     failed.delete(mindId);
+    unkept.delete(mindId);
     const at = now();
-    db.run(
-      `INSERT INTO mind_reframed_results (id, mind_id, stored_key, results, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (mind_id) WHERE deleted_at IS NULL DO UPDATE SET
-         stored_key = excluded.stored_key, results = excluded.results, updated_at = excluded.updated_at`,
-      [randomUUID(), mindId, key, JSON.stringify(results), at, at],
-    );
+    try {
+      db.background(() =>
+        db.run(
+          `INSERT INTO mind_reframed_results (id, mind_id, stored_key, results, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (mind_id) WHERE deleted_at IS NULL DO UPDATE SET
+             stored_key = excluded.stored_key, results = excluded.results, updated_at = excluded.updated_at`,
+          [randomUUID(), mindId, key, JSON.stringify(results), at, at],
+        ),
+      );
+    } catch (error) {
+      if (!isRefusedWrite(error)) throw error;
+      unkept.set(mindId, { key, results });
+      options.reportError(error);
+    }
   };
 
   /** What is kept of the Note's results while it is what they were worked out from. */
   const kept = (mindId: string, key: string): ReframedResults | null => {
+    const held = unkept.get(mindId);
+    if (held?.key === key) return held.results;
     const row = db.get<{ stored_key: string; results: string }>(
       "SELECT stored_key, results FROM mind_reframed_results WHERE mind_id = ? AND deleted_at IS NULL",
       [mindId],
@@ -225,10 +239,15 @@ export function createReframedResults(options: {
     compacted(mindId: string, { before, after }: { before: string; after: string }): void {
       const title = options.title(mindId);
       if (title === null) return;
-      db.run(
-        `UPDATE mind_reframed_results SET stored_key = ?, updated_at = ?
-         WHERE mind_id = ? AND stored_key = ? AND deleted_at IS NULL`,
-        [digestOf(after, title), now(), mindId, digestOf(before, title)],
+      const [was, is] = [digestOf(before, title), digestOf(after, title)];
+      const held = unkept.get(mindId);
+      if (held?.key === was) unkept.set(mindId, { ...held, key: is });
+      db.background(() =>
+        db.run(
+          `UPDATE mind_reframed_results SET stored_key = ?, updated_at = ?
+           WHERE mind_id = ? AND stored_key = ? AND deleted_at IS NULL`,
+          [is, now(), mindId, was],
+        ),
       );
     },
 

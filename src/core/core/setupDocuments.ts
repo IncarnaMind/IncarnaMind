@@ -91,7 +91,7 @@ export function setupDocuments(ctx: Stage3) {
       pdfPassword: (id) => pdfPasswords.of(id),
       readingSpeed: {
         read: () => settings.readDeviceValue(READING_SPEED),
-        write: (speed) => settings.writeDeviceValue(READING_SPEED, speed),
+        write: (speed) => db.background(() => settings.writeDeviceValue(READING_SPEED, speed)),
       },
       folders,
       emitStatus: (document, unchanged = false) => {
@@ -181,7 +181,7 @@ export function setupDocuments(ctx: Stage3) {
       retention,
       background,
       document: (id) => documents.getMany([id])[0] ?? null,
-      filePath: (id) => documents.filePath(id),
+      filePath: (id) => documents.filePath(id, true),
       openings: documents.openings,
       drawPdf: async (documentId, file, contentHash, pages, signal) =>
         documentCitedPages(file, contentHash, pages, signal, await pdfPasswords.of(documentId)),
@@ -277,6 +277,7 @@ export function setupDocuments(ctx: Stage3) {
   // User accepted: its page is saved in the background.
   events.on("answer.finished", (finished) => citedPages.citationsMade(finished.citations));
   events.on("suggestion.accepted", (accepted) => citedPages.citationsMade([accepted.citation]));
+  events.on("document.status", ({ id }) => citedPages.documentChanged(id));
   documents.openings.restAll();
   citedPages.start();
   let skills: ReturnType<typeof createSkills>;

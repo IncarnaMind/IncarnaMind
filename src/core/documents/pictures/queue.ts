@@ -42,6 +42,8 @@ export function createPictureQueue(options: PictureQueueOptions) {
   let closed = false;
   /** The Document at hand. After a refused write, the one to be left as it was before. */
   let current: PicturedDocument | null = null;
+  /** Those whose pictures' words are stored, and not told of yet. */
+  const addedTo = new Set<string>();
   let finder: PictureFinder | null = null;
   const rest = createWriteRest(() => wake(), options.reportError);
 
@@ -122,11 +124,22 @@ export function createPictureQueue(options: PictureQueueOptions) {
       }
       return "closed";
     } finally {
-      if (words && !closed) options.added(id);
+      if (words) addedTo.add(id);
+      tellAdded();
+    }
+  }
+
+  /** Told again after a rest where a write refused it: the words stored since are searched by then. */
+  function tellAdded(): void {
+    if (closed) return;
+    for (const id of addedTo) {
+      options.added(id);
+      addedTo.delete(id);
     }
   }
 
   async function run(): Promise<void> {
+    tellAdded();
     if (current) store.stop(current);
     current = null;
     while (await quiet()) {

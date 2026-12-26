@@ -6,6 +6,7 @@ import type { WordDocument } from "./documents/formats/docxImport";
 import { WORD_LOOK_VERSION } from "./documents/formats/docxLook";
 import { MindReadOnlyError } from "./errors";
 import type { MindContent } from "./mindContent";
+import { onceFree } from "./refusedWrites";
 import type { Database } from "./storage";
 import { inTurn } from "./turns";
 import { wordErrorFields } from "./wordErrors";
@@ -56,7 +57,7 @@ export function createWordPackageUpgrades({
         log.info("word.look.packageMissing", { mindId });
         return;
       }
-      if (!openings.opened(mindId)) return;
+      if (!db.background(() => openings.opened(mindId))) return;
       const { structure } = await readFor(mindId, bytes);
       if (isClosed()) return;
       openings.countFromStart(mindId);
@@ -64,23 +65,25 @@ export function createWordPackageUpgrades({
       let plan: LookPlan | null;
       try {
         // Planned inside the edit so it applies to the content it was planned on.
-        plan = content.upgrade(mindId, (blocks) => {
-          const doc = blocks.doc;
-          if (!doc) return null;
-          const look = wordLookOf(doc);
-          if (look && look.version >= WORD_LOOK_VERSION) return null;
-          // The look is planned on what an import reads now, its notes and breaks the Note's own.
-          convertWordParts(doc, blocks, structure);
-          if (look) clearLook(doc, blocks, structure.look);
-          const planned = planLook(doc, blocks, structure, look?.version ?? null);
-          applyLook(doc, planned);
-          setWordLook(doc, structure.look);
-          return planned;
-        });
+        plan = db.background(() =>
+          content.upgrade(mindId, (blocks) => {
+            const doc = blocks.doc;
+            if (!doc) return null;
+            const look = wordLookOf(doc);
+            if (look && look.version >= WORD_LOOK_VERSION) return null;
+            // The look is planned on what an import reads now, its notes and breaks the Note's own.
+            convertWordParts(doc, blocks, structure);
+            if (look) clearLook(doc, blocks, structure.look);
+            const planned = planLook(doc, blocks, structure, look?.version ?? null);
+            applyLook(doc, planned);
+            setWordLook(doc, structure.look);
+            return planned;
+          }),
+        );
       } finally {
         if (!wasLoaded) content.close(mindId);
       }
-      recorded(rowId);
+      db.background(() => recorded(rowId));
       if (plan) {
         log.info("word.look.added", {
           mindId,
@@ -123,12 +126,14 @@ export function createWordPackageUpgrades({
         log.info("word.parts.packageMissing", { mindId });
         return;
       }
-      if (!openings.opened(mindId)) return;
+      if (!db.background(() => openings.opened(mindId))) return;
       const { structure } = await readFor(mindId, bytes);
       if (isClosed()) return;
       openings.countFromStart(mindId);
-      const converted = content.upgrade(mindId, (blocks) =>
-        blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
+      const converted = db.background(() =>
+        content.upgrade(mindId, (blocks) =>
+          blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
+        ),
       );
       if (converted) log.info("word.parts.converted", { mindId, ...converted });
     } catch (error) {
@@ -153,6 +158,8 @@ export function createWordPackageUpgrades({
         if (isClosed()) return;
         // Yields between Minds so start-up work isn't held up.
         await new Promise<void>((resolve) => setImmediate(resolve));
+        await onceFree(db, isClosed);
+        if (isClosed()) return;
         await inTurn(readings, each.mind_id, () => addLook(each));
       }
       if (isClosed()) return;

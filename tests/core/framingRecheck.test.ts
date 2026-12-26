@@ -49,6 +49,7 @@ import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core"
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { refuseWrites } from "../helpers/failingStorage";
+import { fillDisk } from "../helpers/fullDisk";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
@@ -1241,6 +1242,29 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     });
     expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
       ...ROW_CHECKED,
+      waited: false,
+    });
+  });
+
+  // protects=what frames a Note's results is worked out once and used while storage refuses to keep it, so Home's row says what the Note says (#5195); fails_when=the row waits for as long as the disk is full, or shows Checked
+  test("storage refuses what was worked out for the row: it is used all the same", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    await core.close();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+
+    const reopened = startCore(dataDir, { build: "the next build" });
+    onTestFinished(() => reopened.close());
+    onTestFinished(fillDisk(dataDir, ["mind_reframed_results"]));
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
+      waited: true,
+    });
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
       waited: false,
     });
   });

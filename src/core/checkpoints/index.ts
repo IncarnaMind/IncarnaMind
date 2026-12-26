@@ -42,6 +42,7 @@ import type { Logger } from "../logger";
 import { keyMarks } from "../markKeys";
 import type { MindContent } from "../mindContent";
 import { docOf } from "../proposals/merge";
+import { isRefusedWrite } from "../refusedWrites";
 import type { Database } from "../storage";
 import { compareVersions } from "./compare";
 import { isReason, parseReason } from "./reason";
@@ -201,6 +202,26 @@ export function createCheckpoints(options: CheckpointsOptions) {
     }
   };
 
+  /** Nobody waits for one made as the User pauses: refused, it is made after another pause (#5195). */
+  const saveOncePaused = (mindId: string) => {
+    clearTimeout(idleTimers.get(mindId));
+    const timer = setTimeout(() => {
+      idleTimers.delete(mindId);
+      try {
+        db.background(() => save(mindId, "idle"));
+      } catch (error) {
+        if (error instanceof NotFoundError) return;
+        options.reportError(error);
+        if (isRefusedWrite(error)) saveOncePaused(mindId);
+      }
+    }, CHECKPOINT_IDLE_MS);
+    // A Checkpoint still to come must not keep the app from quitting.
+    timer.unref?.();
+    // The one edited last goes last.
+    idleTimers.delete(mindId);
+    idleTimers.set(mindId, timer);
+  };
+
   return {
     save,
     redrawn,
@@ -325,18 +346,7 @@ export function createCheckpoints(options: CheckpointsOptions) {
     },
 
     /** A Mind's content was stored: its idle Checkpoint waits for it to stay unchanged. */
-    edited(mindId: string): void {
-      clearTimeout(idleTimers.get(mindId));
-      const timer = setTimeout(() => {
-        idleTimers.delete(mindId);
-        saveIdle(mindId);
-      }, CHECKPOINT_IDLE_MS);
-      // A Checkpoint still to come must not keep the app from quitting.
-      timer.unref?.();
-      // The one edited last goes last.
-      idleTimers.delete(mindId);
-      idleTimers.set(mindId, timer);
-    },
+    edited: saveOncePaused,
 
     /** Saves the idle Checkpoints still to come, the Mind edited last first, for `QUIT_SAVING_MS`. */
     close(): void {

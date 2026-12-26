@@ -122,6 +122,26 @@ function without(view: View, step: Step | undefined, before: View): View {
   }
 }
 
+/** A check gives its marks in turns, and those given stay: none may be lost, or neither old nor new. */
+function partlyChecked(there: View, before: View, after: View | undefined, step?: Step): View {
+  if (step?.do !== "checkNote") return there;
+  const note = there.notes[step.note];
+  const had = before.notes[step.note]?.marks;
+  if (!note || !had) return there;
+  const known = new Set([...had, ...(after?.notes[step.note]?.marks ?? [])]);
+  const sentence = (mark: string) => mark.slice(mark.indexOf(": "));
+  const marked = note.marks.map(sentence);
+  const kept = had.every((each) => {
+    const at = marked.indexOf(sentence(each));
+    if (at >= 0) marked.splice(at, 1);
+    return at >= 0;
+  });
+  // One a refused write kept from being checked says so.
+  const isKnown = (mark: string) => known.has(mark) || mark.startsWith("not-checked: ");
+  if (!kept || !note.marks.every(isKnown)) return there;
+  return { ...there, notes: { ...there.notes, [step.note]: { ...note, marks: had } } };
+}
+
 /** What says it is at work though nothing worked on it since the last start. */
 const saysAtWork = (there: View): string[] => [
   ...there.requests.filter((each) => each.includes(" → working")),
@@ -137,7 +157,7 @@ const saysAtWork = (there: View): string[] => [
 export function notKept(there: View, before: View, after: View | undefined, step?: Step): string[] {
   const working = saysAtWork(there);
   if (working.length > 0) return working.map((each) => `at work: ${each}`);
-  const now = opened(there, false);
+  const now = opened(partlyChecked(there, before, after, step), false);
   const candidates = [before, ...(after ? [after] : [])].map((view) =>
     differences(...unread(without(now, step, before), without(opened(view, true), step, before))),
   );

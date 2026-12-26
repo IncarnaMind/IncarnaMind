@@ -76,6 +76,7 @@ import { packageSizeError } from "./documents/formats/zip";
 import { InvalidInputError, isRecord, TranslatableError } from "./errors";
 import type { MindContent } from "./mindContent";
 import { type createMinds, parseFolderChoice } from "./minds";
+import { onceFree } from "./refusedWrites";
 import type { Database } from "./storage";
 import { takeBlockIds } from "./wordBlockIds";
 import {
@@ -300,8 +301,12 @@ export function createWordImports(options: WordImportsOptions) {
       let size = WORD_IMPORT_BATCH;
       let last: Y.XmlElement | null = null;
       while (done < total) {
-        // Other work runs between batches.
-        if (!first) await new Promise<void>((resolve) => setImmediate(resolve));
+        // Other work runs between batches. The User waits for the first alone.
+        const waitedFor = first;
+        if (!first) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          await onceFree(db, () => closed);
+        }
         first = false;
         if (closed) return false;
         if (!db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])) {
@@ -310,7 +315,7 @@ export function createWordImports(options: WordImportsOptions) {
         const batch = citations.withinReach(structure.blocks.slice(done, done + size));
         size = Math.min(size * 2, WORD_IMPORT_MOST);
         const written = done;
-        content.edit(mindId, (blocks) => {
+        const writeBatch = (blocks: Y.XmlFragment) => {
           const doc = blocks.doc;
           if (!doc) return;
           if (written === from) recordChanges(doc, structure);
@@ -328,10 +333,22 @@ export function createWordImports(options: WordImportsOptions) {
           if (structure.report.citations) setWordReport(doc, structuredClone(structure.report));
           recordWordImportProgress(doc, written + batch.length, total);
           last = elements.at(-1) ?? last;
-        });
+        };
+        if (waitedFor) content.edit(mindId, writeBatch);
+        else db.background(() => content.edit(mindId, writeBatch));
         done += batch.length;
       }
-      complete(mindId);
+      // Complete only with every Block stored: one that stops before that goes on at the next start.
+      await onceFree(
+        db,
+        () => closed,
+        () => {
+          content.storeWaiting();
+          content.requireStored(mindId);
+          complete(mindId);
+        },
+      );
+      if (closed) return false;
       log.info("word.import.done", { blocks: total });
       return true;
     } finally {

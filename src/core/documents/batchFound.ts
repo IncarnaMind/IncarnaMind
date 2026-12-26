@@ -154,7 +154,8 @@ export function insertDocumentRow(
 export async function processFreshInBatches<F extends { path: string }>(
   fresh: readonly F[],
   ops: {
-    db: Database;
+    /** Runs the batch's inserts in one transaction. */
+    write: (insert: () => void) => void;
     isClosed: () => boolean;
     shouldSkip: (file: F) => boolean;
     hashFile: (path: string) => Promise<{ contentHash: string; size: number }>;
@@ -207,7 +208,7 @@ export async function processFreshInBatches<F extends { path: string }>(
     if (ops.isClosed()) return;
     const committed: { id: string; linkedFolderId: string | null }[] = [];
     if (toInsert.length > 0) {
-      ops.db.transaction(() => {
+      ops.write(() => {
         for (const item of toInsert) {
           if (ops.isClosed()) return;
           const made = ops.insertInTransaction(item.file, item.hashed, item.identity);
