@@ -63,3 +63,12 @@ export function modelProblem(
 
 export const speakersProblem = (state: { speakers?: string }): TranscriptProblem | null =>
   state.speakers === "failed" ? { kind: "speakers", message: "" } : null;
+
+export function cuesToSeparate<T extends { startMs: number }>(
+  cues: readonly T[],
+  call: boolean,
+  keepSpeakersBeforeMs?: number,
+): T[] {
+  const fromMs = call ? (keepSpeakersBeforeMs ?? 0) : 0;
+  return fromMs > 0 ? cues.filter((cue) => cue.startMs >= fromMs) : [...cues];
+}

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { readVtt } from "../../src/core/documents/formats/vtt";
+import { addTranscriptDocument } from "../../src/core/meetings/transcriptFiles";
 import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder } from "../helpers/core";
 import {
@@ -175,5 +176,50 @@ describe("a Transcript whose Document cannot be added or checked at Stop", {
     } finally {
       await second.core.close();
     }
+  });
+
+  // protects=when documents.add commits a Document row and a later step throws, Retry recovers the committed ID via ofMeeting instead of inserting a duplicate; fails_when=state.documentId stays null and Retry calls documents.add with a new UUID
+  test("addTranscriptDocument reuses a committed Document ID instead of inserting a duplicate on Retry", () => {
+    let committed: string | null = null;
+    let addCalls = 0;
+    const state = { meetingId: "meeting-1", documentId: null as string | null, lastIndexed: 0 };
+    const file = { path: "/tmp/meeting-1.vtt", contentHash: "h1", size: 10, mtimeMs: 1 };
+
+    expect(() =>
+      addTranscriptDocument(
+        state,
+        file,
+        (_meetingId, id) => {
+          addCalls++;
+          committed = id;
+          throw new Error("Post-commit announcement failed.");
+        },
+        () => committed,
+        () => 123,
+        () => {},
+        () => {},
+      ),
+    ).toThrow("Post-commit announcement failed.");
+    expect(state.documentId).toBe(committed);
+
+    // Even if state.documentId were null on a retry, ofMeeting recovers the committed ID without re-inserting.
+    state.documentId = null;
+    let persisted = 0;
+    addTranscriptDocument(
+      state,
+      file,
+      () => {
+        addCalls++;
+      },
+      () => committed,
+      () => 456,
+      () => {
+        persisted++;
+      },
+      () => {},
+    );
+    expect(state.documentId).toBe(committed);
+    expect(addCalls).toBe(1);
+    expect(persisted).toBe(1);
   });
 });

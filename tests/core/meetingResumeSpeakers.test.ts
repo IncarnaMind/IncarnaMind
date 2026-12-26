@@ -291,4 +291,50 @@ describe("earlier stopped lines keep their speakers when a room Meeting resumes 
     expect(newer.saved.doneMs).toBe(8000);
     expect(newer.saved.keepSpeakersBeforeMs).toBe(6000);
   });
+
+  // protects=when a merged pending catch-up range spans a Stop/Resume boundary (e.g. engine failed during both stretches), catch-up keeps room labels before keepSpeakersBeforeMs and labels resumed microphone lines Me; fails_when=the whole catch-up stream takes the first audio timestamp's speaker
+  test("merged catch-up spanning Stop and Resume keeps earlier room labels and labels resumed microphone Me", async () => {
+    const dataDir = await createTempDataFolder();
+    let failing = true;
+    const { createFakeSpeechEngine } = await import("../../src/core/transcription/fake");
+    const recording = await transcribingCore(dataDir, {
+      capture: { systemAudio: true },
+      engineFactory: async () => {
+        if (failing) throw new Error("Engine unavailable.");
+        return createFakeSpeechEngine();
+      },
+    });
+    try {
+      const meeting = await recording.core.createMeeting();
+      await recording.core.startMeeting({ meetingId: meeting.id });
+      pushRoom(recording, 6 * SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(recording.core, meeting.id, ({ problem }) => problem?.kind === "engine");
+
+      await recording.core.resumeMeeting(meeting.id);
+      pushCall(recording, 6 * SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(recording.core, meeting.id, ({ problem }) => problem?.kind === "engine");
+
+      // Engine becomes available and Retry transcribes the merged [0, 12000] range.
+      failing = false;
+      await recording.core.retryTranscript(meeting.id);
+      await until(recording.core, meeting.id, ({ state }) => state === "saved");
+
+      const all = await savedCues(recording.core, meeting.id);
+      const beforeBoundary = all.filter(
+        (cue) => cue.startMs < 6 * SECOND && cue.speaker !== "Them",
+      );
+      const afterBoundary = all.filter((cue) => cue.startMs >= 6 * SECOND);
+      expect(beforeBoundary.length).toBeGreaterThanOrEqual(2);
+      expect(beforeBoundary.every((cue) => cue.speaker === "Speaker ?")).toBe(true);
+      expect(afterBoundary.some((cue) => cue.speaker === "Me")).toBe(true);
+      expect(all.some((cue) => cue.speaker === "Them" && cue.endMs > 6 * SECOND)).toBe(true);
+      expect(afterBoundary.every((cue) => cue.speaker === "Me" || cue.speaker === "Them")).toBe(
+        true,
+      );
+    } finally {
+      await recording.core.close();
+    }
+  });
 });

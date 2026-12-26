@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { TranscriptSpeakers } from "../api";
+import type { Document, TranscriptSpeakers } from "../api";
 import { hashBytes } from "../documents/files";
 import { type Cue, readVtt, type TranscriptGap } from "../documents/formats/vtt";
 import type { SnapshotFile } from "../documents/web";
@@ -9,6 +9,28 @@ import type { FailedSpeech } from "./failedSpeech";
 import { addRange, type Range } from "./ranges";
 import { replaceFile } from "./replaceFile";
 import type { TranscriptProblem, TranscriptState } from "./transcriptState";
+
+export interface TranscriptDocuments {
+  /**
+   * Makes the Meeting's Transcript Document from its file: named for its note, which it belongs
+   * to and goes with (#2528), and, while the note waits in Recently deleted, deleted with it (#1253).
+   */
+  add(meetingId: string, id: string, file: SnapshotFile): void;
+  check(path: string): Promise<void>;
+  /** Reads the file again, and resolves once the Document's text is this file's. */
+  checkNow(documentId: string | null, path: string): Promise<void>;
+  /** Marks a live Transcript Document queued if its file changed, returning the superseded hash (#462). */
+  refresh(documentId: string, path: string, waitForPassages?: boolean): Promise<string | null>;
+  /** The live Document, or null once deleted. */
+  find(id: string): Document | null;
+  /** The Document `add` made for the Meeting, as its own row says it. */
+  ofMeeting(meetingId: string): string | null;
+  /**
+   * Sets who's who in the Transcript, as the User's choices are kept, in Recently deleted too,
+   * unless one is set already: its file and versions stay.
+   */
+  setSpeakers(id: string, speakers: TranscriptSpeakers): void;
+}
 
 /** What is kept in a Meeting's Transcript JSON file. */
 export interface SavedTranscript {
@@ -154,10 +176,17 @@ export function addTranscriptDocument(
   state: { meetingId: string; documentId: string | null; lastIndexed: number },
   file: SnapshotFile,
   add: (meetingId: string, id: string, file: SnapshotFile) => void,
+  ofMeeting: (meetingId: string) => string | null,
   now: () => number,
   persist: () => void,
   onError: (error: unknown) => void,
 ): void {
+  const existing = ofMeeting(state.meetingId);
+  if (existing) {
+    state.documentId = existing;
+    persist();
+    return;
+  }
   const id = randomUUID();
   state.documentId = id;
   try {
@@ -165,7 +194,7 @@ export function addTranscriptDocument(
     state.lastIndexed = now();
     persist();
   } catch (error) {
-    state.documentId = null;
+    state.documentId = ofMeeting(state.meetingId);
     onError(error);
     throw error;
   }

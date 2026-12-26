@@ -51,14 +51,7 @@ import {
 } from "../../shared/speakers";
 import { alignWords } from "../../shared/wordTimes";
 import type { CloudLoss, EngineSwitch, Logger, SpeechSegment, Transcriber } from "../adapters";
-import type {
-  AudioSource,
-  Document,
-  MeetingTranscript,
-  TranscriptProblem,
-  TranscriptSpeakers,
-  TranscriptState,
-} from "../api";
+import type { AudioSource, MeetingTranscript, TranscriptProblem, TranscriptState } from "../api";
 import {
   type Cue,
   type GapReason,
@@ -83,7 +76,13 @@ import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio } from "./tracks";
 import * as transcriptFiles from "./transcriptFiles";
-import { afterStop, modelProblem, speakersProblem, unfinishedAfterStop } from "./transcriptState";
+import {
+  afterStop,
+  cuesToSeparate,
+  modelProblem,
+  speakersProblem,
+  unfinishedAfterStop,
+} from "./transcriptState";
 import {
   createLive,
   type Heard,
@@ -175,33 +174,13 @@ interface State extends transcriptFiles.SavedTranscript {
   unreadable: boolean;
 }
 
-export interface TranscriptDocuments {
-  /**
-   * Makes the Meeting's Transcript Document from its file: named for its note, which it belongs
-   * to and goes with (#2528), and, while the note waits in Recently deleted, deleted with it (#1253).
-   */
-  add(meetingId: string, id: string, file: SnapshotFile): void;
-  check(path: string): Promise<void>;
-  /** Reads the file again, and resolves once the Document's text is this file's. */
-  checkNow(documentId: string | null, path: string): Promise<void>;
-  /** Marks a live Transcript Document queued if its file changed, returning the superseded hash (#462). */
-  refresh(documentId: string, path: string, waitForPassages?: boolean): Promise<string | null>;
-  /** The live Document, or null once deleted. */
-  find(id: string): Document | null;
-  /** The Document `add` made for the Meeting, as its own row says it. */
-  ofMeeting(meetingId: string): string | null;
-  /**
-   * Sets who's who in the Transcript, as the User's choices are kept, in Recently deleted too,
-   * unless one is set already: its file and versions stay.
-   */
-  setSpeakers(id: string, speakers: TranscriptSpeakers): void;
-}
+export type { TranscriptDocuments } from "./transcriptFiles";
 
 export interface TranscriptsOptions {
   dataDir: string;
   transcriber: Transcriber;
   model: TranscriptionModel;
-  documents: TranscriptDocuments;
+  documents: transcriptFiles.TranscriptDocuments;
   /** The clock and waits that space a recording Transcript's reads. */
   timers: PaceTimers;
   /** The Meeting's audio parts on disk. */
@@ -389,6 +368,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       state,
       file,
       documents.add,
+      documents.ofMeeting,
       timers.now,
       () => persist(state),
       (error) =>
@@ -1394,8 +1374,12 @@ export function createTranscripts(options: TranscriptsOptions) {
         range.toMs,
         Math.max(...toTranscribe.map((part) => part.offsetMs + part.durationMs)),
       );
-      // No chunk crosses the edge of a stretch the microphone was paused: it sends nothing for one.
-      const edges = pauses.flatMap((pause) => [pause.fromMs, pause.toMs]);
+      // No chunk crosses the edge of a stretch the microphone was paused, or a Stop/Resume speaker boundary.
+      const boundary = state.keepSpeakersBeforeMs;
+      const edges = [
+        ...pauses.flatMap((pause) => [pause.fromMs, pause.toMs]),
+        ...(boundary ? [boundary] : []),
+      ];
       for (let from = range.fromMs, to = from; from < end; from = to) {
         to = Math.min(end, from + CATCH_UP_CHUNK_MS, ...edges.filter((edge) => edge > from));
         const paused = pauses.some((pause) => pause.fromMs <= from && pause.toMs >= to);
@@ -1428,6 +1412,9 @@ export function createTranscripts(options: TranscriptsOptions) {
             if (microphoneOpen) microphoneStreams++;
             microphoneOpen = false;
             continue;
+          }
+          if (source === "microphone" && boundary && from === boundary && microphoneOpen) {
+            microphoneStreams++;
           }
           if (source === "microphone") microphoneOpen = true;
           const stream = streamName(
@@ -1625,9 +1612,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     const pass = options.speakers;
     if (!pass || state.separating || closed) return;
     const call = hasCallAudio(state);
-    const fromMs = call ? (state.keepSpeakersBeforeMs ?? 0) : 0;
-    const cuesForPass =
-      fromMs > 0 ? state.cues.filter((cue) => cue.startMs >= fromMs) : [...state.cues];
+    const cuesForPass = cuesToSeparate(state.cues, call, state.keepSpeakersBeforeMs);
     if (
       !state.savedPath ||
       options.audioDeleted(state.meetingId) ||
