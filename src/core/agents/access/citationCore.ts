@@ -51,9 +51,13 @@ export function createCitationCore(
         : (["agents.propose.unchecked.one", "agents.propose.unchecked"] as const);
     return t(unchecked === 1 ? one : more, { count: unchecked });
   };
-  const citeSentence = (passage: WindowedPassage, sentence: string | null) =>
+  const citeSentence = (
+    passage: WindowedPassage,
+    sentence: string | null,
+    at?: { start: number; end: number },
+  ) =>
     sentence && !deps.notCited(passage.passageId)
-      ? deps.citing.citeQuote(passage.passageId, sentence)
+      ? deps.citing.citeQuote(passage.passageId, sentence, at)
       : null;
   const recheckKept = (kept: AgentCitation) =>
     deps.recheck({

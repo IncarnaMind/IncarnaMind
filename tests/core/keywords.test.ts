@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { keywordQuery, keywordTerms, keywordText } from "../../src/core/documents/keywords";
+import { KEYWORDS_INDEX_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
 import { SIMPLIFIED } from "../../src/shared/hanVariants";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
@@ -267,13 +268,24 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
       const before = (await second.searchPassages("1,200", { mode: "keyword" })).map(
         (p) => p.documentId,
       );
-      second.upgradeKeywordIndex();
-      await vi.waitFor(async () =>
-        expect(
-          (await second.searchPassages("1,200", { mode: "keyword" })).map((p) => p.documentId),
-        ).toContain(doc.id),
-      );
       expect(before).toContain(doc.id);
+      second.upgradeKeywordIndex();
+      await vi.waitFor(() => {
+        const check = openDatabase(join(dir, DATABASE_FILE));
+        try {
+          expect(
+            check.get<{ keywords_version: number }>(
+              "SELECT keywords_version FROM documents WHERE id = ?",
+              [doc.id],
+            )?.keywords_version,
+          ).toBeGreaterThanOrEqual(KEYWORDS_INDEX_VERSION);
+        } finally {
+          check.close();
+        }
+      });
+      expect(
+        (await second.searchPassages("1,200", { mode: "keyword" })).map((p) => p.documentId),
+      ).toContain(doc.id);
     } finally {
       second.close();
     }
@@ -315,7 +327,7 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
               "SELECT keywords_version FROM documents WHERE id = ?",
               [doc.id],
             )?.keywords_version,
-          ).toBeGreaterThanOrEqual(47);
+          ).toBeGreaterThanOrEqual(KEYWORDS_INDEX_VERSION);
         } finally {
           check.close();
         }

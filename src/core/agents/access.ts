@@ -2146,10 +2146,10 @@ export function createAgentAccess(
 
   const { formatPassageWindow, asResult, batchWindowFor, locationOf } =
     createPassageWindowFormatter({
-      ...{ passageReading, folderBeside: sameNamedFolders(deps, scopeOf) },
+      ...scopeMod,
+      folderBeside: sameNamedFolders(deps, scopeOf),
       notCited: (id) => deps.notCited(id),
       indexPassage: (...args) => passageCites.indexPassage(...args),
-      placeOf,
       bestSentence,
       citeSentence,
       label,

@@ -3,6 +3,7 @@ import { markWords, partsOf, speakerMark } from "../../shared/speakers";
 import { transcriptCueLines } from "../../shared/units";
 import type { TranscriptSpeakers } from "../api";
 import type { PageText } from "../documents/passages";
+import { findTerms } from "../wordSearch";
 
 interface SaidCue {
   startMs: number;
@@ -146,4 +147,70 @@ export function withCueMarks(
     }
   }
   return marked + text.slice(from, window.end);
+}
+
+/**
+ * Where a speaker whose name matches `terms` speaks in a Transcript Passage, so a long Passage
+ * window centres on that turn when no spoken word matched.
+ */
+export function speakerCueFocus(
+  text: string,
+  units: readonly PageText[],
+  speakers: TranscriptSpeakers | null,
+  terms: readonly string[],
+  speakerAt = speakerMark,
+): { quote: string; at: number } | null {
+  const groups = terms.map((term) => term.split(" ").filter(Boolean)).filter((g) => g.length > 0);
+  if (groups.length === 0) return null;
+  const cues = cuesOf(units);
+  const found = cueRun(text, cues);
+  for (const [index, at] of found.starts.entries()) {
+    const cue = cues[found.first + index];
+    if (!cue?.label) continue;
+    for (const part of partsOf(speakers, {
+      startMs: cue.startMs,
+      endMs: cue.endMs,
+      text: cue.said,
+      label: cue.label,
+    })) {
+      const speaker = markWords(speakerAt(speakers, part.startMs, part.label));
+      if (!speaker || findTerms(speaker, groups).length === 0) continue;
+      const offset = at + part.at;
+      const len = Math.min(part.text.length || cue.line.length, 80, text.length - offset);
+      if (len > 0) return { quote: text.slice(offset, offset + len), at: offset };
+    }
+  }
+  return null;
+}
+
+export function transcriptSpeakerFocus(
+  passage: {
+    documentId: string;
+    documentKind: string;
+    contentHash: string;
+    pageFrom: number | null;
+    pageTo: number | null;
+    text: string;
+  },
+  terms: readonly string[],
+  speakersOf: (documentId: string) => TranscriptSpeakers | null | undefined,
+  pageTexts: (documentId: string, contentHash: string, from: number, to: number) => PageText[],
+  speakerAt = speakerMark,
+): { quote: string; at: number } | null {
+  if (
+    passage.documentKind !== "transcript" ||
+    passage.pageFrom === null ||
+    passage.pageTo === null
+  ) {
+    return null;
+  }
+  const speakers = speakersOf(passage.documentId);
+  if (!speakers) return null;
+  return speakerCueFocus(
+    passage.text,
+    pageTexts(passage.documentId, passage.contentHash, passage.pageFrom, passage.pageTo),
+    speakers,
+    terms,
+    speakerAt,
+  );
 }
