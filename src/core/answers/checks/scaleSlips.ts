@@ -156,8 +156,25 @@ function sameKind(one: FigureUnit, other: FigureUnit): boolean {
 function zerosApart(one: Amount, other: Amount, value: number): number {
   if (one.value === 0 || value === 0) return 0;
   const zeros = Math.round(Math.log10(one.value / value));
-  return Math.abs(zeros) <= MOST_ZEROS && near(one, value * 10 ** zeros, other) ? zeros : 0;
+  if (Math.abs(zeros) > MOST_ZEROS) return 0;
+  if (sameDigits(one.value, value)) return zeros;
+  return digitsOf(one) > 1 && digitsOf(other) > 1 && near(one, value * 10 ** zeros, other)
+    ? zeros
+    : 0;
 }
+
+const sameDigits = (one: number, other: number) => {
+  const zeros = Math.round(Math.log10(one / other));
+  return Math.abs(one / (other * 10 ** zeros) - 1) < 1e-9;
+};
+
+/** How many digits an amount is written with, the zeros that end it left out. */
+const digitsOf = ({ value }: Amount) =>
+  value
+    .toPrecision(12)
+    .replace(/e.*$/, "")
+    .replace(".", "")
+    .replace(/^0+|0+$/g, "").length;
 
 /** 100 and 1,000 are a power of ten apart by chance; 3.2 and 32 hardly are. */
 const oneDigit = (value: number) => /^\d(?:e|$)/.test(value.toExponential());
@@ -183,7 +200,8 @@ function slipBetween(said: Amount, quoted: Amount, inQuote: boolean): ScaleSlip 
       said.figure.rangeTo === null &&
       quoted.figure.rangeTo === null &&
       measures.length !== 1 &&
-      !oneDigit(said.value),
+      !oneDigit(said.value) &&
+      (sameDigits(said.value, value) || Math.min(digitsOf(said), digitsOf(quoted)) > 2),
   };
 }
 

@@ -267,6 +267,18 @@ describe("a “supported” on such a quote", () => {
   });
 
   test.each([
+    ["收入为9800万美元。", "Revenue was $97.9 million, and capital spending was $1 million."],
+    ["Revenue was $98 million.", "收入为9790万美元，资本支出为100万美元。"],
+  ])(
+    "keeps the supported verdict for %s with a separate one-digit amount",
+    async (sentence, source) => {
+      const { told, states } = await answering(sentence, source, source, ["supported"]);
+      expect(told).toHaveLength(1);
+      expect(states).toEqual(["supported"]);
+    },
+  );
+
+  test.each([
     ["a Chinese column", "单位：亿美元", "41.3", "Revenue was $412.6 million.", true, false],
     ["a punctuated cell", "单位：亿美元", "41.3.", "Revenue was $412.6 million.", true, false],
     ["an English column", "USD million", "4130", "收入为4.13亿美元。", true, false],
