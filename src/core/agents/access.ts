@@ -96,6 +96,8 @@ import {
   ACTIONABLE_CHANGE_NOT_KEPT,
   askedChangeApplies,
   countedBy,
+  countsByRequest,
+  countsMoved,
   countsOf,
   EXPLAIN_IN_LINES,
   EXPLAIN_TOO,
@@ -269,6 +271,7 @@ import {
   newerVersionStopReport,
   stoppedCheckMindId,
 } from "./newerVersionCheck";
+import { renamedWrite, showsRemoved } from "./noteChangeInfo";
 import { type AskedChange, isFirstWriteAddOnly, placeChanges, type Say } from "./noteWritePlace";
 import {
   invalidNoteWrite,
@@ -5420,6 +5423,10 @@ export function createAgentAccess(
           });
           const kinds = changeKinds(blocks, mine);
           const isAccept = mode === "core-accept";
+          const removedShown =
+            !isAccept &&
+            placed.some((change) => change.kind !== "add") &&
+            showsRemoved(blocks, request);
           const stagedRanges = staging?.();
           const summary = isAccept || isStage ? summarizeProposalChanges(blocks, mine) : null;
           const resolved = isAccept
@@ -5440,15 +5447,7 @@ export function createAgentAccess(
           // so one that rewrites or takes out its own is never counted twice, and one the window
           // applied meanwhile is never counted against it.
           const after = countedBy(blocks, requestOwn);
-          const moved = askedHere
-            ? {
-                changed: after.changed - before.changed,
-                added: after.added - before.added,
-                removed: after.removed - before.removed,
-                tables: after.tables - before.tables,
-                tablesRemoved: after.tablesRemoved - before.tablesRemoved,
-              }
-            : null;
+          const moved = askedHere ? countsMoved(before, after) : null;
           // Applied in the Note once the request ends, as the window that asked decides it then:
           // unless they rewrite most of the User's own text, or no window is left to (#3917).
           const holds =
@@ -5467,14 +5466,7 @@ export function createAgentAccess(
                   (each) => each.request !== request && requestOwn.has(each.request),
                 );
           const earlier = earlierPending.length;
-          const heldCounts = new Map<string, number>();
-          for (const each of earlierPending) {
-            heldCounts.set(each.request, (heldCounts.get(each.request) ?? 0) + 1);
-          }
-          const heldRequests = [...heldCounts.entries()].map(([heldRequest, count]) => ({
-            request: heldRequest,
-            count,
-          }));
+          const heldRequests = countsByRequest(earlierPending);
           const left = leftAs(blocks);
           const emptyNote = note.paragraphs.every((paragraph) => paragraph.name === "¶0");
           const removalNeighbors = revise.removalNeighborsOf(
@@ -5485,6 +5477,7 @@ export function createAgentAccess(
           return {
             ...proposed,
             kinds,
+            removedShown,
             summary,
             aiUse,
             stateVector,
@@ -5801,6 +5794,9 @@ export function createAgentAccess(
             askedHere,
             isConversation: grant?.kind === "conversation",
             removed: takenOutLine(written.takenOut, !applied, t),
+            renamed: renamedWrite(written, t),
+            removedShown:
+              written.removedShown && !appliedNow ? t("agents.propose.removedShown") : undefined,
             wroteText: wroteStretch?.text,
             outline,
             outlineLeft,

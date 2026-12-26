@@ -101,11 +101,11 @@ export interface AgentProposed extends AgentToldCitations {
   waitingInNote: number;
   /** What a next change is built on; the Note's text isn't sent back (#3941): `read_mind` reads it. */
   version: string;
-  /** What the change took out beyond the names it gave: a table with its rows, or paragraphs (#4033). */
+  /** What else was taken out, or words this change still shows as removed. */
   removed?: string;
   /** Paragraph names this call wrote, as stretches (e.g. "¶12 to ¶19"), or waiting notice (#4033). */
   wrote?: string;
-  /** Plain-language note when opening `¶+` landed at the end because the last call was a read (#4033). */
+  /** Where a change landed and how previously read paragraph names moved. */
   placed?: string;
   /** Headings and tables this call wrote, in the named read's form, at most 12 (#4033). */
   outline?: string[];
