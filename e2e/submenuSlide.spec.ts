@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -12,6 +12,7 @@ import {
   pointAt,
   removeDataFolder,
   savedLine,
+  setLanguage,
   setWindowSize,
   useOutputLocation,
   WINDOW_SIZE,
@@ -149,3 +150,140 @@ test("Style › in the page's ⋯ stays open while the pointer slides down to a 
   await expect(choices).toBeVisible();
   await app.close();
 });
+
+/** Slides the pointer from `from` to `to` either quickly or like a slow hand (>300ms total). */
+async function slideHand(
+  window: Page,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  speed: "quick" | "slow",
+  midway?: () => Promise<void>,
+): Promise<void> {
+  await window.mouse.move(from.x, from.y, { steps: 2 });
+  const steps = speed === "slow" ? 18 : 4;
+  const pauseMs = speed === "slow" ? 24 : 0;
+  const midwayAt = Math.floor(steps / 2);
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    await window.mouse.move(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+    if (midway && i === midwayAt) await midway();
+    if (pauseMs > 0) await window.waitForTimeout(pauseMs);
+  }
+}
+
+/** Verifies sliding from `trigger` to the first, middle and last items of `submenu` in both speeds. */
+async function checkSubmenuTravel(
+  window: Page,
+  trigger: Locator,
+  submenu: Locator,
+  side: "right" | "left",
+  otherSubmenu?: Locator,
+): Promise<void> {
+  await pointAt(window, trigger);
+  await expect(submenu).toBeVisible();
+  const [rowBox, subBox] = await Promise.all([trigger.boundingBox(), submenu.boundingBox()]);
+  if (!rowBox || !subBox) throw new Error("Submenu not laid out.");
+  if (side === "right") expect(subBox.x).toBeGreaterThan(rowBox.x);
+  else expect(subBox.x + subBox.width).toBeLessThanOrEqual(rowBox.x + 1);
+
+  const items = submenu.locator('[role^="menuitem"]');
+  const count = await items.count();
+  expect(count).toBeGreaterThanOrEqual(3);
+  const picks = [0, Math.floor(count / 2), count - 1];
+  // Start on the far side of the trigger from the submenu so diagonal travel crosses parent rows.
+  const start = {
+    x: side === "right" ? rowBox.x + 10 : rowBox.x + rowBox.width - 10,
+    y: rowBox.y + rowBox.height / 2,
+  };
+
+  for (const speed of ["quick", "slow"] as const) {
+    for (const index of picks) {
+      // Return directly onto the trigger row (no sibling rows crossed on the reset) before each slide.
+      await window.mouse.move(start.x, start.y);
+      await expect(submenu).toBeVisible();
+      const targetBox = await items.nth(index).boundingBox();
+      if (!targetBox) throw new Error(`Submenu item ${index} not visible.`);
+      const end = { x: targetBox.x + targetBox.width / 2, y: targetBox.y + targetBox.height / 2 };
+      await slideHand(window, start, end, speed);
+      await expect(submenu).toBeVisible();
+      if (otherSubmenu) await expect(otherSubmenu).toBeHidden();
+    }
+  }
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a submenu stays open while a hand moves quickly or slowly to its first, middle, or last item on both right- and left-opening edges, crossing sibling submenu triggers and parent rows that arrive mid-move, in English and Chinese; fails_when=the submenu closes under a moving pointer or a crossed sibling submenu steals it
+  test(`submenus hold under quick and slow pointer travel, right and left edges, and arriving parent rows (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      await setWindowSize(app, window, 1440, 900);
+      await setLanguage(window, language);
+      await newMind(window);
+
+      // 1. Opening to the right (sidebar + menu -> More ›).
+      await pointAndClick(window, window.getByTestId("plus-menu"));
+      const plusMenu = window.getByTestId("plus-menu-items");
+      await expect(plusMenu).toBeVisible();
+      await checkSubmenuTravel(
+        window,
+        plusMenu.getByTestId("plus-more"),
+        window.getByTestId("plus-more-menu"),
+        "right",
+      );
+      await window.keyboard.press("Escape");
+      await window.keyboard.press("Escape");
+      await expect(plusMenu).toBeHidden();
+
+      // 2. Opening to the left (window right edge: Page ⋯ -> More › and Style ›, crossing each other).
+      const pageMenu = await openPageMenu(window);
+      const moreSub = window.getByTestId("page-more-menu");
+      const styleSub = window.getByTestId("page-style-menu");
+      await checkSubmenuTravel(
+        window,
+        pageMenu.getByTestId("page-more"),
+        moreSub,
+        "left",
+        styleSub,
+      );
+      await checkSubmenuTravel(
+        window,
+        pageMenu.getByTestId("page-style"),
+        styleSub,
+        "left",
+        moreSub,
+      );
+
+      // 3. A new row arrives in the parent menu during the pointer move to More ›'s last item.
+      const moreRow = pageMenu.getByTestId("page-more");
+      await pointAt(window, moreRow);
+      await expect(moreSub).toBeVisible();
+      const [rowBox, lastBox] = await Promise.all([
+        moreRow.boundingBox(),
+        moreSub.locator('[role^="menuitem"]').last().boundingBox(),
+      ]);
+      if (!rowBox || !lastBox) throw new Error("Page menu not laid out.");
+      const start = { x: rowBox.x + rowBox.width - 10, y: rowBox.y + rowBox.height / 2 };
+      const end = { x: lastBox.x + lastBox.width / 2, y: lastBox.y + lastBox.height / 2 };
+      await slideHand(window, start, end, "slow", async () => {
+        await pageMenu.evaluate((el) => {
+          const row = document.createElement("button");
+          row.type = "button";
+          row.setAttribute("role", "menuitem");
+          row.dataset.testid = "arrived-mid-move";
+          row.className = "flex min-h-7 w-full items-center gap-2 rounded-md py-1 pr-2 pl-2";
+          row.textContent = "Arrived row";
+          el.prepend(row);
+        });
+      });
+      await expect(moreSub).toBeVisible();
+      await expect(styleSub).toBeHidden();
+
+      await window.keyboard.press("Escape");
+      await window.keyboard.press("Escape");
+    } finally {
+      await app.close();
+    }
+  });
+}
