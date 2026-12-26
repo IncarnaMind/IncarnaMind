@@ -364,23 +364,36 @@ export async function openedChecks({
   }
 }
 
-/** How many live rows each table holds. */
+/** How many live rows each table holds, plus each search index's indexed-row count. */
 export function rowsIn({ places }: Pick<World, "places">): Record<string, number> {
   const db = openDatabase(join(places.dataDir, DATABASE_FILE));
   try {
+    // Shadow tables (`*_idx`, `*_data`) count SQLite's FTS5 B-tree pages, which vary with when a
+    // start stopped and how segments merged; `*_docsize` counts indexed rows instead.
     const tables = db.all<{ name: string; deletes: number }>(
-      `SELECT m.name, EXISTS (SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'deleted_at') AS deletes
-       FROM sqlite_master m WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%'
-         AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name`,
+      `SELECT name, EXISTS (SELECT 1 FROM pragma_table_info(name) WHERE name = 'deleted_at') AS deletes
+       FROM pragma_table_list
+       WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%'
+       ORDER BY name`,
     );
-    return Object.fromEntries(
-      tables.map(({ name, deletes }) => [
+    const counts: [string, number][] = tables.map(({ name, deletes }) => [
+      name,
+      db.get<{ rows: number }>(
+        `SELECT count(*) AS rows FROM "${name}"${deletes ? " WHERE deleted_at IS NULL" : ""}`,
+      )?.rows ?? 0,
+    ]);
+    const docsizes = db.all<{ name: string }>(
+      `SELECT name FROM pragma_table_list
+       WHERE schema = 'main' AND type = 'shadow' AND name LIKE '%_fts_docsize'
+       ORDER BY name`,
+    );
+    for (const { name } of docsizes) {
+      counts.push([
         name,
-        db.get<{ rows: number }>(
-          `SELECT count(*) AS rows FROM "${name}"${deletes ? " WHERE deleted_at IS NULL" : ""}`,
-        )?.rows ?? 0,
-      ]),
-    );
+        db.get<{ rows: number }>(`SELECT count(*) AS rows FROM "${name}"`)?.rows ?? 0,
+      ]);
+    }
+    return Object.fromEntries(counts);
   } finally {
     db.close();
   }
@@ -407,6 +420,17 @@ export function wrongIn({ places }: Pick<World, "places">): string[] {
     }
     for (const row of db.all("PRAGMA foreign_key_check")) {
       wrong.push(`a row that points to nothing: ${JSON.stringify(row)}`);
+    }
+    for (const { name } of db.all<{ name: string }>(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE % USING fts5%'
+       ORDER BY name`,
+    )) {
+      try {
+        db.exec(`INSERT INTO "${name}"("${name}") VALUES('integrity-check')`);
+      } catch (error) {
+        wrong.push(`index ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   } finally {
     db.close();
