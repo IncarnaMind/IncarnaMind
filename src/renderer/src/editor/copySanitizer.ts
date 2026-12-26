@@ -600,7 +600,7 @@ function resolveLiveOpenDocument(
   return { id: live.id, name, contentHash: live.contentHash };
 }
 
-function comparisonRowWall(
+export function comparisonRowWall(
   row: ProseMirrorNode,
   gate: WallGate,
   libraryLoaded: boolean,

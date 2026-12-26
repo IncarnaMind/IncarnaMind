@@ -1117,4 +1117,95 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
       "No such passage, Document, note or Citation in the Folders shared with this agent.",
     );
   });
+
+  // protects=a chart requested right after a table that holds a left-out cell is refused so no left-out value is drawn into a chart; fails_when=propose_changes draws a chart node reading a left-out cell from the table above
+  it("refuses to draw a chart from a table that holds a left-out cell", async () => {
+    const { core, agent, orchard } = await paired();
+    const mind = await core.createMind({ title: "Withheld Table", folderId: orchard.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      heading(1, "Withheld Table"),
+      {
+        type: "table",
+        attrs: { id: "tbl-left-out" },
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableHeader",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Fruit" }] }],
+              },
+              {
+                type: "tableHeader",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Tonnes" }] }],
+              },
+            ],
+          },
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Apples" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "1,840" }] }],
+              },
+            ],
+          },
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                attrs: { includeInContext: false },
+                content: [
+                  {
+                    type: "paragraph",
+                    attrs: { includeInContext: false },
+                    content: [{ type: "text", text: "SecretFruit" }],
+                  },
+                ],
+              },
+              {
+                type: "tableCell",
+                attrs: { includeInContext: false },
+                content: [
+                  {
+                    type: "paragraph",
+                    attrs: { includeInContext: false },
+                    content: [{ type: "text", text: "999" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    await client.settled();
+
+    const read = structured<{ version: string; markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+    );
+    expect(read.markdown).not.toContain("SecretFruit");
+    expect(read.markdown).not.toContain("999");
+
+    const proposed = structured<Written>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: read.version,
+          changes: [{ paragraph: "¶1+", text: '```chart\n{"kind":"bar","title":"Harvest"}\n```' }],
+        },
+      }),
+    );
+    expect(proposed.refused).toHaveLength(1);
+    const blocks = await blocksOf(core, mind.id);
+    expect(blocks.some((block) => block.kind === CHART_NODE)).toBe(false);
+    expect(JSON.stringify(blocks)).not.toContain('"label":"SecretFruit"');
+  });
 });

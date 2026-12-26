@@ -96,7 +96,11 @@ function askedOf({ element, from, text }: Answer): string {
 function linesAround(element: Y.XmlElement): { inRow: boolean; lines: [Y.XmlElement, string][] } {
   const row = inTextBox(element) ? null : cellAround(element)?.parent;
   const inRow = row instanceof Y.XmlElement;
-  const read = inRow ? textBlocksOf(row).map((each) => each.element) : [element];
+  const read = inRow
+    ? textBlocksOf(row)
+        .map((each) => each.element)
+        .filter((each) => each === element || !isLeftOut(each))
+    : [element];
   return { inRow, lines: read.map((each) => [each, lineOf(each)]) };
 }
 
