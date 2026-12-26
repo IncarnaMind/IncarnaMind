@@ -45,7 +45,7 @@ import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { mayHideText } from "./formats/wordHidden";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { ownText, processedOf } from "./laidOut";
-import { keywordRows } from "./ownText";
+import { type KeywordJobPassage, keywordRows } from "./ownText";
 import type { BuiltPassage, PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { withReadDigest } from "./readDigest";
@@ -297,7 +297,7 @@ export const HAN_CURRENT_SINCE = 6;
  */
 export const NAME_INDEX_CURRENT_SINCE = 15;
 
-export * from "./ownIndexVersion";
+export { KEYWORDS_INDEX_VERSION, OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 
 /**
  * For a PDF with a page that has little or no text (a scan, maybe), or a
@@ -388,8 +388,8 @@ export interface KeywordsJob {
   documentId: string;
   /** The version indexed: nothing is written if the Document has another by then. */
   contentHash: string;
-  /** The live Passages, in reading order, with the text the words are made from. */
-  passages: { seq: number; text: string; pageFrom?: number | null; pageTo?: number | null }[];
+  /** The live Passages, in reading order, with the text the words are made from and optional extra searchable words (e.g. Transcript speaker names). */
+  passages: KeywordJobPassage[];
   /** For a workbook with worked-out formula values, its rows Units so `workedValuesIn` fills them. */
   units?: PageText[];
 }

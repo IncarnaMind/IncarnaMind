@@ -10,6 +10,16 @@ export const MOST_FOUND = 100;
 export const isFull = (found: { items: readonly unknown[] } | null) =>
   found?.items.length === MOST_FOUND;
 
+export const fullGroups = (
+  notes: { items: readonly unknown[] } | null,
+  passages: { items: readonly unknown[] } | null,
+  annotations: { items: readonly unknown[] } | null,
+): string[] => [
+  ...(isFull(notes) ? ["notes"] : []),
+  ...(isFull(passages) ? ["meetingText", "documentText"] : []),
+  ...(isFull(annotations) ? ["annotations"] : []),
+];
+
 /** The row that shows the rest of its group, where the list is, from the one `next`. */
 export interface MoreItem {
   kind: "more";

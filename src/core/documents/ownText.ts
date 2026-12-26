@@ -143,19 +143,26 @@ export function withOwnKeywords<
   });
 }
 
+export interface KeywordJobPassage {
+  seq: number;
+  text: string;
+  pageFrom?: number | null;
+  pageTo?: number | null;
+  extra?: string;
+}
+
 /** What a keyword job gives back for each of a Document's stored Passages, in order. */
 export function keywordRows(
-  passages: readonly {
-    seq: number;
-    text: string;
-    pageFrom?: number | null;
-    pageTo?: number | null;
-  }[],
+  passages: readonly KeywordJobPassage[],
   units: readonly PageText[] = [],
 ) {
-  return withOwnKeywords(passages, units).map(({ seq, keywords, ownKeywords }) => ({
-    seq,
-    keywords,
-    ownKeywords,
-  }));
+  return withOwnKeywords(passages, units).map(({ seq, keywords, ownKeywords, extra }) => {
+    const extraKeywords = extra ? keywordText(extra) : "";
+    if (!extraKeywords) return { seq, keywords, ownKeywords };
+    return {
+      seq,
+      keywords: keywords ? `${keywords} ${extraKeywords}` : extraKeywords,
+      ownKeywords: ownKeywords ? `${ownKeywords} ${extraKeywords}` : extraKeywords,
+    };
+  });
 }

@@ -28,6 +28,7 @@ export const messages = {
   "palette.kind.mind": "笔记",
   "palette.kind.noteTab": "标签页",
   "palette.label": "搜索",
+  "palette.moreNotShown": "仅显示前 {count} 个，输入更多词缩小范围。",
   "palette.placeholder": "搜索笔记、对话、文档、文件夹和操作…",
   "palette.results": "搜索结果",
   "palette.searching": "正在搜索你写的内容和文档…",

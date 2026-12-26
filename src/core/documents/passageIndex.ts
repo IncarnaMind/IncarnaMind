@@ -1,7 +1,9 @@
 import type { UnitKind, UnitLabel } from "../../shared/units";
 import type { Database } from "../storage";
+import { keywordText } from "./keywords";
 import { withOwnKeywords } from "./ownText";
 import type { PageText } from "./passages";
+import { transcriptPassageSpeakers } from "./transcriptSearch";
 
 /**
  * A Document version's rows Units when any of them holds worked-out formula values (`label.worked`);
@@ -40,17 +42,77 @@ export function workedUnitsOf(db: Database, documentId: string, contentHash?: st
 }
 
 /** What a Document's Passages are indexed by for keyword search: their words, and their own words. */
-export function createPassageIndex(db: Database) {
+export function createPassageIndex(
+  db: Database,
+  pageTexts?: (
+    documentId: string,
+    contentHash: string,
+    from: number | null,
+    to: number | null,
+  ) => PageText[],
+) {
   /** Adds a Passage to the full and non-overlapping keyword indexes, under its `seq`. */
   const index = (seq: number, text: string, ownText: string) => {
     db.run("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), text]);
     db.run("INSERT INTO passages_own_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), ownText]);
   };
 
+  function speakerExtras(
+    id: string,
+    passages: readonly { seq: number; page_from: number | null; page_to: number | null }[],
+  ): ReadonlyMap<number, string> | undefined {
+    if (!pageTexts || passages.length === 0) return undefined;
+    const doc = db.get<{ kind: string; content_hash: string | null; speakers: string | null }>(
+      "SELECT kind, content_hash, speakers FROM documents WHERE id = ? AND deleted_at IS NULL",
+      [id],
+    );
+    if (doc?.kind !== "transcript" || doc.speakers === null || !doc.content_hash) return undefined;
+    return transcriptPassageSpeakers(
+      pageTexts(id, doc.content_hash, null, null),
+      doc.speakers,
+      passages,
+    );
+  }
+
+  /** Builds a `KeywordsJob` payload for a Document's live Passages, with speaker names and worked rows Units. */
+  function keywordJob(row: { id: string; kind: string; content_hash: string | null }) {
+    const rows = db.all<{
+      seq: number;
+      page_from: number | null;
+      page_to: number | null;
+      text: string;
+    }>(
+      "SELECT seq, page_from, page_to, text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+      [row.id],
+    );
+    if (rows.length === 0) return null;
+    const extras = speakerExtras(row.id, rows);
+    const passages = rows.map(({ seq, text, page_from, page_to }) => {
+      const extra = extras?.get(seq);
+      return {
+        seq,
+        text,
+        pageFrom: page_from,
+        pageTo: page_to,
+        ...(extra ? { extra } : {}),
+      };
+    });
+    const units =
+      row.kind === "xlsx" ? workedUnitsOf(db, row.id, row.content_hash ?? undefined) : [];
+    return {
+      task: "keywords" as const,
+      documentId: row.id,
+      contentHash: row.content_hash ?? "",
+      passages,
+      ...(units.length > 0 && { units }),
+    };
+  }
+
   /**
    * Rewrites a Document's live Passages' index rows: from the words its
    * processing gave each of them, keyed by position, or else from its stored
-   * text. Run in a transaction.
+   * text (with worked-out workbook values), adding Transcript speaker names when set.
+   * Run in a transaction.
    */
   function reindexPassages(
     id: string,
@@ -76,43 +138,24 @@ export function createPassageIndex(db: Database) {
           })),
           workedUnitsOf(db, id),
         );
+    const extras = speakerExtras(id, passages);
+    const append = (base: string, extra: string) => (base ? `${base} ${extra}` : extra);
     for (let at = 0; at < passages.length; at += 1) {
       const passage = passages[at];
       if (!passage) continue;
       db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(passage.seq)]);
       db.run("DELETE FROM passages_own_fts WHERE rowid = ?", [BigInt(passage.seq)]);
       const pre = keywords?.get(passage.position) ?? built?.[at];
-      if (pre) index(passage.seq, pre.keywords, pre.ownKeywords);
+      if (!pre) continue;
+      const rawExtra = extras?.get(passage.seq);
+      const extra = rawExtra ? keywordText(rawExtra) : "";
+      index(
+        passage.seq,
+        extra ? append(pre.keywords, extra) : pre.keywords,
+        extra ? append(pre.ownKeywords, extra) : pre.ownKeywords,
+      );
     }
   }
 
-  return { index, reindexPassages };
-}
-
-/** Builds a `KeywordsJob` payload for a Document's live Passages, including worked rows Units for workbooks. */
-export function keywordJobFor(
-  db: Database,
-  row: { id: string; kind: string; content_hash: string | null },
-) {
-  const passages = db
-    .all<{ seq: number; text: string; page_from: number | null; page_to: number | null }>(
-      `SELECT seq, text, page_from, page_to FROM passages
-       WHERE document_id = ? AND deleted_at IS NULL ORDER BY position`,
-      [row.id],
-    )
-    .map(({ seq, text, page_from, page_to }) => ({
-      seq,
-      text,
-      pageFrom: page_from,
-      pageTo: page_to,
-    }));
-  if (passages.length === 0) return null;
-  const units = row.kind === "xlsx" ? workedUnitsOf(db, row.id, row.content_hash ?? undefined) : [];
-  return {
-    task: "keywords" as const,
-    documentId: row.id,
-    contentHash: row.content_hash ?? "",
-    passages,
-    ...(units.length > 0 && { units }),
-  };
+  return { index, reindexPassages, keywordJob };
 }

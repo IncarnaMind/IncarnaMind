@@ -26,22 +26,15 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { LiveDocument } from "../../shared/citations";
 import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
-import { joinUnits, locationOf, quoteInUnits } from "../../shared/locations";
+import { joinUnits, quoteInUnits } from "../../shared/locations";
 import { hasPictureText, ownPart, picturePart } from "../../shared/pictureText";
 import { readableQuote } from "../../shared/readableQuote";
-import {
-  type FileLine,
-  looksLikeLabel,
-  parseTranscriptSpeakers,
-  readStoredSpeakers,
-  splitsHold,
-} from "../../shared/speakers";
+import { parseTranscriptSpeakers, readStoredSpeakers, splitsHold } from "../../shared/speakers";
 import {
   type Anchor,
   anchorsOf,
   cellNumber,
   type TextUnit,
-  transcriptCueLines,
   type UnitKind,
   type UnitLabel,
   type UnitText,
@@ -141,7 +134,7 @@ import { createVaultLinkResolver } from "./obsidianLinks";
 import { indexDocumentName, syncVaultAliases } from "./obsidianVault";
 import { openDocumentPicture } from "./obsidianVaultImages";
 import { countStops, createOpenings } from "./openings";
-import { createPassageIndex, keywordJobFor } from "./passageIndex";
+import { createPassageIndex } from "./passageIndex";
 import type { PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { createPictureQueue } from "./pictures/queue";
@@ -149,10 +142,9 @@ import { createPictureStore } from "./pictures/store";
 import {
   CURRENT_SINCE,
   HAN_CURRENT_SINCE,
+  KEYWORDS_INDEX_VERSION,
   type KeywordsJob,
-  keywordsCurrentSince,
   MISNAMED_CURRENT_SINCE,
-  OWN_INDEX_CURRENT_SINCE,
   PDF_PASSAGES_CURRENT_SINCE,
   PICTURES_CURRENT_SINCE,
   PROCESSING_VERSION,
@@ -164,7 +156,6 @@ import {
   type ScanJob,
   type TableJob,
   type TextJob,
-  WORKED_INDEX_CURRENT_SINCE,
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
@@ -222,6 +213,11 @@ import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
 import { textSearch } from "./textSearch";
 import { withTitle } from "./title";
+import {
+  transcriptFileLines,
+  transcriptSaidAt,
+  validateTranscriptSpeakers,
+} from "./transcriptSearch";
 import {
   readUnitsInPages,
   type UnitsInPages,
@@ -1055,7 +1051,9 @@ export function createDocuments(options: DocumentsOptions) {
     coordinator.embedWithCurrentModel(true);
   };
 
-  const { index, reindexPassages } = createPassageIndex(db);
+  const { index, reindexPassages, keywordJob } = createPassageIndex(db, (id, hash, a, b) =>
+    pageTexts(id, hash, a, b),
+  );
   const resolveVaultLinks = createVaultLinkResolver(db);
   const indexName = (id: string, name: string, aliases?: string | null) =>
     indexDocumentName(db, id, name, aliases);
@@ -1178,8 +1176,13 @@ export function createDocuments(options: DocumentsOptions) {
     const version = { documentId: row.id, contentHash };
     const cited = options.citedQuotes?.(row.id) ?? [];
     const restated = restateQuotes(db, version, pages, cited, at, hiddenWordsIn(result.parts));
-    if (row.keywords_version < keywordsCurrentSince(row.kind)) reindexPassages(row.id);
     const recorded = storeTheRest(row, result, at);
+    if (row.keywords_version < KEYWORDS_INDEX_VERSION) {
+      reindexPassages(
+        row.id,
+        new Map(result.passages.map((passage) => [passage.position, passage])),
+      );
+    }
     recordReadAgain(db, row.id, { ...result, readHiddenSheets });
     if (row.kind === "markdown") syncVaultAliases(db, row.id);
     if (restated.length > 0) options.quotesRestated?.(version, pages, restated);
@@ -1236,13 +1239,13 @@ export function createDocuments(options: DocumentsOptions) {
       // name from an older pipeline; its name match would then count twice (#2042).
       if (
         (result.outcome !== "ready" || keptReading !== null) &&
-        row.keywords_version < keywordsCurrentSince(row.kind)
+        row.keywords_version < KEYWORDS_INDEX_VERSION
       ) {
         reindexPassages(row.id);
         // The rows are this version's now; the Passages they were built from, and so the
         // version the next start reads the file for, are not (#2185).
         db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
-          BigInt(PROCESSING_VERSION),
+          BigInt(KEYWORDS_INDEX_VERSION),
           row.id,
         ]);
       }
@@ -1377,7 +1380,7 @@ export function createDocuments(options: DocumentsOptions) {
       // NAME_INDEX_CURRENT_SINCE, still holds its name in every Passage's row (#2042). Kept
       // windows and joined in place Passages aren't the rebuilt ones, so the words come from
       // the stored text, never from a rebuilt Passage at the same position.
-      if (unchanged && row.keywords_version < keywordsCurrentSince(row.kind)) {
+      if (unchanged && row.keywords_version < KEYWORDS_INDEX_VERSION) {
         if (passagesSame) {
           reindexPassages(
             row.id,
@@ -1484,7 +1487,7 @@ export function createDocuments(options: DocumentsOptions) {
           parts,
           result.outcome === "ready" && job.readHiddenSheets ? 1 : 0,
           BigInt(PROCESSING_VERSION),
-          BigInt(PROCESSING_VERSION),
+          BigInt(KEYWORDS_INDEX_VERSION),
           nextModel0,
           unchanged ? 1 : 0,
           nextModel1,
@@ -1507,6 +1510,15 @@ export function createDocuments(options: DocumentsOptions) {
       // What the User edited, or Look up filled, stays; the rest is this version's.
       writeFileReference(db, job.documentId, result.reference, at);
       if (row.kind === "markdown") syncVaultAliases(db, row.id);
+      if (
+        result.outcome === "ready" &&
+        !unchanged &&
+        !staged &&
+        row.kind === "transcript" &&
+        row.speakers !== null
+      ) {
+        reindexPassages(job.documentId);
+      }
       return { status, replaced: !unchanged };
     });
     // After the row names this version, so each quote is cited against the pages it came with.
@@ -1538,12 +1550,12 @@ export function createDocuments(options: DocumentsOptions) {
     const stale = db.all<{ id: string }>(
       `SELECT id FROM documents d
        WHERE d.deleted_at IS NULL
-         AND (d.keywords_version < ? OR (d.kind = 'xlsx' AND d.keywords_version < ?))
+         AND d.keywords_version < ?
          AND d.status IN ('ready', 'embedding', 'waiting-for-model')
          AND EXISTS (SELECT 1 FROM passages p
                      WHERE p.document_id = d.id AND p.deleted_at IS NULL)
        ORDER BY d.created_at, d.rowid`,
-      [BigInt(OWN_INDEX_CURRENT_SINCE), BigInt(WORKED_INDEX_CURRENT_SINCE)],
+      [BigInt(KEYWORDS_INDEX_VERSION)],
     );
     const queue = stale.map((row) => row.id);
     const next = () => {
@@ -1558,8 +1570,8 @@ export function createDocuments(options: DocumentsOptions) {
           return;
         }
         const row = find(id);
-        if (!row || row.keywords_version >= keywordsCurrentSince(row.kind)) continue;
-        const job = keywordJobFor(db, row);
+        if (!row || row.keywords_version >= KEYWORDS_INDEX_VERSION) continue;
+        const job = keywordJob(row);
         if (!job) continue;
         processor.enqueue(job);
         return;
@@ -1715,7 +1727,7 @@ export function createDocuments(options: DocumentsOptions) {
   function writeKeywordUpgrade(job: KeywordsJob, result: WorkerResult): void {
     if (result.outcome !== "keywords" || result.documentId !== job.documentId) return;
     const row = find(job.documentId);
-    if (!row || row.keywords_version >= keywordsCurrentSince(row.kind)) return;
+    if (!row || row.keywords_version >= KEYWORDS_INDEX_VERSION) return;
     if ((row.content_hash ?? "") !== job.contentHash) return;
     const live = new Set(
       db
@@ -1738,7 +1750,7 @@ export function createDocuments(options: DocumentsOptions) {
       // The rows are this version's; the Passages they were built from are not, and only a
       // read can say they are (#2185).
       db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
-        BigInt(PROCESSING_VERSION),
+        BigInt(KEYWORDS_INDEX_VERSION),
         found.id,
       ]);
     });
@@ -2150,28 +2162,16 @@ export function createDocuments(options: DocumentsOptions) {
       .map(toUnitText);
   }
 
-  /** A Transcript's lines as its current version's Units hold them: each cue with its label. */
-  function transcriptLines(documentId: string, contentHash: string): FileLine[] {
-    return transcriptCueLines(pageTexts(documentId, contentHash, null, null)).flatMap((line) =>
-      line.label ? [{ ...line, label: line.label }] : [],
-    );
-  }
-
-  /**
-   * When the words a text search found in a Transcript were said (#2528): the start of the line
-   * the words from the first one found are in, else of the first line holding that word.
-   */
-  function saidAt(match: DocumentTextMatch): DocumentTextMatch {
+  const saidAt = (match: DocumentTextMatch, query?: string): DocumentTextMatch => {
     const row = find(match.documentId);
-    const first = match.highlights[0];
-    if (row?.kind !== "transcript" || !first) return match;
-    const units = pageTexts(row.id, row.content_hash, match.pageFrom, match.pageTo);
-    const following = match.excerpt.slice(first.start).replace(/…$/, "");
-    const word = match.excerpt.slice(first.start, first.end);
-    const ranges = quoteInUnits(units, following) ?? quoteInUnits(units, word);
-    const location = ranges ? locationOf(units, ranges) : null;
-    return location?.kind === "time" ? { ...match, atMs: location.from } : match;
-  }
+    if (row?.kind !== "transcript") return match;
+    return transcriptSaidAt(
+      match,
+      pageTexts(row.id, row.content_hash, match.pageFrom, match.pageTo),
+      row.speakers,
+      query,
+    );
+  };
 
   /**
    * The Documents whose text or printed page names may hold a Bates number, from the keyword
@@ -4003,34 +4003,26 @@ export function createDocuments(options: DocumentsOptions) {
      */
     setSpeakers(idInput: unknown, speakersInput: unknown): Document {
       const id = parseId(idInput);
-      const given =
-        isRecord(speakersInput) && isRecord(speakersInput.labels)
-          ? Object.values(speakersInput.labels)
-          : [];
-      const label = given.find((name) => typeof name === "string" && looksLikeLabel(name));
-      if (typeof label === "string") {
-        throw new InvalidInputError({
-          key: "error.transcript.speakerNameIsLabel",
-          values: { name: label },
-        });
-      }
-      const { speakers, dropped } = parseTranscriptSpeakers(speakersInput);
-      if (dropped > 0) {
-        throw new InvalidInputError({ key: "error.transcript.speakersUnheld" });
-      }
+      const speakers = validateTranscriptSpeakers(speakersInput);
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
       if (row.kind !== "transcript") {
         throw new InvalidInputError({ key: "error.transcript.speakersOfTranscript" });
       }
-      if (speakers?.splits && !splitsHold(speakers, transcriptLines(row.id, row.content_hash))) {
+      if (
+        speakers?.splits &&
+        !splitsHold(speakers, transcriptFileLines(pageTexts(row.id, row.content_hash, null, null)))
+      ) {
         throw new InvalidInputError({ key: "error.transcript.speakersUnheld" });
       }
-      db.run("UPDATE documents SET speakers = ?, updated_at = ? WHERE id = ?", [
-        speakers === null ? null : JSON.stringify(speakers),
-        now(),
-        id,
-      ]);
+      db.transaction(() => {
+        const json = speakers === null ? null : JSON.stringify(speakers);
+        db.run(
+          "UPDATE documents SET speakers = ?, keywords_version = ?, updated_at = ? WHERE id = ?",
+          [json, BigInt(KEYWORDS_INDEX_VERSION), now(), id],
+        );
+        reindexPassages(id);
+      });
       const updated = find(id);
       if (!updated) throw new NotFoundError({ key: "error.document.notFound" });
       return toDocument(updated);
@@ -4056,11 +4048,14 @@ export function createDocuments(options: DocumentsOptions) {
         log.info("speakers.keptTheUsers", { documentId: id });
         return null;
       }
-      db.run("UPDATE documents SET speakers = ?, updated_at = ? WHERE id = ?", [
-        JSON.stringify(speakers),
-        now(),
-        id,
-      ]);
+      db.transaction(() => {
+        db.run("UPDATE documents SET speakers = ?, updated_at = ? WHERE id = ?", [
+          JSON.stringify(speakers),
+          now(),
+          id,
+        ]);
+        if (Object.keys(speakers.labels).length > 0 && find(id)) reindexPassages(id);
+      });
       const live = find(id);
       return live ? toDocument(live) : null;
     },
@@ -4399,7 +4394,7 @@ export function createDocuments(options: DocumentsOptions) {
         query,
         searchLimit(options?.limit),
         excludedIds(options?.excludeDocumentIds),
-      ).map(saidAt);
+      ).map((match) => saidAt(match, query));
     },
 
     saidAt,

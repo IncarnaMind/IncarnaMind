@@ -22,11 +22,18 @@ export interface FindMatch {
 
 /** A character a word is made of, for Whole word: Chinese characters are words of their own. */
 const WORD_CHAR = /[\p{Script=Latin}\p{Nd}_]/u;
+/** A combining mark: an exact match never splits a base letter from an accent that follows it. */
+const COMBINING_MARK = /\p{M}/u;
 
 /** Stands between text that has a node between it, so a match never runs across one. */
 const BREAK = "\u0000";
 
 type SearchMode = "folded" | "exactLower" | "exactRaw";
+
+interface TextCut {
+  readonly offset: number;
+  readonly end: number;
+}
 
 interface BlockIndex {
   text: string;
@@ -35,7 +42,8 @@ interface BlockIndex {
   /** Relative offsets inside `block.content` (`null` when `simple` is true). */
   from: Int32Array | null;
   to: Int32Array | null;
-  run: Int32Array | null;
+  /** Text-node boundaries inside `block.content`, for splitting a match's `parts` across marks. */
+  cuts: readonly TextCut[] | null;
 }
 
 /** Per-block caches (ProseMirror blocks are immutable), keeping raw/exact apart from folded. */
@@ -45,94 +53,95 @@ const blockExactRawCache = new WeakMap<ProseMirrorNode, BlockIndex>();
 
 function buildBlockIndex(block: ProseMirrorNode, mode: SearchMode): BlockIndex {
   if (block.childCount === 0) {
-    return { text: "", simple: true, from: null, to: null, run: null };
+    return { text: "", simple: true, from: null, to: null, cuts: null };
   }
   if (block.childCount === 1 && block.firstChild?.isText) {
     const raw = plainSpaces(block.firstChild.text ?? "");
-    if (mode === "exactRaw") {
-      return { text: raw, simple: true, from: null, to: null, run: null };
-    }
+    if (mode === "exactRaw") return { text: raw, simple: true, from: null, to: null, cuts: null };
     if (mode === "exactLower") {
-      return { text: lowerExact(raw), simple: true, from: null, to: null, run: null };
+      return { text: lowerExact(raw), simple: true, from: null, to: null, cuts: null };
     }
     const folded = foldWithPositions(raw);
     if (folded.from === null || folded.to === null) {
-      return { text: folded.text, simple: true, from: null, to: null, run: null };
+      return { text: folded.text, simple: true, from: null, to: null, cuts: null };
     }
     return {
       text: folded.text,
       simple: false,
       from: Int32Array.from(folded.from),
       to: Int32Array.from(folded.to),
-      run: new Int32Array(folded.text.length),
+      cuts: null,
     };
   }
 
-  const chunks: {
-    text: string;
-    offset: number;
-    run: number;
-    from: number[] | null;
-    to: number[] | null;
-  }[] = [];
+  // Group contiguous text runs (no inline node between them) before folding so a combining accent
+  // in a styled run after a plain letter folds with its base letter (#5248).
+  const stretches: { start: number; raw: string }[] = [];
+  const cuts: TextCut[] = [];
   let prevEnd = -1;
-  let run = 0;
-  let total = 0;
   block.forEach((child, offset) => {
     if (!child.isText || !child.text) return;
-    if (prevEnd >= 0 && offset !== prevEnd) {
-      chunks.push({ text: BREAK, offset: -1, run: -1, from: null, to: null });
-      total += 1;
-    }
     const raw = plainSpaces(child.text);
-    if (mode === "exactRaw") {
-      chunks.push({ text: raw, offset, run, from: null, to: null });
-      total += raw.length;
-    } else if (mode === "exactLower") {
-      const text = lowerExact(raw);
-      chunks.push({ text, offset, run, from: null, to: null });
-      total += text.length;
-    } else {
-      const folded = foldWithPositions(raw);
-      chunks.push({ text: folded.text, offset, run, from: folded.from, to: folded.to });
-      total += folded.text.length;
-    }
-    run++;
-    prevEnd = offset + child.nodeSize;
+    const end = offset + child.nodeSize;
+    cuts.push({ offset, end });
+    const current = stretches.at(-1);
+    if (current && prevEnd === offset) current.raw += raw;
+    else stretches.push({ start: offset, raw });
+    prevEnd = end;
   });
 
-  if (total === 0) return { text: "", simple: true, from: null, to: null, run: null };
+  if (stretches.length === 0) return { text: "", simple: true, from: null, to: null, cuts: null };
+
+  const chunks: { text: string; start: number; from: number[] | null; to: number[] | null }[] = [];
+  let total = 0;
+  for (let s = 0; s < stretches.length; s++) {
+    if (s > 0) {
+      chunks.push({ text: BREAK, start: -1, from: null, to: null });
+      total += 1;
+    }
+    const stretch = stretches[s] as (typeof stretches)[number];
+    if (mode === "exactRaw") {
+      chunks.push({ text: stretch.raw, start: stretch.start, from: null, to: null });
+      total += stretch.raw.length;
+    } else if (mode === "exactLower") {
+      const text = lowerExact(stretch.raw);
+      chunks.push({ text, start: stretch.start, from: null, to: null });
+      total += text.length;
+    } else {
+      const folded = foldWithPositions(stretch.raw);
+      chunks.push({ text: folded.text, start: stretch.start, from: folded.from, to: folded.to });
+      total += folded.text.length;
+    }
+  }
+
+  if (total === 0) return { text: "", simple: true, from: null, to: null, cuts: null };
   const from = new Int32Array(total);
   const to = new Int32Array(total);
-  const runs = new Int32Array(total);
   const parts: string[] = new Array(chunks.length);
   let cursor = 0;
   for (let c = 0; c < chunks.length; c++) {
     const chunk = chunks[c] as (typeof chunks)[number];
     parts[c] = chunk.text;
     const len = chunk.text.length;
-    if (chunk.offset < 0) {
+    if (chunk.start < 0) {
       from[cursor] = -1;
       to[cursor] = -1;
-      runs[cursor] = -1;
       cursor += len;
     } else if (chunk.from !== null && chunk.to !== null) {
       for (let i = 0; i < len; i++) {
-        from[cursor] = chunk.offset + (chunk.from[i] ?? 0);
-        to[cursor] = chunk.offset + (chunk.to[i] ?? 0);
-        runs[cursor] = chunk.run;
+        from[cursor] = chunk.start + (chunk.from[i] ?? 0);
+        to[cursor] = chunk.start + (chunk.to[i] ?? 0);
         cursor++;
       }
     } else {
       for (let i = 0; i < len; i++) {
-        from[cursor] = chunk.offset + i;
-        to[cursor] = chunk.offset + i + 1;
-        runs[cursor] = chunk.run;
+        from[cursor] = chunk.start + i;
+        to[cursor] = chunk.start + i + 1;
         cursor++;
       }
     }
   }
-  return { text: parts.join(""), simple: false, from, to, run: runs };
+  return { text: parts.join(""), simple: false, from, to, cuts };
 }
 
 function blockIndexOf(block: ProseMirrorNode, mode: SearchMode): BlockIndex {
@@ -165,6 +174,24 @@ export function footnoteAt(
   return { pos: $pos.before(), node: $pos.parent, id: typeof id === "string" ? id : null };
 }
 
+function partsForSpan(
+  cuts: readonly TextCut[] | null,
+  base: number,
+  firstFrom: number,
+  lastTo: number,
+): { from: number; to: number }[] {
+  if (!cuts || cuts.length <= 1) return [{ from: base + firstFrom, to: base + lastTo }];
+  const parts: { from: number; to: number }[] = [];
+  for (const cut of cuts) {
+    if (cut.end <= firstFrom) continue;
+    if (cut.offset >= lastTo) break;
+    const from = Math.max(firstFrom, cut.offset);
+    const to = Math.min(lastTo, cut.end);
+    if (to > from) parts.push({ from: base + from, to: base + to });
+  }
+  return parts.length > 0 ? parts : [{ from: base + firstFrom, to: base + lastTo }];
+}
+
 function searchBlock(
   block: ProseMirrorNode,
   blockPos: number,
@@ -185,6 +212,7 @@ function searchBlock(
   if (index.simple) {
     for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
       const end = at + nLen;
+      if (mode !== "folded" && end < text.length && COMBINING_MARK.test(text[end] ?? "")) continue;
       if (wholeWord) {
         if (firstWord && at > 0 && WORD_CHAR.test(text[at - 1] ?? "")) continue;
         if (lastWord && end < text.length && WORD_CHAR.test(text[end] ?? "")) continue;
@@ -198,7 +226,6 @@ function searchBlock(
 
   const fromArr = index.from as Int32Array;
   const toArr = index.to as Int32Array;
-  const runArr = index.run as Int32Array;
   for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
     const end = at + nLen;
     if (needleHasBreak) {
@@ -211,6 +238,7 @@ function searchBlock(
       }
       if (broken) continue;
     }
+    if (mode !== "folded" && end < text.length && COMBINING_MARK.test(text[end] ?? "")) continue;
     const firstFrom = fromArr[at] ?? -1;
     const lastTo = toArr[end - 1] ?? -1;
     // Never start or end inside a single original character whose folding expanded (e.g. "ﬁ" -> "fi").
@@ -221,34 +249,60 @@ function searchBlock(
       if (firstWord && at > 0 && WORD_CHAR.test(text[at - 1] ?? "")) continue;
       if (lastWord && end < text.length && WORD_CHAR.test(text[end] ?? "")) continue;
     }
-    if (runArr[at] === runArr[end - 1]) {
-      const from = base + firstFrom;
-      const to = base + lastTo;
-      matches.push({ from, to, parts: [{ from, to }] });
-      continue;
-    }
-    const parts: { from: number; to: number }[] = [];
-    let partFrom = base + firstFrom;
-    let partTo = base + (toArr[at] ?? firstFrom);
-    let partRun = runArr[at] ?? 0;
-    for (let k = at + 1; k < end; k++) {
-      const r = runArr[k] ?? 0;
-      const uFrom = base + (fromArr[k] ?? 0);
-      const uTo = base + (toArr[k] ?? 0);
-      if (r === partRun) {
-        if (uTo > partTo) partTo = uTo;
-      } else {
-        parts.push({ from: partFrom, to: partTo });
-        partFrom = uFrom;
-        partTo = uTo;
-        partRun = r;
-      }
-    }
-    parts.push({ from: partFrom, to: partTo });
-    const from = parts[0]?.from;
-    const to = parts.at(-1)?.to;
-    if (from !== undefined && to !== undefined) matches.push({ from, to, parts });
+    const parts = partsForSpan(index.cuts, base, firstFrom, lastTo);
+    matches.push({ from: base + firstFrom, to: base + lastTo, parts });
   }
+}
+
+function walkMatches(
+  root: ProseMirrorNode,
+  rootPos: number,
+  query: string,
+  options: FindOptions,
+  hidden: readonly { from: number; to: number }[],
+): FindMatch[] {
+  const mode: SearchMode =
+    options.matchCase === true ? "exactRaw" : options.exact === true ? "exactLower" : "folded";
+  const spaced = plainSpaces(query);
+  const needle =
+    mode === "exactRaw" ? spaced : mode === "exactLower" ? lowerExact(spaced) : foldString(spaced);
+  if (needle.length === 0) return [];
+  const needleHasBreak = needle.includes(BREAK);
+  const wholeWord = options.wholeWord === true;
+  const includeFootnotes = options.footnotes !== false;
+  const hasHidden = hidden.length > 0;
+  const matches: FindMatch[] = [];
+  let hasFootnoteMatch = false;
+
+  const visit = (node: ProseMirrorNode, pos: number): boolean => {
+    if (hasHidden && hidden.some((range) => pos >= range.from && pos < range.to)) return false;
+    if (node.type.name === FOOTNOTE_NODE) {
+      if (!includeFootnotes) return false;
+      const before = matches.length;
+      searchBlock(node, pos, needle, needleHasBreak, mode, wholeWord, matches);
+      if (matches.length > before) hasFootnoteMatch = true;
+      return false;
+    }
+    if (!node.isTextblock) return true;
+    searchBlock(node, pos, needle, needleHasBreak, mode, wholeWord, matches);
+    return includeFootnotes;
+  };
+
+  if (rootPos >= 0 && !visit(root, rootPos)) return matches;
+  const childBase = rootPos >= 0 ? rootPos + 1 : 0;
+  root.descendants((node, pos) => visit(node, childBase + pos));
+  if (hasFootnoteMatch) matches.sort((a, b) => a.from - b.from || a.to - b.to);
+  return matches;
+}
+
+/** Matches `query` inside one top-level Block (and any footnotes or nested textblocks in it). */
+export function findMatchesInBlock(
+  block: ProseMirrorNode,
+  blockPos: number,
+  query: string,
+  options: FindOptions = {},
+): FindMatch[] {
+  return walkMatches(block, blockPos, query, options, []);
 }
 
 /**
@@ -264,35 +318,5 @@ export function findMatches(
   options: FindOptions = {},
   hidden: readonly { from: number; to: number }[] = [],
 ): FindMatch[] {
-  const mode: SearchMode =
-    options.matchCase === true ? "exactRaw" : options.exact === true ? "exactLower" : "folded";
-  const spaced = plainSpaces(query);
-  const needle =
-    mode === "exactRaw" ? spaced : mode === "exactLower" ? lowerExact(spaced) : foldString(spaced);
-  if (needle.length === 0) return [];
-  const needleHasBreak = needle.includes(BREAK);
-  const wholeWord = options.wholeWord === true;
-  const includeFootnotes = options.footnotes !== false;
-  const hasHidden = hidden.length > 0;
-  const matches: FindMatch[] = [];
-  let hasFootnoteMatch = false;
-
-  doc.descendants((block, blockPos) => {
-    if (hasHidden && hidden.some((range) => blockPos >= range.from && blockPos < range.to)) {
-      return false;
-    }
-    if (block.type.name === FOOTNOTE_NODE) {
-      if (!includeFootnotes) return false;
-      const before = matches.length;
-      searchBlock(block, blockPos, needle, needleHasBreak, mode, wholeWord, matches);
-      if (matches.length > before) hasFootnoteMatch = true;
-      return false;
-    }
-    if (!block.isTextblock) return true;
-    searchBlock(block, blockPos, needle, needleHasBreak, mode, wholeWord, matches);
-    return includeFootnotes;
-  });
-
-  if (hasFootnoteMatch) matches.sort((a, b) => a.from - b.from || a.to - b.to);
-  return matches;
+  return walkMatches(doc, -1, query, options, hidden);
 }

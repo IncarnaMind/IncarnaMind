@@ -14,6 +14,7 @@ import { migration as m0213 } from "./0213-the-words-in-notes-conversations";
 import { migration as m0214 } from "./0214-the-address-a-saved-page-names";
 import { migration as m0215 } from "./0215-a-folder-half-linked-gets-its-folder";
 import { migration as m0216 } from "./0216-quotes-of-a-file-read-again";
+import { migration as m0217 } from "./0217-search-index-version";
 import type { Migration } from "./types";
 
 export const migrations0201To0300: readonly Migration[] = [
@@ -33,4 +34,5 @@ export const migrations0201To0300: readonly Migration[] = [
   m0214,
   m0215,
   m0216,
+  m0217,
 ];

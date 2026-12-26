@@ -11,7 +11,12 @@ import type { Database } from "../storage";
 import { storedFileProperties } from "./fileProperties";
 import { METADATA_VERSION } from "./metadataVersion";
 import type { PageText } from "./passages";
-import { PROCESSING_VERSION, type ProcessedPassage, type ProcessingResult } from "./processing";
+import {
+  KEYWORDS_INDEX_VERSION,
+  PROCESSING_VERSION,
+  type ProcessedPassage,
+  type ProcessingResult,
+} from "./processing";
 import type { StillReading } from "./stillReading";
 import { type StoreChangesDeps, storeChangedPassages } from "./storeChangedPassages";
 import type { createTextCopies } from "./textCopies";
@@ -148,7 +153,7 @@ export function recordReadAgain(
       read.size,
       read.textEncoding ?? null,
       read.readHiddenSheets ? 1 : 0,
-      BigInt(PROCESSING_VERSION),
+      BigInt(KEYWORDS_INDEX_VERSION),
       documentId,
     ],
   );

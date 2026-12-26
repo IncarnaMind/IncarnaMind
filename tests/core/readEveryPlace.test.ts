@@ -11,12 +11,13 @@ import { checkKeywordSearch } from "../../src/core/documents/checkSearch";
 import { extractDocx } from "../../src/core/documents/formats/docx";
 import { extractPptx } from "../../src/core/documents/formats/pptx";
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
+import { keywordText } from "../../src/core/documents/keywords";
 import {
   notReadLineOfDocument,
   notReadLineOfParts,
   partialUnreadNote,
 } from "../../src/core/documents/notRead";
-import { PROCESSING_VERSION } from "../../src/core/documents/processing";
+import { KEYWORDS_INDEX_VERSION, PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { keywordSearch } from "../../src/core/documents/search";
 import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -51,6 +52,7 @@ function buildWorkbook(
     includeThreaded?: boolean;
     includeTextBox?: boolean;
     chartSheet?: "readable" | "empty";
+    extraRow?: string;
   } = {},
 ): Uint8Array {
   const sheets = [
@@ -105,6 +107,7 @@ function buildWorkbook(
       <row r="4"><c r="A4" t="inlineStr"><is><t>Tag</t></is></c><c r="B4"><f>"UNCACHED_FORMULA_TAG"</f></c></row>
       <row r="5"><c r="B5"><f>B1*2</f></c></row>
       ${options.includeUnworked ? `<row r="6"><c r="A6" t="inlineStr"><is><t>Custom</t></is></c><c r="B6"><f>UNKNOWN_FN_XYZ(B1)</f></c></row>` : ""}
+      ${options.extraRow ?? ""}
     `
     }</sheetData>${options.includeTextBox ? `<drawing r:id="rIdD"/>` : ""}</worksheet>`,
   };
@@ -395,54 +398,90 @@ describe("every place in a file is read or said", () => {
     }
   });
 
-  test("stale workbook keyword index upgrades in the background without re-reading the file", async () => {
-    const dataFolder = await createTempDataFolder();
-    const sources = await createSourceFolder();
-    const first = startCore(dataFolder);
-    let docId: string;
-    try {
-      const file = await writeSourceFile(sources, "Upgrade.xlsx", buildWorkbook());
-      const [doc] = await addAndProcess(first, [file]);
-      if (!doc) throw new Error("Workbook not indexed.");
-      docId = doc.id;
-    } finally {
-      first.close();
-    }
+  test.each([
+    { fromVersion: 46, label: "older data folder (index version 46)" },
+    { fromVersion: 47, label: "version 47 index without worked values" },
+  ])(
+    "workbook from $label upgrades in the background without re-reading and finds worked values and other word forms",
+    async ({ fromVersion }) => {
+      const dataFolder = await createTempDataFolder();
+      const sources = await createSourceFolder();
+      const first = startCore(dataFolder);
+      let docId: string;
+      try {
+        const file = await writeSourceFile(
+          sources,
+          "Upgrade.xlsx",
+          buildWorkbook({
+            extraRow: `<row r="7"><c r="A7" t="inlineStr"><is><t>總計 1,200 selfreported</t></is></c></row>`,
+          }),
+        );
+        const [doc] = await addAndProcess(first, [file]);
+        if (!doc) throw new Error("Workbook not indexed.");
+        docId = doc.id;
+      } finally {
+        first.close();
+      }
 
-    // Simulate a workbook processed before worked values were indexed into passages_fts.
-    const db = openDatabase(join(dataFolder, DATABASE_FILE));
-    try {
-      db.run("UPDATE documents SET keywords_version = 46 WHERE id = ?", [docId]);
-      db.run(
-        "DELETE FROM passages_fts WHERE rowid IN (SELECT seq FROM passages WHERE document_id = ?)",
-        [docId],
-      );
-      db.run(
-        "DELETE FROM passages_own_fts WHERE rowid IN (SELECT seq FROM passages WHERE document_id = ?)",
-        [docId],
-      );
-      expect(keywordSearch(db, "334", 5).length).toBe(0);
-    } finally {
-      db.close();
-    }
-
-    const second = startCore(dataFolder);
-    try {
-      second.upgradeKeywordIndex();
-      await expect
-        .poll(() => {
-          const checkDb = openDatabase(join(dataFolder, DATABASE_FILE));
-          try {
-            return keywordSearch(checkDb, "334", 5).length;
-          } finally {
-            checkDb.close();
+      // Simulate a pre-48 workbook index: Passages indexed without worked values (and, for 46,
+      // raw unfolded text as an older keyword version left it).
+      const db = openDatabase(join(dataFolder, DATABASE_FILE));
+      try {
+        db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [fromVersion, docId]);
+        for (const { seq, text } of db.all<{ seq: number; text: string }>(
+          "SELECT seq, text FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+          [docId],
+        )) {
+          const stale = fromVersion === 46 ? text.toLowerCase() : keywordText(text);
+          for (const table of ["passages_fts", "passages_own_fts"]) {
+            db.run(`DELETE FROM ${table} WHERE rowid = ?`, [BigInt(seq)]);
+            db.run(`INSERT INTO ${table} (rowid, text) VALUES (?, ?)`, [BigInt(seq), stale]);
           }
-        })
-        .toBe(1);
-    } finally {
-      second.close();
-    }
-  });
+        }
+        expect(keywordSearch(db, "334", 5).length).toBe(0);
+      } finally {
+        db.close();
+      }
+
+      const second = startCore(dataFolder);
+      const statuses: string[] = [];
+      second.on("document.status", (doc) => statuses.push(doc.status));
+      try {
+        second.upgradeKeywordIndex();
+        await expect
+          .poll(() => {
+            const checkDb = openDatabase(join(dataFolder, DATABASE_FILE));
+            try {
+              return checkDb.get<{ keywords_version: number }>(
+                "SELECT keywords_version FROM documents WHERE id = ?",
+                [docId],
+              )?.keywords_version;
+            } finally {
+              checkDb.close();
+            }
+          })
+          .toBe(KEYWORDS_INDEX_VERSION);
+
+        // Background keyword upgrade must not re-read the file.
+        expect(statuses).toEqual([]);
+        // Worked-out formula value and alternate word forms are all searchable through the core.
+        for (const query of ["334", "1200", "总计", "self-reported"]) {
+          expect(
+            (await second.searchPassages(query, { mode: "keyword" })).map((p) => p.documentId),
+            `searchPassages(${query})`,
+          ).toContain(docId);
+        }
+        for (const query of ["334", "1200", "总计", "self-reported"]) {
+          expect(
+            (await second.searchDocumentText(query)).map((m) => m.documentId),
+            `searchDocumentText(${query})`,
+          ).toContain(docId);
+        }
+      } finally {
+        second.close();
+      }
+    },
+  );
 
   test("Excel cell notes, threaded comments, sheet text boxes, chartsheets, and hidden sheets are read or said", async () => {
     const dataFolder = await createTempDataFolder();
@@ -1003,10 +1042,21 @@ describe("every place in a file is read or said", () => {
       first.close();
     }
 
-    // Stamp documents back to version 46 so reopening runs the version 47 re-read.
+    // Stamp documents back to version 46 and drop worked values from the workbook index so
+    // reopening exercises the re-read path where Passages stay the same.
     const db = openDatabase(join(dataFolder, DATABASE_FILE));
     try {
       db.run("UPDATE documents SET processing_version = 46, keywords_version = 46");
+      for (const { seq, text } of db.all<{ seq: number; text: string }>(
+        "SELECT seq, text FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [xlsxId],
+      )) {
+        const plain = keywordText(text);
+        db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
+        db.run("DELETE FROM passages_own_fts WHERE rowid = ?", [BigInt(seq)]);
+        db.run("INSERT INTO passages_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), plain]);
+        db.run("INSERT INTO passages_own_fts (rowid, text) VALUES (?, ?)", [BigInt(seq), plain]);
+      }
     } finally {
       db.close();
     }
@@ -1019,13 +1069,22 @@ describe("every place in a file is read or said", () => {
           const checkDb = openDatabase(join(dataFolder, DATABASE_FILE));
           try {
             return checkDb
-              .all<{ processing_version: number }>("SELECT processing_version FROM documents")
-              .every((r) => r.processing_version === PROCESSING_VERSION);
+              .all<{ processing_version: number; keywords_version: number }>(
+                "SELECT processing_version, keywords_version FROM documents",
+              )
+              .every(
+                (r) =>
+                  r.processing_version === PROCESSING_VERSION &&
+                  r.keywords_version === KEYWORDS_INDEX_VERSION,
+              );
           } finally {
             checkDb.close();
           }
         })
         .toBe(true);
+      expect(
+        (await second.searchPassages("334", { mode: "keyword" })).map((p) => p.documentId),
+      ).toContain(xlsxId);
 
       for (const [id, hash, quote] of [
         [pdfId, hashes.pdf ?? "", "Harbour traffic rose twelve percent"],
