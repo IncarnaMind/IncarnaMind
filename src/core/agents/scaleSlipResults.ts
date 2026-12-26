@@ -1,5 +1,6 @@
 import type { MessageKey } from "../../shared/i18n";
 import type { JudgedSentence } from "../answers/checks/judgedOutside";
+import { tableScalesOf } from "../answers/checks/scaleSlipContext";
 import { scaleSlipOf } from "../answers/checks/scaleSlips";
 import type { Citation } from "../api";
 import { askedAgain, wordsOfLine } from "./askedAgain";
@@ -33,6 +34,7 @@ export function withoutScaleSlips<R extends Reported>({
   results,
   lineOf,
   aroundOf,
+  contextOf,
   held,
   t,
 }: {
@@ -41,6 +43,7 @@ export function withoutScaleSlips<R extends Reported>({
   lineOf: (n: number) => string | undefined;
   /** The text of the Passage a Citation is from. */
   aroundOf: (citation: Citation) => string | undefined;
+  contextOf: (n: number) => string | undefined;
   held: (n: number, problem: string) => void;
   t: (key: MessageKey, params?: Record<string, string>) => string;
 }): R[] {
@@ -49,7 +52,7 @@ export function withoutScaleSlips<R extends Reported>({
     const line = verdict === "supported" && !worked ? lineOf(n) : undefined;
     if (line === undefined) return [each];
     const quotes = evidence.map((cited) => ({ quote: cited.quote, around: () => aroundOf(cited) }));
-    const slip = scaleSlipOf(wordsOfLine(line), quotes, explanation);
+    const slip = scaleSlipOf(wordsOfLine(line), quotes, explanation, tableScalesOf(contextOf(n)));
     if (!slip) return [each];
     // Without its check nothing tells how often it was asked, and only what can't be is sent back.
     const first = check !== undefined && askedAgain.first(check, line);

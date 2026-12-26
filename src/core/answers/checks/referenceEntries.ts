@@ -35,6 +35,7 @@ export interface OfferedBlock {
 
 /** A Block a page asks about. */
 export interface ReferenceAsk extends ReferenceAsked, OfferedBlock {
+  entry: number;
   /** Which of its Block's `pieces` it asks about. */
   piece?: number;
 }
@@ -53,7 +54,7 @@ const shown = (text: string): string => {
 /** The Blocks of `entries` as a page asks about them, numbered from 1. */
 export const numberedAsks = (entries: readonly OfferedEntry[]): ReferenceAsk[] =>
   entries
-    .flat()
+    .flatMap((blocks, entry) => blocks.map((block) => ({ ...block, entry })))
     .flatMap((block) =>
       block.pieces
         ? block.pieces.map((text, piece) => ({ ...block, text: shown(text), piece }))
@@ -84,6 +85,24 @@ export function namedOf(asked: readonly ReferenceAsk[], answer: unknown): Set<st
 export interface ReferenceQuestions {
   asked: Set<string>;
   byTask: Map<string, ReferenceAsk[]>;
+  retriedEmpty?: boolean;
+}
+
+export function deferEmpty(
+  questions: ReferenceQuestions | undefined,
+  task: string,
+  answer: unknown,
+): boolean {
+  if (
+    !questions ||
+    questions.retriedEmpty ||
+    (answer != null && (!Array.isArray(answer) || answer.length > 0))
+  )
+    return false;
+  const asks = questions.byTask.get(task) ?? [];
+  if (new Set(asks.map((ask) => `${ask.entry}:${ask.piece ?? ""}`)).size < 5) return false;
+  questions.retriedEmpty = true;
+  return true;
 }
 
 /** A direct check's reference questions and, for `again: true`, lines already judged. */

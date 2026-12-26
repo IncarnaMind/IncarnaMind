@@ -1,6 +1,7 @@
 import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   answered,
+  deferEmpty,
   numberedAsks,
   type OfferedEntry,
   type ReferenceAsk,
@@ -171,6 +172,10 @@ export function directLookups(
       const holder = kept.find((check) => check.references?.byTask.has(task));
       const asks = holder?.references?.byTask.get(task);
       if (!holder || !asks) return false;
+      if (deferEmpty(holder.references, task, answer)) {
+        forgetAsked(holder.references, task);
+        return false;
+      }
       holder.references?.byTask.delete(task);
       const since = [...checks]
         .filter(([each]) => each.endsWith(mindId))

@@ -391,6 +391,180 @@ const berthsOf = (count: number) =>
   Array.from({ length: count }, (_, at) => `Berth ${at + 1} handled ${500 + at} vessels in 2025.`);
 
 describe("a file checked from an AI's own app leaves its reference list out (#4244)", () => {
+  test.each([
+    [
+      "English",
+      false,
+      "# References",
+      PROSE,
+      (n: number) => `[${n}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    ],
+    [
+      "Chinese",
+      false,
+      "# 参考文献",
+      ZH_PROSE,
+      (n: number) => `[${n}] 张三. 港口调查第${n}号[J]. 海洋科学, 2024, 1(2): 1-10.`,
+    ],
+    [
+      "English without an answer",
+      true,
+      "# References",
+      PROSE,
+      (n: number) => `[${n}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    ],
+    [
+      "Chinese without an answer",
+      true,
+      "# 参考文献",
+      ZH_PROSE,
+      (n: number) => `[${n}] 张三. 港口调查第${n}号[J]. 海洋科学, 2024, 1(2): 1-10.`,
+    ],
+  ])(
+    "asks once more about an empty reference answer in %s",
+    async (_language, missing, heading, prose, makeEntry) => {
+      const entries = Array.from({ length: 6 }, (_, at) => makeEntry(at + 1));
+      const body = [
+        ...prose,
+        ...Array.from(
+          { length: 12 },
+          (_, n) =>
+            `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+        ),
+      ];
+      let answers = 0;
+      const run = await checkFileFromOwnApp(
+        ["# Coastal overview", ...body, heading, ...entries],
+        (asked) => {
+          answers++;
+          return answers === 1 ? (missing ? undefined : []) : every(asked);
+        },
+      );
+      expect(answers).toBe(2);
+      expect(run.asked).toEqual([...entries, ...entries]);
+      expect(run.checked).toEqual(body);
+      for (const sentence of body)
+        expect(run.drawn.filter((text) => text === sentence)).toHaveLength(1);
+      expect(run.leftOut).toBe(entries.length);
+    },
+    120_000,
+  );
+
+  test("two empty reference answers leave every entry to be checked", async () => {
+    const entries = Array.from(
+      { length: 6 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const body = [
+      ...PROSE,
+      ...Array.from(
+        { length: 12 },
+        (_, n) =>
+          `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+      ),
+    ];
+    let answers = 0;
+    const run = await checkFileFromOwnApp(
+      ["# Coastal overview", ...body, "# References", ...entries],
+      () => {
+        answers++;
+        return [];
+      },
+    );
+    expect(answers).toBe(2);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...body, ...entries]);
+  }, 120_000);
+
+  test("an empty answer about four entries is not asked again", async () => {
+    const entries = Array.from(
+      { length: 4 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const body = [
+      ...PROSE,
+      ...Array.from(
+        { length: 12 },
+        (_, n) =>
+          `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+      ),
+    ];
+    let answers = 0;
+    const run = await checkFileFromOwnApp(
+      ["# Coastal overview", ...body, "# References", ...entries],
+      () => {
+        answers++;
+        return [];
+      },
+    );
+    expect(answers).toBe(1);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...body, ...entries]);
+  }, 120_000);
+
+  test("an unanswered list is checked when no other sentence remains", async () => {
+    const entries = Array.from(
+      { length: 6 },
+      (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+    );
+    const run = await checkFileFromOwnApp(
+      ["# Coastal overview", ...PROSE, "# References", ...entries],
+      () => [],
+    );
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...PROSE, ...entries]);
+    expect(run.asked.length).toBeLessThanOrEqual(12);
+  }, 120_000);
+
+  test.each([5, 6])(
+    "%i entries in one paragraph count for the retry",
+    async (count) => {
+      const entries = Array.from(
+        { length: count },
+        (_, n) => `[${n + 1}] Smith, J. (2024). Harbour Research ${n}. Maritime Press, 1(2), 1-10.`,
+      );
+      const body = [
+        ...PROSE,
+        ...Array.from(
+          { length: 12 },
+          (_, n) =>
+            `Berth ${n + 10} handled vessels ${"safely and without delays ".repeat(45)}in 2025.`,
+        ),
+      ];
+      let answers = 0;
+      const run = await checkFileFromOwnApp(
+        ["# Coastal overview", ...body, "# References", entries.join(" ")],
+        (asked) => {
+          answers++;
+          return answers === 1 ? [] : every(asked);
+        },
+      );
+      expect(answers).toBe(2);
+      expect(run.asked).toEqual([...entries, ...entries]);
+      expect(run.checked).toEqual(body);
+      expect(run.leftOut).toBe(entries.length);
+    },
+    120_000,
+  );
+
+  test("prose under References stays checkable after an empty answer", async () => {
+    const prose = Array.from(
+      { length: 6 },
+      (_, n) => `Smith, J. (2025) reported that ${511 + n} vessels called at Berth 1.`,
+    );
+    let answers = 0;
+    const run = await checkFileFromOwnApp(
+      ["# Coastal overview", ...PROSE, "# References", ...prose],
+      () => {
+        answers++;
+        return [];
+      },
+    );
+    expect(answers).toBeLessThanOrEqual(2);
+    expect(run.leftOut).toBe(0);
+    expect(run.checked).toEqual([...PROSE, ...prose]);
+  }, 120_000);
+
   // protects=a file without a reference list on the own-app route gets no references field, leaves nothing out, and checks every prose sentence; fails_when=a page carries references or the card counts left-out entries
   test("a file without a reference list asks nothing about references and leaves nothing out", async () => {
     const run = await checkFileFromOwnApp(["# Harbour report", ...PROSE]);
