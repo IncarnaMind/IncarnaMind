@@ -75,12 +75,16 @@ const signed = (line: string): string =>
     .toLowerCase();
 
 /** A line's words without its page's number, and whether it had it. */
-function withoutPageMark(line: string, page: DocumentPage): { words: string; marked: boolean } {
+function withoutPageMark(
+  line: string,
+  page: DocumentPage,
+): { words: string; rest: string; marked: boolean } {
   const named = page.label?.printed ?? String(page.page);
   const mark = PAGE_MARKS.map((each) => each.exec(line)).find((found) =>
     found?.slice(1).includes(named),
   );
-  return { words: signed(mark ? line.replace(mark[0], "") : line), marked: Boolean(mark) };
+  const rest = mark ? line.replace(mark[0], "") : line;
+  return { words: signed(rest), rest, marked: Boolean(mark) };
 }
 
 /** Whether it gives a figure with a unit, a currency or a scale: a number that counts something. */
@@ -88,6 +92,13 @@ const givesAFigure = (line: string): boolean =>
   readFigures(line).some(
     ({ unit, currency, scale }) => unit.kind !== "plain" || currency !== null || scale !== 1,
   );
+
+/** A running line carrying the page's own number and no figure is skipped even where it first stands. */
+function firstStanding(line: string, page: DocumentPage | undefined): "first" | "again" {
+  if (!page) return "first";
+  const { rest, marked } = withoutPageMark(line, page);
+  return marked && !givesAFigure(rest) ? "again" : "first";
+}
 
 /**
  * The running lines of two pages, too few for a line's repeating alone to tell: one in the same
@@ -102,7 +113,10 @@ function runningOverTwo(first: DocumentPage, second: DocumentPage): Running {
     const [here, there] = [withoutPageMark(one, first), withoutPageMark(other, second)];
     if (here.words === "" || here.words !== there.words || here.marked !== there.marked) continue;
     if (!here.marked && !isClaim(one)) continue;
-    said.set(`${first.page} ${signed(one)}`, here.marked && !givesAFigure(one) ? "again" : "first");
+    said.set(
+      `${first.page} ${signed(one)}`,
+      here.marked && !givesAFigure(here.rest) ? "again" : "first",
+    );
     said.set(`${second.page} ${signed(other)}`, "again");
   }
   return (line, page) => said.get(`${page} ${signed(line)}`) ?? null;
@@ -123,15 +137,16 @@ export function runningLines(pages: readonly DocumentPage[]): Running {
       }
     }
   }
-  const readOnce = new Map(pages.map(({ page, label }) => [page, label?.running]));
+  const byPage = new Map(pages.map((each) => [each.page, each]));
   return (line, page) => {
-    if (readOnce.get(page)?.includes(line.trim())) return "first";
+    const own = byPage.get(page);
+    if (own?.label?.running?.includes(line.trim())) return firstStanding(line, own);
     const on = readings(line, page).flatMap((key) => {
       const each = stands.get(key);
       return each && each.size >= RUNS_OVER ? [Math.min(...each)] : [];
     });
     if (on.length === 0) return null;
-    return Math.min(...on) === page ? "first" : "again";
+    return Math.min(...on) === page ? firstStanding(line, own) : "again";
   };
 }
 
