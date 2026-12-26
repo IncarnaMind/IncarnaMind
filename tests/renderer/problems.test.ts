@@ -11,6 +11,7 @@ import {
   serviceNameOf,
 } from "../../src/renderer/src/problems";
 import { settingsPages } from "../../src/renderer/src/settingsPages";
+import { withoutScanBrackets } from "../../src/shared/blockJson";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { en } from "../../src/shared/i18n/en";
 import { saveFailureReason } from "../../src/shared/systemReasons";
@@ -671,5 +672,34 @@ describe("Questions waiting for a sign-in", () => {
       modelId: "gpt-5",
     });
     expect(serviceNameOf(hostedFound, (key) => translate("en", key))).toBe("OpenAI");
+  });
+
+  test("strips internal scan brackets from old stored Answers without leaving empty text nodes or touching code", () => {
+    const cleaned = withoutScanBrackets([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Scan said ⟦July⟧ and " },
+          { type: "text", text: "⟦" },
+          { type: "text", text: "640", marks: [{ type: "bold" }] },
+          { type: "text", text: "⟧" },
+          { type: "text", text: " but keeps " },
+          { type: "text", text: "⟦x⟧", marks: [{ type: "code" }] },
+        ],
+      },
+      { type: "codeBlock", content: [{ type: "text", text: 'print("⟦x⟧")' }] },
+    ]);
+    expect(cleaned).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Scan said July and " },
+          { type: "text", text: "640", marks: [{ type: "bold" }] },
+          { type: "text", text: " but keeps " },
+          { type: "text", text: "⟦x⟧", marks: [{ type: "code" }] },
+        ],
+      },
+      { type: "codeBlock", content: [{ type: "text", text: 'print("⟦x⟧")' }] },
+    ]);
   });
 });

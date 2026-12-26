@@ -2,7 +2,7 @@ import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { RetainedFigureAnalysis, UncitedCheck } from "../../../core/api";
-import type { NodeJSON } from "../../../shared/blockJson";
+import { type NodeJSON, withoutScanBrackets } from "../../../shared/blockJson";
 import { installFigureRuns, readFigureRunClosure } from "../../../shared/figureRuns";
 import { useTableFades } from "../components/useTableFades";
 import { useT } from "../i18n";
@@ -38,16 +38,6 @@ const citationView = ReactNodeViewRenderer(CitationView, {
 });
 
 const NONE: readonly UncitedCheck[] = [];
-
-/** Strips internal OCR-uncertainty brackets (⟦…⟧) an older stored Answer may still hold. */
-const withoutScanBrackets = (blocks: readonly NodeJSON[]): NodeJSON[] =>
-  blocks.map((node) => ({
-    ...node,
-    ...(typeof node.text === "string" && /[⟦⟧]/u.test(node.text)
-      ? { text: node.text.replace(/[⟦⟧]/gu, "") }
-      : {}),
-    ...(node.content ? { content: withoutScanBrackets(node.content) } : {}),
-  }));
 
 const docOf = (blocks: readonly NodeJSON[]) => ({
   type: "doc",

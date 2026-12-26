@@ -129,7 +129,7 @@ async function renderCard(options: {
   documents?: { id: string; name: string; contentHash: string; path?: string }[];
   check?: Partial<ClaimCheckAttributes>;
   shown?: ClaimCheckShown;
-  importedFrom?: string;
+  importedFrom?: { name: string; documentId?: string | null };
 }) {
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({
@@ -184,10 +184,11 @@ async function renderCard(options: {
   const doc = new Y.Doc();
   if (options.importedFrom) {
     doc.getMap(MIND_WORD_FIELD).set("file", {
-      name: options.importedFrom,
+      name: options.importedFrom.name,
       sha256: "abc",
       size: 100,
       part: "word/document.xml",
+      documentId: options.importedFrom.documentId ?? null,
     });
   }
   await act(async () => {
@@ -864,7 +865,7 @@ describe("a sentence Not checked for resting on what the check leaves out (#5070
         detail: null,
         sentence: "The lease runs for ten years.",
         documents: [draft],
-        importedFrom: "Lease.docx",
+        importedFrom: { name: "Lease.docx", documentId: "doc-imported" },
         check: {
           excluded: [{ documentId: draft.id, documentName: draft.name, reason: "same-text" }],
         },
@@ -879,7 +880,7 @@ describe("a sentence Not checked for resting on what the check leaves out (#5070
         detail: null,
         sentence: "The lease runs for ten years.",
         documents: [draft],
-        importedFrom: "Lease.docx",
+        importedFrom: { name: "Lease.docx", documentId: "doc-imported" },
         check: {
           excluded: [
             { documentId: draft.id, documentName: draft.name, reason: "checked-document" },
@@ -889,6 +890,23 @@ describe("a sentence Not checked for resting on what the check leaves out (#5070
       expect(line()?.textContent).toContain("Lease.docx");
       expect(line()?.textContent).not.toContain("checked document");
       expect(line()?.textContent).not.toContain("正在核对的文档");
+
+      await renderCard({
+        language,
+        reason: "cites-itself",
+        detail: null,
+        sentence: "The lease runs for ten years.",
+        documents: [draft],
+        importedFrom: { name: "Lease.docx", documentId: draft.id },
+        check: {
+          excluded: [
+            { documentId: draft.id, documentName: draft.name, reason: "checked-document" },
+          ],
+        },
+      });
+      expect(line()?.textContent).toBe(
+        translate(language, "evidence.excluded.importedFile", { name: draft.name }),
+      );
     },
   );
 

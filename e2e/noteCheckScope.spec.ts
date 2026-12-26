@@ -388,14 +388,14 @@ test("a Note imported from a Word file isn't supported by its own file, and the 
     await pointAndClick(window, mark);
     const card = window.getByTestId("claim-card");
     await expect(card.getByTestId("claim-left-out")).toHaveText(
-      "Also in “Draft memo”, a copy of the checked document: not counted",
+      "Also in “Draft memo”, the file this note was imported from: not counted",
     );
     await window.keyboard.press("Escape");
 
     await setLanguage(window, "zh-CN");
     await pointAndClick(window, mark);
     await expect(card.getByTestId("claim-left-out")).toHaveText(
-      "也出现在“Draft memo”（正在核对的文档的副本）中，未计为依据",
+      "也出现在“Draft memo”（导入这篇笔记的文件）中，未计为依据",
     );
   } finally {
     await app.close();

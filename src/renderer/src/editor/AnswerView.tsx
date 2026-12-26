@@ -53,9 +53,10 @@ import {
 } from "../keyRefusals";
 import { useFoundPassages } from "../localPassages";
 import { retryModel } from "../modelMenu";
-import { useModelNames, useProviderById, useServiceName } from "../modelNames";
+import { useModelNames, useServiceName } from "../modelNames";
 import { useOnline } from "../online";
 import { ANSWER_PROBLEMS, type AskedWhere, failedAnswerLine, retry } from "../problems";
+import { useProviderById } from "../providerLookup";
 import { useRouteOffered } from "../routeSignIn";
 import type { SettingsPage, SettingsTarget } from "../settingsPages";
 import { skillTitle } from "../skills";

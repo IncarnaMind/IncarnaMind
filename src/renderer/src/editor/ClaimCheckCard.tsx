@@ -2556,7 +2556,7 @@ export function ClaimCard({
       if (left.documentId === verified) return null;
       return (
         <p key={left.documentId} data-testid="claim-left-out" className="citation-card-note">
-          {excludedCopyWords(left.reason, name, doc, Boolean(fileCard), t)}
+          {excludedCopyWords(left.reason, left.documentId, name, doc, Boolean(fileCard), t)}
         </p>
       );
     }

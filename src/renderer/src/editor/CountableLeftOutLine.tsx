@@ -14,21 +14,26 @@ const LEFT_OUT = {
 /** Line for a left-out copy of the checked file, naming the imported file on an imported Note. */
 export function excludedCopyWords(
   reason: "checked-document" | "same-text",
+  documentId: string,
   name: string,
   doc: Y.Doc | null | undefined,
   fileCheck: boolean,
   t: (key: MessageKey, params?: MessageParams) => string,
 ): string {
-  const file = fileCheck || !doc ? null : (wordFileOf(doc)?.name ?? null);
-  if (file) {
-    if (reason === "checked-document" && name === file) {
+  const imported = fileCheck || !doc ? null : wordFileOf(doc);
+  if (imported) {
+    if (
+      reason === "checked-document" &&
+      imported.documentId !== null &&
+      documentId === imported.documentId
+    ) {
       return t("evidence.excluded.importedFile", { name });
     }
     return t(
       reason === "same-text"
         ? "evidence.excluded.sameTextImported"
         : "evidence.excluded.checkedImported",
-      { name, file },
+      { name, file: imported.name },
     );
   }
   return t(reason === "same-text" ? "evidence.excluded.sameText" : "evidence.excluded.checked", {

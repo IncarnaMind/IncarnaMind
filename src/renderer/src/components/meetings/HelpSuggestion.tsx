@@ -39,8 +39,9 @@ import {
 import { useT } from "../../i18n";
 import { helpAsked, type PendingHelp, revealHelpSource } from "../../meetingHelp";
 import { useKeptScreens } from "../../meetings";
-import { useModelNames, useProviderById, useServiceName } from "../../modelNames";
+import { useModelNames, useServiceName } from "../../modelNames";
 import { answerProblem } from "../../problems";
+import { useProviderById } from "../../providerLookup";
 import { DocumentLineIcon } from "../icons";
 import { LineQuotes, MomentRoom, PlainMoment, QuoteLineRows, QuoteRows } from "./HelpQuotes";
 

@@ -265,7 +265,13 @@ export function CiteSearch({
           .command(({ tr }) => {
             tr.delete(range.from, range.to);
             const end = tr.mapping.map(range.from);
-            const at = citationInsertionPoint(tr.doc, tr.doc.resolve(end).start(), end);
+            const $end = tr.doc.resolve(end);
+            let lineStart = $end.start();
+            $end.parent.forEach((child, offset) => {
+              const after = $end.start() + offset + child.nodeSize;
+              if (child.type.name === "hardBreak" && after <= end) lineStart = after;
+            });
+            const at = citationInsertionPoint(tr.doc, lineStart, end);
             tr.insert(at, type.create({ ...cited }));
             tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(end)));
             return true;
