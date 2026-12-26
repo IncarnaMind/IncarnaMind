@@ -27,19 +27,7 @@
  * (./skillFiles, #3430).
  */
 import { existsSync } from "node:fs";
-import {
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  rmdir,
-  stat,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { clientTitle } from "../../shared/agentNames";
@@ -85,6 +73,7 @@ import {
 } from "./clients";
 import type { ConnectedBefore, PairingEvents } from "./index";
 import { createDiskLook } from "./installLook";
+import { exclusive, readText, settingsTarget, tryReplace } from "./settingsFile";
 import { SKILL_MARKDOWN } from "./skill";
 import type { SkillFiles } from "./skillFiles";
 
@@ -147,69 +136,6 @@ interface Written {
   path: string;
   before: string | null;
   after: string;
-}
-
-async function readText(path: string): Promise<string | null> {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
-
-/**
- * Where a settings file really is: the file a link points to, so a link the User keeps (a
- * dotfiles manager's) stays a link and its target is what changes. Throws for a link to nothing,
- * which is no place to write.
- */
-async function settingsTarget(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  const dangling = await lstat(path).then(
-    (found) => found.isSymbolicLink(),
-    () => false,
-  );
-  if (dangling) throw new Error("The settings file is a link to a file that isn't there.");
-  return path;
-}
-
-/** The updates of each settings file waiting their turn, by where the file really is. */
-const settingsTurns = new Map<string, Promise<void>>();
-
-/**
- * One update of a settings file at a time (a set-up, an Undo, a Disconnect): the others on it wait
- * for their turn, so none reads a file another is half way through changing, or writes over what
- * it changed.
- */
-async function exclusive<T>(path: string, update: () => Promise<T>): Promise<T> {
-  return inTurn(settingsTurns, await settingsTarget(path).catch(() => path), update);
-}
-
-let replacements = 0;
-
-/**
- * Replaces a file whole: written beside it under a name of its own, then renamed over it, with the
- * mode it had, so nothing reads half of it. A link is followed: its target is replaced and the link
- * stays.
- */
-async function replaceFile(path: string, text: string): Promise<void> {
-  const target = await settingsTarget(path);
-  const mode = await stat(target).then(
-    (found) => found.mode & 0o777,
-    () => 0o600,
-  );
-  const beside = `${target}.incarnamind-new-${process.pid}-${++replacements}`;
-  try {
-    await writeFile(beside, text, { mode });
-    await rename(beside, target);
-  } catch (error) {
-    await unlink(beside).catch(() => undefined);
-    throw error;
-  }
 }
 
 /** The bundle format's own placeholders, which Claude fills in when it installs the bundle. */
@@ -466,12 +392,19 @@ export function createAgentSetup(options: AgentSetupOptions) {
    */
   const takeOut = async (file: SettingsFile, token: string, madeForIt: boolean) => {
     const path = pathOf(file);
-    const before = await readText(path);
-    if (before === null || token === "" || !before.includes(token)) return;
-    const original = file.backup ? await readText(backupPathOf(path)) : null;
-    const after = changed(file, before, null, original !== null && !holdsMcpServers(original));
-    if (madeForIt && isEmptySettings(file.format, after)) await unlink(path);
-    else await replaceFile(path, after);
+    if (token === "") return;
+    for (let tries = 0; tries < 3; tries++) {
+      const before = await readText(path);
+      if (before === null || !before.includes(token)) return;
+      const original = file.backup ? await readText(backupPathOf(path)) : null;
+      const after = changed(file, before, null, original !== null && !holdsMcpServers(original));
+      if (madeForIt && isEmptySettings(file.format, after)) {
+        await unlink(path);
+        return;
+      }
+      if (await tryReplace(path, after, before)) return;
+    }
+    throw new Error("The settings file kept changing while IncarnaMind wrote to it.");
   };
 
   /** The copy of a settings file as it was goes with the last pairing of the agent that keeps it. */
@@ -519,9 +452,7 @@ export function createAgentSetup(options: AgentSetupOptions) {
             madeCopy = true;
           }
           await mkdir(dirname(path), { recursive: true });
-          if ((await readText(path)) !== now.before) continue;
-          await replaceFile(path, now.after);
-          return now;
+          if (await tryReplace(path, now.after, now.before)) return now;
         }
         throw new Error("The settings file kept changing while IncarnaMind wrote to it.");
       } catch (error) {
@@ -627,29 +558,34 @@ export function createAgentSetup(options: AgentSetupOptions) {
    */
   const takeOutUnread = async (file: SettingsFile, pairing: AgentPairing, madeForIt: boolean) => {
     const path = pathOf(file);
-    const text = await readText(path);
-    const entry = text === null ? null : writtenEntry(file.format, text, "");
-    if (text === null || entry === null) return true;
     const others = options.agents
       .settings()
       .pairings.filter((each) => each.id !== pairing.id && each.client === pairing.client);
-    for (const other of others) {
-      const key = await keyOf(other.id);
-      if (key && text.includes(key)) return true;
-    }
     const launch = options.agents.launchFor("");
-    // An entry whose program or socket can't be read is no one's for sure: it stays, and is said.
-    const ours =
-      entry.command !== null &&
-      entry.command === launch.command &&
-      entry.socket !== null &&
-      entry.socket === launch.env[AGENT_SOCKET_ENV];
-    if (others.length > 0 || !ours) return false;
-    const original = file.backup ? await readText(backupPathOf(path)) : null;
-    const after = changed(file, text, null, original !== null && !holdsMcpServers(original));
-    if (madeForIt && isEmptySettings(file.format, after)) await unlink(path);
-    else await replaceFile(path, after);
-    return true;
+    for (let tries = 0; tries < 3; tries++) {
+      const text = await readText(path);
+      const entry = text === null ? null : writtenEntry(file.format, text, "");
+      if (text === null || entry === null) return true;
+      for (const other of others) {
+        const key = await keyOf(other.id);
+        if (key && text.includes(key)) return true;
+      }
+      // An entry whose program or socket can't be read is no one's for sure: it stays, and is said.
+      const ours =
+        entry.command !== null &&
+        entry.command === launch.command &&
+        entry.socket !== null &&
+        entry.socket === launch.env[AGENT_SOCKET_ENV];
+      if (others.length > 0 || !ours) return false;
+      const original = file.backup ? await readText(backupPathOf(path)) : null;
+      const after = changed(file, text, null, original !== null && !holdsMcpServers(original));
+      if (madeForIt && isEmptySettings(file.format, after)) {
+        await unlink(path);
+        return true;
+      }
+      if (await tryReplace(path, after, text)) return true;
+    }
+    throw new Error("The settings file kept changing while IncarnaMind wrote to it.");
   };
 
   const removeFromSettings = async (pairingId: unknown): Promise<AgentDisconnected> => {
@@ -698,6 +634,15 @@ export function createAgentSetup(options: AgentSetupOptions) {
     return left;
   };
 
+  const restoreFile = async (file: Written): Promise<boolean> => {
+    if ((await readText(file.path)) !== file.after) return false;
+    if (file.before === null) {
+      await unlink(file.path);
+      return true;
+    }
+    return tryReplace(file.path, file.before, file.after);
+  };
+
   /**
    * Undo of a second press: the connection was there before it and stays, reading and writing what
    * it did. Its settings files go back to what they held, unless its key was renewed: the entry
@@ -728,10 +673,7 @@ export function createAgentSetup(options: AgentSetupOptions) {
       await exclusive(file.path, async () => {
         // Put back already, or rewritten since by the agent that keeps its own state there: the
         // entry in it works, and stays.
-        if ((await readText(file.path)) === file.after) {
-          if (file.before === null) await unlink(file.path);
-          else await replaceFile(file.path, file.before);
-        } else if (wasTickedOnly) {
+        if (!(await restoreFile(file)) && wasTickedOnly) {
           await takeOut(file.file, token, made.includes(file.path));
         }
         if (wasTickedOnly) await dropCopy(file.file, pairingId, pairing?.client);
@@ -905,10 +847,7 @@ export function createAgentSetup(options: AgentSetupOptions) {
         const pairing = options.agents.settings().pairings.find((each) => each.id === pairingId);
         for (const file of files) {
           await exclusive(file.path, async () => {
-            if ((await readText(file.path)) === file.after) {
-              if (file.before === null) await unlink(file.path);
-              else await replaceFile(file.path, file.before);
-            } else {
+            if (!(await restoreFile(file))) {
               await takeOut(file.file, token, made.includes(file.path));
             }
             await dropCopy(file.file, pairingId, pairing?.client);

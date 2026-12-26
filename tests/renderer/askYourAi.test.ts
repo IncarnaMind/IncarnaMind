@@ -192,6 +192,7 @@ const {
   askAgent,
   askedAbout,
   askFirstAgent,
+  askNoteByLink,
   askOwnAiAbout,
   loadConnectedAgents,
   preloadAgentsToAsk,
@@ -1527,6 +1528,23 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
 });
 
 describe("asks with no connected AI say Asking needs your AI · Connect your AI (#4255)", () => {
+  test("a Note's unsent request explains when there is no AI, but keeps a declined consent quiet", async () => {
+    user(NO_MODEL, []);
+    useNotices.setState({ errors: [], confirmation: null });
+    expect(await askNoteByLink(MIND, "Summarize this.")).toBe("none");
+    expect(useNotices.getState().errors[0]?.wording).toEqual({ key: "noteAsk.noAi" });
+
+    useNotices.setState({ errors: [], confirmation: null });
+    const original = bridge.listNoteAgents;
+    bridge.listNoteAgents = async () => [pairing("Codex", "codex")];
+    try {
+      expect(await askNoteByLink(MIND, "Summarize this.")).toBe("none");
+      expect(useNotices.getState().errors).toEqual([]);
+    } finally {
+      bridge.listNoteAgents = original;
+    }
+  });
+
   test.each([
     ["with a model and no AI", MODEL],
     ["with neither model nor AI", NO_MODEL],

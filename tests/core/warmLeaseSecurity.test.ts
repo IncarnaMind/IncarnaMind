@@ -693,7 +693,16 @@ rl.on("line", (line) => {
         conversationId: first.conversationId,
         words: "Turn 2 after sign-out",
       });
-      expect(second.kind).toBe("link");
+      expect(second).toMatchObject({ kind: "problem", problem: "signed-out" });
+      expect(await core.noteConversation(first.conversationId)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            request: "Turn 2 after sign-out",
+            outcome: "unsent",
+            problem: "signed-out",
+          }),
+        ]),
+      );
 
       // Warm codex app-server must be dead and must never have received a second turn/start.
       await expect
@@ -846,11 +855,11 @@ rl.on("line", (line) => {
       await expect.poll(() => events.length).toBe(3);
 
       const thirdEvent = events.find((e) => e.turnId === third.turnId);
-      expect(thirdEvent).toMatchObject({ state: "stopped", problem: null });
+      expect(thirdEvent).toMatchObject({ state: "failed", problem: "signed-out" });
       const thirdRow = (await core.noteConversation(first.conversationId)).find(
         (row) => row.id === third.turnId,
       );
-      expect(thirdRow?.outcome).toBe("unsent");
+      expect(thirdRow).toMatchObject({ outcome: "unsent", problem: "signed-out" });
 
       const readEvents = async () =>
         (await readFile(logFile, "utf8").catch(() => ""))

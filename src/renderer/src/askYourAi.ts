@@ -481,6 +481,16 @@ export async function askFirstAgent(
   }
 }
 
+export async function askNoteByLink(
+  mindId: string,
+  text: string,
+): Promise<"asked" | "failed" | "none"> {
+  const result = await askFirstAgent(mindId, { kind: "question", text });
+  if (result === "none" && (await core.listNoteAgents(mindId)).length === 0)
+    await showNoAskableAgentNotice(undefined, {});
+  return result;
+}
+
 /**
  * What the Ask pill and ⌘J hand over (#3612): the Note the User is in, or else the Document in
  * front, with no question yet: the User types it in their own AI.

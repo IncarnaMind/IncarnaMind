@@ -15,7 +15,7 @@ import type { NoteTurn } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
 import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
-import { askFirstAgent, useReadAgentsToAsk } from "../../askYourAi";
+import { askNoteByLink, useReadAgentsToAsk } from "../../askYourAi";
 import { clearFieldUndoPending, hasFieldUndoPending } from "../../commands/edit";
 import { readMindHandle } from "../../commands/handles";
 import { pressesKeys, pressesShortcut } from "../../commands/keymap";
@@ -352,9 +352,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
         },
       );
       if (went === "problem" || went === "busy") giveBack();
-      const linkSent =
-        went === "link" &&
-        (await askFirstAgent(targetMindId, { kind: "question", text: typed })) === "asked";
+      const linkSent = went === "link" && (await askNoteByLink(targetMindId, typed)) === "asked";
       if (went === "link" && !linkSent) giveBack();
       if (replaced && (went === "started" || went === "sent" || linkSent)) {
         await discardInNote(replaced.conversationId, replaced.turnId);

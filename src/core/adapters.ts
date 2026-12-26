@@ -1773,6 +1773,7 @@ export type OwnAiFailure =
   | "plan-limit"
   | "billing"
   | "timeout"
+  | "no-answer"
   | "isolation"
   /** A kept conversation Claude Code no longer has: its own sweep or the User removed it. */
   | "lost-conversation"
