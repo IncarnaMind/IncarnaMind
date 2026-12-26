@@ -230,17 +230,20 @@ describe("a switched-on AI that cannot take a request by a link", () => {
     },
   );
 
-  it("hands the request to an available connected app", async () => {
-    const { core, note, run } = await setupEnv();
-    await core.setAgentsEnabled(true);
-    await core.setUpAgent({ client: "codex", folderIds: [ALL_SHARED_ID], propose: true });
-    await core.setOwnAiProgram("codex", true);
-    run.setOnStatus(async () => ({ kind: "signed-out" }));
-    expect((await core.listAgentsToAsk(note.id)).length).toBeGreaterThan(0);
-    expect(await core.askInNote({ mindId: note.id, words: "Summarize this." })).toEqual({
-      kind: "link",
-    });
-  });
+  it.each([{ kind: "signed-out" }, { kind: "unknown" }] as OwnAiStatus[])(
+    "hands the request to an available connected app when %s",
+    async (status) => {
+      const { core, note, run } = await setupEnv();
+      await core.setAgentsEnabled(true);
+      await core.setUpAgent({ client: "codex", folderIds: [ALL_SHARED_ID], propose: true });
+      await core.setOwnAiProgram("codex", true);
+      run.setOnStatus(async () => status);
+      expect((await core.listAgentsToAsk(note.id)).length).toBeGreaterThan(0);
+      expect(await core.askInNote({ mindId: note.id, words: "Summarize this." })).toEqual({
+        kind: "link",
+      });
+    },
+  );
 });
 
 describe("PATH + login-shell PATH presence discovery (Orca model)", () => {

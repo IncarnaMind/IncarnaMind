@@ -100,7 +100,11 @@ export function decideOwnAiPreflight(
     return { kind: "link" };
   }
   // Its app may be signed in and up to date where its command line isn't.
-  if (mode === "ask" && hasLink && (status.kind === "signed-out" || status.kind === "too-old")) {
+  if (
+    mode === "ask" &&
+    hasLink &&
+    (status.kind === "signed-out" || status.kind === "too-old" || status.kind === "unknown")
+  ) {
     return { kind: "link" };
   }
   if (status.kind === "signed-out") return { kind: "problem", problem: "signed-out" };

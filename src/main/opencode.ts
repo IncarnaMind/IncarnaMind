@@ -12,7 +12,7 @@ import { SERVER_KEY } from "../core/agents/clients";
 import { OPENCODE_TOOL_OUTPUT } from "../core/agents/resultBound";
 import { AGENT_TOOLS, type AgentLaunch } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
-import { probeAcpResult } from "./acpAdapter";
+import { probeOpenCode } from "./acpProbe";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 import {
@@ -675,34 +675,6 @@ export async function opencodeVersion(
 }
 
 /**
- * Verifies that `opencode acp` is present and answers ACP v1 `initialize` with no model call and
- * no session created, inside an isolated temporary home so user plugins, instructions and MCP
- * servers cannot load. Caller must verify `opencodeVersion(path)` is `>= 2.4.2` first.
- */
-async function openCodeProbe(
-  path: string,
-  signal?: AbortSignal,
-  notedProcesses?: string,
-  isolated?: OpenCodeIsolatedHome,
-  scratchRoot?: string,
-): Promise<"ready" | "unsupported" | "no-answer"> {
-  const run = (home: OpenCodeIsolatedHome) =>
-    probeAcpResult({
-      agent: "OpenCode",
-      path,
-      args: ["acp"],
-      cwd: home.work,
-      env: {
-        ...home.env,
-        OPENCODE_CONFIG_CONTENT: OPENCODE_STANDALONE_CONFIG,
-      },
-      ...(signal && { signal }),
-      ...(notedProcesses && { notedProcesses }),
-    });
-  return isolated ? run(isolated) : withOpenCodeIsolatedHome(scratchRoot, run);
-}
-
-/**
  * Whether OpenCode can run here: `--version >= 2.4.2` and `opencode acp` completing the ACP v1
  * `initialize` handshake inside an isolated temporary home. Anything else returns `unsupported` so
  * the request falls back to IncarnaMind's Tools only (link/clipboard handoff).
@@ -718,15 +690,26 @@ export async function opencodeStatus(
     if (version.kind === "absent") return { status: { kind: "missing" } };
     if (version.kind === "no-answer") return { status: { kind: "unknown" } };
     if (version.kind === "unsupported") {
-      console.info(`OpenCode ${version.found ?? "unknown"} needs ${LOWEST_OPENCODE} or newer.`);
+      console.info(
+        `OpenCode ${version.found ?? "(no version)"} runs no conversation here (needs ${LOWEST_OPENCODE} or later).`,
+      );
       if (version.found !== undefined && older(version.found, LOWEST_OPENCODE)) {
         return { status: { kind: "too-old", found: version.found, lowest: LOWEST_OPENCODE } };
       }
       return { status: { kind: "unsupported" } };
     }
-    const probe = await openCodeProbe(path, signal, notedProcesses, isolated);
+    const probe = await probeOpenCode(
+      path,
+      isolated,
+      OPENCODE_STANDALONE_CONFIG,
+      signal,
+      notedProcesses,
+    );
     if (probe === "no-answer") return { status: { kind: "unknown" } };
-    if (probe !== "ready") return { status: { kind: "unsupported" } };
+    if (probe !== "ready") {
+      console.info(`OpenCode ${version.version} has no working ACP server here.`);
+      return { status: { kind: "unsupported" } };
+    }
     return { status: { kind: "ready" }, version: version.version };
   });
 }

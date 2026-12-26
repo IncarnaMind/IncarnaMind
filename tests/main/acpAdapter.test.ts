@@ -55,6 +55,7 @@ vi.mock("../../src/main/processes", () => ({
 const FAKE_ACP_SCRIPT = `
 import { createInterface } from "node:readline";
 const mode = process.env.FAKE_ACP_MODE || "load-only";
+if (mode === "probe-exits-one") process.on("SIGTERM", () => process.exit(1));
 const modelConfigId = process.env.FAKE_ACP_MODEL_CONFIG_ID || "model";
 const rl = createInterface({ input: process.stdin });
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
@@ -81,7 +82,7 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.method === "initialize") {
-    if (mode === "probe-no-answer") return;
+    if (mode === "probe-no-answer" || mode === "probe-exits-one") return;
     const agentCapabilities =
       mode === "resume-and-load"
         ? { loadSession: true, sessionCapabilities: { resume: {} } }
@@ -424,6 +425,19 @@ afterEach(async () => {
 });
 
 describe("general ACP adapter (#4049)", () => {
+  it.skipIf(process.platform === "win32")(
+    "keeps a timed-out probe as no answer when cleanup exits with an error",
+    async () => {
+      const result = await probeAcpResult({
+        agent: "GenericAcp",
+        path: "generic-acp",
+        args: ["--acp"],
+        env: { FAKE_ACP_MODE: "probe-exits-one" },
+        timeoutMs: 500,
+      });
+      expect(result).toBe("no-answer");
+    },
+  );
   it("distinguishes an ACP handshake that did not answer from an unsupported reply", async () => {
     const result = await probeAcpResult({
       agent: "GenericAcp",

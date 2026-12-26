@@ -83,7 +83,6 @@ export const WHOLE_NOTE_INSTRUCTIONS = [
 /** Endings no further run gets past, and so the first the User is told of. */
 const HALTING_FAILURES: readonly OwnAiFailure[] = [
   "signed-out",
-  "no-answer",
   "billing",
   "org-plan-off",
   "plan-limit",
@@ -96,6 +95,7 @@ export const goesNoFurther = (failed: OwnAiFailure | null, refusedPages: number)
 export const refusedBySafety = (end: OwnAiEnd): boolean =>
   end.kind === "failed" && end.reason === "safety";
 export const RETRY_OTHER_PROGRAM = new Set([
+  "no-answer",
   "check-unsupported",
   "managed-settings",
   "bad-config",

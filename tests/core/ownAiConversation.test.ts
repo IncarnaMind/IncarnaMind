@@ -11013,8 +11013,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     }
   });
 
-  // protects=when the local agent socket cannot open during askInNote startup, the error is logged with its path and socket problem before falling back to link (#1741); fails_when=the unreachable-socket failure is silently swallowed with no log entry
-  it("logs the socket problem when askInNote falls back to link on an unreachable agent socket", async () => {
+  // protects=an unreachable socket keeps the request and logs its cause (#1741); fails_when=the request or the diagnostic is lost
+  it("logs the socket problem and keeps the request when the agent socket is unreachable", async () => {
     const baseRun = runner(async () => ({ kind: "finished", reply: "Ready." }));
     const { core, mindId, dataDir } = await written(baseRun.adapter);
     core.close();
@@ -11038,7 +11038,17 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     });
     try {
       const start = await again.askInNote({ mindId, words: "Ask with unreachable socket" });
-      expect(start).toEqual({ kind: "link" });
+      expect(start).toMatchObject({ kind: "problem", problem: "unreachable" });
+      if (start.kind !== "problem" || !start.conversationId) throw new Error("Missing request");
+      expect(await again.noteConversation(start.conversationId)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            request: "Ask with unreachable socket",
+            outcome: "unsent",
+            problem: "unreachable",
+          }),
+        ]),
+      );
       expect(probeRun.runs).toHaveLength(0);
       expect(warnings).toContainEqual({
         event: "agents.ownAiConversation.socketUnreachable",

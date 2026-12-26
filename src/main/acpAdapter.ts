@@ -2372,9 +2372,9 @@ export async function probeAcpResult(options: AcpProbeOptions) {
     });
     return ready ? "ready" : "unsupported";
   } catch (error) {
-    return error instanceof UnreadableLineError || (child.exitCode !== null && child.exitCode !== 0)
-      ? "unsupported"
-      : "no-answer";
+    if (timeout.aborted) return "no-answer";
+    if (error instanceof UnreadableLineError || child.exitCode) return "unsupported";
+    return "no-answer";
   }
 }
 
