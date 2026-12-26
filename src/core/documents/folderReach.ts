@@ -1,13 +1,17 @@
 import { opendir } from "node:fs/promises";
+import { join } from "node:path";
 import type { LinkedFolder } from "../api";
 import type { Database } from "../storage";
-import { isFolder, pathIn, probeFolder, statFile } from "./files";
+import { iCloudStubTarget, isFolder, pathIn, probeFolder, statFile } from "./files";
 
 /** At most this many of a Linked folder's files are looked for in a folder offered as its new place. */
 const LOCATE_SAMPLE = 100;
 
-/** What a system puts in a folder by itself: a folder with nothing else is empty to the User. */
-const SYSTEM_FILES = new Set([".DS_Store", ".localized", "desktop.ini", "Thumbs.db"]);
+/** What a system or tool puts in a folder by itself: ignored names don't keep a folder from being empty. */
+const IGNORED_NAMES = new Set(["desktop.ini", "Thumbs.db", "node_modules"]);
+
+/** Cap on empty subfolders inspected so a huge skeleton never stalls a probe. */
+const MAX_EMPTY_DIRS = 500;
 
 /** Deleting the one file of a folder is an ordinary thing to do; its files all going at once isn't. */
 const FILES_THAT_GO_TOGETHER = 2;
@@ -22,10 +26,24 @@ interface Row {
   path: string;
 }
 
+const isIgnoredEntry = (name: string): boolean =>
+  (name.startsWith(".") && iCloudStubTarget(name) === null) ||
+  name.startsWith("~$") ||
+  IGNORED_NAMES.has(name);
+
 async function isEmptyFolder(path: string): Promise<boolean> {
+  const pending = [path];
+  let dirs = 0;
   try {
-    for await (const entry of await opendir(path)) {
-      if (!SYSTEM_FILES.has(entry.name)) return false;
+    while (pending.length > 0) {
+      const dir = pending.pop();
+      if (dir === undefined) break;
+      if (++dirs > MAX_EMPTY_DIRS) return false;
+      for await (const entry of await opendir(dir)) {
+        if (isIgnoredEntry(entry.name)) continue;
+        if (!entry.isDirectory()) return false;
+        pending.push(join(dir, entry.name));
+      }
     }
     return true;
   } catch {

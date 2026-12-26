@@ -1,4 +1,4 @@
-import type { Stats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import type { DocumentKind } from "../api";
@@ -6,12 +6,14 @@ import { slots } from "../runs/stop";
 import {
   errorCodeOf,
   type FoundFile,
+  fileIdentity,
   iCloudStubTarget,
   isDataless,
   isGone,
   isInside,
   isOnlineOnly,
   kindOf,
+  mtimeMsOf,
   type OnlineOnlyCheck,
   relativePath,
   UNREAD_FORMATS,
@@ -103,7 +105,7 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
     result: WalkResult,
     /** Whether `path` is a page's files folder if it is a folder, or in one if it is a file. */
     pageFiles: { is: boolean; in: boolean },
-    stats?: Stats,
+    stats?: BigIntStats,
   ): Promise<void> => {
     if (options.skip?.(path)) return;
     const name = basename(path);
@@ -113,21 +115,22 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       if (options.skip?.(target)) return;
       const kind = kindOf(target);
       if (!kind || options.ignore(relativePath(options.root, target))) return;
-      const info = stats ?? (await looks.run(() => lstat(path)));
+      const info = stats ?? (await looks.run(() => lstat(path, { bigint: true })));
       if (!info.isFile()) return;
       result.files.push({
         path: target,
         kind,
         size: 0,
-        mtimeMs: info.mtimeMs,
+        mtimeMs: mtimeMsOf(info),
         onlineOnly: true,
+        stub: true,
         ...(kind === "markdown" && { vaultRoot }),
         ...(pageFiles.in && isPagePart(kind) && { besidePage: true }),
       });
       return;
     }
     if (options.ignore(relativePath(options.root, path))) return;
-    const info = stats ?? (await looks.run(() => lstat(path)));
+    const info = stats ?? (await looks.run(() => lstat(path, { bigint: true })));
     if (info.isDirectory()) {
       result.folders.push(path);
       let entries: string[];
@@ -173,18 +176,19 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
     const file: FoundFile = {
       path,
       kind,
-      size: info.size,
-      mtimeMs: info.mtimeMs,
+      size: Number(info.size),
+      mtimeMs: mtimeMsOf(info),
       onlineOnly: false,
+      identity: fileIdentity(info),
       ...(kind === "markdown" && { vaultRoot }),
       ...(pageFiles.in && isPagePart(kind) && { besidePage: true }),
     };
     result.files.push(file);
     if (isDataless(info)) dataless.push([file, info]);
   };
-  const dataless: [FoundFile, Stats][] = [];
+  const dataless: [FoundFile, BigIntStats][] = [];
   const result = nothingFound();
-  const stats = await lstat(start);
+  const stats = await lstat(start, { bigint: true });
   const folder = stats.isDirectory() ? start : dirname(start);
   const vaultRoot = await vaultRootAbove(options.root, folder);
   const beside = await startsInPageFiles(options.root, folder);

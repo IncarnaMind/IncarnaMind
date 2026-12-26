@@ -246,6 +246,28 @@ function FoundProgramRow({
   );
 }
 
+export function RefreshProgramsButton({
+  refreshing,
+  onRefresh,
+}: {
+  refreshing: boolean;
+  onRefresh(): void;
+}) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      data-testid="agents-programs-refresh"
+      disabled={refreshing}
+      onClick={onRefresh}
+      className="inline-flex self-end items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-small leading-[18px] text-ink-meta hover:text-ink disabled:opacity-50"
+    >
+      <RegenerateSmallIcon className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+      <span>{t(refreshing ? "agents.programs.refreshing" : "agents.programs.refresh")}</span>
+    </button>
+  );
+}
+
 export function OwnAiProgramsSection({
   found,
   missing,
@@ -272,18 +294,7 @@ export function OwnAiProgramsSection({
     onSettingsChange(updated);
   };
 
-  const refresh = (
-    <button
-      type="button"
-      data-testid="agents-programs-refresh"
-      disabled={refreshing}
-      onClick={onRefresh}
-      className="inline-flex self-end items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-small leading-[18px] text-ink-meta hover:text-ink disabled:opacity-50"
-    >
-      <RegenerateSmallIcon className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-      <span>{t(refreshing ? "agents.programs.refreshing" : "agents.programs.refresh")}</span>
-    </button>
-  );
+  const refresh = <RefreshProgramsButton refreshing={refreshing} onRefresh={onRefresh} />;
 
   return (
     <div data-testid="agents-programs" className="flex flex-col gap-5">

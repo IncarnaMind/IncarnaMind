@@ -81,7 +81,7 @@ export function setupAgents(ctx: Stage30) {
     applications:
       adapters.agents?.applications ??
       (platform === "darwin" ? ["/Applications", join(home, "Applications")] : []),
-    commandFolders: async () => (await adapters.agents?.commandFolders?.()) ?? [],
+    commandFolders: async (options) => (await adapters.agents?.commandFolders?.(options)) ?? [],
     platform,
     tempDir: adapters.paths.tempDir ?? tmpdir(),
     shimScript: adapters.agents?.shimScript ?? null,

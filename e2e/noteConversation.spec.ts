@@ -582,14 +582,19 @@ test("a request that can't start says why where the User typed, whole, with the 
 
     const tooOld =
       "Claude Code 2.0.1 is older than IncarnaMind needs (2.1.248 or later). Update it, then send it again.";
-    /** The one line, in the input's box, every word of it shown. */
-    const shownWhole = async (text: string) => {
+    const tooOldZh = "Claude Code 2.0.1 版本过旧，需要 2.1.248 或更高版本。更新后再发送一次。";
+    /** The one line, in the input's box, every word of it and its Try again button shown. */
+    const shownWhole = async (text: string, button: string) => {
       await expect(problem).toHaveCount(1);
-      await expect(problem).toHaveText(text);
+      const tryAgain = problem.getByTestId("note-ask-try-again");
+      await expect(tryAgain).toHaveText(button);
+      const sep = text.endsWith("。") ? "· " : " · ";
+      await expect(problem).toHaveText(`${text}${sep}${button}`);
       await expect(
         window.getByTestId("note-ask-box").getByTestId("note-ask-problem"),
       ).toBeVisible();
       expect(await cutIn(problem)).toEqual([]);
+      expect(await cutIn(tryAgain)).toEqual([]);
     };
     // Open upward, the request goes nowhere: the line says why, in the box's top row.
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
@@ -597,7 +602,7 @@ test("a request that can't start says why where the User typed, whole, with the 
     await nextRun("too-old");
     await replaceClaude();
     await send("Make it shorter");
-    await shownWhole(tooOld);
+    await shownWhole(tooOld, "Try again");
     // The words it didn't send stay in the input, to send again.
     await expect(input).toHaveValue("Make it shorter");
     await capture(window, "conversation-problem-upward-en");
@@ -605,22 +610,44 @@ test("a request that can't start says why where the User typed, whole, with the 
     // above the input of the conversation open upward again, in Chinese.
     await fromConversationMenu(window, group, "conversation-move-left");
     await expect(column).toBeVisible();
-    await shownWhole(tooOld);
+    await shownWhole(tooOld, "Try again");
     await capture(window, "conversation-problem-column-en");
     await setLanguage(window, "zh-CN");
     await setWindowSize(app, window, 900, 760);
     await expect(group.getByTestId("note-ask-panel")).toBeVisible();
     await expect(column).toHaveCount(0);
-    await shownWhole("Claude Code 2.0.1 版本过旧，需要 2.1.248 或更高版本。更新后再发送一次。");
+    await shownWhole(tooOldZh, "重试");
     await capture(window, "conversation-problem-upward-zh-CN");
     // Folded, at both widths: it wraps, never cut.
     await setLanguage(window, "en");
     await fromConversationMenu(window, group, "note-ask-fold");
     await expect(group.getByTestId("note-ask-panel")).toHaveCount(0);
-    await shownWhole(tooOld);
+    await shownWhole(tooOld, "Try again");
     await capture(window, "conversation-problem-folded-en");
     await setWindowSize(app, window, 1440, 900);
-    await shownWhole(tooOld);
+    await shownWhole(tooOld, "Try again");
+
+    // Once the program is new enough, Try again sends the request once and clears the input so
+    // Enter can't send the same words a second time.
+    await nextRun("plan");
+    await replaceClaude();
+    const begunBefore = await requestsBegun();
+    await pointAndClick(window, problem.getByTestId("note-ask-try-again"));
+    await expect(problem).toHaveCount(0, { timeout: 30_000 });
+    await expect
+      .poll(
+        async () => {
+          const outcomes = await outcomesOf(window, mindId);
+          return outcomes.length === 2 && outcomes.every((each) => each === "landed");
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    expect(await requestsBegun()).toBe(begunBefore + 1);
+    await expect(input).toHaveValue("");
+    await pointAndClick(window, input);
+    await window.keyboard.press("Enter");
+    expect(await requestsBegun()).toBe(begunBefore + 1);
 
     // A connection that may only read, asked here while a second window has the conversation
     // open: Allow is in that window's turn, and sends the request again as it was typed, though

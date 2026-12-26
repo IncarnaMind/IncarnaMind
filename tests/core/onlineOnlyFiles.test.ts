@@ -2,7 +2,7 @@
  * OneDrive's online-only files on Windows: told by asking the system, only of files with nothing
  * stored, and never read unasked. A sparse file stands for one, as in `linkedFolders.test.ts`.
  */
-import { lstat, truncate, utimes, writeFile } from "node:fs/promises";
+import { lstat, rm, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type TestContext, test, vi } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
@@ -114,4 +114,26 @@ test("a folder linked before keeps the Documents whose files are online-only", a
     "ready available",
     "ready available",
   ]);
+});
+
+// protects=evicting an already-indexed file to a macOS .icloud stub keeps its text standing without falsely marking it changed-online; fails_when=the stub's zero size makes checkKnown report changed-online
+test("evicting an already-indexed file to a macOS .icloud stub does not mark it changed-online", async () => {
+  const folder = await createSourceFolder();
+  const path = await writeSourceFile(folder, "Paper.md", TIDES);
+  const core = startCore(await createTempDataFolder());
+  try {
+    const [doc] = await linkAndProcess(core, folder);
+    if (!doc) throw new Error("Nothing was linked.");
+    await rm(path);
+    await writeSourceFile(folder, ".Paper.md.icloud", "bplist00stub");
+    await core.reconcileDocuments();
+    expect(await core.listDocuments()).toMatchObject([
+      { id: doc.id, status: "ready", fileStatus: "available" },
+    ]);
+    expect(
+      (await core.listUnreadFiles()).find((each) => each.documentId === doc.id)?.reason,
+    ).not.toBe("changed-online");
+  } finally {
+    core.close();
+  }
 });

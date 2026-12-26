@@ -21,7 +21,7 @@ import { core } from "../../core";
 import { withKeys } from "../../editor/withShortcut";
 import { clearHomeAskFocus, setHomeAskScope, useHomeView } from "../../home";
 import { useLanguage, useT } from "../../i18n";
-import { askInNote } from "../../ownAiInNote";
+import { askInNote, setNoteDraft } from "../../ownAiInNote";
 import { runsInBackground } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { AskScopeChips, useResolvedScopeItems } from "../AskScopeChips";
@@ -144,6 +144,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
         if (asked === "none" && !runsInNote) setRefused(true);
         return;
       }
+      if (went === "problem") setNoteDraft(mindId, typed);
       store.openMind(mindId);
       useHomeView.setState((state) =>
         state.askWords === words && state.askScope === askScope

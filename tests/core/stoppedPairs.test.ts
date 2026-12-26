@@ -167,7 +167,7 @@ const copyTo = (from: string, to: string) =>
   cpSync(from, to, { recursive: true, filter: (each) => !each.endsWith("-shm") });
 
 /** A start that ends as `job` opens the file: the folder it leaves. */
-async function stopIn({ dataDir, path }: Library, ...jobs: Job[]): Promise<string> {
+async function stopIn({ dataDir, path, others }: Library, ...jobs: Job[]): Promise<string> {
   const left = await createTempDataFolder();
   const met = new Set<Job>();
   let stopped = false;
@@ -185,6 +185,13 @@ async function stopIn({ dataDir, path }: Library, ...jobs: Job[]): Promise<strin
   await vi.waitFor(() => expect(stopped, jobs.join()).toBe(true), 8_000);
   core.close();
   vi.restoreAllMocks();
+  for (const other of others) {
+    setRow(
+      left,
+      other,
+      "opened = 0, stops = 0, status = CASE WHEN status = 'extracting' THEN 'queued' ELSE status END",
+    );
+  }
   return left;
 }
 
@@ -367,14 +374,21 @@ describe("a file that stops the app in two of its jobs", { timeout: 60_000 }, ()
   test("counts a stop after one of two jobs let go of it", async () => {
     const library = await libraryWith("docx", "English", ["cited", "metadata"]);
     const left = await createTempDataFolder();
+    let citedOpened = false;
     let isLeft = false;
-    await begin(library.dataDir, (job, file) =>
-      job === "cited" && basename(file) === basename(library.path)
-        ? new Promise(() => {})
-        : undefined,
-    );
+    await begin(library.dataDir, (job, file) => {
+      if (job === "cited" && basename(file) === basename(library.path)) {
+        citedOpened = true;
+        return new Promise(() => {});
+      }
+      return undefined;
+    });
     await vi.waitFor(() => {
-      expect(rowOf(library.dataDir, library.bad).metadata_version).toBe(METADATA_VERSION);
+      expect(citedOpened).toBe(true);
+      expect(rowOf(library.dataDir, library.bad)).toMatchObject({
+        metadata_version: METADATA_VERSION,
+        opened: 1,
+      });
       if (!isLeft) copyTo(library.dataDir, left);
       isLeft = true;
     }, 8_000);

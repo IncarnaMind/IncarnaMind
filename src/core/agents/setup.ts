@@ -115,7 +115,7 @@ export interface AgentSetupOptions {
   /** Where apps are installed, to tell which agents are here (see `InstallPlaces`). */
   applications: readonly string[];
   /** The folders on the PATH a terminal of the User's has, to tell which agents are here. */
-  commandFolders(): Promise<readonly string[]>;
+  commandFolders(options?: { refresh?: boolean }): Promise<readonly string[]>;
   platform: NodeJS.Platform;
   /** Where a bundle waits for the agent's app to install it. */
   tempDir: string;
@@ -695,10 +695,10 @@ export function createAgentSetup(options: AgentSetupOptions) {
 
   return {
     /** Every agent, those on this computer first, in the catalog's order otherwise. */
-    clients(): Promise<AgentClient[]> {
-      if (listingClients) return listingClients;
+    clients(scanOptions?: { refresh?: boolean }): Promise<AgentClient[]> {
+      if (listingClients && !scanOptions?.refresh) return listingClients;
       const scan = (async () => {
-        const commandFolders = await options.commandFolders();
+        const commandFolders = await options.commandFolders(scanOptions);
         const look = await createDiskLook(options.platform, commandFolders);
         const places = {
           home: options.home,

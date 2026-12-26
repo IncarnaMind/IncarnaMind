@@ -7,6 +7,7 @@ import {
   removeStalePartials,
   replaceFile,
   replaceStageOf,
+  safeFileName,
   writeNewFile,
 } from "../../src/core/fileNames";
 import { createTempDataFolder } from "../helpers/core";
@@ -270,4 +271,16 @@ describe("Replacing a file another reader holds open, as Windows refuses (#1741)
     expect(held.asked).toBe(1);
     expect(full).toMatchObject({ on: "before", names: ["Plan.pptx"] });
   });
+});
+
+// protects=Windows reserved device names are guarded before the first dot as well as bare, so exports like CON.draft.docx write cleanly on Windows; fails_when=CON.draft or AUX.2026 keeps its reserved stem
+test("safeFileName guards Windows reserved device names with or without a dot in the stem", () => {
+  expect(safeFileName("CON", "Untitled")).toBe("CON_");
+  expect(safeFileName("CON.draft", "Untitled")).toBe("CON_.draft");
+  expect(safeFileName("AUX.2026", "Untitled")).toBe("AUX_.2026");
+  expect(safeFileName("NUL.v2", "Untitled")).toBe("NUL_.v2");
+  expect(safeFileName("COM1.log", "Untitled")).toBe("COM1_.log");
+  expect(safeFileName("CON .draft", "Untitled")).toBe("CON_ .draft");
+  expect(safeFileName("console.txt", "Untitled")).toBe("console.txt");
+  expect(safeFileName("My CON.draft", "Untitled")).toBe("My CON.draft");
 });

@@ -59,6 +59,7 @@ const bridge = {
       turnId: "turn-1",
     };
   }),
+  discardInNote: vi.fn(async (_conversationId: string, _turnId: string) => true),
   askAgent: vi.fn(
     async (): Promise<{ kind: "opened" } | { kind: "copy"; text: string }> => ({ kind: "opened" }),
   ),
@@ -587,6 +588,37 @@ describe("Typed limit of 20,000 sends whole; 20,001 warns inline and keeps the t
       await mounted.unmount();
     }
   });
+
+  // protects=asking from Home when preflight fails (signed-out, too-old, offline) restores the typed question into the opened Note's input draft instead of losing it from sight; fails_when=HomeAsk clears askWords without setting draftByMind on the opened Note
+  test.each(["signed-out", "too-old", "offline"] as const)(
+    "HomeAsk restores the typed question into the opened Note's input on %s preflight failure",
+    async (problem) => {
+      bridge.askInNote.mockResolvedValueOnce({
+        kind: "problem",
+        pairing: claude,
+        problem,
+        conversationId: "conv-home",
+        turnId: `turn-home-${problem}`,
+      });
+      const openMind = vi.fn();
+      useAppStore.setState({ openMind } as never);
+      const mounted = await mount(createElement(HomeAsk, { starting: false, empty: false }));
+      try {
+        const input = mounted.container.querySelector('[data-testid="home-ask-input"]');
+        if (!input) throw new Error("Missing Home input");
+        await act(async () => setControlValue(input, "What are the repayment dates?"));
+        await act(async () => pressEnter(input));
+        const openedId = openMind.mock.calls[0]?.[0] as string | undefined;
+        expect(openedId).toBeDefined();
+        expect(useHomeView.getState().askWords).toBe("");
+        expect(useNoteColumns.getState().draftByMind[openedId as string]).toBe(
+          "What are the repayment dates?",
+        );
+      } finally {
+        await mounted.unmount();
+      }
+    },
+  );
 
   // protects=ChangeCardFollowUp sends 20,000 characters, blocks 20,001 inline, and keeps typed text (#822); fails_when=20,000 fails or 20,001 sends or loses text
   test("ChangeCardFollowUp sends 20,000 characters and blocks 20,001 inline with text kept", async () => {
@@ -1660,4 +1692,191 @@ describe("Selection over 20,000 characters is never sliced across all five entry
       }
     },
   );
+
+  // protects=sending an unchanged put-back unsent draft with Enter replaces and discards the old Not sent row, while editing the words sends a new request and leaves the old row alone; fails_when=Enter leaves a duplicate Not sent row or discards the old row after the User edited the words
+  test("NoteAsk Enter replaces and discards an unchanged put-back unsent draft, and leaves the old row when edited", async () => {
+    const collapsedEditor = () => {
+      const schema = getSchema(noteExtensions());
+      const doc = schema.node("doc", null, [
+        schema.node("paragraph", { id: "p-1" }, [schema.text("Draft body.")]),
+      ]);
+      const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1, 1) });
+      return {
+        get state() {
+          return state;
+        },
+        isDestroyed: false,
+        isEditable: true,
+        on: vi.fn(),
+        off: vi.fn(),
+      } as unknown as Editor;
+    };
+
+    bridge.discardInNote.mockClear();
+    const mount1 = await mount(
+      createElement(NoteAsk, { mindId: "mind-enter-1", editor: collapsedEditor() }),
+    );
+    try {
+      const input = mount1.container.querySelector('[data-testid="note-ask-input"]');
+      expect(input).not.toBeNull();
+      if (!input) return;
+
+      // First send fails preflight: words come back into the input box.
+      bridge.askInNote.mockResolvedValueOnce({
+        kind: "problem",
+        pairing: claude,
+        problem: "signed-out",
+        conversationId: "conv-enter-1",
+        turnId: "turn-unsent-1",
+      });
+      await act(async () => {
+        setControlValue(input, "What are the repayment dates?");
+      });
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect((input as HTMLTextAreaElement).value).toBe("What are the repayment dates?");
+
+      // After sign-in, pressing Enter without changing the words replaces and discards the old row.
+      bridge.asked = [];
+      bridge.discardInNote.mockClear();
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect(bridge.asked).toHaveLength(1);
+      expect(bridge.asked[0]?.words).toBe("What are the repayment dates?");
+      expect(bridge.asked[0]?.replacingTurnId).toBe("turn-unsent-1");
+      expect(bridge.discardInNote).toHaveBeenCalledWith("conv-enter-1", "turn-unsent-1");
+    } finally {
+      await mount1.unmount();
+    }
+
+    // Editing the put-back words sends a new request without replacing or discarding the old row.
+    bridge.asked = [];
+    bridge.discardInNote.mockClear();
+    const mount2 = await mount(
+      createElement(NoteAsk, { mindId: "mind-enter-2", editor: collapsedEditor() }),
+    );
+    try {
+      const input = mount2.container.querySelector('[data-testid="note-ask-input"]');
+      expect(input).not.toBeNull();
+      if (!input) return;
+
+      bridge.askInNote.mockResolvedValueOnce({
+        kind: "problem",
+        pairing: claude,
+        problem: "signed-out",
+        conversationId: "conv-enter-2",
+        turnId: "turn-unsent-2",
+      });
+      await act(async () => {
+        setControlValue(input, "What are the repayment dates?");
+      });
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect((input as HTMLTextAreaElement).value).toBe("What are the repayment dates?");
+
+      bridge.asked = [];
+      bridge.discardInNote.mockClear();
+      await act(async () => {
+        setControlValue(input, "What are the exact repayment dates?");
+      });
+      await act(async () => {
+        pressEnter(input);
+      });
+      expect(bridge.asked).toHaveLength(1);
+      expect(bridge.asked[0]?.words).toBe("What are the exact repayment dates?");
+      expect(bridge.asked[0]?.replacingTurnId).toBeUndefined();
+      expect(bridge.discardInNote).not.toHaveBeenCalled();
+    } finally {
+      await mount2.unmount();
+    }
+  });
+
+  // protects=a signed-out Codex asked from Home opens the Note showing the signed-out reason with the User's words in the input box; fails_when=the opened Note drops the words or hides Codex's signed-out problem
+  test("signed-out Codex asked from Home shows the reason in the opened Note with the words in the box", async () => {
+    const codex: AgentPairing = {
+      id: "pair-codex",
+      name: "Codex",
+      client: "codex",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+      lastUsedAt: null,
+      createdAt: "2026-12-26T00:00:00.000Z",
+    };
+    bridge.listAgentsToAsk.mockResolvedValue([codex]);
+    bridge.listNoteAgents.mockResolvedValue([codex]);
+    bridge.ownAiRunsHere.mockResolvedValue(["codex"]);
+    await preloadAgentsToAsk(null);
+
+    const opened: string[] = [];
+    const previousOpenMind = useAppStore.getState().openMind;
+    useAppStore.setState({
+      openMind: (id: string) => {
+        opened.push(id);
+      },
+    } as never);
+
+    bridge.askInNote.mockResolvedValueOnce({
+      kind: "problem",
+      pairing: codex,
+      problem: "signed-out",
+      conversationId: "conv-codex-home",
+      turnId: "turn-codex-home",
+    });
+
+    const homeMount = await mount(createElement(HomeAsk, { starting: false, empty: false }));
+    try {
+      const homeInput = homeMount.container.querySelector('[data-testid="home-ask-input"]');
+      expect(homeInput).not.toBeNull();
+      if (!homeInput) return;
+      await act(async () => {
+        setControlValue(homeInput, "What are the repayment dates?");
+      });
+      await act(async () => {
+        pressEnter(homeInput);
+      });
+      expect(opened).toHaveLength(1);
+      expect(useHomeView.getState().askWords).toBe("");
+    } finally {
+      await homeMount.unmount();
+      useAppStore.setState({ openMind: previousOpenMind } as never);
+    }
+
+    const openedMindId = opened[0];
+    expect(openedMindId).toBeDefined();
+    if (!openedMindId) return;
+    await preloadAgentsToAsk(openedMindId);
+
+    const schema = getSchema(noteExtensions());
+    const doc = schema.node("doc", null, [
+      schema.node("paragraph", { id: "p-1" }, [schema.text("Draft body.")]),
+    ]);
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1, 1) });
+    const editor = {
+      get state() {
+        return state;
+      },
+      isDestroyed: false,
+      isEditable: true,
+      on: vi.fn(),
+      off: vi.fn(),
+    } as unknown as Editor;
+
+    const noteMount = await mount(createElement(NoteAsk, { mindId: openedMindId, editor }));
+    try {
+      const noteInput = noteMount.container.querySelector('[data-testid="note-ask-input"]');
+      expect((noteInput as HTMLTextAreaElement | null)?.value).toBe(
+        "What are the repayment dates?",
+      );
+      const problem = noteMount.container.querySelector('[data-testid="note-ask-problem"]');
+      expect(problem?.textContent).toContain(tEn("noteAsk.problem.signed-out", { agent: "Codex" }));
+      expect(
+        noteMount.container.querySelector('[data-testid="note-ask-try-again"]')?.textContent,
+      ).toBe("Try again");
+    } finally {
+      await noteMount.unmount();
+    }
+  });
 });
