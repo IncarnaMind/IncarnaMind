@@ -125,7 +125,8 @@ export function AskedCheckLine({
     (each) => each.id !== agent.id && !can.some((one) => one.client === each.client),
   );
   // An AI still connected whose program is gone is in none of the lists either: the card says that.
-  const gone = problem === "missing" && pairings?.some((each) => each.id === agent.id) === true;
+  const gone =
+    problem === "missing" && (pairings === null || pairings.some((each) => each.id === agent.id));
   // Its Folders changed, the Note moved or it was disconnected since it was asked: asking it again
   // would be refused.
   const cantAsk =

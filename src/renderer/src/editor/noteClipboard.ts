@@ -40,12 +40,47 @@ const addStyle = (element: Element, style: string) => {
   element.setAttribute("style", own === "" ? style : `${own}; ${style}`);
 };
 
+const directChild = (parent: Element, tag: string): Element | undefined => {
+  for (const child of parent.children) {
+    if (child.tagName.toLowerCase() === tag) return child;
+  }
+  return undefined;
+};
+
+/**
+ * Turns a Tiptap checklist into plain list items prefixed with ☒ or ☐ so mail programs that strip
+ * form controls still show done tasks apart from open ones (#5134).
+ */
+function flattenTaskLists(doc: Document, body: HTMLElement): void {
+  for (const list of body.querySelectorAll('ul[data-type="taskList"]')) {
+    addStyle(list, "list-style-type: none");
+  }
+  for (const item of body.querySelectorAll('li[data-type="taskItem"]')) {
+    const label = directChild(item, "label");
+    const box = label?.querySelector('input[type="checkbox"]');
+    const checked =
+      item.getAttribute("data-checked") === "true" || box?.hasAttribute("checked") === true;
+    if (box) label?.remove();
+    const wrapper = directChild(item, "div");
+    if (wrapper) wrapper.replaceWith(...wrapper.childNodes);
+    const first = item.firstElementChild;
+    const firstTag = first?.tagName.toLowerCase();
+    const target = first && firstTag !== "ul" && firstTag !== "ol" ? first : item;
+    const mark = checked ? "☒" : "☐";
+    const hasContent =
+      (target.textContent ?? "") !== "" || target.querySelector("img, br") !== null;
+    target.prepend(doc.createTextNode(hasContent ? `${mark} ` : mark));
+  }
+}
+
 /** A Note's HTML with nothing in it but what the page shows, its tables with plain borders. */
 export function shownHtml(html: string): string {
   if (html === "") return "";
-  const { body } = document.implementation.createHTMLDocument("");
+  const doc = document.implementation.createHTMLDocument("");
+  const { body } = doc;
   body.innerHTML = footnoteCommentsHtml(html);
   for (const element of body.querySelectorAll("[hidden]")) element.remove();
+  flattenTaskLists(doc, body);
   for (const element of body.querySelectorAll("*")) {
     const formula = element.getAttribute("data-latex");
     if (formula) element.textContent = `$${formula}$`;

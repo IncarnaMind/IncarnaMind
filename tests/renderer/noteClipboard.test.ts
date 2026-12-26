@@ -181,4 +181,73 @@ describe("what other apps are shown", () => {
       '<p>See <a href="https://example.org/a">this</a> $x^2$<img src="data:image/png;base64,AA" alt="A plot"></p>',
     );
   });
+
+  // protects=#5134: done and open checklist items keep their state in text/html without form controls, while pasting into another Note keeps a real checklist with its ticks; fails_when=text/html carries <input type="checkbox"> or loses done vs open, or pasting between Notes loses the checklist
+  test("a checklist carries ☒ and ☐ in HTML for other apps, and stays a checklist with ticks between Notes", () => {
+    const from = noteOf({
+      type: "taskList",
+      content: [
+        {
+          type: "taskItem",
+          attrs: { checked: true },
+          content: [
+            words("Done one"),
+            {
+              type: "taskList",
+              content: [
+                {
+                  type: "taskItem",
+                  attrs: { checked: false },
+                  content: [words("Nested open")],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "taskItem",
+          attrs: { checked: false },
+          content: [words("Open one")],
+        },
+      ],
+    });
+    from.commands.selectAll();
+    const data = clipboardData();
+    fire(from, "copy", data);
+
+    const html = data.getData("text/html");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("<label");
+    expect(html).toContain("☒ Done one");
+    expect(html).toContain("☐ Nested open");
+    expect(html).toContain("☐ Open one");
+    expect(html).toContain("list-style-type: none");
+    expect(data.getData("text/plain")).toBe("[x] Done one\n    [ ] Nested open\n[ ] Open one");
+
+    const to = noteOf(words(""));
+    fire(to, "paste", data);
+    const items: { checked: boolean; text: string }[] = [];
+    to.state.doc.descendants((node) => {
+      if (node.type.name === "taskItem") {
+        items.push({
+          checked: node.attrs.checked === true,
+          text: node.firstChild?.textContent ?? "",
+        });
+      }
+    });
+    expect(items).toEqual([
+      { checked: true, text: "Done one" },
+      { checked: false, text: "Nested open" },
+      { checked: false, text: "Open one" },
+    ]);
+  });
+
+  test("shownHtml formats done, open, formatted, and empty checklist items with ☒ and ☐", () => {
+    const html = shownHtml(
+      '<ul data-type="taskList"><li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked="checked"><span></span></label><div><p><strong>Done</strong> item</p></div></li><li data-checked="false" data-type="taskItem"><label><input type="checkbox"><span></span></label><div><p></p></div></li></ul>',
+    );
+    expect(html).toBe(
+      '<ul style="list-style-type: none"><li><p>☒ <strong>Done</strong> item</p></li><li><p>☐</p></li></ul>',
+    );
+  });
 });
