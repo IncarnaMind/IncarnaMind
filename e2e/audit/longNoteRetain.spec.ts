@@ -16,7 +16,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import type { Citation, Document } from "../../src/core/api";
+import { ALL_SHARED_ID, type Citation, type Document } from "../../src/core/api";
 import { docxOf } from "../../tests/helpers/office";
 import { allItemByKey } from "../all";
 import {
@@ -778,7 +778,7 @@ test.describe("Long-day retention audit", () => {
       );
       await viaCore(window, (core, id) => core.closeMind(id), wordMindId);
 
-      // Connect stand-in Claude Code & publish one Canvas.
+      // Connect stand-in Claude Code (reading all folders so Base note can ask) & publish one Canvas.
       const agent = await connectCanvasAgent(window, "Claude Code", "claude-code");
       const canvasId = await publishCanvas(
         agent,
@@ -786,6 +786,15 @@ test.describe("Long-day retention audit", () => {
         "<html><body><h1>Harbour summary</h1><p>Ferry trips rose 12%.</p></body></html>",
       );
       await agent.close();
+      await viaCore(
+        window,
+        async (core, allId) => {
+          const [pairing] = (await core.getAgents()).pairings;
+          if (pairing) await core.updateAgent(pairing.id, { folderIds: [allId], propose: true });
+        },
+        ALL_SHARED_ID,
+      );
+      await closeTabFor(window, (i) => i.kind === "canvas" && i.canvasId === canvasId);
 
       await viaCore(
         window,
@@ -830,8 +839,20 @@ test.describe("Long-day retention audit", () => {
         const snapDiff = grew && snap2 && snap10 ? diffSnapshots(snap2, snap10) : undefined;
         results[name] = { baseline, rounds, ...(snapDiff && { snapDiff }) };
         console.log(
-          `[Surface ${name}] base=(n:${baseline.nodes},l:${baseline.jsEventListeners},h:${baseline.heapUsedMB}MB) r2=(n:${r2?.nodes},l:${r2?.jsEventListeners},h:${r2?.heapUsedMB}MB) r10=(n:${r10?.nodes},l:${r10?.jsEventListeners},h:${r10?.heapUsedMB}MB) tab=${r10?.tabMB}MB brw=${r10?.browserMB}MB`,
+          `[Surface ${name}] base=(n:${baseline.nodes},conn:${baseline.connectedNodes},l:${baseline.jsEventListeners},h:${baseline.heapUsedMB}MB) r2=(n:${r2?.nodes},conn:${r2?.connectedNodes},l:${r2?.jsEventListeners},h:${r2?.heapUsedMB}MB) r10=(n:${r10?.nodes},conn:${r10?.connectedNodes},l:${r10?.jsEventListeners},h:${r10?.heapUsedMB}MB) tab=${r10?.tabMB}MB brw=${r10?.browserMB}MB`,
         );
+        if (snapDiff) {
+          console.log(
+            `[Surface ${name} DIFF] detached ${snapDiff.detachedBefore}->${snapDiff.detachedAfter}`,
+            JSON.stringify(snapDiff.topByDeltaKB.slice(0, 8)),
+          );
+          if (snapDiff.retainerPathsAfter.length > 0) {
+            console.log(
+              `[Surface ${name} RETAINERS]`,
+              JSON.stringify(snapDiff.retainerPathsAfter.slice(0, 4)),
+            );
+          }
+        }
       };
 
       // 1. Word file in viewer
