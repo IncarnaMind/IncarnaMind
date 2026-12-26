@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
+  classifyInputWait,
   interactionProcessingMsOf,
   overlappingLongTasks,
   resolveFeelExecution,
   shouldWriteTopLevel,
   splitInputTiming,
   summarizeInputEvents,
+  unexpectedShiftsForStep,
   updateFeelIndex,
 } from "../../e2e/feelArtifacts";
 
@@ -272,5 +274,90 @@ describe("feelArtifacts", () => {
       },
     ];
     expect(interactionProcessingMsOf(pointerdown, events)).toBe(230.7);
+  });
+
+  test("tells a pure compositor paint wait apart from the app's own main-thread time", () => {
+    // Pure paint wait (e.g. macOS VM virtual display stall): 1 ms delay, 0 ms JS, 0 long tasks.
+    expect(
+      classifyInputWait({
+        inputDelayMs: 1,
+        interactionProcessingMs: 0,
+        presentationDelayMs: 535,
+        overlappingLongTasks: [],
+      }),
+    ).toBe("paint-only");
+
+    // Slow click handler on the same interactionId: app-bound even if pointerdown had 0 ms processing.
+    expect(
+      classifyInputWait({
+        inputDelayMs: 0.5,
+        interactionProcessingMs: 230.7,
+        presentationDelayMs: 345,
+        overlappingLongTasks: [],
+      }),
+    ).toBe("app");
+
+    // Overlapping main-thread long task (e.g. React render / layout before paint): app-bound.
+    expect(
+      classifyInputWait({
+        inputDelayMs: 1,
+        interactionProcessingMs: 1,
+        presentationDelayMs: 520,
+        overlappingLongTasks: [{ at: 1005, duration: 180, name: "self", attribution: [] }],
+      }),
+    ).toBe("app");
+
+    // Queued behind main-thread work: app-bound.
+    expect(
+      classifyInputWait({
+        inputDelayMs: 15,
+        interactionProcessingMs: 1,
+        presentationDelayMs: 500,
+        overlappingLongTasks: [],
+      }),
+    ).toBe("app");
+  });
+
+  test("records recent-input shifts outside actedOn while ignoring shifts inside actedOn", () => {
+    const entries = [
+      // Wrapping inside mind-editor during typing: inside actedOn -> ignored.
+      {
+        at: 100,
+        value: 0.02,
+        hadRecentInput: true,
+        sources: [{ name: "mind-editor", within: ["mind-editor", "mind-scroller"] }],
+      },
+      // A sibling bar or the editor box itself pushed during typing: outside actedOn -> reported.
+      {
+        at: 150,
+        value: 0.05,
+        hadRecentInput: true,
+        sources: [
+          { name: "mind-editor", within: ["mind-editor", "mind-scroller"] },
+          { name: "note-check", within: ["tab-group"] },
+        ],
+      },
+      // The editor container itself pushed down by a header/banner: not strictly inside mind-editor -> reported.
+      {
+        at: 200,
+        value: 0.03,
+        hadRecentInput: true,
+        sources: [{ name: "mind-editor", within: ["mind-scroller"] }],
+      },
+      // Without recent input, always reported unless excused by `moves`.
+      {
+        at: 800,
+        value: 0.04,
+        hadRecentInput: false,
+        sources: [{ name: "sidebar", within: ["app-shell"] }],
+      },
+    ];
+
+    expect(unexpectedShiftsForStep(entries)).toEqual([{ value: 0.04, moved: ["sidebar"] }]);
+    expect(unexpectedShiftsForStep(entries, { actedOn: "mind-editor" })).toEqual([
+      { value: 0.04, moved: ["sidebar"] },
+      { value: 0.05, moved: ["note-check"], hadRecentInput: true },
+      { value: 0.03, moved: ["mind-editor"], hadRecentInput: true },
+    ]);
   });
 });

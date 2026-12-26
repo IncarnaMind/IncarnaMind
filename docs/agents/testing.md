@@ -2,7 +2,7 @@
 
 **The bar:** a change is done when its pull request's checks are green on GitHub, not when the tests pass on your computer. CI runs on clean machines that are slower than yours and have a different screen. A test that passes only on your computer is a broken test.
 
-How the checks themselves work is in [`checks.md`](checks.md): each CI and nightly job, Run named specs, the packaged app's checks, one real engine in a test build, the feel check, and the checks by hand before a release (the ChatGPT test profile among them). Read the section you need when a check fails in a way you don't understand, or before you change a workflow.
+How the checks themselves work is in [`checks.md`](checks.md): each CI and nightly job, Run named specs, the packaged app's checks, one real engine in a test build, the feel check, and the checks by hand before a release (the owner's check of the ChatGPT plan among them). Read the section you need when a check fails in a way you don't understand, or before you change a workflow.
 
 ## What runs where
 

@@ -8,18 +8,24 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { type LaunchOptions, launchApp } from "./app";
 import {
+  classifyInputWait,
   type ExecutionContext,
   type FeelExecutionMeta,
   type InputDistribution,
   type InputEventSample,
+  type InputWaitCause,
   interactionProcessingMsOf,
   type LongTaskSample,
   overlappingLongTasks,
   quantile,
+  type RecordedShift,
   resolveFeelExecution,
   type ScreencastStats,
+  type ShiftEntry,
+  type ShiftSource,
   shouldWriteTopLevel,
   summarizeInputEvents,
+  unexpectedShiftsForStep,
   updateFeelIndex,
 } from "./feelArtifacts";
 
@@ -56,28 +62,11 @@ const TIMES_FAIL = process.env.CI !== undefined;
 
 export const KNOWN: readonly Known[] = [];
 
-interface Shift {
-  value: number;
-  moved: string[];
-}
-
-interface LongTask {
-  at: number;
-  duration: number;
-  name: string;
-  attribution: {
-    containerType: string;
-    containerId: string;
-    containerName: string;
-    containerSrc: string;
-  }[];
-}
-
 interface StepRecord {
   name: string;
   fromMs: number;
   toMs: number;
-  shifts: Shift[];
+  shifts: RecordedShift[];
   inputMs: number | null;
   /** What the slowest input was: its event and the element it reached. */
   inputOn: string | null;
@@ -85,6 +74,7 @@ interface StepRecord {
     | (InputEventSample & {
         interactionProcessingMs: number;
         overlappingLongTasks: LongTaskSample[];
+        cause: InputWaitCause;
       })
     | null;
   inputStats: InputDistribution | null;
@@ -105,7 +95,10 @@ type Problem = { step: string } & (
       on: string;
       inputDelayMs?: number;
       processingMs?: number;
+      interactionProcessingMs?: number;
       presentationDelayMs?: number;
+      overlappingLongTasks?: number;
+      cause?: InputWaitCause;
     }
   | { kind: "long-task"; ms: number }
 );
@@ -121,7 +114,16 @@ function detailOf(problem: Problem): string {
         problem.inputDelayMs !== undefined &&
         problem.processingMs !== undefined &&
         problem.presentationDelayMs !== undefined
-          ? `delay ${Math.round(problem.inputDelayMs)} ms, processing ${Math.round(problem.processingMs)} ms, paint ${Math.round(problem.presentationDelayMs)} ms; `
+          ? `delay ${Math.round(problem.inputDelayMs)} ms, processing ${Math.round(problem.processingMs)} ms${
+              problem.interactionProcessingMs !== undefined &&
+              problem.interactionProcessingMs > problem.processingMs + 0.5
+                ? ` (interaction ${Math.round(problem.interactionProcessingMs)} ms)`
+                : ""
+            }, paint ${Math.round(problem.presentationDelayMs)} ms${
+              problem.overlappingLongTasks !== undefined
+                ? `, ${problem.overlappingLongTasks} long ${problem.overlappingLongTasks === 1 ? "task" : "tasks"}`
+                : ""
+            }${problem.cause === "paint-only" ? " [paint-only wait]" : ""}; `
           : "";
       return `${Math.round(problem.ms)} ms to next paint (${split}${problem.on})`;
     }
@@ -149,8 +151,20 @@ function excuses(known: Known, problem: Problem): boolean {
   }
 }
 
+interface LongTask {
+  at: number;
+  duration: number;
+  name: string;
+  attribution: {
+    containerType: string;
+    containerId: string;
+    containerName: string;
+    containerSrc: string;
+  }[];
+}
+
 interface FeelEntries {
-  shifts: { at: number; value: number; moved: string[] }[];
+  shifts: ShiftEntry[];
   events: InputEventSample[];
   dispatchedTimes: number[];
   longTasks: LongTask[];
@@ -187,13 +201,21 @@ async function observe(window: Page): Promise<void> {
   await window.evaluate((inputEvents) => {
     const holder = globalThis as unknown as { feel?: FeelEntries };
     if (holder.feel) return;
-    const describe = (node: Node | null): string => {
+    const describeSource = (node: Node | null): ShiftSource => {
       const element = node instanceof Element ? node : (node?.parentElement ?? null);
-      if (!element) return "(gone)";
+      if (!element) return { name: "(gone)", within: [] };
       const named = element.closest("[data-testid]");
-      if (named) return named.getAttribute("data-testid") ?? "";
-      const classes = [...element.classList].slice(0, 2).join(".");
-      return `${element.tagName.toLowerCase()}${classes ? `.${classes}` : ""}`;
+      const name = named
+        ? (named.getAttribute("data-testid") ?? "")
+        : `${element.tagName.toLowerCase()}${
+            element.classList.length > 0 ? `.${[...element.classList].slice(0, 2).join(".")}` : ""
+          }`;
+      const within: string[] = [];
+      for (let cur = element.parentElement; cur; cur = cur.parentElement) {
+        const id = cur.getAttribute("data-testid");
+        if (id) within.push(id);
+      }
+      return { name, within };
     };
     // TypeScript's DOM types have no layout shift yet.
     const isShift = (
@@ -205,11 +227,12 @@ async function observe(window: Page): Promise<void> {
     } => "value" in entry && "hadRecentInput" in entry;
     const onShifts = (entries: PerformanceEntryList) => {
       for (const shift of entries) {
-        if (!isShift(shift) || shift.hadRecentInput) continue;
+        if (!isShift(shift)) continue;
         feel.shifts.push({
           at: shift.startTime,
           value: shift.value,
-          moved: [...new Set((shift.sources ?? []).map((source) => describe(source.node)))],
+          hadRecentInput: shift.hadRecentInput,
+          sources: (shift.sources ?? []).map((source) => describeSource(source.node)),
         });
       }
     };
@@ -372,13 +395,24 @@ export interface FeelFinishResult {
   } | null;
 }
 
+export interface StepOptions {
+  /** Names what the action itself moves once, when it lands >500 ms after the key. */
+  moves?: string;
+  /**
+   * Names the `data-testid` container(s) the step types into: shifts during recent input
+   * (`hadRecentInput: true`) whose moved elements fall outside these containers fail the step.
+   */
+  actedOn?: string | readonly string[];
+}
+
 export interface Feel {
   /**
    * Runs one step of the flow, its action waiting for the state it leads to, and records it.
    * `moves` names what the action itself moves, once: the browser takes that for a shift nobody
-   * asked for when it lands more than 500 ms after the key.
+   * asked for when it lands more than 500 ms after the key. `actedOn` enables checking shifts
+   * during recent input outside what the step acted on.
    */
-  step(name: string, action: () => Promise<void>, options?: { moves?: string }): Promise<void>;
+  step(name: string, action: () => Promise<void>, options?: StepOptions): Promise<void>;
   /** After a close, a create or a delete: focus must be on `target`, never on the page body. */
   expectFocus(step: string, target: Locator): Promise<void>;
   /**
@@ -400,20 +434,33 @@ export async function feelOf(
   const problems: Problem[] = [];
   let from = 0;
 
-  const record = async (name: string, moves?: string) => {
+  const record = async (name: string, options: StepOptions = {}) => {
     const to = await paintedAt(window);
     const stepFrom = from;
     const entries = await entriesBetween(window, stepFrom, to);
     from = to;
-    const drawn = entries.shifts.filter((shift) => shift.value > 0);
-    const asked = drawn.find((shift) => shift.moved.every((each) => each === moves));
-    const shifts = drawn
-      .filter((shift) => shift !== asked)
-      .map(({ value, moved }) => ({ value, moved }));
+    const shifts = unexpectedShiftsForStep(entries.shifts, options);
     const slowest = entries.events.reduce<InputEventSample | null>(
       (most, event) => (most === null || event.duration > most.duration ? event : most),
       null,
     );
+    const slowestDetails = slowest
+      ? (() => {
+          const interactionProcessingMs = interactionProcessingMsOf(slowest, entries.events);
+          const overlapping = overlappingLongTasks(slowest, entries.longTasks);
+          return {
+            ...slowest,
+            interactionProcessingMs,
+            overlappingLongTasks: overlapping,
+            cause: classifyInputWait({
+              inputDelayMs: slowest.inputDelayMs,
+              interactionProcessingMs,
+              presentationDelayMs: slowest.presentationDelayMs,
+              overlappingLongTasks: overlapping,
+            }),
+          };
+        })()
+      : null;
     const input = slowest?.duration ?? null;
     const longTasks = entries.longTasks.map((task) => task.duration);
     steps.push({
@@ -423,13 +470,7 @@ export async function feelOf(
       shifts,
       inputMs: input,
       inputOn: slowest?.on ?? null,
-      slowestInput: slowest
-        ? {
-            ...slowest,
-            interactionProcessingMs: interactionProcessingMsOf(slowest, entries.events),
-            overlappingLongTasks: overlappingLongTasks(slowest, entries.longTasks),
-          }
-        : null,
+      slowestInput: slowestDetails,
       inputStats: summarizeInputEvents(entries.events),
       dispatchedInputs: entries.dispatchedInputs,
       inputs: entries.events,
@@ -446,15 +487,18 @@ export async function feelOf(
       const moved = [...new Set(shifts.flatMap((each) => each.moved))];
       problems.push({ kind: "shift", step: name, value: shifted, moved });
     }
-    if (slowest !== null && slowest.duration > INPUT_CEILING_MS) {
+    if (slowestDetails !== null && slowestDetails.duration > INPUT_CEILING_MS) {
       problems.push({
         kind: "input",
         step: name,
-        ms: slowest.duration,
-        on: slowest.on,
-        inputDelayMs: slowest.inputDelayMs,
-        processingMs: slowest.processingMs,
-        presentationDelayMs: slowest.presentationDelayMs,
+        ms: slowestDetails.duration,
+        on: slowestDetails.on,
+        inputDelayMs: slowestDetails.inputDelayMs,
+        processingMs: slowestDetails.processingMs,
+        interactionProcessingMs: slowestDetails.interactionProcessingMs,
+        presentationDelayMs: slowestDetails.presentationDelayMs,
+        overlappingLongTasks: slowestDetails.overlappingLongTasks.length,
+        cause: slowestDetails.cause,
       });
     }
     for (const ms of longTasks.filter((each) => each > LONG_TASK_CEILING_MS)) {
@@ -463,10 +507,10 @@ export async function feelOf(
   };
 
   return {
-    async step(name, action, { moves } = {}) {
+    async step(name, action, options = {}) {
       if (steps.length === 0) await record("start");
       await test.step(`${flow}: ${name}`, action);
-      await record(name, moves);
+      await record(name, options);
     },
 
     async expectFocus(step, target) {
