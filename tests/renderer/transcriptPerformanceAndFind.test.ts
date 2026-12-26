@@ -486,16 +486,16 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
         width: 380,
       }),
     });
-    // Inner range rect is 0x0 while off-screen, then reports exact line rect (+40px inside turn) once visible.
+    // Inner range rect is 0x0 while off-screen, then reports exact line rect (+260px inside a tall turn) once visible.
     const range = {
       getBoundingClientRect: () => {
         const turnTop = 2500 - scrollerEl.scrollTop;
-        if (turnTop > 400 || turnTop + 80 < 100) {
+        if (turnTop > 400 || turnTop + 320 < 100) {
           return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 } as DOMRect;
         }
         return {
-          top: turnTop + 40,
-          bottom: turnTop + 60,
+          top: turnTop + 260,
+          bottom: turnTop + 280,
           height: 20,
           left: 0,
           right: 300,
@@ -505,7 +505,7 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
     };
 
     scrollTranscriptTo(scrollerEl, range, lineEl, true);
-    // Final position places the line (2500 + 40) at view.top (100) + view.height / 3 (100) => scrollTop = 2340.
-    expect(scrollerEl.scrollTop).toBe(2340);
+    // First pass brings turn (2500) to y=200 (scrollTop=2300); line sits at y=460 (> 352), so second pass places it at y=200 (scrollTop=2560).
+    expect(scrollerEl.scrollTop).toBe(2560);
   });
 });

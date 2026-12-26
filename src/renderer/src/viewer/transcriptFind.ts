@@ -73,7 +73,7 @@ export function useTranscriptFind({
 }: {
   owner: string;
   container: RefObject<HTMLDivElement | null>;
-  list: RefObject<HTMLOListElement | null>;
+  list: RefObject<HTMLElement | null>;
   parts: readonly PartRow[];
   anchors: LineAnchors;
   tabId?: string | null;

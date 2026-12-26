@@ -359,17 +359,24 @@
    */
   .transcript-lines {
     --transcript-time: 44px;
-    @apply m-0 list-none p-0 font-sans;
+    @apply m-0 p-0 font-sans;
   }
   .transcript-lines[data-hours] {
     --transcript-time: 54px;
+  }
+  .transcript-row-group {
+    @apply m-0 list-none p-0;
+  }
+  .transcript-row-group--contained {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 3800px;
   }
   .transcript-turn,
   .transcript-gap {
     @apply grid grid-cols-[var(--transcript-time)_minmax(0,1fr)] gap-x-3 border-b border-rule py-1.5;
   }
-  .transcript-turn:last-child,
-  .transcript-gap:last-child {
+  .transcript-row-group:last-child > .transcript-turn:last-child,
+  .transcript-row-group:last-child > .transcript-gap:last-child {
     @apply border-b-0;
   }
   .transcript-time {
@@ -419,8 +426,6 @@
    */
   .transcript-turn {
     @apply relative -mx-2 grid-cols-[var(--transcript-time)_minmax(0,1fr)_auto] rounded-sm px-2;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 76px;
   }
   /*
    * The action stands level with the line the pointer rests on, moved down to it by its top

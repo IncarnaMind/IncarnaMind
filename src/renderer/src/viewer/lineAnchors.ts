@@ -148,7 +148,9 @@ export function scrollTranscriptTo(
   const view = scroller.getBoundingClientRect();
   let rect = target.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) {
-    const box = (element.closest("[data-turn]") ?? element).getBoundingClientRect();
+    const container =
+      element.closest("[data-turn-group]") ?? element.closest("[data-turn]") ?? element;
+    const box = container.getBoundingClientRect();
     scroller.scrollTop = Math.max(0, scroller.scrollTop + box.top - view.top - view.height / 3);
     rect = target.getBoundingClientRect();
   }
