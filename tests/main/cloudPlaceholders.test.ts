@@ -1,5 +1,8 @@
 import { expect, test, vi } from "vitest";
-import { createCloudPlaceholderCheck } from "../../src/main/cloudPlaceholders";
+import {
+  createCloudPlaceholderCheck,
+  WINDOWS_ATTRIBUTES_SCRIPT,
+} from "../../src/main/cloudPlaceholders";
 
 const ONLINE_ONLY = 0x401620;
 const PLAIN = 0x20;
@@ -40,4 +43,11 @@ test("a file whose attributes can't be told isn't taken for an online-only one",
     await Promise.all([isPlaceholder("C:\\gone.docx"), isPlaceholder("C:\\a.docx", 40_000)]),
   ).toEqual([false, true]);
   warn.mockRestore();
+});
+
+// protects=the PowerShell long-path fallback turns UNC shares into \\?\UNC\... instead of invalid \\?\\\...; fails_when=long UNC paths prepend \\?\ directly
+test("long-path fallback uses the Win32 UNC prefix for network shares", () => {
+  expect(WINDOWS_ATTRIBUTES_SCRIPT).toContain("StartsWith('\\\\')");
+  expect(WINDOWS_ATTRIBUTES_SCRIPT).toContain("'\\\\?\\UNC\\' + $p.Substring(2)");
+  expect(WINDOWS_ATTRIBUTES_SCRIPT).toContain("StartsWith('\\\\?\\')");
 });

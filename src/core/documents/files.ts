@@ -151,8 +151,8 @@ export function iCloudStubTarget(name: string): string | null {
   return match?.[1] ?? null;
 }
 
-export const isDataless = (stats: Pick<Stats, "size" | "blocks">): boolean =>
-  stats.size > 0 && stats.blocks === 0;
+export const isDataless = (stats: { size: number | bigint; blocks: number | bigint }): boolean =>
+  Number(stats.size) > 0 && Number(stats.blocks) === 0;
 
 /** How this computer's cloud placeholders are told. */
 export interface OnlineOnlyCheck {
@@ -166,10 +166,12 @@ export interface OnlineOnlyCheck {
 export async function isOnlineOnly(
   check: OnlineOnlyCheck,
   path: string,
-  stats: Pick<Stats, "size" | "blocks">,
+  stats: { size: number | bigint; blocks: number | bigint },
 ): Promise<boolean> {
   if (!isDataless(stats)) return false;
-  return check.detectDataless || ((await check.isCloudPlaceholder?.(path, stats.size)) ?? false);
+  return (
+    check.detectDataless || ((await check.isCloudPlaceholder?.(path, Number(stats.size))) ?? false)
+  );
 }
 
 /** Names never indexed in a Linked folder, wherever they are. Hidden names (".git") are left out too. */
@@ -221,6 +223,10 @@ export interface FoundFile {
   mtimeMs: number;
   /** A cloud placeholder, not downloaded: never read unless the User asks. */
   onlineOnly: boolean;
+  /** A macOS `.Name.ext.icloud` stub, whose size and time are the stub's own, not the file's. */
+  stub?: true;
+  /** File identity read from the same stat/lstat that found the file, when available. */
+  identity?: FileIdentity | null;
   /** Relative POSIX path of the enclosing Obsidian vault root inside the Linked folder, or null (#576). */
   vaultRoot?: string | null;
   /** A picture or frame a browser saved beside a page, in its "page_files" folder: no new Document (#5152). */
@@ -244,6 +250,26 @@ export async function statFile(path: string): Promise<Stats | undefined> {
   if (!isPathHere(path)) return undefined;
   try {
     const info = await stat(path);
+    return info.isFile() ? info : undefined;
+  } catch (error) {
+    if (isGone(error)) return undefined;
+    throw error;
+  }
+}
+
+/** Exact `Stats.mtimeMs` from a `BigIntStats` (whose own `.mtimeMs` truncates sub-millisecond precision). */
+export const mtimeMsOf = (info: Pick<BigIntStats, "mtimeNs">): number =>
+  Number(info.mtimeNs / 1_000_000_000n) * 1_000 + Number(info.mtimeNs % 1_000_000_000n) / 1e6;
+
+/** Metadata signature of a file shared by `watchSweep` and `settle` so both agree when nothing changed. */
+export const fileSignatureOf = (info: Pick<BigIntStats, "size" | "mtimeNs" | "ino">): string =>
+  `f:${info.size}:${mtimeMsOf(info)}:${info.ino > 0n ? info.ino : ""}`;
+
+/** A file's metadata and disk identity in one syscall, or undefined if there is no file at the path. */
+export async function statFileBig(path: string): Promise<BigIntStats | undefined> {
+  if (!isPathHere(path)) return undefined;
+  try {
+    const info = await stat(path, { bigint: true });
     return info.isFile() ? info : undefined;
   } catch (error) {
     if (isGone(error)) return undefined;

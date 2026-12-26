@@ -3,10 +3,10 @@
  * changes that the OS file watcher delayed or dropped (macOS `fseventsd` stalls, network or
  * iCloud drives) without turning unreadable folders into false deletions (#4407).
  */
-import type { Dirent, Stats } from "node:fs";
+import type { BigIntStats, Dirent, Stats } from "node:fs";
 import { lstat, opendir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { errorCodeOf, isGone, isInside, relativePath } from "./files";
+import { errorCodeOf, fileSignatureOf, isGone, isInside, mtimeMsOf, relativePath } from "./files";
 
 const STAT_CONCURRENCY = 32;
 /** Directories modified within this window are re-listed even if mtimeMs matches (coarse clocks). */
@@ -40,7 +40,7 @@ export type TreeScanResult =
 
 export type DirScanResult = TreeScanResult | { kind: "unchanged"; unreadableDirs: UnreadableDir[] };
 
-const fileSignature = (info: Stats) => `f:${info.size}:${info.mtimeMs}`;
+const fileSignature = fileSignatureOf;
 
 async function probeRoot(root: string): Promise<Stats | "gone" | { unreadable: string }> {
   try {
@@ -57,7 +57,7 @@ async function probeRoot(root: string): Promise<Stats | "gone" | { unreadable: s
 async function statInBatches(
   paths: readonly string[],
   isCancelled: () => boolean,
-  onStat: (path: string, info: Stats) => void,
+  onStat: (path: string, info: BigIntStats) => void,
   onError?: (path: string, error: unknown) => void,
 ): Promise<boolean> {
   for (let offset = 0; offset < paths.length; offset += STAT_CONCURRENCY) {
@@ -66,7 +66,7 @@ async function statInBatches(
     await Promise.all(
       batch.map(async (path) => {
         try {
-          onStat(path, await lstat(path));
+          onStat(path, await lstat(path, { bigint: true }));
         } catch (error) {
           onError?.(path, error);
         }
@@ -129,10 +129,10 @@ export async function scanTreeSnapshot(
         filesToStat.push(abs);
       } else {
         try {
-          const info = await lstat(abs);
+          const info = await lstat(abs, { bigint: true });
           if (info.isDirectory()) {
             if (options.recursive) {
-              dirs.set(abs, info.mtimeMs);
+              dirs.set(abs, mtimeMsOf(info));
               queue.push({ abs, rel });
             }
           } else if (info.isFile()) {
@@ -146,7 +146,7 @@ export async function scanTreeSnapshot(
   }
 
   const okDirs = await statInBatches(dirsToStat, options.isCancelled, (path, info) => {
-    if (info.isDirectory()) dirs.set(path, info.mtimeMs);
+    if (info.isDirectory()) dirs.set(path, mtimeMsOf(info));
   });
   if (!okDirs) return { kind: "cancelled" };
 
@@ -209,8 +209,9 @@ export async function scanChangedDirs(
         return;
       }
       const prev = previous.dirs.get(dir);
-      if (prev !== info.mtimeMs || nowMs - info.mtimeMs < HOT_DIR_MS) {
-        changedDirs.push({ path: dir, mtimeMs: info.mtimeMs });
+      const mtimeMs = mtimeMsOf(info);
+      if (prev !== mtimeMs || nowMs - mtimeMs < HOT_DIR_MS) {
+        changedDirs.push({ path: dir, mtimeMs });
       }
     },
     (dir, error) => {
@@ -279,11 +280,11 @@ export async function scanChangedDirs(
         filesToStat.push(abs);
       } else {
         try {
-          const info = await lstat(abs);
+          const info = await lstat(abs, { bigint: true });
           if (info.isDirectory()) {
             if (!options.recursive) continue;
             seenSubDirs.add(abs);
-            if (!next.dirs.has(abs)) queue.push({ path: abs, mtimeMs: info.mtimeMs });
+            if (!next.dirs.has(abs)) queue.push({ path: abs, mtimeMs: mtimeMsOf(info) });
           } else if (info.isFile()) {
             seenFiles.add(abs);
             next.files.set(abs, fileSignature(info));
@@ -306,7 +307,7 @@ export async function scanChangedDirs(
     if (newDirsToStat.length > 0) {
       const batch = newDirsToStat.splice(0);
       const okNew = await statInBatches(batch, options.isCancelled, (dir, info) => {
-        if (info.isDirectory()) queue.push({ path: dir, mtimeMs: info.mtimeMs });
+        if (info.isDirectory()) queue.push({ path: dir, mtimeMs: mtimeMsOf(info) });
       });
       if (!okNew) return { kind: "cancelled" };
     }
