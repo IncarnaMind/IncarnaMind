@@ -3,6 +3,7 @@
  * blank date and seal. And a browser's PDF is shown in its own words: 比, where the file says ⽐.
  */
 import { expect, test } from "vitest";
+import { documentBlocks } from "../../src/core/answers/checks/documentBlocks";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkingModel, type Plan } from "../helpers/checks";
 import { chinesePdf } from "../helpers/chromiumPdf";
@@ -45,6 +46,26 @@ async function askedOf(name: string, bytes: Uint8Array): Promise<string[]> {
 
 const twoPages = (first: readonly string[], second: readonly string[]) =>
   askedOf("Notice.pdf", buildPdf([{ lines: first }, { lines: second }]));
+
+const fivePages = (pages: readonly (readonly string[])[], chinese = false) =>
+  askedOf(
+    "Report.pdf",
+    buildPdf(
+      pages.map((lines) =>
+        chinese
+          ? {
+              // Real header and footer sit apart in smaller type so CJK line-wrap joining keeps them separate.
+              placed: lines.map((text, at) => ({
+                text,
+                x: 72,
+                y: at === 0 ? 760 : at === lines.length - 1 ? 48 : 700 - (at - 1) * 14,
+                size: at === 0 || at === lines.length - 1 ? 9 : 11,
+              })),
+            }
+          : { lines },
+      ),
+    ),
+  );
 
 test("two pages' header and footer aren't asked, and each page's own words are", async () => {
   const asked = await twoPages(
@@ -128,6 +149,155 @@ test.each([
     expect(asked.filter((each) => each.replace(/\s+/gu, " ").includes(line))).toHaveLength(
       keeps.filter((each) => each === line).length,
     );
+});
+
+const FIVE_EN_BODY = [
+  "Cargo rose to 28 million tonnes.",
+  "Delays fell to two days.",
+  "Dredging finished ahead of schedule.",
+  "Pilot launches switched to hybrid fuel.",
+  "Winter storage capacity doubled.",
+] as const;
+
+const FIVE_ZH_BODY = [
+  "今年港口吞吐量达到二千八百万吨。",
+  "船舶平均候泊时间缩短至两天。",
+  "航道疏浚工程提前完工。",
+  "引航艇全部更换为混合动力。",
+  "冬季仓储能力较去年翻了一番。",
+] as const;
+
+// protects=on a five-page PDF, running headers and footers that carry the page's own number and no figure aren't asked, in English and Chinese; fails_when=runningLines on 3+ pages returns "first" for page-numbered running lines found via readOnce.
+test.each([
+  {
+    of: "English header with Page N of 5 and footer with version and date",
+    chinese: false,
+    pages: FIVE_EN_BODY.map((line, at) => [
+      `Harbour Office Annual Report Page ${at + 1} of 5`,
+      line,
+      `Version 2.3 | 14 March 2026 | ${at + 1}`,
+    ]),
+    body: [...FIVE_EN_BODY],
+  },
+  {
+    of: "English header with pipe-separated page number",
+    chinese: false,
+    pages: FIVE_EN_BODY.map((line, at) => [`Harbour Office | Notice 18 | ${at + 1}`, line]),
+    body: [...FIVE_EN_BODY],
+  },
+  {
+    of: "Chinese header with 第N页 共5页 and footer with — N —",
+    chinese: true,
+    pages: FIVE_ZH_BODY.map((line, at) => [
+      `临江港务局年度报告 第${at + 1}页 共5页`,
+      line,
+      `临江港务局通告 — ${at + 1} —`,
+    ]),
+    body: [...FIVE_ZH_BODY],
+  },
+])("five pages: $of", async ({ pages, body, chinese }) => {
+  expect(await fivePages(pages, chinese)).toEqual(body);
+});
+
+// protects=on a five-page PDF, running lines with a figure, titles without a page number, and body lines whose number isn't set apart as the page's are still asked, and cross-page sentences stay whole; fails_when=suppressing page-numbered running lines drops figures, titles, non-page numbers, or cuts sentences across pages.
+test("five pages keep figure running lines, titles without page numbers, unseparated numbers, and cross-page sentences", async () => {
+  const figureAsked = await fivePages(
+    FIVE_EN_BODY.map((line, at) => [`Profit up 12% | ${at + 1}`, line]),
+  );
+  expect(figureAsked).toEqual(["Profit up 12% | 1", ...FIVE_EN_BODY]);
+
+  const titleAsked = await fivePages(
+    FIVE_EN_BODY.map((line) => ["Demand is recovering in the north", line]),
+  );
+  expect(titleAsked).toEqual(["Demand is recovering in the north", ...FIVE_EN_BODY]);
+
+  const phaseAsked = await fivePages(
+    FIVE_EN_BODY.map((line, at) => [`Phase ${at + 1} is complete`, line]),
+  );
+  expect(phaseAsked).toEqual(["Phase 1 is complete", ...FIVE_EN_BODY]);
+
+  const crossPage = await fivePages([
+    [
+      "Harbour Office Annual Report Page 1 of 5",
+      "The harbour expansion finished ahead of schedule because the dredging contractors worked",
+      "Version 2.3 | 14 March 2026 | 1",
+    ],
+    [
+      "Harbour Office Annual Report Page 2 of 5",
+      "through the winter storms without delay.",
+      "Version 2.3 | 14 March 2026 | 2",
+    ],
+    [
+      "Harbour Office Annual Report Page 3 of 5",
+      FIVE_EN_BODY[2],
+      "Version 2.3 | 14 March 2026 | 3",
+    ],
+    [
+      "Harbour Office Annual Report Page 4 of 5",
+      FIVE_EN_BODY[3],
+      "Version 2.3 | 14 March 2026 | 4",
+    ],
+    [
+      "Harbour Office Annual Report Page 5 of 5",
+      FIVE_EN_BODY[4],
+      "Version 2.3 | 14 March 2026 | 5",
+    ],
+  ]);
+  expect(crossPage).toEqual([
+    "The harbour expansion finished ahead of schedule because the dredging contractors worked through the winter storms without delay.",
+    FIVE_EN_BODY[2],
+    FIVE_EN_BODY[3],
+    FIVE_EN_BODY[4],
+  ]);
+});
+
+// protects=running lines detected through stands (without boilerplate label.running) follow the same page-number and figure rule on 3+ pages; fails_when=stands path still emits page-numbered running lines as first.
+test("five unstripped pages via stands drop page-numbered running lines and keep figure lines and plain titles once", () => {
+  const textOf = (blocks: ReturnType<typeof documentBlocks>) =>
+    blocks.map((block) =>
+      (block.node.content ?? [])
+        .map((child) => ("text" in child && typeof child.text === "string" ? child.text : ""))
+        .join(""),
+    );
+  const pagesOf = (make: (body: string, page: number) => readonly string[]) =>
+    FIVE_EN_BODY.map((line, at) => ({
+      page: at + 1,
+      kind: "page" as const,
+      label: null,
+      text: make(line, at + 1).join("\n"),
+    }));
+
+  const pageNumbered = documentBlocks(
+    pagesOf((line, page) => [
+      `Harbour Office | Notice 18 | ${page}`,
+      line,
+      `临江港务局年度报告 第${page}页 共5页`,
+    ]),
+    new Map(),
+    [],
+  );
+  expect(textOf(pageNumbered)).toEqual([...FIVE_EN_BODY]);
+
+  const withFigure = documentBlocks(
+    pagesOf((line, page) => [`Profit up 12% | ${page}`, line]),
+    new Map(),
+    [],
+  );
+  expect(textOf(withFigure)).toEqual(["Profit up 12% | 1", ...FIVE_EN_BODY]);
+
+  const plainTitle = documentBlocks(
+    pagesOf((line) => ["Demand is recovering in the north", line]),
+    new Map(),
+    [],
+  );
+  expect(textOf(plainTitle)).toEqual(["Demand is recovering in the north", ...FIVE_EN_BODY]);
+
+  const unseparatedNumber = documentBlocks(
+    pagesOf((line, page) => [`Phase ${page} is complete`, line]),
+    new Map(),
+    [],
+  );
+  expect(textOf(unseparatedNumber)).toEqual(["Phase 1 is complete", ...FIVE_EN_BODY]);
 });
 
 test("a contract's blank date and seal aren't asked, and the same lines filled in are", async () => {
