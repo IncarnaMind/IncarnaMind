@@ -56,6 +56,17 @@ export function keyOf(text: string, lostLigatures: boolean): string {
   return lostLigatures ? withoutLigatures(out) : out;
 }
 
+export const isShortQuote = (text: string): boolean => {
+  const k = keyOf(text, false);
+  return k.length < (HAS_CJK.test(k) ? 10 : 24);
+};
+
+export const isStrongSide = (text: string, fullEdge = false): boolean => {
+  const k = keyOf(text, false);
+  const cjk = HAS_CJK.test(k);
+  return k.length >= (fullEdge ? (cjk ? 3 : 6) : cjk ? 6 : 16);
+};
+
 /** Pre-indexed flat word key over all units so whole-document re-anchoring only parses candidate windows. */
 export function buildFlatIndex(units: readonly PageText[], lostLigatures: boolean) {
   const starts: number[] = [];

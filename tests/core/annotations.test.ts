@@ -1722,4 +1722,283 @@ describe("annotations", () => {
       }
     }
   }, 60_000);
+
+  // protects=a short highlight with saved surroundings never jumps to an unrelated copy when its own words change or disappear, keeps its quote/note/page, and comes back when its words return; fails_when=a short quote jumps to another page's copy via a bare or scrap-context match
+  test("a short highlight never jumps to an unrelated copy and returns when its words come back", async () => {
+    const intro = { lines: ["Introduction to the lease."] };
+    const rate = {
+      lines: ["Charges", "The service charge rises by 5% each year.", "It is paid monthly."],
+    };
+    const discount = {
+      lines: ["Payments", "Early payment earns a discount of 5% on the invoice.", "Ask the agent."],
+    };
+    const pdfCases = [
+      {
+        name: "figure changed, same elsewhere",
+        before: [intro, rate, discount],
+        after: [
+          intro,
+          {
+            lines: ["Charges", "The service charge rises by 7% each year.", "It is paid monthly."],
+          },
+          discount,
+        ],
+        unit: 2,
+        text: "5%",
+        note: "Service charge cap",
+      },
+      {
+        name: "page deleted, same elsewhere",
+        before: [intro, rate, discount],
+        after: [intro, discount],
+        unit: 2,
+        text: "5%",
+        note: "Removed page",
+      },
+      {
+        name: "name changed, same elsewhere",
+        before: [
+          intro,
+          { lines: ["The tenant is Acme Ltd of Leeds."] },
+          { lines: ["Notices go to Acme Ltd by post."] },
+        ],
+        after: [
+          intro,
+          { lines: ["The tenant is Brown Ltd of Leeds."] },
+          { lines: ["Notices go to Acme Ltd by post."] },
+        ],
+        unit: 2,
+        text: "Acme Ltd",
+        note: "Tenant name",
+      },
+      {
+        name: "row total changed, last year same",
+        before: [{ lines: ["Rent 2025", "Total 1,200"] }, { lines: ["Rent 2026", "Total 1,200"] }],
+        after: [{ lines: ["Rent 2025", "Total 1,200"] }, { lines: ["Rent 2026", "Total 1,300"] }],
+        unit: 2,
+        text: "Total 1,200",
+        note: "2026 rent",
+      },
+      {
+        name: "duration changed, notice same",
+        before: [
+          intro,
+          { lines: ["The deposit is 3 months of rent."] },
+          { lines: ["The notice is 3 months in writing."] },
+        ],
+        after: [
+          intro,
+          { lines: ["The deposit is 2 months of rent."] },
+          { lines: ["The notice is 3 months in writing."] },
+        ],
+        unit: 2,
+        text: "3 months",
+        note: "Deposit term",
+      },
+    ];
+
+    for (const item of pdfCases) {
+      const core = startCore(await createTempDataFolder());
+      try {
+        const path = await writeSourceFile(
+          await createSourceFolder(),
+          "Lease.pdf",
+          buildPdf(item.before),
+        );
+        const [doc] = await addAndProcess(core, [path]);
+        if (!doc) throw new Error(`Missing doc for ${item.name}`);
+        const made = await core.createAnnotation({
+          documentId: doc.id,
+          parts: [{ unit: item.unit, text: item.text }],
+          colour: "yellow",
+          note: item.note,
+        });
+
+        await writeFile(path, buildPdf(item.after));
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [doc.id]);
+        const [missing] = await core.listAnnotations(doc.id);
+        expect(missing, item.name).toMatchObject({
+          id: made.id,
+          missing: true,
+          check: "not-found",
+          quote: item.text,
+          note: item.note,
+          pageFrom: item.unit,
+        });
+
+        await writeFile(path, buildPdf(item.before));
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [doc.id]);
+        const [back] = await core.listAnnotations(doc.id);
+        expect(back, `${item.name} restored`).toMatchObject({
+          id: made.id,
+          missing: false,
+          check: "found",
+          quote: item.text,
+          note: item.note,
+          pageFrom: item.unit,
+        });
+      } finally {
+        core.close();
+      }
+    }
+
+    // Chinese short quote ("三个月" in 押金 vs 通知期)
+    const zhCore = startCore(await createTempDataFolder());
+    try {
+      const before =
+        "# 租约\n\n## 押金\n\n承租人须支付三个月租金作为履约押金。\n\n## 通知期\n\n提前解约须提前三个月书面通知。\n";
+      const after =
+        "# 租约\n\n## 押金\n\n承租人须支付两个月租金作为履约押金。\n\n## 通知期\n\n提前解约须提前三个月书面通知。\n";
+      const path = await writeSourceFile(await createSourceFolder(), "租约.md", before);
+      const [doc] = await addAndProcess(zhCore, [path]);
+      if (!doc) throw new Error("Missing zh doc.");
+      const { pages } = await zhCore.readDocumentText(doc.id);
+      const depositUnit = pages.find((each) => each.text.includes("押金"))?.page ?? null;
+      const made = await zhCore.createAnnotation({
+        documentId: doc.id,
+        parts: [
+          {
+            unit: depositUnit,
+            text: "三个月",
+            before: "承租人须支付",
+            after: "租金作为履约押金。",
+          },
+        ],
+        colour: "blue",
+        note: "押金月数",
+      });
+
+      await writeFile(path, after);
+      await zhCore.reconcileDocuments();
+      await waitForProcessing(zhCore, [doc.id]);
+      const [missing] = await zhCore.listAnnotations(doc.id);
+      expect(missing).toMatchObject({
+        id: made.id,
+        missing: true,
+        check: "not-found",
+        quote: "三个月",
+        note: "押金月数",
+        pageFrom: depositUnit,
+      });
+
+      await writeFile(path, before);
+      await zhCore.reconcileDocuments();
+      await waitForProcessing(zhCore, [doc.id]);
+      const [back] = await zhCore.listAnnotations(doc.id);
+      expect(back).toMatchObject({
+        id: made.id,
+        missing: false,
+        check: "found",
+        pageFrom: depositUnit,
+      });
+    } finally {
+      zhCore.close();
+    }
+  }, 60_000);
+
+  // protects=a short highlight follows a cover page or one strong side (>=16 letters/digits, >=6 CJK), while a longer sentence still follows completely new neighbours; fails_when=a short quote fails to follow intact or strong-side context, or a longer sentence stops following new neighbours
+  test("a short highlight follows intact or strong one-sided context, and a longer sentence follows new neighbours", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const cover = { lines: ["Cover page."] };
+      const intro = { lines: ["Introduction to the lease."] };
+      const rate = {
+        lines: [
+          "Charges",
+          "The service charge rises by 5% each year.",
+          "It is paid monthly.",
+          "Payment is due on the first day of each quarter.",
+        ],
+      };
+      const discount = {
+        lines: [
+          "Payments",
+          "Early payment earns a discount of 5% on the invoice.",
+          "Ask the agent.",
+        ],
+      };
+      const tenant = { lines: ["The tenant is Acme Ltd of Leeds."] };
+      const path = await writeSourceFile(
+        sources,
+        "Follow.pdf",
+        buildPdf([intro, rate, discount, tenant]),
+      );
+      const [doc] = await addAndProcess(core, [path]);
+      if (!doc) throw new Error("Missing follow doc.");
+
+      const short = await core.createAnnotation({
+        documentId: doc.id,
+        parts: [{ unit: 2, text: "5%" }],
+        colour: "yellow",
+        note: "Rate",
+      });
+      const weakShort = await core.createAnnotation({
+        documentId: doc.id,
+        parts: [{ unit: 4, text: "Acme Ltd" }],
+        colour: "pink",
+        note: "Tenant",
+      });
+      const long = await core.createAnnotation({
+        documentId: doc.id,
+        parts: [{ unit: 2, text: "Payment is due on the first day of each quarter." }],
+        colour: "green",
+        note: "Whole sentence",
+      });
+
+      // 1. Cover page inserted: short "5%" follows via both sides.
+      await writeFile(path, buildPdf([cover, intro, rate, discount, tenant]));
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [doc.id]);
+      const afterCover = await core.listAnnotations(doc.id);
+      expect(afterCover.find((each) => each.id === short.id)).toMatchObject({
+        missing: false,
+        check: "found",
+        pageFrom: 3,
+      });
+
+      // 2. Short quote with one strong side (>=16 chars) still follows;
+      //    short quote with only a weak side (<16 chars) ends missing;
+      //    longer sentence follows completely new neighbours.
+      await writeFile(
+        path,
+        buildPdf([
+          cover,
+          { lines: ["Cover 2."] },
+          intro,
+          { lines: ["Fees", "Annual adjustment is 5% each year.", "It is paid monthly."] },
+          {
+            lines: [
+              "Revised heading",
+              "Payment is due on the first day of each quarter.",
+              "New closing line.",
+            ],
+          },
+          discount,
+          { lines: ["The landlord is Acme Ltd of Leeds."] },
+        ]),
+      );
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [doc.id]);
+      const afterEdit = await core.listAnnotations(doc.id);
+      expect(afterEdit.find((each) => each.id === short.id)).toMatchObject({
+        missing: false,
+        check: "found",
+        pageFrom: 4,
+      });
+      expect(afterEdit.find((each) => each.id === weakShort.id)).toMatchObject({
+        missing: true,
+        check: "not-found",
+      });
+      expect(afterEdit.find((each) => each.id === long.id)).toMatchObject({
+        missing: false,
+        check: "found",
+        pageFrom: 5,
+      });
+    } finally {
+      core.close();
+    }
+  }, 60_000);
 });

@@ -11,6 +11,8 @@ import {
   buildFlatIndex,
   CONTEXT_LENGTHS,
   contextOf,
+  isShortQuote,
+  isStrongSide,
   keyOf,
   type MatchPlace,
   MOST_PLACES,
@@ -197,19 +199,29 @@ export function reanchorSelections(
     oldRange: PageRange,
     parts: readonly SelectedPart[],
   ): CitedSelection => {
+    const hasAround = keyOf(around.before, false) !== "" || keyOf(around.after, false) !== "";
+    const short = hasAround && isShortQuote(text);
     for (const length of CONTEXT_LENGTHS) {
       const before = contextOf(around.before, length, "before");
       const after = contextOf(around.after, length, "after");
       if (before === "" && after === "") continue;
-      let places = findAcross(text, before, after);
-      if (places.length === 0 && before !== "" && after !== "") {
-        const byBefore = uniquePlace(findAcross(text, before, ""));
-        const byAfter = uniquePlace(findAcross(text, "", after));
-        if (byBefore && (!byAfter || byAfter.locationKey === byBefore.locationKey)) {
-          places = [byBefore];
-        } else if (byAfter && !byBefore) {
-          places = [byAfter];
+      const full = before === around.before && after === around.after;
+      let places: MatchPlace[] = [];
+      if (before !== "" && after !== "") {
+        if (!short || full || isStrongSide(`${before} ${after}`)) {
+          places = findAcross(text, before, after);
         }
+        if (places.length === 0) {
+          const byBefore =
+            !short || isStrongSide(before) ? uniquePlace(findAcross(text, before, "")) : null;
+          const byAfter =
+            !short || isStrongSide(after) ? uniquePlace(findAcross(text, "", after)) : null;
+          if (byBefore && (!byAfter || byAfter.locationKey === byBefore.locationKey))
+            places = [byBefore];
+          else if (byAfter && !byBefore) places = [byAfter];
+        }
+      } else if (!short || isStrongSide(before || after, full)) {
+        places = findAcross(text, before, after);
       }
       if (places.length === 0) continue;
       const single = uniquePlace(places) ?? inOldRange(places, oldRange);
@@ -217,6 +229,7 @@ export function reanchorSelections(
         ? finalizePlace(single, oldRange)
         : buildResult(IN_SEVERAL_PLACES, oldRange, readableQuoteText(text));
     }
+    if (short) return buildResult(NOT_ON_PAGES, oldRange, readableQuoteText(text));
     const bare = findAcross(text, "", "");
     if (bare.length === 0) return buildResult(NOT_ON_PAGES, oldRange, readableQuoteText(text));
     const single = uniquePlace(bare);
