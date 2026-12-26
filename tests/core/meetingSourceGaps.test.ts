@@ -8,7 +8,7 @@ import { expect, test } from "vitest";
 import type { AudioSink } from "../../src/core/adapters";
 import type { AudioSource } from "../../src/core/api";
 import type { Cue } from "../../src/core/documents/formats/vtt";
-import { readVtt } from "../../src/core/documents/formats/vtt";
+import { readVtt, writeVtt } from "../../src/core/documents/formats/vtt";
 import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { withoutAudio } from "../../src/core/meetings/gaps";
@@ -459,6 +459,37 @@ test("the continuation follows two written lines and keeps its own word times", 
     startMs: later.endMs,
     words: [{ at: 3, ms: 4000 }],
   });
+});
+
+test.each(["without word times", "with word times"] as const)(
+  "a shorter second reading gives its continuation a valid time %s",
+  (timing) => {
+    const written = line(0, 3000, "We need the report.");
+    const text = "We need the report tomorrow morning.";
+    const reread: Cue = {
+      ...line(0, 2900, text),
+      ...(timing === "with word times" && {
+        words: [{ at: text.indexOf("morning"), ms: 2800 }],
+      }),
+    };
+    expect(continuationOf(reread, [written])).toMatchObject({
+      startMs: 2900,
+      endMs: 2900,
+      text: "tomorrow morning.",
+    });
+  },
+);
+
+test("a continuation at the same time follows the written line in the Transcript", () => {
+  const written = line(0, 3000, "We need the report.");
+  const text = "We need the report tomorrow.";
+  const reread = { ...line(0, 2900, text), words: [{ at: text.indexOf("tomorrow"), ms: 0 }] };
+  const rest = continuationOf(reread, [written]);
+  if (!rest) throw new Error("No continuation.");
+  expect(rest.startMs).toBe(written.startMs);
+  expect(
+    readVtt(writeVtt({ cues: [written, rest], gaps: [] })).cues.map((cue) => cue.text),
+  ).toEqual([written.text, "tomorrow."]);
 });
 
 test.each([

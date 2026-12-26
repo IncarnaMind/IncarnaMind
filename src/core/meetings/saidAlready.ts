@@ -63,7 +63,7 @@ export function continuationOf(cue: Cue, pieces: readonly Cue[]): Cue | null | u
     ?.filter((word) => word.at >= at)
     .map((word) => ({ ...word, at: word.at - at }));
   return {
-    startMs: words?.[0]?.at === 0 ? words[0].ms : last.endMs,
+    startMs: Math.min(cue.endMs, words?.[0]?.at === 0 ? words[0].ms : last.endMs),
     endMs: cue.endMs,
     text: cue.text.slice(at),
     speaker: last.speaker,
