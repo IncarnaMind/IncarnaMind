@@ -263,7 +263,7 @@ export function lineSumsReader(
     return {
       ...(gaps.length > 0 && { gaps: gaps.map(({ gap }) => gap) }),
       ...(workings.length > 0 && { workings: workings.map(({ given }) => given) }),
-      ...(beside && { beside }),
+      ...(!table.isWithheld && beside && { beside }),
       now: () => ({
         figures: figures.map(kept),
         table,

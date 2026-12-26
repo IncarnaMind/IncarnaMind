@@ -99,7 +99,7 @@ import {
 } from "../edits/prompt";
 import { codeFence } from "../exports/markdown";
 import { PICTURE_IN_NOTE } from "../exports/markdownPictures";
-import { isLeftOut } from "../leftOut";
+import { holdsLeftOut, isLeftOut } from "../leftOut";
 import { shownWithUserName, type UserNameOptions, withUserName } from "../meetings/userName";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
@@ -2656,8 +2656,8 @@ function writeChanges(
 
   // Drawn once the rewrites are written: a chart is drawn from its table as these changes leave it.
   const tableAbove = (element: Y.XmlElement | null) => {
-    const table = element && tableOf(element);
-    return table && !isLeftOut(table) ? acceptedNode(table, options.request) : null;
+    const tbl = element && tableOf(element);
+    return tbl && !isLeftOut(tbl) && !holdsLeftOut(tbl) ? acceptedNode(tbl, options.request) : null;
   };
   // Taken out and put in its place, a Block is one change for the User to decide.
   const replaceWhole = (

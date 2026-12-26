@@ -627,8 +627,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ? noteAskRefusal.storedQuoteCheckOf(db, replacingTurnId, MAX_WORDS, options.log)
         : undefined;
     const effectiveQuoteCheck = quoteCheckInput ?? storedReplaceQuoteCheck;
-    const caret = input.caret === undefined ? "" : words(input.caret, MAX_CARET);
-    const caretBlockId = caretBlockOf(mindId, caret);
+    const caretBlockId = caretBlockOf(mindId, input.caret ? words(input.caret, MAX_CARET) : "");
+    const caret = liveCaretOf(mindId, "", caretBlockId);
     const selection = selectionOf(input.selection);
     const scope =
       input.scope === undefined ? undefined : (parseSearchScope(input.scope) ?? undefined);

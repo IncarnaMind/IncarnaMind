@@ -6,9 +6,10 @@ import { getSchema, type JSONContent } from "@tiptap/core";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 import { describe, expect, test } from "vitest";
+import { INCLUDE_IN_CONTEXT_ATTRIBUTE } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { foldToggled, questionFoldPlugin } from "../../src/renderer/src/editor/questionFold";
-import { selectedForRequest } from "../../src/renderer/src/noteAskSelection";
+import { caretOf, selectedForRequest } from "../../src/renderer/src/noteAskSelection";
 import { NODE_CHARACTER } from "../../src/shared/proposals";
 
 const schema = getSchema(noteExtensions());
@@ -527,5 +528,99 @@ describe("selectedForRequest on nested Blocks (#4921)", () => {
         { blockId: "bottom", before: "", after: "" },
       ],
     });
+  });
+
+  // protects=ADR-0022: caretOf never reads a left-out cell, nested list item or ancestor, returning empty inside a left-out part and skipping left-out siblings beside it; fails_when=a left-out cell or nested list item appears in caretOf
+  test("caretOf omits left-out cells and nested list items at any depth", () => {
+    const withTable = stateFrom([
+      {
+        type: "table",
+        attrs: { id: "t1" },
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [
+                  {
+                    type: "paragraph",
+                    attrs: { id: "c1" },
+                    content: [{ type: "text", text: "Hours: 12" }],
+                  },
+                ],
+              },
+              {
+                type: "tableCell",
+                content: [
+                  {
+                    type: "paragraph",
+                    attrs: { id: "c2", [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+                    content: [{ type: "text", text: "Confidential margin 42%" }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: "bulletList",
+        attrs: { id: "l1" },
+        content: [
+          {
+            type: "listItem",
+            content: [
+              {
+                type: "paragraph",
+                attrs: { id: "p-outer" },
+                content: [{ type: "text", text: "Order steel" }],
+              },
+              {
+                type: "bulletList",
+                attrs: { id: "l2" },
+                content: [
+                  {
+                    type: "listItem",
+                    content: [
+                      {
+                        type: "paragraph",
+                        attrs: { id: "p-secret", [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+                        content: [{ type: "text", text: "Confidential spec" }],
+                      },
+                    ],
+                  },
+                  {
+                    type: "listItem",
+                    content: [
+                      {
+                        type: "paragraph",
+                        attrs: { id: "p-inner" },
+                        content: [{ type: "text", text: "Check gauge" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    const at = (needle: string, blockId: string) => {
+      const pos = spanOf(withTable, needle, blockId).from;
+      return selectText(withTable, pos, pos);
+    };
+
+    // Inside a left-out cell or nested list item: no cursor text.
+    expect(caretOf(at("Confidential", "c2"))).toBe("");
+    expect(caretOf(at("Confidential", "p-secret"))).toBe("");
+
+    // Beside a left-out cell: includes only the non-left-out cell.
+    expect(caretOf(at("Hours", "c1"))).toBe("Hours: 12");
+
+    // In a nested list item beside a left-out nested item: omits the left-out item.
+    expect(caretOf(at("Check", "p-inner"))).toBe("Order steel Check gauge");
   });
 });
