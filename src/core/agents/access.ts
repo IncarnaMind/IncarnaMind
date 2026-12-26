@@ -5793,9 +5793,7 @@ export function createAgentAccess(
             askedHere,
             isConversation: grant?.kind === "conversation",
             removed: takenOutLine(written.takenOut, !applied, t),
-            removedShown: !appliedNow
-              ? removedStillShown(written.now.paragraphs, written.removedIds, t)
-              : undefined,
+            removedShown: applied && !appliedNow ? removedStillShown(written, t) : undefined,
             wroteText: wroteStretch?.text,
             outline,
             outlineLeft,

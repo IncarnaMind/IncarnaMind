@@ -131,9 +131,9 @@ export const messages = {
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",
   "agents.propose.removedShown.one":
-    "{names} is removed; it stays struck out in the Note and keeps its name until the User keeps the change.",
+    "{names} is removed; it stays struck out in the note and keeps its name until the User keeps the change.",
   "agents.propose.removedShown.other":
-    "{names} are removed; they stay struck out in the Note and keep their names until the User keeps the change.",
+    "{names} are removed; they stay struck out in the note and keep their names until the User keeps the change.",
   "agents.propose.namesNoRecord":
     "IncarnaMind has no record of which paragraph names you read on this note: read it first with read_mind (named: true).",
   "agents.propose.namesNoRecordFrom":

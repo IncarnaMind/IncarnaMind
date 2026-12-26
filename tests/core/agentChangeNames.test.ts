@@ -177,14 +177,15 @@ test.each(["en", "zh-CN"] as const)(
       expect(plainReads.get("applied-mixed")).toContain("Inserted paragraph.");
       expect(plainReads.get("applied-mixed")).not.toContain("Final paragraph.");
       expect(results.get("applied-mixed")?.removed).toContain("¶8");
-      expect(results.get("waiting-mixed")?.removed).toContain("¶7");
+      expect(results.get("waiting-mixed")?.removed).toBeUndefined();
+      expect(results.get("applied-remove-two")?.removed).toContain("¶3");
+      expect(results.get("applied-remove-two")?.removed).toContain("¶7");
+      expect(results.get("waiting-remove-two")?.removed).toBeUndefined();
+      expect(results.get("applied-remove-table")?.removed).toContain("¶4");
+      expect(results.get("waiting-remove-table")?.removed).toBeUndefined();
+      expect(results.get("applied-remove")?.removed).toContain("¶3");
+      expect(results.get("waiting-remove")?.removed).toBeUndefined();
       for (const mode of ["applied", "waiting"]) {
-        expect(results.get(`${mode}-remove-two`)?.removed).toContain("¶3");
-        expect(results.get(`${mode}-remove-two`)?.removed).toContain("¶7");
-        expect(results.get(`${mode}-remove-table`)?.removed).toContain("¶4");
-      }
-      for (const mode of ["applied", "waiting"]) {
-        expect(results.get(`${mode}-remove`)?.removed).toContain("¶3");
         for (const which of ["bullet", "cell", "two"])
           expect(results.get(`${mode}-${which}`)?.removed).toBeUndefined();
         expect(results.get(`${mode}-insert`)?.removed).toBeUndefined();

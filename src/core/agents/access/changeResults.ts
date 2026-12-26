@@ -3,11 +3,21 @@ import { paragraphStretches } from "./changeParse";
 import type { ChangeCounts } from "./noteTypes";
 
 export function removedStillShown(
-  paragraphs: readonly { name: string; blockId: string }[],
-  removed: ReadonlySet<string>,
+  written: {
+    now: { paragraphs: readonly { name: string; blockId: string }[] };
+    removedIds: ReadonlySet<string>;
+    readBefore: readonly { name: string; blockId: string }[];
+    takenOut: { tables: readonly { name: string }[] };
+  },
   t: Say,
 ): string | undefined {
-  const names = paragraphs.filter((p) => removed.has(p.blockId)).map((p) => p.name);
+  const reported = new Set(written.takenOut.tables.map((table) => table.name));
+  const tableIds = new Set(
+    written.readBefore.filter((p) => reported.has(p.name)).map((p) => p.blockId),
+  );
+  const names = written.now.paragraphs
+    .filter((p) => written.removedIds.has(p.blockId) && !tableIds.has(p.blockId))
+    .map((p) => p.name);
   return names.length === 0
     ? undefined
     : t(
