@@ -127,12 +127,13 @@ const isOnlyNumber = (line: EdgeLine): boolean =>
   (line.counting?.size ?? 0) > 0 && ONLY_NUMBERS.test(line.words);
 
 /** Words and figures alone, so that a title set over two lines reads as its running line does. */
-const wordsAlone = (text: string): string =>
-  ` ${(
-    normaliseText(text)
-      .toLowerCase()
-      .match(/[\p{L}\p{N}]+/gu) ?? []
-  ).join(" ")} `;
+const wordsAlone = (text: string): string => {
+  // A hyphen at a line break can join words during normalisation.
+  const plain = /^[\t\r\n\x20-\x7e]*$/.test(text) && !/-[ \t]*[\r\n]/.test(text);
+  const comparable = plain ? text : normaliseText(text);
+  const words = comparable.toLowerCase().match(plain ? /[a-z0-9]+/g : /[\p{L}\p{N}]+/gu) ?? [];
+  return ` ${words.join(" ")} `;
+};
 
 /** The running lines among the lines at the pages' edges. */
 function runningLines(lines: readonly EdgeLine[], needed: number): Set<EdgeLine> {

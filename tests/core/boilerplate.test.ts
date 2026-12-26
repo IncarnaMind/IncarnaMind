@@ -1,5 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { stripBoilerplate } from "../../src/core/documents/boilerplate";
+import * as text from "../../src/shared/text";
 
 /** Body lines that differ from page to page in their words, not only their numbers. */
 const BODIES = [
@@ -18,6 +19,55 @@ const BODIES = [
 ];
 
 describe("Running headers, footers and page numbers", () => {
+  test("finds an ASCII running line already in a long body without normalising the whole body", () => {
+    const bodies = Array.from({ length: 4 }, (_, index) =>
+      `${index === 0 ? "Annual Report 2026 " : ""}${`Page ${index + 1} has its own harbour notes. `.repeat(12)}`.trimEnd(),
+    );
+    const pages = bodies.map((body, index) => ({
+      page: index + 1,
+      text: `Annual Report 2026\n${body}`,
+    }));
+    const normalize = vi.spyOn(text, "normaliseText");
+    try {
+      expect(stripBoilerplate(pages).map((page) => page.text)).toEqual(bodies);
+      expect(normalize).not.toHaveBeenCalledWith(bodies.join("\n"));
+    } finally {
+      normalize.mockRestore();
+    }
+  });
+
+  test.each([
+    "Annual Re-\nport 2026",
+    "Annual Re\u00adport 2026",
+    "Annual\u0000 Report 2026",
+    "Ａｎｎｕａｌ Ｒｅｐｏｒｔ ２０２６",
+  ])("recognises a running line already in the body after text normalisation: %s", (written) => {
+    const bodies = Array.from({ length: 4 }, (_, index) =>
+      `${index === 0 ? `${written} ` : ""}${`Page ${index + 1} has its own harbour notes. `.repeat(12)}`.trimEnd(),
+    );
+    const pages = bodies.map((body, index) => ({
+      page: index + 1,
+      text: `Annual Report 2026\n${body}`,
+    }));
+    expect(stripBoilerplate(pages).map((page) => page.text)).toEqual(bodies);
+  });
+
+  test.each(["Annual Re-Port 2026", "Annual Re-\nPort 2026"])(
+    "keeps a running line whose words differ from a hyphenated body: %s",
+    (written) => {
+      const bodies = Array.from({ length: 4 }, (_, index) =>
+        `${index === 0 ? `${written} ` : ""}${`Page ${index + 1} has its own harbour notes. `.repeat(12)}`.trimEnd(),
+      );
+      const pages = bodies.map((body, index) => ({
+        page: index + 1,
+        text: `Annual Report 2026\n${body}`,
+      }));
+      expect(stripBoilerplate(pages).map((page) => page.text)).toEqual([
+        `Annual Report 2026\n${bodies[0]}`,
+        ...bodies.slice(1),
+      ]);
+    },
+  );
   test("lines repeated at the edges of enough pages are read once, and page numbers not at all", () => {
     const pages = [1, 2, 3, 4].map((number) => ({
       page: number,
