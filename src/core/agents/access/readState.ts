@@ -141,7 +141,10 @@ export function createReadState(
       case "end":
         return t("agents.read.state.end");
       case "endAfter":
-        return t("agents.read.state.endAfter", { parts: partsSaid(state.parts) });
+        return t(
+          state.beyondOneRead ? "agents.read.state.endAfterBeyond" : "agents.read.state.endAfter",
+          { parts: partsSaid(state.parts) },
+        );
       case "later":
         return t(
           state.parts.beyondOneRead ? "agents.read.state.laterBeyond" : "agents.read.state.later",
@@ -176,7 +179,9 @@ export function createReadState(
     const said = states.flatMap((state) => {
       switch (state.kind) {
         case "endAfter":
-          return [stateSaid({ kind: state.kind, parts: range })];
+          return [
+            stateSaid({ kind: state.kind, parts: range, beyondOneRead: state.beyondOneRead }),
+          ];
         case "later":
           return [stateSaid({ kind: state.kind, parts: later(state.parts) })];
         case "nextLater":

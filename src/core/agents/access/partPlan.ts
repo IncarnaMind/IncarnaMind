@@ -65,7 +65,7 @@ export interface LaterParts extends PartRange {
 export type DocumentState =
   | { kind: "whole" }
   | { kind: "end" }
-  | { kind: "endAfter"; parts: PartRange }
+  | { kind: "endAfter"; parts: PartRange; beyondOneRead?: boolean }
   | { kind: "later"; parts: LaterParts }
   | { kind: "nextLater"; count: number; parts: LaterParts }
   | { kind: "next"; count: number; total: number };
@@ -82,6 +82,7 @@ export const ANY_STATE: readonly DocumentState[] = [
   { kind: "whole" },
   { kind: "end" },
   { kind: "endAfter", parts: { from: 1, to: 2 } },
+  { kind: "endAfter", parts: { from: 1, to: 2 }, beyondOneRead: true },
   ...[false, true].flatMap((beyondOneRead): DocumentState[] => [
     { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN, beyondOneRead } },
     { kind: "nextLater", count: 0, parts: { from: 1, to: 2, plan: SOME_PLAN, beyondOneRead } },

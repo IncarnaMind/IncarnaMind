@@ -1559,7 +1559,11 @@ export function createAgentAccess(
           state = each.later
             ? { kind: "later", parts: each.later }
             : each.earlier
-              ? { kind: "endAfter", parts: each.earlier }
+              ? {
+                  kind: "endAfter",
+                  parts: each.earlier,
+                  beyondOneRead: using.tokens >= ONE_READ_TOKENS,
+                }
               : { kind: "whole" };
         }
         if (!measuring && entries.length > 0) {
@@ -1621,7 +1625,7 @@ export function createAgentAccess(
             kind: "later",
             parts: { from: WIDEST, to: WIDEST, plan: SOME_PLAN, beyondOneRead: true },
           },
-          { kind: "endAfter", parts: { from: WIDEST, to: WIDEST } },
+          { kind: "endAfter", parts: { from: WIDEST, to: WIDEST }, beyondOneRead: true },
         ),
       });
       const moreSize = jsonSize({ state: widestSaid({ kind: "next", count: 0, total: 0 }) });
