@@ -65,7 +65,8 @@ describe("a file is read as its maker made it", () => {
     const other = startCore(await createTempDataFolder());
     const folder = await createSourceFolder();
     let changed = 0;
-    for (const seed of seeds.slice(0, 4)) {
+    for (const seed of seeds) {
+      if (changed >= 4) break;
       const bytes = givenFile(kind, seed);
       const path = await writeSourceFile(folder, `given-${seed}.${kind}`, bytes);
       const [document] = await addAndProcess(core, [path]);
