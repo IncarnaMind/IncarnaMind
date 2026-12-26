@@ -118,13 +118,15 @@ describe("a Transcript whose Document cannot be added or checked at Stop", {
     );
     const documentId = live.documentId as string;
 
+    await transcriptRead(first.core, dataDir, meeting.id, documentId);
+
     // Record more speech so Stop writes a newer version that refreshSnapshot must update in SQLite.
     first.record(4 * SECOND);
     await until(first.core, meeting.id, (transcript) => transcript.lines > live.lines);
 
     runSql(
       dataDir,
-      `CREATE TRIGGER block_transcript_update BEFORE UPDATE ON documents
+      `CREATE TRIGGER block_transcript_update BEFORE UPDATE OF size, file_mtime_ms ON documents
        WHEN NEW.kind = 'transcript'
        BEGIN SELECT RAISE(ABORT, 'database is full'); END;`,
     );
