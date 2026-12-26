@@ -7,6 +7,7 @@ import { parseShapeEdits } from "../../src/core/decks/parse";
 import { drawPptx, type ShapeItem } from "../../src/core/documents/formats/pptxDrawing";
 import { openPackage } from "../../src/core/documents/formats/zip";
 import { Deck } from "../../src/core/exports/pptxPatch/deck";
+import { applyDeckChanges } from "../../src/core/exports/pptxPatch/deckChanges";
 import { applyShapeEdits } from "../../src/core/exports/pptxPatch/edits";
 import type { EditedParagraph } from "../../src/core/exports/pptxPatch/shapeEdit";
 import { pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
@@ -524,5 +525,60 @@ describe("Two shapes that share an id", () => {
     const slide = drawn.slides[0];
     const ids = slide && "items" in slide ? slide.items.map((item) => item.shapeId) : [];
     expect(ids).toEqual([undefined, undefined]);
+  });
+});
+
+describe("Plain-text suggestions on mixed-format runs", () => {
+  const shapeWith = (paragraph: string) =>
+    slideOf(
+      sp({
+        id: 2,
+        name: "Title 1",
+        spPr: xfrm(457200, 228600, 8229600, 1143000),
+        body: txBody(paragraph),
+      }),
+    );
+
+  // protects=a plain-text deletion whose removed and kept sides share a boundary letter lands on run boundaries instead of pulling a bold run's formatting onto the surviving run; fails_when=a surviving plain letter takes the removed bold run's formatting or a field is dropped
+  test("prefers run boundaries when a deletion overlaps a shared letter across runs", async () => {
+    const seed14543250 = shapeWith(
+      '<a:p><a:r><a:rPr lang="en-US" b="1"/><a:t>Ter</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>ms of p</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>aym</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>ent 27,4</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>1</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>9</a:t></a:r></a:p>',
+    );
+    const trimmed = await applyDeckChanges(seed14543250, [
+      { kind: "text", slide: 1, shape: "2", paragraphs: ["Tent 27,419"] },
+    ]);
+    expect(await slideXml(trimmed.bytes)).toContain(
+      '<a:p><a:r><a:rPr lang="en-US" b="1"/><a:t>T</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>ent 27,4</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>1</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t>9</a:t></a:r></a:p>',
+    );
+
+    const boldPrefix = shapeWith(
+      '<a:p><a:r><a:rPr lang="en-US" b="1"/><a:t>Section 1:</a:t></a:r><a:r><a:rPr lang="en-US"/><a:t> Sales rose 12%</a:t></a:r></a:p>',
+    );
+    const withoutPrefix = await applyDeckChanges(boldPrefix, [
+      { kind: "text", slide: 1, shape: "2", paragraphs: ["Sales rose 12%"] },
+    ]);
+    expect(await slideXml(withoutPrefix.bytes)).toContain(
+      '<a:p><a:r><a:rPr lang="en-US"/><a:t>Sales rose 12%</a:t></a:r></a:p>',
+    );
+
+    const boldSuffix = shapeWith(
+      '<a:p><a:r><a:rPr lang="en-US"/><a:t>Revenue grew 3%. </a:t></a:r><a:r><a:rPr lang="en-US" b="1"/><a:t>Draft.</a:t></a:r></a:p>',
+    );
+    const withoutSuffix = await applyDeckChanges(boldSuffix, [
+      { kind: "text", slide: 1, shape: "2", paragraphs: ["Revenue grew 3%."] },
+    ]);
+    expect(await slideXml(withoutSuffix.bytes)).toContain(
+      '<a:p><a:r><a:rPr lang="en-US"/><a:t>Revenue grew 3%.</a:t></a:r></a:p>',
+    );
+
+    const withField = shapeWith(
+      '<a:p><a:r><a:rPr lang="en-US"/><a:t>2026/10/2 and </a:t></a:r><a:fld id="{B1A2C3D4-0000-4000-8000-000000000001}" type="datetime1"><a:rPr lang="en-US"/><a:t>2026/10/2</a:t></a:fld></a:p>',
+    );
+    const keptField = await applyDeckChanges(withField, [
+      { kind: "text", slide: 1, shape: "2", paragraphs: ["2026/10/2"] },
+    ]);
+    expect(await slideXml(keptField.bytes)).toContain(
+      '<a:p><a:fld id="{B1A2C3D4-0000-4000-8000-000000000001}" type="datetime1"><a:rPr lang="en-US"/><a:t>2026/10/2</a:t></a:fld></a:p>',
+    );
   });
 });
