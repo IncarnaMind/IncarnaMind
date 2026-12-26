@@ -98,9 +98,12 @@ function inField(
 export function correctInNote(editor: Editor, word: string, near: number, corrected: string): void {
   focusNow(editor);
   const { doc, schema, tr } = editor.state;
-  const [at] = findMatches(doc, word, { matchCase: true, wholeWord: true }).sort(
-    (one, other) => Math.abs(one.from - near) - Math.abs(other.from - near),
-  );
+  const [at] = findMatches(doc, word, {
+    matchCase: true,
+    wholeWord: true,
+    exact: true,
+    footnotes: false,
+  }).sort((one, other) => Math.abs(one.from - near) - Math.abs(other.from - near));
   if (!at) return;
   const marks = doc.resolve(at.from).nodeAfter?.marks ?? [];
   tr.replaceWith(at.from, at.to, schema.text(corrected, marks));

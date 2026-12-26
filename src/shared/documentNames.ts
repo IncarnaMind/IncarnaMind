@@ -48,6 +48,42 @@ export function fileNameOf(path: string): string {
 }
 
 /**
+ * Search aliases for a Document beside its shown name: any Obsidian aliases plus its file's name
+ * with extension on disk (and its shown name with that extension when renamed or titled), so
+ * typing or pasting `"Harbour Report.pdf"` finds the file in ⌘K, the Library/Sidebar and the
+ * scope picker.
+ */
+export function documentAliases(document: {
+  name: string;
+  title?: string | null;
+  path?: string | null;
+  web?: { address: string } | null;
+  aliases?: readonly string[];
+}): string[] | undefined {
+  const names: string[] = [...(document.aliases ?? [])];
+  const push = (candidate: string) => {
+    if (candidate && !names.includes(candidate)) names.push(candidate);
+  };
+  if (!document.web && document.path) {
+    const file = fileNameOf(document.path);
+    const ext = file.match(/\.[^./\\]+$/)?.[0] ?? "";
+    if (ext) {
+      push(file);
+      const shown = displayName(document);
+      push(shown.toLowerCase().endsWith(ext.toLowerCase()) ? shown : `${shown}${ext}`);
+      if (document.name !== shown) {
+        push(
+          document.name.toLowerCase().endsWith(ext.toLowerCase())
+            ? document.name
+            : `${document.name}${ext}`,
+        );
+      }
+    }
+  }
+  return names.length > 0 ? names : undefined;
+}
+
+/**
  * The name to show for a Document: its own name, unless that looks
  * machine-made and the Document has a title of its own, which then stands
  * in. A name the User set by renaming is not machine-made, so it stays.
