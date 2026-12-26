@@ -1,6 +1,9 @@
 import type { Sheet } from "../../../core/documents/formats/grid";
 import { cellIndex } from "../../../core/documents/formats/sheetLayout";
+import type { WorkedCellMap } from "../../../core/documents/formats/xlsxChartSource";
 import { BLOCK_BREAK, findNeedle, foldText, spansOf } from "./findText";
+
+const COLUMNS = 16_384;
 
 /** One place a query is in a cell's shown value: the `nth` in that cell. */
 export interface SheetMatch {
@@ -16,17 +19,49 @@ interface FoldedSheet {
   cells: { row: number; column: number; start: number }[];
 }
 
-function foldSheet(sheet: Sheet): FoldedSheet {
+function foldSheet(sheet: Sheet, workedCells?: ReadonlyMap<number, string>): FoldedSheet {
   const ordered = [...sheet.cells].sort((a, b) => a.row - b.row || a.column - b.column);
   const shown = sheet.layout?.shown;
   const cells: FoldedSheet["cells"] = [];
   let text = "";
-  for (const cell of ordered) {
-    const displayed = shown?.get(cellIndex(cell.row, cell.column))?.text ?? cell.value;
-    if (displayed === "") continue;
+  const append = (row: number, column: number, displayed: string) => {
+    if (displayed === "") return;
     if (text !== "") text += BLOCK_BREAK;
-    cells.push({ row: cell.row, column: cell.column, start: text.length });
+    cells.push({ row, column, start: text.length });
     text += foldText(displayed);
+  };
+  if (!workedCells?.size) {
+    for (const cell of ordered) {
+      append(
+        cell.row,
+        cell.column,
+        shown?.get(cellIndex(cell.row, cell.column))?.text ?? cell.value,
+      );
+    }
+    return { text, cells };
+  }
+  const noValue = sheet.layout?.noValue;
+  const worked: [number, string][] = [];
+  for (const [index, value] of workedCells) {
+    if (value !== "" && (!noValue || noValue.has(index))) worked.push([index, value]);
+  }
+  worked.sort((a, b) => a[0] - b[0]);
+  let c = 0;
+  let w = 0;
+  while (c < ordered.length || w < worked.length) {
+    const cell = ordered[c];
+    const nextWorked = worked[w];
+    const cellAt = cell ? cellIndex(cell.row, cell.column) : Infinity;
+    const workedAt = nextWorked ? nextWorked[0] : Infinity;
+    if (cell && cellAt <= workedAt) {
+      append(cell.row, cell.column, shown?.get(cellAt)?.text ?? cell.value);
+      c++;
+      if (cellAt === workedAt) w++;
+    } else if (nextWorked) {
+      const column = workedAt % COLUMNS;
+      append((workedAt - column) / COLUMNS, column, nextWorked[1]);
+      w++;
+    }
   }
   return { text, cells };
 }
@@ -54,6 +89,9 @@ export function sheetMatches(folded: readonly FoldedSheet[], query: string): She
   return matches;
 }
 
-export function foldWorkbook(sheets: readonly Sheet[]): FoldedSheet[] {
-  return sheets.map(foldSheet);
+export function foldWorkbook(
+  sheets: readonly Sheet[],
+  worked?: WorkedCellMap | null,
+): FoldedSheet[] {
+  return sheets.map((sheet) => foldSheet(sheet, worked?.get(sheet.name)?.cells));
 }

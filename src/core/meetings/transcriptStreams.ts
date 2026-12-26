@@ -5,7 +5,7 @@ import type { AudioSource, CloudTranscriptionRoute } from "../api";
 import type { CloudAudioMeter } from "../transcription/cloud/routes";
 import type { FailedSpeech } from "./failedSpeech";
 import type { SonioxReplay } from "./sonioxReplay";
-import type { TrackedAudio, Tracks } from "./tracks";
+import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
 
 export interface LiveStream {
   stream: string;
@@ -84,4 +84,50 @@ export interface Heard {
   text: string;
   id: number | null;
   speaker: string | null;
+}
+
+/** A fresh live transcription session starting at `offsetMs`, preserving a paused microphone. */
+export function createLive(
+  stream: string,
+  offsetMs: number,
+  choosing: boolean,
+  callSound: () => boolean,
+  microphonePaused = false,
+): Live {
+  return {
+    stream,
+    engine: "local",
+    cloud: null,
+    choosing,
+    tracks: createTracks(offsetMs, { microphonePaused }),
+    streams: {},
+    microphoneStreams: 0,
+    finishing: [],
+    started: false,
+    unloaded: false,
+    held: [],
+    pushedMs: offsetMs,
+    doneMs: offsetMs,
+    heardMs: offsetMs,
+    pendingFrom: null,
+    waitedForModel: false,
+    backlogEnd: offsetMs,
+    callSound,
+  };
+}
+
+/** Resumes the microphone and advances live progress when no computer sound ran during the pause. */
+export function resumeQuietMicrophone(live: Live, atMs: number): TrackedAudio | null {
+  const audio = live.tracks.resumeMicrophone(atMs);
+  if (
+    !live.tracks.hasSystem &&
+    live.started &&
+    live.pendingFrom === null &&
+    Object.keys(live.streams).length === 0
+  ) {
+    live.doneMs = Math.max(live.doneMs, atMs);
+    live.heardMs = Math.max(live.heardMs, atMs);
+    live.pushedMs = Math.max(live.pushedMs, atMs);
+  }
+  return audio;
 }

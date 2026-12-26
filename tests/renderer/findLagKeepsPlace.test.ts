@@ -2,6 +2,8 @@ import { DOMParser } from "linkedom";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Document } from "../../src/core/api";
 import type { Sheet } from "../../src/core/documents/formats/grid";
+import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
+import type { WorkedCellMap } from "../../src/core/documents/formats/xlsxChartSource";
 import type { ViewerTarget } from "../../src/renderer/src/store";
 import type { SheetMatch } from "../../src/renderer/src/viewer/sheetMatches";
 
@@ -488,6 +490,152 @@ describe("Find keeps steps pressed before a lagging search catches up (#1464)", 
     seenCounts.push(textOf(view.container, "viewer-find-count") ?? "");
     expect(seenCounts).toEqual(["", "1 of 1"]);
     expect(shown.at(-1)).toEqual({ sheet: 0, row: 20, column: 0, nth: 0 });
+  });
+
+  test("useSheetFind keeps the selected cell when worked values arrive and places from the active sheet when the first matches appear", async () => {
+    const view = await setupDom();
+    const { useSheetFind } = await import("../../src/renderer/src/viewer/sheetFind");
+    const { viewerHandleInUse, ViewerTabContext } = await import(
+      "../../src/renderer/src/commands/handles"
+    );
+
+    const sheet1: Sheet = {
+      name: "First",
+      cells: [{ row: 100, column: 0, value: "250", numeric: true }],
+      merges: [],
+      rowCount: 100,
+      columnCount: 2,
+      columnWidths: [],
+      layout: {
+        shown: new Map(),
+        noValue: new Set([cellIndex(1, 0), cellIndex(2, 0)]),
+      } as unknown as Sheet["layout"],
+    };
+    const sheet2: Sheet = {
+      name: "Second",
+      cells: [],
+      merges: [],
+      rowCount: 20,
+      columnCount: 2,
+      columnWidths: [],
+      layout: {
+        shown: new Map(),
+        noValue: new Set([cellIndex(2, 0), cellIndex(8, 0)]),
+      } as unknown as Sheet["layout"],
+    };
+    const sheets = [sheet1, sheet2];
+    const shown: SheetMatch[] = [];
+
+    function SheetHarness({
+      active,
+      topRow,
+      worked,
+    }: {
+      active: number;
+      topRow: number;
+      worked: WorkedCellMap | null;
+    }) {
+      const box = useRef<HTMLDivElement>(null);
+      const find = useSheetFind({
+        sheets,
+        active,
+        box,
+        worked,
+        show: (match) => shown.push(match),
+      });
+      return createElement(
+        "div",
+        { ref: box },
+        find.bar,
+        createElement(
+          "div",
+          { "data-testid": "viewer-grid", "data-rect-top": "0", "data-rect-bottom": "600" },
+          createElement(
+            "table",
+            null,
+            createElement(
+              "tbody",
+              null,
+              createElement(
+                "tr",
+                null,
+                createElement("th", {
+                  "data-row-header": String(topRow),
+                  "data-rect-top": "40",
+                  "data-rect-bottom": "60",
+                }),
+                createElement("td", { "data-ref": `A${topRow}` }, ""),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    const render = (active: number, topRow: number, worked: WorkedCellMap | null) =>
+      act(() =>
+        view.root.render(
+          createElement(
+            ViewerTabContext.Provider,
+            { value: TAB_ID },
+            createElement(SheetHarness, { active, topRow, worked }),
+          ),
+        ),
+      );
+
+    // 1. Existing match on A100 stays selected when a new worked match arrives earlier at A1.
+    await render(0, 1, null);
+    await act(() => viewerHandleInUse("find", null)?.open());
+    await setInput(view.container, "viewer-find-field", "250");
+    expect(textOf(view.container, "viewer-find-count")).toBe("1 of 1");
+    expect(shown).toEqual([{ sheet: 0, row: 100, column: 0, nth: 0 }]);
+    shown.length = 0;
+
+    const workedWithEarlier: WorkedCellMap = new Map([
+      [
+        "First",
+        { cells: new Map([[cellIndex(1, 0), "250"]]), numbers: new Map(), notWorked: new Set() },
+      ],
+    ]);
+    await render(0, 1, workedWithEarlier);
+    expect(textOf(view.container, "viewer-find-count")).toBe("2 of 2");
+    expect(shown).toEqual([]);
+
+    // Next wraps from A100 (2 of 2) to A1 (1 of 2).
+    await pressEnter(view.container, "viewer-find-field", false);
+    expect(textOf(view.container, "viewer-find-count")).toBe("1 of 2");
+    expect(shown).toEqual([{ sheet: 0, row: 1, column: 0, nth: 0 }]);
+
+    // If the currently selected cell disappears, fall back to the nearest index (0 -> A100).
+    await render(0, 1, null);
+    expect(textOf(view.container, "viewer-find-count")).toBe("1 of 1");
+
+    // 2. When there was no match before and worked matches arrive, place on active sheet from topRow and navigate.
+    shown.length = 0;
+    await render(1, 5, null);
+    await setInput(view.container, "viewer-find-field", "999");
+    expect(shown).toEqual([]);
+
+    const workedLater: WorkedCellMap = new Map([
+      [
+        "First",
+        { cells: new Map([[cellIndex(2, 0), "999"]]), numbers: new Map(), notWorked: new Set() },
+      ],
+      [
+        "Second",
+        {
+          cells: new Map([
+            [cellIndex(2, 0), "999"],
+            [cellIndex(8, 0), "999"],
+          ]),
+          numbers: new Map(),
+          notWorked: new Set(),
+        },
+      ],
+    ]);
+    await render(1, 5, workedLater);
+    expect(textOf(view.container, "viewer-find-count")).toBe("3 of 3");
+    expect(shown).toEqual([{ sheet: 1, row: 8, column: 0, nth: 0 }]);
   });
 
   test("PdfView holds steps while async page search is in flight and applies them after first match", async () => {

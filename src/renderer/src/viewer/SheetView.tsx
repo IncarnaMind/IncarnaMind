@@ -434,7 +434,7 @@ function Sheets({
     },
     [sheets],
   );
-  const find = useSheetFind({ sheets, active, box, show: showMatch });
+  const find = useSheetFind({ sheets, active, box, show: showMatch, worked: workedAll });
   const check = useSheetCheck(document, bytesHash);
   const showCell = useCallback(
     ({ sheet: name, row, column }: CellPlace) => {

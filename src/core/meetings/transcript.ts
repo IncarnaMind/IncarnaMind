@@ -87,7 +87,14 @@ import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio } from "./tracks";
 import * as transcriptFiles from "./transcriptFiles";
 import { afterStop, unfinishedAfterStop } from "./transcriptState";
-import type { Heard, Live, LiveStream, Reading } from "./transcriptStreams";
+import {
+  createLive,
+  type Heard,
+  type Live,
+  type LiveStream,
+  type Reading,
+  resumeQuietMicrophone,
+} from "./transcriptStreams";
 import type { MeetingWords } from "./words";
 
 /** Live text this far behind the audio has fallen behind. */
@@ -1770,30 +1777,22 @@ export function createTranscripts(options: TranscriptsOptions) {
   function passOver(state: State, { tracks, callSound }: Live, atMs: number): void {
     if (atMs - tracks.endMs <= NOTHING_CAME_MS) return;
     endLive(state, tracks.endMs);
-    beginLive(state, atMs, callSound);
+    beginLive(state, atMs, callSound, tracks.microphonePaused);
   }
 
-  function beginLive(state: State, offsetMs: number, callSound: () => boolean): void {
-    const live: Live = {
-      stream: `${state.meetingId}:${++streams}`,
-      engine: "local",
-      cloud: null,
-      choosing: options.cloud !== undefined,
-      tracks: createTracks(offsetMs),
-      streams: {},
-      microphoneStreams: 0,
-      finishing: [],
-      started: false,
-      unloaded: false,
-      held: [],
-      pushedMs: offsetMs,
-      doneMs: offsetMs,
-      heardMs: offsetMs,
-      pendingFrom: null,
-      waitedForModel: false,
-      backlogEnd: offsetMs,
+  function beginLive(
+    state: State,
+    offsetMs: number,
+    callSound: () => boolean,
+    micPaused = false,
+  ): void {
+    const live = createLive(
+      `${state.meetingId}:${++streams}`,
+      offsetMs,
+      options.cloud !== undefined,
       callSound,
-    };
+      micPaused,
+    );
     state.live = live;
     state.fellBack = null;
     state.problem = state.problem?.kind === "engine" ? state.problem : null;
@@ -1973,7 +1972,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     hear(meetingId: string, source: AudioSource, samples: Int16Array, atMs: number): void {
       const state = states.get(meetingId);
       if (!state?.live) return;
-      if (!state.live.tracks.microphonePaused) passOver(state, state.live, atMs);
+      passOver(state, state.live, atMs);
       feed(state, state.live.tracks.add(source, samples, atMs));
       if (state.live?.callSound()) heardCall(state);
     },
@@ -2001,8 +2000,9 @@ export function createTranscripts(options: TranscriptsOptions) {
     /** The User's microphone is on again from `atMs` in the Meeting's time: its next audio starts a stream. */
     microphoneResumed(meetingId: string, atMs: number): void {
       const state = states.get(meetingId);
-      if (state?.live?.tracks.hasSystem) passOver(state, state.live, atMs);
-      if (state?.live) feed(state, state.live.tracks.resumeMicrophone(atMs));
+      if (!state?.live) return;
+      passOver(state, state.live, atMs);
+      feed(state, resumeQuietMicrophone(state.live, atMs));
     },
 
     markMicrophonePause(meetingId: string, fromMs: number, toMs: number): void {

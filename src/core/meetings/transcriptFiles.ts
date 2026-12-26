@@ -68,7 +68,7 @@ export function reopenTranscript(state: Reopening, path: string): boolean {
 export function readTranscriptFiles(
   folder: string,
   meetingId: string,
-): { saved: SavedTranscript; cues: Cue[]; gaps: TranscriptGap[] } {
+): { saved: SavedTranscript; cues: Cue[]; gaps: TranscriptGap[]; savedDoneMs?: number } {
   let saved: SavedTranscript = { documentId: null, doneMs: 0, pending: [], savedPath: null };
   let cues: Cue[] = [];
   let gaps: TranscriptGap[] = [];
@@ -87,8 +87,9 @@ export function readTranscriptFiles(
   const local = join(folder, `${meetingId}.vtt`);
   const vtt = saved.savedPath ? (read(saved.savedPath) ?? read(local)) : read(local);
   if (vtt !== null) ({ cues, gaps } = readVtt(vtt));
-  if (stored?.doneMs === undefined) saved.doneMs = cues.at(-1)?.endMs ?? 0;
-  return { saved, cues, gaps };
+  const savedDoneMs = stored?.doneMs;
+  if (savedDoneMs === undefined) saved.doneMs = cues.at(-1)?.endMs ?? 0;
+  return { saved, cues, gaps, ...(savedDoneMs !== undefined && { savedDoneMs }) };
 }
 
 export function writeTranscriptFile(folder: string, path: string, data: string): SnapshotFile {
@@ -117,9 +118,9 @@ export function readForResume<T extends { unreadable: boolean; pending: Range[];
   }
   states.delete(meetingId);
   const loaded = load(meetingId, files);
+  const trimTo = files.savedDoneMs ?? 0;
   loaded.pending = state.pending.reduce(
-    (pending, range) =>
-      addRange(pending, { ...range, fromMs: Math.max(range.fromMs, loaded.doneMs) }),
+    (pending, range) => addRange(pending, { ...range, fromMs: Math.max(range.fromMs, trimTo) }),
     loaded.pending,
   );
   return loaded;
