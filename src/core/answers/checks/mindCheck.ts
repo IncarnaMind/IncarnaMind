@@ -126,7 +126,7 @@ import {
   resolveWorkbookBasisFromBlocks,
   sheetSaidOf,
 } from "./standing";
-import { unitsGiven } from "./unitLinesAbove";
+import { unitsCacheFor, unitsGiven } from "./unitLinesAbove";
 import type { MindCheckScope, VerifyOptions } from "./verify";
 import { createTableCache, type TableCache, tableClaim } from "./verifyTables";
 import { widerRun } from "./widerRun";
@@ -917,7 +917,10 @@ export function createMindCheck(options: MindCheckOptions) {
       const said = framed ?? row ?? own;
       mark.judgedWith = framed
         ? { file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache) }
-        : { framing: framing(sentence.element), ...unitsGiven(sentence, said.claim) };
+        : {
+            framing: framing(sentence.element),
+            ...unitsGiven(sentence, said.claim, unitsCacheFor(tableCache)),
+          };
       // A row is asked whole, in words that aren't the sentence's.
       const whole = said.claim !== own.claim;
       return {

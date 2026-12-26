@@ -39,6 +39,27 @@ export function unitsCacheFor(tableCache: TableCache): UnitLinesCache {
   return cache;
 }
 
+const LIST_NODES = new Set(["bulletList", "orderedList", "taskList"]);
+const LIST_ITEMS = new Set(["listItem", "taskItem"]);
+
+function collectBlockUnits(
+  node: Y.XmlElement,
+  hidden: (el: Y.XmlElement) => boolean,
+  isGiven: boolean,
+  out: string[],
+): void {
+  if (hidden(node) || node.nodeName === "heading" || LIST_NODES.has(node.nodeName)) return;
+  if (LIST_ITEMS.has(node.nodeName)) {
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlElement) collectBlockUnits(child, hidden, isGiven, out);
+    }
+    return;
+  }
+  if (!saysOfText(node)) return;
+  const text = plainWords(node, isGiven).trim();
+  if (statesUnitOrScale(text)) out.push(text);
+}
+
 function unitLinesBefore(
   anchor: Y.XmlElement,
   isGiven: boolean,
@@ -65,10 +86,9 @@ function unitLinesBefore(
     const prev = chain[i];
     const next = chain[i - 1];
     if (!prev || !next) continue;
-    if (saysOfText(prev) && !hidden(prev)) {
-      const text = plainWords(prev, isGiven).trim();
-      if (statesUnitOrScale(text)) current = [...current, text];
-    }
+    const found: string[] = [];
+    collectBlockUnits(prev, hidden, isGiven, found);
+    if (found.length > 0) current = [...current, ...found];
     cache.set(next, current);
   }
   if (!cache.has(anchor)) cache.set(anchor, current);
@@ -77,7 +97,8 @@ function unitLinesBefore(
 
 /**
  * Unit or scale lines standing above `place` in its own section (or before it in a headingless
- * Note/file), in top-to-bottom order. Includes earlier sentences in the same paragraph.
+ * Note/file), in top-to-bottom order. Includes earlier items in the same list and earlier
+ * sentences in the same paragraph.
  */
 export function ownSectionUnitLines(
   place: { element: Y.XmlElement; from?: number },
@@ -87,8 +108,25 @@ export function ownSectionUnitLines(
   if (isFootnote(place.element)) return EMPTY;
   const block = outsideTable(place.element);
   if (block.nodeName === "heading") return EMPTY;
-  const anchor = outerListOf(block) ?? block;
-  const before = unitLinesBefore(anchor, isGiven, cache);
+  const outer = outerListOf(block);
+  const anchor = outer ?? block;
+  let before = unitLinesBefore(anchor, isGiven, cache);
+  if (outer) {
+    const steps: Y.XmlElement[] = [];
+    for (
+      let at: Y.XmlElement | null = block;
+      at && at !== outer;
+      at = at.parent instanceof Y.XmlElement ? at.parent : null
+    ) {
+      steps.push(at);
+    }
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const step = steps[i];
+      if (!step) continue;
+      const inner = unitLinesBefore(step, isGiven, cache);
+      if (inner.length > 0) before = before.length > 0 ? [...before, ...inner] : inner;
+    }
+  }
   if (place.from === undefined || place.from <= 0) return before;
   const extra: string[] = [];
   const read = readTextOf(place.element);
@@ -168,5 +206,16 @@ export const watchJudgedWith = (
   units?: string,
 ): { judgedWith: JudgedWith } | Record<string, never> =>
   framing !== undefined ? { judgedWith: { framing, ...(units && { units }) } } : {};
+
+/** Per-pass reader pairing a Note sentence's `framing` with its own-section `units` digest. */
+export function framedUnitsReader(
+  framing: (element: Y.XmlElement) => string,
+): (sentence: Pick<SelectedSentence, "element" | "from" | "text" | "figures">) => JudgedWith {
+  const cache = unitLinesCache();
+  return (sentence) => ({
+    framing: framing(sentence.element),
+    ...unitsGiven(sentence, undefined, cache),
+  });
+}
 
 export { hasFigure };

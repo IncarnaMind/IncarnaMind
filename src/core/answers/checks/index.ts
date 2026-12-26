@@ -174,7 +174,7 @@ import {
 } from "./sentences";
 import { framingReader } from "./standing";
 import { createTextEnds } from "./textEnds";
-import { unitsGiven } from "./unitLinesAbove";
+import { framedUnitsReader } from "./unitLinesAbove";
 import { createUnreadRefresh } from "./unreadRefresh";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
@@ -1197,7 +1197,7 @@ export function createChecks(given: ChecksOptions) {
     prepared: PreparedChatModel,
     scope: ClaimCheckScope,
     startedAt: string,
-    framing: string,
+    judgedWith: ClaimCheckAttributes["judgedWith"],
   ) {
     const priorOwners = markedSentences(blocks).filter(
       (each) =>
@@ -1216,7 +1216,7 @@ export function createChecks(given: ChecksOptions) {
       ...askedIn(sentence),
       scope: owner?.check?.scope ?? scope,
       checkedAt: startedAt,
-      judgedWith: { framing, ...unitsGiven(sentence) },
+      judgedWith,
     });
     const priorFigures =
       allMarks(blocks).find(
@@ -1350,7 +1350,7 @@ export function createChecks(given: ChecksOptions) {
       if (!again.ok) return [];
       waiting = again.waiting;
       const owner = input.part ? partOwner(blocks, input.part) : null;
-      const framing = framingReader(titleOf(mindId));
+      const judged = framedUnitsReader(framingReader(titleOf(mindId)));
       const marked = again.sentences.flatMap((sentence) => {
         if (
           owner &&
@@ -1369,7 +1369,7 @@ export function createChecks(given: ChecksOptions) {
           ready.prepared,
           scope,
           startedAt,
-          framing(sentence.element),
+          judged(sentence),
         );
         markSentence(sentence.element, sentence.from, sentence.to, started.pending);
         if (input.part) removeOpinion(blocks, input.part.id);

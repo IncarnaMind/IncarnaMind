@@ -294,6 +294,71 @@ describe("Verdicts that outlive their basis", () => {
       }
     }, 60_000);
 
+    // protects=editing a unit statement in an earlier bullet list item invalidates a figure-bearing item below it in the same list; fails_when=scanning only before the outer list misses unit statements inside the list
+    it("invalidates a figure sentence in a list when an earlier item's unit statement changes", async () => {
+      const sources = await createSourceFolder();
+      const { core } = await startWithChecks({
+        [CLAIM]: verdict("supported", { quote: "North berth revenue was 450 thousand." }),
+        [NON_FIGURE]: verdict("supported", { quote: "The harbour is open all year." }),
+      });
+      try {
+        await addAndProcess(core, [
+          await writeSourceFile(
+            sources,
+            "Harbour.txt",
+            "North berth revenue was 450 thousand. The harbour is open all year.\n",
+          ),
+        ]);
+        const mind = await core.createMind({ title: "List Units Note" });
+        const client = await connectToMind(core, mind.id);
+        const fragment = client.doc.getXmlFragment(MIND_CONTENT_FIELD);
+        client.doc.transact(() => {
+          fragment.delete(0, fragment.length);
+          const list = new Y.XmlElement("bulletList");
+          fragment.insert(0, [list]);
+          for (const line of ["All amounts below are in USD thousands.", CLAIM, NON_FIGURE]) {
+            const item = new Y.XmlElement("listItem");
+            const p = new Y.XmlElement("paragraph");
+            p.setAttribute("id", crypto.randomUUID());
+            p.insert(0, [new Y.XmlText(line)]);
+            item.insert(0, [p]);
+            list.insert(list.length, [item]);
+          }
+        });
+        await client.settled();
+
+        const checked = await core.checkMind({
+          requestId: crypto.randomUUID(),
+          mindId: mind.id,
+          mode: "all",
+        });
+        expect(checked.kind).toBe("checked");
+        expect(await shownStates(core, mind.id)).toMatchObject({
+          [CLAIM]: "supported",
+          [NON_FIGURE]: "supported",
+        });
+
+        retype(
+          client,
+          "paragraph",
+          "All amounts below are in USD thousands.",
+          "All amounts below are in USD millions.",
+        );
+        await client.settled();
+
+        const afterEdit = await liveMarkReasons(core, mind.id);
+        expect(afterEdit.find((r) => r.text === CLAIM)).toMatchObject({
+          state: "needs-recheck",
+          why: "context",
+        });
+        expect(afterEdit.find((r) => r.text === NON_FIGURE)).toMatchObject({
+          state: "supported",
+        });
+      } finally {
+        await core.close();
+      }
+    }, 30_000);
+
     // protects=inserting a unit/scale line above a figure sentence checked with none invalidates the figure sentence without touching non-figure sentences; fails_when=adding a scale header above checked bare digits leaves them Supported
     it("invalidates a figure sentence when a unit line is added above it", async () => {
       const sources = await createSourceFolder();

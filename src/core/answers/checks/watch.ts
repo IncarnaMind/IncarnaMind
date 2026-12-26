@@ -76,7 +76,7 @@ import {
   updateCheck,
 } from "./sentences";
 import { framingReader } from "./standing";
-import { matchSentenceOccurrence, unitsGiven, watchJudgedWith } from "./unitLinesAbove";
+import * as unitLines from "./unitLinesAbove";
 
 const ACTION = "contradiction-watch";
 
@@ -262,14 +262,14 @@ export function createContradictionWatch(options: WatchOptions) {
       };
     });
     if (!read.ok) return { kind: read.reason };
-    const { cited } = read;
-    if (cited.length === 0) return { kind: "nothing" };
+    if (read.cited.length === 0) return { kind: "nothing" };
     if (folderId === null) return { kind: "no-folder" };
     const inFolder = options.folderDocuments(folderId);
     if (options.searchableCount(options.evidenceScope(mindId, inFolder, []).documentIds) === 0) {
       return { kind: "no-documents", folderId };
     }
-    const claims = cited.flatMap((sentence): Claim[] => {
+    const units = unitLines.unitLinesCache();
+    const claims = read.cited.flatMap((sentence): Claim[] => {
       const citedIds = [
         ...new Set(sentence.cited.flatMap((e) => (e.documentId ? [e.documentId] : []))),
       ];
@@ -286,7 +286,7 @@ export function createContradictionWatch(options: WatchOptions) {
           ...(checkText(sentence).figures && { figures: checkText(sentence).figures }),
           ...(sentence.projection && { said: sentence.projection.said }),
           framing: read.framings.get(sentence),
-          ...unitsGiven(sentence, sentence.projection?.said),
+          ...unitLines.unitsGiven(sentence, sentence.projection?.said, units),
         },
       ];
     });
@@ -312,17 +312,17 @@ export function createContradictionWatch(options: WatchOptions) {
   ) {
     const asked = askedAt(claim);
     const asWords = askedWith(claim.text, claim.said);
-    const key = JSON.stringify([mindId, claim.blockId, claim.occurrence, claim.text]);
-    if ((landed.get(key) ?? -1) > (asked ?? since)) return false;
     const at = options.now().toISOString();
-    const kept = content.edit(mindId, (blocks) => {
-      const sentence = matchSentenceOccurrence(
+    const key = content.edit(mindId, (blocks) => {
+      const sentence = unitLines.matchSentenceOccurrence(
         everySentence(blocks),
         claim.blockId,
         claim.occurrence,
         (each) => askedOf(asWords, each),
       );
-      if (!sentence) return false;
+      if (!sentence) return null;
+      const matched = JSON.stringify([mindId, claim.blockId, sentence.occurrence, claim.text]);
+      if ((landed.get(matched) ?? -1) > (asked ?? since)) return null;
       if (result.verdict === "not-checked") {
         const marked = markedSentences(blocks).find(
           ({ element, from, to, check }) =>
@@ -335,12 +335,12 @@ export function createContradictionWatch(options: WatchOptions) {
           updateCheck(blocks, marked.check.id, (check) =>
             options.withResult(check, result, at, blocks, mindId, claim.text),
           );
-        return Boolean(marked);
+        return marked ? matched : null;
       }
       if (result.verdict !== "contradicted") {
         if (!viewKept(sentence))
           unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
-        return true;
+        return matched;
       }
       const pending = checkingMark({
         id: randomUUID(),
@@ -351,16 +351,16 @@ export function createContradictionWatch(options: WatchOptions) {
         ...asWords,
         scope: { folderId, widened: false },
         checkedAt: at,
-        ...watchJudgedWith(claim.framing, claim.units),
+        ...unitLines.watchJudgedWith(claim.framing, claim.units),
       });
       landResult(sentence, options.withResult(pending, result, at, blocks, mindId, claim.text));
-      return true;
+      return matched;
     });
-    if (kept) {
+    if (key) {
       if (asked !== undefined) landed.set(key, asked);
       options.retainEvidence(mindId);
     }
-    return kept;
+    return Boolean(key);
   }
 
   /** Checks the claims, writing each result as it comes; `concurrency` at a time. */

@@ -65,7 +65,7 @@ export function contextReader(
       !perCellWorkbook && !verification?.slides && hasFigure(row || line.text)
         ? ownSectionUnitLines(line, true, units).filter((unit) => !aboveLines.includes(unit))
         : [];
-    const withUnits = [...extraUnits, above].filter(Boolean).join("\n");
+    const withUnits = [above, ...extraUnits].filter(Boolean).join("\n");
     const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row));
     const nextAbove = !withUnits.endsWith(question)
       ? [withUnits, question].filter(Boolean).join("\n")
