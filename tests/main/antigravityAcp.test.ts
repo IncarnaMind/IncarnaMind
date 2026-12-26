@@ -17,6 +17,7 @@ import {
   type NoteTurnEvent,
 } from "../../src/core/api";
 import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
+import * as agentCommand from "../../src/main/agentCommand";
 import {
   antigravityStatus,
   antigravityVersion,
@@ -82,6 +83,16 @@ const DUMMY_SERVER: AgentLaunch = {
 };
 
 describe("Antigravity CLI detection, version floor, and ACP v1 probe", () => {
+  it("says it is unknown when its version gives no answer", async () => {
+    const stopped = vi.spyOn(agentCommand, "short").mockResolvedValue({ kind: "no-answer" });
+    try {
+      expect(await antigravityStatus(join(tmpdir(), "agy"))).toEqual({
+        status: { kind: "unknown" },
+      });
+    } finally {
+      stopped.mockRestore();
+    }
+  });
   it("accepts 1.5.20+ with working ACP initialize, rejects older/prerelease/malformed, and requires an absolute path", async () => {
     const dir = await makeTempDir("incarnamind-agy-probe-");
     const good = await writeFakeCli(

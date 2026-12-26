@@ -20,9 +20,10 @@ import {
   defaultAcpFailure,
   deleteAcpSessions,
   missingAcpSession,
-  probeAcp,
+  probeAcpResult,
   runAcpConversation,
 } from "../../src/main/acpAdapter";
+import { probeAcp } from "../../src/main/acpProbe";
 import { KIMI_ACP_PROGRAM } from "../../src/main/kimiAcp";
 import {
   isMissingOpenCodeSession,
@@ -80,6 +81,7 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.method === "initialize") {
+    if (mode === "probe-no-answer") return;
     const agentCapabilities =
       mode === "resume-and-load"
         ? { loadSession: true, sessionCapabilities: { resume: {} } }
@@ -422,6 +424,16 @@ afterEach(async () => {
 });
 
 describe("general ACP adapter (#4049)", () => {
+  it("distinguishes an ACP handshake that did not answer from an unsupported reply", async () => {
+    const result = await probeAcpResult({
+      agent: "GenericAcp",
+      path: "generic-acp",
+      args: ["--acp"],
+      env: { FAKE_ACP_MODE: "probe-no-answer" },
+      timeoutMs: 500,
+    });
+    expect(result).toBe("no-answer");
+  });
   // protects=the general ACP adapter drives a non-OpenCode program using its own args, env and session/new mcpServers without OpenCode settings; fails_when=OpenCode env vars leak or session/new omits program mcpServers
   it("runs a generic ACP program with per-session mcpServers and custom args/env", async () => {
     const kept: string[] = [];

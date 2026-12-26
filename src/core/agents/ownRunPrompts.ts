@@ -83,6 +83,7 @@ export const WHOLE_NOTE_INSTRUCTIONS = [
 /** Endings no further run gets past, and so the first the User is told of. */
 const HALTING_FAILURES: readonly OwnAiFailure[] = [
   "signed-out",
+  "no-answer",
   "billing",
   "org-plan-off",
   "plan-limit",

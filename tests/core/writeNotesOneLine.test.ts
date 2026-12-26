@@ -338,11 +338,17 @@ describe("a press no AI can take by its link says why (#4319)", { timeout: 60_00
     expect(await meeting.lines()).toEqual([]);
   });
 
-  test("a request the User typed still goes by the link with no AI to take it there", async () => {
+  test("a request the User typed says why when no AI can take it by the link", async () => {
     const own = program();
     const meeting = await stoppedMeeting(own);
     await meeting.inAppOnly();
     own.state.status = { kind: "settings-unreadable" };
-    expect(await meeting.ask("Add the owners to each point")).toMatchObject({ kind: "link" });
+    expect(await meeting.ask("Add the owners to each point")).toMatchObject({
+      kind: "problem",
+      problem: "settings-unreadable",
+    });
+    expect(await meeting.lines()).toEqual([
+      ["Add the owners to each point", "unsent", "settings-unreadable"],
+    ]);
   });
 });

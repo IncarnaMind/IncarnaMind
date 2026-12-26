@@ -2327,10 +2327,10 @@ export interface AcpProbeOptions {
  * Verifies that an ACP command is present and answers ACP v1 `initialize` with no model call and
  * no session created.
  */
-export async function probeAcp(options: AcpProbeOptions): Promise<boolean> {
+export async function probeAcpResult(options: AcpProbeOptions) {
   const timeout = AbortSignal.timeout(options.timeoutMs ?? PROBE_MS);
   const combined = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  if (combined.aborted) return false;
+  if (combined.aborted) return "no-answer";
   let child: Awaited<ReturnType<typeof processes.spawn>>;
   try {
     child = await processes.spawn(options.path, [...options.args], {
@@ -2339,12 +2339,12 @@ export async function probeAcp(options: AcpProbeOptions): Promise<boolean> {
       processGroup: true,
     });
   } catch {
-    return false;
+    return "no-answer";
   }
   const closed = new Promise((resolve) => child.once("close", resolve));
   const tree = wholeTree(child, closed, options.notedProcesses);
   try {
-    return await readJsonLines<boolean>(child, {
+    const ready = await readJsonLines<boolean>(child, {
       agent: options.agent,
       signal: combined,
       end: () => tree.end(),
@@ -2370,8 +2370,11 @@ export async function probeAcp(options: AcpProbeOptions): Promise<boolean> {
         return object(message.result).protocolVersion === 1;
       },
     });
-  } catch {
-    return false;
+    return ready ? "ready" : "unsupported";
+  } catch (error) {
+    return error instanceof UnreadableLineError || (child.exitCode !== null && child.exitCode !== 0)
+      ? "unsupported"
+      : "no-answer";
   }
 }
 

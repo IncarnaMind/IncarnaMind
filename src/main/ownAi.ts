@@ -1000,6 +1000,7 @@ export function createOwnAi({
         : "";
     if (version === "") {
       const checked = await opencodeVersion(path, request.signal);
+      if (checked.kind === "no-answer") return { kind: "failed", reason: "no-answer" };
       if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
       version = checked.version;
       opencodeVersionId = currentId;
@@ -1716,6 +1717,7 @@ export function createOwnAi({
         const ver = await opencodeVersion(path);
         if (warm.signal?.aborted) return { kind: "unsupported" };
         if (ver.kind === "absent") return { kind: "missing" };
+        if (ver.kind === "no-answer") return { kind: "unknown" };
         if (ver.kind === "unsupported") return { kind: "unsupported" };
         const prewarmCwd = await ensurePrewarmCwd();
         if (warm.signal?.aborted) return { kind: "unsupported" };

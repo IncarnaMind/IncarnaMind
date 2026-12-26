@@ -15,7 +15,7 @@ import type { NoteTurn } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
 import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
-import { askFirstAgent, useReadAgentsToAsk } from "../../askYourAi";
+import { askNoteByLink, useReadAgentsToAsk } from "../../askYourAi";
 import { clearFieldUndoPending, hasFieldUndoPending } from "../../commands/edit";
 import { readMindHandle } from "../../commands/handles";
 import { pressesKeys, pressesShortcut } from "../../commands/keymap";
@@ -343,11 +343,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
         },
       );
       if (went === "problem" || went === "busy") giveBack();
-      if (
-        went === "link" &&
-        (await askFirstAgent(targetMindId, { kind: "question", text: typed })) !== "asked"
-      )
-        giveBack();
+      if (went === "link" && (await askNoteByLink(targetMindId, typed)) !== "asked") giveBack();
       // It shows in the conversation as sent, waiting for the AI to take it; if the User
       // sent from an open conversation and folded it before the core answered, keep it folded.
       if (went === "sent" && !wasOpen) setColumnOpen(true);

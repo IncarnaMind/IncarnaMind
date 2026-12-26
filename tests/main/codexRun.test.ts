@@ -28,7 +28,8 @@ import {
   createRequestTraceChannel,
   type RequestTraceChannel,
 } from "../../src/core/agents/requestTrace";
-import { sweepCodexRuns } from "../../src/main/codex";
+import * as agentCommand from "../../src/main/agentCommand";
+import { codexStatus, sweepCodexRuns } from "../../src/main/codex";
 import {
   isCustomProviderReady,
   parseProviderAuth,
@@ -175,6 +176,57 @@ const value = (args: string[], key: string) =>
 const execOf = () => starts.find((start) => start.args[0] === "exec");
 
 describe("a check run on the User's own Codex (#3639)", () => {
+  it("says the preflight did not answer, then runs the same check when it answers", async () => {
+    const actual = agentCommand.short;
+    const shortened = vi.spyOn(agentCommand, "short").mockImplementation((command, args, options) =>
+      actual(command, args, {
+        ...options,
+        ...(args[1] === "prompt-input" && { timeoutMs: 500 }),
+      }),
+    );
+    onTestFinished(() => shortened.mockRestore());
+    await mode("slow-preflight");
+    const held = vi.fn();
+    await expect(
+      run(undefined, undefined, {}, undefined, { text: "Rules", held }),
+    ).resolves.toEqual({
+      kind: "failed",
+      reason: "no-answer",
+    });
+    expect(execOf()).toBeUndefined();
+    expect(starts.filter((start) => start.args[1] === "prompt-input")).toHaveLength(1);
+    expect(held).not.toHaveBeenCalled();
+    await mode("check");
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    expect(execOf()).toBeDefined();
+  });
+
+  it.each(["version", "login"])("says it is unknown when %s gives no answer", async (step) => {
+    const actual = agentCommand.short;
+    const shortened = vi
+      .spyOn(agentCommand, "short")
+      .mockImplementation((command, args, options) =>
+        (step === "version" && args[0] === "--version") || (step === "login" && args[0] === "login")
+          ? Promise.resolve({ kind: "no-answer" })
+          : actual(command, args, options),
+      );
+    onTestFinished(() => shortened.mockRestore());
+    expect(await codexStatus(join(bin, "codex"))).toEqual({ kind: "unknown" });
+  });
+
+  it("says the catalog did not answer instead of calling Codex unsupported", async () => {
+    const actual = agentCommand.short;
+    const shortened = vi
+      .spyOn(agentCommand, "short")
+      .mockImplementation((command, args, options) =>
+        args[1] === "models"
+          ? Promise.resolve({ kind: "no-answer" })
+          : actual(command, args, options),
+      );
+    onTestFinished(() => shortened.mockRestore());
+    expect(await run()).toEqual({ kind: "failed", reason: "no-answer" });
+    expect(execOf()).toBeUndefined();
+  });
   // protects=the run starts `codex exec` in the User's own Codex folder held to IncarnaMind's server and the check's Tools: no saved session, none of the User's config or rules, a read-only sandbox, approvals never, the catalog turning Codex's own tools off, its databases and logs in the run's folder, the grant only in the environment by name, no line break on the command line (Windows' cmd.exe cuts at one); and everything of the run goes with its folder; fails_when=a flag that holds Codex to the Tools is missing, the grant or a line break is on the command line, the User's Codex folder is replaced, or the run's folder is left behind
   it("runs codex exec held to the check's Tools, after a preflight, leaving nothing behind", async () => {
     let told = 0;

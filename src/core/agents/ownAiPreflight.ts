@@ -12,6 +12,7 @@ import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } fr
 /** Failure reasons that indicate the program's sign-in or binary may have changed. */
 const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "signed-out",
+  "no-answer",
   "billing",
   "org-plan-off",
   "update",

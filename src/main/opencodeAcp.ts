@@ -369,7 +369,10 @@ async function prepareOpenCodeSealedCheck(
     const version = await opencodeVersion(run.path, run.signal, { work, env: isolatedEnv });
     if (version.kind !== "ok") {
       await cleanup();
-      return { kind: "failed", reason: "check-unsupported" };
+      return {
+        kind: "failed",
+        reason: version.kind === "no-answer" ? "no-answer" : "check-unsupported",
+      };
     }
     const scratchReal = await realPathOf(scratch);
     const allowedRoots = scratchReal === scratch ? [scratch] : [scratch, scratchReal];
@@ -435,7 +438,10 @@ async function prepareOpenCodeSealedCheck(
         "OpenCode check stopped: installed OpenCode could not be isolated to a temporary config home.",
       );
       await cleanup();
-      return { kind: "failed", reason: "managed-settings" };
+      return {
+        kind: "failed",
+        reason: isolated === "no-answer" ? "no-answer" : "managed-settings",
+      };
     }
 
     const verified = await verifyOpenCodeSealedPermissions(
@@ -453,7 +459,12 @@ async function prepareOpenCodeSealedCheck(
       await cleanup();
       return {
         kind: "failed",
-        reason: verified === "isolation" ? "isolation" : "check-unsupported",
+        reason:
+          verified === "no-answer"
+            ? "no-answer"
+            : verified === "isolation"
+              ? "isolation"
+              : "check-unsupported",
       };
     }
 

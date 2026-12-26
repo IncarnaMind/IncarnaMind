@@ -13,7 +13,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ALL_SHARED_ID, DATABASE_FILE } from "../../src/core";
-import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import type { OwnAiClient, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { HOSTED_CHECK_SENDS } from "../../src/core/agents";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
@@ -168,6 +168,80 @@ async function setupEnv(files = false) {
     waitForTurns,
   };
 }
+
+describe("a switched-on AI that cannot take a request by a link", () => {
+  it.each([
+    ["codex", { kind: "signed-out" }, "signed-out"],
+    ["codex", { kind: "too-old", found: "0.100.0", lowest: "0.170.0" }, "too-old"],
+    ["opencode", { kind: "unsupported" }, "update"],
+    ["opencode", { kind: "settings-invalid" }, "settings-invalid"],
+    ["opencode", { kind: "settings-unreadable" }, "settings-unreadable"],
+    ["codex", { kind: "missing" }, "unreachable"],
+    ["codex", { kind: "unknown" }, "no-answer"],
+  ] as [OwnAiClient, OwnAiStatus, string][])(
+    "says why %s cannot take the request when %s",
+    async (client, status, problem) => {
+      const { core, note, run } = await setupEnv();
+      await core.setOwnAiProgram(client, true);
+      run.setOnStatus(async () => status);
+      expect(await core.listAgentsToAsk(note.id)).toEqual([]);
+      const result = await core.askInNote({ mindId: note.id, words: "Summarize this." });
+      expect(result).toMatchObject({
+        kind: "problem",
+        problem,
+        ...(status.kind === "too-old" && {
+          versions: { found: status.found, lowest: status.lowest },
+        }),
+      });
+      if (result.kind !== "problem" || !result.conversationId)
+        throw new Error("Missing unsent request");
+      const turns = await core.noteConversation(result.conversationId);
+      expect(turns).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ request: "Summarize this.", outcome: "unsent", problem }),
+        ]),
+      );
+    },
+  );
+
+  it.each([
+    { kind: "signed-out" },
+    { kind: "too-old", found: "0.100.0", lowest: "0.170.0" },
+  ] as OwnAiStatus[])(
+    "sends the same request after the program is ready: %s",
+    async (firstStatus) => {
+      const { core, note, run } = await setupEnv();
+      await core.setOwnAiProgram("codex", true);
+      let status: OwnAiStatus = firstStatus;
+      run.setOnStatus(async () => status);
+      const first = await core.askInNote({ mindId: note.id, words: "Summarize this." });
+      expect(first.kind).toBe("problem");
+      if (first.kind !== "problem" || !first.conversationId || !first.turnId)
+        throw new Error("Missing unsent request");
+      status = { kind: "ready" };
+      const sent = await core.askInNote({
+        mindId: note.id,
+        words: "Summarize this.",
+        conversationId: first.conversationId,
+        replacingTurnId: first.turnId,
+      });
+      expect(sent.kind).toBe("started");
+      await expect.poll(() => run.runs.length).toBe(1);
+    },
+  );
+
+  it("hands the request to an available connected app", async () => {
+    const { core, note, run } = await setupEnv();
+    await core.setAgentsEnabled(true);
+    await core.setUpAgent({ client: "codex", folderIds: [ALL_SHARED_ID], propose: true });
+    await core.setOwnAiProgram("codex", true);
+    run.setOnStatus(async () => ({ kind: "signed-out" }));
+    expect((await core.listAgentsToAsk(note.id)).length).toBeGreaterThan(0);
+    expect(await core.askInNote({ mindId: note.id, words: "Summarize this." })).toEqual({
+      kind: "link",
+    });
+  });
+});
 
 describe("PATH + login-shell PATH presence discovery (Orca model)", () => {
   // protects=cliSearchFolders merges login-shell PATH, process PATH, nvm/version-manager bins, and standard install dirs without duplicates, strips Windows quotes, and discovers a program installed later without restart; fails_when=a program on process PATH or installed after startup goes undetected

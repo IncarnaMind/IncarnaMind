@@ -1506,12 +1506,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(versions && { versions }),
       };
     };
-    /**
-     * Goes by the link, where the AI's own app takes it. A press of Write notes that no AI can be
-     * asked about by its link stays with its reason instead, so it never ends in silence (#4319).
-     */
     const handOver = (reason: NoteTurnProblem): NoteRequestStart => {
-      if (noteAskPurpose.isMeetingNotesPurpose(purpose) && options.linkable?.(mindId) === false) {
+      if (noteAskPurpose.keepUnlinkedProblem(purpose, reason, options.linkable?.(mindId))) {
         return problemPreflight(reason);
       }
       failPreflight(null);
@@ -1610,7 +1606,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         wasPreviouslyKnown: wasPreviouslyKnown(),
         status,
         mode: "ask",
-        hasLink: client === "codex",
+        hasLink: client === "codex" && options.linkable?.(mindId) !== false,
       });
       if (statusDecision.kind === "problem") {
         return problemPreflight(statusDecision.problem, statusDecision.versions);
