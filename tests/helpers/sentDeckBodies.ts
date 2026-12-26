@@ -62,6 +62,17 @@ function bodiesAt(root: XmlElement, { shape, cell }: Place): XmlElement[] {
 
 const paragraphsIn = (body: XmlElement) => descendants(body, "a:p");
 
+/** The shape's box transform (`a:xfrm`), for text boxes whose position or size matters to fit. */
+export function boxAt(xml: string, place: Place): string {
+  if (place.cell) return "";
+  return named(parseXml(xml), place.shape)
+    .map((shape) => {
+      const holder = child(shape, "spPr") ?? child(shape, "grpSpPr") ?? shape;
+      return slice(xml, child(holder, "xfrm"));
+    })
+    .join("");
+}
+
 /** The lines of each copy of a place's text. */
 export function linesAt(xml: string, place: Place): Line[][] {
   return bodiesAt(parseXml(xml), place).map((body) =>

@@ -16,11 +16,17 @@ const RAISED_WHOLE = new Set(["f", "rad", "sSup", "sSubSup"]);
 
 const SCRIPTS = new Set(["sSup", "sSub", "sSubSup", "limLow", "limUpp"]);
 
+/** What hides a run inside an equation (./wordHidden): its words go into `hidden`, not the text. */
+export interface MathTextOptions {
+  hides?: (rPr: XmlElement | undefined) => boolean;
+  hidden?: string[];
+}
+
 /** The parts of a line of an equation, a raised or lowered one kept apart from the letter after it. */
-const joined = (element: XmlElement): { line: string; last: string } =>
+const joined = (element: XmlElement, options?: MathTextOptions): { line: string; last: string } =>
   elements(element).reduce(
     ({ line }, part, at, all) => {
-      const text = mathText(part);
+      const text = mathText(part, options);
       const scripted = SCRIPTS.has(local(all[at - 1]?.name ?? ""));
       const apart = scripted && /[\p{L}\p{N}]$/u.test(line) && /^[\p{L}\p{N}]/u.test(text);
       return { line: apart ? `${line} ${text}` : line + text, last: text };
@@ -28,15 +34,15 @@ const joined = (element: XmlElement): { line: string; last: string } =>
     { line: "", last: "" },
   );
 
-export function mathText(element: XmlElement): string {
+export function mathText(element: XmlElement, options?: MathTextOptions): string {
   const part = (name: string) => {
     const found = child(element, name);
-    return found ? mathText(found).trim() : "";
+    return found ? mathText(found, options).trim() : "";
   };
   const parts = (of: XmlElement, name: string) =>
     elements(of)
       .filter((each) => local(each.name) === name)
-      .map((each) => mathText(each).trim());
+      .map((each) => mathText(each, options).trim());
   const property = (properties: string, name: string, usual: string) => {
     const found = child(child(element, properties) ?? element, name);
     return found ? (found.attrs["m:val"] ?? "") : usual;
@@ -44,10 +50,10 @@ export function mathText(element: XmlElement): string {
   const base = () => {
     const set = child(element, "e");
     if (!set) return "";
-    const { line, last } = joined(set);
+    const { line, last } = joined(set, options);
     const text = line.trim();
     const whole = last.trim();
-    if (!RAISED_WHOLE.has(local(elements(set).at(-1)?.name ?? ""))) return text;
+    if (!whole || !RAISED_WHOLE.has(local(elements(set).at(-1)?.name ?? ""))) return text;
     return `${text.slice(0, text.length - whole.length)}(${whole})`;
   };
   const raised = (text: string) => (text ? `^${grouped(text)}` : "");
@@ -59,6 +65,14 @@ export function mathText(element: XmlElement): string {
     case "del":
     case "moveFrom":
       return "";
+    case "r": {
+      if (options?.hides?.(child(element, "w:rPr"))) {
+        const words = mathText(element);
+        if (words.trim()) options.hidden?.push(words);
+        return "";
+      }
+      return joined(element, options).line;
+    }
     case "t":
       return textOf(element).replace(MATH_LETTERS, (letter) => letter.normalize("NFKC"));
     case "sSup":
@@ -73,31 +87,61 @@ export function mathText(element: XmlElement): string {
       return `${part("e")}${lowered(part("lim"))}`;
     case "limUpp":
       return `${part("e")}${raised(part("lim"))}`;
-    case "f":
-      return `${grouped(part("num"))}/${grouped(part("den"))}`;
-    case "rad":
-      return `${raised(part("deg"))}√${grouped(part("e"))}`;
-    case "nary":
-      return `${property("m:naryPr", "m:chr", "∫")}${lowered(part("sub"))}${raised(part("sup"))} ${part("e")}`;
-    case "func":
-      return `${part("fName")} ${part("e")}`;
-    case "acc":
-      return `${grouped(part("e"))}${property("m:accPr", "m:chr", "\u0302")}`;
-    case "bar":
-      return `${grouped(part("e"))}${property("m:barPr", "m:pos", "bot") === "top" ? "\u0305" : "\u0332"}`;
-    case "d":
-      return `${property("m:dPr", "m:begChr", "(")}${parts(element, "e").join(
-        property("m:dPr", "m:sepChr", "|"),
-      )}${property("m:dPr", "m:endChr", ")")}`;
-    case "m":
-      return elements(element)
+    case "f": {
+      const num = part("num");
+      const den = part("den");
+      return !num && !den ? "" : `${grouped(num)}/${grouped(den)}`;
+    }
+    case "rad": {
+      const deg = part("deg");
+      const body = part("e");
+      return !deg && !body ? "" : `${raised(deg)}√${grouped(body)}`;
+    }
+    case "nary": {
+      const sub = part("sub");
+      const sup = part("sup");
+      const body = part("e");
+      return !sub && !sup && !body
+        ? ""
+        : `${property("m:naryPr", "m:chr", "∫")}${lowered(sub)}${raised(sup)} ${body}`;
+    }
+    case "func": {
+      const fn = part("fName");
+      const body = part("e");
+      return !fn && !body ? "" : `${fn} ${body}`;
+    }
+    case "acc": {
+      const body = part("e");
+      return body ? `${grouped(body)}${property("m:accPr", "m:chr", "\u0302")}` : "";
+    }
+    case "bar": {
+      const body = part("e");
+      return body
+        ? `${grouped(body)}${property("m:barPr", "m:pos", "bot") === "top" ? "\u0305" : "\u0332"}`
+        : "";
+    }
+    case "d": {
+      const items = parts(element, "e");
+      return items.some(Boolean)
+        ? `${property("m:dPr", "m:begChr", "(")}${items.join(
+            property("m:dPr", "m:sepChr", "|"),
+          )}${property("m:dPr", "m:endChr", ")")}`
+        : "";
+    }
+    case "m": {
+      const rows = elements(element)
         .filter((each) => local(each.name) === "mr")
-        .map((row) => parts(row, "e").join(", "))
-        .join("; ");
-    case "eqArr":
+        .map((row) => parts(row, "e"));
+      return rows.some((row) => row.some(Boolean))
+        ? rows.map((row) => row.join(", ")).join("; ")
+        : "";
+    }
+    case "eqArr": {
+      const items = parts(element, "e");
       // Its "&" only align the lines.
-      return parts(element, "e").join("; ").replaceAll("&", "");
+      return items.some(Boolean) ? items.join("; ").replaceAll("&", "") : "";
+    }
     default:
-      return joined(element).line;
+      return joined(element, options).line;
   }
 }

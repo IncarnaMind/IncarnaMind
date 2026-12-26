@@ -73,6 +73,7 @@ import {
 } from "../shared/markKeys";
 import { cutTitle } from "../shared/naming";
 import { type NumberingScheme, nextNumbers } from "../shared/numbering";
+import { type OmittedColumnCells, omittedColumnCells } from "../shared/omittedColumns";
 import {
   readParagraphFormat,
   readTextColor,
@@ -902,15 +903,17 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
       return [{ kind: "toc" }];
     case NOTE_TAB_NODE:
       return [{ kind: "tab", title: stringAttribute(element, NOTE_TAB_TITLE_ATTRIBUTE).trim() }];
-    case "table":
+    case "table": {
+      const omitted = omittedColumnCells(element, (ref) => !pendingOf(ref, options.review));
       return [
         tableBlock(
           element,
-          readTable(element, options),
+          readTable(element, options, omitted),
           options.wordLook,
-          (part) => changeOf(part, options) !== null,
+          (part) => !omitted.dropped.has(part) && changeOf(part, options) !== null,
         ),
       ];
+    }
     case COMPARISON_TABLE_NODE: {
       const { rows, widths } = readComparison(element, options);
       return [{ kind: "table", rows, ...(widths && { widths }) }];
@@ -951,7 +954,11 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
   }
 }
 
-function readTable(table: Y.XmlElement, options: ReadOptions): TableCell[][] {
+function readTable(
+  table: Y.XmlElement,
+  options: ReadOptions,
+  omitted: OmittedColumnCells,
+): TableCell[][] {
   const rows: TableCell[][] = [];
   const span = (cell: Y.XmlElement, name: string) =>
     Math.max(Math.trunc(Number(cell.getAttribute(name))) || 1, 1);
@@ -961,14 +968,14 @@ function readTable(table: Y.XmlElement, options: ReadOptions): TableCell[][] {
     if (!rowChange) continue;
     const cells: TableCell[] = [];
     for (const cell of row.toArray()) {
-      if (!(cell instanceof Y.XmlElement)) continue;
+      if (!(cell instanceof Y.XmlElement) || omitted.dropped.has(cell)) continue;
       const cellChange = changeOf(cell, options);
       if (!cellChange) continue;
       const change = { ...rowChange, ...cellChange };
       const align = cell.getAttribute("align");
       cells.push({
         header: cell.nodeName === "tableHeader",
-        colspan: span(cell, "colspan"),
+        colspan: span(cell, "colspan") - (omitted.narrowed.get(cell) ?? 0),
         rowspan: span(cell, "rowspan"),
         align: align === "left" || align === "center" || align === "right" ? align : null,
         content: readChildren(cell.toArray(), options).map((each) => ({ ...change, ...each })),

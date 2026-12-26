@@ -93,7 +93,7 @@ import {
   rebuiltTableProperties,
   sameTableShape,
 } from "./tableSize";
-import { withWordChanges } from "./wholeChanges";
+import { waitingWordChangesOf, withWordChanges } from "./wholeChanges";
 
 export interface DocumentPatchInput {
   base: WordDocument;
@@ -211,6 +211,7 @@ export class DocumentPatch {
   private readonly forced = new Set<XmlElement>();
   /** New paragraphs' characters that Enter carried out of an imported paragraph (`carry`). */
   private readonly carried = new Map<Counterpart, (Token | null)[]>();
+  private readonly waitingWordChanges: ReadonlySet<string>;
   private readonly math: MathCatalog;
 
   constructor(private readonly input: DocumentPatchInput) {
@@ -268,6 +269,7 @@ export class DocumentPatch {
       for (let at: XmlElement | undefined = element; at; at = this.parents.get(at))
         this.forced.add(at);
     }
+    this.waitingWordChanges = waitingWordChangesOf(this.order, (node) => input.tokensOf(node));
     this.math = new MathCatalog(this.text, this.parents, base, this.based, this.order);
     const { writer, styles } = input;
     this.context = {
@@ -287,6 +289,7 @@ export class DocumentPatch {
       removedHere: (source) => input.plan.leavesDeletion(source),
       mathOrigin: (latex) => this.math.inlineOrigin(latex),
       lookCurrent: input.lookCurrent,
+      waitingWordChanges: this.waitingWordChanges,
     };
   }
 
@@ -412,7 +415,11 @@ export class DocumentPatch {
           continue;
         }
         const tokens = this.tokensOfWritten(counterpart, based ?? null);
-        for (const each of alignTokens(based ? this.baseTokensOf(based) : [], tokens)) {
+        for (const each of alignTokens(
+          based ? this.baseTokensOf(based) : [],
+          tokens,
+          this.waitingWordChanges,
+        )) {
           if (each.step === "delete") continue;
           const token = tokens[each.y] as Token;
           const suggested = waits || each.step === "proposed";

@@ -22,7 +22,9 @@ function inlineText(element: XmlElement): string {
     case "fld":
       return runText(element);
     case "m":
-      return elements(element).map(mathText).join("");
+      return elements(element)
+        .map((each) => mathText(each))
+        .join("");
     case "AlternateContent": {
       const choice = child(element, "mc:Choice");
       return choice ? elements(choice).map(inlineText).join("") : "";

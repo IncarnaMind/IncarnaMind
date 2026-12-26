@@ -135,8 +135,9 @@ import type { PictureProblem } from "./web/pictures";
  * a page's merged cells and the parts of it a reader can open, a PDF's running line kept once, and
  * the rows and tables of its pages stored on their side).
  * 45: #5198 (a Word file's hidden text is left out).
+ * 46: #5198 (hidden runs inside a Word equation are left out too).
  */
-export const PROCESSING_VERSION = 45;
+export const PROCESSING_VERSION = 46;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -223,6 +224,7 @@ export const PROCESSING_VERSION = 45;
  * whole (`keepScannedPdfs`). What reads as it did keeps its Passages, ids and vectors, and a
  * quote follows its place (see ./restate), so only a Passage that reads otherwise is embedded (#5198).
  * Version 45 only Word files' that hide text, which the metadata fill finds and has read again (#5198).
+ * Version 46 only Word files' that hide text (including in equations), read again via metadata fill.
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 44,

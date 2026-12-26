@@ -300,12 +300,16 @@ export type Aligned =
  * (#108) was in it, and is compared; what one the User resolved since took
  * away (`resolvedAway`) is removed without being compared.
  */
-export function alignTokens(base: readonly Token[], current: readonly Token[]): Aligned[] {
+export function alignTokens(
+  base: readonly Token[],
+  current: readonly Token[],
+  stillWaiting?: ReadonlySet<string>,
+): Aligned[] {
   const accepted = current.flatMap((token, index) =>
     token.pending.inserted && !isWordChange(token.pending.inserted) ? [] : [index],
   );
   const now = accepted.map((index) => current[index] as Token);
-  const gone = resolvedAway(base, now);
+  const gone = resolvedAway(base, now, stillWaiting);
   const compared = base.flatMap((_, index) => (gone.has(index) ? [] : [index]));
   const steps = diffTokens(
     compared.map((index) => base[index] as Token),
@@ -358,24 +362,38 @@ interface Resolved {
  * the ways that give it exactly, if any do (`exactly`), else the ways that
  * leave it nearest: all one way, then change by change.
  */
-function resolvedAway(base: readonly Token[], now: readonly Token[]): Set<number> {
+function resolvedAway(
+  base: readonly Token[],
+  now: readonly Token[],
+  stillWaiting?: ReadonlySet<string>,
+): Set<number> {
   const waiting = new Set<string>();
   for (const token of now) {
     for (const each of [token.pending.inserted, token.pending.deleted])
       if (isWordChange(each)) waiting.add(each.id);
   }
-  const changeOf = base.map((token): Resolved | null => {
+  // A change still waiting elsewhere in the Note (moved out by splitting the paragraph, say) was
+  // never resolved here: its base tokens are gone from this paragraph, not accepted.
+  const moved = new Set<number>();
+  const changeOf = base.map((token, index): Resolved | null => {
     const { inserted, deleted } = token.pending;
-    if (isWordChange(inserted) && !waiting.has(inserted.id)) return { id: inserted.id, adds: true };
-    if (isWordChange(deleted) && !waiting.has(deleted.id)) return { id: deleted.id, adds: false };
+    const one = isWordChange(inserted)
+      ? { id: inserted.id, adds: true }
+      : isWordChange(deleted)
+        ? { id: deleted.id, adds: false }
+        : null;
+    if (!one || waiting.has(one.id)) return null;
+    if (!stillWaiting?.has(one.id)) return one;
+    moved.add(index);
     return null;
   });
   const ids = new Set(changeOf.flatMap((change) => (change ? [change.id] : [])));
-  if (ids.size === 0) return new Set();
+  if (ids.size === 0) return moved;
   const keysNow = now.map((token) => token.key);
-  const exact = exactly(base, changeOf, keysNow);
+  const exact = exactly(base, changeOf, keysNow, moved);
   const acceptedIds = exact ?? new Map<string, boolean>();
   const kept = (index: number) => {
+    if (moved.has(index)) return false;
     const change = changeOf[index];
     return !change || change.adds === (acceptedIds.get(change.id) ?? true);
   };
@@ -412,6 +430,7 @@ function exactly(
   base: readonly Token[],
   changeOf: readonly (Resolved | null)[],
   now: readonly string[],
+  moved: ReadonlySet<number>,
 ): Map<string, boolean> | null {
   /** The base in stretches: text no resolved change has, and each change's own. */
   const stretches: { id: string | null; from: number; to: number }[] = [];
@@ -424,6 +443,7 @@ function exactly(
   const matches = (from: number, to: number, accepted: boolean | null, at: number) => {
     let y = at;
     for (let x = from; x < to; x++) {
+      if (moved.has(x)) continue;
       if (accepted !== null && changeOf[x]?.adds !== accepted) continue;
       if (now[y] !== (base[x] as Token).key) return -1;
       y++;
@@ -484,6 +504,8 @@ export interface ParagraphContext {
   mathOrigin?(latex: string): XmlElement | null;
   /** As `DocumentPatchInput.lookCurrent`: if not, text keeps the file's colour, font, size and raise where the Mind has none. */
   lookCurrent: boolean;
+  /** Someone's tracked changes from the file still waiting anywhere in the Note. */
+  waitingWordChanges?: ReadonlySet<string>;
 }
 
 export interface ParagraphInput {
@@ -602,7 +624,7 @@ export function writeParagraph(
   };
 
   // What changed, word by word, as Proposals compare text.
-  const aligned = alignTokens(baseList, current);
+  const aligned = alignTokens(baseList, current, context.waitingWordChanges);
   /** For each current token, the base token it is (equal), or -1 (new). */
   const baseOf = new Array<number>(current.length).fill(-1);
   /** Each new token's child: that of the base token before it in the comparison, else after. */
