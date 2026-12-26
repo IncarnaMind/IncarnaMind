@@ -16,9 +16,10 @@ import { readMindCheck, writeMindCheck } from "../../src/shared/mindCheck";
 import { isRowSkipKey, rowSkipKey } from "../../src/shared/rowResults";
 import { unreadPlacesIn } from "../../src/shared/unreadPlaces";
 import { readVerification, writeVerification } from "../../src/shared/verification";
-import { buildAgentShim } from "../helpers/agents";
+import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
-import { createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { checkingModel } from "../helpers/checks";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { NUMBERING, note, noteMark, paragraph, run, table, wordFile } from "../helpers/word";
@@ -600,4 +601,32 @@ describe("Edit as a note", () => {
     }
     expect(results).toBeGreaterThan(100);
   }, 60_000);
+
+  // protects=#1930: checking the same Word file twice without a connected AI reuses its check target and creates no Note, and opening it as a Note twice opens the first Note; fails_when=a second check or a second Edit as a note makes a second Note
+  test("a file checked twice without an own AI makes no extra Note", async () => {
+    const { core } = await startAgentsCore(
+      checkingModel({ [TRIPS]: { verdict: "supported", quote: TRIPS } }, []),
+    );
+    const files = await createSourceFolder();
+    const [source, report] = await addAndProcess(core, [
+      await writeSourceFile(files, "Facts.md", SOURCE),
+      await writeSourceFile(files, "Report.docx", wordFile({ body: paragraph(TRIPS) })),
+    ]);
+    if (!source || !report) throw new Error("Files weren't added.");
+    const item = { kind: "file", documentId: report.id } as const;
+
+    const first = await core.checkItem({ item });
+    const second = await core.checkItem({ item, again: true });
+    expect(first.kind).toBe("app");
+    expect(second.kind).toBe("app");
+    if (first.kind !== "app" || second.kind !== "app") throw new Error("Expected app checks.");
+    expect(second.targetId).toBe(first.targetId);
+    expect(await core.listMinds()).toHaveLength(0);
+
+    const made = await core.editFileAsNote(item);
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    const again = await core.editFileAsNote(item);
+    expect(again).toMatchObject({ kind: "opened", mind: { id: made.mind.id } });
+    expect(await core.listMinds()).toHaveLength(1);
+  });
 });
