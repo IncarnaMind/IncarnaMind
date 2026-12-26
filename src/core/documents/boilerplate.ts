@@ -127,12 +127,26 @@ const isOnlyNumber = (line: EdgeLine): boolean =>
   (line.counting?.size ?? 0) > 0 && ONLY_NUMBERS.test(line.words);
 
 /** Words and figures alone, so that a title set over two lines reads as its running line does. */
-const wordsAlone = (text: string): string =>
-  ` ${(
-    normaliseText(text)
+export const wordsAlone = (text: string): string => {
+  // At these breaks neither side can join a word or remove the space between them.
+  const parts = text.split(
+    /(?<=[\x21-\x2c\x2e-\x7e\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u2018\u2019\u201c\u201d\u2022\u2026])[ \t\u00a0]*\r?\n[ \t\u00a0]*(?=[\x21-\x2c\x2e-\x7e\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u2018\u2019\u201c\u201d\u2022\u2026])/u,
+  );
+  const comparable = parts.map((part) => {
+    // These characters retain their word boundaries when normalised.
+    const plain =
+      /^[\t\r\n\x20-\x7e\u00a0\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026]*$/u.test(
+        part,
+      ) && !/[-\u2013\u2014][ \t\u00a0]*[\r\n]/u.test(part);
+    return plain ? part : normaliseText(part);
+  });
+  const words =
+    comparable
+      .join(" ")
       .toLowerCase()
-      .match(/[\p{L}\p{N}]+/gu) ?? []
-  ).join(" ")} `;
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
+  return ` ${words.join(" ")} `;
+};
 
 /** The running lines among the lines at the pages' edges. */
 function runningLines(lines: readonly EdgeLine[], needed: number): Set<EdgeLine> {
@@ -247,7 +261,7 @@ export function stripBoilerplate<Page extends PageText>(
   const readOnce = pages.map((): string[] => []);
   const texts = kept.map(({ start, end }, at) => (split[at] ?? []).slice(start, end).join("\n"));
   const midSentence = texts.map((each, at) => stopsMidSentence(each, texts[at + 1] ?? ""));
-  const text = wordsAlone(texts.join("\n"));
+  let text: string | undefined;
   const places = edges.flatMap((own, index) =>
     [...own].flatMap(([at, line]) =>
       running.has(line) ? [{ index, at, said: saidBy(line), line }] : [],
@@ -261,7 +275,10 @@ export function stripBoilerplate<Page extends PageText>(
     const { line, said } = same[0] as (typeof same)[number];
     if (isOnlyNumber(line) || same.some(read)) continue;
     // A figure alone is the page's own, though the same figure stands elsewhere.
-    if (/\p{L}/u.test(said) && text.includes(wordsAlone(said))) continue;
+    if (/\p{L}/u.test(said)) {
+      text ??= wordsAlone(texts.join("\n"));
+      if (text.includes(wordsAlone(said))) continue;
+    }
     const cuts = ({ index, at }: (typeof same)[number]) => {
       const { start = 0 } = kept[index] ?? {};
       const before = at < start ? index - 1 : index;

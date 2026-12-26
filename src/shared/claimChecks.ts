@@ -56,7 +56,7 @@ import { GRANT_LIBRARY_FACTS, isLibraryDocumentId, LIBRARY_FACTS } from "./libra
 import { parseLocation } from "./locations";
 import { missesOfItsOwn } from "./ownMisses";
 import { comparableWords, readRaisedWords, sameWords } from "./raisedWords";
-import { quotedReadsOtherwise } from "./readAlike";
+import { isNotCited, quotedReadsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
 import { linkedPageAdded } from "./savedPages";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
@@ -429,6 +429,7 @@ export type RecheckReason =
   | "edited"
   | "new-version"
   | "document-removed"
+  | "document-not-cited"
   | "scope"
   | "search-scope"
   /** Checked before each of its figures was checked with its own source (#1459). */
@@ -1175,6 +1176,8 @@ export function analysisFigureShown(
     const current = figure.versions?.get(citation.documentId);
     if (figure.versions && current === undefined)
       return { state: "needs-recheck", why: "document-removed" };
+    if (figure.versions && isNotCited(figure.versions, citation.documentId))
+      return { state: "needs-recheck", why: "document-not-cited" };
     if (quotedReadsOtherwise(figure.versions, citation))
       return { state: "needs-recheck", why: "new-version" };
   }

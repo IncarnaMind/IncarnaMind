@@ -20,6 +20,8 @@ export const messages = {
     "The Documents checked support {covered}, not the parts about {uncovered}.",
   "export.comment.sentence.needs-recheck.context":
     "Needs re-check: what stands above it has changed since it was checked.",
+  "export.comment.sentence.needs-recheck.document-not-cited":
+    "Needs re-check: a Document it was checked against is marked Not cited.",
   "export.comment.sentence.needs-recheck.document-removed":
     "Needs re-check: a Document it was checked against was deleted.",
   "export.comment.sentence.needs-recheck.edited": "Needs re-check: changed since it was checked.",
