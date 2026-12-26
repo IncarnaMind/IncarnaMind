@@ -36,7 +36,7 @@
  * (`locate`) takes its Documents with it.
  */
 import { randomUUID } from "node:crypto";
-import { realpathSync, type Stats } from "node:fs";
+import { type BigIntStats, realpathSync } from "node:fs";
 import { realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { nameOnOneLine } from "../../shared/documentNames";
@@ -72,10 +72,12 @@ import {
   pathIn,
   relativePath,
   statFile,
+  statFileBig,
+  statIdentity,
   unknownKindReason,
 } from "./files";
 import { createFolderAccess } from "./folderAccess";
-import { createFolderReach, holdsAny } from "./folderReach";
+import { createFolderReach } from "./folderReach";
 import { vaultRootAbove, walk } from "./folderWalk";
 import {
   entryAt,
@@ -106,6 +108,7 @@ import {
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { createLinkedAgain } from "./linkedAgain";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
+import { locateLinkedFolderOnDisk } from "./locateFolder";
 import { createPassQueue } from "./passQueue";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 
@@ -369,12 +372,21 @@ export function createLibrary(options: LibraryOptions) {
   const foundAt = async (
     path: string,
     kind: DocumentKind,
-    info: Stats,
+    info: BigIntStats,
     owner: LinkedFolderRow | null,
     vaultRoot: string | null = null,
   ): Promise<Found> => {
     const onlineOnly = await isOnlineOnly(options, path, info);
-    return { path, kind, size: info.size, mtimeMs: info.mtimeMs, onlineOnly, owner, vaultRoot };
+    return {
+      path,
+      kind,
+      size: Number(info.size),
+      mtimeMs: Number(info.mtimeMs),
+      onlineOnly,
+      identity: fileIdentity(info),
+      owner,
+      vaultRoot,
+    };
   };
 
   // --- Watching -------------------------------------------------------------
@@ -425,6 +437,7 @@ export function createLibrary(options: LibraryOptions) {
     return row?.linked_folder_id === null && insideDataFolder(row.path) !== null ? row : undefined;
   };
 
+  const customStat = options.stat !== statIdentity;
   /** Which file is at a path on this computer's disks now, or null if it can't be told. */
   const identify = (path: string): Promise<FileIdentity | null> =>
     options.stat(path).then(fileIdentity, () => null);
@@ -492,7 +505,19 @@ export function createLibrary(options: LibraryOptions) {
   ): Promise<boolean> {
     const place = placeOf(row.path, file.owner, file.vaultRoot);
     const placeChanged = placeDiffers(row, place);
-    const unchanged = row.size === file.size && row.file_mtime_ms === file.mtimeMs;
+    const seenIdentity =
+      !file.onlineOnly && row.file_number !== null && file.identity
+        ? customStat
+          ? await identify(row.path)
+          : file.identity
+        : null;
+    if (closed) return true;
+    const identityMoved =
+      row.file_number !== null &&
+      seenIdentity?.number != null &&
+      (row.file_number !== seenIdentity.number || row.file_device !== seenIdentity.device);
+    const unchanged =
+      row.size === file.size && row.file_mtime_ms === file.mtimeMs && !identityMoved;
     const hashedAt = hashedAtMs.get(row.id) ?? Date.parse(row.updated_at);
     const mustHash = !unchanged || (explicitPath && isRacilyClean(file.mtimeMs, hashedAt));
     const cantRead = (why: BlockedWhy) => {
@@ -510,7 +535,10 @@ export function createLibrary(options: LibraryOptions) {
           : null;
       if (closed) return true;
       if (refused) return cantRead(refused);
-      if (file.onlineOnly && row.size === file.size && (unchanged || row.file_mtime_ms === null)) {
+      if (
+        file.onlineOnly &&
+        (file.stub || (row.size === file.size && (unchanged || row.file_mtime_ms === null)))
+      ) {
         blocked.clear(row.path);
       } else if (file.onlineOnly) cantRead("online-only");
       else blocked.clear(row.path);
@@ -1122,7 +1150,7 @@ export function createLibrary(options: LibraryOptions) {
     for (const path of request.all ? [] : request.paths) {
       const kind = kindOf(path);
       if (!kind || ownerOf(path, linked) || singlePaths.has(path) || documentAt(path)) continue;
-      const info = await statFile(path).catch(() => undefined);
+      const info = await statFileBig(path).catch(() => undefined);
       if (info) came.push(foundAt(path, kind, info, null));
     }
     const arrivals = (await Promise.all(came)).filter((file) => !file.onlineOnly);
@@ -1130,9 +1158,9 @@ export function createLibrary(options: LibraryOptions) {
     for (const row of singles) {
       if (known.has(row.path) || ownerOf(row.path, linked)) continue;
       known.set(row.path, row);
-      let info: Awaited<ReturnType<typeof statFile>>;
+      let info: Awaited<ReturnType<typeof statFileBig>>;
       try {
-        info = await statFile(row.path);
+        info = await statFileBig(row.path);
       } catch {
         if (closed) return;
         known.delete(row.path);
@@ -1473,11 +1501,12 @@ export function createLibrary(options: LibraryOptions) {
       let foldersChanged = false;
       db.transaction(() => {
         if (unlinked) linkedAgain.link(unlinked, at);
-        else
+        else {
           db.run(
             `INSERT INTO linked_folders (id, path, created_at, updated_at) VALUES (?, ?, ?, ?)`,
             [id, path, at, at],
           );
+        }
         for (const inner of merged) {
           db.run("UPDATE linked_folders SET deleted_at = ?, updated_at = ? WHERE id = ?", [
             at,
@@ -1494,6 +1523,11 @@ export function createLibrary(options: LibraryOptions) {
           movePlace(document, owner, at);
           taken.push(document.id);
         }
+        linkedAgain.claim(owner, {
+          mergedIds: new Set(merged.map((each) => each.id)),
+          isIts,
+          at,
+        });
         foldersChanged = taken.length > 0 && syncFolders(id);
         written?.(toLinkedFolder(owner));
       });
@@ -1596,54 +1630,12 @@ export function createLibrary(options: LibraryOptions) {
      * or holds one of them already added on its own.
      */
     async locate(idInput: unknown, input: unknown): Promise<LinkedFolder> {
-      const row = getRow(idInput);
-      const path = await resolveFolder(input);
-      const name = nameAt(row.path);
-      if (path !== row.path) {
-        const others = liveFolders().filter(
-          (each) => each.id !== row.id && (inAppsFolder(row.path) || !inAppsFolder(each.path)),
-        );
-        if (others.some((each) => isInside(each.path, path) || isInside(path, each.path))) {
-          throw new InvalidInputError({ key: "error.linkedFolder.overlaps", values: { name } });
-        }
-        const placed = db.all<{
-          id: string;
-          relative_path: string;
-          live: number;
-          file_status: string;
-        }>(
-          `SELECT id, relative_path, deleted_at IS NULL AS live, file_status FROM documents
-           WHERE linked_folder_id = ? AND relative_path IS NOT NULL`,
-          [row.id],
-        );
-        const live = placed.filter((each) => each.live === 1);
-        if (live.length > 0 && !(await holdsAny(path, live))) {
-          throw new InvalidInputError({ key: "error.linkedFolder.notThis", values: { name } });
-        }
-        const taken = live
-          .map((each) => documentAt(pathIn(path, each.relative_path)))
-          .find((other) => other !== undefined && other.linked_folder_id !== row.id);
-        if (taken) {
-          throw new InvalidInputError({
-            key: "error.linkedFolder.taken",
-            values: { file: basename(taken.path) },
-          });
-        }
-        db.transaction(() => {
-          db.run("UPDATE linked_folders SET path = ? WHERE id = ?", [path, row.id]);
-          // Each path is unique: set aside first, as one Document's new path may be another's old one.
-          db.run(
-            `UPDATE documents SET path = 'locating:' || id, ${FORGET_FILE_IDENTITY}
-             WHERE linked_folder_id = ? AND relative_path IS NOT NULL`,
-            [row.id],
-          );
-          for (const each of placed) {
-            db.run("UPDATE documents SET path = ? WHERE id = ?", [
-              pathIn(path, each.relative_path),
-              each.id,
-            ]);
-          }
-        });
+      const { row, moved } = await locateLinkedFolderOnDisk(
+        { db, getRow, resolveFolder, liveFolders, inAppsFolder, documentAt },
+        idInput,
+        input,
+      );
+      if (moved) {
         stopWatcher(row.id);
         access.forget(row.id);
         reach.forget(row.id);
@@ -1769,10 +1761,10 @@ export function createLibrary(options: LibraryOptions) {
             continue;
           }
           let real: string;
-          let info: Awaited<ReturnType<typeof statFile>>;
+          let info: Awaited<ReturnType<typeof statFileBig>>;
           try {
             real = await realpath(path);
-            info = await statFile(real);
+            info = await statFileBig(real);
           } catch {
             info = undefined;
             real = path;
@@ -1788,9 +1780,10 @@ export function createLibrary(options: LibraryOptions) {
           const file: Found = {
             path: real,
             kind,
-            size: info.size,
-            mtimeMs: info.mtimeMs,
+            size: Number(info.size),
+            mtimeMs: Number(info.mtimeMs),
             onlineOnly: false,
+            identity: fileIdentity(info),
             owner,
             vaultRoot:
               owner && kind === "markdown" ? await vaultRootAbove(owner.path, dirname(real)) : null,
@@ -1826,7 +1819,7 @@ export function createLibrary(options: LibraryOptions) {
       const row = documentById(documentId);
       if (!row) return;
       const owner = ownerOf(row.path) ?? null;
-      const info = await statFile(row.path).catch(() => undefined);
+      const info = await statFileBig(row.path).catch(() => undefined);
       if (!info || owner?.paused) return this.check([row.path]);
       begin();
       try {

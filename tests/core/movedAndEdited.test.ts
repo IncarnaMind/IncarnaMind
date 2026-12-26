@@ -1,11 +1,11 @@
 import { constants } from "node:fs";
-import { copyFile, link, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DATABASE_FILE, type Document, type Folder, type WatchListener } from "../../src/core";
 import { isInside, type StatIdentity } from "../../src/core/documents/files";
 import { openDatabase } from "../../src/core/storage";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -249,7 +249,8 @@ describe("A file moved to another disk and edited", { timeout: 60_000 }, () => {
       summary: await writeSourceFile(library, "summary.md", PAPER),
       report: await writeSourceFile(library, "report.md", OTHER),
     };
-    const before = await linkAndProcess(first, library);
+    const stay = await writeSourceFile(library, "stay.md", "# Stay\n\nUnmoved.\n");
+    const before = (await linkAndProcess(first, library)).filter((each) => each.path !== stay);
     await first.addLinkedFolder(drive);
     await first.close();
     for (const file of Object.values(files)) await rm(file);
@@ -732,5 +733,63 @@ describe("Files on any system", { timeout: 60_000 }, () => {
 
     expect(documentAt(documents, moved).id).toBe(documentAt(before, kept).id);
     expect(byId(documents, documentAt(before, deleted).id).fileStatus).toBe("missing");
+  });
+
+  // protects=an atomic replacement with identical byte size and preserved mtime (different file number) is detected, and a share whose file numbers shift hashes once and keeps the new number; fails_when=stale text stands permanently or an unchanged share file re-hashes on every pass
+  test("same size and preserved modified time with a new file number is detected, and a shifted file number hashes once", async () => {
+    const dataDir = await createTempDataFolder();
+    const folder = await createSourceFolder();
+    const filePath = join(folder, "Report.md");
+    const oldText = "Revenue was $10 million this quarter.\n";
+    const newText = "Revenue was $90 million this quarter.\n";
+    expect(Buffer.byteLength(oldText)).toBe(Buffer.byteLength(newText));
+    const past = new Date(Date.now() - 60_000);
+    await writeFile(filePath, oldText);
+    await utimes(filePath, past, past);
+
+    const core = startCore(dataDir);
+    const [before] = await linkAndProcess(core, folder);
+    if (!before) throw new Error("Not linked.");
+
+    const staging = join(folder, ".staging.tmp");
+    await writeFile(staging, newText);
+    await utimes(staging, past, past);
+    await rename(staging, filePath);
+
+    await core.reconcileDocuments();
+    const after = await waitForDocuments(core, (docs) => {
+      expect(documentAt(docs, filePath).contentHash).not.toBe(before.contentHash);
+    });
+    expect(documentAt(after, filePath).id).toBe(before.id);
+    await core.close();
+
+    // Simulate a remounted share whose file number shifts by +1000 while bytes stay identical:
+    // the new number is stored on the first pass so the next pass writes nothing.
+    let offset = 1_000n;
+    const share = startCore(dataDir, {
+      linkedFolders: {
+        stat: statAs((_path, real) => ({ ...real, ino: real.ino + offset })),
+      },
+    });
+    await share.reconcileDocuments();
+    const first = queryDatabase<{ file_number: string; updated_at: string }>(
+      dataDir,
+      `SELECT file_number, updated_at FROM documents WHERE id = '${before.id}'`,
+    )[0];
+    await share.reconcileDocuments();
+    const second = queryDatabase<{ file_number: string; updated_at: string }>(
+      dataDir,
+      `SELECT file_number, updated_at FROM documents WHERE id = '${before.id}'`,
+    )[0];
+    expect(first?.file_number).toBe(second?.file_number);
+    expect(second?.updated_at).toBe(first?.updated_at);
+    offset = 2_000n;
+    await share.reconcileDocuments();
+    const third = queryDatabase<{ file_number: string }>(
+      dataDir,
+      `SELECT file_number FROM documents WHERE id = '${before.id}'`,
+    )[0];
+    expect(third?.file_number).not.toBe(second?.file_number);
+    await share.close();
   });
 });

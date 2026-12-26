@@ -238,4 +238,36 @@ describe("A Linked folder whose files all went at once", { timeout: 60_000 }, ()
     expect(after.map((each) => each.id).sort()).toEqual(documents.map((each) => each.id).sort());
     expect(new Set(after.map((each) => each.linkedFolderId))).toEqual(new Set([other.id]));
   });
+
+  // protects=a Linked folder keeping only hidden folders (.obsidian, .git), node_modules or empty subfolders still counts as emptied until a visible file or iCloud stub is there (#5078); fails_when=every Document is marked missing instead of unavailable
+  test("counts as emptied when only hidden folders, node_modules or empty subfolders stay behind", async () => {
+    const folder = join(await createSourceFolder(), "Drive");
+    await mkdir(join(folder, ".obsidian"), { recursive: true });
+    await mkdir(join(folder, ".git"), { recursive: true });
+    await writeSourceFile(folder, "node_modules/pkg/index.js", "module.exports = 1;\n");
+    const a = await writeSourceFile(folder, "2026/Q1/a.md", "# A\n\nTides.\n");
+    const b = await writeSourceFile(folder, "2026/Q1/b.md", "# B\n\nSilt.\n");
+    const core = startCore(await createTempDataFolder());
+    await linkAndProcess(core, folder);
+
+    await rm(a);
+    await rm(b);
+    expect(await reached(core)).toEqual(["unavailable", true, "unavailable"]);
+
+    // One visible file inside a subfolder is enough to stop at the first file and mark the other missing.
+    await writeSourceFile(folder, "2026/Q1/a.md", "# A\n\nTides.\n");
+    await core.reconcileDocuments();
+    expect((await core.listDocuments()).map((each) => [each.name, each.fileStatus]).sort()).toEqual(
+      [
+        ["a", "available"],
+        ["b", "missing"],
+      ],
+    );
+
+    // An iCloud stub is a file, not emptiness.
+    await rm(a);
+    await writeSourceFile(folder, "2026/Q1/.a.md.icloud", "bplist00stub");
+    await core.reconcileDocuments();
+    expect((await core.listLinkedFolders())[0]?.emptied).toBeUndefined();
+  });
 });

@@ -8,8 +8,8 @@ import { isHeldToReplace } from "./heldFile";
 /** Longest a file name made from a title gets, before its extension. */
 const MAX_NAME_LENGTH = 120;
 
-/** Names Windows keeps for devices, with or without an extension. */
-const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+/** Names Windows keeps for devices, with or without an extension (or a dot in the name). */
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?=\s*(?:\.|$))/i;
 
 /** How many names a save tries ("Tides 2.docx", "Tides 3.docx"…) before giving up. */
 const MAX_TRIES = 1000;
@@ -36,7 +36,7 @@ export function safeFileName(title: string, fallback: string): string {
     MAX_NAME_LENGTH,
   ).replace(/[\s.]+$/, "");
   if (!name) return fallback;
-  return WINDOWS_DEVICE.test(name) ? `${name}_` : name;
+  return name.replace(WINDOWS_DEVICE, "$1_");
 }
 
 /** A temporary file's name: dot, a random id and "partial", or, from older versions, the file's name before the id. */

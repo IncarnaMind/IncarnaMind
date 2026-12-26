@@ -18,11 +18,12 @@ function powershellPath(): string {
 // Asks for a file's attributes only, which never downloads it. Paths come by standard input: their
 // characters aren't those of the console's code page, and a folder's are too long for one command.
 // No cmdlet, not even New-Object: PowerShell looks for the module of one, which can take forever.
-const SCRIPT = [
+export const WINDOWS_ATTRIBUTES_SCRIPT = [
   "$in = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)",
   "while ($null -ne ($p = $in.ReadLine())) {",
   "  try { [int][IO.File]::GetAttributes($p) } catch {",
-  "    try { [int][IO.File]::GetAttributes('\\\\?\\' + $p) } catch { -1 }",
+  "    $lp = if ($p.StartsWith('\\\\?\\')) { $p } elseif ($p.StartsWith('\\\\')) { '\\\\?\\UNC\\' + $p.Substring(2) } else { '\\\\?\\' + $p }",
+  "    try { [int][IO.File]::GetAttributes($lp) } catch { -1 }",
   "  }",
   "}",
 ].join("\n");
@@ -33,11 +34,15 @@ const EACH_MS = 20;
 /** The Win32 attributes of each file, -1 where they can't be told. */
 export function windowsAttributes(paths: readonly string[]): Promise<number[]> {
   return new Promise((resolve, reject) => {
-    const child = spawn(powershellPath(), ["-NoProfile", "-NonInteractive", "-Command", SCRIPT], {
-      windowsHide: true,
-      timeout: START_MS + EACH_MS * paths.length,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
+    const child = spawn(
+      powershellPath(),
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_ATTRIBUTES_SCRIPT],
+      {
+        windowsHide: true,
+        timeout: START_MS + EACH_MS * paths.length,
+        stdio: ["pipe", "pipe", "ignore"],
+      },
+    );
     let answered = "";
     child.stdout.setEncoding("utf8").on("data", (piece: string) => {
       answered += piece;

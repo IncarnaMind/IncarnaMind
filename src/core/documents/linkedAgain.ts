@@ -7,7 +7,7 @@
 
 import { earliestRestorable } from "../earliestRestorable";
 import type { Database } from "../storage";
-import { pathIn, relativePath, statFile } from "./files";
+import { isInside, pathIn, relativePath, statFile } from "./files";
 import { FILE_COLUMNS, type FileRow } from "./libraryTypes";
 
 /** `file_status` of a deleted Document waiting for its file, its Linked folder linked again. */
@@ -16,6 +16,12 @@ export const WAITS_FOR_FILE = "waits-for-file";
 interface Owner {
   id: string;
   path: string;
+}
+
+interface ClaimSource {
+  id: string;
+  prefix: string;
+  unlinkedAt: string | null;
 }
 
 export function createLinkedAgain({ db, now }: { db: Database; now: () => string }) {
@@ -29,8 +35,9 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
 
   return {
     /**
-     * The Linked folder last unlinked from this path, if Documents that left with it can still come
-     * back: also those still waiting for their file when it was unlinked once more.
+     * The Linked folder last unlinked from this path, if non-purged Documents tied to it can still
+     * come back or must stay kept out: also those still waiting for their file when it was unlinked
+     * once more, or deleted by the User before an unlink that kept the remaining live Documents.
      */
     folderAt(path: string): string | null {
       const since = earliestRestorable(now());
@@ -39,8 +46,8 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
           `SELECT l.id FROM linked_folders l
            WHERE l.path = ? AND l.deleted_at >= ? AND EXISTS (
              SELECT 1 FROM documents d
-             WHERE d.linked_folder_id = l.id AND d.purged_at IS NULL AND (d.deleted_at = l.deleted_at
-               OR (d.file_status = ? AND d.deleted_at >= ?)))
+             WHERE d.linked_folder_id = l.id AND d.purged_at IS NULL AND d.deleted_at IS NOT NULL
+               AND (d.file_status <> ? OR d.deleted_at >= ?))
            ORDER BY l.deleted_at DESC LIMIT 1`,
           [path, since, WAITS_FOR_FILE, since],
         )?.id ?? null
@@ -58,6 +65,101 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
       db.run(
         "UPDATE linked_folders SET deleted_at = NULL, paused = 0, updated_at = ? WHERE id = ?",
         [at, id],
+      );
+    },
+
+    /**
+     * Brings every non-purged deleted Document whose file lay inside `owner`, from Linked folders
+     * that are gone or were just merged into `owner`, onto `owner` in one statement with its
+     * relative path worked out again: User-deleted Documents stay deleted (restorable and kept out),
+     * while Documents that left with an unlink within the time limit wait for their files. When two
+     * old Documents claim one path, the one deleted last wins and the other stays as it is.
+     */
+    claim(
+      owner: Owner,
+      options: {
+        mergedIds: ReadonlySet<string>;
+        isIts: (path: string) => boolean;
+        at: string;
+      },
+    ): void {
+      const sources: ClaimSource[] = [];
+      for (const row of db.all<{ id: string; path: string; deleted_at: string }>(
+        "SELECT id, path, deleted_at FROM linked_folders WHERE deleted_at IS NOT NULL",
+      )) {
+        if (row.id === owner.id || !isInside(owner.path, row.path) || !options.isIts(row.path)) {
+          continue;
+        }
+        sources.push({
+          id: row.id,
+          prefix: relativePath(owner.path, row.path),
+          unlinkedAt: options.mergedIds.has(row.id) ? null : row.deleted_at,
+        });
+      }
+      if (sources.length === 0) return;
+      const since = earliestRestorable(options.at);
+      db.run(
+        `WITH sources(id, prefix, unlinked_at) AS (
+           SELECT json_extract(value, '$.id'),
+                  json_extract(value, '$.prefix'),
+                  json_extract(value, '$.unlinkedAt')
+           FROM json_each(?)
+         ),
+         candidates AS (
+           SELECT
+             d.id,
+             d.rowid AS row_id,
+             d.deleted_at,
+             CASE WHEN s.prefix = '' THEN d.relative_path ELSE s.prefix || '/' || d.relative_path END AS new_rel,
+             CASE
+               WHEN (s.unlinked_at IS NOT NULL AND d.deleted_at = s.unlinked_at)
+                 OR d.file_status = ?
+               THEN ?
+               ELSE d.file_status
+             END AS new_status
+           FROM documents d
+           JOIN sources s ON s.id = d.linked_folder_id
+           WHERE d.deleted_at IS NOT NULL
+             AND d.purged_at IS NULL
+             AND d.relative_path IS NOT NULL
+             AND (
+               d.deleted_at >= ?
+               OR (d.file_status <> ? AND (s.unlinked_at IS NULL OR d.deleted_at <> s.unlinked_at))
+             )
+         ),
+         winners AS (
+           SELECT id, new_rel, new_status
+           FROM (
+             SELECT id, new_rel, new_status,
+                    ROW_NUMBER() OVER (PARTITION BY new_rel ORDER BY deleted_at DESC, row_id DESC) AS rn
+             FROM candidates
+             WHERE NOT EXISTS (
+               SELECT 1 FROM documents existing
+               WHERE existing.linked_folder_id = ? AND existing.relative_path = candidates.new_rel
+                 AND (existing.deleted_at IS NULL OR existing.deleted_at >= candidates.deleted_at)
+             )
+           )
+           WHERE rn = 1
+         )
+         UPDATE documents
+         SET linked_folder_id = ?,
+             folder_id = NULL,
+             source_kind = 'linked-folder',
+             relative_path = winners.new_rel,
+             file_status = winners.new_status,
+             updated_at = ?
+         FROM winners
+         WHERE documents.id = winners.id`,
+        [
+          JSON.stringify(sources),
+          WAITS_FOR_FILE,
+          WAITS_FOR_FILE,
+          since,
+          WAITS_FOR_FILE,
+          owner.id,
+          owner.id,
+          options.at,
+        ],
       );
     },
 
@@ -79,12 +181,14 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
     },
 
     /** Whether the User deleted the Document at this path by itself, so its file stays out. */
-    keepsOut: (owner: Owner, path: string): boolean =>
-      db.get(
-        `SELECT 1 FROM documents
+    keepsOut: (owner: Owner, path: string): boolean => {
+      const latest = db.get<{ file_status: string }>(
+        `SELECT file_status FROM documents
          WHERE linked_folder_id = ? AND relative_path = ? AND deleted_at IS NOT NULL
-           AND file_status <> ?`,
-        [owner.id, relativePath(owner.path, path), WAITS_FOR_FILE],
-      ) !== undefined,
+         ORDER BY deleted_at DESC, rowid DESC LIMIT 1`,
+        [owner.id, relativePath(owner.path, path)],
+      );
+      return latest !== undefined && latest.file_status !== WAITS_FOR_FILE;
+    },
   };
 }

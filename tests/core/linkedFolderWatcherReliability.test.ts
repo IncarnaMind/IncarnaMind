@@ -146,6 +146,29 @@ describe("watchSweep metadata snapshot and adaptive backoff (#4407)", () => {
       "/old.txt",
     ]);
   });
+
+  // protects=watchSweep file signatures include the file number so a same-size, preserved-mtime atomic replacement is detected; fails_when=fileSignature compares only size and mtime
+  test("scanTreeSnapshot detects a same-size, preserved-mtime atomic replacement", async () => {
+    const root = await createSourceFolder();
+    const file = join(root, "report.md");
+    const past = new Date(Date.now() - 60_000);
+    await writeFile(file, "Revenue was $10 million.\n");
+    await utimes(file, past, past);
+
+    const first = await scanTreeSnapshot(root, { recursive: true, isCancelled: () => false });
+    expect(first.kind).toBe("ok");
+    if (first.kind !== "ok") return;
+
+    const staging = join(root, ".staging.tmp");
+    await writeFile(staging, "Revenue was $90 million.\n");
+    await utimes(staging, past, past);
+    await rename(staging, file);
+
+    const second = await scanTreeSnapshot(root, { recursive: true, isCancelled: () => false });
+    expect(second.kind).toBe("ok");
+    if (second.kind !== "ok") return;
+    expect(diffTreeSnapshots(first.snapshot.files, second.snapshot.files)).toEqual([file]);
+  });
 });
 
 describe("shared sweepScheduler (#4407)", () => {
