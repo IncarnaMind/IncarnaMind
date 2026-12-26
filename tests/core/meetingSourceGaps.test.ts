@@ -461,6 +461,40 @@ test("the continuation follows two written lines and keeps its own word times", 
   });
 });
 
+test.each([
+  ["Thai", "พรุ่งนี้", "พรุ่งนี้เช้า"],
+  ["Lao", "ມື້", "ມື້ອື່ນເຊົ້າ"],
+  ["Khmer", "សួស្តី", "សួស្តីលោក"],
+  ["Burmese", "မင်္ဂလာ", "မင်္ဂလာပါ"],
+])("an inseparable %s continuation uses the whole rereading", (_language, written, whole) => {
+  const old = line(0, 3000, written);
+  const reread = line(0, 4000, whole);
+  expect(continuationOf(reread, [old])).toBeUndefined();
+  expect(replayedCue(reread, [old])).toMatchObject({ cues: [], added: reread });
+});
+
+test("a shorter rereading keeps its continuation once after another retry", () => {
+  const written = line(0, 3000, "We need the report.");
+  const reread = line(0, 2900, "We need the report tomorrow morning.");
+  const rest = continuationOf(reread, [written]);
+  expect(rest).toMatchObject({ startMs: 2899, endMs: 2900, text: "tomorrow morning." });
+  if (!rest) throw new Error("No continuation.");
+  expect(alreadySaid([written, rest], reread)).toBe(true);
+});
+
+test("a continuation never sorts before the last written piece", () => {
+  const first = line(0, 1500, "We need to send.");
+  const last = line(1500, 3000, "The final report.");
+  const text = "We need to send the final report tomorrow.";
+  const reread = { ...line(0, 5000, text), words: [{ at: text.indexOf("tomorrow"), ms: 0 }] };
+  const rest = continuationOf(reread, [first, last]);
+  expect(rest).toMatchObject({ startMs: 1500, endMs: 5000 });
+  if (!rest) throw new Error("No continuation.");
+  expect(
+    readVtt(writeVtt({ cues: [first, last, rest], gaps: [] })).cues.map((cue) => cue.text),
+  ).toEqual([first.text, last.text, "tomorrow."]);
+});
+
 test.each(["without word times", "with word times"] as const)(
   "a shorter second reading gives its continuation a valid time %s",
   (timing) => {
@@ -473,7 +507,7 @@ test.each(["without word times", "with word times"] as const)(
       }),
     };
     expect(continuationOf(reread, [written])).toMatchObject({
-      startMs: 2900,
+      startMs: 2899,
       endMs: 2900,
       text: "tomorrow morning.",
     });

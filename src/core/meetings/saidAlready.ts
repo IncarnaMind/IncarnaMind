@@ -58,12 +58,15 @@ export function continuationOf(cue: Cue, pieces: readonly Cue[]): Cue | null | u
     return undefined;
   const at = spans[previous.length]?.at;
   const last = ordered.at(-1);
-  if (at === undefined || !last) return undefined;
+  if (at === undefined || at === spans[previous.length - 1]?.at || !last) return undefined;
   const words = cue.words
     ?.filter((word) => word.at >= at)
     .map((word) => ({ ...word, at: word.at - at }));
   return {
-    startMs: Math.min(cue.endMs, words?.[0]?.at === 0 ? words[0].ms : last.endMs),
+    startMs: Math.max(
+      last.startMs,
+      Math.min(cue.endMs - 1, words?.[0]?.at === 0 ? words[0].ms : last.endMs),
+    ),
     endMs: cue.endMs,
     text: cue.text.slice(at),
     speaker: last.speaker,
