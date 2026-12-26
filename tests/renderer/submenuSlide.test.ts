@@ -337,6 +337,27 @@ describe("usePopoverMenu + useSubmenu pointer travel", () => {
       });
       expect(h.state.open.has(h.moreSub)).toBe(false);
       expect(h.state.open.has(h.styleSub)).toBe(true);
+
+      // Entering Style's submenu clears the slide state; closing Style while crossing More cancels any handoff.
+      await act(async () => {
+        h.pointer("pointerenter", h.styleSub, 1100, 300);
+        h.state.hovered.delete(h.styleTrigger);
+        h.state.hovered.add(h.moreTrigger);
+        h.pointer("pointerover", h.moreTrigger, 1360, 263);
+        h.pointer("pointerenter", h.moreTrigger, 1360, 263);
+      });
+      expect(h.state.open.has(h.moreSub)).toBe(true);
+      await act(async () => {
+        h.state.hovered.delete(h.moreTrigger);
+        h.state.hovered.add(h.styleTrigger);
+        h.pointer("pointerover", h.styleTrigger, 1255, 325);
+        h.pointer("pointerenter", h.styleTrigger, 1255, 325);
+        // Dismiss More via Escape (hidePopover) during the 300ms delay: Style must NOT pop open later.
+        h.moreSub.hidePopover();
+        vi.advanceTimersByTime(350);
+      });
+      expect(h.state.open.has(h.moreSub)).toBe(false);
+      expect(h.state.open.has(h.styleSub)).toBe(false);
     } finally {
       await h.cleanup();
     }

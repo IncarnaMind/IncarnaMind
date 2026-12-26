@@ -183,11 +183,10 @@ export function menuPointerHandlers(getMenu: () => HTMLElement | null, onInterac
       onceRested(() => {
         crossingRow = null;
         setCrossingStop(host, null);
-        // Only take over when the pointer is still resting on this row, not in the gap or submenu.
+        // Only take over when the pointer is still resting on this row and another submenu is still open.
         if (!row.matches(":hover")) return;
-        for (const { submenu } of openSubmenus(host)) {
-          if (submenu.matches(":hover")) return;
-        }
+        const open = openSubmenus(host);
+        if (open.length === 0 || open.some(({ submenu }) => submenu.matches(":hover"))) return;
         closeSubmenusBut(host, row);
         openRegisteredSubmenu(row, point);
       }),

@@ -27,8 +27,10 @@ import {
   markSubmenuEntered,
   menuPointerHandlers,
   openSubmenus,
+  type Point,
   recordApex,
   registerSubmenuOpener,
+  stopMenuCrossing,
 } from "./submenuSlide";
 import { useFocusReturn } from "./useFocusReturn";
 import { usePlacedOnResize } from "./usePlacedOnResize";
@@ -438,22 +440,27 @@ export function useSubmenu() {
 
   usePlacedOnResize(open, placeBeside);
 
-  useEffect(() => {
+  const openerRef = useRef<(point?: Point) => void>(() => undefined);
+  openerRef.current = (point) => {
+    markPointerLast();
+    show(false);
     const trigger = item.current;
-    if (!trigger) return;
-    return registerSubmenuOpener(trigger, (point) => {
-      markPointerLast();
-      show(false);
-      const host = trigger.closest<HTMLElement>('[role="menu"]');
-      if (host && point) recordApex(host, trigger, point);
-    });
-  });
+    const host = trigger?.closest<HTMLElement>('[role="menu"]');
+    if (host && trigger && point) recordApex(host, trigger, point);
+  };
+  const unregister = useRef<(() => void) | null>(null);
+  const itemRef = useCallback((node: HTMLButtonElement | null) => {
+    unregister.current?.();
+    unregister.current = null;
+    item.current = node;
+    if (node) unregister.current = registerSubmenuOpener(node, (point) => openerRef.current(point));
+  }, []);
 
   return {
     open,
     close: hide,
     itemProps: {
-      ref: item,
+      ref: itemRef,
       role: "menuitem" as const,
       "aria-haspopup": "menu" as const,
       "aria-expanded": open,
@@ -493,6 +500,7 @@ export function useSubmenu() {
           menu.current?.toggleAttribute("data-pointer-open", wasPointerLast());
           placeBeside();
         } else {
+          stopMenuCrossing(item.current?.closest<HTMLElement>('[role="menu"]') ?? null);
           const skip = skipExit.current;
           skipExit.current = false;
           if (!skip && menu.current) exit(menu.current, {});
