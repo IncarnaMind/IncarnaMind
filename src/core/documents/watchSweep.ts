@@ -6,7 +6,7 @@
 import type { BigIntStats, Dirent, Stats } from "node:fs";
 import { lstat, opendir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { errorCodeOf, isGone, isInside, mtimeMsOf, relativePath } from "./files";
+import { errorCodeOf, fileSignatureOf, isGone, isInside, mtimeMsOf, relativePath } from "./files";
 
 const STAT_CONCURRENCY = 32;
 /** Directories modified within this window are re-listed even if mtimeMs matches (coarse clocks). */
@@ -40,8 +40,7 @@ export type TreeScanResult =
 
 export type DirScanResult = TreeScanResult | { kind: "unchanged"; unreadableDirs: UnreadableDir[] };
 
-const fileSignature = (info: BigIntStats) =>
-  `f:${info.size}:${mtimeMsOf(info)}:${info.ino > 0n ? info.ino : ""}`;
+const fileSignature = fileSignatureOf;
 
 async function probeRoot(root: string): Promise<Stats | "gone" | { unreadable: string }> {
   try {

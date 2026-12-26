@@ -766,7 +766,7 @@ describe("Files on any system", { timeout: 60_000 }, () => {
     // Simulate a remounted share whose stored file number no longer matches the disk's:
     // the new number is stored on the first pass so the next pass writes nothing.
     const db = openDatabase(join(dataDir, DATABASE_FILE));
-    db.run("UPDATE documents SET file_number = '999999999999' WHERE id = ?", [before.id]);
+    db.run("UPDATE documents SET file_number = '42' WHERE id = ?", [before.id]);
     db.close();
     const share = startCore(dataDir);
     await share.reconcileDocuments();
@@ -774,7 +774,7 @@ describe("Files on any system", { timeout: 60_000 }, () => {
       dataDir,
       `SELECT file_number, updated_at FROM documents WHERE id = '${before.id}'`,
     )[0];
-    expect(first?.file_number).not.toBe("999999999999");
+    expect(first?.file_number).not.toBe("42");
     await share.reconcileDocuments();
     const second = queryDatabase<{ file_number: string; updated_at: string }>(
       dataDir,
