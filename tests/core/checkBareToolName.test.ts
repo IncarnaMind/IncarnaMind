@@ -232,6 +232,7 @@ it("a Check whose Codex preflight does not answer can be tried again", async () 
   expect(ends).toHaveLength(0);
   expect(starts.filter((args) => args[0] === "exec")).toHaveLength(0);
   expect(starts.filter((args) => args[1] === "prompt-input")).toHaveLength(1);
+  spy.mockRestore();
   await writeFile(modeFile, "check");
   expect((await core.checkWithOwnAi(mind.id, pairing.id)).kind).toBe("started");
   await vi.waitFor(() => expect(ends).toHaveLength(1), { timeout: 30_000 });

@@ -196,6 +196,7 @@ describe("a check run on the User's own Codex (#3639)", () => {
     expect(execOf()).toBeUndefined();
     expect(starts.filter((start) => start.args[1] === "prompt-input")).toHaveLength(1);
     expect(held).not.toHaveBeenCalled();
+    shortened.mockRestore();
     await mode("check");
     await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
     expect(execOf()).toBeDefined();

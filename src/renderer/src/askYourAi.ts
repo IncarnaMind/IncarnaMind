@@ -485,13 +485,10 @@ export async function askNoteByLink(
   mindId: string,
   text: string,
 ): Promise<"asked" | "failed" | "none"> {
-  return askFirstAgent(
-    mindId,
-    { kind: "question", text },
-    {
-      reportNone: (await core.listNoteAgents(mindId)).length === 0,
-    },
-  );
+  const result = await askFirstAgent(mindId, { kind: "question", text });
+  if (result === "none" && (await core.listNoteAgents(mindId)).length === 0)
+    await showNoAskableAgentNotice(undefined, {});
+  return result;
 }
 
 /**
