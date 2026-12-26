@@ -7,7 +7,7 @@ import { isLeftOut, leftOut } from "../../leftOut";
 import { outerListOf, outsideTable, saysOfText } from "./figureOccurrences";
 import { isFootnote } from "./footnotes";
 import { plainWords, readTextOf, sentenceSpansIn } from "./readText";
-import type { SelectedSentence } from "./sentences";
+import { checkText, type SelectedSentence } from "./sentences";
 import { unitsDigest } from "./standingDigest";
 import { type TableCache, wholeRowOf } from "./verifyTables";
 
@@ -149,6 +149,18 @@ export function unitsGiven(
 ): JudgedWith {
   if (!place.figures?.length && !hasFigure(said ?? place.text)) return {};
   return { units: unitsDigest(ownSectionUnitLines(place, false, cache)) };
+}
+
+export function readingForWatch(place: SelectedSentence, cache?: UnitLinesCache) {
+  const context = isLeftOut(place.element) ? place.text : place.context;
+  const figures = checkText(place).figures;
+  const lines = ownSectionUnitLines(place, false, cache);
+  const sent = figures || lines.length === 0 || lines.some((line) => context.includes(line));
+  return {
+    context,
+    ...(figures && { figures }),
+    ...(sent && unitsGiven(place, place.projection?.said, cache)),
+  };
 }
 
 /**

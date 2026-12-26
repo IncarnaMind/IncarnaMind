@@ -1030,6 +1030,142 @@ describe("Verdicts that outlive their basis", () => {
     }, 60_000);
   });
 
+  it("keeps a watched numeral verdict when an unsent unit line changes", async () => {
+    const unit = "All amounts below are in USD thousands.";
+    const sentence = "North berth revenue was 450.";
+    const calls: ModelCall[] = [];
+    const { core } = await startAgentsCore(
+      checkingModel(
+        {
+          [sentence]: verdict("contradicted", {
+            quote: "North berth revenue was 900.",
+            says: "The source says 900.",
+          }),
+        },
+        calls,
+      ),
+    );
+    try {
+      const sources = await createSourceFolder();
+      const folder = await core.createLibraryGroup({ name: "Harbour", description: "Harbour." });
+      const [cited, other] = await addAndProcess(core, [
+        await writeSourceFile(sources, "A.txt", `${sentence}\n`),
+        await writeSourceFile(sources, "B.txt", "North berth revenue was 900.\n"),
+      ]);
+      if (!cited || !other) throw new Error("Missing Documents.");
+      await core.assignDocumentGroup(cited.id, folder.id);
+      await core.assignDocumentGroup(other.id, folder.id);
+      const found = await core.searchEvidence(sentence, {
+        scope: { folderIds: [folder.id], tagIds: [], documentIds: [] },
+      });
+      const passage = found.passages.find((p) => p.documentId === cited.id);
+      if (!passage) throw new Error("Missing passage.");
+      const mind = await core.createMind({ title: "Watch", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note(unit), note(sentence)]);
+      client.doc.transact(() => {
+        const p = client.blocks.get(1);
+        if (!(p instanceof Y.XmlElement)) throw new Error("Missing paragraph.");
+        const cite = new Y.XmlElement("citation");
+        for (const [key, value] of Object.entries({
+          id: crypto.randomUUID(),
+          passageId: passage.passageId,
+          documentId: cited.id,
+          documentName: cited.name,
+          contentHash: cited.contentHash,
+          quote: sentence,
+          check: "found",
+        }))
+          cite.setAttribute(key, value);
+        p.push([cite]);
+      });
+      await client.settled();
+      const watched = await core.checkContradictions({
+        requestId: crypto.randomUUID(),
+        mindId: mind.id,
+      });
+      expect(watched).toMatchObject({ kind: "checked", contradicted: 1 });
+      expect(calls.some((call) => call.prompt.includes(unit))).toBe(false);
+      expect((await liveMarkReasons(core, mind.id))[0]).toMatchObject({ state: "contradicted" });
+      retype(client, "paragraph", unit, "All amounts below are in USD millions.");
+      await client.settled();
+      expect((await liveMarkReasons(core, mind.id))[0]).toMatchObject({ state: "contradicted" });
+    } finally {
+      await core.close();
+    }
+  }, 60_000);
+
+  it("rechecks a watched numeral when the unit in its paragraph changes", async () => {
+    const unit = "All amounts below are in USD thousands.";
+    const sentence = "North berth revenue was 450.";
+    const calls: ModelCall[] = [];
+    const { core } = await startAgentsCore(
+      checkingModel(
+        {
+          [sentence]: verdict("contradicted", {
+            quote: "North berth revenue was 900.",
+            says: "The source says 900.",
+          }),
+        },
+        calls,
+      ),
+    );
+    try {
+      const sources = await createSourceFolder();
+      const folder = await core.createLibraryGroup({ name: "Harbour", description: "Harbour." });
+      const [cited, other] = await addAndProcess(core, [
+        await writeSourceFile(sources, "A.txt", `${sentence}\n`),
+        await writeSourceFile(sources, "B.txt", "North berth revenue was 900.\n"),
+      ]);
+      if (!cited || !other) throw new Error("Missing Documents.");
+      await core.assignDocumentGroup(cited.id, folder.id);
+      await core.assignDocumentGroup(other.id, folder.id);
+      const found = await core.searchEvidence(sentence, {
+        scope: { folderIds: [folder.id], tagIds: [], documentIds: [] },
+      });
+      const passage = found.passages.find((p) => p.documentId === cited.id);
+      if (!passage) throw new Error("Missing passage.");
+      const mind = await core.createMind({ title: "Watch", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note(`${unit}\n${sentence}`)]);
+      client.doc.transact(() => {
+        const p = client.blocks.get(0);
+        if (!(p instanceof Y.XmlElement)) throw new Error("Missing paragraph.");
+        const cite = new Y.XmlElement("citation");
+        for (const [key, value] of Object.entries({
+          id: crypto.randomUUID(),
+          passageId: passage.passageId,
+          documentId: cited.id,
+          documentName: cited.name,
+          contentHash: cited.contentHash,
+          quote: sentence,
+          check: "found",
+        }))
+          cite.setAttribute(key, value);
+        p.push([cite]);
+      });
+      await client.settled();
+      const watched = await core.checkContradictions({
+        requestId: crypto.randomUUID(),
+        mindId: mind.id,
+      });
+      expect(watched).toMatchObject({ kind: "checked", contradicted: 1 });
+      expect(calls.some((call) => call.prompt.includes(unit))).toBe(true);
+      expect((await liveMarkReasons(core, mind.id))[0]).toMatchObject({ state: "contradicted" });
+      client.doc.transact(() => {
+        const paragraph = client.blocks.get(0);
+        const text = paragraph instanceof Y.XmlElement ? paragraph.get(0) : null;
+        if (!(text instanceof Y.XmlText)) throw new Error("Missing paragraph text.");
+        text.delete(0, unit.length);
+        text.insert(0, "All amounts below are in USD millions.");
+      });
+      await client.settled();
+      expect((await liveMarkReasons(core, mind.id))[0]).toMatchObject({ state: "needs-recheck" });
+    } finally {
+      await core.close();
+    }
+  }, 60_000);
+
   describe("Contradiction watch with repeated sentences", () => {
     // protects=watch.ts places a contradiction mark on the cited second occurrence when a paragraph repeats the same sentence twice; fails_when=the contradiction mark lands on the uncited first occurrence at offset 0
     it("marks the cited second occurrence when a paragraph repeats the same sentence", async () => {

@@ -5,6 +5,7 @@ import { readTranscriptFiles } from "../../src/core/meetings/transcriptFiles";
 import { lineKey, speakerMark } from "../../src/shared/speakers";
 import { createTempDataFolder, manualClock } from "../helpers/core";
 import {
+  audioPartsOf,
   fakeSeparator,
   savedCues,
   toldCues,
@@ -333,6 +334,46 @@ describe("earlier stopped lines keep their speakers when a room Meeting resumes 
       expect(afterBoundary.every((cue) => cue.speaker === "Me" || cue.speaker === "Them")).toBe(
         true,
       );
+    } finally {
+      await recording.core.close();
+    }
+  });
+
+  test("catch-up keeps the call side after room audio ends before Stop", async () => {
+    const dataDir = await createTempDataFolder();
+    let failing = true;
+    const { createFakeSpeechEngine } = await import("../../src/core/transcription/fake");
+    const recording = await transcribingCore(dataDir, {
+      capture: { systemAudio: true },
+      engineFactory: async () => {
+        if (failing) throw new Error("Engine unavailable.");
+        return createFakeSpeechEngine();
+      },
+    });
+    try {
+      const meeting = await recording.core.createMeeting();
+      await recording.core.startMeeting({ meetingId: meeting.id });
+      pushRoom(recording, 5 * SECOND);
+      recording.clock.advance(SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(recording.core, meeting.id, ({ problem }) => problem?.kind === "engine");
+      await recording.core.resumeMeeting(meeting.id);
+      pushCall(recording, 6 * SECOND);
+      await recording.core.stopMeeting(meeting.id);
+      await until(recording.core, meeting.id, ({ problem }) => problem?.kind === "engine");
+      const audio = audioPartsOf(dataDir, meeting.id);
+      failing = false;
+      await recording.core.retryTranscript(meeting.id);
+      await until(recording.core, meeting.id, ({ state }) => state === "saved");
+      expect(audioPartsOf(dataDir, meeting.id)).toEqual(audio);
+      const all = await savedCues(recording.core, meeting.id);
+      const room = all.filter((cue) => cue.startMs < 5 * SECOND && cue.speaker !== "Them");
+      const call = all.filter((cue) => cue.startMs >= 6 * SECOND);
+      expect(room.length).toBeGreaterThan(0);
+      expect(room.every((cue) => cue.speaker === "Speaker ?")).toBe(true);
+      expect(all.some((cue) => cue.speaker === "Me" && cue.endMs > 6 * SECOND)).toBe(true);
+      expect(call.some((cue) => cue.speaker === "Them")).toBe(true);
+      expect(call.every((cue) => cue.speaker === "Me" || cue.speaker === "Them")).toBe(true);
     } finally {
       await recording.core.close();
     }
