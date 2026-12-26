@@ -1,8 +1,8 @@
 import type { messages as english } from "../en/memos";
 
 export const messages = {
-  "memos.audio.expired": "已恢复“{name}”及其转写稿。音频已在录制 24 小时后删除。",
-  "memos.audio.expiredAlone": "已恢复“{name}”。音频已在录制 24 小时后删除。",
+  "memos.audio.expired": "已恢复“{name}”及其转写稿。音频已到期删除。",
+  "memos.audio.expiredAlone": "已恢复“{name}”。音频已到期删除。",
   "memos.bar.label": "语音备忘录制",
   "memos.bar.recording": "语音备忘",
   "memos.fill.again": "重新写入",

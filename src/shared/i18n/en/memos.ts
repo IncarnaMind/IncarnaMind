@@ -1,8 +1,7 @@
 export const messages = {
   "memos.audio.expired":
-    "Restored “{name}” with its transcript; its audio was deleted 24 hours after recording.",
-  "memos.audio.expiredAlone":
-    "Restored “{name}”. Its audio was deleted 24 hours after it was recorded.",
+    "Restored “{name}” with its transcript; its audio expired and was deleted.",
+  "memos.audio.expiredAlone": "Restored “{name}”. Its audio expired and was deleted.",
   "memos.bar.label": "Voice memo recording",
   "memos.bar.recording": "Voice memo",
   "memos.fill.again": "Write it again",
