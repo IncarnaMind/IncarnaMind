@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Core } from "../../src/core";
 import type { DeckEdit, LeftFigures } from "../../src/core/api";
+import { MAX_WAITING_PER_DECK } from "../../src/core/decks/proposals";
 import { readDeckStructure } from "../../src/core/decks/readDeck";
 import { hashBytes } from "../../src/core/documents/files";
 import { descendants, parseXml } from "../../src/core/documents/formats/xml";
@@ -242,8 +243,11 @@ export class DeckWalk {
     "a suggestion": () => this.suggest(),
     accepted: () => this.accept(),
     refused: async () => {
-      const one = this.suggestions.pop();
-      if (one) await this.at.core.rejectDeckProposal(one.id);
+      const one = (await this.at.core.deckProposals(this.documentId)).at(-1);
+      if (one) {
+        await this.at.core.rejectDeckProposal(one.id);
+        this.suggestions = this.suggestions.filter((each) => each.id !== one.id);
+      }
     },
     undo: () => this.back("undo"),
     redo: () => this.back("redo"),
@@ -382,6 +386,10 @@ export class DeckWalk {
   }
 
   private async suggest() {
+    if ((await this.at.core.deckProposals(this.documentId)).length >= MAX_WAITING_PER_DECK) {
+      this.steps.push("  a waiting suggestion refused");
+      await this.acts.refused?.();
+    }
     const { next, pick } = this.rng;
     const read = await this.read(this.documentId);
     if (read.version !== hashBytes(this.bytes)) this.say("the AI reads another version");
