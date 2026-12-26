@@ -6,23 +6,12 @@ import { ProblemMark } from "./components/ProblemLine";
 import { useLanguage, useT } from "./i18n";
 import { setMotionPreference } from "./motion";
 import { useAppStore } from "./store";
-
-let interactiveServices: Promise<void> | null = null;
-function loadInteractiveServices(): Promise<void> {
-  if (!interactiveServices) {
-    const loads: Promise<unknown>[] = [import("./commands/app")];
-    if (new URLSearchParams(window.location.search).has("testHooks")) {
-      loads.push(import("./viewerControls").then((module) => module.installTestHooks()));
-    }
-    interactiveServices = Promise.all(loads)
-      .then(() => undefined)
-      .catch((error) => {
-        interactiveServices = null;
-        throw error;
-      });
-  }
-  return interactiveServices;
-}
+import {
+  loadInteractiveServices,
+  loadWorkspace,
+  preloadWorkspace,
+  workspaceLoadedNow,
+} from "./workspaceLoader";
 
 const SetupPage = lazy(async () => {
   const [, setupPage] = await Promise.all([
@@ -31,16 +20,7 @@ const SetupPage = lazy(async () => {
   ]);
   return { default: setupPage.SetupPage };
 });
-const Workspace = lazy(async () => {
-  const [, , , , workspace] = await Promise.all([
-    loadInteractiveServices(),
-    import("./windowMemory").then((module) => module.installWindowMemory()),
-    import("./notesInUse").then((module) => module.installNotesInUse()),
-    import("./writtenChecks").then((module) => module.installWrittenChecks()),
-    import("./Workspace"),
-  ]);
-  return { default: workspace.Workspace };
-});
+const Workspace = lazy(loadWorkspace);
 
 export function App() {
   const status = useAppStore((state) => state.status);
@@ -66,6 +46,7 @@ export function App() {
   const [afterSetup, setAfterSetup] = useState(false);
   useEffect(() => {
     if (setup) setAfterSetup(true);
+    if (setup?.from === "work") void preloadWorkspace().catch(() => undefined);
   }, [setup]);
 
   // The frame shows at once; the data fills it in as it arrives.
@@ -88,6 +69,15 @@ export function App() {
         <ProblemMark />
         {t("error.load", { message: status.message })}
       </p>
+    );
+  }
+  const LoadedWorkspace = workspaceLoadedNow();
+  if (LoadedWorkspace) {
+    return (
+      <>
+        <LoadedWorkspace />
+        {afterSetup && <FocusAfterSetup />}
+      </>
     );
   }
   return (

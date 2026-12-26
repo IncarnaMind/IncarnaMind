@@ -15,6 +15,7 @@ import {
   useNoteAgentsRead,
   useReadAgentsToAsk,
 } from "./askYourAi";
+import { askableKeyOf, useAskable } from "./askYourAiStore";
 import { useClaudeCodeInstallAvailability } from "./claudeCodeInstall";
 import { assistantTabOf, documentsOnScreenOf, groupsMerged } from "./layoutSlice";
 import { useAppStore } from "./store";
@@ -128,12 +129,37 @@ function useReadAskedOn(): void {
   useReadAgentsToAsk(on.mindId, on.documentId ?? undefined);
 }
 
+/**
+ * Whether who ⌘J should ask hasn't answered yet: either the connected AIs haven't loaded at all,
+ * or at least one is connected and the Note or Document in front hasn't answered yet (#1741).
+ */
+export function askablePendingNow(): boolean {
+  const { byMind } = useAskable.getState();
+  const all = byMind[""];
+  if (all === undefined) return true;
+  if (all.length === 0) return false;
+  const { layout } = useAppStore.getState();
+  const merged = groupsMerged();
+  const tab = assistantTabOf(layout, merged);
+  const mindId = tab?.item.kind === "mind" ? tab.item.mindId : null;
+  const [documentId = null] = documentsOnScreenOf(layout, merged);
+  if (mindId !== null && byMind[askableKeyOf(mindId)] === undefined) return true;
+  const on = askedOn(mindId, documentId, mindId === null ? null : agentsToAsk(mindId));
+  if (on.mindId === null && on.documentId === null) return false;
+  return byMind[askableKeyOf(on.mindId, on.documentId ?? undefined)] === undefined;
+}
+
 /** Reads now who can be asked, and about what ⌘J asks about. */
 export async function readAskedOnNow(): Promise<void> {
-  const { mindId, documentId } = askedOnOf(groupsMerged());
+  const { layout } = useAppStore.getState();
+  const merged = groupsMerged();
+  const tab = assistantTabOf(layout, merged);
+  const mindId = tab?.item.kind === "mind" ? tab.item.mindId : null;
+  const [documentId = null] = documentsOnScreenOf(layout, merged);
   await Promise.all([
     loadConnectedAgents(),
-    (mindId ?? documentId) !== null && preloadAgentsToAsk(mindId, documentId ?? undefined),
+    mindId !== null && preloadAgentsToAsk(mindId),
+    documentId !== null && preloadAgentsToAsk(null, documentId),
   ]);
 }
 

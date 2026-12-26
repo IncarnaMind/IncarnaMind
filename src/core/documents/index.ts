@@ -2362,7 +2362,18 @@ export function createDocuments(options: DocumentsOptions) {
         if (contentHash !== undefined) observedVersions.noteInFlight(id, contentHash, false);
         if (find(id)?.status === "queued" && !processor.has(id)) process(id);
       },
-      announce,
+      announce: (id, unchanged) => {
+        const row = find(id);
+        if (
+          row?.file_status === "available" &&
+          row.status !== "queued" &&
+          row.status !== "extracting" &&
+          !library.blocked(row.path)
+        ) {
+          savedAgain.clear(id);
+        }
+        announce(id, unchanged);
+      },
       added: (id) => options.onFound?.(id),
       handedCopyAt: (path) => options.handedCopyAt?.(path) ?? null,
       moved: (ids) => {
