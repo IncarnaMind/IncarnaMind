@@ -1,30 +1,40 @@
 import type { AgentCheckFrame, AgentCheckSentence } from "./checkTypes";
 
-/** Put each table's heading beside its first item when a page mixes tables. */
+/** Put table headings beside their first items without adding to the page. */
 export function tablePageHeadings(
   sentences: readonly AgentCheckSentence[],
   frames: readonly AgentCheckFrame[] | undefined,
-): AgentCheckSentence[] {
+): { frames?: AgentCheckFrame[]; sentences: AgentCheckSentence[] } {
   const byId = new Map((frames ?? []).map((frame) => [frame.id, frame]));
-  const headingOf = (sentence: AgentCheckSentence) => {
-    const frame = sentence.frame === undefined ? undefined : byId.get(sentence.frame);
-    if (!frame || !(frame.headers || frame.firstRow || frame.rowLine)) return "";
-    return [
-      ...new Set([frame.heading, frame.table, frame.headers ?? frame.firstRow].filter(Boolean)),
-    ].join("\n");
+  const fieldsOf = (frame: AgentCheckFrame | undefined) => {
+    if (!frame || !(frame.headers || frame.firstRow || frame.rowLine)) return undefined;
+    const { heading, table, headers, firstRow } = frame;
+    return {
+      ...(heading !== undefined && { heading }),
+      ...(table !== undefined && { table }),
+      ...(headers !== undefined && { headers }),
+      ...(firstRow !== undefined && { firstRow }),
+    };
   };
-  const headings = sentences.map(headingOf);
-  if (new Set(headings.filter(Boolean)).size < 2) return [...sentences];
-  let previous = "";
-  return sentences.map((sentence, index) => {
-    const heading = headings[index];
-    if (!heading) {
-      previous = "";
-      return sentence;
-    }
-    if (heading === previous) return sentence;
-    previous = heading;
+  const fields = sentences.map((sentence) => fieldsOf(byId.get(sentence.frame ?? -1)));
+  const keys = fields.map((value) => (value ? JSON.stringify(value) : ""));
+  if (new Set(keys.filter(Boolean)).size < 2)
+    return {
+      ...(frames && frames.length > 0 && { frames: [...frames] }),
+      sentences: [...sentences],
+    };
+  const moved = new Set<number>();
+  const shown = sentences.map((sentence, index) => {
+    const frame = sentence.frame;
+    if (!keys[index] || frame === undefined || moved.has(frame)) return sentence;
+    moved.add(frame);
     const { n, ...rest } = sentence;
-    return { n, tableHeading: heading, ...rest };
+    return { n, ...fields[index], ...rest };
   });
+  const remaining = frames?.map((frame) => {
+    if (!moved.has(frame.id)) return frame;
+    const { heading, table, headers, firstRow, ...rest } = frame;
+    return rest;
+  });
+  return { ...(remaining && remaining.length > 0 && { frames: remaining }), sentences: shown };
 }

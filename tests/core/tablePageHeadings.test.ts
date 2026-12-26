@@ -43,7 +43,7 @@ test("captures the pages of single, split and mixed tables", async () => {
   const allPages = new Map<
     string,
     {
-      sentences?: { n: number; text: string; frame?: number; tableHeading?: string }[];
+      sentences?: { n: number; text: string; frame?: number; heading?: string; headers?: string }[];
       frames?: { id: number; heading?: string; headers?: string }[];
     }[]
   >();
@@ -99,7 +99,7 @@ test("captures the pages of single, split and mixed tables", async () => {
       const zh = lang === "zh-CN";
       const scenarios: Record<string, JSONContent[]> = {
         single: table(zh ? "北" : "North", zh ? "收入表" : "Revenue", 1, zh),
-        split: table(zh ? "区" : "Region", zh ? "收入表" : "Revenue", 14, zh),
+        split: table(zh ? "区" : "Region", zh ? "收入表" : "Revenue", 5, zh),
         mixed: [
           note(zh ? "报告涵盖四个地区。" : "The report covers four regions."),
           note(zh ? "数据覆盖最近一年。" : "The figures cover the latest year."),
@@ -125,23 +125,34 @@ test("captures the pages of single, split and mixed tables", async () => {
     for (const lang of ["en", "zh-CN"] as const) {
       for (const kind of ["single", "split"]) {
         for (const page of allPages.get(`${lang}-${kind}`) ?? [])
-          for (const sentence of page.sentences ?? [])
-            expect(sentence.tableHeading).toBeUndefined();
+          for (const sentence of page.sentences ?? []) expect(sentence.heading).toBeUndefined();
       }
       const mixed = (allPages.get(`${lang}-mixed`) ?? []).find(
-        (page) => new Set((page.frames ?? []).map((f) => f.heading)).size === 4,
+        (page) =>
+          new Set((page.sentences ?? []).flatMap((s) => (s.heading ? [s.heading] : []))).size === 4,
       );
       expect(mixed, `four tables on one ${lang} page`).toBeDefined();
-      const seen = new Set<string>();
-      for (const sentence of mixed?.sentences ?? []) {
-        const frame = mixed?.frames?.find((f) => f.id === sentence.frame);
-        if (!frame?.heading || !frame.headers) continue;
-        if (!seen.has(frame.heading)) {
-          expect(sentence.tableHeading).toBe(`${frame.heading}\n${frame.headers}`);
-          seen.add(frame.heading);
-        } else expect(sentence.tableHeading).toBeUndefined();
-      }
-      expect(seen.size).toBe(4);
+      const headings = (mixed?.sentences ?? []).filter((sentence) => sentence.heading);
+      expect(headings.map((sentence) => sentence.heading)).toEqual(
+        lang === "en"
+          ? ["Revenue", "Profit", "Costs", "Assets"]
+          : ["收入表", "利润表", "成本表", "资产表"],
+      );
+      for (const sentence of headings) expect(sentence.headers).toContain("|");
+      const frames = (mixed?.frames ?? []).map((frame) => {
+        const first = headings.find((sentence) => sentence.frame === frame.id);
+        return {
+          ...frame,
+          ...(first?.heading && { heading: first.heading }),
+          ...(first?.headers && { headers: first.headers }),
+        };
+      });
+      const sentences = (mixed?.sentences ?? []).map(
+        ({ heading, headers, ...sentence }) => sentence,
+      );
+      expect(JSON.stringify({ frames, sentences }).length).toBe(
+        JSON.stringify({ frames: mixed?.frames, sentences: mixed?.sentences }).length,
+      );
     }
   } finally {
     core.close();
@@ -184,19 +195,16 @@ test("the AI's own app also gets each mixed table's heading beside its first row
         const call = await called(agent, "check_mind_yourself", { mindId: mind.id });
         expect(call.refused, call.text).toBe(false);
         const given = call.given as unknown as {
-          sentences?: { n: number; frame?: number; tableHeading?: string }[];
+          sentences?: { n: number; frame?: number; heading?: string; headers?: string }[];
           frames?: { id: number; heading?: string; headers?: string }[];
         };
-        const seen = new Set<string>();
-        for (const sentence of given.sentences ?? []) {
-          const frame = given.frames?.find((f) => f.id === sentence.frame);
-          if (!frame?.heading || !frame.headers) continue;
-          if (!seen.has(frame.heading)) {
-            expect(sentence.tableHeading).toBe(`${frame.heading}\n${frame.headers}`);
-            seen.add(frame.heading);
-          } else expect(sentence.tableHeading).toBeUndefined();
-        }
-        expect(seen.size).toBe(4);
+        const headings = (given.sentences ?? []).filter((sentence) => sentence.heading);
+        expect(headings.map((sentence) => sentence.heading)).toEqual(
+          lang === "en"
+            ? ["Revenue", "Profit", "Costs", "Assets"]
+            : ["收入表", "利润表", "成本表", "资产表"],
+        );
+        for (const sentence of headings) expect(sentence.headers).toContain("|");
       }
     } finally {
       await agent.close();

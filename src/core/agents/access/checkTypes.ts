@@ -129,7 +129,10 @@ export interface AgentCheckFrame {
 /** A sentence to judge, with the Passages a check started by IncarnaMind reads first (#3946). */
 export interface AgentCheckSentence {
   n: number;
-  tableHeading?: string;
+  heading?: string;
+  table?: string;
+  headers?: string;
+  firstRow?: string;
   text: string;
   grouped?: string;
   takesOnly?: readonly string[];
