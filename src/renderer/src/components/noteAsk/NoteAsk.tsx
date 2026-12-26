@@ -25,11 +25,11 @@ import { useT } from "../../i18n";
 import { meetingNoteViewFor } from "../../meetingViews";
 import { isNoteAskOverLimit } from "../../noteAskSelection";
 import {
-  askFromStoredTurn,
   askInNote,
   caretOf,
   clearNoteAsk,
   consumeRestoredDraft,
+  discardInNote,
   firstWordsOf,
   focusNoteAsk,
   isGoing,
@@ -56,7 +56,6 @@ import {
   useOtherNoteNotices,
   withGivenBack,
 } from "../../ownAiInNote";
-import { storedPreflightTurnOf } from "../../ownAiTurnRestore";
 import { useAppStore } from "../../store";
 import { useNoteScopeControl } from "../AskScopeChips";
 import { ChevronRightLineIcon } from "../icons";
@@ -72,8 +71,11 @@ import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
 import {
   cachedTurnsForFoot,
   findThisNoteRunningAsk,
+  matchingUnsentDraft,
   resolveNoteAskFootState,
+  resolveNoteAskLine,
   selectFootConversationIfNeeded,
+  useRestorePreflightDraft,
 } from "./noteAskStop";
 import { NoteAskOtherNotes, NoteAskQueuedStub } from "./OtherNoteRunningLine";
 import { focusInPlace, QuestionCard } from "./OwnAsk";
@@ -315,6 +317,12 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     // the input shows no quote meanwhile (#3765). While the working chip names another Note, keep
     // sending to that originating Note even if the run finishes moments before the core hears this.
     const targetMindId = going && footAsk?.mindId ? footAsk.mindId : mindId;
+    const replaced = matchingUnsentDraft(
+      mindId,
+      typed,
+      inputConversationId,
+      going || selected !== null,
+    );
     setNoteDraft(mindId, "");
     // The quote goes with the words, as they leave the input.
     setWhole(true);
@@ -340,10 +348,15 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
           ...(pairingId !== "" && { pairingId }),
           ...(going && { intoRunning: true }),
           ...(now && { now: true }),
+          ...(replaced && { replacingTurnId: replaced.turnId }),
         },
       );
       if (went === "problem" || went === "busy") giveBack();
-      if (went === "link" && (await askNoteByLink(targetMindId, typed)) !== "asked") giveBack();
+      const linkSent = went === "link" && (await askNoteByLink(targetMindId, typed)) === "asked";
+      if (went === "link" && !linkSent) giveBack();
+      if (replaced && (went === "started" || went === "sent" || linkSent)) {
+        await discardInNote(replaced.conversationId, replaced.turnId);
+      }
       // It shows in the conversation as sent, waiting for the AI to take it; if the User
       // sent from an open conversation and folded it before the core answered, keep it folded.
       if (went === "sent" && !wasOpen) setColumnOpen(true);
@@ -479,41 +492,17 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
 
   // With no request running, as after a restart, the agent the Note's input runs on.
   const agent = footAsk?.agent || runsOn || "Claude Code";
-  const storedRanAt =
-    cachedTurns
-      ?.map(
-        (each) =>
-          each.outcome !== "held" && each.outcome !== "waiting" && each.outcome !== "unsent",
-      )
-      .lastIndexOf(true) ?? -1;
-  const storedPreflightTurn = !going
-    ? storedPreflightTurnOf(cachedTurns, storedRanAt, shownOpen)
-    : undefined;
-  const storedPreflightFailure = storedPreflightTurn
-    ? {
-        ...askFromStoredTurn(storedPreflightTurn, conversationId, agent, pairingId),
-        turnId: null,
-      }
-    : undefined;
-  const lastRanTurn = storedRanAt >= 0 ? cachedTurns?.[storedRanAt] : undefined;
-  const storedFoldedTurn =
-    !shownOpen &&
-    !going &&
-    !footAsk &&
-    lastRanTurn?.mindId === mindId &&
-    (lastRanTurn.outcome === "failed" ||
-      (lastRanTurn.outcome === "stopped" &&
-        lastRanTurn.problem === "app-closed" &&
-        lastRanTurn.changedCount === 0))
-      ? lastRanTurn
-      : undefined;
-  const storedFoldedFailure = storedFoldedTurn
-    ? askFromStoredTurn(storedFoldedTurn, conversationId, agent, pairingId)
-    : undefined;
-  const effectiveAsk = footAsk ?? storedPreflightFailure ?? storedFoldedFailure;
-  const isPreflightFailure =
-    storedPreflightFailure !== undefined && !going && (!footAsk || footAsk.state === "failed");
-  const lineAsk = isPreflightFailure ? storedPreflightFailure : effectiveAsk;
+  const { storedPreflightTurn, effectiveAsk, isPreflightFailure, lineAsk } = resolveNoteAskLine({
+    cachedTurns,
+    footAsk,
+    going,
+    shownOpen,
+    mindId,
+    conversationId,
+    agent,
+    pairingId,
+  });
+  useRestorePreflightDraft(mindId, storedPreflightTurn, conversationId);
   const line = lineAsk ? (
     <NoteAskPill
       ask={lineAsk}

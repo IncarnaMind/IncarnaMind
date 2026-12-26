@@ -63,7 +63,7 @@ import { buildIdentity } from "./buildIdentity";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
-import { cliSearchFolders } from "./cliPresence";
+import { createCliFolderLookup } from "./cliPresence";
 import { isWindowsPlaceholder } from "./cloudPlaceholders";
 import { createHostConversationFilesAdapters } from "./conversationFilesHost";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
@@ -243,9 +243,9 @@ const loginShellProcesses = createLoginShellProcesses({
 });
 
 /** Re-reads the login-shell PATH when the app returns to the front so newly installed CLIs are picked up. */
-export function refreshLoginShellEnvironments(): void {
-  void loginShellProcesses.refreshEnvironment();
+export function refreshLoginShellEnvironments(): Promise<Record<string, string>> {
   void agentProcesses.refreshEnvironment();
+  return loginShellProcesses.refreshEnvironment();
 }
 
 /**
@@ -1121,14 +1121,14 @@ export async function createElectronAdapters(
     testOllamaApp === undefined
       ? { ...createOllamaModels(), running: async () => true }
       : undefined;
-  const cliFolders = async () =>
-    testAgentApplications ??
-    cliSearchFolders({
-      processEnv: process.env,
-      shellEnv: await loginShellProcesses.environment(),
-      platform: process.platform,
-      home: homeFolder(),
-    });
+  const cliFolders = createCliFolderLookup({
+    processEnv: process.env,
+    shellEnv: () => loginShellProcesses.environment(),
+    refreshShellEnv: refreshLoginShellEnvironments,
+    platform: process.platform,
+    home: homeFolder,
+    override: testAgentApplications,
+  });
   const ownAi =
     import.meta.env.MODE !== "test"
       ? createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders, log })

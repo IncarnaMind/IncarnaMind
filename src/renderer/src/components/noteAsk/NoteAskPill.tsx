@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { type ReactNode, useEffect, useState } from "react";
-import type { NoteTurnProblem, NoteUnseenTurn } from "../../../../core/api";
+import type { NoteTurn, NoteTurnProblem, NoteUnseenTurn } from "../../../../core/api";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -18,7 +18,6 @@ import { showWaitingChanges } from "../../mindChanges";
 import { useNamedChanges } from "../../namedChanges";
 import {
   allowAndAskAgain,
-  askAgainInNote,
   askedAgain,
   askFromUnseenTurn,
   clearNoteAsk,
@@ -34,6 +33,7 @@ import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { setLineAside } from "./lineBackOnRedo";
 import { failureProblemText, landedLineWords } from "./noteAskProblemText";
+import { retryFailedAsk } from "./noteAskStop";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { unaskingModeOf } from "./ownAskModes";
 import { doingOf } from "./ownAskWords";
@@ -177,7 +177,7 @@ export function NoteAskPill({
   editor: Editor;
   onOpen(): void;
   /** The record of its request, for Try again when this window didn't send it. */
-  turn?: StoredTurnAsk | undefined;
+  turn?: NoteTurn | StoredTurnAsk | undefined;
 }) {
   const t = useT();
   const working = ask.state === "working";
@@ -395,7 +395,7 @@ export function FailureLine({
   ask: NoteAsk;
   mindId: string;
   className: string;
-  turn?: StoredTurnAsk;
+  turn?: NoteTurn | StoredTurnAsk;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -415,9 +415,7 @@ export function FailureLine({
         label: t(ask.problem === "app-closed" ? "ownAsk.askAgain" : "noteAsk.tryAgain"),
         testId: "note-ask-try-again",
         onClick: () =>
-          void askAgainInNote(retryMindId, again, ask.conversationId).catch(
-            useAppStore.getState().reportError,
-          ),
+          void retryFailedAsk(ask, retryMindId, again).catch(useAppStore.getState().reportError),
       }
     : undefined;
   const switchAiAction: ProblemAction = {

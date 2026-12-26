@@ -217,3 +217,22 @@ export async function cliSearchFolders(options: {
   const sysDirs = systemCliInstallDirs(platform, options.home);
   return [...new Set([...fromShell, ...fromProcess, ...nvmDirs, ...vmDirs, ...sysDirs])];
 }
+
+/** Looks up CLI search folders, re-reading the login-shell environment when `refresh` is set. */
+export function createCliFolderLookup(options: {
+  processEnv?: Readonly<Record<string, string | undefined>>;
+  shellEnv(): Promise<Readonly<Record<string, string | undefined>>>;
+  refreshShellEnv(): Promise<Readonly<Record<string, string | undefined>>>;
+  platform?: NodeJS.Platform;
+  home(): string;
+  override?: readonly string[];
+}): (scan?: { refresh?: boolean }) => Promise<readonly string[]> {
+  return async (scan) =>
+    options.override ??
+    cliSearchFolders({
+      processEnv: options.processEnv,
+      shellEnv: await (scan?.refresh ? options.refreshShellEnv() : options.shellEnv()),
+      platform: options.platform,
+      home: options.home(),
+    });
+}

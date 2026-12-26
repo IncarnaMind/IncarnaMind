@@ -1391,7 +1391,7 @@ export interface CoreAdapters {
      * The folders on the PATH a terminal of the User's has, where agents' commands are. None when
      * not given.
      */
-    commandFolders?(): Promise<readonly string[]>;
+    commandFolders?(options?: { refresh?: boolean }): Promise<readonly string[]>;
     /** Opens a link in an agent's app: Cursor's install link, or one with a request typed (#3373). */
     openLink?(url: string): Promise<void>;
     /** Whether an app on this computer takes the link, asked of the system without opening it. */

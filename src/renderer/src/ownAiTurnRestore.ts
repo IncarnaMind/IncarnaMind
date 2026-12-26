@@ -43,6 +43,47 @@ export type StoredTurnAsk = Pick<
 export const canReaskTurn = (turn: Pick<NoteTurn, "quote" | "composed">): boolean =>
   turn.quote === "" || turn.composed?.kind === "card-followup";
 
+/** True when a request or stored turn holds plain whole-Note words typed by the User. */
+export const isPlainWholeNoteAsk = (
+  ask: Pick<
+    StoredTurnAsk,
+    "quote" | "fix" | "composed" | "fixAsk" | "reviseProposal" | "quoteCheck" | "purpose"
+  >,
+): boolean =>
+  ask.quote === "" &&
+  !ask.fix &&
+  !ask.composed &&
+  !ask.fixAsk &&
+  !ask.reviseProposal &&
+  !ask.quoteCheck &&
+  !ask.purpose;
+
+export interface RestoredDraft {
+  turnId: string;
+  words: string;
+  conversationId?: string | null;
+  unsent?: true;
+}
+
+/** Builds a restored-draft record for a plain whole-Note preflight problem, or null. */
+export function unsentDraftToRemember(
+  start: { turnId?: string; problem: NoteTurnProblem },
+  conversationId: string | null,
+  asked: NoteAsked,
+  hasQueuedOrTyped: boolean,
+): RestoredDraft | null {
+  if (
+    hasQueuedOrTyped ||
+    start.turnId === undefined ||
+    isUnsentRowProblem(start.problem) ||
+    !isPlainWholeNoteAsk(asked) ||
+    asked.words.trim() === ""
+  ) {
+    return null;
+  }
+  return { turnId: start.turnId, conversationId, words: asked.words, unsent: true };
+}
+
 /**
  * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `quote`,
  * `purpose`, `fix`, `composed`, `fixAsk`, `reviseProposal`, `quoteCheck`). Turns asked about

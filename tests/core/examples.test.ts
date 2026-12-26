@@ -957,4 +957,77 @@ describe("the example Minds of each group", { timeout: 90_000 }, () => {
     expect((await core.getExamples("meetings")).mindId).toBe(meetings.mindId);
     expect(await core.listMinds()).toHaveLength(1);
   });
+
+  // protects=a failed first-run example creation does not mark examples as already offered, so a retry once space is free still creates them; fails_when=OFFERED_VALUE is written before create() succeeds
+  test("offer does not mark examples offered when creating the first example fails", async () => {
+    const { createExamples } = await import("../../src/core/examples");
+    const values = new Map<string, unknown>();
+    let attempts = 0;
+    const store = createExamples({
+      source: EXAMPLES,
+      dataDir: await createTempDataFolder(),
+      language: () => "en",
+      readValue: (key) => values.get(key),
+      writeValue: (key, value) => {
+        values.set(key, value);
+      },
+      createMind: (title) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("ENOSPC");
+        return {
+          id: "mind-1",
+          title,
+          autoTitle: "",
+          kind: "note",
+          folderId: null,
+          createdAt: "2026-12-26T00:00:00.000Z",
+          updatedAt: "2026-12-26T00:00:00.000Z",
+        };
+      },
+      renameMind: () => undefined,
+      mindTitle: () => "",
+      mindExists: () => true,
+      deleteMind: () => undefined,
+      restoreMind: () => undefined,
+      editMind: (_mindId, change) => change(new Y.Doc().getXmlFragment("content")),
+      linkFolder: async (path) => ({
+        id: "lf-1",
+        path,
+        folderId: "f-1",
+        status: "watching",
+        layout: "flat",
+        progress: { files: 0, indexed: 0 },
+        onlineOnly: { files: 0, bytes: 0, downloading: false },
+        unsupportedFiles: 0,
+        createdAt: "2026-12-26T00:00:00.000Z",
+        updatedAt: "2026-12-26T00:00:00.000Z",
+      }),
+      unlinkFolder: () => undefined,
+      restoreFolder: () => undefined,
+      linkedFolderExists: () => true,
+      documentsIn: () => [],
+      mindFolder: () => null,
+      now: () => "2026-12-26T00:00:00.000Z",
+      checksRelyOn: () => false,
+      citationsRelyOn: () => false,
+      cite: () => ({
+        passageId: null,
+        documentId: null,
+        documentName: null,
+        contentHash: null,
+        pageFrom: null,
+        pageTo: null,
+        location: null,
+        check: "not-checked",
+        checkReason: null,
+      }),
+      changed: () => undefined,
+    });
+
+    await expect(store.offer(false)).rejects.toThrow("ENOSPC");
+    expect(store.unoffered()).toBe(true);
+    const made = await store.offer(false);
+    expect(made?.mindId).toBe("mind-1");
+    expect(store.unoffered()).toBe(false);
+  });
 });
