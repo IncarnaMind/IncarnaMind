@@ -128,7 +128,10 @@ describe("a Note changed by an outside agent", () => {
     const list = descendants(client.blocks).find((node) => node.nodeName === "orderedList");
     if (!heading || !list) throw new Error("The added heading or list is missing.");
     const headingId = heading.getAttribute("id");
+    const listParagraph = descendants(list).find((node) => node.nodeName === "paragraph");
+    const listId = listParagraph?.getAttribute("id");
     expect(headingId).toBeTruthy();
+    expect(listId).toBeTruthy();
     expect(heading.getAttribute("level")).toBe(3);
     expect(list.getAttribute("start")).toBe(4);
     typeInside(heading, " USER_HEADING");
@@ -148,6 +151,17 @@ describe("a Note changed by an outside agent", () => {
       expect(keptHeading?.getAttribute("id")).toBe(headingId);
       expect(keptHeading?.getAttribute("level")).toBe(3);
       expect(keptList?.getAttribute("start")).toBe(4);
+      expect(
+        keptList &&
+          descendants(keptList)
+            .find((node) => node.nodeName === "paragraph")
+            ?.getAttribute("id"),
+      ).toBe(listId);
+      if (!keptHeading || !keptList) throw new Error("The User's words are missing.");
+      expect(wordsIn(keptHeading)).toBe(
+        action === "redo" ? "Added heading USER_HEADING" : " USER_HEADING",
+      );
+      expect(wordsIn(keptList)).toBe(action === "redo" ? "Added item USER_LIST" : " USER_LIST");
     }
   });
 
