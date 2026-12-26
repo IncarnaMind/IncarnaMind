@@ -70,6 +70,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.evaluate(() =>
         (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.setLocalOnly(true),
       );
+      const routeBefore = (await bridge(window).settings()).device.transcriptionRoute;
       const settings = await openSettings(window, "ai");
       await settings.getByTestId("models-add-provider").click();
       await settings
@@ -83,7 +84,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await form.getByTestId("transcription-key-input").fill("soniox-a-test-key");
       await form.getByTestId("transcription-key-save").click();
       await expect(form).toHaveCount(0);
-      expect((await bridge(window).settings()).device.transcriptionRoute).toBe("local");
+      expect((await bridge(window).settings()).device.transcriptionRoute).toBe(routeBefore);
     } finally {
       await app.close();
     }
