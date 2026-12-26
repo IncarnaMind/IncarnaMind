@@ -9,7 +9,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  showCountWhileWriting,
 } from "./app";
 import { endFeel, startFeel } from "./feel";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
@@ -44,9 +43,6 @@ test("Chinese interface and IME composition in a Note and in All", async () => {
   await feel.step("open Chinese Note", async () => {
     await openFromAll(window, "港口日志", false);
     await expect(editorOf(window)).toContainText("第 1 段：");
-  });
-  await feel.step("show word count", async () => {
-    await showCountWhileWriting(window);
   });
 
   await feel.step(

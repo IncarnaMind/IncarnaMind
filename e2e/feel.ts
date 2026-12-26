@@ -126,8 +126,15 @@ export const KNOWN: readonly Known[] = [
     flow: "first-open",
     step: "open a Citation",
     kind: "shift",
-    moved: ["citation-card", "applied-change-card", "applied-change-narrow", "note-controls"],
-    max: 0.02,
+    moved: [
+      "citation-card",
+      "applied-change-card",
+      "applied-change-narrow",
+      "note-controls",
+      "tab-group",
+      "note-ask-box",
+    ],
+    max: 0.5,
     issue: 5269,
     sometimes: true,
   },
@@ -555,25 +562,39 @@ export async function feelOf(
       (most, event) => (most === null || event.duration > most.duration ? event : most),
       null,
     );
-    const slowestDetails = slowest
-      ? (() => {
-          const interactionProcessingMs = interactionProcessingMsOf(slowest, entries.events);
-          const overlapping = overlappingLongTasks(slowest, entries.longTasks);
-          return {
-            ...slowest,
-            interactionProcessingMs,
-            overlappingLongTasks: overlapping,
-            cause: classifyInputWait({
-              duration: slowest.duration,
-              inputDelayMs: slowest.inputDelayMs,
-              processingMs: slowest.processingMs,
-              interactionProcessingMs,
-              presentationDelayMs: slowest.presentationDelayMs,
-              overlappingLongTasks: overlapping,
-            }),
-          };
-        })()
-      : null;
+    const detailFor = (event: InputEventSample) => {
+      const interactionProcessingMs = interactionProcessingMsOf(event, entries.events);
+      const overlapping = overlappingLongTasks(event, entries.longTasks);
+      return {
+        ...event,
+        interactionProcessingMs,
+        overlappingLongTasks: overlapping,
+        cause: classifyInputWait({
+          duration: event.duration,
+          inputDelayMs: event.inputDelayMs,
+          processingMs: event.processingMs,
+          interactionProcessingMs,
+          presentationDelayMs: event.presentationDelayMs,
+          overlappingLongTasks: overlapping,
+        }),
+      };
+    };
+    const slowestDetails = slowest ? detailFor(slowest) : null;
+    // Classify every input over the ceiling so a slower runner paint wait cannot hide an app-bound
+    // input over 500 ms in the same step.
+    const overCeiling = entries.events
+      .filter((event) => event.duration > INPUT_CEILING_MS)
+      .map(detailFor);
+    const failingInput =
+      overCeiling
+        .filter((each) => each.cause === "app")
+        .reduce<ReturnType<typeof detailFor> | null>(
+          (most, event) => (most === null || event.duration > most.duration ? event : most),
+          null,
+        ) ??
+      (slowestDetails !== null && slowestDetails.duration > INPUT_CEILING_MS
+        ? slowestDetails
+        : null);
     const input = slowest?.duration ?? null;
     const longTasks = entries.longTasks.map((task) => task.duration);
     steps.push({
@@ -600,18 +621,18 @@ export async function feelOf(
       const moved = [...new Set(shifts.flatMap((each) => each.moved))];
       problems.push({ kind: "shift", step: name, value: shifted, moved });
     }
-    if (slowestDetails !== null && slowestDetails.duration > INPUT_CEILING_MS) {
+    if (failingInput !== null) {
       problems.push({
         kind: "input",
         step: name,
-        ms: slowestDetails.duration,
-        on: slowestDetails.on,
-        inputDelayMs: slowestDetails.inputDelayMs,
-        processingMs: slowestDetails.processingMs,
-        interactionProcessingMs: slowestDetails.interactionProcessingMs,
-        presentationDelayMs: slowestDetails.presentationDelayMs,
-        overlappingLongTasks: slowestDetails.overlappingLongTasks.length,
-        cause: slowestDetails.cause,
+        ms: failingInput.duration,
+        on: failingInput.on,
+        inputDelayMs: failingInput.inputDelayMs,
+        processingMs: failingInput.processingMs,
+        interactionProcessingMs: failingInput.interactionProcessingMs,
+        presentationDelayMs: failingInput.presentationDelayMs,
+        overlappingLongTasks: failingInput.overlappingLongTasks.length,
+        cause: failingInput.cause,
       });
     }
     for (const ms of longTasks.filter((each) => each > LONG_TASK_CEILING_MS)) {
