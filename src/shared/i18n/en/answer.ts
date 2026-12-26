@@ -23,7 +23,7 @@ export const messages = {
   "answer.error.chooseModel": "Choose another model",
   "answer.error.consent-declined": "Nothing was sent: you chose not to send data to this service",
   "answer.error.consent-revoked": "Stopped: you turned off sending to {service}",
-  "answer.error.cost-cap": "Nothing was sent: this could go over your monthly cap",
+  "answer.error.cost-cap": "Stopped: this could go over your monthly cap",
   "answer.error.cut-short": "The model’s reply reached its length limit and was cut short",
   "answer.error.cut-short-small-window":
     "{model} has little room to write on this computer, so its reply was cut short.",

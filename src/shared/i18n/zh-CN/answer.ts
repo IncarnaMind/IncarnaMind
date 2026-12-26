@@ -25,7 +25,7 @@ export const messages = {
   "answer.error.chooseModel": "换一个模型",
   "answer.error.consent-declined": "没有发送任何内容：你选择了不向这个服务发送数据",
   "answer.error.consent-revoked": "已停止：你关闭了向 {service} 发送内容",
-  "answer.error.cost-cap": "没有发送任何内容：这可能会超出你的每月上限",
+  "answer.error.cost-cap": "已停止：这可能会超出你的每月上限",
   "answer.error.cut-short": "模型的回复达到长度上限，已截断",
   "answer.error.cut-short-small-window": "在这台电脑上，{model} 能写的篇幅很小，回复被截断了。",
   "answer.error.cut-short-small-window.hosted": "{model} 能写的篇幅很小，回复被截断了。",

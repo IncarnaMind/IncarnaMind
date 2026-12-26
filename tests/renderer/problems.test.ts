@@ -122,23 +122,23 @@ describe("a failed Answer's problem line", () => {
     });
   });
 
-  test("the monthly cap says nothing was sent and this could go over it, in both languages", () => {
+  test("the monthly cap says the run stopped and could go over the cap, in both languages", () => {
     expect(ANSWER_PROBLEMS["cost-cap"]).toEqual({
       line: "answer.error.cost-cap",
       fix: { kind: "settings", page: "ai", at: "spending-cap", label: "answer.error.changeCap" },
     });
     expect(translate("en", "answer.error.cost-cap")).toBe(
-      "Nothing was sent: this could go over your monthly cap",
+      "Stopped: this could go over your monthly cap",
     );
-    expect(translate("zh-CN", "answer.error.cost-cap")).toBe(
-      "没有发送任何内容：这可能会超出你的每月上限",
-    );
+    expect(translate("zh-CN", "answer.error.cost-cap")).toBe("已停止：这可能会超出你的每月上限");
     expect(translate("en", "run.stopped.cost-cap")).toBe(
-      "Nothing was sent: this could go over your monthly cap",
+      "Stopped: this could go over your monthly cap",
     );
-    expect(translate("zh-CN", "run.stopped.cost-cap")).toBe(
-      "没有发送任何内容：这可能会超出你的每月上限",
+    expect(translate("zh-CN", "run.stopped.cost-cap")).toBe("已停止：这可能会超出你的每月上限");
+    expect(translate("en", "claim.reason.cost-cap")).toBe(
+      "Not checked: this could go over your monthly cap.",
     );
+    expect(translate("zh-CN", "claim.reason.cost-cap")).toBe("未核对：这可能会超出你的每月上限。");
     expect(translate("en", "answer.error.changeCap")).toBe("Change cap");
   });
 

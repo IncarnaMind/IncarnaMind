@@ -17,7 +17,7 @@ export const messages = {
   "claim.reason.cites-itself": "你的 AI 把正在核对的文字当成了它自己的依据。请重新核对。",
   "claim.reason.consent-revoked": "未核对：你关闭了向此服务发送内容。",
   "claim.reason.consent-widened": "核对现在发送的内容比你当初允许的更多",
-  "claim.reason.cost-cap": "没有发送任何内容：核对这句话可能会超出你的每月上限。",
+  "claim.reason.cost-cap": "未核对：这可能会超出你的每月上限。",
   "claim.reason.cut-short": "模型的回复达到长度上限，已截断。",
   "claim.reason.document-removed": "这个文档已删除。",
   "claim.reason.empty": "模型的回复是空的。",
