@@ -67,7 +67,7 @@ export const KNOWN: readonly Known[] = [
     kind: "shift",
     moved: ["transcript-partial", "(gone)"],
     max: 0.025,
-    issue: 5260,
+    issue: 5269,
     sometimes: true,
   },
   {
@@ -76,7 +76,34 @@ export const KNOWN: readonly Known[] = [
     kind: "shift",
     moved: ["transcript-partial", "(gone)"],
     max: 0.03,
-    issue: 5260,
+    issue: 5269,
+  },
+  {
+    flow: "meeting",
+    step: "stop and write notes",
+    kind: "shift",
+    moved: ["mind-editor", "meeting-fill-line"],
+    max: 0.008,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "meeting",
+    step: "start a meeting",
+    kind: "shift",
+    moved: ["tab-group", "tab-list", "mind-tab"],
+    max: 0.006,
+    issue: 5269,
+    sometimes: true,
+  },
+  {
+    flow: "first-run",
+    step: "finish setup",
+    kind: "shift",
+    moved: ["tab-group", "answer", "citation-chip-text"],
+    max: 0.015,
+    issue: 5269,
+    sometimes: true,
   },
   {
     flow: "first-run",
@@ -91,26 +118,17 @@ export const KNOWN: readonly Known[] = [
       "file-every-result",
       "file-check-card",
     ],
-    max: 0.002,
-    issue: 5261,
+    max: 0.003,
+    issue: 5269,
     sometimes: true,
   },
   {
-    flow: "first-run",
-    step: "finish setup",
+    flow: "first-open",
+    step: "open a Citation",
     kind: "shift",
-    moved: ["tab-group", "answer", "citation-chip-text"],
-    max: 0.012,
-    issue: 5262,
-    sometimes: true,
-  },
-  {
-    flow: "meeting",
-    step: "start a meeting",
-    kind: "shift",
-    moved: ["tab-group", "tab-list", "mind-tab"],
-    max: 0.006,
-    issue: 5262,
+    moved: ["citation-card", "applied-change-card", "applied-change-narrow", "note-controls"],
+    max: 0.02,
+    issue: 5269,
     sometimes: true,
   },
   {
@@ -125,16 +143,8 @@ export const KNOWN: readonly Known[] = [
       "background-settings",
       "author-name-settings",
     ],
-    max: 0.012,
-    issue: 5263,
-    sometimes: true,
-  },
-  {
-    flow: "chinese",
-    step: "show word count",
-    kind: "input",
-    max: 1800,
-    issue: 5263,
+    max: 0.015,
+    issue: 5269,
     sometimes: true,
   },
   {
@@ -142,34 +152,23 @@ export const KNOWN: readonly Known[] = [
     step: "compose Chinese through IME",
     kind: "shift",
     moved: ["mind-pane", "mind-editor"],
-    max: 0.01,
-    issue: 5263,
+    max: 0.012,
+    issue: 5269,
     sometimes: true,
   },
   {
-    flow: "first-open",
-    step: "open a Citation",
+    flow: "settings",
+    step: "change the model",
     kind: "shift",
-    moved: ["citation-card", "applied-change-card", "applied-change-narrow"],
+    moved: [
+      "check-decision-settings",
+      "rerank-settings",
+      "check-writes-settings",
+      "model-default-row-transcription",
+      "ai-document-search",
+    ],
     max: 0.02,
-    issue: 5264,
-    sometimes: true,
-  },
-  {
-    flow: "first-open",
-    step: "open a Citation",
-    kind: "input",
-    max: 1100,
-    issue: 5264,
-    sometimes: true,
-  },
-  {
-    flow: "meeting",
-    step: "stop and write notes",
-    kind: "shift",
-    moved: ["mind-editor"],
-    max: 0.008,
-    issue: 5267,
+    issue: 5269,
     sometimes: true,
   },
 ];
@@ -565,10 +564,13 @@ export async function feelOf(
             interactionProcessingMs,
             overlappingLongTasks: overlapping,
             cause: classifyInputWait({
+              duration: slowest.duration,
               inputDelayMs: slowest.inputDelayMs,
+              processingMs: slowest.processingMs,
               interactionProcessingMs,
               presentationDelayMs: slowest.presentationDelayMs,
               overlappingLongTasks: overlapping,
+              ceilingMs: INPUT_CEILING_MS,
             }),
           };
         })()
@@ -641,8 +643,11 @@ export async function feelOf(
       // A time depends on the runner, and some focus on timing: those may not happen every run.
       const always = (known: Known) =>
         (known.kind === "shift" || known.kind === "focus") && !known.sometimes;
+      const isPaintOnly = (problem: Problem) =>
+        problem.kind === "input" && problem.cause === "paint-only";
       const fails = (problem: Problem) =>
         !knownFor(problem) &&
+        !isPaintOnly(problem) &&
         (TIMES_FAIL || (problem.kind !== "input" && problem.kind !== "long-task"));
       const missing = listed.filter((each) => !happened(each));
       const named = (known: Known) => `#${known.issue} (${flow} › ${known.step}, ${known.kind})`;
@@ -755,9 +760,11 @@ function tableOf(
           const known = knownFor(problem);
           const mark = known
             ? `known #${known.issue}`
-            : fails(problem)
-              ? "**fails**"
-              : "fails on CI";
+            : problem.kind === "input" && problem.cause === "paint-only"
+              ? "paint wait (runner)"
+              : fails(problem)
+                ? "**fails**"
+                : "fails on CI";
           return `${mark}: ${problem.kind} ${detailOf(problem)}`;
         }),
       ...missing

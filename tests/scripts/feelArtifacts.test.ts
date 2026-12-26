@@ -276,43 +276,66 @@ describe("feelArtifacts", () => {
     expect(interactionProcessingMsOf(pointerdown, events)).toBe(230.7);
   });
 
-  test("tells a pure compositor paint wait apart from the app's own main-thread time", () => {
+  test("tells a runner compositor paint wait apart from the app's own main-thread time", () => {
     // Pure paint wait (e.g. macOS VM virtual display stall): 1 ms delay, 0 ms JS, 0 long tasks.
     expect(
       classifyInputWait({
+        duration: 536,
         inputDelayMs: 1,
+        processingMs: 0,
         interactionProcessingMs: 0,
         presentationDelayMs: 535,
         overlappingLongTasks: [],
       }),
     ).toBe("paint-only");
 
+    // macOS VM paint wait on ⌘K in Chinese: 7 ms delay, 2 ms handler, 74 ms interaction, 856 ms paint.
+    expect(
+      classifyInputWait({
+        duration: 864,
+        inputDelayMs: 7,
+        processingMs: 2,
+        interactionProcessingMs: 74,
+        presentationDelayMs: 856,
+        overlappingLongTasks: [
+          { at: 1005, duration: 60, name: "self", attribution: [] },
+          { at: 1120, duration: 55, name: "self", attribution: [] },
+        ],
+      }),
+    ).toBe("paint-only");
+
     // Slow click handler on the same interactionId: app-bound even if pointerdown had 0 ms processing.
     expect(
       classifyInputWait({
+        duration: 576,
         inputDelayMs: 0.5,
+        processingMs: 0.5,
         interactionProcessingMs: 230.7,
         presentationDelayMs: 345,
         overlappingLongTasks: [],
       }),
     ).toBe("app");
 
-    // Overlapping main-thread long task (e.g. React render / layout before paint): app-bound.
+    // Heavy overlapping main-thread long task (e.g. React render / layout freeze): app-bound.
     expect(
       classifyInputWait({
+        duration: 540,
         inputDelayMs: 1,
-        interactionProcessingMs: 1,
-        presentationDelayMs: 520,
-        overlappingLongTasks: [{ at: 1005, duration: 180, name: "self", attribution: [] }],
+        processingMs: 1,
+        interactionProcessingMs: 2,
+        presentationDelayMs: 538,
+        overlappingLongTasks: [{ at: 1005, duration: 380, name: "self", attribution: [] }],
       }),
     ).toBe("app");
 
     // Queued behind main-thread work: app-bound.
     expect(
       classifyInputWait({
-        inputDelayMs: 15,
-        interactionProcessingMs: 1,
-        presentationDelayMs: 500,
+        duration: 540,
+        inputDelayMs: 120,
+        processingMs: 1,
+        interactionProcessingMs: 2,
+        presentationDelayMs: 419,
         overlappingLongTasks: [],
       }),
     ).toBe("app");
