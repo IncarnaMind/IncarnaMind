@@ -150,13 +150,29 @@ export function cutRows(
 
 /** The parts of the workbook that weren't read, for the unread list (#740); null when all of it was. */
 export function unreadPartsOf(workbook: Workbook): UnreadParts | null {
-  const { hiddenSheets, rowsCut, sheetsNotRead, damagedSheets = [] } = workbook;
+  const {
+    hiddenSheets,
+    rowsCut,
+    sheetsNotRead,
+    damagedSheets = [],
+    chartSheetsNotRead = [],
+    notWorkedFormulas = 0,
+  } = workbook;
   return hiddenSheets.length === 0 &&
     rowsCut.length === 0 &&
     sheetsNotRead.length === 0 &&
-    damagedSheets.length === 0
+    damagedSheets.length === 0 &&
+    chartSheetsNotRead.length === 0 &&
+    notWorkedFormulas === 0
     ? null
-    : { hiddenSheets, rowsCut, sheetsNotRead, ...(damagedSheets.length > 0 && { damagedSheets }) };
+    : {
+        hiddenSheets,
+        rowsCut,
+        sheetsNotRead,
+        ...(damagedSheets.length > 0 && { damagedSheets }),
+        ...(chartSheetsNotRead.length > 0 && { chartSheets: chartSheetsNotRead }),
+        ...(notWorkedFormulas > 0 && { notWorkedFormulas }),
+      };
 }
 
 /**

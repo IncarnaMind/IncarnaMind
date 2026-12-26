@@ -76,6 +76,20 @@ export function parseCitedArea(value: unknown): CitedArea | null {
     : null;
 }
 
+const parseComment = (v: unknown) => {
+  const author =
+    typeof v === "object" && v !== null ? (v as Record<string, unknown>).author : undefined;
+  return author !== undefined
+    ? { comment: { author: typeof author === "string" && author ? author : null } }
+    : {};
+};
+const withComment = (base: string, comment: { author: string | null } | undefined, t: Translate) =>
+  !comment
+    ? base
+    : comment.author
+      ? t("location.section.comment", { section: base, author: comment.author })
+      : t("location.section.comment.anonymous", { section: base });
+
 /** A stored Location, checked; null if it isn't one. */
 export function parseLocation(value: unknown): CitationLocation | null {
   if (typeof value === "string") {
@@ -102,9 +116,13 @@ export function parseLocation(value: unknown): CitationLocation | null {
         to,
         ...(printed ? { printed } : {}),
         ...(lines ? { lines } : {}),
+        ...parseComment(location.comment),
       });
     }
     case "slide":
+      return isCount(from) && isCount(to) && to >= from
+        ? withArea({ kind, from, to, ...parseComment(location.comment) })
+        : null;
     case "lines":
       return isCount(from) && isCount(to) && to >= from ? withArea({ kind, from, to }) : null;
     case "time": {
@@ -127,11 +145,6 @@ export function parseLocation(value: unknown): CitationLocation | null {
       return parsed ? withArea(parsed) : null;
     }
     case "section": {
-      const comment = location.comment;
-      const author =
-        typeof comment === "object" && comment !== null
-          ? (comment as Record<string, unknown>).author
-          : undefined;
       const paragraphs =
         typeof location.paragraphs === "object" && location.paragraphs !== null
           ? (location.paragraphs as Record<string, unknown>)
@@ -141,9 +154,7 @@ export function parseLocation(value: unknown): CitationLocation | null {
         heading: typeof location.heading === "string" ? location.heading : null,
         ...(location.start === true ? { start: true } : {}),
         ...(location.notes === true ? { notes: true } : {}),
-        ...(author !== undefined
-          ? { comment: { author: typeof author === "string" && author ? author : null } }
-          : {}),
+        ...parseComment(location.comment),
         ...(paragraphs &&
         isCount(paragraphs.from) &&
         isCount(paragraphs.to) &&
@@ -253,14 +264,19 @@ export function formatLocation(
         });
       }
       const page = t("location.page", { range: span(from, to) });
-      return location.lines
+      const placed = location.lines
         ? `${page} · ${t(location.lines.to !== location.lines.from ? "location.lines.other" : "location.lines.one", { range: span(location.lines.from, location.lines.to) })}`
         : page;
+      return withComment(placed, location.comment, t);
     }
     case "slide":
-      return t(location.to !== location.from ? "location.slide.other" : "location.slide.one", {
-        range: span(location.from, location.to),
-      });
+      return withComment(
+        t(location.to !== location.from ? "location.slide.other" : "location.slide.one", {
+          range: span(location.from, location.to),
+        }),
+        location.comment,
+        t,
+      );
     case "rows": {
       const range = span(location.from, location.to);
       const plural = location.to !== location.from;
@@ -576,14 +592,22 @@ export function locationOf(
     return from <= to ? { from, to } : whole;
   };
   switch (kind) {
-    case "slide":
-      return first.page === null || last.page === null
-        ? null
-        : { kind, from: first.page, to: last.page };
+    case "slide": {
+      if (first.page === null || last.page === null) return null;
+      const comment = parts[0] ? commentAt(units[parts[0].unit] ?? first, parts[0].start) : null;
+      return { kind, from: first.page, to: last.page, ...(comment && { comment }) };
+    }
     case "page": {
       if (first.page === null || last.page === null) return null;
       const printed = printedNames(first, last);
-      return { kind, from: first.page, to: last.page, ...(printed && { printed }) };
+      const comment = parts[0] ? commentAt(units[parts[0].unit] ?? first, parts[0].start) : null;
+      return {
+        kind,
+        from: first.page,
+        to: last.page,
+        ...(printed && { printed }),
+        ...(comment && { comment }),
+      };
     }
     case "text":
       return null;
@@ -701,12 +725,13 @@ export function parseRequestedLocation(input: string): RequestedLocation | null 
       .trim();
   }
   if (!text) return null;
-  let match = new RegExp(String.raw`^(?:pp?\.?|pages?)\s*${RANGE}$`, "i").exec(text);
+  const bare = text.replace(A_COMMENT, "").trim();
+  let match = new RegExp(String.raw`^(?:pp?\.?|pages?)\s*${RANGE}$`, "i").exec(bare);
   if (match) return { kind: "page", ...range(match[1], match[2]) };
   match = new RegExp(
     String.raw`^slides?\s*${RANGE}(?:\s*[(,]?\s*(?:speaker\s+)?notes\)?)?$`,
     "i",
-  ).exec(text);
+  ).exec(bare);
   if (match) return { kind: "slide", ...range(match[1], match[2]) };
   match = new RegExp(String.raw`^lines?\s*${RANGE}$`, "i").exec(text);
   if (match) return { kind: "lines", ...range(match[1], match[2]) };

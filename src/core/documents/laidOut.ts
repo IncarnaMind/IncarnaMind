@@ -4,7 +4,7 @@
  * pages are read (#3289).
  */
 import { pageScale } from "../../shared/figures";
-import type { TextUnit, UnitLabel } from "../../shared/units";
+import type { Anchor, TextUnit, UnitComment, UnitLabel } from "../../shared/units";
 import type { DocumentKind } from "../api";
 import { BOILERPLATE_PARAMETERS, stripBoilerplate } from "./boilerplate";
 import { addDepositionAnchors, hasPrintedLines } from "./deposition";
@@ -24,7 +24,7 @@ export function processedOf(
   extracted: ExtractedText,
 ): { processed: Processed; firstPages: string[]; unreadable: readonly string[] } {
   const firstPages = extracted.units.slice(0, REFERENCE_PAGES).map((unit) => unit.text);
-  const pages = laidOutPages(kind, extracted.units, extracted.keptBreaks);
+  const pages = laidOutPages(kind, extracted.units, extracted.keptBreaks, extracted.pageComments);
   const { pageCount, unread, parts, unreadable = [] } = extracted;
   const passages = buildPassagesWithKeywords(pages);
   if (passages.length === 0) {
@@ -55,11 +55,35 @@ export function processedOf(
   };
 }
 
+function appendPageComments(
+  unit: TextUnit,
+  comments: readonly { author: string | null; text: string }[] | undefined,
+): TextUnit {
+  if (!comments || comments.length === 0) return unit;
+  let text = unit.text;
+  const anchors: Anchor[] = [...(unit.anchors ?? [])];
+  const added: UnitComment[] = [...(unit.label?.comments ?? [])];
+  for (const comment of comments) {
+    const start = text ? text.length + 2 : 0;
+    text = text ? `${text}\n\n${comment.text}` : comment.text;
+    const target = `comment${added.length + 1}`;
+    anchors.push({ target, start, end: text.length });
+    added.push({ target, author: comment.author });
+  }
+  return {
+    ...unit,
+    text,
+    anchors,
+    label: { ...(unit.label ?? {}), comments: added },
+  };
+}
+
 /** The extracted Units as Passages are built from them, and as they are stored. */
 function laidOutPages(
   kind: DocumentKind,
   units: readonly TextUnit[],
   keptBreaks: ReadonlyMap<number, ReadonlySet<number>> | undefined,
+  pageComments?: ReadonlyMap<number, readonly { author: string | null; text: string }[]>,
 ) {
   // The running headers go while a page's lines are the ones extraction joined as they
   // always were; the wider join comes after, where it reaches the model.
@@ -72,9 +96,23 @@ function laidOutPages(
   const laid =
     kind === "pdf"
       ? stripped.map((unit, index) => {
-          if (unit.label?.scan || hasPrintedLines(unit)) return unit;
-          const kept = unit.page === null ? undefined : keptBreaks?.get(unit.page);
-          return { ...unit, text: joinCjkLineWraps(unit.text, moved(kept, starts[index] ?? 0)) };
+          const joined =
+            unit.label?.scan || hasPrintedLines(unit)
+              ? unit
+              : {
+                  ...unit,
+                  text: joinCjkLineWraps(
+                    unit.text,
+                    moved(
+                      unit.page === null ? undefined : keptBreaks?.get(unit.page),
+                      starts[index] ?? 0,
+                    ),
+                  ),
+                };
+          return appendPageComments(
+            joined,
+            unit.page === null ? undefined : pageComments?.get(unit.page),
+          );
         })
       : stripped;
   // The running header a page had before it was stripped, or a Word section's header or footer,

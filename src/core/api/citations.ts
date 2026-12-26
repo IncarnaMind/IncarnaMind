@@ -278,8 +278,9 @@ export type CitationLocation =
       printed?: { from: string; to: string };
       /** The printed line on the first printed page and on the last (#1709). */
       lines?: { from: number; to: number };
+      comment?: { author: string | null };
     } & MaybeArea)
-  | ({ kind: "slide"; from: number; to: number } & MaybeArea)
+  | ({ kind: "slide"; from: number; to: number; comment?: { author: string | null } } & MaybeArea)
   | (RowLocation & MaybeArea)
   | ({ kind: "lines"; from: number; to: number } & MaybeArea)
   | ({ kind: "time"; from: number; to: number; speaker?: string } & MaybeArea)

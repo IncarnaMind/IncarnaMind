@@ -87,6 +87,7 @@ import type { WindowedPassage } from "../documents/search";
 import { writtenInCjk } from "../documents/textLanguage";
 import { asAttribute, fromData, type PromptTag, tagged } from "../promptData";
 import { changedParts, wordCount } from "./changedWords";
+import { commentMark } from "./commentMarks";
 import {
   type ContextCitation,
   type ContextCitations,
@@ -120,6 +121,7 @@ import { toldOfPicture } from "./readFromPicture";
 import { notOnPages, type RecheckDocuments, recheckAtItsTime } from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
+import { workedValuesIn } from "./workedCells";
 
 /** The kinds of Document someone other than the User wrote or said, and the third-party text each is. */
 const THIRD_PARTY_KINDS: ReadonlyMap<DocumentKind, ThirdPartySource> = new Map([
@@ -150,10 +152,6 @@ export { cleanQuote };
 
 /** Marks where a slide's speaker notes start, inside a Passage given to the model. */
 const NOTES_MARK = "[speaker notes]";
-
-/** Marks where a Word comment starts, inside a Passage given to the model, with its author if known (#76). */
-const commentMark = (author: string | null) =>
-  author ? `[comment by ${author.replace(/[\]\n]+/g, " ")}]` : "[comment]";
 
 /** How a Document's text is matched: whether it lost its f-ligatures; `near`: where to look first. */
 export type Matching = Pick<MatchOptions, "lostLigatures"> & { near?: TextRange };
@@ -1683,7 +1681,7 @@ function innerMarks(unit: PageText): { head: string; mark: string }[] {
     const head = headOf(unit.text.slice(anchor.start, anchor.end));
     if (unit.kind === "slide" && anchor.target === "notes") {
       marks.push({ head, mark: NOTES_MARK });
-    } else if (unit.kind === "section" && anchor.target.startsWith("comment")) {
+    } else if (anchor.target.startsWith("comment")) {
       const comment = unit.label?.comments?.find((each) => each.target === anchor.target);
       marks.push({ head, mark: commentMark(comment?.author ?? null) });
     }
@@ -2820,14 +2818,14 @@ export function createCitationSession(
       const speakers = units.some((unit) => unit.kind === "cues")
         ? (documents.speakers?.(passage.documentId) ?? null)
         : null;
+      const markedText = firstMark ? `${firstMark} ${marked}` : marked;
+      const worked = workedValuesIn(markedText, passage.text, units, 0);
+      const withRows = withSetAsideMarks(worked.shown, passage.text, units);
+      const withWorkedLead = worked.lead ? `${worked.lead}\n${withRows}` : withRows;
       const plain = foldRadicals(
         passage.liveCueWindow
           ? withCueMarks(laidOut(units), units, speakers, passage.liveCueWindow)
-          : withCueMarks(
-              withSetAsideMarks(firstMark ? `${firstMark} ${marked}` : marked, passage.text, units),
-              units,
-              speakers,
-            ),
+          : withCueMarks(withWorkedLead, units, speakers),
       );
       const text = toldOfPicture(withUnsureMarks(plain, units), units);
       const notCited = documents.citationSource(passage.passageId)?.notCited ?? false;

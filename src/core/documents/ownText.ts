@@ -1,3 +1,4 @@
+import { workedIndexText } from "../answers/workedCells";
 import { keywordText } from "./keywords";
 import {
   type BuiltPassage,
@@ -14,6 +15,21 @@ import {
 export interface BuiltPassageWithOwn extends BuiltPassage {
   ownText: string;
 }
+
+const unitsCovering = (
+  pages: readonly PageText[],
+  pageFrom: number | null,
+  pageTo: number | null,
+): PageText[] => {
+  if (pageFrom === null || pageTo === null) return [];
+  return pages.filter((unit) => unit.page !== null && unit.page >= pageFrom && unit.page <= pageTo);
+};
+
+const ownOffsetIn = (text: string, own: string): number => {
+  if (own === text) return 0;
+  const at = text.lastIndexOf(own);
+  return at >= 0 ? at : 0;
+};
 
 /**
  * Like `buildPassages`, also returning each Passage's own text from exact sheet-scoped `textRanges`
@@ -61,12 +77,24 @@ export function buildPassagesWithKeywords(
   pages: readonly PageText[],
   parameters: PassageParameters = PASSAGE_PARAMETERS,
 ): (BuiltPassage & { keywords: string; ownKeywords: string })[] {
+  const hasWorked = pages.some((unit) => unit.kind === "rows" && unit.label?.worked !== undefined);
   return buildPassagesWithOwn(pages, parameters).map(({ ownText, ...passage }) => {
-    const keywords = keywordText(passage.text);
+    const rangeUnits = hasWorked ? unitsCovering(pages, passage.pageFrom, passage.pageTo) : [];
+    const fullText =
+      rangeUnits.length > 0
+        ? workedIndexText(passage.text, passage.text, rangeUnits, 0)
+        : passage.text;
+    const ownSource =
+      ownText === passage.text
+        ? fullText
+        : rangeUnits.length > 0
+          ? workedIndexText(ownText, passage.text, rangeUnits, ownOffsetIn(passage.text, ownText))
+          : ownText;
+    const keywords = keywordText(fullText);
     return {
       ...passage,
       keywords,
-      ownKeywords: ownText === passage.text ? keywords : keywordText(ownText),
+      ownKeywords: ownSource === fullText ? keywords : keywordText(ownSource),
     };
   });
 }
@@ -82,28 +110,50 @@ export function ownKeywordText(
   previous: string | undefined,
   text: string,
   keywords: string,
+  units: readonly PageText[] = [],
 ): string {
   const own = ownTextAfter(previous, text);
-  return own === text ? keywords : keywordText(own);
+  if (own === text) return keywords;
+  const source = units.length > 0 ? workedIndexText(own, text, units, ownOffsetIn(text, own)) : own;
+  return keywordText(source);
 }
 
 /** Each Passage of one Document, in order, with the words of its whole text and of its own part. */
-export function withOwnKeywords<T extends { text: string }>(
+export function withOwnKeywords<
+  T extends { text: string; pageFrom?: number | null; pageTo?: number | null },
+>(
   passages: readonly T[],
+  units: readonly PageText[] = [],
 ): (T & { keywords: string; ownKeywords: string })[] {
+  const hasWorked = units.some((unit) => unit.kind === "rows" && unit.label?.worked !== undefined);
   return passages.map((passage, at) => {
-    const keywords = keywordText(passage.text);
+    const rangeUnits = hasWorked
+      ? unitsCovering(units, passage.pageFrom ?? null, passage.pageTo ?? null)
+      : [];
+    const fullText =
+      rangeUnits.length > 0
+        ? workedIndexText(passage.text, passage.text, rangeUnits, 0)
+        : passage.text;
+    const keywords = keywordText(fullText);
     return {
       ...passage,
       keywords,
-      ownKeywords: ownKeywordText(passages[at - 1]?.text, passage.text, keywords),
+      ownKeywords: ownKeywordText(passages[at - 1]?.text, passage.text, keywords, rangeUnits),
     };
   });
 }
 
 /** What a keyword job gives back for each of a Document's stored Passages, in order. */
-export function keywordRows(passages: readonly { seq: number; text: string }[]) {
-  return withOwnKeywords(passages).map(({ seq, keywords, ownKeywords }) => ({
+export function keywordRows(
+  passages: readonly {
+    seq: number;
+    text: string;
+    pageFrom?: number | null;
+    pageTo?: number | null;
+  }[],
+  units: readonly PageText[] = [],
+) {
+  return withOwnKeywords(passages, units).map(({ seq, keywords, ownKeywords }) => ({
     seq,
     keywords,
     ownKeywords,

@@ -1,5 +1,5 @@
 import { ownPart } from "../../../shared/pictureText";
-import type { UnitText } from "../../../shared/units";
+import type { Anchor, UnitText } from "../../../shared/units";
 import type { Document, DocumentStatus, FileCheckMade, ScannedText } from "../../api";
 import { unsureSpansIn } from "../../documents/scan/layout";
 import type { UnitsInPages, UnitsReadPace } from "../../documents/unitsInPages";
@@ -198,22 +198,43 @@ export async function checkTextReadOrRefuse(
   return { ok: false, reason: "unreadable" };
 }
 
+function withoutComments(unit: UnitText): { text: string; anchors: Anchor[] | null } {
+  if (!unit.label?.comments?.length || !unit.anchors?.length) {
+    return { text: unit.text, anchors: unit.anchors ?? null };
+  }
+  const commentTargets = new Set(unit.label.comments.map((each) => each.target));
+  const firstComment = unit.anchors
+    .filter((anchor) => commentTargets.has(anchor.target))
+    .reduce((min, anchor) => Math.min(min, anchor.start), unit.text.length);
+  const text = unit.text.slice(0, firstComment).trimEnd();
+  const anchors = unit.anchors.filter(
+    (anchor) => !commentTargets.has(anchor.target) && anchor.end <= text.length,
+  );
+  return { text, anchors: anchors.length > 0 ? anchors : null };
+}
+
 export const pagesOf = (units: readonly UnitText[]): DocumentPage[] =>
-  units.map((unit) => ({
-    page: unit.page ?? 1,
-    text: unit.text,
-    kind: unit.kind ?? "page",
-    label: unit.label ?? null,
-    anchors: unit.anchors ?? null,
-  }));
+  units.map((unit) => {
+    const own = withoutComments(unit);
+    return {
+      page: unit.page ?? 1,
+      text: own.text,
+      kind: unit.kind ?? "page",
+      label: unit.label ?? null,
+      anchors: own.anchors,
+    };
+  });
 
 export const scannedOf = (units: readonly UnitText[]): ScannedText["pages"] =>
   units
     .filter((unit) => unit.label?.scan?.reader !== undefined)
-    .map((unit) => ({
-      page: unit.page ?? 1,
-      text: unit.text,
-      label: unit.label ?? null,
-      anchors: unit.anchors ?? [],
-      unsure: unsureSpansIn(unit),
-    }));
+    .map((unit) => {
+      const own = withoutComments(unit);
+      return {
+        page: unit.page ?? 1,
+        text: own.text,
+        label: unit.label ?? null,
+        anchors: own.anchors ?? [],
+        unsure: unsureSpansIn(unit),
+      };
+    });

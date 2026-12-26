@@ -46,7 +46,7 @@ import { mayHideText } from "./formats/wordHidden";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { ownText, processedOf } from "./laidOut";
 import { keywordRows } from "./ownText";
-import type { BuiltPassage } from "./passages";
+import type { BuiltPassage, PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import { withReadDigest } from "./readDigest";
 import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
@@ -136,8 +136,12 @@ import type { PictureProblem } from "./web/pictures";
  * the rows and tables of its pages stored on their side).
  * 45: #5198 (a Word file's hidden text is left out).
  * 46: #5198 (hidden runs inside a Word equation are left out too).
+ * 47: every place in a file is read or said (worked formula values indexed in passages_fts;
+ * Excel cell notes, sheet text boxes and readable chartsheets, PDF FreeText comments, Word
+ * embedded charts and PowerPoint slide comments read; unread chartsheets, uncomputable formula
+ * results, non-trivial Word headers and slide footers recorded in `unread_parts`).
  */
-export const PROCESSING_VERSION = 46;
+export const PROCESSING_VERSION = 47;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -225,14 +229,20 @@ export const PROCESSING_VERSION = 46;
  * quote follows its place (see ./restate), so only a Passage that reads otherwise is embedded (#5198).
  * Version 45 only Word files' that hide text, which the metadata fill finds and has read again (#5198).
  * Version 46 only Word files' that hide text (including in equations), read again via metadata fill.
+ * Version 47 PDFs', Word files', PowerPoint decks' and Excel workbooks': FreeText PDF comments,
+ * Word charts, PowerPoint comments, Excel cell notes, sheet text boxes and readable chartsheets
+ * are read, and unread chartsheets, unworked formulas, non-trivial Word headers and slide footers
+ * are recorded in `unread_parts`. What reads as it did keeps its Passages, ids and vectors, and
+ * worked formula values are indexed into `passages_fts` / `passages_own_fts` without changing
+ * stored Unit or Passage text.
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 44,
+  pdf: 47,
   text: 34,
   markdown: 44,
-  docx: 44,
-  pptx: 44,
-  xlsx: 44,
+  docx: 47,
+  pptx: 47,
+  xlsx: 47,
   csv: 44,
   image: 22,
   rtf: 31,
@@ -287,7 +297,7 @@ export const HAN_CURRENT_SINCE = 6;
  */
 export const NAME_INDEX_CURRENT_SINCE = 15;
 
-export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
+export * from "./ownIndexVersion";
 
 /**
  * For a PDF with a page that has little or no text (a scan, maybe), or a
@@ -379,7 +389,9 @@ export interface KeywordsJob {
   /** The version indexed: nothing is written if the Document has another by then. */
   contentHash: string;
   /** The live Passages, in reading order, with the text the words are made from. */
-  passages: { seq: number; text: string }[];
+  passages: { seq: number; text: string; pageFrom?: number | null; pageTo?: number | null }[];
+  /** For a workbook with worked-out formula values, its rows Units so `workedValuesIn` fills them. */
+  units?: PageText[];
 }
 
 /**
@@ -601,7 +613,7 @@ export function runJob(
     return Promise.resolve({
       outcome: "keywords",
       documentId: job.documentId,
-      passages: keywordRows(job.passages),
+      passages: keywordRows(job.passages, job.units),
     } satisfies KeywordsResult);
   }
   if (job.task === "text") return readText(job);
