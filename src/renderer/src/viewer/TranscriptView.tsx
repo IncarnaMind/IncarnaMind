@@ -899,6 +899,7 @@ function TranscriptContent({
         >
           <article
             data-player={playerOpen || undefined}
+            data-mark={mark && markTop !== null ? "" : undefined}
             className="viewer-page viewer-text-page transcript-page"
           >
             <div ref={column} className="relative">

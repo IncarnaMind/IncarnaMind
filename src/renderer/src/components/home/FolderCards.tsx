@@ -8,6 +8,7 @@ import { timeAgo } from "../../dates";
 import { useDropTarget } from "../../dragDrop";
 import { useFolderContents } from "../../folderContents";
 import { folderTarget } from "../../folderDrag";
+import { folderPathLabel, folderSubtreeIds } from "../../folders";
 import { homeClick } from "../../home";
 import { useLanguage, useT } from "../../i18n";
 import { FORMAT_LABELS } from "../../libraryFilters";
@@ -46,15 +47,19 @@ export function FolderCards({ now }: { now: Date }) {
         aria-label={t("library.groups")}
         className="grid grid-cols-3 gap-3 @max-[760px]/home:grid-cols-2 @max-[480px]/home:grid-cols-1"
       >
-        {orderedGroups.map((folder) => (
-          <FolderCard
-            key={folder.id}
-            folder={folder}
-            minds={mindsByFolder.get(folder.id) ?? NO_MINDS}
-            documents={documentsByFolder.get(folder.id) ?? NO_DOCUMENTS}
-            now={now}
-          />
-        ))}
+        {orderedGroups.map((folder) => {
+          const ids = folderSubtreeIds(orderedGroups, folder.id);
+          return (
+            <FolderCard
+              key={folder.id}
+              folder={folder}
+              label={folderPathLabel(orderedGroups, folder.id)}
+              minds={ids.flatMap((id) => mindsByFolder.get(id) ?? NO_MINDS)}
+              documents={ids.flatMap((id) => documentsByFolder.get(id) ?? NO_DOCUMENTS)}
+              now={now}
+            />
+          );
+        })}
         {/* biome-ignore lint/a11y/useSemanticElements: a grid cell holding the new-folder action beside the Folder cards. */}
         {/* biome-ignore lint/a11y/useFocusableInteractive: its button takes the focus. */}
         <div role="row" className="flex">
@@ -88,11 +93,13 @@ interface Item {
 
 function FolderCard({
   folder,
+  label,
   minds,
   documents,
   now,
 }: {
   folder: LibraryGroup;
+  label: string;
   minds: readonly Mind[];
   documents: readonly Document[];
   now: Date;
@@ -166,10 +173,11 @@ function FolderCard({
               onClick={homeClick(select, open)}
               {...onMiddleClick(() => openLibrary(folder.id, { behind: true }))}
               onKeyDown={rename.nameProps.onKeyDown}
+              title={label !== folder.name ? label : undefined}
               // The whole card is what a click on it opens.
               className="min-w-0 flex-1 truncate rounded-sm text-left after:absolute after:inset-0 after:rounded-[10px]"
             >
-              {folder.name}
+              {label}
             </button>
           )}
           {!rename.renaming && bound && <BoundMark path={bound.path} />}

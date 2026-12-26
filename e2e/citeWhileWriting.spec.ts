@@ -152,6 +152,9 @@ test('"/" offers Cite… first with the sentence being written in it, and a chos
     await expect(citation.getByTestId("citation-chip")).toHaveText("1");
     await expect(editor).not.toContainText("/");
     await expect(editor).toBeFocused();
+    await expect(editor.locator(":scope > p").first()).toContainText(
+      "Spring tides happen at new moon and at full moon1.",
+    );
 
     // Its card is an Answer's Citation's card, on a hover as on a click, and the Document
     // opens beside the Note.

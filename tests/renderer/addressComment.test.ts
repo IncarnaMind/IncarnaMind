@@ -1,4 +1,5 @@
 import { Editor } from "@tiptap/core";
+import { DOMParser } from "linkedom";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import { COMMENT_MARK } from "../../src/core/api";
@@ -113,6 +114,56 @@ describe("Addressing a comment with the assistant", () => {
     expect(edits.range).toBeUndefined();
     const { from, to } = editor.state.selection;
     expect(editor.state.doc.textBetween(from, to)).toBe(WORDS);
+  });
+
+  test("saving a new comment marks its words and collapses the selection so the selection menu stays closed", () => {
+    const dom = new DOMParser().parseFromString(
+      "<html><head></head><body></body></html>",
+      "text/html",
+    );
+    Object.defineProperty(dom, "styleSheets", { value: [] });
+    const win = dom.defaultView;
+    vi.stubGlobal("document", dom);
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("HTMLElement", win.HTMLElement);
+    vi.stubGlobal("Element", win.Element);
+    vi.stubGlobal("Node", win.Node);
+    vi.stubGlobal("MutationObserver", win.MutationObserver);
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const editor = new Editor({
+      element: dom.createElement("div", {}),
+      extensions: noteExtensions(),
+      content: {
+        type: "doc",
+        content: [
+          { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: WORDS }] },
+        ],
+      },
+    });
+    const doc = new Y.Doc();
+    onTestFinished(() => {
+      editor.destroy();
+      doc.destroy();
+      vi.unstubAllGlobals();
+    });
+    const place = { from: 1, to: 13 };
+    editor.commands.setTextSelection(place);
+    saveComment(editor, doc, "c2", "Check this.", "2026-11-20T00:00:00.000Z", place);
+    expect(editor.state.selection.empty).toBe(true);
+    expect(editor.state.selection.from).toBe(place.to);
+    expect(
+      editor.state.doc.nodeAt(place.from)?.marks.some((mark) => mark.type.name === COMMENT_MARK),
+    ).toBe(true);
+    expect(commentById(doc, "c2")?.text).toBe("Check this.");
   });
 
   test("tried again after a failure, replies once the change is made", async () => {

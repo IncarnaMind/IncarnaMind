@@ -727,7 +727,7 @@ export function firstLineOf(blocks: Y.XmlFragment, options?: PlainTextOptions): 
       continue;
     }
     const written = cutTitle(firstText(block, options));
-    if (written !== "") return written;
+    if (written !== "" && !/^\/[^\s/]*$/u.test(written)) return written;
   }
   return "";
 }

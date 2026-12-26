@@ -56,6 +56,7 @@ import { retryModel } from "../modelMenu";
 import { useModelNames, useServiceName } from "../modelNames";
 import { useOnline } from "../online";
 import { ANSWER_PROBLEMS, type AskedWhere, failedAnswerLine, retry } from "../problems";
+import { useProviderById } from "../providerLookup";
 import { useRouteOffered } from "../routeSignIn";
 import type { SettingsPage, SettingsTarget } from "../settingsPages";
 import { skillTitle } from "../skills";
@@ -327,9 +328,7 @@ export function AnswerError({
   const t = useT();
   const language = useLanguage();
   const shownModel = useModelNames()(modelId ?? "", providerId);
-  const providerInUse = useAnswers(
-    (state) => state.models?.find((group) => group.provider.id === providerId)?.provider,
-  );
+  const providerInUse = useProviderById(providerId);
   const provider = providerInUse?.kind;
   const service = useServiceName(providerId);
   const [shownAt] = useState(() => new Date().toISOString());

@@ -1,7 +1,6 @@
 import type { Meeting, MeetingFillProblem, ProviderErrorKind } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { isPartialMeetingFill } from "../../../shared/meetingFill";
-import { useAnswers } from "../answers";
 import { useNoModel } from "../askYourAi";
 import { core } from "../core";
 import { fixAction } from "../fixAction";
@@ -15,6 +14,7 @@ import { showMeetingNoteView } from "../meetingViews";
 import { useModelNames, useServiceName } from "../modelNames";
 import { useNoAiForNote, useNoteReadSinceStop } from "../ownAiPanel";
 import { answerProblem } from "../problems";
+import { useProviderById } from "../providerLookup";
 import { speechModelDownload } from "../speechModelDownload";
 import { useAppStore } from "../store";
 import { CheckLineIcon } from "./icons";
@@ -55,9 +55,7 @@ function useProviderProblem(
   const providerId = problem?.model?.providerId ?? null;
   const service = useServiceName(providerId);
   const names = useModelNames();
-  const provider = useAnswers(
-    (state) => state.models?.find((group) => group.provider.id === providerId)?.provider,
-  );
+  const provider = useProviderById(providerId);
   if (problem?.kind !== "model" || !problem.error || !PROVIDER_REASONS.has(problem.error)) {
     return null;
   }

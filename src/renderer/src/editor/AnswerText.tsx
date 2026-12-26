@@ -2,7 +2,7 @@ import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { RetainedFigureAnalysis, UncitedCheck } from "../../../core/api";
-import type { NodeJSON } from "../../../shared/blockJson";
+import { type NodeJSON, withoutScanBrackets } from "../../../shared/blockJson";
 import { installFigureRuns, readFigureRunClosure } from "../../../shared/figureRuns";
 import { useTableFades } from "../components/useTableFades";
 import { useT } from "../i18n";
@@ -41,7 +41,7 @@ const NONE: readonly UncitedCheck[] = [];
 
 const docOf = (blocks: readonly NodeJSON[]) => ({
   type: "doc",
-  content: withCitationGlue(blocks),
+  content: withCitationGlue(withoutScanBrackets(blocks)),
 });
 
 const editorPropsFor = (label: string) => ({

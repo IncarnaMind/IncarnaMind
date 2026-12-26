@@ -7,6 +7,7 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
 import type {
   CitationAttributes,
   ClaimCheckAttributes,
@@ -14,7 +15,7 @@ import type {
   ScannedQuote,
   ScannedText,
 } from "../../src/core/api";
-import { CLAIM_CHECK_MARK } from "../../src/core/api";
+import { CLAIM_CHECK_MARK, MIND_WORD_FIELD } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { type ClaimCheckShown, readClaimCheck, storedCheck } from "../../src/shared/claimChecks";
@@ -128,6 +129,7 @@ async function renderCard(options: {
   documents?: { id: string; name: string; contentHash: string; path?: string }[];
   check?: Partial<ClaimCheckAttributes>;
   shown?: ClaimCheckShown;
+  importedFrom?: { name: string; documentId?: string | null };
 }) {
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({
@@ -179,11 +181,22 @@ async function renderCard(options: {
   const { ClaimCard }: { ClaimCard: ComponentType<Record<string, unknown>> } = await import(
     cardPath
   );
+  const doc = new Y.Doc();
+  if (options.importedFrom) {
+    doc.getMap(MIND_WORD_FIELD).set("file", {
+      name: options.importedFrom.name,
+      sha256: "abc",
+      size: 100,
+      part: "word/document.xml",
+      documentId: options.importedFrom.documentId ?? null,
+    });
+  }
   await act(async () => {
     root?.render(
       createElement(ClaimCard, {
         rootRef: { current: null },
         claim,
+        doc,
         heading: options.language === "zh-CN" ? "未核对" : "Not checked",
         onSourcePickerChange: noop,
         checking: false,
@@ -842,6 +855,60 @@ describe("a sentence Not checked for resting on what the check leaves out (#5070
     );
     expect(countIt()).toBeNull();
   });
+
+  test.each(["en", "zh-CN"] as const)(
+    "on a Note imported from a file, names that file instead of the checked document (%s)",
+    async (language) => {
+      await renderCard({
+        language,
+        reason: "cites-itself",
+        detail: null,
+        sentence: "The lease runs for ten years.",
+        documents: [draft],
+        importedFrom: { name: "Lease.docx", documentId: "doc-imported" },
+        check: {
+          excluded: [{ documentId: draft.id, documentName: draft.name, reason: "same-text" }],
+        },
+      });
+      expect(line()?.textContent).toContain("Lease.docx");
+      expect(line()?.textContent).not.toContain("checked document");
+      expect(line()?.textContent).not.toContain("正在核对的文档");
+
+      await renderCard({
+        language,
+        reason: "cites-itself",
+        detail: null,
+        sentence: "The lease runs for ten years.",
+        documents: [draft],
+        importedFrom: { name: "Lease.docx", documentId: "doc-imported" },
+        check: {
+          excluded: [
+            { documentId: draft.id, documentName: draft.name, reason: "checked-document" },
+          ],
+        },
+      });
+      expect(line()?.textContent).toContain("Lease.docx");
+      expect(line()?.textContent).not.toContain("checked document");
+      expect(line()?.textContent).not.toContain("正在核对的文档");
+
+      await renderCard({
+        language,
+        reason: "cites-itself",
+        detail: null,
+        sentence: "The lease runs for ten years.",
+        documents: [draft],
+        importedFrom: { name: "Lease.docx", documentId: draft.id },
+        check: {
+          excluded: [
+            { documentId: draft.id, documentName: draft.name, reason: "checked-document" },
+          ],
+        },
+      });
+      expect(line()?.textContent).toBe(
+        translate(language, "evidence.excluded.importedFile", { name: draft.name }),
+      );
+    },
+  );
 
   // protects=a check that failed for another reason names no draft; fails_when=the line shows on every Not checked card
   test("says nothing of it when the check failed for another reason", async () => {

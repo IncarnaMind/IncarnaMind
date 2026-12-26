@@ -1,5 +1,7 @@
 import type {
+  ChatProvider,
   ChatProviderKind,
+  ChatReadiness,
   ProviderError,
   ProviderErrorKind,
   SignInRouteProblem,
@@ -160,6 +162,9 @@ export function answerProblem(
   if (where.local && (kind === "out-of-credit" || kind === "region")) {
     return ANSWER_PROBLEMS.refused;
   }
+  if (where.local && kind === "network") {
+    return { line: "answer.error.network.local", fix: retry };
+  }
   if (kind === "too-long" && where.tooLong === "selection") {
     return {
       line:
@@ -206,6 +211,30 @@ export function answerProblem(
     };
   }
   return ANSWER_PROBLEMS[kind];
+}
+
+/** Looks up `providerId` in the loaded model list, falling back to `readiness` before that loads. */
+export function providerById(
+  providerId: string | null,
+  models: readonly { provider: ChatProvider }[] | null,
+  readiness: ChatReadiness | null,
+): ChatProvider | undefined {
+  if (!providerId) return undefined;
+  const fromModels = models?.find((group) => group.provider.id === providerId)?.provider;
+  if (fromModels) return fromModels;
+  return readiness && "provider" in readiness && readiness.provider.id === providerId
+    ? readiness.provider
+    : undefined;
+}
+
+/** The company a request went to, else its kind: how a problem line says whose side failed. */
+export function serviceNameOf(
+  provider: Pick<ChatProvider, "kind" | "service"> | undefined,
+  t: (key: MessageKey) => string,
+): string {
+  return provider
+    ? (provider.service?.name ?? t(`providers.kind.${provider.kind}`))
+    : t("answer.error.thisService");
 }
 
 export type FailedAnswerLine =

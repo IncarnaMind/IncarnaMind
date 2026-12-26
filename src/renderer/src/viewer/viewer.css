@@ -435,7 +435,17 @@
    * In a narrow group the words keep the width: Add to note keeps only its icon, and the page
    * its least margins, so a line never wraps a letter at a time.
    */
+  /* A Transcript has no permanent right margin: reserve room only when a Citation mark is shown. */
+  .transcript-page {
+    @apply px-6 pt-6 pb-10;
+  }
+  .transcript-page[data-mark] {
+    @apply pr-[112px];
+  }
   @container viewer (width < 520px) {
+    .transcript-page[data-mark] {
+      @apply pr-12;
+    }
     .transcript-add {
       @apply w-7 justify-center px-0;
     }

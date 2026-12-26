@@ -4,6 +4,7 @@ import {
   flattenFolderTree,
   folderPath,
   folderPathLabel,
+  folderSubtreeIds,
   folderWallOf,
   isInsideFolder,
 } from "../../src/renderer/src/folders";
@@ -71,5 +72,16 @@ describe("the Folder tree", () => {
     expect(folderWallOf(walls, "drafts")).toBe("clientB");
     expect(folderWallOf(walls, "clientB")).toBe("clientB");
     expect(folderWallOf(walls, "clientA")).toBe("clientA");
+  });
+
+  test("a Folder's subtree holds itself and every sub-Folder inside it", () => {
+    expect(folderSubtreeIds(folders, "thesis").sort()).toEqual([
+      "chapter",
+      "field",
+      "july",
+      "thesis",
+    ]);
+    expect(folderSubtreeIds(folders, "chapter").sort()).toEqual(["chapter", "july"]);
+    expect(folderSubtreeIds(folders, "finance")).toEqual(["finance"]);
   });
 });

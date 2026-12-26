@@ -207,7 +207,7 @@ describe("Cost in words", () => {
     expect(chinese[0]).toBe("已达到订阅用量上限");
     expect(chinese[1]).toMatch(/^(14:30|下午2:30) 后可重试$/);
     expect(runStopParts({ reason: "cost-cap" }, t("en"), "en", now)).toEqual([
-      "Could pass your monthly cap",
+      "Stopped: this could go over your monthly cap",
     ]);
     const tomorrow = new Date(2026, 9, 13, 14, 30).toISOString();
     expect(

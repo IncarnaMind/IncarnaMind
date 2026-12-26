@@ -1,6 +1,6 @@
 import type { VirtualElement } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
-import type { Transaction } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { CITATION_NODE, type FoundPassage, type TextRange } from "../../../core/api";
@@ -19,6 +19,7 @@ import { scopeWithin } from "../scope";
 import { useFolderHoldsDocuments, useScopeName } from "../scopeDocuments";
 import { useAppStore } from "../store";
 import { useTurnWall } from "../turnWall";
+import { citationInsertionPoint } from "./citationInsertion";
 import type { CitePlace } from "./citeRequest";
 import { asOneStep } from "./editorUndo";
 import { Popover } from "./Popover";
@@ -259,7 +260,23 @@ export function CiteSearch({
         return;
       }
       asOneStep(editor, () => {
-        editor.commands.insertContentAt(range, type.create({ ...cited }));
+        editor
+          .chain()
+          .command(({ tr }) => {
+            tr.delete(range.from, range.to);
+            const end = tr.mapping.map(range.from);
+            const $end = tr.doc.resolve(end);
+            let lineStart = $end.start();
+            $end.parent.forEach((child, offset) => {
+              const after = $end.start() + offset + child.nodeSize;
+              if (child.type.name === "hardBreak" && after <= end) lineStart = after;
+            });
+            const at = citationInsertionPoint(tr.doc, lineStart, end);
+            tr.insert(at, type.create({ ...cited }));
+            tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(end)));
+            return true;
+          })
+          .run();
       });
       editor.view.focus();
       editor.commands.scrollIntoView();
