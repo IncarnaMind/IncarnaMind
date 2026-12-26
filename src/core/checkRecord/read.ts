@@ -7,6 +7,7 @@
  */
 
 import * as Y from "yjs";
+import { readChart } from "../../shared/charts";
 import { doesntAddUp, sumComment } from "../../shared/checkedSums";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
@@ -113,6 +114,7 @@ import {
   visibleQuoteFallback,
   type WallGate,
 } from "./wallGate";
+import { isChartBehindWall } from "./wallWording";
 import { withheldDocumentLabel } from "./withheldLabel";
 import { blockIdOf, blockOrigin, holdsAiText } from "./writtenBy";
 
@@ -562,11 +564,16 @@ export function readRecord(sources: RecordSources): {
     requests.push(check.request);
     const result = sentenceResultOf(shown, check, cited.length);
     const chart = element.nodeName === CHART_NODE ? ({ kind: "chart" } as const) : {};
+    const chartWalled =
+      element.nodeName === CHART_NODE &&
+      !gate.seesAllDocuments &&
+      isChartBehindWall(readChart(element.getAttributes()), gate, fragment.doc);
+    const sentenceText = chartWalled ? withheldDocumentLabel(sources.t) : recordSentence(said);
     if (!result || (kept && !foundAgainst(check, result))) {
       if (kept || shown.state === "kept")
         count.sentence({
           from: place++,
-          text: sentence,
+          text: chartWalled ? sentenceText : sentence,
           ...chart,
           claim: null,
           citations: readNow(citations),
@@ -621,7 +628,7 @@ export function readRecord(sources: RecordSources): {
     let moreEvidence: RecordDocument[] = [];
     let says: string | null = null;
     let parts: SentencePartItem[] | undefined;
-    let hasWalled = markWall.walledFolders.size > 0;
+    let hasWalled = markWall.walledFolders.size > 0 || chartWalled;
     let hasOutsideReach = !staleForReach && markWall.hasOutsideReach;
     let hasGoneUnderWall = !staleForReach && markWall.hasGoneUnderWall;
     if (staleResult) {
@@ -697,7 +704,9 @@ export function readRecord(sources: RecordSources): {
       const withholdReason = hasWalled || hasOutsideReach || hasGoneUnderWall || unproven;
       evidence = head?.evidence ?? null;
       judgedOn = head?.judgedOn ?? null;
-      parts = builtParts.map((each) => each.item);
+      parts = builtParts.map((each) =>
+        chartWalled ? { ...each.item, text: sentenceText } : each.item,
+      );
       says =
         !staleForReach && (fixedNoReading || !withholdReason) && shown.state === "not-checked"
           ? sentenceReasonText(
@@ -786,8 +795,8 @@ export function readRecord(sources: RecordSources): {
     const change = row === "look" && !isWithheld ? readClaimChange(check.change) : null;
     sentences.push({
       kind: "sentence",
-      text: recordSentence(said),
-      ...lineOf(element, recordSentence(said), check.judgedWith?.file !== undefined || undefined),
+      text: sentenceText,
+      ...lineOf(element, sentenceText, check.judgedWith?.file !== undefined || undefined),
       result,
       ...(verdictWord && { verdictWord }),
       ...(kept && { kept: true as const }),
@@ -837,7 +846,7 @@ export function readRecord(sources: RecordSources): {
       } = gateRecordCite(cite, gate, documents);
       recordCites.push({
         kind: "record-cite",
-        sentence: recordSentence(said),
+        sentence: sentenceText,
         raw: cite.raw,
         from: cite.from ?? null,
         to: cite.to ?? null,
@@ -905,11 +914,15 @@ export function readRecord(sources: RecordSources): {
     const workbookClaim = workbookCells && tableRow?.claim;
     const isWorkbookCell = perCellWorkbook && workbookClaim !== undefined;
     const chart = sentence.element.nodeName === CHART_NODE;
+    const chartWalled =
+      chart &&
+      !gate.seesAllDocuments &&
+      isChartBehindWall(readChart(sentence.element.getAttributes()), gate, doc);
     const parent = sentence.element.parent;
     const inCell = parent instanceof Y.XmlElement && parent.nodeName === "tableCell";
     count.sentence({
       from: place++,
-      text: sentence.text,
+      text: chartWalled ? withheldDocumentLabel(sources.t) : sentence.text,
       ...(chart && { kind: "chart" as const }),
       claim: null,
       citations: readNow(sentence.citations),

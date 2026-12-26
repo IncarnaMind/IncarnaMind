@@ -21,7 +21,11 @@ import {
   type StyledRun,
 } from "../api";
 import { gateCitation, isWallBlocked, type WallGate } from "../checkRecord/wallGate";
-import { withheldChipText } from "../checkRecord/wallWording";
+import {
+  figureCitationsOf,
+  withheldChipText,
+  withheldCitationsText,
+} from "../checkRecord/wallWording";
 import {
   citedWork,
   type FigureSource,
@@ -49,37 +53,12 @@ export function figureWithheldText(
   figure: FigureInline,
   writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
 ): string | null {
-  const { gate, withheldLabel } = writing;
+  const { gate, withheldLabel, partsSeparator } = writing;
   if (!gate || gate.seesAllDocuments || !withheldLabel) return null;
-  const folders = new Set<string>();
-  let blocked = false;
-  const check = (citation: Parameters<typeof gateCitation>[0] | null | undefined) => {
-    if (!citation) return;
-    const gated = gateCitation(citation, gate);
-    if (gated.ownBlocked) {
-      blocked = true;
-      folders.add(gated.own.walledFolder ?? "");
-    }
-    for (const id of citation.verdictDocuments ?? []) {
-      const ref = gate.checkId(id);
-      if (isWallBlocked(ref)) {
-        blocked = true;
-        folders.add(ref.walledFolder ?? "");
-      }
-    }
-  };
-  for (const { citation } of figureSourcesOf(figure)) check(citation);
-  for (const input of figure.figure.inputs) {
-    check(input.citation);
-    check(input.unitStatement?.citation);
-  }
-  if (figure.figure.workbook) {
-    check(figure.figure.workbook.cell.input?.citation);
-    check(figure.figure.workbook.cell.input?.unitStatement?.citation);
-    check(figure.figure.workbook.text?.citation);
-  }
-  if (!blocked) return null;
-  return [...folders].map((folder) => withheldLabel(folder)).join(writing.partsSeparator ?? "; ");
+  return withheldCitationsText(figureCitationsOf(figure.figure, figure.sources), gate, {
+    withheldLabel,
+    partsSeparator,
+  });
 }
 
 function figureInlineOf(attributes: CalculatedFigureAttributes, doc: Y.Doc | null): FigureInline {

@@ -1,7 +1,7 @@
 import type * as Y from "yjs";
 import { isWorkbookTextFigure } from "../../shared/calculatedFigures";
 import { chosenSeries } from "../../shared/charts";
-import { withheldChartValue } from "../checkRecord/wallWording";
+import { isChartBehindWall, withheldChartValue } from "../checkRecord/wallWording";
 import { type Block, type Inline, NO_MARKS, type TableCell } from "../mindText";
 import { type FigureWriting, figureWithheldText } from "./figures";
 import { mapInlines } from "./inlineRuns";
@@ -76,4 +76,27 @@ export function withholdWalledTextFigures(
   };
   const rewritten = mapInlines(blocks, (content) => content.map(rewriteInline));
   return allFigures ? withholdChartBlocks(rewritten, writing, doc) : rewritten;
+}
+
+/**
+ * Replaces every chart behind `gate` with a single plain paragraph holding `label`, before any
+ * picture is drawn or citation is collected, so no chart title, data, picture or source leaves.
+ */
+export function replaceWalledCharts(
+  blocks: Block[],
+  gate: NonNullable<FigureWriting["gate"]>,
+  label: string,
+  doc: Y.Doc | null,
+): Block[] {
+  if (gate.seesAllDocuments) return blocks;
+  const walk = (list: Block[]): Block[] =>
+    list.map((block) => {
+      if (block.kind === "chart" && isChartBehindWall(block.chart, gate, doc)) {
+        return { kind: "paragraph", content: [{ kind: "text", text: label, marks: NO_MARKS }] };
+      }
+      if (block.kind === "list") return { ...block, items: block.items.map(walk) };
+      if (block.kind === "quote") return { ...block, content: walk(block.content) };
+      return block;
+    });
+  return walk(blocks);
 }

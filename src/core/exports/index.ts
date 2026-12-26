@@ -81,10 +81,9 @@ import {
   canShowPassage,
   createWallGate,
   gateCitation,
-  isWallBlocked,
   type WallGate,
 } from "../checkRecord/wallGate";
-import { wallWording } from "../checkRecord/wallWording";
+import { wallWording, withheldComparisonRowName } from "../checkRecord/wallWording";
 import {
   keptInsideLabel,
   unnamedSourcesOf,
@@ -110,6 +109,7 @@ import {
 } from "../mindText";
 import { withTabSections } from "../noteTabs";
 import { withTheirChangesAccepted } from "../shownChanges";
+import { replaceWalledCharts } from "./chartWall";
 import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
 import { checksCounted, eachWithoutSources, nameTold, sourcesTold } from "./commentsTell";
@@ -319,6 +319,7 @@ export function createExports(deps: ExportsDependencies) {
         ...(deps.hasWall !== undefined && { hasWall: deps.hasWall(mind.id) }),
       });
     const gate = gateOf();
+    const chartGate = format === "source-pack" ? gateOf() : gate;
     // What a check read isn't a source of the file: its own gate, so the Saved line doesn't count it.
     const checksGate = gateOf();
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
@@ -345,10 +346,7 @@ export function createExports(deps: ExportsDependencies) {
       (style.form === "numbered" && !listed) || (format === "share-page" && parsed.citationCards);
 
     const t: Translate = (key, params) => translate(language, key, params);
-    const wallFigureWriting = {
-      gate,
-      ...wallWording(t),
-    };
+    const wallFigureWriting = { gate, ...wallWording(t) };
     const live = new Set(documents.map((document) => document.id));
     let name = mindName(mind);
     let resolvedTitle = mindName(mind);
@@ -375,11 +373,8 @@ export function createExports(deps: ExportsDependencies) {
       trimBeforeCitation,
       trimBeforeFootnote: true,
       comparisonText: (key, params) => translate(language, key, params),
-      comparisonRowName: (documentId) => {
-        if (documentId === "") return undefined;
-        const outcome = gate.checkId(documentId);
-        return isWallBlocked(outcome) ? withheldDocumentLabel(t) : undefined;
-      },
+      comparisonRowName: (id) =>
+        withheldComparisonRowName(id, gate, { withheldLabel: wallFigureWriting.withheldLabel }),
       // A table whose cells the User changed is no longer all the Analysis's: no note says it is.
       tableNote: (run, table) => {
         if (
@@ -467,7 +462,12 @@ export function createExports(deps: ExportsDependencies) {
       const { review } = readOptions;
       const waiting = pendingProposals(fragment);
       return {
-        read: readBlocks(fragment, readOptions),
+        read: replaceWalledCharts(
+          readBlocks(fragment, readOptions),
+          chartGate,
+          withheldDocumentLabel(t),
+          doc,
+        ),
         questions: countQuestions(fragment),
         hiddenColumns: fragment.toArray().reduce((count, child) => {
           if (!(child instanceof Y.XmlElement) || child.nodeName !== COMPARISON_TABLE_NODE)
@@ -595,7 +595,7 @@ export function createExports(deps: ExportsDependencies) {
       comments: wordComments.written,
       earlierCheckComments,
       // A source pack holds less than was read: its own gate counts only what it shows.
-      gate: format === "source-pack" ? gateOf() : gate,
+      gate: chartGate,
     };
   };
 

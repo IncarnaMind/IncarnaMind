@@ -6,6 +6,7 @@ import type { JudgedWith } from "../../api";
 import { isLeftOut, leftOut } from "../../leftOut";
 import { outerListOf, outsideTable, saysOfText } from "./figureOccurrences";
 import { isFootnote } from "./footnotes";
+import { type OutsideWallOmit, walledDetailOfSpan } from "./outsideWall";
 import { plainWords, readTextOf, sentenceSpansIn } from "./readText";
 import type { SelectedSentence } from "./sentences";
 import { unitsDigest } from "./standingDigest";
@@ -64,10 +65,15 @@ function unitLinesBefore(
   anchor: Y.XmlElement,
   isGiven: boolean,
   cache: UnitLinesCache,
+  omit?: ReadonlySet<Y.XmlElement>,
 ): readonly string[] {
   const hit = cache.get(anchor);
   if (hit !== undefined) return hit;
-  const hidden = isGiven ? isLeftOut : leftOut;
+  const hidden = omit
+    ? (el: Y.XmlElement) => (isGiven ? isLeftOut(el) : leftOut(el)) || omit.has(el)
+    : isGiven
+      ? isLeftOut
+      : leftOut;
   const chain: Y.XmlElement[] = [anchor];
   let base: readonly string[] = EMPTY;
   for (let at = anchor.prevSibling; at; at = at.prevSibling) {
@@ -104,13 +110,14 @@ export function ownSectionUnitLines(
   place: { element: Y.XmlElement; from?: number },
   isGiven = false,
   cache: UnitLinesCache = unitLinesCache(),
+  omit?: OutsideWallOmit,
 ): readonly string[] {
   if (isFootnote(place.element)) return EMPTY;
   const block = outsideTable(place.element);
   if (block.nodeName === "heading") return EMPTY;
   const outer = outerListOf(block);
   const anchor = outer ?? block;
-  let before = unitLinesBefore(anchor, isGiven, cache);
+  let before = unitLinesBefore(anchor, isGiven, cache, omit?.elements);
   if (outer) {
     const steps: Y.XmlElement[] = [];
     for (
@@ -123,7 +130,7 @@ export function ownSectionUnitLines(
     for (let i = steps.length - 1; i >= 0; i--) {
       const step = steps[i];
       if (!step) continue;
-      const inner = unitLinesBefore(step, isGiven, cache);
+      const inner = unitLinesBefore(step, isGiven, cache, omit?.elements);
       if (inner.length > 0) before = before.length > 0 ? [...before, ...inner] : inner;
     }
   }
@@ -131,7 +138,10 @@ export function ownSectionUnitLines(
   const extra: string[] = [];
   const read = readTextOf(place.element);
   for (const span of sentenceSpansIn(place.element, read)) {
-    if (read.at(span.to) > place.from) break;
+    const end = read.at(span.to);
+    if (end > place.from) break;
+    if (omit && walledDetailOfSpan(place.element, read.at(span.from), end, omit.gate) !== null)
+      continue;
     const text = read.text.slice(span.from, span.to).trim();
     if (statesUnitOrScale(text)) extra.push(text);
   }

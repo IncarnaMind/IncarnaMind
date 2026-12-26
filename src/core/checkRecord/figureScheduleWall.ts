@@ -1,6 +1,14 @@
+import * as Y from "yjs";
+import { readChart } from "../../shared/charts";
 import type { Translate } from "../../shared/locations";
-import type { CitationAttributes, FigureScheduleRow } from "../api";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  CHART_NODE,
+  type CitationAttributes,
+  type FigureScheduleRow,
+} from "../api";
 import { evaluateWall, type WallGate } from "./wallGate";
+import { isChartBehindWall } from "./wallWording";
 import { withheldDocumentLabel } from "./withheldLabel";
 
 export type RecordFigureRow = FigureScheduleRow & {
@@ -10,7 +18,35 @@ export type RecordFigureRow = FigureScheduleRow & {
    * `reach` restricts the reader or the Document is gone under a wall).
    */
   withheldDocument?: string | null;
+  /** Set when this Figure schedule row comes from a chart behind a wall: replaces figure & place. */
+  withheldChart?: string;
 };
+
+/** Block ids of charts in `fragment` holding at least one value behind `gate`. */
+export function walledChartIdsIn(fragment: Y.XmlFragment, gate: WallGate): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (gate.seesAllDocuments) return ids;
+  const visit = (node: Y.XmlElement) => {
+    if (node.nodeName === CHART_NODE) {
+      const id = node.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (
+        typeof id === "string" &&
+        id !== "" &&
+        isChartBehindWall(readChart(node.getAttributes()), gate, fragment.doc)
+      ) {
+        ids.add(id);
+      }
+      return;
+    }
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlElement) visit(child);
+    }
+  };
+  for (const child of fragment.toArray()) {
+    if (child instanceof Y.XmlElement) visit(child);
+  }
+  return ids;
+}
 
 /**
  * Runs a Figure schedule row's source citations through the same `WallGate` used for check record
@@ -22,6 +58,7 @@ export function gateFigureScheduleRow(
   gate: WallGate,
   reach: ReadonlySet<string> | null | undefined,
   t: Translate,
+  walledChartIds?: ReadonlySet<string>,
 ): RecordFigureRow {
   const candidates: { citation: Partial<CitationAttributes> }[] = [];
   const push = (citation: Partial<CitationAttributes> | null | undefined) => {
@@ -48,8 +85,11 @@ export function gateFigureScheduleRow(
   }
   for (const citation of row.analysisRecord?.citations ?? []) push(citation);
 
+  const chartBlocked =
+    row.locator.kind === "chart" && (walledChartIds?.has(row.locator.blockId) ?? false);
   const wall = evaluateWall(candidates, gate);
   const blocked =
+    chartBlocked ||
     wall.candidatesBlocked ||
     wall.walledFolders.size > 0 ||
     wall.hasOutsideReach ||
@@ -57,10 +97,13 @@ export function gateFigureScheduleRow(
   if (!blocked) return row;
 
   const withheldDocument =
-    reach == null && wall.walledFolders.size > 0 ? withheldDocumentLabel(t) : null;
+    reach == null && (chartBlocked || wall.walledFolders.size > 0)
+      ? withheldDocumentLabel(t)
+      : null;
 
   return {
     ...row,
+    ...(chartBlocked && { label: "", context: "", withheldChart: withheldDocumentLabel(t) }),
     source: null,
     sourceInput: null,
     sourceValue: null,

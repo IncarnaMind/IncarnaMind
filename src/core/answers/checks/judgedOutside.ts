@@ -58,8 +58,9 @@ import {
   type MindCheckEarly,
   type UnsupportedReason,
 } from "../../api";
+import type { WallGate } from "../../checkRecord/wallGate";
 import type { EvidenceScope } from "../../documents/evidence";
-import { type RetainVersion, retainedVersionProblem } from "../../documents/retention";
+import type { RetainVersion } from "../../documents/retention";
 import { MindReadOnlyError } from "../../errors";
 import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
@@ -120,9 +121,10 @@ import {
   createShareStandingCache,
   type VerifiedStanding,
 } from "./outsideCache";
-import { outsidePendingMark } from "./outsideMark";
+import { firstCiteOf, outsidePendingMark, rawEvidenceProblem } from "./outsideMark";
 import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
+import { isWalledLine, outsideWallOmit, settleWalledInNote } from "./outsideWall";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { DirectRefs } from "./referenceEntries";
 import {
@@ -360,58 +362,7 @@ export interface EvidenceUnkeptResult {
   text?: string;
 }
 
-/** Checks a newly built mark's raw evidence before writing it; null when retention accepts every cite. */
-function rawEvidenceProblem(check: ClaimCheckAttributes): {
-  cite: { document: string; pageFrom: number | null; pageTo: number | null };
-  reason: string;
-} | null {
-  for (const evidence of restsOn(check)) {
-    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) continue;
-    const problem = retainedVersionProblem({
-      documentId: evidence.documentId,
-      contentHash: evidence.contentHash,
-      pageFrom: evidence.pageFrom,
-      pageTo: evidence.pageTo,
-      location: evidence.location,
-    });
-    if (problem) {
-      const from = evidence.pageFrom;
-      const to = evidence.pageTo;
-      const reason =
-        isPositiveUnit(from) && isPositiveUnit(to) && from > to
-          ? "reversed-units"
-          : (from === null) !== (to === null)
-            ? "incomplete-units"
-            : from !== null && to !== null && (!isPositiveUnit(from) || !isPositiveUnit(to))
-              ? "invalid-units"
-              : problem;
-      return {
-        cite: {
-          document: evidence.documentName || evidence.documentId,
-          pageFrom: evidence.pageFrom,
-          pageTo: evidence.pageTo,
-        },
-        reason,
-      };
-    }
-  }
-  return null;
-}
-
 const leftOutReason = ({ cited: [first] }: EndedUnkept) => first && { leftOut: first.reason };
-
-/** First non-library citation on a mark, for naming which cite failed retention (#3961). */
-function firstCiteOf(check: ClaimCheckAttributes): EvidenceUnkeptResult["cite"] {
-  for (const evidence of restsOn(check)) {
-    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) continue;
-    return {
-      document: evidence.documentName || evidence.documentId,
-      pageFrom: evidence.pageFrom,
-      pageTo: evidence.pageTo,
-    };
-  }
-  return { document: "", pageFrom: null, pageTo: null };
-}
 
 export interface LandedCheck {
   marked: number;
@@ -546,6 +497,8 @@ export interface JudgedOutsideOptions {
   unread?: UnreadInScope;
   /** Logs a post-edit retention prune failure without throwing after marks were already written (#3961). */
   onRetainError?(mindId: string, error: unknown): void;
+  /** Wall gate for `mindId` when any walled Folder stands outside it; null when open. */
+  wallGateFor?(mindId: string): WallGate | null;
   now(): Date;
 }
 
@@ -1302,8 +1255,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     return { matches, missing };
   };
 
-  const contextOfLines = (verification: Verification | null, cache: TableCache, title: string) =>
-    contextReader(verification, cache, title, savedPagesOf(options.documentVersions()));
+  const contextOfLines = (
+    verification: Verification | null,
+    cache: TableCache,
+    title: string,
+    mindId: string,
+    blocks: Y.XmlFragment,
+  ) =>
+    contextReader(
+      verification,
+      cache,
+      title,
+      savedPagesOf(options.documentVersions()),
+      outsideWallOmit(blocks, options.wallGateFor?.(mindId) ?? null),
+    );
 
   /** The Documents the Note's Check searches, when all of them are in `reach`. */
   const scopeWithin = (
@@ -1359,6 +1324,28 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const unkeptInRun = endedInRun?.mindId === mindId ? endedInRun.ids : null;
       if (!scope.ok) return scope;
       const skipped = skippedOf(mindId);
+      const gate = options.wallGateFor?.(mindId) ?? null;
+      const settleAgent = draw?.settleAgent ?? direct?.settleAgent;
+      if (settleAgent && gate) {
+        settleWalledInNote({
+          mindId,
+          agent: settleAgent,
+          gate,
+          scope: scope.check.marked,
+          reader: scope.reader,
+          content,
+          readLines: (blocks) => {
+            const note = noteReadOf(blocks);
+            const resolvedBasis = resolvedIn(note, skipped);
+            return {
+              lines: note.lines,
+              isSkipped: (l: Line) => isLineSkipped(l, skipped, resolvedBasis),
+            };
+          },
+          withResult: options.withResult,
+          now: options.now,
+        });
+      }
       return content.read(mindId, (blocks) => {
         const note = noteReadOf(blocks);
         const { verification, lines, tableCache } = note;
@@ -1377,7 +1364,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : allAgain
               ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
               : pending(blocks, lines, skipped, scope.reader, resolvedBasis, verified)
-        ).filter((sentence) => !unkeptInRun?.has(lineId(sentence)));
+        ).filter((s) => !unkeptInRun?.has(lineId(s)) && !isWalledLine(s, gate));
         // Read for the results the sentences hold: each is read in full only when given (#1741).
         if (peek && !draw) {
           const carried = marksCarried(blocks);
@@ -1421,7 +1408,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const lists = { open, unheld, notHeld };
         const beside = besideReferences(note.references(), draw, direct, lists, lineId);
         const title = options.titleOf?.(mindId) ?? "";
-        const contextOf = contextOfLines(verification, tableCache, title);
+        const contextOf = contextOfLines(verification, tableCache, title, mindId, blocks);
         const takeCount = draw
           ? perCellWorkbook && !draw.onlyIds
             ? workbookTakeCount(
@@ -1630,6 +1617,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     toJudge(mindId: string, unmarked = false): number {
       options.requireMind(mindId);
       const skipped = skippedOf(mindId);
+      const gate = options.wallGateFor?.(mindId) ?? null;
       return content.read(mindId, (blocks) => {
         const note = noteReadOf(blocks);
         const { lines } = note;
@@ -1638,7 +1626,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const proposed = note.references()?.proposed;
         const carried = unmarked ? marksCarried(blocks) : null;
         return pending(blocks, lines, skipped, null, resolvedBasis).filter(
-          (line) => !proposed?.has(line.blockId) && !carried?.(line).length,
+          (line) =>
+            !proposed?.has(line.blockId) && !carried?.(line).length && !isWalledLine(line, gate),
         ).length;
       });
     },
@@ -1714,10 +1703,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       titleOf: options.titleOf,
       keptOf: (task) => given.get(task),
       idOf: lineId,
-      readNote: (mindId) => content.read(mindId, noteReadOf),
+      readNote: (mindId) =>
+        content.read(mindId, (blocks) => ({ ...noteReadOf(blocks), mindId, blocks })),
       isPerCellWorkbook,
       contextKeyOf: (n, t, l: Line) =>
-        contextKeyOf(contextOfLines(n.verification, n.tableCache, t)(l)),
+        contextKeyOf(contextOfLines(n.verification, n.tableCache, t, n.mindId, n.blocks)(l)),
     }),
 
     /** Keeps only the sentences of `task` whose numbers are in `ns` (for bounded pages, #3941). */
@@ -1770,7 +1760,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const { verification, lines, tableCache } = note;
         const resolvedBasis = resolvedIn(note, skipped);
         if (share) unlandMoved(share, blocks, note, skipped, scope.reader, resolvedBasis);
-        const contextOf = contextOfLines(verification, tableCache, options.titleOf?.(mindId) ?? "");
+        const contextOf = contextOfLines(
+          verification,
+          tableCache,
+          options.titleOf?.(mindId) ?? "",
+          mindId,
+          blocks,
+        );
         const taskLines = sentencesOf(
           task,
           mindId,
@@ -1854,6 +1850,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     progress(mindId: string, share: CheckShare): { done: number; total: number; pending: number } {
       options.requireMind(mindId);
       const skipped = skippedOf(mindId);
+      const gate = options.wallGateFor?.(mindId) ?? null;
       return content.read(mindId, (blocks) => {
         let done = 0;
         let total = 0;
@@ -1866,7 +1863,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const id = lineId(line);
           total += 1;
           // Where the same words had nothing to check elsewhere, no page gives this copy any more.
-          if (share.landed.has(id) || isLineSkipped(line, skipped, resolvedBasis)) done += 1;
+          if (
+            share.landed.has(id) ||
+            isLineSkipped(line, skipped, resolvedBasis) ||
+            isWalledLine(line, gate)
+          )
+            done += 1;
           else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
         }
         return { done, total, pending };
@@ -1948,7 +1950,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : null;
           const isOpen = isPending(blocks, skipped, scope.reader, liveResolved, verified);
           const title = options.titleOf?.(mindId) ?? "";
-          const contextOf = contextOfLines(verification, tableCache, title);
+          const contextOf = contextOfLines(verification, tableCache, title, mindId, blocks);
           const framing = framingPartsReader(title);
           const tieState = openingTies.stateFor(share, effectiveRunKey);
           const kept = given.get(task);

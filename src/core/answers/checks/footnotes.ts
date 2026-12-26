@@ -33,6 +33,7 @@ export function notedWords(element: Y.XmlElement, layouts?: TableLayouts): strin
   const place = notedSentence(element);
   if (!place || (layouts?.isGiven && isLeftOut(element))) return null;
   const holder = holderOf(element);
+  if (layouts?.omit?.has(holder)) return null;
   const words = wordsOf(holder, place.from, place.to);
   return tableCellContext(holder, words, layouts) ?? words;
 }

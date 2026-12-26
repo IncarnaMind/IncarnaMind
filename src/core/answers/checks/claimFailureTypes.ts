@@ -98,6 +98,7 @@ export interface CantCheckCites {
 
 /** `not-checked` failure reasons that count as settled rather than retried in `unconfirmed` (#4346). */
 export const SETTLED_NOT_CHECKED: ReadonlySet<ClaimCheckFailure> = new Set([
+  "kept-inside",
   "library-unsettled",
   "too-long",
   "rows-cut",

@@ -33,7 +33,11 @@ import { safeFileName } from "../fileNames";
 import type { Language } from "../language";
 import { firstLineOf } from "../mindText";
 import { renderCsv } from "./csv";
-import { gateFigureScheduleRow, type RecordFigureRow } from "./figureScheduleWall";
+import {
+  gateFigureScheduleRow,
+  type RecordFigureRow,
+  walledChartIdsIn,
+} from "./figureScheduleWall";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
 import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
@@ -170,6 +174,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       notChecked,
       unlisted,
       rawFigures,
+      walledChartIds,
     } = deps.read(mind.id, (fragment) => {
       const refs =
         reach === null && hasWall !== undefined && deps.documentsFor
@@ -225,12 +230,14 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
               blocks: fragment,
             })
           : null;
+      const walledChartIds = walledChartIdsIn(fragment, loadedGate);
       return {
         documents: loadedDocuments,
         gate: loadedGate,
         ...record,
         ...leftUnread(fragment, record.requests, loadedGate),
         rawFigures: loadedFigures,
+        walledChartIds,
       };
     });
 
@@ -264,7 +271,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     }
 
     const figures = (rawFigures ?? deps.figures(mind.id, undefined)).map((row) =>
-      gateFigureScheduleRow(row, gate, reach, t),
+      gateFigureScheduleRow(row, gate, reach, t, walledChartIds),
     );
 
     return {
