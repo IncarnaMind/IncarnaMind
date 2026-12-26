@@ -570,7 +570,6 @@ export async function feelOf(
               interactionProcessingMs,
               presentationDelayMs: slowest.presentationDelayMs,
               overlappingLongTasks: overlapping,
-              ceilingMs: INPUT_CEILING_MS,
             }),
           };
         })()

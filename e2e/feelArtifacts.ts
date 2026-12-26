@@ -208,9 +208,11 @@ export function overlappingLongTasks(
 }
 
 /**
- * Tells a runner compositor paint wait (fast queue delay <=25 ms, fast event handler <=25 ms,
- * whole-interaction JS <=100 ms, overlapping renderer long tasks <=250 ms total, and paint wait
- * alone over the ceiling and >=85% of total duration) apart from the app's own main-thread time.
+ * Tells a runner compositor paint wait apart from the app's own main-thread time:
+ * - The app's own time for the interaction (`inputDelayMs + max(processingMs, interactionProcessingMs)`)
+ *   stays within the 100 ms target.
+ * - No single overlapping renderer long task froze the main thread (`<= 250 ms`).
+ * - At least 85% of the total duration was spent waiting for the compositor to paint.
  */
 export function classifyInputWait(sample: {
   duration: number;
@@ -219,16 +221,17 @@ export function classifyInputWait(sample: {
   interactionProcessingMs: number;
   presentationDelayMs: number;
   overlappingLongTasks: readonly LongTaskSample[];
-  ceilingMs?: number;
 }): InputWaitCause {
-  const ceilingMs = sample.ceilingMs ?? 500;
-  const longTaskTotalMs = sample.overlappingLongTasks.reduce((sum, task) => sum + task.duration, 0);
+  const appWorkMs =
+    sample.inputDelayMs + Math.max(sample.processingMs, sample.interactionProcessingMs);
+  const maxLongTaskMs = sample.overlappingLongTasks.reduce(
+    (longest, task) => Math.max(longest, task.duration),
+    0,
+  );
   if (
-    sample.inputDelayMs <= 25 &&
-    sample.processingMs <= 25 &&
-    sample.interactionProcessingMs <= 100 &&
-    longTaskTotalMs <= 250 &&
-    sample.presentationDelayMs > ceilingMs &&
+    appWorkMs <= 100 &&
+    maxLongTaskMs <= 250 &&
+    sample.duration > 0 &&
     sample.presentationDelayMs >= sample.duration * 0.85
   ) {
     return "paint-only";

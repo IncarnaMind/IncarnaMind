@@ -304,6 +304,35 @@ describe("feelArtifacts", () => {
       }),
     ).toBe("paint-only");
 
+    // macOS VM paint wait on keyup after ⌘K: 45 ms delay, 0 ms handler, 19 ms interaction, 491 ms paint (91.6%).
+    expect(
+      classifyInputWait({
+        duration: 536,
+        inputDelayMs: 45,
+        processingMs: 0,
+        interactionProcessingMs: 19,
+        presentationDelayMs: 491,
+        overlappingLongTasks: [],
+      }),
+    ).toBe("paint-only");
+
+    // macOS VM paint wait on Citation click with several short ticks: 1 ms delay, 61 ms interaction, 663 ms paint.
+    expect(
+      classifyInputWait({
+        duration: 664,
+        inputDelayMs: 1,
+        processingMs: 0,
+        interactionProcessingMs: 61,
+        presentationDelayMs: 663,
+        overlappingLongTasks: [
+          { at: 1005, duration: 70, name: "self", attribution: [] },
+          { at: 1120, duration: 65, name: "self", attribution: [] },
+          { at: 1240, duration: 60, name: "self", attribution: [] },
+          { at: 1360, duration: 65, name: "self", attribution: [] },
+        ],
+      }),
+    ).toBe("paint-only");
+
     // Slow click handler on the same interactionId: app-bound even if pointerdown had 0 ms processing.
     expect(
       classifyInputWait({
