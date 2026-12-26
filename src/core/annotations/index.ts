@@ -35,6 +35,7 @@ import { InvalidInputError, NotFoundError } from "../errors";
 import type { Language } from "../language";
 import type { Database } from "../storage";
 import { excerptOf, holdsNumbers, searchTerms, termQuery } from "../wordSearch";
+import { reanchorDocumentAnnotations } from "./reanchor";
 import { indexAnnotation } from "./restate";
 
 /** Where re-anchoring reads a Document's current version (see `citeSelection`). */
@@ -43,6 +44,12 @@ export interface AnnotationCiter {
   currentVersion(documentId: string): string | null;
   /** The selection, area or words, as the Document's current version has it. */
   cite(documentId: string, anchor: AnnotationAnchor): { quote: string } & CitationRecheckLike;
+  /** Re-anchors a batch of User highlights against one version, updating moved anchors. */
+  reanchor?(
+    documentId: string,
+    contentHash: string,
+    items: readonly { anchor: AnnotationAnchor; quote: string }[],
+  ): ({ quote: string } & CitationRecheckLike & { anchor?: AnnotationAnchor })[];
 }
 
 /** What a Citation's check is: the fields an annotation keeps. */
@@ -292,72 +299,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
       [documentId, current],
     );
     if (rows.length === 0) return;
-    const at = now();
-    db.transaction(() => {
-      for (const row of rows) {
-        const anchor = parseAnchor(row.anchor, row.id);
-        if (!anchor) {
-          db.run(
-            `UPDATE document_annotations
-               SET content_hash = ?, passage_id = NULL, missing = 1, updated_at = ?
-             WHERE id = ?`,
-            [current, at, row.id],
-          );
-          continue;
-        }
-        const cited = citer.cite(documentId, anchor);
-        const found = located(cited.check, cited.checkReason);
-        // A region stays where it was drawn; only its words can be lost.
-        const follow = found || anchor.area !== undefined;
-        const quote = follow && cited.quote !== "" ? cited.quote : row.quote;
-        db.run(
-          `UPDATE document_annotations
-             SET content_hash = ?, passage_id = ?, quote = ?, page_from = ?, page_to = ?,
-               location = ?, check_state = ?, check_reason = ?, missing = ?, updated_at = ?
-           WHERE id = ?`,
-          [
-            current,
-            found ? cited.passageId : null,
-            quote,
-            follow
-              ? cited.pageFrom === null
-                ? null
-                : BigInt(cited.pageFrom)
-              : row.page_from === null
-                ? null
-                : BigInt(row.page_from),
-            follow
-              ? cited.pageTo === null
-                ? null
-                : BigInt(cited.pageTo)
-              : row.page_to === null
-                ? null
-                : BigInt(row.page_to),
-            follow
-              ? cited.location
-                ? JSON.stringify({ ...cited.location })
-                : row.location
-              : row.location,
-            follow ? cited.check : "not-found",
-            follow ? cited.checkReason : "quote-not-on-pages",
-            found ||
-            (anchor.area !== undefined &&
-              cited.checkReason === "picture" &&
-              cited.location !== null)
-              ? 0
-              : 1,
-            at,
-            row.id,
-          ],
-        );
-        if (quote !== row.quote) {
-          const seq = db.get<{ seq: number }>("SELECT seq FROM document_annotations WHERE id = ?", [
-            row.id,
-          ])?.seq;
-          if (seq !== undefined) index(seq, quote, row.note);
-        }
-      }
-    });
+    reanchorDocumentAnnotations(db, documentId, current, rows, now(), citer, parseAnchor);
   }
 
   const list = (documentId: string): Annotation[] => {
