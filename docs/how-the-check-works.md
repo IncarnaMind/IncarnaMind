@@ -41,7 +41,7 @@ Multi-part sentences show their worst factual Mark. Opinions beside facts read `
 ## After a check
 
 - `Partly checked`: ended early. Results stand; `Check the rest with Claude Code` goes on.
-- `What Check didn’t read`: places skipped, such as text boxes, footnotes, workbook cell notes and pictures.
+- `What Check didn’t read`: places it passed over, such as text boxes, footnotes and pictures.
 - **Correcting a Word file:** a check never changes it. Use `Edit as a note`, then export; a line says where an old figure still stands.
 - `Export to Word with comments`: a comment on each sentence that needs a look; `Save without quotes and names` leaves those out.
 

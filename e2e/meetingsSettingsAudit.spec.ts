@@ -308,17 +308,15 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     await showSettingsPage(window, "meetings");
 
     const offText = (await section.textContent()) ?? "";
-    expect(offText).toContain(
-      "Stays on this computer; usually deleted a day after the meeting ends.",
-    );
+    expect(offText).toContain("Stays on this computer; deleted a day after the meeting ends.");
     expect(offText).not.toContain("A meeting’s audio is deleted a day after it ends.");
     const audioSwitch = section.getByTestId("meetings-keep-audio");
     await pointAndClick(window, audioSwitch);
     await expect(section).toContainText("Stays on this computer until you delete it.");
-    await expect(section).not.toContainText("usually deleted a day after the meeting ends");
+    await expect(section).not.toContainText("deleted a day after the meeting ends");
     await pointAndClick(window, audioSwitch);
     await expect(section).toContainText(
-      "Stays on this computer; usually deleted a day after the meeting ends.",
+      "Stays on this computer; deleted a day after the meeting ends.",
     );
 
     const help = meetingsCheck.getByTestId("help-settings");

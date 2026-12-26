@@ -59,7 +59,7 @@ async function recordOnClose(app: ElectronApplication, window: Page, name: strin
 
 const WORDS = {
   en: {
-    notice: "Stays on this computer; usually deleted a day after the meeting ends.",
+    notice: "Stays on this computer; deleted a day after the meeting ends.",
     settings: "Settings",
     recorded: /^Recorded \d+:\d\d$/,
     until: /^Audio kept until \d{1,2}:\d{2}( ?[ap]\.?m\.?)? tomorrow$/i,
