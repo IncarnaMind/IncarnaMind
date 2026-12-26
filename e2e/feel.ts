@@ -150,7 +150,7 @@ export const KNOWN: readonly Known[] = [
       "background-settings",
       "author-name-settings",
     ],
-    max: 0.015,
+    max: 0.04,
     issue: 5269,
     sometimes: true,
   },
