@@ -1,11 +1,6 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { BLOCK_ID_ATTRIBUTE, FOOTNOTE_NODE } from "../../../core/api";
-import {
-  type FoldedText,
-  foldString,
-  foldWithPositions,
-  lowerExact,
-} from "../../../shared/findFold";
+import { foldString, foldWithPositions, lowerExact } from "../../../shared/findFold";
 import { plainSpaces } from "../../../shared/plainSpaces";
 
 /** How find matches, as the bar offers it (⌘F, ⌥⌘F): Word's Match case and Whole word. */
@@ -43,53 +38,24 @@ interface BlockIndex {
   run: Int32Array | null;
 }
 
-/** Per-text-node caches (ProseMirror nodes are immutable), keeping raw/exact apart from folded. */
-const textFoldedCache = new WeakMap<ProseMirrorNode, FoldedText>();
-const textExactLowerCache = new WeakMap<ProseMirrorNode, string>();
-const textExactRawCache = new WeakMap<ProseMirrorNode, string>();
-
 /** Per-block caches (ProseMirror blocks are immutable), keeping raw/exact apart from folded. */
 const blockFoldedCache = new WeakMap<ProseMirrorNode, BlockIndex>();
 const blockExactLowerCache = new WeakMap<ProseMirrorNode, BlockIndex>();
 const blockExactRawCache = new WeakMap<ProseMirrorNode, BlockIndex>();
-
-function foldedOfTextNode(node: ProseMirrorNode): FoldedText {
-  const cached = textFoldedCache.get(node);
-  if (cached) return cached;
-  const folded = foldWithPositions(plainSpaces(node.text ?? ""));
-  textFoldedCache.set(node, folded);
-  return folded;
-}
-
-function exactRawOfTextNode(node: ProseMirrorNode): string {
-  const cached = textExactRawCache.get(node);
-  if (cached !== undefined) return cached;
-  const raw = plainSpaces(node.text ?? "");
-  textExactRawCache.set(node, raw);
-  return raw;
-}
-
-function exactLowerOfTextNode(node: ProseMirrorNode): string {
-  const cached = textExactLowerCache.get(node);
-  if (cached !== undefined) return cached;
-  const lower = lowerExact(exactRawOfTextNode(node));
-  textExactLowerCache.set(node, lower);
-  return lower;
-}
 
 function buildBlockIndex(block: ProseMirrorNode, mode: SearchMode): BlockIndex {
   if (block.childCount === 0) {
     return { text: "", simple: true, from: null, to: null, run: null };
   }
   if (block.childCount === 1 && block.firstChild?.isText) {
-    const child = block.firstChild;
+    const raw = plainSpaces(block.firstChild.text ?? "");
     if (mode === "exactRaw") {
-      return { text: exactRawOfTextNode(child), simple: true, from: null, to: null, run: null };
+      return { text: raw, simple: true, from: null, to: null, run: null };
     }
     if (mode === "exactLower") {
-      return { text: exactLowerOfTextNode(child), simple: true, from: null, to: null, run: null };
+      return { text: lowerExact(raw), simple: true, from: null, to: null, run: null };
     }
-    const folded = foldedOfTextNode(child);
+    const folded = foldWithPositions(raw);
     if (folded.from === null || folded.to === null) {
       return { text: folded.text, simple: true, from: null, to: null, run: null };
     }
@@ -118,16 +84,16 @@ function buildBlockIndex(block: ProseMirrorNode, mode: SearchMode): BlockIndex {
       chunks.push({ text: BREAK, offset: -1, run: -1, from: null, to: null });
       total += 1;
     }
+    const raw = plainSpaces(child.text);
     if (mode === "exactRaw") {
-      const text = exactRawOfTextNode(child);
-      chunks.push({ text, offset, run, from: null, to: null });
-      total += text.length;
+      chunks.push({ text: raw, offset, run, from: null, to: null });
+      total += raw.length;
     } else if (mode === "exactLower") {
-      const text = exactLowerOfTextNode(child);
+      const text = lowerExact(raw);
       chunks.push({ text, offset, run, from: null, to: null });
       total += text.length;
     } else {
-      const folded = foldedOfTextNode(child);
+      const folded = foldWithPositions(raw);
       chunks.push({ text: folded.text, offset, run, from: folded.from, to: folded.to });
       total += folded.text.length;
     }
