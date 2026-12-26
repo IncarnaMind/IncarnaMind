@@ -67,6 +67,36 @@ export const isStrongSide = (text: string, fullEdge = false): boolean => {
   return k.length >= (fullEdge ? (cjk ? 3 : 6) : cjk ? 6 : 16);
 };
 
+export function uniquePlace(places: readonly MatchPlace[]): MatchPlace | null {
+  const [one] = places;
+  if (!one || places.length > MOST_PLACES) return null;
+  return places.every((each) => each.locationKey === one.locationKey) ? one : null;
+}
+
+export function shortOnOldUnits(
+  covered: readonly PageText[],
+  text: string,
+  around: { before: string; after: string },
+  options: MatchOptions,
+): MatchPlace | null {
+  if (covered.length === 0) return null;
+  for (const length of CONTEXT_LENGTHS) {
+    const before = contextOf(around.before, length, "before");
+    const after = contextOf(around.after, length, "after");
+    const byBefore =
+      keyOf(before, false) !== ""
+        ? uniquePlace(matchesInSlice(covered, text, before, "", options))
+        : null;
+    const byAfter =
+      keyOf(after, false) !== ""
+        ? uniquePlace(matchesInSlice(covered, text, "", after, options))
+        : null;
+    if (byBefore && (!byAfter || byAfter.locationKey === byBefore.locationKey)) return byBefore;
+    if (byAfter && !byBefore) return byAfter;
+  }
+  return null;
+}
+
 /** Pre-indexed flat word key over all units so whole-document re-anchoring only parses candidate windows. */
 export function buildFlatIndex(units: readonly PageText[], lostLigatures: boolean) {
   const starts: number[] = [];

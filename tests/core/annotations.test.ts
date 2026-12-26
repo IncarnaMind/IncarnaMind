@@ -1997,6 +1997,50 @@ describe("annotations", () => {
         check: "found",
         pageFrom: 5,
       });
+
+      // 3. On its old page, a short quote survives a nearby edit via one matching side,
+      //    but stays missing if neither side matches (twin on the same page).
+      const fees = (rent: string, repairs: string) => ({
+        lines: ["Fees 2026", `Rent ${rent}`, `Repairs ${repairs}`],
+      });
+      const samePagePath = await writeSourceFile(
+        sources,
+        "SamePage.pdf",
+        buildPdf([intro, fees("1,200", "900"), { lines: ["The tenant is Acme Ltd of Leeds."] }]),
+      );
+      const [samePageDoc] = await addAndProcess(core, [samePagePath]);
+      if (!samePageDoc) throw new Error("Missing same-page doc.");
+      const rent = await core.createAnnotation({
+        documentId: samePageDoc.id,
+        parts: [{ unit: 2, text: "1,200" }],
+        colour: "yellow",
+      });
+      const tenantName = await core.createAnnotation({
+        documentId: samePageDoc.id,
+        parts: [{ unit: 3, text: "Acme Ltd" }],
+        colour: "blue",
+      });
+      for (const [rentVal, repairsVal, line, rentMissing] of [
+        ["1,200", "950", "The tenant is Acme Ltd, a company in Leeds.", false],
+        ["1,300", "1,200", "The occupier is Acme Ltd of Leeds.", true],
+      ] as const) {
+        await writeFile(
+          samePagePath,
+          buildPdf([intro, fees(rentVal, repairsVal), { lines: [line] }]),
+        );
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [samePageDoc.id]);
+        const list = await core.listAnnotations(samePageDoc.id);
+        expect(list.find((each) => each.id === rent.id)).toMatchObject({
+          missing: rentMissing,
+          pageFrom: 2,
+        });
+        expect(list.find((each) => each.id === tenantName.id)).toMatchObject({
+          missing: false,
+          check: "found",
+          pageFrom: 3,
+        });
+      }
     } finally {
       core.close();
     }

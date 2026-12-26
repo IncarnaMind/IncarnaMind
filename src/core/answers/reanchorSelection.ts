@@ -18,6 +18,8 @@ import {
   MOST_PLACES,
   matchesInSlice,
   movedAnchor,
+  shortOnOldUnits,
+  uniquePlace,
   unitAround,
   withoutRunningLines,
 } from "./selectionIndex";
@@ -133,11 +135,6 @@ export function reanchorSelections(
     }
     return matchesInSlice(units, text, before, after, options);
   };
-  const uniquePlace = (places: readonly MatchPlace[]): MatchPlace | null => {
-    const [one] = places;
-    if (!one || places.length > MOST_PLACES) return null;
-    return places.every((each) => each.locationKey === one.locationKey) ? one : null;
-  };
   const finalizePlace = (place: MatchPlace, otherwise: PageRange): CitedSelection => {
     const quote = readableQuote(joinUnits(place.covered).text, place.found);
     const ranges = quoteInUnits(place.covered, cleanQuote(quote), matching);
@@ -229,7 +226,18 @@ export function reanchorSelections(
         ? finalizePlace(single, oldRange)
         : buildResult(IN_SEVERAL_PLACES, oldRange, readableQuoteText(text));
     }
-    if (short) return buildResult(NOT_ON_PAGES, oldRange, readableQuoteText(text));
+    if (short) {
+      const covered =
+        oldRange.pageFrom !== null && oldRange.pageTo !== null
+          ? inRange(oldRange)
+          : units.length === 1
+            ? units
+            : [];
+      const stayed = shortOnOldUnits(covered, text, around, options);
+      return stayed
+        ? finalizePlace(stayed, oldRange)
+        : buildResult(NOT_ON_PAGES, oldRange, readableQuoteText(text));
+    }
     const bare = findAcross(text, "", "");
     if (bare.length === 0) return buildResult(NOT_ON_PAGES, oldRange, readableQuoteText(text));
     const single = uniquePlace(bare);
