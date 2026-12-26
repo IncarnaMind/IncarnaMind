@@ -47,9 +47,7 @@ const simplified = (text: string) => text.replace(HAN, (char) => SIMPLIFIED.get(
 function words(normalised: string): string[] {
   const found: string[] = [];
   for (const segment of segmenter.segment(simplified(normalised))) {
-    if (!segment.isWordLike) continue;
-    const word = segment.segment.toLowerCase();
-    found.push(withoutCommas(word) ?? word);
+    if (segment.isWordLike) found.push(segment.segment.toLowerCase());
   }
   return found;
 }
@@ -97,8 +95,7 @@ function scanTerms(
       if (seen.size >= maxTerms) break;
       continue;
     }
-    const raw = segment.segment.toLowerCase().replace(POSSESSIVE, "$1");
-    const word = withoutCommas(raw) ?? raw;
+    const word = segment.segment.toLowerCase().replace(POSSESSIVE, "$1");
     const segEnd = segment.index + segment.segment.length;
     if (STOPWORDS.has(word) || alsoLeftOut?.has(word)) {
       endRun();
@@ -231,6 +228,8 @@ export function keywordQueryFromTerms(terms: readonly string[]): string | null {
   };
   for (const term of terms) {
     add(TWO_PLUS_HAN.test(term) ? `${quoted(term)}*` : quoted(term));
+    const other = otherForm(term);
+    if (other !== null) add(quoted(other));
   }
   return parts.join(" OR ");
 }

@@ -254,13 +254,45 @@ function searchBlock(
   }
 }
 
-function searchQuery(query: string, options: FindOptions): { mode: SearchMode; needle: string } {
+function walkMatches(
+  root: ProseMirrorNode,
+  rootPos: number,
+  query: string,
+  options: FindOptions,
+  hidden: readonly { from: number; to: number }[],
+): FindMatch[] {
   const mode: SearchMode =
     options.matchCase === true ? "exactRaw" : options.exact === true ? "exactLower" : "folded";
   const spaced = plainSpaces(query);
   const needle =
     mode === "exactRaw" ? spaced : mode === "exactLower" ? lowerExact(spaced) : foldString(spaced);
-  return { mode, needle };
+  if (needle.length === 0) return [];
+  const needleHasBreak = needle.includes(BREAK);
+  const wholeWord = options.wholeWord === true;
+  const includeFootnotes = options.footnotes !== false;
+  const hasHidden = hidden.length > 0;
+  const matches: FindMatch[] = [];
+  let hasFootnoteMatch = false;
+
+  const visit = (node: ProseMirrorNode, pos: number): boolean => {
+    if (hasHidden && hidden.some((range) => pos >= range.from && pos < range.to)) return false;
+    if (node.type.name === FOOTNOTE_NODE) {
+      if (!includeFootnotes) return false;
+      const before = matches.length;
+      searchBlock(node, pos, needle, needleHasBreak, mode, wholeWord, matches);
+      if (matches.length > before) hasFootnoteMatch = true;
+      return false;
+    }
+    if (!node.isTextblock) return true;
+    searchBlock(node, pos, needle, needleHasBreak, mode, wholeWord, matches);
+    return includeFootnotes;
+  };
+
+  if (rootPos >= 0 && !visit(root, rootPos)) return matches;
+  const childBase = rootPos >= 0 ? rootPos + 1 : 0;
+  root.descendants((node, pos) => visit(node, childBase + pos));
+  if (hasFootnoteMatch) matches.sort((a, b) => a.from - b.from || a.to - b.to);
+  return matches;
 }
 
 /** Matches `query` inside one top-level Block (and any footnotes or nested textblocks in it). */
@@ -270,32 +302,7 @@ export function findMatchesInBlock(
   query: string,
   options: FindOptions = {},
 ): FindMatch[] {
-  const { mode, needle } = searchQuery(query, options);
-  if (needle.length === 0) return [];
-  const needleHasBreak = needle.includes(BREAK);
-  const wholeWord = options.wholeWord === true;
-  const includeFootnotes = options.footnotes !== false;
-  const matches: FindMatch[] = [];
-  let hasFootnoteMatch = false;
-  if (block.isTextblock) {
-    searchBlock(block, blockPos, needle, needleHasBreak, mode, wholeWord, matches);
-    if (!includeFootnotes) return matches;
-  }
-  block.descendants((node, pos) => {
-    const absPos = blockPos + 1 + pos;
-    if (node.type.name === FOOTNOTE_NODE) {
-      if (!includeFootnotes) return false;
-      const before = matches.length;
-      searchBlock(node, absPos, needle, needleHasBreak, mode, wholeWord, matches);
-      if (matches.length > before) hasFootnoteMatch = true;
-      return false;
-    }
-    if (!node.isTextblock) return true;
-    searchBlock(node, absPos, needle, needleHasBreak, mode, wholeWord, matches);
-    return includeFootnotes;
-  });
-  if (hasFootnoteMatch) matches.sort((a, b) => a.from - b.from || a.to - b.to);
-  return matches;
+  return walkMatches(block, blockPos, query, options, []);
 }
 
 /**
@@ -311,31 +318,5 @@ export function findMatches(
   options: FindOptions = {},
   hidden: readonly { from: number; to: number }[] = [],
 ): FindMatch[] {
-  const { mode, needle } = searchQuery(query, options);
-  if (needle.length === 0) return [];
-  const needleHasBreak = needle.includes(BREAK);
-  const wholeWord = options.wholeWord === true;
-  const includeFootnotes = options.footnotes !== false;
-  const hasHidden = hidden.length > 0;
-  const matches: FindMatch[] = [];
-  let hasFootnoteMatch = false;
-
-  doc.descendants((block, blockPos) => {
-    if (hasHidden && hidden.some((range) => blockPos >= range.from && blockPos < range.to)) {
-      return false;
-    }
-    if (block.type.name === FOOTNOTE_NODE) {
-      if (!includeFootnotes) return false;
-      const before = matches.length;
-      searchBlock(block, blockPos, needle, needleHasBreak, mode, wholeWord, matches);
-      if (matches.length > before) hasFootnoteMatch = true;
-      return false;
-    }
-    if (!block.isTextblock) return true;
-    searchBlock(block, blockPos, needle, needleHasBreak, mode, wholeWord, matches);
-    return includeFootnotes;
-  });
-
-  if (hasFootnoteMatch) matches.sort((a, b) => a.from - b.from || a.to - b.to);
-  return matches;
+  return walkMatches(doc, -1, query, options, hidden);
 }

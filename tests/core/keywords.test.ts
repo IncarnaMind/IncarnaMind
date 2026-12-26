@@ -3,9 +3,11 @@
  * and a query's terms are made, where traditional Chinese characters are read
  * as simplified ones.
  */
-import { describe, expect, test } from "vitest";
-import type { Core, Document } from "../../src/core";
+import { join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
+import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { keywordQuery, keywordTerms, keywordText } from "../../src/core/documents/keywords";
+import { openDatabase } from "../../src/core/storage";
 import { SIMPLIFIED } from "../../src/shared/hanVariants";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
@@ -233,28 +235,148 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
     await core.close();
   });
 
-  test("a comma-formatted number matches only that number, never a larger number sharing its prefix (#5248)", async () => {
-    expect(keywordText("1,200,000 and 1,200,000,000")).toBe("1200000 and 1200000000");
-    expect(keywordTerms("1,200,000")).toEqual(["1200000"]);
-    expect(keywordQuery("1200000")).toBe('"1200000"');
-
-    const core = startCore(await createTempDataFolder());
-    const sources = await createSourceFolder();
-    await addAndProcess(core, [
-      await writeSourceFile(sources, "Million.txt", "Annual revenue reached 1,200,000.\n"),
-      await writeSourceFile(sources, "Billion.txt", "Annual revenue reached 1,200,000,000.\n"),
+  test("a number in an existing Document is found during and after its index upgrade", async () => {
+    const dir = await createTempDataFolder();
+    const source = await createSourceFolder();
+    const first = startCore(dir);
+    const [doc] = await addAndProcess(first, [
+      await writeSourceFile(source, "Report.txt", "Revenue was 1,200 dollars.\n"),
     ]);
-    const keywordNames = async (query: string) =>
-      (await core.searchPassages(query, { mode: "keyword" })).map((p) => p.documentName);
-    const textIds = async (query: string) =>
-      (await core.searchDocumentText(query)).map((m) => m.excerpt);
+    if (!doc) throw new Error("No Document");
+    first.close();
+    const db = openDatabase(join(dir, DATABASE_FILE));
+    db.transaction(() => {
+      db.run("UPDATE documents SET keywords_version = 46 WHERE id = ?", [doc.id]);
+      const rows = db.all<{ seq: number }>(
+        "SELECT seq FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [doc.id],
+      );
+      for (const row of rows) {
+        for (const table of ["passages_fts", "passages_own_fts"]) {
+          db.run(`DELETE FROM ${table} WHERE rowid = ?`, [BigInt(row.seq)]);
+          db.run(`INSERT INTO ${table} (rowid, text) VALUES (?, ?)`, [
+            BigInt(row.seq),
+            "revenue was 1,200 dollars",
+          ]);
+        }
+      }
+    });
+    db.close();
+    const second = startCore(dir);
+    try {
+      const before = (await second.searchPassages("1,200", { mode: "keyword" })).map(
+        (p) => p.documentId,
+      );
+      second.upgradeKeywordIndex();
+      await vi.waitFor(async () =>
+        expect(
+          (await second.searchPassages("1,200", { mode: "keyword" })).map((p) => p.documentId),
+        ).toContain(doc.id),
+      );
+      expect(before).toContain(doc.id);
+    } finally {
+      second.close();
+    }
+  }, 60_000);
 
-    expect(await keywordNames("1200000")).toEqual(["Million"]);
-    expect(await keywordNames("1,200,000")).toEqual(["Million"]);
-    expect(await keywordNames("1200000000")).toEqual(["Billion"]);
-    expect(await keywordNames("200000")).toEqual([]);
-    expect(await textIds("1200000")).toEqual(["Annual revenue reached 1,200,000."]);
-    expect(await textIds("revenue 1200000")).toEqual(["Annual revenue reached 1,200,000."]);
-    await core.close();
-  });
+  test("an existing Document remains findable by a number in its name after upgrade", async () => {
+    const dir = await createTempDataFolder();
+    const source = await createSourceFolder();
+    const first = startCore(dir);
+    const [doc] = await addAndProcess(first, [
+      await writeSourceFile(source, "Ledger 1,200.txt", "A full account of the annual balance.\n"),
+    ]);
+    if (!doc) throw new Error("No Document");
+    first.close();
+    const db = openDatabase(join(dir, DATABASE_FILE));
+    db.transaction(() => {
+      db.run("UPDATE documents SET keywords_version = 46 WHERE id = ?", [doc.id]);
+      const row = db.get<{ seq: number }>(
+        "SELECT rowid AS seq FROM document_names_fts WHERE document_id = ?",
+        [doc.id],
+      );
+      if (!row) throw new Error("No name index");
+      db.run("DELETE FROM document_names_fts WHERE rowid = ?", [BigInt(row.seq)]);
+      db.run("INSERT INTO document_names_fts (rowid, document_id, text) VALUES (?, ?, ?)", [
+        BigInt(row.seq),
+        doc.id,
+        "ledger 1,200",
+      ]);
+    });
+    db.close();
+    const second = startCore(dir);
+    try {
+      second.upgradeKeywordIndex();
+      await vi.waitFor(() => {
+        const check = openDatabase(join(dir, DATABASE_FILE));
+        try {
+          expect(
+            check.get<{ keywords_version: number }>(
+              "SELECT keywords_version FROM documents WHERE id = ?",
+              [doc.id],
+            )?.keywords_version,
+          ).toBeGreaterThanOrEqual(47);
+        } finally {
+          check.close();
+        }
+      });
+      expect(
+        (await second.searchPassages("1,200", { mode: "keyword" })).map((p) => p.documentId),
+      ).toContain(doc.id);
+    } finally {
+      second.close();
+    }
+  }, 60_000);
+
+  test("an interrupted Document keeps its old numeric search until the User retries", async () => {
+    const dir = await createTempDataFolder();
+    const folder = await createSourceFolder();
+    const first = startCore(dir);
+    const [doc] = await addAndProcess(first, [
+      await writeSourceFile(folder, "Interrupted.txt", "Revenue was 1,200 dollars.\n"),
+    ]);
+    if (!doc) throw new Error("No Document");
+    first.close();
+    const db = openDatabase(join(dir, DATABASE_FILE));
+    db.transaction(() => {
+      db.run(
+        "UPDATE documents SET status = 'extracting', stops = 1, keywords_version = 46 WHERE id = ?",
+        [doc.id],
+      );
+      for (const row of db.all<{ seq: number }>(
+        "SELECT seq FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [doc.id],
+      )) {
+        for (const table of ["passages_fts", "passages_own_fts"]) {
+          db.run(`DELETE FROM ${table} WHERE rowid = ?`, [BigInt(row.seq)]);
+          db.run(`INSERT INTO ${table} (rowid, text) VALUES (?, ?)`, [
+            BigInt(row.seq),
+            "revenue was 1,200 dollars",
+          ]);
+        }
+      }
+    });
+    db.close();
+    const second = startCore(dir);
+    try {
+      expect((await second.listDocuments()).find((d) => d.id === doc.id)?.status).toBe("failed");
+      second.upgradeKeywordIndex();
+      const check = openDatabase(join(dir, DATABASE_FILE));
+      try {
+        expect(
+          check.get<{ keywords_version: number }>(
+            "SELECT keywords_version FROM documents WHERE id = ?",
+            [doc.id],
+          )?.keywords_version,
+        ).toBe(46);
+      } finally {
+        check.close();
+      }
+      expect(
+        (await second.searchPassages("1,200", { mode: "keyword" })).map((p) => p.documentId),
+      ).toContain(doc.id);
+    } finally {
+      second.close();
+    }
+  }, 60_000);
 });

@@ -140,11 +140,6 @@ export function createMindIndex(options: {
         .map((row) => [row.block_id, row]),
     );
     const at = now();
-    const reindexAll =
-      (db.get<{ version: number }>(
-        "SELECT version FROM mind_block_reads WHERE mind_id = ? AND deleted_at IS NULL",
-        [mindId],
-      )?.version ?? 0) < MIND_INDEX_VERSION;
     db.transaction(() => {
       for (const block of blocks) {
         const row = stored.get(block.blockId);
@@ -160,16 +155,13 @@ export function createMindIndex(options: {
           continue;
         }
         const textChanged = row.deleted === 1 || row.text !== block.text;
-        if (!textChanged && row.kind === block.kind && row.position === block.position) {
-          if (reindexAll) indexWords(row.seq, block.text);
-          continue;
-        }
+        if (!textChanged && row.kind === block.kind && row.position === block.position) continue;
         db.run(
           `UPDATE mind_blocks SET kind = ?, position = ?, text = ?, updated_at = ?, deleted_at = NULL
            WHERE seq = ?`,
           [block.kind, block.position, block.text, at, row.seq],
         );
-        if (textChanged || reindexAll) indexWords(row.seq, block.text);
+        if (textChanged) indexWords(row.seq, block.text);
       }
       for (const row of stored.values()) {
         if (row.deleted === 1) continue;

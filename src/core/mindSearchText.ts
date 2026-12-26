@@ -3,9 +3,7 @@
  * `mindText.ts` so Check and AI context never change (#5248).
  */
 import * as Y from "yjs";
-import { figureShownText } from "../shared/calculatedFigures";
 import { readChart } from "../shared/charts";
-import { hasMarkIn } from "../shared/markKeys";
 import { perBlock } from "../shared/memo";
 import { cutAtWord } from "../shared/naming";
 import { readProposalAttribute } from "../shared/proposals";
@@ -19,10 +17,10 @@ import {
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
   PROPOSAL_ATTRIBUTE,
-  PROPOSAL_INSERT_MARK,
   WORD_ATOM_NODE,
   WORD_BLOCK_NODE,
 } from "./api";
+import { plainText } from "./mindText";
 
 const proposedOnly = (element: Y.XmlElement) =>
   readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert";
@@ -32,8 +30,7 @@ const stringAttribute = (element: Y.XmlElement, name: string): string => {
   return typeof value === "string" ? value : "";
 };
 
-const SEARCHABLE_INLINE: ReadonlySet<string> = new Set([
-  CALCULATED_FIGURE_NODE,
+const SEPARATED_ATOM: ReadonlySet<string> = new Set([
   DOCUMENT_CHIP_NODE,
   WORD_ATOM_NODE,
   "inlineMath",
@@ -43,7 +40,8 @@ const hasSearchableInline = (children: readonly unknown[]): boolean =>
   children.some(
     (child) =>
       child instanceof Y.XmlText ||
-      (child instanceof Y.XmlElement && SEARCHABLE_INLINE.has(child.nodeName)),
+      (child instanceof Y.XmlElement &&
+        (child.nodeName === CALCULATED_FIGURE_NODE || SEPARATED_ATOM.has(child.nodeName))),
   );
 
 const appendSeparated = (parts: string[], piece: string): void => {
@@ -53,28 +51,12 @@ const appendSeparated = (parts: string[], piece: string): void => {
   parts.push(piece);
 };
 
-function searchableInlineText(element: Y.XmlElement | Y.XmlText, footnotes = false): string {
-  if (element instanceof Y.XmlText) {
-    return (element.toDelta() as { insert: unknown; attributes?: Record<string, unknown> }[])
-      .map((run) =>
-        typeof run.insert === "string" && !hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes)
-          ? run.insert
-          : "",
-      )
-      .join("");
-  }
-  if (!footnotes && element.nodeName === FOOTNOTE_NODE) return "";
-  if (element.nodeName === CALCULATED_FIGURE_NODE) return figureShownText(element.getAttributes());
-  if (element.nodeName === WORD_ATOM_NODE || element.nodeName === WORD_BLOCK_NODE) {
-    return wordAtomText(readWordAtom(element.getAttributes() as Record<string, unknown>));
-  }
-  if (element.nodeName === DOCUMENT_CHIP_NODE) return stringAttribute(element, "name");
-  if (element.nodeName === "inlineMath") return stringAttribute(element, "latex");
+function searchableInlineText(element: Y.XmlElement, footnotes = false): string {
   const parts: string[] = [];
   let prevAtom = false;
   for (const child of element.toArray()) {
     if (child instanceof Y.XmlText) {
-      const text = searchableInlineText(child, footnotes);
+      const text = plainText(child, footnotes);
       if (text) {
         if (prevAtom) appendSeparated(parts, text);
         else parts.push(text);
@@ -83,12 +65,14 @@ function searchableInlineText(element: Y.XmlElement | Y.XmlText, footnotes = fal
       continue;
     }
     if (!(child instanceof Y.XmlElement) || proposedOnly(child)) continue;
-    const text = searchableInlineText(child, footnotes);
-    if (
-      child.nodeName === DOCUMENT_CHIP_NODE ||
-      child.nodeName === WORD_ATOM_NODE ||
+    if (!footnotes && child.nodeName === FOOTNOTE_NODE) continue;
+    const text =
       child.nodeName === "inlineMath"
-    ) {
+        ? stringAttribute(child, "latex")
+        : SEPARATED_ATOM.has(child.nodeName) || child.nodeName === CALCULATED_FIGURE_NODE
+          ? plainText(child, footnotes)
+          : searchableInlineText(child, footnotes);
+    if (SEPARATED_ATOM.has(child.nodeName)) {
       appendSeparated(parts, text);
       if (text) prevAtom = true;
     } else if (text) {

@@ -763,18 +763,14 @@ describe("tab titles, chart titles, chips, Word parts, equations and Transcript 
   test("upgrading an existing Library re-indexes Notes from mind_block_reads.version without re-reading Documents", async () => {
     const dataDir = await createTempDataFolder();
     const first = startCore(dataDir);
-    const [mindId] = await mindWith(first, [
-      ...richNoteBlocks(),
-      note("Budget was 1,200,000,000 in total."),
-    ]);
+    const [mindId] = await mindWith(first, richNoteBlocks());
     const folder = await createSourceFolder();
     const [doc] = (await addAndProcess(first, [
-      await writeSourceFile(folder, "Report.txt", "Annual total was 1,200,000,000.\n"),
+      await writeSourceFile(folder, "Report.txt", "Annual total was 1,200 dollars.\n"),
     ])) as [Document];
     first.close();
 
-    // Simulate a pre-upgrade Library: mind_block_reads at version 1 with missing new blocks
-    // and old comma-split FTS tokens for 1,200,000,000.
+    // Simulate a pre-upgrade Library: mind_block_reads at version 1 with missing new blocks.
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
       db.run("UPDATE mind_block_reads SET version = 1 WHERE mind_id = ?", [mindId]);
@@ -782,17 +778,6 @@ describe("tab titles, chart titles, chips, Word parts, equations and Transcript 
         "DELETE FROM mind_blocks WHERE mind_id = ? AND block_id IN ('tab-appendix', 'chart-q4', 'math-block')",
         [mindId],
       );
-      const numRow = db.get<{ seq: number }>(
-        "SELECT seq FROM mind_blocks WHERE mind_id = ? AND text LIKE '%1,200,000,000%'",
-        [mindId],
-      );
-      if (numRow) {
-        db.run("DELETE FROM mind_blocks_fts WHERE rowid = ?", [BigInt(numRow.seq)]);
-        db.run("INSERT INTO mind_blocks_fts (rowid, text) VALUES (?, ?)", [
-          BigInt(numRow.seq),
-          "budget was 1,200,000,000 in total",
-        ]);
-      }
       db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
         BigInt(PROCESSING_VERSION),
         doc.id,
@@ -813,8 +798,6 @@ describe("tab titles, chart titles, chips, Word parts, equations and Transcript 
       "chart-q4",
     ]);
     expect((await second.searchMinds("alpha")).map((m) => m.blockId)).toEqual(["math-block"]);
-    expect(await second.searchMinds("1200000")).toEqual([]);
-    expect(await second.searchMinds("1200000000")).toHaveLength(1);
     expect(
       queryDatabase<{ version: number }>(
         dataDir,
@@ -840,9 +823,26 @@ describe("tab titles, chart titles, chips, Word parts, equations and Transcript 
       { timeout: 15_000 },
     );
     expect(docStatuses).toEqual([]);
-    expect(await second.searchPassages("1200000", { mode: "keyword" })).toEqual([]);
-    expect(await second.searchPassages("1200000000", { mode: "keyword" })).toHaveLength(1);
     second.close();
+  });
+
+  test("a partly typed number finds a Note and a Document", async () => {
+    const core = startCore(await createTempDataFolder());
+    const source = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(source, "Report.txt", "Revenue was 1,200 dollars.\n"),
+    ]);
+    if (!doc) throw new Error("No Document");
+    const [id] = await mindWith(core, [note("Revenue was 1,200 dollars.")]);
+    try {
+      const found = {
+        document: (await core.searchDocumentText("1,2")).some((m) => m.documentId === doc.id),
+        note: (await core.searchMinds("1,2")).some((m) => m.mindId === id),
+      };
+      expect(found).toEqual({ document: true, note: true });
+    } finally {
+      core.close();
+    }
   });
 
   test("Transcript speaker names are searchable, update immediately on rename, keep passages.text untouched, and upgrade without re-reading", async () => {
