@@ -249,7 +249,7 @@ export function FigureScheduleTab({ mindId }: { mindId: string }) {
         }}
         testId="figure-citation"
       />
-      <ExportResultLine mindId={mindId} />
+      <ExportResultLine mindId={mindId} scope="figure-schedule" />
     </div>
   );
 }

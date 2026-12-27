@@ -248,8 +248,8 @@ test("Journey 5 — Litigator (English): kept-inside Folder, record check, resta
       await setWindowSize(running.app, running.window, 1440, 900);
       await dismissChatSetup(running.window);
       await assertNoBuiltInChatModel(running.window);
-      await expectFolderKeptInsideInUi(running.window, "Matter Alpha");
       await expectFolderKeptInsideInUi(running.window, "Matter Beta");
+      await expectFolderKeptInsideInUi(running.window, "Matter Alpha");
       await openDocumentFromAll(running.window, "Motion Draft");
       const checkBtn = running.window.getByTestId("file-check").getByTestId("note-check");
       await expect(checkBtn).toHaveAttribute("data-state", "look", { timeout: 30_000 });
