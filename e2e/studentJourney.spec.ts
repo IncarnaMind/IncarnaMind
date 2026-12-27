@@ -43,7 +43,7 @@ import { assertNoBuiltInChatModel, ensureReplyOpen, writeOwnAiScenario } from ".
  * again. Every exported Word file is opened on disk and asserted in Chinese.
  */
 
-const PAPER_1_QUOTE = "城市绿地在夏季夜间平均降低地表温度 1.8 摄氏度";
+const PAPER_1_QUOTE = "城市绿地在夏季夜间平均降低地表温度";
 const PAPER_1_PDF = buildPdf([
   {
     printed: [
@@ -53,7 +53,7 @@ const PAPER_1_PDF = buildPdf([
       { text: "DOI: 10.5555/greenspace-2024", size: 10 },
     ],
     chineseLines: [
-      `${PAPER_1_QUOTE}，对中心城区热岛效应具有显著缓解作用。`,
+      `${PAPER_1_QUOTE}约 1.8 摄氏度，对中心城区热岛效应具有显著缓解作用。`,
       "高郁闭度公园绿地的降温效应可向外延伸三百米以上。",
     ],
   },
