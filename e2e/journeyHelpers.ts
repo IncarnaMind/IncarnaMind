@@ -162,3 +162,66 @@ export async function openFigureScheduleInUi(
   await expect(schedule).toBeVisible({ timeout: 30_000 });
   return schedule;
 }
+
+/** Searches through the sidebar's Search button, asserts a matching result, and closes Search. */
+export async function searchInPalette(
+  window: Page,
+  query: string,
+  expected: string | RegExp,
+): Promise<void> {
+  await pointAndClick(window, window.getByTestId("sidebar-search"));
+  const palette = window.getByTestId("palette");
+  await expect(palette).toBeVisible();
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(query);
+  await expect(
+    palette.getByTestId("palette-item").filter({ hasText: expected }).first(),
+  ).toBeVisible({ timeout: 15_000 });
+  await window.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+}
+
+/** Inserts a Citation at the caret through the "/" menu's Cite… search and confirms it lands. */
+export async function citeAtCaretInUi(
+  window: Page,
+  query: string,
+  expectedDocument: string,
+): Promise<void> {
+  await window.keyboard.type(" /");
+  const item = window.getByTestId("slash-item-cite");
+  await expect(item).toBeVisible();
+  await pointAndClick(window, item);
+  const search = window.getByTestId("cite-search");
+  await expect(search).toBeVisible();
+  const field = search.getByTestId("cite-query");
+  await expect(field).toBeFocused();
+  await window.keyboard.press("ControlOrMeta+a");
+  await window.keyboard.type(query);
+  const result = search.getByTestId("cite-result").filter({ hasText: expectedDocument }).first();
+  await expect(result).toBeVisible({ timeout: 15_000 });
+  await pointAndClick(window, result);
+  await expect(search).toBeHidden();
+}
+
+/** Inserts a grid table via "/table" and fills its cells row by row with Tab. */
+export async function insertTableInUi(
+  window: Page,
+  editor: Locator,
+  cells: readonly string[],
+  extraRows = 0,
+): Promise<Locator> {
+  const before = await editor.locator("table").count();
+  await window.keyboard.type("/table");
+  await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
+  await window.keyboard.press("Enter");
+  await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+  for (let i = 0; i < extraRows; i += 1) await window.keyboard.press("ArrowDown");
+  await window.keyboard.press("Enter");
+  const table = editor.locator("table").nth(before);
+  await expect(table).toBeVisible();
+  for (let i = 0; i < cells.length; i += 1) {
+    if (i > 0) await window.keyboard.press("Tab");
+    await window.keyboard.insertText(cells[i] ?? "");
+  }
+  return table;
+}
