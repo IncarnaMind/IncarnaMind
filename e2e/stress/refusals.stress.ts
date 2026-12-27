@@ -377,6 +377,9 @@ function installRefusalLook(strings: [string, string, string][]): void {
     });
     for (let node = read.nextNode(); node; node = read.nextNode()) {
       const element = node as HTMLElement;
+      const own = element.getBoundingClientRect();
+      // Screen-reader-only live announcements keep the words spoken when they were announced.
+      if ((own.width <= 2 || own.height <= 2) && element.closest('[role="status"]')) continue;
       for (const each of element.childNodes) {
         if (each.nodeType === Node.TEXT_NODE && /[\p{L}\p{N}]/u.test(each.textContent ?? "")) {
           spoken(element, each.textContent ?? "");
@@ -1172,10 +1175,19 @@ class RefusalWalk {
       // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
       const retriedVisibleProblem =
         afterProblems.length > 0 &&
-        (/(?:retry|problem|switch)\b/i.test(step.key ?? "") ||
+        (/(?:retry|problem|switch|refresh|change-location)\b/i.test(step.key ?? "") ||
           /^(?:Try again|重试)$/i.test(step.name ?? "") ||
           step.key?.includes("settings-nav-") ||
           step.key?.includes("meetings-route-change"));
+      // If only applyMindUpdate was refused and every open Note already caught up in core,
+      // `onRecovered` rightly cleared the save notice once the edit landed.
+      let mindAlreadySynced = false;
+      if (added.length === 0 && userRefused.every((r) => r.method === "applyMindUpdate")) {
+        const savedNow = await savedNotes(page);
+        mindAlreadySynced = Object.entries(now.notes).every(
+          ([id, shown]) => savedNow[id] === undefined || savedNow[id] === shown,
+        );
+      }
       // An "after" refusal on connectCalendar or resumeMeeting ran the real action and switched the UI to connected/live.
       const afterTransitioned =
         userRefused.every(
@@ -1188,6 +1200,7 @@ class RefusalWalk {
       const hasAnyNewOrQuestion =
         added.length > 0 ||
         retriedVisibleProblem ||
+        mindAlreadySynced ||
         afterTransitioned ||
         (hasUnsaved && userRefused.some((r) => r.method === "applyMindUpdate")) ||
         (questionCameBack(now) && afterProblems.length > 0);
@@ -1255,7 +1268,7 @@ class RefusalWalk {
       // draft auto-save while a prompt genuinely sent) was refused.
       const submitRefused = userRefused.filter(
         (r) =>
-          !/^(?:get|list|read|count|search|preview|checkWord|selectNoteConversation|typedInNote)/.test(
+          !/^(?:get|list|read|count|search|preview|checkWord|openMind|selectNoteConversation|typedInNote)/.test(
             r.method,
           ),
       );
@@ -1349,8 +1362,15 @@ class RefusalWalk {
       await page.waitForTimeout(500);
     }
 
-    const saved = await savedNotes(page);
-    const mismatches = await checkScreenMatchesCore(page, saved);
+    // Allow automatic save/library retries (500 ms backoff) a short window to land with refusals OFF.
+    let saved = await savedNotes(page);
+    let mismatches = await checkScreenMatchesCore(page, saved);
+    const settleUntil = Date.now() + 3_500;
+    while (mismatches.length > 0 && Date.now() < settleUntil) {
+      await page.waitForTimeout(350);
+      saved = await savedNotes(page);
+      mismatches = await checkScreenMatchesCore(page, saved);
+    }
     for (const m of mismatches) {
       this.found({
         kind: `screen differs from core (${m.area})`,

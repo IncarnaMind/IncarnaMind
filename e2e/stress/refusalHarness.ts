@@ -94,6 +94,7 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "listDecisionHosts",
   "listChatProviders",
   "listChatModels",
+  "listRegisteredDataFlows",
   "listLinkedFolders",
   "listRunningChecks",
   "listFileWriteRequests",
@@ -125,6 +126,7 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "countScopeDocuments",
   "pictureNotRead",
   "judgedWithNow",
+  "documentsAddedSinceChecks",
   "checkStates",
   "setNotesInUse",
   "settleUnfinished",
@@ -490,15 +492,18 @@ export async function checkScreenMatchesCore(
     const seen = (el: Element) =>
       el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 
-    const [settings, embedding, privacy, library, minds, docs, linked] = await Promise.all([
-      core.getSettings(),
-      core.getEmbeddingSettings(),
-      core.getPrivacySettings(),
-      core.getLibrary(),
-      core.listMinds(),
-      core.listDocuments(),
-      core.listLinkedFolders(),
-    ]);
+    const [settings, embedding, privacy, library, minds, docs, linked, deleted] = await Promise.all(
+      [
+        core.getSettings(),
+        core.getEmbeddingSettings(),
+        core.getPrivacySettings(),
+        core.getLibrary(),
+        core.listMinds(),
+        core.listDocuments(),
+        core.listLinkedFolders(),
+        core.listDeleted(),
+      ],
+    );
 
     const openNotes: Record<string, string> = {};
     for (const dom of document.querySelectorAll<HTMLElement>('[data-testid="mind-editor"]')) {
@@ -582,6 +587,7 @@ export async function checkScreenMatchesCore(
       })),
       minds: minds.map((m) => ({ id: m.id, title: m.title, autoTitle: m.autoTitle })),
       docs: docs.map((d) => ({ id: d.id, name: d.name, path: d.path })),
+      deletedDocIds: deleted.filter((d) => d.kind === "document").map((d) => d.id),
       openNotes,
       mindTabs,
       docTabs,
@@ -630,9 +636,12 @@ export async function checkScreenMatchesCore(
     }
   }
   const docsById = new Map(snapshot.docs.map((d) => [d.id, d]));
+  const deletedDocIds = new Set(snapshot.deletedDocIds);
   for (const tab of snapshot.docTabs) {
     const doc = docsById.get(tab.id);
     if (!doc) {
+      // A deleted Document intentionally stays open as a DocumentRemoved tab until closed.
+      if (deletedDocIds.has(tab.id)) continue;
       mismatches.push({
         area: "name",
         detail: `open Document tab ${tab.id} (“${tab.title}”) does not exist in core`,

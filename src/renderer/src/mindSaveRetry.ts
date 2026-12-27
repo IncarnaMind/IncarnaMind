@@ -84,9 +84,9 @@ export function createMindSaveRetry(
   const schedule = () => {
     if (!behind || timer !== null || !hooks.canRetry()) return;
     const wait = delay;
-    delay = Math.min(delay * 2, MAX_RETRY_MS);
     timer = setTimeout(() => {
       timer = null;
+      delay = Math.min(delay * 2, MAX_RETRY_MS);
       if (behind && hooks.canRetry()) hooks.retry();
     }, wait);
   };
