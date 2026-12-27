@@ -2,6 +2,7 @@ import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readWordAtom, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import {
+  CALCULATED_FIGURE_NODE,
   CITATION_NODE,
   type CitationFormatRequest,
   FOOTNOTE_NODE,
@@ -109,6 +110,10 @@ export async function changedNoteReferences(
                 ? wordFingerprint(element) !== saved.f || withheld(element)
                 : false));
           add(source, !!changed, node);
+          continue;
+        }
+        if (node.type === CALCULATED_FIGURE_NODE) {
+          add(null, !original, node);
           continue;
         }
         if (node.type === CITATION_NODE) {

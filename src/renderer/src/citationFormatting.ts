@@ -30,6 +30,7 @@ import {
   citationStylePromptDismissed,
   resolvedCitationStyle,
 } from "../../shared/mindCitationStyle";
+import { docHasOtherNotes, formatNoteCitations } from "../../shared/noteCitationStyle";
 import { isPaperOrBook } from "../../shared/references";
 import { core } from "./core";
 import { citationClusters, formattingClusters } from "./editor/citationClusters";
@@ -260,6 +261,7 @@ export function useCitationFormattingFor(
         clusters: gathered.map(({ works }) => ({ works })),
         language: textLanguage,
       };
+      const hasOtherNotes = docHasOtherNotes(editor.state.doc);
       // A record edited or a Document renamed since is a new request, though the Citations are as they were.
       const records = new Map(
         documents.map((document) => [
@@ -270,7 +272,7 @@ export function useCitationFormattingFor(
       const cited = request.clusters.flatMap((cluster) =>
         cluster.works.map((work) => (work.documentId ? (records.get(work.documentId) ?? "-") : "")),
       );
-      const key = JSON.stringify([request, cited]);
+      const key = JSON.stringify([request, cited, hasOtherNotes]);
       const signatures = clusters.map((cluster) => cluster.signature);
       if (key === progress.asked) {
         resyncMovedClusters(progress, editor, signatures, () =>
@@ -281,7 +283,7 @@ export function useCitationFormattingFor(
       progress.asked = key;
       const id = ++progress.latest;
       update(mindId, { style, pending: true });
-      core.formatCitations(request).then(
+      formatNoteCitations((req) => core.formatCitations(req), request, hasOtherNotes).then(
         (formatted) => {
           if (id !== progress.latest) return;
           const figures: Record<string, { signature: string; cluster: FormattedCluster }> = {};

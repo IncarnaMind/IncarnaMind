@@ -7,6 +7,7 @@
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import { footnoteSubjectKey } from "../../shared/citations";
 import type { MarkRun } from "../../shared/footnoteNumbers";
+import { writesEachCitationInFull } from "../../shared/noteCitationStyle";
 import {
   type SourceContext,
   sourceEntry,
@@ -161,7 +162,7 @@ export async function styleCitations(
   // A figure whose Analysis record is lost has no work to format, but still writes its note (#2378).
   let lostFigure = false;
   walk(blocks, (content, inChart, inNote) => {
-    if (inNote) hasOtherNotes = true;
+    if (inNote || content.some((inline) => inline.kind === "figure")) hasOtherNotes = true;
     for (const cited of citedIn(content, figures)) {
       if ("figure" in cited) {
         if (figureWithheldText(cited.figure, figures) !== null) {
@@ -193,7 +194,7 @@ export async function styleCitations(
           style.id,
           works,
           charted,
-          style.form === "note" && hasOtherNotes,
+          writesEachCitationInFull(style.form, hasOtherNotes),
         )
       : {
           style: style.id,

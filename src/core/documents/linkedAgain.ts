@@ -7,8 +7,8 @@
 
 import { earliestRestorable } from "../earliestRestorable";
 import type { Database } from "../storage";
-import { identityKey, rowIdentityKey } from "./caseAlias";
-import { type FileIdentity, isInside, pathIn, relativePath, statFile } from "./files";
+import { identityKey, isCaseOrFormAlias, rowIdentityKey, stillAtExactPath } from "./caseAlias";
+import { type FileIdentity, isInside, pathIn, relativePath } from "./files";
 import { FILE_COLUMNS, type FileRow } from "./libraryTypes";
 
 /** `file_status` of a deleted Document waiting for its file, its Linked folder linked again. */
@@ -191,13 +191,13 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
             );
       for (const row of ordered) {
         const its = row.relative_path === null ? row.path : pathIn(owner.path, row.relative_path);
-        if (!(await statFile(its).catch(() => true))) return row;
+        if (!(await stillAtExactPath(its, owner.path).catch(() => true))) return row;
       }
       return undefined;
     },
 
     /** Whether the User deleted the Document at this path by itself, so its file stays out. */
-    keepsOut: (owner: Owner, path: string): boolean => {
+    keepsOut(owner: Owner, path: string): boolean {
       const latest = db.get<{ file_status: string }>(
         `SELECT file_status FROM documents
          WHERE linked_folder_id = ? AND relative_path = ? AND deleted_at IS NOT NULL
@@ -205,6 +205,50 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
         [owner.id, relativePath(owner.path, path)],
       );
       return latest !== undefined && latest.file_status !== WAITS_FOR_FILE;
+    },
+
+    /**
+     * Whether `path` is the same User-deleted file renamed only in case or Unicode form
+     * (so it stays out), while a different file or a sibling on a case-sensitive disk comes in.
+     */
+    async keepsOutAlias(
+      owner: Owner,
+      path: string,
+      contentHash: string,
+      identity?: FileIdentity | null,
+    ): Promise<boolean> {
+      const rel = relativePath(owner.path, path);
+      const myKey = identityKey(identity);
+      const candidates =
+        myKey !== null && identity
+          ? db.all<FileRow>(
+              `SELECT ${FILE_COLUMNS} FROM documents
+               WHERE linked_folder_id = ? AND file_number = ? AND file_device = ?
+                 AND deleted_at IS NOT NULL AND relative_path IS NOT NULL AND relative_path <> ?
+               ORDER BY deleted_at DESC, rowid DESC`,
+              [owner.id, identity.number, identity.device, rel],
+            )
+          : db.all<FileRow>(
+              `SELECT ${FILE_COLUMNS} FROM documents
+               WHERE linked_folder_id = ? AND content_hash = ?
+                 AND deleted_at IS NOT NULL AND relative_path IS NOT NULL AND relative_path <> ?
+               ORDER BY deleted_at DESC, rowid DESC`,
+              [owner.id, contentHash, rel],
+            );
+      const checked = new Set<string>();
+      for (const row of candidates) {
+        const oldRel = row.relative_path;
+        if (oldRel === null || checked.has(oldRel)) continue;
+        checked.add(oldRel);
+        if (!isCaseOrFormAlias(oldRel, rel)) continue;
+        if (myKey !== null ? rowIdentityKey(row) !== myKey : rowIdentityKey(row) !== null) {
+          continue;
+        }
+        const oldPath = pathIn(owner.path, oldRel);
+        if (!this.keepsOut(owner, oldPath)) continue;
+        if (!(await stillAtExactPath(oldPath, owner.path).catch(() => true))) return true;
+      }
+      return false;
     },
   };
 }

@@ -3,6 +3,8 @@ import { DOMParser } from "linkedom";
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { CitationFormatRequest } from "../../src/core/api";
+import { CITATION_NODE, FOOTNOTE_NODE } from "../../src/core/api";
 import type { CitationStyleId } from "../../src/shared/citationStyles";
 
 /*
@@ -10,8 +12,12 @@ import type { CitationStyleId } from "../../src/shared/citationStyles";
  * leaves the other's, so its Export menu still names the style and its Try again still asks.
  */
 
-const formatCitations = vi.fn(() =>
-  Promise.resolve({ form: "in-text" as const, clusters: [], bibliography: [] }),
+const formatCitations = vi.fn((_request: CitationFormatRequest) =>
+  Promise.resolve({
+    form: "in-text" as "in-text" | "note",
+    clusters: [] as { runs: { text: string }[] }[],
+    bibliography: [],
+  }),
 );
 vi.mock("../../src/renderer/src/core", () => ({ core: { formatCitations } }));
 vi.mock("../../src/renderer/src/store", () => {
@@ -23,6 +29,7 @@ vi.mock("../../src/renderer/src/store", () => {
   };
 });
 
+const { CitationClusters } = await import("../../src/renderer/src/editor/citationClusters");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { retryFormatting, useCitationFormatting, useCitationFormattingFor } = await import(
   "../../src/renderer/src/citationFormatting"
@@ -132,5 +139,65 @@ describe("one Note in two tabs (#3943)", () => {
     });
     expect(formatCitations).toHaveBeenCalledTimes(asked + 1);
     expect(formattingNow()?.style).toBe("apa");
+  });
+
+  test("in a note style with a User footnote, the editor formats each Citation cluster apart like exports", async () => {
+    formatCitations.mockImplementation((request: CitationFormatRequest) =>
+      Promise.resolve({
+        form: "note",
+        clusters: request.clusters.map((_, index) => ({
+          runs: [{ text: index === 0 ? "Kahneman 1979." : "ibid." }],
+        })),
+        bibliography: [],
+      }),
+    );
+    const citeAttrs = (page: number) => ({
+      documentId: "doc-1",
+      documentName: "Paper",
+      contentHash: "h1",
+      quote: "Loss aversion.",
+      pageFrom: page,
+      pageTo: page,
+    });
+    const editor = new Editor({
+      element: globalThis.document.createElement("div"),
+      extensions: [...noteExtensions(), CitationClusters],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "First." },
+              { type: CITATION_NODE, attrs: citeAttrs(1) },
+            ],
+          },
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Aside." },
+              { type: FOOTNOTE_NODE, content: [{ type: "text", text: "User note." }] },
+            ],
+          },
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Second." },
+              { type: CITATION_NODE, attrs: citeAttrs(2) },
+            ],
+          },
+        ],
+      },
+    });
+    editors.push(editor);
+
+    await show([{ editor, style: "oscola" }]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const formatted = formattingNow()?.formatted;
+    expect(formatted?.clusters).toHaveLength(2);
+    expect(formatted?.clusters[0]?.runs.map((r) => r.text).join("")).toBe("Kahneman 1979.");
+    expect(formatted?.clusters[1]?.runs.map((r) => r.text).join("")).toBe("Kahneman 1979.");
   });
 });

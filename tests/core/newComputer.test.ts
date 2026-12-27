@@ -270,4 +270,51 @@ describe("A Linked folder whose files all went at once", { timeout: 60_000 }, ()
     await core.reconcileDocuments();
     expect((await core.listLinkedFolders())[0]?.emptied).toBeUndefined();
   });
+
+  test("a single-file arrival after confirming empty restores every returned file so the next emptying still asks", async () => {
+    const dataDir = await createTempDataFolder();
+    const folder = join(await createSourceFolder(), "Drive");
+    const kept = join(await createSourceFolder(), "Kept");
+    await mkdir(kept);
+    for (const name of ["Tides.md", "Silt.md"])
+      await writeSourceFile(folder, name, `# ${name}\n\nTides.\n`);
+
+    const watcherRef: { onChange?: (paths: string[]) => void } = {};
+    const first = startCore(dataDir, {
+      linkedFolders: {
+        watch: (_root, handlers) => {
+          watcherRef.onChange = handlers.onChange;
+          return { close: () => undefined };
+        },
+      },
+    });
+    const docs = await linkAndProcess(first, folder);
+    const tides = docs.find((d) => d.name === "Tides");
+    const silt = docs.find((d) => d.name === "Silt");
+    if (!tides || !silt) throw new Error("Missing Tides or Silt");
+
+    // First emptying: User confirms it is really empty (both files missing).
+    for (const name of ["Tides.md", "Silt.md"]) await rename(join(folder, name), join(kept, name));
+    expect(await reached(first)).toEqual(["unavailable", true, "unavailable"]);
+    const [linked] = await first.listLinkedFolders();
+    await first.confirmLinkedFolderEmpty(linked?.id ?? "");
+    expect(Object.values(await statuses(first))).toEqual(["missing", "missing"]);
+
+    // Both files return on disk, but the watcher reports only Tides.md before the app closes.
+    for (const name of ["Tides.md", "Silt.md"]) await rename(join(kept, name), join(folder, name));
+    watcherRef.onChange?.([join(folder, "Tides.md")]);
+    await expect
+      .poll(async () => (await statuses(first))[tides.id], { timeout: 10_000 })
+      .toBe("available");
+    expect((await statuses(first))[silt.id]).toBe("available");
+    await first.close();
+
+    // Emptied again while closed: next start MUST still ask whether the drive is connected.
+    for (const name of ["Tides.md", "Silt.md"]) await rename(join(folder, name), join(kept, name));
+    const second = startCore(dataDir, {
+      linkedFolders: { watch: () => ({ close: () => undefined }) },
+    });
+    expect(await reached(second)).toEqual(["unavailable", true, "unavailable"]);
+    await second.close();
+  });
 });

@@ -10,7 +10,8 @@ import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
 import type { CitationLocation, Document, ReferencePatch } from "../../src/core";
-import { FOOTNOTE_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import { CALCULATED_FIGURE_NODE, FOOTNOTE_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import { FORMULA_VERSION } from "../../src/shared/formula";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { footnotesOf, paragraphsOf, part, shownMarks, unzip } from "../helpers/docx";
@@ -1981,3 +1982,170 @@ test.each([false, true])(
     expect(visible.at(-1)).toContain("一个科学新领域");
   },
 );
+
+test("a calculated figure whose Analysis record is lost writes surrounding note-style Citations in full", async () => {
+  const { core, mind, client, prospect } = await setUp("en");
+  await core.setMindCitationStyle(mind.id, "oscola");
+  const citeAt = (page: number) => ({
+    ...citation(prospect, { kind: "page", from: page, to: page }),
+    attrs: {
+      ...citation(prospect, { kind: "page", from: page, to: page }).attrs,
+      pageFrom: page,
+      pageTo: page,
+    },
+  });
+  const lostFigure: JSONContent = {
+    type: CALCULATED_FIGURE_NODE,
+    attrs: {
+      id: randomUUID(),
+      analysisId: randomUUID(),
+      figure: {
+        label: "Total",
+        formula: "",
+        inputs: [],
+        value: 42,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: "42",
+        show: { language: "en", as: null, decimals: null, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+        analysis: { analysis: 1, result: "total" },
+      },
+    },
+  };
+  writeMind(client, [
+    paragraph(text("First."), citeAt(1)),
+    paragraph(text("Total "), lostFigure, text(".")),
+    paragraph(text("Second."), citeAt(2)),
+  ]);
+  await client.settled();
+  const bytes = (await core.exportMind(mind.id, { format: "docx" })).data;
+  const notes = Object.values(footnotesOf(part(unzip(bytes), "word/footnotes.xml")));
+  expect(notes).toHaveLength(3);
+  expect(notes[2]).toContain("Kahneman");
+  expect(notes[2]).not.toMatch(/\bibid\b/i);
+});
+
+test("inserting a calculated figure before a kept restored Word Citation expands ibid in full", async () => {
+  const { core, mind, client, prospect } = await setUp("en");
+  await core.setMindCitationStyle(mind.id, "oscola");
+  const citeAt = (page: number) => ({
+    ...citation(prospect, { kind: "page", from: page, to: page }),
+    attrs: {
+      ...citation(prospect, { kind: "page", from: page, to: page }).attrs,
+      pageFrom: page,
+      pageTo: page,
+    },
+  });
+  writeMind(client, [paragraph(text("First."), citeAt(5)), paragraph(text("Second."), citeAt(6))]);
+  await client.settled();
+  const initial = (await core.exportMind(mind.id, { format: "docx" })).data;
+  expect(Object.values(footnotesOf(part(unzip(initial), "word/footnotes.xml")))[1]).toMatch(
+    /\bibid\b/i,
+  );
+
+  const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(initial), {
+    origin: "own",
+    addOriginal: false,
+  });
+  await core.setMindCitationStyle(imported.mindId, "oscola");
+  const quote = "Scores are 49 and 50.";
+  const calcFigure: JSONContent = {
+    type: CALCULATED_FIGURE_NODE,
+    attrs: {
+      id: randomUUID(),
+      analysisId: null,
+      figure: {
+        label: "Combined",
+        formula: "a + b",
+        inputs: [
+          {
+            name: "a",
+            label: "A",
+            cell: null,
+            unitStatement: null,
+            number: {
+              chars: "49",
+              at: quote.indexOf("49"),
+              value: 49,
+              scale: 1,
+              scaleWord: null,
+              unit: { kind: "plain" },
+              decimals: 0,
+              approximate: false,
+              reading: null,
+            },
+            citation: {
+              passageId: randomUUID(),
+              documentId: prospect.id,
+              documentName: prospect.name,
+              contentHash: prospect.contentHash,
+              quote,
+              check: "found",
+              checkReason: null,
+              pageFrom: 1,
+              pageTo: 1,
+              location: { kind: "page", from: 1, to: 1 },
+            },
+          },
+          {
+            name: "b",
+            label: "B",
+            cell: null,
+            unitStatement: null,
+            number: {
+              chars: "50",
+              at: quote.indexOf("50"),
+              value: 50,
+              scale: 1,
+              scaleWord: null,
+              unit: { kind: "plain" },
+              decimals: 0,
+              approximate: false,
+              reading: null,
+            },
+            citation: {
+              passageId: randomUUID(),
+              documentId: prospect.id,
+              documentName: prospect.name,
+              contentHash: prospect.contentHash,
+              quote,
+              check: "found",
+              checkReason: null,
+              pageFrom: 1,
+              pageTo: 1,
+              location: { kind: "page", from: 1, to: 1 },
+            },
+          },
+        ],
+        value: 99,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: "99",
+        show: { language: "en", as: null, decimals: null, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+      },
+    },
+  };
+  editMind(imported.client, (nodes) => [
+    ...(nodes[0] ? [nodes[0]] : []),
+    {
+      type: "blockquote",
+      attrs: { id: randomUUID() },
+      content: [paragraph(text("Total: "), calcFigure, text("."))],
+    },
+    ...nodes.slice(1),
+  ]);
+  await imported.client.settled();
+
+  const patched = (
+    await core.exportMind(imported.mindId, { format: "docx", trackChanges: false, cleanCopy: true })
+  ).data;
+  const notes = Object.values(footnotesOf(part(unzip(patched), "word/footnotes.xml")));
+  expect(notes).toHaveLength(3);
+  expect(notes.join("\n")).not.toMatch(/\bibid\b/i);
+});

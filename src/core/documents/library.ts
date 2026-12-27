@@ -834,6 +834,12 @@ export function createLibrary(options: LibraryOptions) {
     // A paused (or removed) Linked folder's files are left alone, unless the User adds one.
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
     const identity = await identify(file.path);
+    if (
+      !explicit &&
+      file.owner &&
+      (await linkedAgain.keepsOutAlias(file.owner, file.path, hashed.contentHash, identity))
+    )
+      return undefined;
     const claimed = await claimExisting(file, hashed, identity, removed, twins, changes, explicit);
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
     if (claimed) {
@@ -1050,8 +1056,8 @@ export function createLibrary(options: LibraryOptions) {
       if (whole) {
         statuses.set(row.id, "scanning");
         announceFolders();
-      } else if (statuses.get(row.id) === "unavailable") {
-        // Back after being out of reach: look at all of it.
+      } else if (statuses.get(row.id) === "unavailable" || reach.allMissing(row.id)) {
+        // Back after being out of reach or confirmed empty: look at all of it.
         request.folders.add(row.id);
         parts.splice(0, parts.length, row.path);
         statuses.set(row.id, "scanning");
@@ -1194,6 +1200,11 @@ export function createLibrary(options: LibraryOptions) {
         clearUnreadable: nowRead,
         tryRelocate: async (file, hashed, identity) => {
           if (!ownerStillActive(file.owner) || documentAt(file.path)) return "skip";
+          if (
+            file.owner &&
+            (await linkedAgain.keepsOutAlias(file.owner, file.path, hashed.contentHash, identity))
+          )
+            return "skip";
           const claimed = await claimExisting(
             file,
             hashed,
@@ -1627,11 +1638,14 @@ export function createLibrary(options: LibraryOptions) {
     },
 
     /** The User says a Linked folder found with nothing in it is really empty. */
-    reallyEmpty(idInput: unknown): LinkedFolder {
+    async reallyEmpty(idInput: unknown): Promise<LinkedFolder> {
       const row = getRow(idInput);
       for (const id of reach.reallyEmpty(row.id)) hooks.announce(id);
+      statuses.set(row.id, "scanning");
+      announceFolders();
       request({ folders: [row.id] });
-      return toLinkedFolder(row);
+      await idle();
+      return toLinkedFolder(folderRow(row.id) ?? row);
     },
 
     setLayout(idInput: unknown, layout: unknown): LinkedFolder {
