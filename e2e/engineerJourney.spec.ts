@@ -309,7 +309,7 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
 
         await expect(editor).toContainText("Wind load factor under Clause 8.2.3 is 1.40.");
         await expect(editor).not.toContainText(REJECTED_DRAFT);
-        await expect(editor.locator("table")).toHaveCount(2);
+        await expect(editor.locator('table:not([data-testid="chart-table"])')).toHaveCount(2);
       },
     );
 
@@ -424,7 +424,7 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         const note = frontMind(running.window);
         const editor = note.getByTestId("mind-editor");
         await expect(editor).toContainText("24.0 mm", { timeout: 30_000 });
-        await expect(editor.locator("table")).toHaveCount(2);
+        await expect(editor.locator('table:not([data-testid="chart-table"])')).toHaveCount(2);
         await expect(editor.getByTestId("chart")).toHaveCount(1);
         await expect(editor.locator(".comment-mark")).toHaveText("hairline shrinkage cracks");
         await expect(
