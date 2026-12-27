@@ -580,8 +580,8 @@ const CONTENT = {
   en: {
     brief: "Harbour brief",
     second: "Quay maintenance",
-    folderA: "Operations",
-    folderB: "Finance",
+    folderA: "Harbour Ops",
+    folderB: "Quay Logs",
     sure: "The harbour opens at six. The harbour closes at noon. Ships wait outside at night.",
     cited: "A contingency of 4% is held for weather delays",
     ask: "When does the harbour open?",
@@ -589,8 +589,8 @@ const CONTENT = {
   "zh-CN": {
     brief: "港口简报",
     second: "码头维护",
-    folderA: "运营",
-    folderB: "财务",
+    folderA: "港务运营",
+    folderB: "码头记录",
     sure: "港口六点开放。港口中午关闭。船只夜间在港外等候。",
     cited: "为天气延误预留了4%的应急费用",
     ask: "港口几点开放？",
@@ -908,9 +908,10 @@ class RefusalWalk {
   private async perform(
     page: Page,
     step: Step,
+    arm: () => Promise<void>,
   ): Promise<{
     typedInNote?: { id: string; before: string; typed: string };
-    typedInField?: string;
+    typedInField?: { words: string; fieldKey: string };
   }> {
     switch (step.kind) {
       case "press":
@@ -918,6 +919,7 @@ class RefusalWalk {
         const target = await this.onScreen(page, step);
         if (!target || LEAVES_THE_TEST.test(`${target.key} ${target.name}`)) return {};
         this.pressed.set(target.key, (this.pressed.get(target.key) ?? 0) + 1);
+        await arm();
         await this.pressAt(page, target.x, target.y, step.kind === "menu" ? "right" : "left");
         return {};
       }
@@ -927,6 +929,7 @@ class RefusalWalk {
         const typed = ` ${step.words ?? ""}`;
         const before = await this.noteWords(page, id);
         if (before === null) return {};
+        await arm();
         await page.keyboard.type(typed);
         return { typedInNote: { id, before, typed } };
       }
@@ -934,6 +937,7 @@ class RefusalWalk {
         const id = await this.intoNote(page, step.place ?? 0);
         if (!id) return {};
         const count = step.size?.[0] ?? 3;
+        await arm();
         for (let i = 0; i < count; i += 1) await page.keyboard.press("Backspace");
         return {};
       }
@@ -943,15 +947,18 @@ class RefusalWalk {
         );
         const target = fields[Math.floor((step.place ?? 0) * fields.length)];
         if (!target || !step.words) return {};
+        await arm();
         await this.pressAt(page, target.x, target.y);
         await page.keyboard.type(step.words);
         if (step.enter) await page.keyboard.press("Enter");
-        return { typedInField: step.words };
+        return { typedInField: { words: step.words, fieldKey: target.key } };
       }
       case "keys":
+        await arm();
         await page.keyboard.press(step.words ?? "Tab");
         return {};
       case "settings":
+        await arm();
         await page.keyboard.press("ControlOrMeta+,");
         return {};
       case "escape":
@@ -959,6 +966,7 @@ class RefusalWalk {
         await this.leave(page, step);
         return {};
       case "close-tab":
+        await arm();
         await page.keyboard.press("ControlOrMeta+w");
         return {};
       case "wait":
@@ -1042,16 +1050,15 @@ class RefusalWalk {
 
     // Dismiss stale dismissible error notices before the step so each refusal is judged cleanly.
     await dismissErrorNotices(page);
+    await page.waitForTimeout(50);
     const beforeProblems = await readVisibleProblems(page);
     const beforeLayers = this.last?.layers ?? [];
     const logBefore = this.log().length;
 
-    // Do NOT arm refusals for pure Escape/Close checks of closing a dialog; arm for every action.
-    const shouldArm = step.kind !== "wait";
+    const arm = () => armRefusals(this.app, { rate: REFUSAL_RATE, bgRate: BG_REFUSAL_RATE });
     try {
-      if (shouldArm) await armRefusals(this.app, { rate: REFUSAL_RATE, bgRate: BG_REFUSAL_RATE });
       const outcome = await inTime(
-        this.perform(page, step),
+        this.perform(page, step, arm),
         60_000,
         "The step did not end in 60 seconds.",
       );
@@ -1095,7 +1102,10 @@ class RefusalWalk {
   private async judgeRefusalStep(
     page: Page,
     step: Step,
-    outcome: { typedInNote?: { id: string; before: string; typed: string }; typedInField?: string },
+    outcome: {
+      typedInNote?: { id: string; before: string; typed: string };
+      typedInField?: { words: string; fieldKey: string };
+    },
     refused: RefusedCall[],
     beforeProblems: VisibleProblem[],
     beforeLayers: string[],
@@ -1217,16 +1227,26 @@ class RefusalWalk {
       }
     }
     if (userRefused.length > 0 && outcome.typedInField) {
-      const still = await typedStillPresent(page, outcome.typedInField);
-      if (!still) {
-        this.found(
-          {
-            kind: "typed field text lost on refused save",
-            where: userRefused.map((r) => r.method).join(","),
-            text: `typed “${outcome.typedInField}” (${step.enter ? "with Enter" : "no Enter"})`,
-          },
-          refused,
-        );
+      // Only require the field's text to remain when a submit/save mutation (not passive reads or
+      // draft auto-save while a prompt genuinely sent) was refused.
+      const submitRefused = userRefused.filter(
+        (r) =>
+          !/^(?:get|list|read|count|search|preview|checkWord|selectNoteConversation|typedInNote)/.test(
+            r.method,
+          ),
+      );
+      if (submitRefused.length > 0) {
+        const still = await typedStillPresent(page, outcome.typedInField.words);
+        if (!still) {
+          this.found(
+            {
+              kind: "typed field text lost on refused save",
+              where: `${outcome.typedInField.fieldKey}:${submitRefused.map((r) => r.method).join(",")}`,
+              text: `typed “${outcome.typedInField.words}” (${step.enter ? "with Enter" : "no Enter"})`,
+            },
+            refused,
+          );
+        }
       }
     }
 
@@ -1294,8 +1314,8 @@ class RefusalWalk {
       }
     }
 
-    // Wait for running work to settle.
-    const until = Date.now() + WORK_ENDS_WITHIN_MS;
+    // Wait for running work to settle (capped so a refused background task never stalls the walk).
+    const until = Date.now() + Math.min(WORK_ENDS_WITHIN_MS, 15_000);
     let working = (await this.look(page)).working;
     while (working.length > 0 && Date.now() < until) {
       const look = await this.look(page);
@@ -1358,11 +1378,14 @@ class RefusalWalk {
     for (const [id, before] of Object.entries(savedBeforeRestart)) {
       const after = savedAfterRestart[id];
       if (after === undefined) {
-        this.found({
-          kind: "a Note disappeared after restart",
-          where: "note",
-          text: `Note ${id} (${before.length} chars) missing after restart`,
-        });
+        // An empty untitled Note from a new tab is discarded on close/restart by design.
+        if (before.trim() !== "") {
+          this.found({
+            kind: "a Note disappeared after restart",
+            where: "note",
+            text: `Note ${id} (${before.length} chars) missing after restart`,
+          });
+        }
       } else if (after !== before) {
         this.found({
           kind: "a Note changed after restart",

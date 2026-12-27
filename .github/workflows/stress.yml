@@ -302,7 +302,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: stress-refusals-${{ matrix.job.name }}
+          name: refusals-report-${{ matrix.job.name }}
           path: test-results/refusals/
           retention-days: 7
 

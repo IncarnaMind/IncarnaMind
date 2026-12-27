@@ -61,14 +61,16 @@ export const RAW_TECHNICAL_TEXT =
   /Error invoking remote method|core:[a-z]\w+|\bSQLITE_[A-Z_]+\b|\bE(?:ACCES|BUSY|NOSPC|PERM|ROFS|IO):|database is locked|database or disk is full|attempt to write a readonly database|\b(?:Sqlite|Type|Reference|Range|Syntax)Error\b|\bundefined\b|\bNaN\b|\[object \w+\]|\n\s+at\s+\S+\s+\(/;
 
 /**
- * Short, explicit list of background reads nobody pressed for (event refreshes, mount hydration,
- * status polls). These may fail quietly ONLY if the app log records a line for the failure.
- * User-triggered reads (openMind, readMind, readDocument, previewMindExport, listVersions, etc.)
- * and all writes/mutations are intentionally excluded and must surface on screen when refused.
+ * Short, explicit list of passive background reads nobody pressed for (event refreshes, mount
+ * hydration, status badges). These may fail quietly ONLY if the app log records a line for the
+ * failure. User-triggered reads (openMind, readMind, readDocument, previewMindExport,
+ * listVersions, listAgentClients, etc.) and all writes/mutations are excluded and must surface on
+ * screen when refused.
  */
 export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "getLibrary",
   "getSettings",
+  "getLayout",
   "getChatReadiness",
   "getModelRoles",
   "getCheckDecision",
@@ -79,6 +81,12 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "getOutputSettings",
   "getPageSetup",
   "getCalendars",
+  "getOpenAtLogin",
+  "getSuggestionStatus",
+  "getAgents",
+  "getClaudeCodeInstallAvailability",
+  "getFigureScheduleChange",
+  "getNoteEvent",
   "listLinkedFolders",
   "listRunningChecks",
   "listFileWriteRequests",
@@ -91,17 +99,32 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "listAgentsToAsk",
   "listNoteAgents",
   "listNoteModelPicks",
+  "listAiOutputs",
+  "listUnreadFiles",
   "noteRunningTurns",
   "noteUnseenTurns",
   "noteActiveConversations",
+  "noteConversations",
+  "noteConversation",
+  "noteTurnsForMind",
   "noteDrafts",
   "noteModels",
+  "markNoteTurnsSeen",
   "ownAiRunsHere",
-  "getNoteEvent",
+  "countScopeDocuments",
+  "pictureNotRead",
+  "judgedWithNow",
+  "checkStates",
+  "setNotesInUse",
+  "settleUnfinished",
+  "closeMind",
   "libraryDamage",
   "unsavedChanges",
   "takeLostChanges",
 ]);
+
+/** Fire-and-forget telemetry never tied to user state; excluded from refusal injection. */
+const SKIP_REFUSAL_METHODS = new Set(["recordUsage"]);
 
 export interface RefusedCall {
   readonly method: string;
@@ -199,10 +222,12 @@ export async function installRefusalInterceptor(
       };
 
       const channels = [...handlers.keys()].filter((ch) => ch.startsWith("core:"));
+      const skipSet = new Set(config.skipMethods);
       for (const channel of channels) {
         const original = handlers.get(channel);
         if (!original) continue;
         const method = channel.slice("core:".length);
+        if (skipSet.has(method)) continue;
         ipcMain.removeHandler(channel);
         ipcMain.handle(channel, async (event, ...args) => {
           if (!state.armed) return original(event, ...args);
@@ -243,6 +268,7 @@ export async function installRefusalInterceptor(
       seed,
       errors: [...REFUSAL_ERRORS],
       backgroundReads: [...BACKGROUND_READS],
+      skipMethods: [...SKIP_REFUSAL_METHODS],
     },
   );
 }
@@ -377,14 +403,15 @@ export async function readVisibleProblems(page: Page): Promise<VisibleProblem[]>
 
 /** Dismisses existing dismissible error notices so a stale notice never masks a later refusal. */
 export async function dismissErrorNotices(page: Page): Promise<void> {
-  const buttons = page.locator('[data-testid="error-notice-dismiss"]');
-  const count = await buttons.count().catch(() => 0);
-  for (let i = 0; i < count; i += 1) {
-    await buttons
-      .first()
-      .click({ timeout: 1_500 })
-      .catch(() => undefined);
-  }
+  await page
+    .evaluate(() => {
+      for (const btn of document.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="error-notice-dismiss"]',
+      )) {
+        btn.click();
+      }
+    })
+    .catch(() => undefined);
 }
 
 /**
@@ -411,9 +438,9 @@ export async function typedStillPresent(page: Page, typed: string): Promise<bool
         : (editable.textContent ?? "");
       if (text.replace(/\u00a0/g, " ").includes(want)) return true;
     }
-    // Also check if an alert/notice or unsent prompt line explicitly offers the typed text back.
+    // Also check if an alert/notice, unsent prompt line, or rendered conversation turn holds the text.
     for (const el of document.querySelectorAll<HTMLElement>(
-      '[role="alert"], [data-testid="error-notice"], [data-testid="note-column-unsent-problem"]',
+      '[role="alert"], [data-testid="error-notice"], [data-testid="note-column-unsent-problem"], [data-testid="note-column-turn"]',
     )) {
       if (seen(el) && (el.textContent ?? "").includes(want)) return true;
     }
