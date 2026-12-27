@@ -71,13 +71,17 @@ test("a clause added after a check asks for a new check", async () => {
           name: "check_mind_yourself",
           arguments: { mindId },
         })
-      ).structuredContent as { task: string; sentences: { n: number }[] };
+      ).structuredContent as { task: string; sentences: { n: number; text: string }[] };
       const reported = await agent.callTool({
         name: "report_check",
         arguments: {
           mindId,
           task,
-          results: sentences.map(({ n }) => ({ n, verdict: "supported", cites: [cite] })),
+          results: sentences.map(({ n, text }) =>
+            text === "Fees"
+              ? { n, verdict: "nothing to check" }
+              : { n, verdict: "supported", cites: [cite] },
+          ),
         },
       });
       expect(reported.isError ?? false).toBe(false);

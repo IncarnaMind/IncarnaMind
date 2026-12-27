@@ -597,6 +597,9 @@ test("with no model, one press of Check asks the User's own AI and the Note says
           mindId,
           task,
           results: [
+            ...sentences
+              .filter(({ text }) => text === TITLE)
+              .map(({ n }) => ({ n, verdict: "nothing to check" })),
             { n: numbered(CROSSINGS), verdict: "supported", cites: [await cite(RAN)] },
             {
               n: numbered(OVERSTATED),
@@ -727,6 +730,9 @@ test("with no model, a check the User asks of their own AI lands its marks on a 
           mindId,
           task,
           results: [
+            ...sentences
+              .filter(({ text }) => text === OWN_TITLE)
+              .map(({ n }) => ({ n, verdict: "nothing to check" })),
             { n: numbered(CROSSINGS), verdict: "supported", cites: [await cite(RAN)] },
             {
               n: numbered(OVERSTATED),

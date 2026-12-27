@@ -11,10 +11,12 @@ import { CITATION_NODE, type NoteTurnEvent, type OwnAiCheckEnd } from "../../src
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { type CheckRow, checkRows } from "../../src/shared/noteHealth";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
+import { checkGenerate, checkingModel, checkReply } from "../helpers/checks";
+import { sortReply } from "../helpers/claimSentences";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
-import { note, writeMind } from "../helpers/minds";
+import { heading, note, writeMind } from "../helpers/minds";
+import { scriptedModel } from "../helpers/models";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -524,4 +526,109 @@ describe("Whole-Note check counts agree with the Check card (#4138 box 2)", () =
       await directAgent.close();
     }
   });
+
+  it("finishes when an outside AI reports the body but leaves a heading out", async () => {
+    let mindId = "";
+    let runs = 0;
+    const adapter = runner(async (agent) => {
+      runs += 1;
+      const task = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const body = task.sentences.find((each) => each.text === "The harbour opened in 1954.");
+      if (body) {
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: task.task,
+              results: [{ n: body.n, verdict: "not found", explanation: "No Document says so." }],
+            },
+          }),
+        );
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core } = await startAgentsCore(checkingModel({}, []), {
+      ownAi: adapter,
+      ownAiCheckMs: 10_000,
+    });
+    onTestFinished(() => core.close());
+    await core.setAgentsEnabled(true);
+    const source = await createSourceFolder();
+    const [document] = await addAndProcess(core, [
+      await writeSourceFile(source, "Evidence.md", "The harbour opened in 1955."),
+    ]);
+    if (!document) throw new Error("Missing Document");
+    const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    await core.assignDocumentGroup(document.id, folder.id);
+    const mind = await core.createMind({ title: "Report", folderId: folder.id });
+    mindId = mind.id;
+    const client = await connectToMind(core, mindId);
+    writeMind(client, [heading(1, "Background"), note("The harbour opened in 1954.")]);
+    await client.settled();
+    const { pairing } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (end) => ends.push(end));
+    expect((await core.checkWithOwnAi(mindId, pairing.id)).kind).toBe("started");
+    await expect.poll(() => ends.length, { timeout: 15_000 }).toBe(1);
+    expect((await core.listRunningChecks()).ownAi).toEqual([]);
+    expect(runs).toBe(1);
+  }, 30_000);
+
+  it("reports a supported heading as supported, with no part to cite", async () => {
+    const claim = "Revenue rose by 12% in Q3.";
+    const plans = { [claim]: { verdict: "supported" as const, quote: claim } };
+    const model = scriptedModel((call) => checkReply(call, plans), {
+      generate: (call) =>
+        call.question === "find-claims"
+          ? { text: sortReply(call.prompt, (line) => (line === claim ? "claim" : "no")) }
+          : checkGenerate(plans)(call),
+    });
+    const { core } = await startAgentsCore(model);
+    onTestFinished(() => core.close());
+    await core.setAgentsEnabled(true);
+    const folder = await core.createLibraryGroup({ name: "Accounts", description: "" });
+    const source = await createSourceFolder();
+    const [document] = await addAndProcess(core, [
+      await writeSourceFile(source, "Evidence.md", claim),
+    ]);
+    if (!document) throw new Error("Missing Document");
+    await core.assignDocumentGroup(document.id, folder.id);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const { mindId } = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Report", folderId: folder.id, markdown: "Background." },
+        }),
+      );
+      const client = await connectToMind(core, mindId);
+      writeMind(client, [heading(2, claim), note("Background.")]);
+      await client.settled();
+      await core.checkMind({ mindId, requestId: "supported-heading-agent", mode: "all" });
+      await client.settled();
+      const checked = structured<{ supported?: number; canBeCited?: number; claims?: unknown[] }>(
+        await agent.callTool({ name: "check_mind", arguments: { mindId } }),
+      );
+      expect(checked.supported).toBe(1);
+      expect(checked.canBeCited).toBeUndefined();
+      expect(JSON.stringify(checked.claims)).not.toContain("canBeCited");
+    } finally {
+      await agent.close();
+    }
+  }, 30_000);
 });

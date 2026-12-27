@@ -149,6 +149,7 @@ export interface SentencePlace {
   inTable: boolean;
   hasFigures?: boolean;
   heading?: boolean;
+  noteHeading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
@@ -533,6 +534,7 @@ function eachSentence(
         inTable: table,
         hasFigures,
         ...(isHeading && { heading: true }),
+        ...(isHeading && inNote && { noteHeading: true }),
         state,
         ...(inUncheckedBlock && { inUncheckedBlock: true }),
         ...(skippedByWorkbook && { skippedByCheck: true }),

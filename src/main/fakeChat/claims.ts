@@ -18,7 +18,8 @@ const ABOUT_THE_NOTE = /^This note\b|^这份笔记/;
  * figure ("Total £8.68m.") states one.
  */
 const statesNothing = (text: string): boolean =>
-  !isClaim(text) && !(/\p{L}{2}/u.test(text) && /\p{N}/u.test(text));
+  (!isClaim(text) || /^\p{L}+\s+and\s+\p{L}+$/iu.test(text.trim())) &&
+  !(/\p{L}{2}/u.test(text) && /\p{N}/u.test(text));
 
 export const findsClaims = (options: GenerateOptions): boolean =>
   FIND_CLAIMS.test(systemOf(options.prompt));

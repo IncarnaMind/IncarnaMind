@@ -614,6 +614,8 @@ export function readRecord(sources: RecordSources): {
       claim: { shown, check, ...chart },
       citations: readNow(citations),
       inTable: false,
+      noteHeading:
+        element.nodeName === "heading" && (!fragment.doc || verificationOf(fragment.doc) === null),
       state: checkedSentence({ text: sentence, check: shown, skipped: false, kept: false }),
     });
     const toCite = row === "notYetCited" ? partToCite(check, citations) : null;

@@ -466,7 +466,9 @@ async function citedAndChecked(launch: AgentLaunch): Promise<string> {
     const { task, sentences } = (
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } })
     ).structuredContent as { task: string; sentences: { n: number; text: string }[] };
-    const [boats, ferries, fares] = sentences;
+    const boats = sentences.find(({ text }) => text.includes("pontoon takes two boats"));
+    const ferries = sentences.find(({ text }) => text.includes("48,200"));
+    const fares = sentences.find(({ text }) => text.includes("£5"));
     if (!boats || !ferries || !fares)
       throw new Error("The check gave fewer sentences than written.");
     // As the sentence's text reads with its Citation left out: two spaces where it stood.

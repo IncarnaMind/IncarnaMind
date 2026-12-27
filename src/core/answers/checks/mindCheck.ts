@@ -72,6 +72,7 @@ import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
 import { recordFinishedMindCheck, settleBuiltInSelection, settledByWall } from "./builtInWall";
 import { parseBlockIds, parseCheckMind, parseFigureIds, parseMode } from "./mindCheckParse";
+import { onlyHeadingLines } from "./wholeCheckable";
 
 export { parseFigureIds } from "./mindCheckParse";
 
@@ -561,6 +562,8 @@ export function createMindCheck(options: MindCheckOptions) {
         : 0;
       const widened = new Set<SelectedSentence>();
       const userOwned = new Set<SelectedSentence>();
+      if (onlyHeadingLines(mindId, figureIds, blockIds, inReach))
+        return { fresh: [], again: [], keys, skipped, widened, userOwned, held: [], blocked: 0 };
       const marks = markedSentences(blocks);
       const markOf = (sentence: SelectedSentence) =>
         marks.find(

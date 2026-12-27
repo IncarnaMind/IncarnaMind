@@ -148,6 +148,7 @@ export interface CountedSentence {
   inTable: boolean;
   /** It is a heading, which a slide's own title is in its deck's check. */
   heading?: boolean;
+  noteHeading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
@@ -165,6 +166,7 @@ export function countSentence(
     citations,
     inTable: table,
     heading,
+    noteHeading,
     state,
     kind,
     inUncheckedBlock,
@@ -202,7 +204,12 @@ export function countSentence(
   if (claim && foundElsewhere(claim)) {
     health.checkable++;
     checkedAt(claim.check.checkedAt);
-    if (!lookFor(true)) health.notYetCited.push(from);
+    if (!lookFor(true)) {
+      if (noteHeading) {
+        health.supported++;
+        health.supportedAt.push(from);
+      } else health.notYetCited.push(from);
+    }
     return;
   }
   // Counted as its opinion left out is (#3019): it neither holds the badge back nor counts
@@ -278,8 +285,10 @@ export function countSentence(
     health.supported++;
     if (missing.length === 0) health.supportedAt.push(from);
     if (kind !== "chart" && supportedByOwnNotesOnly(claim.check)) health.ownNotes.push(from);
-    if (kind !== "chart" && hasWords(text) && citations.length === 0) health.noCitation.push(from);
+    if (!noteHeading && kind !== "chart" && hasWords(text) && citations.length === 0)
+      health.noCitation.push(from);
     if (
+      !noteHeading &&
       missing.length === 0 &&
       canBeCited(
         claim,

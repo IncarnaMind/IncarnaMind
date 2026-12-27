@@ -172,10 +172,10 @@ test.each([
       language === "en"
         ? Array.from({ length: 20 }, (_, i) => `${label} ${String.fromCharCode(65 + i)}`)
         : chineseLabels;
-    writeMind(
-      client,
-      labels.map((line) => heading(2, line)),
-    );
+    writeMind(client, [
+      ...labels.map((line) => heading(2, line)),
+      note(language === "en" ? "Thanks!" : "谢谢！"),
+    ]);
     await client.settled();
     const documents = await core.listDocuments();
     const state = () =>
@@ -190,8 +190,11 @@ test.each([
     expect(state().health.toCheck).toHaveLength(0);
     await core.checkMind({ mindId: mind.id, requestId: "plain-headings", mode: "all" });
     await client.settled();
-    expect(asked).toEqual(language === "zh-CN" ? [...labels.slice(0, 19), "市场"] : labels);
-    expect(mindCheckOf(client.doc)?.skipped).toHaveLength(20);
+    expect(asked).toEqual([
+      ...(language === "zh-CN" ? [...labels.slice(0, 19), "市场"] : labels),
+      language === "en" ? "Thanks!" : "谢谢！",
+    ]);
+    expect(mindCheckOf(client.doc)?.skipped).toHaveLength(21);
     expect(state().health.toCheck).toHaveLength(0);
     const before = asked.length;
     expect(
@@ -242,7 +245,7 @@ test.each([
     await addAndProcess(core, [await writeSourceFile(folder, "Evidence.md", claim)]);
     const mind = await core.createMind({ title: "Title" });
     const client = await connectToMind(core, mind.id);
-    writeMind(client, [heading(2, claim)]);
+    writeMind(client, [heading(2, claim), note(language === "en" ? "Thanks!" : "谢谢！")]);
     writeMindCheck(client.doc.getMap(MIND_SETTINGS_FIELD), {
       at: "2026-12-01T00:00:00.000Z",
       sentences: 0,
@@ -257,7 +260,7 @@ test.each([
     expect(readLess(previous)).toBe(false);
     expect(await core.planMindCheck(mind.id, "changed")).toMatchObject({
       kind: "ready",
-      sentences: 1,
+      sentences: 2,
     });
     expect(
       checkAgainOffer({ kind: "done", at: "2026-12-01T00:00:00.000Z" }, false, 1, previous),
@@ -265,3 +268,71 @@ test.each([
   },
   120_000,
 );
+
+test("a supported heading is supported rather than offered in the not-yet-cited row", async () => {
+  const claim = "Revenue rose by 12% in Q3.";
+  const plans: Record<string, Plan> = { [claim]: { verdict: "supported", quote: claim } };
+  const model = scriptedModel((call) => checkReply(call, plans), {
+    generate: (call) =>
+      call.question === "find-claims"
+        ? { text: sortReply(call.prompt, (line) => (line === claim ? "claim" : "no")) }
+        : checkGenerate(plans)(call),
+  });
+  const core = startCore(await createTempDataFolder(), {
+    createChatModel: scriptedModels(model).createChatModel,
+  });
+  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+  const folder = await createTempDataFolder();
+  await addAndProcess(core, [await writeSourceFile(folder, "Evidence.md", claim)]);
+  const mind = await core.createMind({ title: "Report" });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [heading(2, claim), note("Background.")]);
+  await client.settled();
+  await core.checkMind({ mindId: mind.id, requestId: "supported-heading", mode: "all" });
+  await client.settled();
+  const state = readNoteState({
+    doc: client.doc,
+    cellFigures: [],
+    footing: [],
+    documents: await core.listDocuments(),
+    keptCitationTexts: [],
+    folderId: null,
+  });
+  expect(state.health.supported).toBe(1);
+  expect(state.health.notYetCited).toEqual([]);
+  expect(state.health.citable).toEqual([]);
+  expect(state.health.noCitation).toEqual([]);
+  await core.close();
+}, 120_000);
+
+test("a whole check of a heading-only Note sends no requests", async () => {
+  const calls: string[] = [];
+  const model = scriptedModel(
+    () => {
+      calls.push("reply");
+      return { text: "" };
+    },
+    {
+      generate: (call) => {
+        calls.push(call.question ?? "generate");
+        return { text: sortReply(call.prompt, () => "no") };
+      },
+    },
+  );
+  const core = startCore(await createTempDataFolder(), {
+    createChatModel: scriptedModels(model).createChatModel,
+  });
+  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+  const folder = await createTempDataFolder();
+  await addAndProcess(core, [await writeSourceFile(folder, "Evidence.md", "A report.")]);
+  const mind = await core.createMind({ title: "Report" });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [heading(1, "Background")]);
+  await client.settled();
+  expect(await core.planMindCheck(mind.id, "all")).toMatchObject({ kind: "nothing" });
+  expect(
+    await core.checkMind({ mindId: mind.id, requestId: "heading-only", mode: "all" }),
+  ).toMatchObject({ kind: "nothing" });
+  expect(calls).toEqual([]);
+  await core.close();
+}, 120_000);
