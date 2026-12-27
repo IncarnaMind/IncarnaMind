@@ -34,7 +34,8 @@ export function ConsentDialog() {
   const gap = useGap();
   const pairings = useAgentPairings();
   const [queue, setQueue] = useState<ConsentRequest[]>([]);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ requestId: string; words: string } | null>(null);
+  const resolved = useRef(new Set<string>());
 
   useEffect(() => {
     const add = (requests: readonly ConsentRequest[]) =>
@@ -46,8 +47,9 @@ export function ConsentDialog() {
       ]);
     const stopRequested = core.on("consent.requested", (request) => add([request]));
     const stopResolved = core.on("consent.resolved", ({ requestId }) => {
+      resolved.current.add(requestId);
       setQueue((current) => current.filter((request) => request.requestId !== requestId));
-      setProblem(null);
+      setFailed((current) => (current?.requestId === requestId ? null : current));
     });
     // Requests raised before this window was listening.
     core.listConsentRequests().then(add, () => undefined);
@@ -58,6 +60,7 @@ export function ConsentDialog() {
   }, []);
 
   const request = queue[0];
+  const problem = failed && failed.requestId === request?.requestId ? failed.words : null;
   const decline = useRef<HTMLButtonElement>(null);
   const dialog = useModal(request !== undefined, { initialFocus: decline });
   // One request may follow another in the same dialog, and a second Enter or the second click of a
@@ -69,13 +72,13 @@ export function ConsentDialog() {
 
   const respond = async (accept: boolean) => {
     if (!request) return;
-    setProblem(null);
+    setFailed(null);
     setQueue((current) => current.filter((queued) => queued.requestId !== request.requestId));
     try {
       await core.respondToConsent(request.requestId, accept);
     } catch (failure) {
-      // The core ends the request on a No, kept or not.
-      if (!accept) {
+      // The core ends the request on a No, kept or not, and on a Yes it could keep.
+      if (!accept || resolved.current.has(request.requestId)) {
         useAppStore.getState().reportError(failure);
         return;
       }
@@ -83,7 +86,7 @@ export function ConsentDialog() {
         request,
         ...current.filter((queued) => queued.requestId !== request.requestId),
       ]);
-      setProblem(errorMessage(failure, t));
+      setFailed({ requestId: request.requestId, words: errorMessage(failure, t) });
     }
   };
 

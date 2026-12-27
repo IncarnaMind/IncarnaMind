@@ -2,6 +2,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import type { Document } from "../../../../core/api";
 import { translate } from "../../../../shared/i18n";
 import {
+  lineKey,
   looksLikeLabel,
   MAX_SPEAKER_NAME,
   nameOf,
@@ -79,7 +80,8 @@ export function SpeakerMenu({
   const { speakers } = document;
   const line = turn[0] ?? { startMs: 0, label: "" };
   const now = speakerOf(speakers, line.startMs, line.label);
-  const draftKey = `speaker:${document.id}:${line.startMs}`;
+  const saved = nameOf(speakers, now) ?? now;
+  const draftKey = `speaker:${document.id}:${lineKey(line.startMs, line.label)}`;
   const named = (label: string) => nameOf(speakers, label) ?? speakerName(label, t);
   // The calendar event's people, when the Meeting came from one (#190): the User is "Me".
   const invite = useNoteEvent(menu.open ? document.meetingMindId : null);
@@ -118,9 +120,9 @@ export function SpeakerMenu({
   useEffect(() => {
     if (naming) {
       field.current?.focus();
-      if (refusedDraft(draftKey) !== undefined) field.current?.select();
+      if (refusedDraft(draftKey, saved) !== undefined) field.current?.select();
     }
-  }, [naming, draftKey]);
+  }, [naming, draftKey, saved]);
 
   const choose = (choice: SpeakerChoice) => {
     menu.close();
@@ -141,7 +143,7 @@ export function SpeakerMenu({
       rest && asking.current
         ? rest.step.amend(next)
         : useAppStore.getState().setTranscriptSpeakers(document.id, next, said);
-    void (naming ? keepRefusedDraft(draftKey, name, work) : work).catch(
+    void (naming ? keepRefusedDraft(draftKey, name, saved, work) : work).catch(
       useAppStore.getState().reportError,
     );
   };
@@ -271,7 +273,7 @@ export function SpeakerMenu({
                 role="menuitem"
                 data-testid="speaker-new"
                 onClick={() => {
-                  setName(refusedDraft(draftKey) ?? "");
+                  setName(refusedDraft(draftKey, saved) ?? "");
                   setNaming(true);
                 }}
                 className={`${menuItemClass} pl-1.5`}

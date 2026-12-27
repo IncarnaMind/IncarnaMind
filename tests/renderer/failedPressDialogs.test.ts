@@ -31,10 +31,15 @@ const linkedFailure = vi.fn(() => {
   }) as typeof failing.then);
   return failing;
 });
+const listeners = new Map<string, (event: unknown) => void>();
+let questions = [question];
 const bridge = new Proxy(
   {
-    on: () => () => undefined,
-    listFileWriteRequests: async () => [question],
+    on: (name: string, listener: (event: unknown) => void) => {
+      listeners.set(name, listener);
+      return () => undefined;
+    },
+    listFileWriteRequests: async () => questions,
     respondToFileWrite: refused,
     setLinkedFolderWriting: linkedFailure,
   },
@@ -85,6 +90,53 @@ test.each([
   expect(useNotices.getState().errors).toHaveLength(accept ? 0 : 1);
   await act(async () => root.unmount());
   container.remove();
+});
+
+async function askedTwice() {
+  useAppStore.setState({ settings: { user: { language: "en" } } } as never);
+  useNotices.setState({ errors: [], confirmation: null });
+  questions = [question, { ...question, requestId: "another" }];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(createElement(FileWriteDialog)));
+  questions = [question];
+  const allow = () =>
+    act(async () => {
+      container
+        .querySelector('[data-testid="file-write-allow"]')
+        ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    });
+  const resolve = (requestId: string) => listeners.get("fileWrite.resolved")?.({ requestId });
+  const problem = () => container.querySelector('[data-testid="file-write-problem"]');
+  const end = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  return { container, allow, resolve, problem, end };
+}
+
+test("another question answered elsewhere leaves a failed one its problem", async () => {
+  const { allow, resolve, problem, end } = await askedTwice();
+  await allow();
+  expect(problem()).not.toBeNull();
+  await act(async () => resolve("another"));
+  expect(problem()).not.toBeNull();
+  await end();
+});
+
+test("a Yes that was kept before something after it failed isn't asked again", async () => {
+  const { container, allow, resolve, problem, end } = await askedTwice();
+  await act(async () => resolve("another"));
+  refused.mockImplementationOnce(async () => {
+    resolve("question");
+    throw new Error("ENOSPC: disk full");
+  });
+  await allow();
+  expect(problem()).toBeNull();
+  expect(container.querySelector('[data-testid="file-write-allow"]')).toBeNull();
+  expect(useNotices.getState().errors).toHaveLength(1);
+  await end();
 });
 
 test("a rejected allow and export action says nothing new", async () => {

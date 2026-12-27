@@ -49,12 +49,14 @@ export function TextValue({
   const problemId = useId();
   /** Set while finishing, so the blur that follows Enter or Esc doesn't save again. */
   const finished = useRef(false);
+  const opened = useRef<string | undefined>(undefined);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the field starts from the saved text when it opens, not each time that text changes underneath it.
   useEffect(() => {
     if (!editing) return;
     finished.current = false;
-    const refused = refusedDraft(draftKey);
+    const refused = refusedDraft(draftKey, text);
+    opened.current = refused;
     setDraft(refused ?? text);
     setProblem(null);
     if (refused !== undefined && input.current) input.current.value = refused;
@@ -72,7 +74,9 @@ export function TextValue({
       }
       onSave(typed.value, draft);
     }
-    if (!save || draft === text) clearRefusedDraft(draftKey);
+    // A refusal that came after the field opened was never seen here.
+    if (!save || (draft === text && refusedDraft(draftKey, text) === opened.current))
+      clearRefusedDraft(draftKey);
     finished.current = true;
     onDone();
     if (refocus) requestAnimationFrame(() => button.current?.focus());

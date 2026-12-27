@@ -124,7 +124,7 @@ export function VersionListPopover({
           <div className="version-rename-wrap">
             <InlineName
               value={version.name ?? ""}
-              draftKey={`version:${version.id}`}
+              draftKey={`version:${target.kind}:${target.id}:${version.id}`}
               label={t("versions.name.label")}
               placeholder={t("versions.name.add")}
               clearable

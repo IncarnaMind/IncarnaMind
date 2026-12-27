@@ -291,6 +291,7 @@ export function CiteAsPanel({
                       void keepRefusedDraft(
                         `reference:${document.id}:${field}`,
                         words,
+                        valueText(language, field, fields),
                         save(field, value),
                       )
                     }
