@@ -65,18 +65,7 @@ import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
 import { baseBlockMathTokens, MathCatalog } from "./math";
 import { type Counterpart, counterpartsOf, nodePendings } from "./mind";
-import {
-  baseCellOrigins,
-  type CellTrackingContext,
-  continuedSlotXml,
-  deletedColumnsAt,
-  gridXmlWithDeleted,
-  hasCellLevelTableChanges,
-  rebuiltCellProperties,
-  rebuiltTableGrid,
-  removedBaseColumns,
-  userAddedColumns,
-} from "./tableChanges";
+import * as tableChanges from "./tableChanges";
 import { bookmarkParagraph } from "./toc";
 
 export { bookmarkParagraph };
@@ -1280,7 +1269,7 @@ export class DocumentPatch {
       !sameShape ||
       clash ||
       pendings.some((each) => each.inserted) ||
-      hasCellLevelTableChanges(rows, this.input.reading)
+      tableChanges.hasCellLevelTableChanges(rows, this.input.reading)
     ) {
       const text = this.rebuiltTable(counterpart, based);
       return [{ from: startOf(element), to: endOf(element), text }];
@@ -1338,14 +1327,11 @@ export class DocumentPatch {
     const text = this.text;
     const tblPr = child(element, "w:tblPr");
     const rows = counterpart.node.content ?? [];
-    const { layout, nodeOf, columnWidths, baseWidths, gridXml, explicitWidths } = rebuiltTableGrid(
-      text,
-      element,
-      rows,
-    );
+    const { layout, nodeOf, columnWidths, baseWidths, gridXml, explicitWidths } =
+      tableChanges.rebuiltTableGrid(text, element, rows);
 
     // Where each of the Mind's cells came from: the cell whose paragraphs it holds.
-    const baseCells = baseCellOrigins(
+    const baseCells = tableChanges.baseCellOrigins(
       based.counterpart.node.content ?? [],
       this.input.base.origins,
       this.baseKey,
@@ -1396,11 +1382,14 @@ export class DocumentPatch {
     };
     const userInsert = this.input.review.user("insert");
     const userDelete = this.input.review.user("delete");
-    const addedCols = userInsert
-      ? userAddedColumns(layout.rows, rowOrigins, nodeOf, (node) => originOf(node) !== null)
-      : new Set<number>();
+    const { added: addedCols, base: baseCols } = tableChanges.baseColumnTracking(
+      layout.rows,
+      rowOrigins,
+      nodeOf,
+      originOf,
+    );
     const removedCols = userDelete
-      ? removedBaseColumns(
+      ? tableChanges.removedBaseColumns(
           baseRows,
           rows,
           rowOrigins,
@@ -1418,12 +1407,14 @@ export class DocumentPatch {
         false,
       );
     const deletedAt = (tr: XmlElement | null, at: number) =>
-      deletedColumnsAt(removedCols, tr, at, userDelete, this.input.ids, removeCell);
+      tableChanges.deletedColumnsAt(removedCols, tr, at, userDelete, this.input.ids, removeCell);
 
     let xml =
       openTag(text, element) +
       rebuiltTableProperties(text, tblPr, columnWidths, explicitWidths) +
-      (removedCols.length > 0 ? gridXmlWithDeleted(columnWidths, removedCols) : gridXml);
+      (removedCols.length > 0
+        ? tableChanges.gridXmlWithDeleted(columnWidths, removedCols)
+        : gridXml);
     xml += this.keptBetween(element);
     layout.rows.forEach((slots, r) => {
       const row = rows[r] as NodeJSON;
@@ -1450,7 +1441,7 @@ export class DocumentPatch {
           .slice(column, column + colspan)
           .reduce((sum, each) => sum + each, 0);
         column += colspan;
-        const cellCtx: CellTrackingContext = {
+        const cellCtx: tableChanges.CellTrackingContext = {
           review: this.input.review,
           ids: this.input.ids,
           reading: this.input.reading,
@@ -1458,13 +1449,14 @@ export class DocumentPatch {
           col,
           columnWidths,
           isNewRow: tr === null,
-          userAddedCol: addedCols.has(col),
+          userAddedCol: userInsert !== null && addedCols.has(col),
+          baseCol: baseCols.get(col),
         };
         if (!slot.cell || slot.continued) {
           const contNode = slot.cell ? nodeOf.get(slot.cell) : undefined;
           rowXml +=
             cellWrappers.to(cellChain) +
-            continuedSlotXml(
+            tableChanges.continuedSlotXml(
               slot,
               nodeOf,
               width,
@@ -1499,10 +1491,10 @@ export class DocumentPatch {
     origin: { tc: XmlElement; node: NodeJSON } | null,
     shape: TableCell,
     width: number,
-    tracking: CellTrackingContext,
+    tracking: tableChanges.CellTrackingContext,
   ): string {
     const text = this.text;
-    const { tcPrXml, wrapUserBody } = rebuiltCellProperties(
+    const { tcPrXml, wrapUserBody } = tableChanges.rebuiltCellProperties(
       text,
       node,
       origin,

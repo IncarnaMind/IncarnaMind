@@ -61,6 +61,7 @@ import {
 } from "../../shared/proposals";
 import { INLINE_NODE } from "../../shared/sentences";
 import { citationElementId } from "../../shared/signOffs";
+import { enclosingTable, tableOf } from "../../shared/tableRows";
 import { type ChangedParagraph, sentenceWords, uncitedSpans } from "../../shared/uncitedSentences";
 import { createElement, nodeOf } from "../answers/blocks";
 import {
@@ -1263,15 +1264,6 @@ function tabLines(
   });
 }
 
-/** The outermost enclosing table an element is in; null when it is in none. */
-function enclosingTable(element: Y.XmlElement): Y.XmlElement | null {
-  let found: Y.XmlElement | null = null;
-  for (let at: unknown = element.parent; at instanceof Y.XmlElement; at = at.parent) {
-    if (at.nodeName === "table") found = at;
-  }
-  return found;
-}
-
 /**
  * A table rendered as Markdown pipe rows, each non-empty cell keeping its `¶N` paragraph name(s)
  * (#3918), and its rows and cells as the agent reads them (#3958).
@@ -1311,7 +1303,8 @@ function namedTable(
       const names: string[] = [];
       const parts: string[] = [];
       for (const { element } of textBlocksOf(cell)) {
-        const paragraph = byId.get(String(element.getAttribute(BLOCK_ID_ATTRIBUTE) ?? ""));
+        const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+        const paragraph = typeof id === "string" ? byId.get(id) : undefined;
         if (paragraph) {
           lines.push(line(paragraph));
           at.push(placeOf.get(paragraph) ?? -1);
@@ -1319,8 +1312,9 @@ function namedTable(
           parts.push(escapeTableCell(paragraph.yours === "removed" ? "" : paragraph.text));
           continue;
         }
+        if (id || isLeftOut(element) || takenOutBy(element, own)) continue;
         const added = addingProposal(element);
-        if ((added && !matchesOwnProposal(added, own)) || takenOutBy(element, own)) continue;
+        if (added && !matchesOwnProposal(added, own)) continue;
         const escaped = escapeTableCell(escapeOpening(heldWords(element)).trim());
         if (escaped) for (const target of [lines, parts]) target.push(escaped);
       }
@@ -1334,13 +1328,6 @@ function namedTable(
     rows.push({ index: rowIndex, cells: read });
   }
   return { text: rowLines.join("\n"), rows, merged };
-}
-
-/** The top-level table an element is in; null when it is in none. */
-function tableOf(element: Y.XmlElement): Y.XmlElement | null {
-  let top: Y.XmlElement = element;
-  while (top.parent instanceof Y.XmlElement) top = top.parent;
-  return top.nodeName === "table" ? top : null;
 }
 
 /** The Note's top-level Block an element is in. */

@@ -1,6 +1,22 @@
 import * as Y from "yjs";
 import { PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
 
+/** The outermost enclosing table an element is in; null when it is in none. */
+export function enclosingTable(element: Y.XmlElement): Y.XmlElement | null {
+  let found: Y.XmlElement | null = null;
+  for (let at: unknown = element.parent; at instanceof Y.XmlElement; at = at.parent) {
+    if (at.nodeName === "table") found = at;
+  }
+  return found;
+}
+
+/** The top-level table an element is in; null when it is in none. */
+export function tableOf(element: Y.XmlElement): Y.XmlElement | null {
+  let top: Y.XmlElement = element;
+  while (top.parent instanceof Y.XmlElement) top = top.parent;
+  return top.nodeName === "table" ? top : null;
+}
+
 /** How many columns a cell with this `colspan` spans, or rows one with this `rowspan`. */
 export const spanOf = (colspan: unknown): number =>
   typeof colspan === "number" && Number.isInteger(colspan) && colspan > 1 ? colspan : 1;

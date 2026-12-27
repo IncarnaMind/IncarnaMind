@@ -1,6 +1,5 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { pxToTwips } from "../../../shared/lengthUnits";
-import { spanOf } from "../../../shared/tableRows";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
 import { type Pendings, type ReviewReading, type TableCell, tableLayout } from "../../mindText";
 import { sliceOf } from "../packagePatch/text";
@@ -11,10 +10,17 @@ import { counterpartsOf, nodePendings } from "./mind";
 import { Properties } from "./properties";
 import { CELL_ORDER, extractNodeColumnWidths } from "./tableSize";
 
+export { deletedColumnsAt, gridXmlWithDeleted, removedBaseColumns } from "./tableDeletedColumns";
+
 export interface CellOrigin {
   tc: XmlElement;
   tr: XmlElement;
   node: NodeJSON;
+}
+
+export interface BaseColumnTrack {
+  tag: "w:cellIns" | "w:cellDel";
+  tracking: Tracking;
 }
 
 export interface CellTrackingContext {
@@ -26,6 +32,7 @@ export interface CellTrackingContext {
   columnWidths: readonly number[];
   isNewRow: boolean;
   userAddedCol: boolean;
+  baseCol: BaseColumnTrack | undefined;
 }
 
 /** Whether any cell in `rows` has a cell-level tracked change needing table rebuild. */
@@ -88,34 +95,72 @@ export function rebuiltTableGrid(text: string, element: XmlElement, rows: readon
   };
 }
 
+function tcBaseTrack(tc: XmlElement): BaseColumnTrack | null {
+  const tcPr = child(tc, "w:tcPr");
+  const ins = tcPr ? child(tcPr, "w:cellIns") : undefined;
+  const del = tcPr ? child(tcPr, "w:cellDel") : undefined;
+  const mark = ins ?? del;
+  if (!mark) return null;
+  const tag = ins ? "w:cellIns" : "w:cellDel";
+  return {
+    tag,
+    tracking: {
+      kind: ins ? "insert" : "delete",
+      author: mark.attrs["w:author"] ?? "",
+      date: mark.attrs["w:date"] ?? "",
+    },
+  };
+}
+
 /**
- * Visual column indices added by the User across every existing row of a patched table,
- * so a new AI-inserted row's cells in those columns also carry the User's `<w:cellIns/>`.
+ * Column-level tracking inferred from surviving non-deleted base rows:
+ * - `added`: columns added by the User across every base row (so new AI rows carry `<w:cellIns>`).
+ * - `base`: columns where every base row already carries an imported `<w:cellIns>` or `<w:cellDel>`
+ *   (so newly added or padded rows inherit it and stay uniform when Word accepts or rejects).
  */
-export function userAddedColumns(
+export function baseColumnTracking(
   layoutRows: readonly (readonly { cell: TableCell | null; continued: boolean }[])[],
   rowOrigins: readonly { tr: XmlElement | null }[],
   nodeOf: ReadonlyMap<TableCell, NodeJSON>,
-  hasOrigin: (node: NodeJSON) => boolean,
-): Set<number> {
-  if (!rowOrigins.some((each) => each.tr !== null)) return new Set();
+  originOf: (node: NodeJSON) => CellOrigin | null,
+): { added: Set<number>; base: Map<number, BaseColumnTrack> } {
   const originCols = new Set<number>();
   const newCols = new Set<number>();
+  const base = new Map<number, BaseColumnTrack | null>();
+  let liveBaseRows = 0;
   layoutRows.forEach((slots, r) => {
-    if (!rowOrigins[r]?.tr) return;
+    const tr = rowOrigins[r]?.tr;
+    if (!tr) return;
+    const trPr = child(tr, "w:trPr");
+    if (trPr && child(trPr, "w:del")) return;
+    liveBaseRows++;
     let col = 0;
     for (const slot of slots) {
       const span = slot.cell?.colspan ?? 1;
       if (slot.cell && !slot.continued) {
         const node = nodeOf.get(slot.cell);
-        const target = node && hasOrigin(node) ? originCols : newCols;
+        const origin = node ? originOf(node) : null;
+        const target = origin ? originCols : newCols;
         for (let c = col; c < col + span; c++) target.add(c);
+        const track = origin && span === 1 ? tcBaseTrack(origin.tc) : null;
+        for (let c = col; c < col + span; c++) {
+          const prev = base.get(c);
+          if (prev === undefined) base.set(c, track);
+          else if (
+            prev !== null &&
+            (!track || prev.tag !== track.tag || prev.tracking.author !== track.tracking.author)
+          )
+            base.set(c, null);
+        }
       }
       col += span;
     }
   });
+  if (liveBaseRows === 0) return { added: new Set(), base: new Map() };
   for (const col of originCols) newCols.delete(col);
-  return newCols;
+  const kept = new Map<number, BaseColumnTrack>();
+  for (const [col, track] of base) if (track !== null) kept.set(col, track);
+  return { added: newCols, base: kept };
 }
 
 /** Maps each paragraph key in `baseRows` back to its originating `<w:tc>`, `<w:tr>`, and cell node. */
@@ -138,118 +183,6 @@ export function baseCellOrigins(
   return baseCells;
 }
 
-export interface RemovedBaseColumn {
-  at: number;
-  width: number;
-  byRow: Map<XmlElement, { tc: XmlElement; node: NodeJSON }>;
-}
-
-/** Finds base columns deleted across every surviving row so `trackChanges` can emit `<w:cellDel>`. */
-export function removedBaseColumns(
-  baseRows: readonly { tr: XmlElement; node: NodeJSON }[],
-  rows: readonly NodeJSON[],
-  rowOrigins: readonly { tr: XmlElement | null }[],
-  originOf: (cell: NodeJSON) => CellOrigin | null,
-  origins: ReadonlyMap<NodeJSON, XmlElement>,
-  baseWidths: readonly number[],
-  fallbackWidth: number,
-  currentColumns: number,
-): RemovedBaseColumn[] {
-  const surviving = rowOrigins.flatMap((each) =>
-    each.tr ? baseRows.filter((b) => b.tr === each.tr) : [],
-  );
-  if (surviving.length === 0) return [];
-  const usedTcs = new Set<XmlElement>();
-  for (const row of rows) {
-    for (const cell of row.content ?? []) {
-      const origin = originOf(cell);
-      if (!origin) continue;
-      if (spanOf(cell.attrs?.colspan) > spanOf(origin.node.attrs?.colspan)) return [];
-      usedTcs.add(origin.tc);
-    }
-  }
-  const baseByRow = new Map<XmlElement, Map<number, { tc: XmlElement; node: NodeJSON }>>();
-  let maxCols = 0;
-  for (const baseRow of surviving) {
-    const map = new Map<number, { tc: XmlElement; node: NodeJSON }>();
-    let col = 0;
-    for (const cell of baseRow.node.content ?? []) {
-      const tc = origins.get(cell);
-      const across = spanOf(cell.attrs?.colspan);
-      if (tc && across === 1 && spanOf(cell.attrs?.rowspan) === 1) map.set(col, { tc, node: cell });
-      col += across;
-    }
-    maxCols = Math.max(maxCols, col);
-    baseByRow.set(baseRow.tr, map);
-  }
-  const removed: RemovedBaseColumn[] = [];
-  let keptSoFar = 0;
-  for (let c = 0; c < maxCols; c++) {
-    const byRow = new Map<XmlElement, { tc: XmlElement; node: NodeJSON }>();
-    if (
-      surviving.every((baseRow) => {
-        const entry = baseByRow.get(baseRow.tr)?.get(c);
-        if (!entry || usedTcs.has(entry.tc)) return false;
-        byRow.set(baseRow.tr, entry);
-        return true;
-      })
-    ) {
-      removed.push({
-        at: Math.min(keptSoFar, currentColumns),
-        width: baseWidths[c] || fallbackWidth,
-        byRow,
-      });
-    } else keptSoFar++;
-  }
-  return removed;
-}
-
-/** Emits `<w:tc>` deletions for every User-deleted column positioned at `at` in row `tr`. */
-export function deletedColumnsAt(
-  removed: readonly RemovedBaseColumn[],
-  tr: XmlElement | null,
-  at: number,
-  userDelete: Tracking | null,
-  ids: WordIds,
-  removeCell: (tc: XmlElement, node: NodeJSON) => string,
-): string {
-  if (!userDelete || removed.length === 0) return "";
-  let out = "";
-  for (const each of removed) {
-    if (each.at !== at) continue;
-    const entry = tr ? each.byRow.get(tr) : undefined;
-    const removedTcXml = entry ? removeCell(entry.tc, entry.node) : null;
-    const cellDel = `<w:cellDel w:id="${ids.take("annotation")}"${changedBy(userDelete)}/>`;
-    if (!removedTcXml) {
-      out += `<w:tc><w:tcPr><w:tcW w:w="${Math.max(1, each.width)}" w:type="dxa"/>${cellDel}</w:tcPr><w:p/></w:tc>`;
-      continue;
-    }
-    const tcPrMatch = removedTcXml.match(/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>|<w:tcPr\b[^>]*\/>/);
-    if (tcPrMatch) {
-      const props = Properties.ofOrder("w:tcPr", tcPrMatch[0], CELL_ORDER);
-      props.set("w:cellDel", cellDel);
-      out += removedTcXml.replace(tcPrMatch[0], props.toXml());
-    } else {
-      out += removedTcXml.replace(/<w:tc\b[^>]*>/, (open) => `${open}<w:tcPr>${cellDel}</w:tcPr>`);
-    }
-  }
-  return out;
-}
-
-/** Inserts `<w:gridCol>` entries for User-deleted columns into `columnWidths`. */
-export function gridXmlWithDeleted(
-  columnWidths: readonly number[],
-  removed: readonly RemovedBaseColumn[],
-): string {
-  const widths: number[] = [];
-  for (let col = 0; col <= columnWidths.length; col++) {
-    for (const each of removed) if (each.at === col) widths.push(each.width);
-    const w = columnWidths[col];
-    if (w !== undefined) widths.push(w);
-  }
-  return `<w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>`;
-}
-
 /** Builds an empty or `<w:vMerge/>`-continued `<w:tc>` slot for `rebuiltTable`. */
 export function continuedSlotXml(
   slot: { cell: TableCell | null; continued: boolean },
@@ -265,15 +198,12 @@ export function continuedSlotXml(
     : undefined;
   let tracking = cellChangeXml(ctx.review, ctx.ids, contPending);
   const userInsert = ctx.review.user("insert");
-  if (
-    slot.continued &&
-    !hasOrigin &&
-    userInsert &&
-    !contPending?.inserted &&
-    !contPending?.deleted &&
-    (!ctx.isNewRow || ctx.userAddedCol)
-  )
-    tracking += `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(userInsert)}/>`;
+  if (!hasOrigin && !contPending?.inserted && !contPending?.deleted) {
+    if (ctx.baseCol)
+      tracking += `<${ctx.baseCol.tag} w:id="${ctx.ids.take("annotation")}"${changedBy(ctx.baseCol.tracking)}/>`;
+    else if (slot.continued && userInsert && (!ctx.isNewRow || ctx.userAddedCol))
+      tracking += `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(userInsert)}/>`;
+  }
   const merge = slot.continued ? "<w:vMerge/>" : "";
   const span = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : "";
   return `<w:tc><w:tcPr><w:tcW w:w="${Math.max(1, width)}" w:type="dxa"/>${span}${merge}${tracking}</w:tcPr><w:p/></w:tc>`;
@@ -298,6 +228,7 @@ export function rebuiltCellProperties(
   const userInsert = ctx.review.user("insert");
   const trackNewUserCell =
     !origin &&
+    !ctx.baseCol &&
     userInsert !== null &&
     !cellPending.inserted &&
     !cellPending.deleted &&
@@ -306,6 +237,11 @@ export function rebuiltCellProperties(
     properties.set(
       "w:cellIns",
       cellChangeXml(ctx.review, ctx.ids, { inserted: cellPending.inserted }),
+    );
+  else if (!origin && !cellPending.deleted && ctx.baseCol?.tag === "w:cellIns")
+    properties.set(
+      "w:cellIns",
+      `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(ctx.baseCol.tracking)}/>`,
     );
   else if (trackNewUserCell && userInsert)
     properties.set(
@@ -316,6 +252,11 @@ export function rebuiltCellProperties(
     properties.set(
       "w:cellDel",
       cellChangeXml(ctx.review, ctx.ids, { deleted: cellPending.deleted }),
+    );
+  else if (!origin && !cellPending.inserted && ctx.baseCol?.tag === "w:cellDel")
+    properties.set(
+      "w:cellDel",
+      `<w:cellDel w:id="${ctx.ids.take("annotation")}"${changedBy(ctx.baseCol.tracking)}/>`,
     );
   return {
     tcPrXml: properties.toXml() || "<w:tcPr/>",

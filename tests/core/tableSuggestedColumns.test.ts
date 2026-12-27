@@ -1135,6 +1135,54 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
         core.close();
       }
     }
+
+    // (iv) Re-imported Word file with a tracked inserted column keeps uniform widths when a row is added
+    {
+      const ctx = await openWordNote();
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? {
+                  ...block,
+                  content: (block.content ?? []).map((row, r) => ({
+                    ...row,
+                    content: [...(row.content ?? []), makeCell(r === 0 ? "Notes" : `n${r}`)],
+                  })),
+                }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const exported = await ctx.core.exportMind(ctx.id, { format: "docx", trackChanges: true });
+        const reimported = await importWordBytes(
+          ctx.core,
+          await createTempDataFolder(),
+          Buffer.from(exported.data),
+          { name: "RoundTrip.docx", origin: "own" },
+        );
+        await reimported.client.settled();
+        editMind(reimported.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? {
+                  ...block,
+                  content: [
+                    ...(block.content ?? []),
+                    makeRow([makeCell("East"), makeCell("15"), makeCell("n3")]),
+                  ],
+                }
+              : block,
+          ),
+        );
+        await reimported.client.settled();
+        const { trackedXml } = await exportAll(ctx.core, reimported.mindId);
+        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3, 3]);
+        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2, 2]);
+      } finally {
+        ctx.core.close();
+      }
+    }
   });
 
   test.each(["native", "imported"] as const)(
