@@ -89,14 +89,14 @@ function plainOf(words: string): string {
  * marks, or `null` unless they stand exactly once and `holdsTarget` says they hold the Citation's
  * place; then the app's own sentence applies.
  */
-function namedAffixes(
+function namedAffixCandidates(
   prose: string,
   replaces: string,
   holdsTarget: (start: number, end: number) => boolean,
   shown = prose,
   proseOffsets?: readonly number[],
-): { before: string; after: string } | null {
-  if (replaces.length > MAX_REPLACES_CHARS) return null;
+): { before: string; after: string }[] {
+  if (replaces.length > MAX_REPLACES_CHARS) return [];
   const given = stripBracketJoiners(stripNoteHandles(replaces));
   const unescaped = unescapeOpening(unescapeNames(given));
   const candidates = [
@@ -119,11 +119,19 @@ function namedAffixes(
     }
     return null;
   };
+  const out: { before: string; after: string }[] = [];
   if (shown !== prose && proseOffsets) {
     const matched = matchIn(shown, (idx) => proseOffsets[idx] ?? prose.length);
-    if (matched) return matched;
+    if (matched) out.push(matched);
   }
-  return matchIn(prose, (idx) => idx);
+  const proseMatch = matchIn(prose, (idx) => idx);
+  if (
+    proseMatch &&
+    !out.some((each) => each.before === proseMatch.before && each.after === proseMatch.after)
+  ) {
+    out.push(proseMatch);
+  }
+  return out;
 }
 
 export const hasAffixes = (prose: string, before: string, after: string): boolean =>
@@ -202,18 +210,26 @@ export function sentenceAffixes(
   };
 }
 
-/** The cited Block's prose before and after the words the program said its Update replaces. */
-export function namedWordsAffixes(
+/** Candidate prose affixes for the words the program said its Update replaces (displayed first, then prose). */
+export function namedWordsCandidates(
   state: BlockRead,
   target: UpdateCitationTarget,
-): { before: string; after: string } | null {
+): { before: string; after: string }[] {
   return target.replaces === undefined
-    ? null
-    : namedAffixes(
+    ? []
+    : namedAffixCandidates(
         state.prose,
         target.replaces,
         (start, end) => holdsTarget(state, target, start, end),
         state.shown,
         state.proseOffsets,
       );
+}
+
+/** The cited Block's prose before and after the words the program said its Update replaces. */
+export function namedWordsAffixes(
+  state: BlockRead,
+  target: UpdateCitationTarget,
+): { before: string; after: string } | null {
+  return namedWordsCandidates(state, target)[0] ?? null;
 }

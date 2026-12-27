@@ -140,6 +140,7 @@ export function judging(log: {
     let call = await called(agent, "check_mind_yourself", { mindId });
     log.bytes.push(call.bytes);
     let given = call.given;
+    let refusedInRow = 0;
     while ((given.sentences ?? []).length > 0 && given.task) {
       log.drawn.push((given.sentences ?? []).map((each) => each.text));
       await log.before?.();
@@ -149,7 +150,14 @@ export function judging(log: {
         results: supportedFrom(given),
       });
       if (call.refused) {
+        refusedInRow += 1;
+        if (refusedInRow >= 3) {
+          log.bytes.push(call.bytes);
+          break;
+        }
         call = await called(agent, "check_mind_yourself", { mindId });
+      } else {
+        refusedInRow = 0;
       }
       log.bytes.push(call.bytes);
       given = call.given;

@@ -61,6 +61,7 @@ import { PageFootToast } from "./PageFootToast";
 import { AttentionDot, type ProblemAction, ProblemLine } from "./ProblemLine";
 import { SavedName, type SavedWithFile } from "./SavedFileName";
 import { ToldSources } from "./ToldSources";
+import { useTopModal } from "./useModal";
 import { WordExportLosses } from "./WordExportLosses";
 
 /** How long a plain "Saved …" stays, unless the pointer or the focus is on it. */
@@ -103,6 +104,7 @@ export function ExportResultLine({
   scope?: "note" | "figure-schedule";
 }) {
   const t = useT();
+  const modal = useTopModal();
   const result = useExports((state) => {
     if (state.result?.mindId !== mindId) return null;
     const isSchedule = state.result.format === FIGURE_SCHEDULE_EXCEL;
@@ -117,12 +119,12 @@ export function ExportResultLine({
       : null,
   );
   const expired = result !== null && result === stale;
-  const shown = result !== null && !expired;
+  const shown = result !== null && !expired && modal === null;
   useEffect(() => {
     if (expired) dismiss();
     else if (shown && line.current) enter(line.current, { y: 8 });
   }, [expired, shown, dismiss]);
-  if (!result || expired) return null;
+  if (!result || expired || modal !== null) return null;
   return (
     <PageFootToast shown={shown}>
       <div

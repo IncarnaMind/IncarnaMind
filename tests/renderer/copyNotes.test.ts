@@ -125,6 +125,19 @@ describe("copying Citations as text", () => {
     expect(citationsIn(fragment)).toHaveLength(1);
     expect(copiedText(fragment, schema, context)).toContain("Claim^[See [Tides, p. 9]][1]");
   });
+
+  test("a user footnote between copied Citations keeps their named sources", () => {
+    const footnote: JSONContent = { type: FOOTNOTE_NODE, content: [text("Harbour Authority.")] };
+    const copied = copiedText(
+      fragmentOf(paragraph(text("Before"), cite(2), footnote, text("After"), cite(5))),
+      schema,
+      context,
+    );
+    expect(copied).toContain("Harbour Authority.");
+    expect(copied).toContain("[1] Tides, p. 2");
+    expect(copied).toContain("[2] Tides, p. 5");
+    expect(copied).not.toMatch(/\bibid\b|同上|\bid\.|\(n\s+\d+\)|同注\s*\d+/i);
+  });
 });
 
 describe("copying Citations as Word footnotes", () => {

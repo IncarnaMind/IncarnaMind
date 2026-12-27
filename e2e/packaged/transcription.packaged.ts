@@ -306,6 +306,22 @@ test("the packaged app transcribes a meeting from the microphone on this compute
   await copyModelsOut(dataDir);
 });
 
+async function visibleLineText(line: Locator, timeout = HANDOFF_WAIT_MS): Promise<string> {
+  await expect(line).toBeVisible({ timeout });
+  await line.scrollIntoViewIfNeeded();
+  let words = "";
+  await expect
+    .poll(
+      async () => {
+        words = (await line.innerText()).trim();
+        return words;
+      },
+      { timeout },
+    )
+    .not.toBe("");
+  return words;
+}
+
 for (const { kind, overlap } of [
   { kind: "without a pause", overlap: false },
   { kind: "with overlapping audio", overlap: true },
@@ -330,8 +346,7 @@ for (const { kind, overlap } of [
 
     const lines = window.getByTestId("transcript-line");
     const shared = lines.filter({ hasText: /created equal.*thank you/i });
-    await expect(shared.first()).toBeVisible({ timeout: HANDOFF_WAIT_MS });
-    const wordsBefore = (await shared.first().innerText()).trim();
+    const wordsBefore = await visibleLineText(shared.first());
     await stopMeeting(window);
     await savedWithSpeakers(window);
     const first = lines.filter({ hasText: /created equal/i }).first();
@@ -339,7 +354,9 @@ for (const { kind, overlap } of [
     await expect(turnOf(first).getByTestId("transcript-speaker")).toHaveText("Speaker 1");
     await expect(turnOf(second).getByTestId("transcript-speaker")).toHaveText("Speaker 2");
     await expect(shared).toHaveCount(0);
-    expect([await first.innerText(), await second.innerText()].join(" ")).toBe(wordsBefore);
+    expect([await visibleLineText(first), await visibleLineText(second)].join(" ")).toBe(
+      wordsBefore,
+    );
     await expectStartedInTime(window);
     await copyModelsOut(dataDir);
   });

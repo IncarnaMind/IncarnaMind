@@ -4,6 +4,7 @@ import { mindName } from "../../../../shared/naming";
 import { foldersReached } from "../../agentFolders";
 import { askAgent, useAgentsToAskRead, useReadAgentsToAsk } from "../../askYourAi";
 import { moveIntoFolder } from "../../folderDrag";
+import { folderWallOf } from "../../folders";
 import { useT } from "../../i18n";
 import { noteAskShownNow } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
@@ -103,8 +104,9 @@ export function MeetingAgentUnavailable({
 
   const connected = active.find((pairing) => pairing.id === agentId);
   const readsNote = noteReaders.some((pairing) => pairing.id === agentId);
+  const walled = mind?.folderId != null && folderWallOf(folders ?? [], mind.folderId) !== null;
   const canMove =
-    !readsNote && connected?.folderIds.some((id) => id !== NOT_IN_A_FOLDER_ID) && mind;
+    !walled && !readsNote && connected?.folderIds.some((id) => id !== NOT_IN_A_FOLDER_ID) && mind;
   const settings: ProblemAction = {
     label: t("meetings.notesAgent.settings"),
     onClick: () => openSettings("ai"),

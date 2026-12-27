@@ -192,7 +192,15 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(savedLines).toEqual(
         savedLines.map((_, index) => words.lines[index % words.lines.length]),
       );
-      const finalLine = await lines.last().innerText();
+      const lastLine = lines.last();
+      await lastLine.scrollIntoViewIfNeeded();
+      let finalLine = "";
+      await expect
+        .poll(async () => {
+          finalLine = (await lastLine.innerText()).trim();
+          return finalLine;
+        })
+        .not.toBe("");
       expect(paragraphs.at(-1)?.trimEnd().endsWith(finalLine)).toBe(true);
       expect(paragraphs.join(" ")).toContain(words.joined);
       const starts = await lines.evaluateAll((all) =>

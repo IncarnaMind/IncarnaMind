@@ -264,17 +264,19 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   busy = true;
   try {
     let current = msg;
+    let queued = false;
     while (current) {
       takeMessage(current);
-      await runTurn(current);
+      await runTurn(current, queued);
       current = pending.shift() ?? null;
+      queued = true;
     }
   } finally {
     busy = false;
   }
 });
 
-async function runTurn(message) {
+async function runTurn(message, queued = false) {
   turnCounter += 1;
   const prompt = String(message.message?.content ?? "");
   const frontMindId = prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
@@ -419,12 +421,15 @@ async function runTurn(message) {
           {
             type: "tool_result",
             tool_use_id: id,
-            content: JSON.stringify(res.structuredContent ?? res.content ?? {}),
+            ...(res.isError ? { is_error: true } : {}),
+            content: res.isError
+              ? String(res.content?.[0]?.text ?? "Tool error")
+              : JSON.stringify(res.structuredContent ?? res.content ?? {}),
           },
         ],
       },
     });
-    return res.structuredContent;
+    return res.isError ? null : res.structuredContent;
   };
 
   const targetMindId = scenario.targetMindId || frontMindId;
@@ -1485,7 +1490,7 @@ async function runTurn(message) {
   // Meeting Note fill via Write notes or explicit meeting-fill scenario mode (#4256)
   if (
     scenario.mode === "meeting-fill" ||
-    (!existsSync(scenarioPath) &&
+    ((!existsSync(scenarioPath) || scenario.mode === "walk") &&
       /write the notes from the (?:call|recording)|根据(?:通话|录音)整理笔记|This note is for a recorded meeting\.|meeting Transcript|转写稿/i.test(
         prompt,
       ))
@@ -1502,6 +1507,367 @@ async function runTurn(message) {
       waitGate,
     });
     await agent.close();
+    return;
+  }
+
+  // Seeded random walk scripted AI behaviours (e2e/stress/walk.stress.ts).
+  if (scenario.mode === "walk") {
+    const zh = scenario.lang === "zh" || /\p{Script=Han}/u.test(prompt);
+    const kind = String(scenario.kind ?? "words-only");
+    const num = Math.abs(Number(scenario.seed ?? turnCounter)) || 1;
+    const tag = String(num);
+
+    const endPlace = (markdown) => (String(markdown ?? "").trim() === "" ? "¶0+" : "¶end+");
+    const appendNote = async (mindId, text, stream = false) => {
+      const read = await callTool("read_mind", { mindId, named: true });
+      if (!read?.version) return null;
+      const changes = [{ paragraph: endPlace(read.markdown), text }];
+      return stream
+        ? streamAndPropose({ mindId, version: read.version, changes, chunkSize: 90, sleepMs: 4 })
+        : callTool("propose_changes", { mindId, version: read.version, changes });
+    };
+    const listAllMinds = async () => {
+      for (const dir of ["library", "incarnamind-library"]) {
+        const indexPath = join(process.cwd(), dir, "INDEX.txt");
+        if (!existsSync(indexPath)) continue;
+        const index = readFileSync(indexPath, "utf8");
+        const out = [];
+        for (const match of index.matchAll(
+          /^- [^|\n]+ \| ([^|\n]+) \| note \| mindId: ([^|\s]+)/gm,
+        )) {
+          out.push({
+            id: (match[2] ?? "").trim(),
+            title: (match[1] ?? "").trim(),
+            yours: /^Harbour log$|^港口日志$/.test((match[1] ?? "").trim()),
+          });
+        }
+        if (out.length > 0) return out;
+      }
+      const listed = await callTool("list_minds", {});
+      return (Array.isArray(listed?.folders) ? listed.folders : []).flatMap((f) =>
+        Array.isArray(f?.minds) ? f.minds : [],
+      );
+    };
+    const findTable = (markdown) => {
+      const lines = String(markdown ?? "").split("\n");
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i] ?? "";
+        if (/(?:changes waiting|有待审阅修订)/.test(line)) continue;
+        const m = line.match(/^(¶\d+)✓?\s+(?:\([^)]+\)\s+)*\(table,\s*\d+\s*rows?\)$/);
+        if (!m) continue;
+        const tableLines = [];
+        for (let j = i + 1; j < lines.length && lines[j]?.startsWith("| "); j += 1) {
+          tableLines.push(lines[j]);
+        }
+        if (tableLines.length >= 3) return { name: m[1], lines: tableLines };
+      }
+      return null;
+    };
+    const sampleTable = () =>
+      zh
+        ? ["| 季度 | 收入 |", "| --- | --- |", "| 一季度 | 341.5 |", "| 二季度 | 362.0 |"].join(
+            "\n",
+          )
+        : ["| Quarter | Revenue |", "| --- | --- |", "| Q1 | 341.5 |", "| Q2 | 362.0 |"].join("\n");
+
+    const done = async (reply, isError = false) => {
+      if (!isError && reply) sayText(reply);
+      await agent.close();
+      finish(reply, isError);
+    };
+
+    if (kind === "words-only") {
+      await done(
+        zh
+          ? `港口六点开放，十点关闭（记录 ${tag}）。`
+          : `The harbour opens at six and closes at ten (note ${tag}).`,
+      );
+      return;
+    }
+
+    if (kind === "stop") {
+      sayText(zh ? `正在起草港口记录 ${tag}…` : `Drafting harbour note ${tag}…`);
+      if (targetMindId && num % 2 === 1) {
+        await appendNote(
+          targetMindId,
+          zh
+            ? `中途写入 ${tag}：晚潮前完成泊位巡检。`
+            : `Mid-run update ${tag}: berth inspection set before the evening tide.`,
+        );
+      }
+      await sleep(Number(scenario.delayMs ?? 2500));
+      await done(zh ? "已完成港口记录。" : "Finished the harbour note.");
+      return;
+    }
+
+    if (kind === "second-while-running") {
+      if (!queued) {
+        sayText(zh ? `正在处理第一条请求 ${tag}…` : `Working on the first request ${tag}…`);
+        await sleep(Number(scenario.delayMs ?? 900));
+        if (targetMindId) {
+          await appendNote(
+            targetMindId,
+            zh
+              ? `第一条请求 ${tag}：北码头四号泊位已空出。`
+              : `First request ${tag}: north quay berth four is clear.`,
+          );
+        }
+        await done(zh ? `第一条请求 ${tag} 已完成。` : `Finished first request ${tag}.`);
+        return;
+      }
+      if (targetMindId) {
+        await appendNote(
+          targetMindId,
+          zh
+            ? `第二条请求 ${tag}：夜班引航员已排班。`
+            : `Second request ${tag}: night shift pilot is scheduled.`,
+        );
+      }
+      await done(zh ? `第二条请求 ${tag} 已完成。` : `Finished second request ${tag}.`);
+      return;
+    }
+
+    if (kind === "fail-halfway") {
+      sayText(zh ? `正在整理港口记录 ${tag}…` : `Drafting harbour update ${tag}…`);
+      if (targetMindId) {
+        await appendNote(
+          targetMindId,
+          zh
+            ? `半程写入 ${tag}：疏浚设备将于周一返航。`
+            : `Partial update ${tag}: the dredger returns on Monday.`,
+          true,
+        );
+      }
+      await sleep(160);
+      await done("API Error: 529 Overloaded", true);
+      return;
+    }
+
+    let primaryId = targetMindId;
+    if (!primaryId) {
+      const minds = await listAllMinds();
+      primaryId = minds.find((m) => !m.meeting && !m.voiceMemo)?.id ?? "";
+    }
+    if (!primaryId) {
+      await done(zh ? "当前没有可编辑的笔记。" : "No Note was open to edit.");
+      return;
+    }
+
+    if (kind === "change-open") {
+      await appendNote(
+        primaryId,
+        zh
+          ? `港口更新 ${tag}：四号泊位已准备好迎接晚潮。`
+          : `Harbour update ${tag}: berth four is clear for the evening tide.`,
+        true,
+      );
+      await done(zh ? "已将更新写入笔记。" : "Added the update to the Note.");
+      return;
+    }
+
+    if (kind === "suggestion-open") {
+      const read = await callTool("read_mind", { mindId: primaryId, named: true });
+      if (read?.version) {
+        const names = String(read.markdown ?? "")
+          .split("\n")
+          .flatMap((line) => {
+            if (/(?:changes waiting|有待审阅修订)/.test(line)) return [];
+            const m = line.match(/^¶(\d+)✓?\s+(.*)$/);
+            if (!m || Number(m[1]) === 0) return [];
+            const body = m[2] ?? "";
+            if (/^(?:\((?:table|picture|image|chart|callout|file|note)\b|\|)/i.test(body))
+              return [];
+            return [`¶${m[1]}`];
+          });
+        const changes =
+          names.length > 0
+            ? names.map((paragraph, idx) => ({
+                paragraph,
+                text: zh
+                  ? `建议修订 ${tag}-${idx + 1}：根据最新潮汐表调整了靠泊顺序与维修窗口。`
+                  : `Suggested rewrite ${tag}-${idx + 1}: revised berth order and repair schedule from the new tide log.`,
+              }))
+            : [
+                {
+                  paragraph: endPlace(read.markdown),
+                  text: zh
+                    ? `补充建议 ${tag}：请核对照明预算。`
+                    : `Added suggestion ${tag}: verify the lighting budget.`,
+                },
+              ];
+        await callTool("propose_changes", { mindId: primaryId, version: read.version, changes });
+      }
+      await done(zh ? "已为这篇笔记提出修订建议。" : "Suggested revisions for this Note.");
+      return;
+    }
+
+    if (kind === "change-here-suggest-other") {
+      await appendNote(
+        primaryId,
+        zh
+          ? `本篇更新 ${tag}：泊位检查已排入周二日程。`
+          : `Primary update ${tag}: berth inspection moved to Tuesday.`,
+      );
+      const minds = await listAllMinds();
+      const other =
+        minds.find(
+          (m) =>
+            m.id !== primaryId &&
+            !m.yours &&
+            !m.meeting &&
+            !m.voiceMemo &&
+            !/^Meeting,|^会议[，,]/.test(m.title ?? ""),
+        ) ??
+        minds.find((m) => m.id !== primaryId && !m.yours && !m.meeting && !m.voiceMemo) ??
+        minds.find((m) => m.id !== primaryId && !m.meeting && !m.voiceMemo);
+      if (other) {
+        await appendNote(
+          other.id,
+          zh
+            ? `跨笔记建议 ${tag}：同步更新了周二靠泊安排。`
+            : `Cross-note suggestion ${tag}: synced Tuesday berth timetable.`,
+        );
+      }
+      await done(
+        zh
+          ? "已更新当前笔记，并在另一篇笔记中留下一处建议。"
+          : "Updated this Note and left a suggestion in the other Note.",
+      );
+      return;
+    }
+
+    if (kind === "changes-two-notes") {
+      await appendNote(
+        primaryId,
+        zh
+          ? `双篇更新 ${tag}：北码头照明采购已入账。`
+          : `Two-note update ${tag}: north quay lighting order recorded.`,
+      );
+      const minds = await listAllMinds();
+      const logTitle = zh ? "港口日志" : "Harbour log";
+      const ownOther = minds.find(
+        (m) => m.id !== primaryId && m.yours === true && !m.meeting && !m.voiceMemo,
+      );
+      if (ownOther) {
+        await appendNote(
+          ownOther.id,
+          zh
+            ? `日志记录 ${tag}：同步登记了照明采购。`
+            : `Log entry ${tag}: mirrored the lighting order.`,
+        );
+      } else {
+        const created = await callTool("create_mind", {
+          title: logTitle,
+          markdown: zh
+            ? `## ${logTitle}\n\n日志记录 ${tag}：已建立港口变更记录。`
+            : `## ${logTitle}\n\nLog entry ${tag}: started the harbour change log.`,
+        });
+        if (created?.mindId) {
+          await appendNote(
+            created.mindId,
+            zh ? `补充记录 ${tag}：已关联当前笔记。` : `Follow-up ${tag}: linked to the open Note.`,
+          );
+        }
+      }
+      await done(zh ? "已同时更新两篇笔记。" : "Updated both Notes.");
+      return;
+    }
+
+    if (kind === "table-cell" || kind === "table-whole") {
+      let read = await callTool("read_mind", { mindId: primaryId, named: true });
+      let found = read?.version ? findTable(read.markdown) : null;
+      if (!found && read?.version) {
+        await callTool("propose_changes", {
+          mindId: primaryId,
+          version: read.version,
+          changes: [{ paragraph: endPlace(read.markdown), text: sampleTable() }],
+        });
+        read = await callTool("read_mind", { mindId: primaryId, named: true });
+        found = read?.version ? findTable(read.markdown) : null;
+      }
+      if (found && read?.version) {
+        if (kind === "table-cell") {
+          let cellName = null;
+          for (const row of found.lines.slice(2)) {
+            const cells = row
+              .slice(1, -1)
+              .split("|")
+              .map((c) => c.trim());
+            for (const cell of cells.reverse()) {
+              if (/(?:changes waiting|有待审阅修订)/.test(cell)) continue;
+              const m = cell.match(/^(¶\d+)✓?\s+/);
+              if (m) {
+                cellName = m[1];
+                break;
+              }
+            }
+            if (cellName) break;
+          }
+          if (cellName) {
+            await callTool("propose_changes", {
+              mindId: primaryId,
+              version: read.version,
+              changes: [{ paragraph: cellName, text: `${350 + (num % 40)}.${num % 10}` }],
+            });
+          }
+        } else {
+          const stripCells = (row) =>
+            row
+              .slice(1, -1)
+              .split("|")
+              .map((c) =>
+                c
+                  .trim()
+                  .replace(/^¶\d+[✓✗]?\s*(?:\([^)]+\)\s*)*/u, "")
+                  .trim(),
+              );
+          const rows = found.lines.map(stripCells);
+          const cols = rows[0]?.length ?? 2;
+          let nextRows;
+          if (num % 2 === 0) {
+            nextRows = rows.map((cells, idx) =>
+              idx === rows.length - 1
+                ? [...cells.slice(0, -1), `${370 + (num % 25)}.${num % 10}`]
+                : cells,
+            );
+            const extra = Array.from({ length: cols }, (_, c) =>
+              c === 0
+                ? zh
+                  ? `第${(num % 4) + 3}季`
+                  : `Q${(num % 4) + 3}`
+                : `${380 + c + (num % 15)}.0`,
+            );
+            nextRows.push(extra);
+          } else {
+            nextRows = rows.map((cells, idx) =>
+              idx === 0
+                ? [...cells, zh ? "备注" : "Depth"]
+                : idx === 1
+                  ? [...cells, "---"]
+                  : [...cells, `${6 + ((num + idx) % 5)}m`],
+            );
+          }
+          const markdown = nextRows.map((cells) => `| ${cells.join(" | ")} |`).join("\n");
+          await callTool("propose_changes", {
+            mindId: primaryId,
+            version: read.version,
+            changes: [{ paragraph: found.name, text: markdown }],
+          });
+        }
+      }
+      await done(
+        kind === "table-cell"
+          ? zh
+            ? "已更新表格单元格。"
+            : "Updated the table cell."
+          : zh
+            ? "已重写表格。"
+            : "Rewrote the table.",
+      );
+      return;
+    }
+
+    await done(zh ? `已完成：${askedWordsOf(prompt)}` : `Done: ${askedWordsOf(prompt)}`);
     return;
   }
 

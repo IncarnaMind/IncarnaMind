@@ -676,4 +676,36 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
     expect(given.passages).toEqual([]);
     expect(sentence?.cited).toBeUndefined();
   });
+
+  it("judging helper ends its run after three refused report_check calls in a row and resets on a taken report", async () => {
+    const outcomes = [true, true, false, true, true, true, false];
+    let reports = 0;
+    let draws = 0;
+    const page = (n: number) => ({
+      task: `task-${n}`,
+      sentences: [{ n: 1, text: `Sentence ${n}.`, passages: ["p1"] }],
+      passages: [{ ref: "p1", text: `[:1.1aa] Sentence ${n}.` }],
+    });
+    const agent = {
+      async callTool({ name }: { name: string }) {
+        if (name === "check_mind_yourself") {
+          draws += 1;
+          return { isError: false, structuredContent: page(draws), content: [{ text: "{}" }] };
+        }
+        const refused = outcomes[reports] ?? true;
+        reports += 1;
+        return refused
+          ? { isError: true, content: [{ text: "Database is held." }] }
+          : { isError: false, structuredContent: page(draws + 10), content: [{ text: "{}" }] };
+      },
+    } as unknown as Parameters<ReturnType<typeof judging>>[0];
+
+    const log = { drawn: [] as string[][], bytes: [] as number[] };
+    const result = await judging(log)(agent, {
+      prompt: "Check this Note (mindId: m1)",
+    } as Parameters<ReturnType<typeof judging>>[1]);
+    expect(result).toEqual({ kind: "finished", reply: "" });
+    expect(reports).toBe(6);
+    expect(draws).toBe(5);
+  });
 });
