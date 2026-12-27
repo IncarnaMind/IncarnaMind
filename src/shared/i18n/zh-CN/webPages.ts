@@ -11,7 +11,7 @@ export const messages = {
   "webPages.add.fetch.details":
     "正文中的图片会一并抓取，可能来自网站的图片服务器。网页上的其他内容一概不加载。",
   "webPages.add.fetch.details.keepLook":
-    "正文中的图片会一并抓取，可能来自网站的图片服务器；保留网页外观还会加载网页的脚本、样式表、字体、框架和媒体，它们可能来自其他网站。",
+    "正文中的图片会一并抓取，可能来自网站的图片服务器；保留网页原貌还会加载网页的脚本、样式表、字体、框架和媒体，它们可能来自其他网站。",
   "webPages.add.fetching": "正在抓取…",
   "webPages.add.invalid": "第 {number} 行不是网址。",
   "webPages.add.keepLook": "保留网页原貌",

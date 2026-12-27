@@ -81,7 +81,7 @@ export const messages = {
   "consent.data.work-ids":
     "The ID of each work you add: DOI, arXiv, PubMed, label set, NCT or citation",
   "consent.data.worked-figures":
-    "For a worked-out figure in a sentence you check: its label, formula, inputs and result, each input with its quote, Document name and location (for a workbook’s figure, the cells and formulas it was worked out through), or, for an Analysis’s figure, its label and unit, the heading above it, and the columns and rows it was worked out from",
+    "For a worked-out figure in a sentence you check: its label, formula, inputs and result, each input with its quote and value (for a workbook’s figure, the cells and formulas it was worked out through), or, for an Analysis’s figure, its label and unit, the heading above it, and the columns and rows it was worked out from",
   "consent.data.writing": "The paragraph you’re writing, each time you pause at its end",
   "consent.data.writing-passages":
     "Up to 8 matching passages from your Documents, each with its Document’s name and location",

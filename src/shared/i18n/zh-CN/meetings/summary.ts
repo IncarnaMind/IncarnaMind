@@ -26,7 +26,7 @@ export const messages = {
   "meetings.summary.content.useSaved": "使用已保存的版本",
   "meetings.summary.coverage": "涵盖转写稿截至 {time} 的内容",
   "meetings.summary.disclosure":
-    "录音期间大约每分钟以及结束录音后，所选 AI 会收到新确认的转写内容，以及上一版概览、决定和待办事项。云端请求计入所选服务的用量。",
+    "开启自动生成会议摘要后，录音期间约每分钟及结束后，所选 AI 会收到新确认的转写、上版概览、决定和待办。云端请求计入用量。",
   "meetings.summary.empty": "未生成摘要。",
   "meetings.summary.failed": "无法生成摘要。",
   "meetings.summary.item.action": "待办事项",

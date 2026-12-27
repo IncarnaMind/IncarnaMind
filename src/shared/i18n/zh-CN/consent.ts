@@ -77,7 +77,7 @@ export const messages = {
   "consent.data.work-ids":
     "你添加的每项资料的标识：DOI、arXiv、PubMed、说明书 ID、NCT 编号或法规引用",
   "consent.data.worked-figures":
-    "你核对的句子中算出的数字：标签、公式、输入和结果，每个输入连同引文、文档名称和位置（工作簿中的数字为其经过的单元格和公式）；数据分析算出的数字为标签和单位、上方的标题，以及所用的列和行",
+    "你核对的句子中算出的数字：标签、公式、输入和结果，每个输入连同引文和数值（工作簿中的数字为其经过的单元格和公式）；数据分析算出的数字为标签和单位、上方的标题，以及所用的列和行",
   "consent.data.writing": "你正在写的段落，每次在段落末尾停顿时发送",
   "consent.data.writing-passages": "文档中最多 8 个匹配的段落，含文档名称和位置",
   "consent.dialog.allow": "允许",

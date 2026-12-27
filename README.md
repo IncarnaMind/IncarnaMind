@@ -105,7 +105,7 @@ Code confirms that every quote a verdict rests on is on its page. "Quote found" 
 | Desktop app, no account | ✓ | ✗ | ◐ | ✓ |
 | Reads local folders in place | ✓ | ✗ | ✗ | ◐ |
 | Checks what your AI agent writes | ✓ | ✗ | ✗ | ✗ |
-| Your ChatGPT plan, or your key | ✓ | ✗ | ◐ | ◐ |
+| Uses your own AI plan or key | ✓ | ✗ | ◐ | ◐ |
 | Citation opens the page, quote highlighted | ✓ | ◐ | ✗ | ✗ |
 | Checks your own draft | ✓ | ✗ | ✗ | ✗ |
 | Edits a Word file, untouched parts kept | ✓ | ✗ | ✗ | ✗ |

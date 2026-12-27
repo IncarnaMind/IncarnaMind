@@ -16,7 +16,7 @@ Test builds aren't signed yet, so macOS and Windows stop the first opening. [Tro
 
 ## 2. Connect your AI
 
-When IncarnaMind opens for the first time, pick what you work on under `What do you work on?` and click `Continue` (or click `Skip`). Next, `Your AI` lists the AI apps found on your computer, with the first one ticked. Make sure the one you use is ticked and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses. IncarnaMind then opens an example note so you can try it out right away.
+On first run, pick your work under `What do you work on?` and click `Send and continue`, `Continue without sending` or `Continue` (or `Skip`). Next, `Your AI` lists AI apps found here, first one ticked. Tick yours and click `Connect`. It can then read all your Documents and notes; what you ask and it reads go to its AI model. An example note then opens to try right away.
 
 **No AI program on this computer yet?** Neither of these needs a command typed:
 

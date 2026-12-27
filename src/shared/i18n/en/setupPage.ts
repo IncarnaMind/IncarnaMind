@@ -21,7 +21,7 @@ export const messages = {
   "setupPage.ai.consent.one.write":
     "{agent} can read all your Documents and notes, and write and edit notes. What you ask and what it reads go to the AI model {agent} uses.",
   "setupPage.ai.details.metadata":
-    "Listing sends each Folder’s name, internal id and place in the tree; each Document’s name, kind and internal id; each note’s name, internal id and last-change time (plus meeting start time); each Canvas’s title, internal id, version, last-change time, HTML and file sizes.",
+    "Listing sends each Folder’s name, internal id and place; each Document’s name, kind and id; each note’s name, id and last-change time (plus meeting start); each Canvas’s title, id, version and last-change time; reading a Canvas sends its HTML and file sizes.",
   "setupPage.ai.details.reads.many":
     "{agents} can read every Folder you have—including Folders and notes you add later—along with meetings, Transcripts and Canvases inside them. Folders set to stay separate aren’t included, and examples are only read after you ask or run Check in one.",
   "setupPage.ai.details.reads.one":

@@ -25,7 +25,7 @@ export const messages = {
   "meetings.summary.content.useSaved": "Use saved version",
   "meetings.summary.coverage": "Covers the transcript through {time}",
   "meetings.summary.disclosure":
-    "The selected AI receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after you stop. Cloud requests count toward your AI’s usage.",
+    "When automatic meeting summary is on, the selected AI receives new confirmed transcript lines, the prior overview, decisions and action items about once a minute and after Stop, counting toward usage.",
   "meetings.summary.empty": "No summary was generated.",
   "meetings.summary.failed": "Couldn’t prepare a summary.",
   "meetings.summary.item.action": "Action item",

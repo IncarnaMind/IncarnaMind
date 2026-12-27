@@ -62,7 +62,7 @@ export const messages = {
   "ai.jobs.title": "各项任务用什么",
   "ai.jobs.transcription": "会议转写",
   "ai.jobs.transcription.cloud": "你的密钥 · 录音期间会议音频会发送给该服务",
-  "ai.jobs.transcription.line": "实时转写，也转写导入的录音",
+  "ai.jobs.transcription.line": "实时转写会议和语音备忘",
   "ai.limits.read": "各服务可读取的内容",
   "ai.limits.read.localMode": "现在不会发送到任何云端服务",
   "ai.limits.read.none": "尚未允许任何服务",
