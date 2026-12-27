@@ -416,6 +416,13 @@
   .transcript-turn--partial .transcript-text {
     @apply italic text-ink-meta;
   }
+  /* Color rather than opacity keeps ::after inline without its own paint layer, so streaming words don't trigger layout shifts (#5269). */
+  .transcript-sentence--partial::after,
+  .transcript-turn--partial .transcript-text::after {
+    content: " …";
+    font-style: normal;
+    color: color-mix(in srgb, currentColor 70%, transparent);
+  }
   /* When both speakers talk at once, the upper partial reserves two lines so wrapping never shifts the lower one (#5269). */
   .transcript-turn--partial-above .transcript-text {
     min-height: 44px;
