@@ -22,6 +22,7 @@
  */
 import { join } from "node:path";
 import { isInside, type OnlineOnlyCheck } from "./files";
+import { mergeSeededSnapshot } from "./folderWalk";
 import { createResilientOsWatch } from "./osWatchRetry";
 import { createSettler, lookAt } from "./settle";
 import { type ScheduledSweepTask, type SweepMode, sharedSweepScheduler } from "./sweepScheduler";
@@ -51,6 +52,12 @@ export interface FolderWatcher {
   waiting?(path: string): boolean;
   /** Every path whose change waits to be reported. */
   waitingPaths?(): string[];
+  /** Syncs the watcher's metadata picture with a full tree walk the caller already performed. */
+  seedSnapshot?(
+    snapshot: TreeSnapshot | null,
+    unreadableDirs?: readonly UnreadableDir[],
+    skippedPaths?: ReadonlySet<string>,
+  ): void;
 }
 
 export type FolderFailureKind = "list" | "watch";
@@ -64,6 +71,8 @@ export interface WatchOptions {
   onUnreadable?: (code: string, kind?: FolderFailureKind) => void;
   /** Called once a full sweep lists the root cleanly with no unreadable subfolders. */
   onReadable?: () => void;
+  /** Caller is about to walk the whole root and will call `seedSnapshot`; skip the redundant baseline walk. */
+  deferBaseline?: boolean;
 }
 
 /** Starts watching a folder, at any depth unless `recursive` is false. */
@@ -99,11 +108,13 @@ export function fsWatchFolder(
     let startLook: ReturnType<typeof setTimeout> | undefined;
     let snapshot: TreeSnapshot | null = null;
     let baselineAttempted = false;
+    let scheduled = false;
     let wasGone = false;
     let rootUnreadable = false;
     let sweeping = false;
     let sawActivity = false;
     const touchedDuringSweep = new Set<string>();
+    const settledAt = new Map<string, number>();
     const unreadableDirPaths = new Set<string>();
     const recursive = options.recursive ?? true;
 
@@ -111,6 +122,7 @@ export function fsWatchFolder(
       settleMs,
       (path, signature) => {
         if (sweeping) touchedDuringSweep.add(path);
+        settledAt.set(path, performance.now());
         if (snapshot) {
           if (signature === "gone") snapshot.files.delete(path);
           else if (signature.startsWith("f:")) snapshot.files.set(path, signature);
@@ -281,8 +293,48 @@ export function fsWatchFolder(
       },
     };
 
+    const ensureScheduled = () => {
+      if (closed || scheduled) return;
+      scheduled = true;
+      sharedSweepScheduler.add(sweepTask);
+    };
+
+    const seedSnapshot: NonNullable<FolderWatcher["seedSnapshot"]> = (
+      incoming,
+      incomingUnreadable = [],
+      skippedPaths,
+    ) => {
+      if (closed) return;
+      if (!incoming) {
+        ensureScheduled();
+        return;
+      }
+      baselineAttempted = true;
+      wasGone = false;
+      rootUnreadable = false;
+      const skipDirs = incomingUnreadable.map((dir) => dir.path);
+      const walkStartedAt = incoming.startedAt ?? Number.POSITIVE_INFINITY;
+      const holdPrior = (path: string) =>
+        Boolean(
+          skippedPaths?.has(path) ||
+            settler.waiting(path) ||
+            touchedDuringSweep.has(path) ||
+            (settledAt.get(path) ?? -1) >= walkStartedAt,
+        );
+      snapshot = mergeSeededSnapshot(snapshot, incoming, skipDirs, holdPrior);
+      for (const [path, at] of settledAt) {
+        if (at < walkStartedAt) settledAt.delete(path);
+      }
+      unreadableDirPaths.clear();
+      for (const dir of skipDirs) unreadableDirPaths.add(dir);
+      if (skipDirs.length > 0) osWatch.clearRetry();
+      else osWatch.onCleanSweep(incoming.rootId);
+      ensureScheduled();
+    };
+
     const stop = () => {
       closed = true;
+      settledAt.clear();
       sharedSweepScheduler.remove(sweepTask);
       clearTimeout(startLook);
       osWatch.close();
@@ -294,7 +346,7 @@ export function fsWatchFolder(
       if (!closed) listener.onChange([root]);
     }, lookMs);
     startLook.unref?.();
-    sharedSweepScheduler.add(sweepTask);
+    if (!options.deferBaseline) ensureScheduled();
 
     return {
       close: stop,
@@ -304,6 +356,7 @@ export function fsWatchFolder(
         if (closed) return;
         sharedSweepScheduler.requestCheckNow();
       },
+      seedSnapshot,
     };
   };
 }

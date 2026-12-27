@@ -8,6 +8,7 @@ import {
   errorCodeOf,
   type FoundFile,
   fileIdentity,
+  fileSignatureOf,
   iCloudStubTarget,
   isDataless,
   isGone,
@@ -19,6 +20,7 @@ import {
   relativePath,
   UNREAD_FORMATS,
 } from "./files";
+import type { TreeSnapshot } from "./watchSweep";
 
 /** Whether `folder` is an Obsidian vault: it holds a folder named .obsidian, never a link to one. */
 const isVault = (folder: string): Promise<boolean> =>
@@ -75,6 +77,8 @@ export interface WalkResult {
   folders: string[];
   /** Subfolders whose `readdir` failed for a reason other than being gone (e.g. `EACCES`) (#4407). */
   unreadableDirs: { path: string; code: string }[];
+  /** Full metadata snapshot when `start === options.root`, built from the same `lstat` calls. */
+  snapshot?: TreeSnapshot;
 }
 
 const nothingFound = (): WalkResult => ({
@@ -118,6 +122,7 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       if (!kind || options.ignore(relativePath(options.root, target))) return;
       const info = stats ?? (await looks.run(() => lstat(path, { bigint: true })));
       if (!info.isFile()) return;
+      snapshot?.files.set(path, fileSignatureOf(info));
       result.files.push({
         path: target,
         kind,
@@ -134,6 +139,7 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
     const info = stats ?? (await looks.run(() => lstat(path, { bigint: true })));
     if (info.isDirectory()) {
       result.folders.push(path);
+      snapshot?.dirs.set(path, mtimeMsOf(info));
       let entries: string[];
       try {
         entries = await looks.run(() => readdir(path));
@@ -142,10 +148,9 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
         if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
         return;
       }
-      const vaultHere =
-        entries.includes(".obsidian") && (await looks.run(() => isVault(path)))
-          ? relativePath(options.root, path)
-          : vaultRoot;
+      const hasVault = entries.includes(".obsidian") && (await looks.run(() => isVault(path)));
+      if (hasVault) snapshot?.files.set(join(path, ".obsidian"), "obsidian-dir");
+      const vaultHere = hasVault ? relativePath(options.root, path) : vaultRoot;
       for (let from = 0; from < entries.length; from += LOOKS_AT_ONCE) {
         const batch = entries.slice(from, from + LOOKS_AT_ONCE).map(async (entry) => {
           const found = nothingFound();
@@ -169,6 +174,7 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       return;
     }
     if (!info.isFile()) return;
+    snapshot?.files.set(path, fileSignatureOf(info));
     const kind = kindOf(path);
     if (!kind) {
       if (UNREAD_FORMATS.has(extname(path).toLowerCase())) result.unsupported.push(path);
@@ -189,7 +195,12 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
   };
   const dataless: [FoundFile, BigIntStats][] = [];
   const result = nothingFound();
+  const startedAt = performance.now();
   const stats = await lstat(start, { bigint: true });
+  const snapshot: TreeSnapshot | undefined =
+    start === options.root && stats.isDirectory()
+      ? { rootId: `${stats.dev}:${stats.ino}`, files: new Map(), dirs: new Map(), startedAt }
+      : undefined;
   const target =
     !stats.isSymbolicLink() && start !== options.root
       ? await exactPathUnder(options.root, start)
@@ -203,5 +214,23 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       file.onlineOnly = await isOnlineOnly(options.onlineOnly, file.path, info);
     }),
   );
+  if (snapshot) result.snapshot = snapshot;
   return result;
+}
+
+/** Merges a full-walk snapshot into a prior watcher snapshot without dropping skipped or newer paths. */
+export function mergeSeededSnapshot(
+  prior: TreeSnapshot | null,
+  incoming: TreeSnapshot,
+  skipDirs: readonly string[],
+  holdPrior: (path: string) => boolean,
+): TreeSnapshot {
+  const skipped = (p: string) => skipDirs.some((dir) => isInside(dir, p));
+  const files = new Map<string, string>();
+  const dirs = new Map<string, number>();
+  for (const [p, sig] of prior?.files ?? []) if (skipped(p) || holdPrior(p)) files.set(p, sig);
+  for (const [d, mtime] of prior?.dirs ?? []) if (skipped(d)) dirs.set(d, mtime);
+  for (const [p, sig] of incoming.files) if (!skipped(p) && !holdPrior(p)) files.set(p, sig);
+  for (const [d, mtime] of incoming.dirs) if (!skipped(d)) dirs.set(d, mtime);
+  return { rootId: incoming.rootId, files, dirs };
 }
