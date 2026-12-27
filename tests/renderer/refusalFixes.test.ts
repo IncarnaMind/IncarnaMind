@@ -26,6 +26,12 @@ const mocks = vi.hoisted(() => ({
   pictureNotRead: vi.fn(),
   countScopeDocuments: vi.fn(),
   listUnreadFiles: vi.fn(),
+  stopInNote: vi.fn(),
+  connectCalendar: vi.fn(),
+  holdMindCheck: vi.fn(),
+  planMindCheck: vi.fn(),
+  planContradictionCheck: vi.fn(),
+  getSettings: vi.fn(),
 }));
 
 const bridge = {
@@ -48,6 +54,12 @@ const bridge = {
   pictureNotRead: (...args: unknown[]) => mocks.pictureNotRead(...args),
   countScopeDocuments: (...args: unknown[]) => mocks.countScopeDocuments(...args),
   listUnreadFiles: (...args: unknown[]) => mocks.listUnreadFiles(...args),
+  stopInNote: (...args: unknown[]) => mocks.stopInNote(...args),
+  connectCalendar: (...args: unknown[]) => mocks.connectCalendar(...args),
+  holdMindCheck: (...args: unknown[]) => mocks.holdMindCheck(...args),
+  planMindCheck: (...args: unknown[]) => mocks.planMindCheck(...args),
+  planContradictionCheck: (...args: unknown[]) => mocks.planContradictionCheck(...args),
+  getSettings: (...args: unknown[]) => mocks.getSettings(...args),
 };
 
 const filesBridge = {
@@ -82,6 +94,10 @@ const { preloadItemVersions } = await import(
 );
 const { useCheckDecision } = await import("../../src/renderer/src/checkDecision");
 const { useAgentsRead } = await import("../../src/renderer/src/components/agents/useAgentsRead");
+const { stopInNote } = await import("../../src/renderer/src/ownAiInNote");
+const { useCalendars } = await import("../../src/renderer/src/calendars");
+const { useAppStore } = await import("../../src/renderer/src/store");
+const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
 
 function makeSnapshot(names: string[]): LibrarySnapshot {
   return {
@@ -234,5 +250,31 @@ describe("refusals audit fixes", () => {
     });
     await vi.waitFor(() => expect(mocks.logError.mock.calls.length).toBeGreaterThanOrEqual(2));
     expect(useNotices.getState().errors).toHaveLength(0);
+  });
+
+  test("refused stopInNote, off-settings calendar reconnect, and palette check failure all surface cleanly", async () => {
+    mocks.stopInNote.mockRejectedValueOnce(new Error("attempt to write a readonly database"));
+    await expect(stopInNote("conv-1")).resolves.toBeUndefined();
+    expect(useNotices.getState().errors).toHaveLength(1);
+
+    useNotices.setState({ errors: [], confirmation: null });
+    useAppStore.setState({ settingsOpen: false, settingsPage: "general" });
+    mocks.connectCalendar.mockRejectedValueOnce(new Error("database or disk is full"));
+    await useCalendars.getState().connect("google");
+    expect(useNotices.getState().errors).toHaveLength(1);
+
+    useNotices.setState({ errors: [], confirmation: null });
+    useChecks.setState({ cardOpen: {} });
+    const openMind = vi.spyOn(useAppStore.getState(), "openMind").mockResolvedValue(undefined);
+    try {
+      mocks.holdMindCheck.mockResolvedValueOnce(true);
+      mocks.planMindCheck.mockRejectedValueOnce(new Error("ENOSPC: no space left on device"));
+      mocks.cancelCheck.mockRejectedValueOnce(new Error("database or disk is full"));
+      await startCheckAsking("mind-palette");
+      expect(useChecks.getState().cardOpen["mind-palette"]).toBe(true);
+      expect(mocks.logError).toHaveBeenCalled();
+    } finally {
+      openMind.mockRestore();
+    }
   });
 });

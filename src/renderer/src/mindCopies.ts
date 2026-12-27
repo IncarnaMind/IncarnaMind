@@ -245,11 +245,12 @@ export function openMindCopy(
   // after any failed send the copy stays behind and resends whole until one lands.
   const store = (update: Uint8Array, again: boolean): Promise<boolean> => {
     retry.clearTimer();
-    const payload = retry.isBehind ? Y.encodeStateAsUpdate(local) : update;
+    const attempt = retry.beginSend();
+    const payload = attempt.full ? Y.encodeStateAsUpdate(local) : update;
     return trackSend(
       core.applyMindUpdate(mindId, payload).then(
         () => {
-          retry.onLanded();
+          retry.onLanded(attempt);
           return true;
         },
         (error: unknown) => {
@@ -313,7 +314,7 @@ export function openMindCopy(
           .applyMindUpdate(mindId, Y.encodeStateAsUpdate(local))
           .then(
             () => {
-              retry.onLanded();
+              options?.onRecovered?.();
               return true;
             },
             (error: unknown) => {

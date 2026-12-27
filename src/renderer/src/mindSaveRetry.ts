@@ -43,6 +43,11 @@ const behindByMind = new Map<string, Set<object>>();
 
 export const hasBehindCopy = (mindId: string): boolean => (behindByMind.get(mindId)?.size ?? 0) > 0;
 
+export interface MindSaveAttempt {
+  readonly full: boolean;
+  readonly generation: number;
+}
+
 /**
  * Tracks whether one Mind copy is behind the core after a failed save, schedules whole-copy
  * retries with growing rest, shows at most one failure until a send lands, and clears on recovery.
@@ -58,6 +63,8 @@ export function createMindSaveRetry(
 ) {
   let behind = false;
   let shownFailure = false;
+  let disposed = false;
+  let generation = 0;
   let delay = FIRST_RETRY_MS;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const token = {};
@@ -82,12 +89,12 @@ export function createMindSaveRetry(
   };
 
   const schedule = () => {
-    if (!behind || timer !== null || !hooks.canRetry()) return;
+    if (disposed || !behind || timer !== null || !hooks.canRetry()) return;
     const wait = delay;
     timer = setTimeout(() => {
       timer = null;
       delay = Math.min(delay * 2, MAX_RETRY_MS);
-      if (behind && hooks.canRetry()) hooks.retry();
+      if (!disposed && behind && hooks.canRetry()) hooks.retry();
     }, wait);
   };
 
@@ -96,7 +103,13 @@ export function createMindSaveRetry(
       return behind;
     },
     clearTimer,
-    onLanded() {
+    beginSend(): MindSaveAttempt {
+      return { full: behind, generation };
+    },
+    onLanded(attempt: MindSaveAttempt) {
+      if (disposed) return;
+      // An already-in-flight delta (or older full copy) never covers a failure recorded after it started.
+      if (behind && (!attempt.full || attempt.generation !== generation)) return;
       const wasBehind = behind || shownFailure;
       markBehind(false);
       shownFailure = false;
@@ -104,10 +117,12 @@ export function createMindSaveRetry(
       if (wasBehind) hooks.onRecovered?.();
     },
     onFailed(error: unknown) {
+      if (disposed) return;
       if (isPermanentSendFailure(error)) {
         markBehind(false);
         clearTimer();
       } else {
+        generation += 1;
         markBehind(true);
         schedule();
       }
@@ -123,6 +138,7 @@ export function createMindSaveRetry(
       }
     },
     dispose() {
+      disposed = true;
       clearTimer();
       markBehind(false);
     },

@@ -94,6 +94,8 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "listDecisionHosts",
   "listChatProviders",
   "listChatModels",
+  "listConversations",
+  "listTranscriptionServices",
   "listRegisteredDataFlows",
   "listLinkedFolders",
   "listRunningChecks",
@@ -113,6 +115,7 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "listAnnotations",
   "annotationCounts",
   "noteRunningTurns",
+  "noteTurnNow",
   "noteUnseenTurns",
   "noteActiveConversations",
   "noteConversations",
@@ -458,18 +461,11 @@ export async function typedStillPresent(page: Page, typed: string): Promise<bool
         : (editable.textContent ?? "");
       if (text.replace(/\u00a0/g, " ").includes(want)) return true;
     }
-    // Also check if an alert/notice, unsent prompt line, action Retry button, or rendered turn offers it.
+    // Also check if an alert/notice, unsent prompt line, or rendered turn retains the text.
     for (const el of document.querySelectorAll<HTMLElement>(
       '[role="alert"], [data-testid="error-notice"], [data-testid="note-column-unsent-problem"], [data-testid="note-column-turn"]',
     )) {
       if (seen(el) && (el.textContent ?? "").includes(want)) return true;
-    }
-    if (
-      [...document.querySelectorAll<HTMLElement>('[data-testid="action-problem-action"]')].some(
-        seen,
-      )
-    ) {
-      return true;
     }
     return false;
   }, needle);
@@ -582,7 +578,7 @@ export async function checkScreenMatchesCore(
       settings,
       embedding,
       privacy,
-      groups: library.groups.map((g) => ({ id: g.id, name: g.name })),
+      groups: library.groups.map((g) => ({ id: g.id, name: g.name, parentId: g.parentId })),
       linkedIds: linked.map((lf) => ({
         id: lf.folderId,
         name: lf.path.split(/[\\/]/).filter(Boolean).at(-1) ?? lf.path,
@@ -683,7 +679,8 @@ export async function checkScreenMatchesCore(
       }
     }
     for (const g of snapshot.groups) {
-      if (!shownIds.has(g.id)) {
+      // The sidebar lists one flat level of top-level Folders (sidebarFolders.ts:79); subfolders stay inside All.
+      if (g.parentId === null && !shownIds.has(g.id)) {
         mismatches.push({
           area: "folder",
           detail: `core Folder ${g.id} (“${g.name}”) is missing from the sidebar`,

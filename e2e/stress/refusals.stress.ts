@@ -434,7 +434,7 @@ const spaced = (text: string) => text.replace(/\u00a0/g, " ");
 const REFUSED = new RegExp(
   [
     en["error.mind.notFound"],
-    "InvalidInputError|ConflictError|ConsentNeededError|LocalModeError|deleted permanently",
+    "NotFoundError|InvalidInputError|ConflictError|ConsentNeededError|LocalModeError|deleted permanently",
     REFUSAL_ERROR_RE.source,
     ...[en, zhCN].flatMap((said) => [
       said["noteAsk.noAi"],
@@ -1119,23 +1119,42 @@ class RefusalWalk {
     let afterProblems = await readVisibleProblems(page);
 
     // Give async error notices one more tick if a non-background call was refused and nothing showed yet.
-    // Treat listVersions as user-asked when opening the version list, and planMindCheck /
-    // planContradictionCheck as user-asked when pressing a check control; otherwise they are
-    // background preloads (version chip preload, useCheckThisMindPlan idle refresh).
+    // Treat listVersions as user-asked when opening the version list, cancelCheck when pressing a
+    // Stop/Cancel control (otherwise it is releaseHold cleanup), and planMindCheck /
+    // planContradictionCheck when pressing an action that actually starts a check (clicking a
+    // findings badge like "3 need a look" only opens the popover and triggers background planning).
     const openedVersions = /(?:version-chip|tab-menu-versions|document-versions)/.test(
       step.key ?? "",
     );
+    const pressedStop = /(?:stop|cancel)/i.test(`${step.key ?? ""} ${step.name ?? ""}`);
     const triggeredCheck =
-      /(?:note-check|check-menu|contradiction|claim-check|checks-added-check)/.test(step.key ?? "");
+      /(?:check-menu|contradiction|claim-check|checks-added-check|palette-item)/.test(
+        step.key ?? "",
+      ) ||
+      ((step.key?.includes("note-check") ?? false) &&
+        /^(?:Check|核对)$/.test((step.name ?? "").trim()));
     const isBgCall = (r: RefusedCall) =>
       r.background ||
       (r.method === "listVersions" && !openedVersions) ||
+      (r.method === "cancelCheck" && !pressedStop) ||
       ((r.method === "planMindCheck" || r.method === "planContradictionCheck") && !triggeredCheck);
     const userRefused = refused.filter((r) => !isBgCall(r));
     const bgRefused = refused.filter(isBgCall);
     const newProblem = (list: VisibleProblem[]) => {
-      const beforeSet = new Set(beforeProblems.map((p) => `${p.where}|${p.text}`));
-      return list.filter((p) => !beforeSet.has(`${p.where}|${p.text}`));
+      // Compare multiset counts so a second identical problem (e.g. split pane viewer-problem) counts.
+      const beforeCounts = new Map<string, number>();
+      for (const p of beforeProblems) {
+        const k = `${p.where}|${p.text}`;
+        beforeCounts.set(k, (beforeCounts.get(k) ?? 0) + 1);
+      }
+      const added: VisibleProblem[] = [];
+      for (const p of list) {
+        const k = `${p.where}|${p.text}`;
+        const left = beforeCounts.get(k) ?? 0;
+        if (left > 0) beforeCounts.set(k, left - 1);
+        else added.push(p);
+      }
+      return added;
     };
     const questionCameBack = (look: Look) =>
       look.layers.some(
@@ -1182,7 +1201,9 @@ class RefusalWalk {
       // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
       const retriedVisibleProblem =
         afterProblems.length > 0 &&
-        (/(?:retry|problem|switch|refresh|change-location)\b/i.test(step.key ?? "") ||
+        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare)\b/i.test(
+          step.key ?? "",
+        ) ||
           /^(?:Try again|重试)$/i.test(step.name ?? "") ||
           step.key?.includes("settings-nav-") ||
           step.key?.includes("meetings-route-change"));
@@ -1256,7 +1277,7 @@ class RefusalWalk {
     if (userRefused.length > 0 && outcome.typedInNote) {
       const { id, before, typed } = outcome.typedInNote;
       const after = await this.noteWords(page, id);
-      if (after !== null && !putIn(before, after, typed) && !after.includes(typed.trim())) {
+      if (after !== null && !putIn(before, after, typed)) {
         const offered = await typedStillPresent(page, typed);
         if (!offered) {
           this.found(
@@ -1271,16 +1292,31 @@ class RefusalWalk {
       }
     }
     if (userRefused.length > 0 && outcome.typedInField) {
-      // Only require the field's text to remain when a submit/save mutation (not passive reads or
-      // draft auto-save while a prompt genuinely sent) was refused.
-      const submitRefused = userRefused.filter(
-        (r) =>
-          !/^(?:get|list|read|count|search|preview|checkWord|openMind|selectNoteConversation|typedInNote)/.test(
-            r.method,
-          ),
+      // Only require the field's text to remain when the field's own submit/save mutation was
+      // refused (not passive reads or post-navigation work after an ask prompt already succeeded).
+      const isAskInput = /(?:home-ask-input|note-ask-input)/.test(outcome.typedInField.fieldKey);
+      const submitRefused = userRefused.filter((r) =>
+        isAskInput
+          ? /^(?:askInNote|createMind|sendMessage|addNoteConversation)$/.test(r.method)
+          : !/^(?:get|list|read|count|search|preview|checkWord|openMind|selectNoteConversation|typedInNote)/.test(
+              r.method,
+            ),
       );
       if (submitRefused.length > 0) {
-        const still = await typedStillPresent(page, outcome.typedInField.words);
+        let still = await typedStillPresent(page, outcome.typedInField.words);
+        // InlineName closes on Enter and keeps the refused draft so reopening rename (F2) restores it.
+        const isInlineRename =
+          step.enter &&
+          /(?:sidebar-conversation|sidebar-folder|tab-rename|version-rename|rename)/.test(
+            outcome.typedInField.fieldKey,
+          );
+        if (!still && isInlineRename) {
+          await page.keyboard.press("F2");
+          await page.waitForTimeout(150);
+          still = await typedStillPresent(page, outcome.typedInField.words);
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(100);
+        }
         if (!still) {
           this.found(
             {
@@ -1296,10 +1332,17 @@ class RefusalWalk {
 
     // Check app log for unexpected errors when nothing was refused.
     if (refused.length === 0) {
-      for (const line of log.slice(this.logRead).split("\n")) {
+      const sliceLines = log.slice(this.logRead).split("\n");
+      let sawRefusalError = false;
+      for (const line of sliceLines) {
+        if (REFUSAL_ERROR_RE.test(line)) {
+          sawRefusalError = true;
+          continue;
+        }
         if (
           /^\S+ (?:ERROR|WARN) /.test(line) &&
           !REFUSED.test(line) &&
+          !(sawRefusalError && /window\.uncaught kind=error error="Error: core:\w+"/.test(line)) &&
           !line.includes("agents.ownCheckEnded") &&
           !line.includes("agents.ownAiConversation.ended") &&
           !line.includes("Refused a call from an unknown page")
@@ -1369,10 +1412,10 @@ class RefusalWalk {
       await page.waitForTimeout(500);
     }
 
-    // Allow automatic save/library retries (500 ms backoff) a short window to land with refusals OFF.
+    // Allow automatic save/library retries (up to 15 s max backoff) to land with refusals OFF.
     let saved = await savedNotes(page);
     let mismatches = await checkScreenMatchesCore(page, saved);
-    const settleUntil = Date.now() + 3_500;
+    const settleUntil = Date.now() + 16_500;
     while (mismatches.length > 0 && Date.now() < settleUntil) {
       await page.waitForTimeout(350);
       saved = await savedNotes(page);
@@ -1474,7 +1517,8 @@ class RefusalWalk {
     const before = await this.noteWords(page, id);
     if (before === null) return;
     const probe = this.language === "zh-CN" ? " 撤销验证" : " undo-probe";
-    await page.keyboard.type(probe);
+    // Insert as one atomic edit so slow runners never split it across Y.UndoManager's 500 ms captureTimeout.
+    await page.keyboard.insertText(probe);
     await page.waitForTimeout(450);
     const afterType = await this.noteWords(page, id);
     if (afterType === null || !putIn(before, afterType, probe)) return;

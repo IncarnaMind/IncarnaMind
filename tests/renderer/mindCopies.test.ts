@@ -18,6 +18,10 @@ const bridge = vi.hoisted(() => ({
   calls: 0,
   droppedBefore: 0,
   droppedAfter: 0,
+  /** Optional custom interceptor for deterministic concurrency / close-race tests. */
+  intercept: null as
+    | ((mindId: string, update: Uint8Array, next: () => Promise<void>) => Promise<void>)
+    | null,
 }));
 
 const coreOf = () => {
@@ -32,15 +36,22 @@ vi.mock("../../src/renderer/src/core", () => ({
     closeMind: (mindId: string) => coreOf().closeMind(mindId),
     applyMindUpdate: async (mindId: string, update: Uint8Array) => {
       bridge.calls += 1;
+      const runCore = async () => {
+        try {
+          await coreOf().applyMindUpdate(mindId, update);
+        } catch (error) {
+          throw errorForWindow(error);
+        }
+      };
+      if (bridge.intercept) {
+        await bridge.intercept(mindId, update, runCore);
+        return;
+      }
       if (bridge.droppedBefore > 0) {
         bridge.droppedBefore -= 1;
         throw new Error("The message was lost.");
       }
-      try {
-        await coreOf().applyMindUpdate(mindId, update);
-      } catch (error) {
-        throw errorForWindow(error);
-      }
+      await runCore();
       if (bridge.droppedAfter > 0) {
         bridge.droppedAfter -= 1;
         throw new Error("The reply was lost.");
@@ -228,6 +239,89 @@ describe("A window's copy after a change the core couldn't take (#1119)", () => 
     expect(bridge.calls).toBe(callsAfterFailure);
     copy.closeCopy();
     copy.core.close();
+  });
+
+  test("a concurrent delta that succeeds after an earlier deletion fails does not clear recovery", async () => {
+    const dataDir = await createTempDataFolder();
+    let recovered = 0;
+    const copy = await openCopy(dataDir, {
+      onRecovered: () => {
+        recovered += 1;
+      },
+    });
+    copy.type(" ALPHA BETA");
+    await vi.waitFor(async () =>
+      expect(await copy.held()).toBe("<paragraph>BASE ALPHA BETA</paragraph>"),
+    );
+    bridge.calls = 0;
+
+    let failFirst!: (err: Error) => void;
+    let resolveSecond!: () => void;
+    let call = 0;
+    bridge.intercept = async (_id, _update, next) => {
+      call += 1;
+      if (call === 1) {
+        await new Promise<void>((_, reject) => {
+          failFirst = reject;
+        });
+      }
+      if (call === 2) {
+        await new Promise<void>((resolve) => {
+          resolveSecond = resolve;
+        });
+        await next();
+        return;
+      }
+      await next();
+    };
+    try {
+      // Two concurrent deletion deltas dispatched before either settles.
+      copy.erase(5); // deletes " BETA"
+      copy.erase(6); // deletes " ALPHA"
+      await vi.waitFor(() => expect(call).toBe(2));
+
+      // First deletion fails, then second delta succeeds without carrying the first deletion.
+      failFirst(new Error("database is locked"));
+      await vi.waitFor(() => expect(copy.failures).toHaveLength(1));
+      resolveSecond();
+
+      // Recovery must remain active until a covering whole-copy retry lands.
+      await vi.waitFor(async () => expect(await copy.held()).toBe("<paragraph>BASE</paragraph>"), {
+        timeout: 3_000,
+      });
+      expect(recovered).toBe(1);
+    } finally {
+      bridge.intercept = null;
+      copy.closeCopy();
+      copy.core.close();
+    }
+  });
+
+  test("an in-flight save rejection arriving after close does not leave the Mind stuck behind", async () => {
+    const dataDir = await createTempDataFolder();
+    const copy = await openCopy(dataDir);
+    let rejectPending!: (err: Error) => void;
+    let call = 0;
+    bridge.intercept = async (_id, _update, next) => {
+      call += 1;
+      if (call === 1) {
+        await new Promise<void>((_, reject) => {
+          rejectPending = reject;
+        });
+      }
+      await next();
+    };
+    try {
+      copy.type(" PENDING");
+      await vi.waitFor(() => expect(call).toBe(1));
+      copy.closeCopy();
+      rejectPending(new Error("database is locked"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(await flushMindUpdates(copy.mindId)).toBe(true);
+    } finally {
+      bridge.intercept = null;
+      copy.core.close();
+    }
   });
 
   // protects=a throwing beforeApply hook logs a warning and still applies live and deferred mind.update packets (#3839); fails_when=an exception in beforeApply drops core updates or strands queued updates
