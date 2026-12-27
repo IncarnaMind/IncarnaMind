@@ -5,6 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
+import { getSchema } from "@tiptap/core";
+import { Slice } from "@tiptap/pm/model";
 import { describe, expect, it } from "vitest";
 import type { Pictures } from "../../src/core/adapters";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
@@ -12,20 +14,26 @@ import {
   ALL_SHARED_ID,
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
+  CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
   DOCUMENT_CHIP_NODE,
   type Document,
+  FOOTNOTE_NODE,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
+import { readRecord } from "../../src/core/checkRecord/read";
 import { createWallGate } from "../../src/core/checkRecord/wallGate";
 import { replaceWalledCharts, withholdWalledTextFigures } from "../../src/core/exports/chartWall";
 import { readBlocks } from "../../src/core/mindText";
+import { sanitizeCopiedSlice } from "../../src/renderer/src/editor/copySanitizer";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
+import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { type Agent, setupCoreWithFiles, waitTurnEnded } from "../helpers/conversationFiles";
@@ -1539,4 +1547,695 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
       core.close();
     }
   });
+
+  const createExportWorld = async (language: "en" | "zh-CN") => {
+    const dataDir = await createTempDataFolder();
+    const outDir = await createTempDataFolder();
+    const { printed, printer } = fakePrinter();
+    const pictures: Pictures = { png: async () => PNG };
+    const core = await startCore(dataDir, { printer, pictures });
+    await core.setOutputLocation(outDir);
+    await core.updateSettings({ user: { language } });
+    const sources = await createSourceFolder();
+    const [secret, open] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Secret Merger Ledger.md", "Figure 987654."),
+      await writeSourceFile(sources, "Berth Plan.md", "Figure 123456. Open report confirms."),
+    ]);
+    if (!secret || !open) throw new Error("missing Documents");
+    const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+    await core.assignDocumentGroup(secret.id, vault.id);
+    const createNote = async (title: string, folderId: string | null, content: JSONContent[]) => {
+      const mind = await core.createMind({ title, ...(folderId ? { folderId } : {}) });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, content);
+      await client.settled();
+      return { mind, client };
+    };
+    return { core, vault, secret, open, printed, createNote };
+  };
+
+  it.each(["en", "zh-CN"] as const)(
+    "withholds walled charts and Analysis tables across every column and sheet of the Figure schedule workbook (%s)",
+    async (language) => {
+      const { core, vault, secret, open, createNote } = await createExportWorld(language);
+      try {
+        const label = language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
+        const secretCite = citationFor(secret, "Merger price was $987,654.");
+        const openCite = citationFor(open, "Open price was $123,456.");
+        const runId = randomUUID();
+        const binding = { id: runId, table: { result: "summary" } };
+        const analysisTableId = randomUUID();
+        const runs: RetainedFigureAnalysis[] = [
+          {
+            id: runId,
+            language: "python",
+            title: "Vault Breakdown",
+            code: "return 1",
+            codeSha256: "a".repeat(64),
+            ranAt: "2026-10-12T14:00:00.000Z",
+            inputs: [
+              {
+                kind: "range",
+                name: "ledger",
+                sha256: "b".repeat(64),
+                range: "A1:B2",
+                rows: 1,
+                columns: 2,
+                rowCount: 1,
+                cut: false,
+                citation: secretCite,
+              },
+            ],
+            versions: null,
+            values: [],
+            tables: [
+              {
+                key: binding.table,
+                label: "Quarterly VaultSummaryCol",
+                table: {
+                  columns: ["Item", "VaultSummaryCol"],
+                  rows: [["Total", 654321]],
+                  rowCount: 1,
+                  columnCount: 2,
+                },
+                columns: [],
+              },
+            ],
+          },
+        ];
+
+        const openChart: JSONContent = {
+          type: CHART_NODE,
+          attrs: {
+            id: randomUUID(),
+            kind: "bar",
+            title: "Open Exposure Chart",
+            drawn: null,
+            source: { kind: "figures" },
+            data: {
+              labelHeading: "Item",
+              series: ["OpenSeries"],
+              cutFrom: null,
+              cutRows: [],
+              rows: [
+                {
+                  label: "OpenRow",
+                  values: [
+                    {
+                      shown: "$123,456",
+                      value: 123456,
+                      unit: { kind: "currency", code: "USD" },
+                      scale: 1,
+                      citation: openCite,
+                      from: { kind: "text", line: 0 },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+
+        const makeNote = async (title: string, folderId: string | null) => {
+          const built = await createNote(title, folderId, [
+            walledChartNode(secret, open),
+            openChart,
+            {
+              type: "table",
+              attrs: { id: analysisTableId, [ANALYSIS_TABLE_ATTRIBUTE]: binding },
+              content: [
+                {
+                  type: "tableRow",
+                  content: [
+                    { type: "tableHeader", content: [paragraph(text("Item"))] },
+                    { type: "tableHeader", content: [paragraph(text("VaultSummaryCol"))] },
+                  ],
+                },
+                {
+                  type: "tableRow",
+                  content: [
+                    { type: "tableCell", content: [paragraph(text("Total"))] },
+                    { type: "tableCell", content: [paragraph(text("654,321"))] },
+                  ],
+                },
+              ],
+            },
+            paragraph(text("Open calculated figure: "), figureFrom(open, "420", 420), text(".")),
+          ]);
+          installFigureRuns(built.client.doc, runs);
+          await built.client.settled();
+          return built;
+        };
+
+        const xlsxXml = async (mindId: string) => {
+          const saved = await core.saveFigureScheduleExport(mindId);
+          expect(saved.status).toBe("saved");
+          if (saved.status !== "saved") return "";
+          const bytes = await readFile(saved.file.path);
+          await rm(saved.file.path, { force: true });
+          const parts = unzip(bytes);
+          return [...parts.entries()]
+            .filter(([name]) => name.endsWith(".xml") || name.endsWith(".rels"))
+            .map(([name, data]) => `--- ${name} ---\n${data.toString("utf8")}`)
+            .join("\n");
+        };
+
+        const openNote = await makeNote("Open Schedule Note", null);
+        const insideNote = await makeNote("Inside Schedule Note", vault.id);
+
+        // Wall OFF: all figures, labels, and titles appear.
+        const unwallXml = await xlsxXml(openNote.mind.id);
+        expect(unwallXml).toContain("987,654");
+        expect(unwallXml).toContain("Vault Exposure");
+        expect(unwallXml).toContain("Quarterly VaultSummaryCol");
+        expect(unwallXml).toContain("123,456");
+        expect(unwallXml).toContain("OpenRow");
+
+        // Turn wall ON.
+        await core.updateLibraryGroup(vault.id, {
+          name: vault.name,
+          description: "",
+          keepInside: true,
+        });
+
+        // Outside the wall: walled chart & walled Analysis table are withheld in every column & sheet.
+        const walledXml = await xlsxXml(openNote.mind.id);
+        expect(walledXml).toContain(label);
+        expect(walledXml).not.toContain("987,654");
+        expect(walledXml).not.toContain("987654");
+        expect(walledXml).not.toContain("Vault Exposure");
+        expect(walledXml).not.toContain("VaultSummaryCol");
+        expect(walledXml).not.toContain("654,321");
+        expect(walledXml).not.toContain("654321");
+        expect(walledXml).not.toContain("Secret Merger Ledger");
+        expect(walledXml).not.toContain("Vault");
+        // Open chart and open calculated figure stay intact.
+        expect(walledXml).toContain("123,456");
+        expect(walledXml).toContain("OpenRow");
+        expect(walledXml).toContain("420");
+
+        // Inside the wall: nothing withheld.
+        const insideXml = await xlsxXml(insideNote.mind.id);
+        expect(insideXml).toContain("987,654");
+        expect(insideXml).toContain("Vault Exposure");
+        expect(insideXml).toContain("Quarterly VaultSummaryCol");
+        expect(insideXml).not.toContain(label);
+      } finally {
+        core.close();
+      }
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)(
+    "withholds walled workbook text figures in check records (CSV, PDF, not-checked lines, table cells, footnotes, and stored mark text) while keeping numeric calculated figures (%s)",
+    async (language) => {
+      const { core, vault, secret, open, printed, createNote } = await createExportWorld(language);
+      try {
+        const label = language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
+        const secretText =
+          language === "zh-CN" ? "机密附加条款九一四" : "Confidential Side-Letter Clause 914";
+        const openText = language === "zh-CN" ? "公开标准条款一八" : "Public Standard Clause 18";
+        const openCite = citationFor(open, "Open report confirms public standard.");
+        const secretCite = citationFor(secret, secretText);
+
+        const wbTextNode = (doc: Document, cellText: string): JSONContent => ({
+          type: CALCULATED_FIGURE_NODE,
+          attrs: {
+            id: randomUUID(),
+            analysisId: null,
+            figure: {
+              label: "Clause text",
+              formula: "",
+              inputs: [],
+              value: cellText,
+              unit: { kind: "plain" },
+              approximate: false,
+              shown: cellText,
+              show: { language, as: null, decimals: null, scale: null },
+              literals: [],
+              engine: FORMULA_VERSION,
+              written: null,
+              workbook: {
+                cell: {
+                  sheet: "LedgerSheet",
+                  ref: "C4",
+                  label: "Clause",
+                  formula: "IF(B4>0, C2, C3)",
+                  value: cellText,
+                  input: null,
+                },
+                steps: [],
+                formulaCells: 1,
+                moreInputs: 0,
+                saved: cellText,
+                savedShown: cellText,
+                text: {
+                  value: cellText,
+                  citation: {
+                    ...citationFor(doc, cellText),
+                    location: { kind: "rows", sheet: "LedgerSheet", from: 4, to: 4 },
+                  },
+                },
+                changes: [],
+                kept: [],
+                engine: 1,
+              },
+            },
+          },
+        });
+
+        const makeMark = (
+          id: string,
+          storedText: string,
+          extra: Partial<ClaimCheckAttributes> = {},
+        ): ClaimCheckAttributes => ({
+          id,
+          request: `req-${id}`,
+          action: "check-against-documents",
+          providerId: "scripted",
+          modelId: "scripted",
+          agent: null,
+          state: "supported",
+          reason: null,
+          detail: null,
+          text: storedText,
+          evidence: openCite,
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: null, widened: true },
+          versions: [{ documentId: open.id, contentHash: open.contentHash ?? "h" }],
+          excluded: [],
+          checkedAt: "2026-10-12T14:30:00.000Z",
+          ...extra,
+        });
+
+        const midMark = makeMark("chk-wb-mid", `Middle clause: ${secretText} applies.`);
+        const endMark = makeMark("chk-wb-end", `Trailing clause: ${secretText}`);
+        const makePart = (
+          start: number,
+          end: number,
+          verdict: "supported" | "not-checked",
+          evidence: ReturnType<typeof citationFor>[],
+          reason: "kept-inside" | null = null,
+          detail: string | null = null,
+        ) => ({
+          span: { start, end },
+          verdict,
+          evidence,
+          says: null,
+          reason,
+          detail,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          kind: "fact" as const,
+          versions: [],
+          excluded: [],
+          providerId: "scripted",
+          modelId: "scripted",
+          agent: null,
+          checkedAt: "2026-10-12T14:30:00.000Z",
+        });
+        const stalePartsMark = makeMark(
+          "chk-wb-stale",
+          `Stored mark wording: ${secretText} and open facts.`,
+          {
+            parts: [
+              makePart(0, `Stored mark wording: ${secretText}`.length, "supported", [secretCite]),
+              makePart(
+                `Stored mark wording: ${secretText} `.length,
+                `Stored mark wording: ${secretText} and open facts.`.length,
+                "supported",
+                [openCite],
+              ),
+            ],
+          },
+        );
+        const tableMark = makeMark("chk-wb-cell", `Cell clause: ${secretText}.`);
+        const footMark = makeMark("chk-wb-foot", `Footnote clause: ${secretText}.`, {
+          judgedWith: { footnote: "1" },
+        });
+        const partsLiveText = `Parts clause: ${secretText} and open facts.`;
+        const livePartsMark = makeMark("chk-wb-parts-live", partsLiveText, {
+          parts: [
+            makePart(0, `Parts clause: ${secretText}`.length, "supported", [secretCite]),
+            makePart(`Parts clause: ${secretText} `.length, partsLiveText.length, "supported", [
+              openCite,
+            ]),
+          ],
+        });
+        const numMark = makeMark("chk-wb-num", "Numeric total is 1,310,999.");
+        const openWbMark = makeMark("chk-wb-open", `Open clause: ${openText}.`);
+
+        const makeNote = async (title: string, folderId: string | null) =>
+          createNote(title, folderId, [
+            // Checked sentence with walled workbook text figure in the middle
+            paragraph(
+              text("Middle clause: ", [{ type: CLAIM_CHECK_MARK, attrs: midMark }]),
+              wbTextNode(secret, secretText),
+              text(" applies.", [{ type: CLAIM_CHECK_MARK, attrs: midMark }]),
+            ),
+            // Checked sentence with walled workbook text figure at the very end (past the text mark)
+            paragraph(
+              text("Trailing clause: ", [{ type: CLAIM_CHECK_MARK, attrs: endMark }]),
+              wbTextNode(secret, secretText),
+            ),
+            // Checked sentence whose mark has stale stored check.text and parts
+            paragraph(
+              text("Edited clause: ", [{ type: CLAIM_CHECK_MARK, attrs: stalePartsMark }]),
+              wbTextNode(secret, secretText),
+              text(" now updated.", [{ type: CLAIM_CHECK_MARK, attrs: stalePartsMark }]),
+            ),
+            // Checked sentence whose mark has live parts
+            paragraph(
+              text("Parts clause: ", [{ type: CLAIM_CHECK_MARK, attrs: livePartsMark }]),
+              wbTextNode(secret, secretText),
+              text(" and open facts.", [{ type: CLAIM_CHECK_MARK, attrs: livePartsMark }]),
+            ),
+            // Not-checked sentence holding a walled workbook text figure (read.ts:935)
+            paragraph(text("Unchecked clause: "), wbTextNode(secret, secretText), text(".")),
+            // Sentence holding both an open Citation and a walled workbook text figure (citationsIn)
+            paragraph(text("Cited clause: "), wbTextNode(secret, secretText), text(" confirmed."), {
+              type: CITATION_NODE,
+              attrs: openCite,
+            }),
+            // Table cell (checked and unchecked) holding a walled workbook text figure
+            {
+              type: "table",
+              attrs: { id: randomUUID() },
+              content: [
+                {
+                  type: "tableRow",
+                  content: [
+                    {
+                      type: "tableCell",
+                      content: [
+                        paragraph(
+                          text("Cell clause: ", [{ type: CLAIM_CHECK_MARK, attrs: tableMark }]),
+                          wbTextNode(secret, secretText),
+                          text(".", [{ type: CLAIM_CHECK_MARK, attrs: tableMark }]),
+                        ),
+                      ],
+                    },
+                    {
+                      type: "tableCell",
+                      content: [
+                        paragraph(
+                          text("Unchecked cell: "),
+                          wbTextNode(secret, secretText),
+                          text("."),
+                        ),
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+            // Footnote holding a walled workbook text figure (checked and with open Citation)
+            paragraph(text("Host sentence with footnote."), {
+              type: FOOTNOTE_NODE,
+              attrs: { id: randomUUID() },
+              content: [
+                text("Footnote clause: ", [{ type: CLAIM_CHECK_MARK, attrs: footMark }]),
+                wbTextNode(secret, secretText),
+                text(".", [{ type: CLAIM_CHECK_MARK, attrs: footMark }]),
+                { type: CITATION_NODE, attrs: openCite },
+              ],
+            }),
+            // Numeric calculated figure backed by secret Document MUST stay (#4059)
+            paragraph(
+              text("Numeric total is ", [{ type: CLAIM_CHECK_MARK, attrs: numMark }]),
+              figureFrom(secret, "1,310,999", 1310999),
+              text(".", [{ type: CLAIM_CHECK_MARK, attrs: numMark }]),
+            ),
+            // Open workbook text figure MUST stay
+            paragraph(
+              text("Open clause: ", [{ type: CLAIM_CHECK_MARK, attrs: openWbMark }]),
+              wbTextNode(open, openText),
+              text(".", [{ type: CLAIM_CHECK_MARK, attrs: openWbMark }]),
+            ),
+          ]);
+
+        const readCheckRecord = async (mindId: string) => {
+          printed.length = 0;
+          const saved = await core.saveCheckRecord(mindId);
+          expect(saved.status).toBe("saved");
+          const pdf = `${printed.at(-1)?.body ?? ""}\n${(printed.at(-1)?.notes ?? []).join("\n")}`;
+          let csv = "";
+          if (saved.status === "saved") {
+            const csvPath = saved.file.path.replace(/\.pdf$/i, ".csv");
+            csv = await readFile(csvPath, "utf8");
+            await rm(saved.file.path, { force: true });
+            await rm(csvPath, { force: true });
+          }
+          return { pdf, csv };
+        };
+
+        const openNote = await makeNote("Open Record WB Text", null);
+        const insideNote = await makeNote("Inside Record WB Text", vault.id);
+
+        // Wall OFF: walled workbook text figure stays visible.
+        const unwall = await readCheckRecord(openNote.mind.id);
+        expect(unwall.csv).toContain(secretText);
+        expect(unwall.pdf).toContain(secretText);
+
+        // Turn wall ON.
+        await core.updateLibraryGroup(vault.id, {
+          name: vault.name,
+          description: "",
+          keepInside: true,
+        });
+
+        // Outside the wall: secret workbook text is absent from both CSV and PDF everywhere;
+        // calculated numeric figure (1,310,999) and open workbook text stay.
+        const walled = await readCheckRecord(openNote.mind.id);
+        expect(walled.csv).toContain(label);
+        expect(walled.pdf).toContain(label);
+        expect(walled.csv).not.toContain(secretText);
+        expect(walled.pdf).not.toContain(secretText);
+        expect(walled.csv).not.toContain("Secret Merger Ledger");
+        expect(walled.pdf).not.toContain("Secret Merger Ledger");
+        expect(walled.csv).not.toContain("Vault");
+        expect(walled.pdf).not.toContain("Vault");
+        expect(walled.csv).toContain("1,310,999");
+        expect(walled.pdf).toContain("1,310,999");
+        expect(walled.csv).toContain(openText);
+        expect(walled.pdf).toContain(openText);
+
+        // Not-checked lines (read.ts:935) also replace walled workbook text figures.
+        const rawRead = readRecord({
+          fragment: openNote.client.blocks,
+          documents: [secret, open],
+          kept: [],
+          folderId: null,
+          title: openNote.mind.title,
+          libraryVersion: null,
+          language,
+          t: (key, params) => translate(language, key, params),
+          model: () => ({ name: "scripted", place: { kind: "this-computer" as const } }),
+          readQuote: (attrs) => attrs.quote ?? null,
+          personId: null,
+          keptInside: (id) => (id === secret.id ? "Vault" : null),
+          hasWall: true,
+        });
+        expect(JSON.stringify(rawRead)).not.toContain(secretText);
+        expect(JSON.stringify(rawRead.unlisted)).not.toContain(secretText);
+        expect(rawRead.notChecked).toBeGreaterThanOrEqual(2);
+
+        // Inside the wall: nothing withheld.
+        const inside = await readCheckRecord(insideNote.mind.id);
+        expect(inside.csv).toContain(secretText);
+        expect(inside.pdf).toContain(secretText);
+        expect(inside.csv).not.toContain(label);
+      } finally {
+        core.close();
+      }
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)(
+    "never names a kept-inside Folder in sent check records for kept-inside sentence or part marks, even when the wall is off, while preserving agent wording under reach (%s)",
+    async (language) => {
+      const { core, vault, open, printed, createNote } = await createExportWorld(language);
+      try {
+        const label = language === "zh-CN" ? "仅在所在文件夹内使用" : "Kept inside its Folder";
+        const openCite = citationFor(open, "Open report confirms public standard.");
+        const secretFolderName = "Vault";
+        const keptSentenceMark: ClaimCheckAttributes = {
+          id: "chk-kept-inside-sentence",
+          request: "req-kept-inside-1",
+          action: "check-against-documents",
+          providerId: "scripted",
+          modelId: "scripted",
+          agent: null,
+          state: "not-checked",
+          reason: "kept-inside",
+          detail: secretFolderName,
+          text: "Sentence backed by a walled source.",
+          evidence: null,
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: null, widened: true },
+          versions: [],
+          excluded: [],
+          checkedAt: "2026-10-12T14:30:00.000Z",
+        };
+        const keptPartText = "Open fact confirmed and walled part not checked.";
+        const keptPartMark: ClaimCheckAttributes = {
+          id: "chk-kept-inside-part",
+          request: "req-kept-inside-2",
+          action: "check-against-documents",
+          providerId: "scripted",
+          modelId: "scripted",
+          agent: null,
+          state: "unsupported",
+          reason: null,
+          detail: null,
+          text: keptPartText,
+          evidence: null,
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: null, widened: true },
+          versions: [{ documentId: open.id, contentHash: open.contentHash ?? "h" }],
+          excluded: [],
+          parts: [
+            {
+              span: { start: 0, end: 19 },
+              verdict: "supported",
+              evidence: [openCite],
+              says: null,
+              reason: null,
+              detail: null,
+              unsupported: null,
+              calculation: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              kind: "fact" as const,
+              versions: [],
+              excluded: [],
+              providerId: "scripted",
+              modelId: "scripted",
+              agent: null,
+              checkedAt: "2026-10-12T14:30:00.000Z",
+            },
+            {
+              span: { start: 20, end: keptPartText.length },
+              verdict: "not-checked",
+              evidence: [],
+              says: null,
+              reason: "kept-inside",
+              detail: secretFolderName,
+              unsupported: null,
+              calculation: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              kind: "fact" as const,
+              versions: [],
+              excluded: [],
+              providerId: "scripted",
+              modelId: "scripted",
+              agent: null,
+              checkedAt: "2026-10-12T14:30:00.000Z",
+            },
+          ],
+          checkedAt: "2026-10-12T14:30:00.000Z",
+        };
+        const openNote = await createNote("Open Kept Reason Note", null, [
+          paragraph(
+            text("Sentence backed by a walled source.", [
+              { type: CLAIM_CHECK_MARK, attrs: keptSentenceMark },
+            ]),
+          ),
+          paragraph(text(keptPartText, [{ type: CLAIM_CHECK_MARK, attrs: keptPartMark }])),
+        ]);
+
+        const readSent = async () => {
+          printed.length = 0;
+          const saved = await core.saveCheckRecord(openNote.mind.id);
+          expect(saved.status).toBe("saved");
+          const pdf = `${printed.at(-1)?.body ?? ""}\n${(printed.at(-1)?.notes ?? []).join("\n")}`;
+          let csv = "";
+          if (saved.status === "saved") {
+            const csvPath = saved.file.path.replace(/\.pdf$/i, ".csv");
+            csv = await readFile(csvPath, "utf8");
+            await rm(saved.file.path, { force: true });
+            await rm(csvPath, { force: true });
+          }
+          return { pdf, csv };
+        };
+
+        // Even with the wall currently OFF (stale mark from an earlier wall), sent record and
+        // copied ProseMirror slice must never name Vault.
+        const offSent = await readSent();
+        expect(offSent.csv).toContain(label);
+        expect(offSent.pdf).toContain(label);
+        expect(offSent.csv).not.toContain(secretFolderName);
+        expect(offSent.pdf).not.toContain(secretFolderName);
+        const schema = getSchema(noteExtensions());
+        const pmDoc = schema.nodeFromJSON(readMind(openNote.client).toJSON());
+        const noWallGate = createWallGate({
+          documents: [{ id: open.id, name: open.name, contentHash: open.contentHash ?? "h" }],
+          keptInside: null,
+          hasWall: false,
+        });
+        const offCopy = sanitizeCopiedSlice(new Slice(pmDoc.content, 0, 0), {
+          schema,
+          gate: noWallGate,
+          libraryLoaded: true,
+          documents: [{ id: open.id, name: open.name, contentHash: open.contentHash ?? "h" }],
+          walledFolderIds: new Set(),
+          language,
+          figureRuns: () => [],
+          sourceDoc: pmDoc,
+          selection: { from: 0, to: pmDoc.content.size },
+        });
+        expect(JSON.stringify(offCopy.content.toJSON())).not.toContain(secretFolderName);
+
+        // With the wall ON: same guarantee.
+        await core.updateLibraryGroup(vault.id, {
+          name: vault.name,
+          description: "",
+          keepInside: true,
+        });
+        const onSent = await readSent();
+        expect(onSent.csv).toContain(label);
+        expect(onSent.pdf).toContain(label);
+        expect(onSent.csv).not.toContain(secretFolderName);
+        expect(onSent.pdf).not.toContain(secretFolderName);
+
+        // With reach set (connected AI): agents.check.reasonKeptInside stays, never the Folder name.
+        const reachRead = readRecord({
+          fragment: openNote.client.blocks,
+          documents: [open],
+          kept: [],
+          folderId: null,
+          title: openNote.mind.title,
+          libraryVersion: null,
+          language,
+          t: (key, params) => translate(language, key, params),
+          model: () => ({ name: "scripted", place: { kind: "this-computer" as const } }),
+          readQuote: (attrs) => attrs.quote ?? null,
+          personId: null,
+          reach: new Set([open.id]),
+          keptInside: () => null,
+          hasWall: true,
+        });
+        const agentReason = translate(language, "agents.check.reasonKeptInside");
+        expect(JSON.stringify(reachRead.sentences)).toContain(agentReason);
+        expect(JSON.stringify(reachRead.sentences)).not.toContain(secretFolderName);
+      } finally {
+        core.close();
+      }
+    },
+  );
 });

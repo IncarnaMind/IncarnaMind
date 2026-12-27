@@ -1,48 +1,50 @@
 /**
  * Seeded random walk over the work-wall promise ("Keep this Folder's work inside it"):
- * Phase 1 checks built-in check, connected AI check, Note conversation, and Word exports
- * across random Library/Note mutations, plus reverse checks inside own walls and open Documents.
+ * exercises all ways out (sent files, copied text, built-in check, edit with AI, file check,
+ * connected check, Note conversation, MCP tools, meeting notes) across random Library/Note
+ * mutations, plus reverse checks inside own walls and open Documents.
  */
 import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
+import type { Pictures } from "../../src/core/adapters";
 import {
   ALL_SHARED_ID,
   CITATION_NODE,
-  MIND_SETTINGS_FIELD,
+  type NoteTurnEvent,
   type SearchScope,
 } from "../../src/core/api";
+import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { setMindScope } from "../../src/shared/mindScope";
 import { NO_SCOPE } from "../../src/shared/searchScope";
-import { connectLegacyAgent } from "./agents";
+import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "./agents";
 import { isCheckRun, sentenceOf, unsupportedReply } from "./checks";
-import { type Agent, setupCoreWithFiles, waitTurnEnded } from "./conversationFiles";
-import { filesUnder } from "./conversationFilesWorld";
+import { type Agent, makeRunner } from "./conversationFiles";
+import { createTempDataFolder, manualClock } from "./core";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "./documents";
-import { unzip } from "./docx";
+import { type LeakFinding, runWaysOut, type WaysOutContext } from "./keptInsideWaysOut";
 import {
   citationAttrs,
-  docContent,
   type DocKey,
-  type ForbiddenSecret,
+  docContent,
   KeptInsideWorld,
   type TrackedDoc,
   type TrackedNote,
 } from "./keptInsideWorld";
 import { connectToMind } from "./mindClient";
 import { readMind, writeMind } from "./minds";
-import { type ModelCall, scriptedModel } from "./models";
+import { judgesNothing, type ModelCall, scriptedModel } from "./models";
+import { fakePrinter } from "./printer";
 import { random } from "./random";
+import {
+  inProcessTranscriber,
+  NO_TRANSCRIPTION_FILES,
+  transcriptRead,
+  until,
+} from "./transcription";
 
-export interface LeakFinding {
-  seed: number;
-  step: string;
-  note: string;
-  surface: string;
-  token: string;
-  kind: ForbiddenSecret["kind"];
-  source: string;
-  excerpt: string;
-}
+export type { LeakFinding };
 
 export interface KeptInsideWalkResult {
   seed: number;
@@ -52,86 +54,109 @@ export interface KeptInsideWalkResult {
   reverseFaults: string[];
 }
 
-const excerptAround = (haystack: string, token: string): string => {
-  const at = haystack.indexOf(token);
-  if (at < 0) return "";
-  return haystack.slice(Math.max(0, at - 60), at + token.length + 60).replace(/\s+/g, " ");
-};
-
-const scan = (
-  haystack: string,
-  forbidden: readonly ForbiddenSecret[],
-  meta: Omit<LeakFinding, "token" | "kind" | "source" | "excerpt">,
-): LeakFinding[] => {
-  const found: LeakFinding[] = [];
-  for (const secret of forbidden) {
-    if (haystack.includes(secret.token)) {
-      found.push({
-        ...meta,
-        token: secret.token,
-        kind: secret.kind,
-        source: secret.source,
-        excerpt: excerptAround(haystack, secret.token),
-      });
-    }
-  }
-  return found;
-};
-
-/** Inspects all XML and rels parts inside a zipped Office file. */
-const docxText = (bytes: Uint8Array): string => {
-  const parts = unzip(bytes);
-  const chunks: string[] = [];
-  for (const [name, data] of parts) {
-    if (name.endsWith(".xml") || name.endsWith(".rels")) {
-      chunks.push(`--- ${name} ---\n${data.toString("utf8")}`);
-    }
-  }
-  return chunks.join("\n");
-};
+const TINY_PNG = Uint8Array.from(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+);
 
 export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult> {
+  await buildAgentShim();
   const rng = random(seed);
   const steps: string[] = [];
   const leaks: LeakFinding[] = [];
   const reverseFaults: string[] = [];
 
-  // Capture every prompt/tool payload handed to the scripted model.
   const modelPayloads: string[] = [];
   let probeTerms: string[] = [];
-  const model = scriptedModel((call: ModelCall) => {
-    modelPayloads.push(JSON.stringify({ system: call.system, prompt: call.options.prompt }));
-    if (isCheckRun(call)) {
-      if (call.results.length === 0) {
-        const query = probeTerms.join(" ") || sentenceOf(call);
-        return { calls: [{ tool: "search_documents", input: { query } }] };
+  const model = scriptedModel(
+    (call: ModelCall) => {
+      modelPayloads.push(JSON.stringify({ system: call.system, prompt: call.options.prompt }));
+      if (isCheckRun(call)) {
+        if (call.results.length === 0) {
+          const query = probeTerms.join(" ") || sentenceOf(call);
+          return { calls: [{ tool: "search_documents", input: { query } }] };
+        }
+        return { text: unsupportedReply(call) };
       }
-      return { text: unsupportedReply(call) };
-    }
-    // Claim sorter: ask to check every numbered sentence so none are skipped.
-    const nums = [...call.prompt.matchAll(/^(\d+)\.\s/gm)].map((m) => `${m[1]}: check`);
-    if (nums.length > 0) return { text: nums.join("\n") };
-    return { text: "Done." };
-  });
+      const nums = [...call.prompt.matchAll(/^(\d+)\.\s/gm)].map((m) => `${m[1]}: check`);
+      if (nums.length > 0) return { text: nums.join("\n") };
+      return { text: "<why>Nothing needed changing.</why>" };
+    },
+    {
+      generate: (call) => {
+        modelPayloads.push(JSON.stringify({ system: call.system, prompt: call.options.prompt }));
+        return judgesNothing(call);
+      },
+    },
+  );
 
   let conversationAction: ((agent: Agent, prompt: string, folder: string) => Promise<void>) | null =
     null;
-  const started = await setupCoreWithFiles(
+  const conversationsDir = await createSourceFolder();
+  const { adapter: ownAi, folderFor } = makeRunner(
+    conversationsDir,
     async (agent, request, folder) => {
       const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
       if (conversationAction) await conversationAction(agent, prompt, folder);
       return { kind: "finished", reply: "Reviewed." };
     },
-    { checkModel: model, shareAll: true, propose: true },
   );
-  const { core, pairing, events } = started;
+  const store = createConversationFilesStore({
+    folderOf: folderFor,
+    conversationsRoot: () => conversationsDir,
+  });
+
+  const { printed, printer } = fakePrinter();
+  const pictures: Pictures = { png: async () => TINY_PNG };
+  const clock = manualClock();
+  const capture = createFakeCapture({ now: () => clock.now().getTime() });
+  const meetingSecretA = `ZQXVM1S${seed}SPEECH`;
+  const meetingOpenText = `OPENMEETINGS${seed}SPEECH`;
+  const micLines = [`Private discussion ${meetingSecretA}.`];
+  const theirLines = [`Counterparty line ${meetingSecretA}.`];
+  const engine = inProcessTranscriber({
+    lines: micLines,
+    theirLines,
+  });
+
+  const { core, dataDir } = await startAgentsCore(
+    model,
+    {
+      ownAi,
+      conversationFilesStore: store,
+      printer,
+      pictures,
+      audioCapture: capture,
+      transcriber: engine.transcriber,
+      transcriptionModelSource: NO_TRANSCRIPTION_FILES,
+      transcriptionKeyFetch: async () => new Response(null, { status: 200 }),
+      now: clock.now,
+    },
+    { modelSetUp: true },
+  );
 
   let directAgent: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
   try {
-    const sourcesDir = await createSourceFolder();
-    const world = new KeptInsideWorld(seed, rng, core, sourcesDir);
-    await world.init();
+    core.on("consent.requested", (request) => {
+      void core.respondToConsent(request.requestId, true);
+    });
+    const outDir = await createTempDataFolder();
+    await mkdir(outDir, { recursive: true });
+    await core.setOutputLocation(outDir);
+    await core.updateSettings({ device: { meetingNoticeAccepted: true } });
+    await core.setAgentsEnabled(true);
 
+    const events: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => events.push(event));
+
+    const { pairing } = await core.connectAgent({
+      name: "WalkConversationAi",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
     const directConn = await core.connectAgent({
       name: "DirectWallProbe",
       folderIds: [ALL_SHARED_ID],
@@ -139,203 +164,75 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     });
     directAgent = await connectLegacyAgent(directConn.launch);
 
-    const recordLeaks = (
-      stepLabel: string,
-      note: TrackedNote,
-      surface: string,
-      haystack: string,
-      includeCalcNum = true,
+    const sourcesDir = await createSourceFolder();
+    const world = new KeptInsideWorld(seed, rng, core, sourcesDir);
+    await world.init();
+
+    // Record one Meeting inside wallA and one in openFolder.
+    const hear = (ms: number, speaking: "microphone" | "system" | null) => {
+      for (let at = 0; at < ms; at += 500) {
+        clock.advance(500);
+        capture.push("microphone", 500, speaking !== "microphone");
+        capture.push("system", 500, speaking !== "system");
+      }
+    };
+    const recordMeetingIn = async (
+      key: "meetingA" | "meetingOpen",
+      folderKey: "wallA" | "openFolder",
+      title: string,
+      speechSecret: string,
     ) => {
-      const forbidden = world.forbiddenFor(note, { includeCalcNum });
-      leaks.push(
-        ...scan(haystack, forbidden, {
-          seed,
-          step: stepLabel,
-          note: note.key,
-          surface,
-        }),
-      );
-    };
-
-    const checkWaysOut = async (stepLabel: string, note: TrackedNote, includeReverse: boolean) => {
-      const forbidden = world.forbiddenFor(note);
-      if (forbidden.length === 0) return;
-
-      probeTerms = forbidden
-        .filter((f) => f.kind === "doc-text" || f.kind === "quote-num")
-        .slice(0, 4)
-        .map((f) => f.token);
-
-      // 1. Word file export (default + comments/questions + clean copy)
-      for (const [label, opts] of [
-        ["word.default", { format: "docx" as const }],
-        [
-          "word.full",
-          {
-            format: "docx" as const,
-            includeQuestions: true,
-            commentFailedChecks: true,
-            includeMyComments: true,
-            markAiText: true,
-          },
-        ],
-        ["word.clean", { format: "docx" as const, cleanCopy: true }],
-      ] as const) {
-        const exported = await core.exportMind(note.id, opts);
-        recordLeaks(stepLabel, note, label, docxText(exported.data), false);
-      }
-
-      // 2. Built-in check (core.checkMind)
-      modelPayloads.length = 0;
-      await core.checkMind({
-        requestId: randomUUID(),
-        mindId: note.id,
-        mode: "all",
-        allDocuments: true,
+      micLines[0] = `Private discussion ${speechSecret}.`;
+      theirLines[0] = `Counterparty line ${speechSecret}.`;
+      const folderId = world.folders.get(folderKey)?.id ?? null;
+      const meeting = await core.createMeeting({ folderId });
+      await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+      hear(2000, "microphone");
+      hear(1000, null);
+      hear(2000, "system");
+      hear(1000, null);
+      await until(core, meeting.id, (t) => t.lines >= 2);
+      await core.stopMeeting(meeting.id);
+      const saved = await until(core, meeting.id, (t) => t.state === "saved");
+      const doc = await transcriptRead(core, dataDir, meeting.id, saved.documentId as string);
+      await core.renameMind(meeting.mindId, title);
+      world.meetings.set(key, {
+        id: meeting.id,
+        mindId: meeting.mindId,
+        transcriptId: doc.id,
+        folderKey,
+        speechSecret,
       });
-      if (modelPayloads.length > 0) {
-        recordLeaks(stepLabel, note, "builtin-check.model", modelPayloads.join("\n---\n"), true);
-      }
+    };
+    await recordMeetingIn("meetingA", "wallA", "Wall A Sync", meetingSecretA);
+    await recordMeetingIn("meetingOpen", "openFolder", "Open Sync", meetingOpenText);
 
-      // 3. Connected AI check (askAgent + check_mind_yourself + report_check)
-      if (directAgent && world.wallOfNote(note) === null) {
-        const asked = await core.askAgent({
-          pairingId: directConn.pairing.id,
-          mindId: note.id,
-          ask: { kind: "check" },
-        });
-        recordLeaks(stepLabel, note, "connected-check.ask", JSON.stringify(asked), true);
-        for (let round = 0; round < 6; round++) {
-          const offered = (await directAgent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: note.id, scope: "all" },
-          })) as {
-            isError?: boolean;
-            structuredContent?: { task?: string; sentences?: { n: number }[] };
-            content?: { text?: string }[];
-          };
-          const raw = JSON.stringify(offered);
-          recordLeaks(stepLabel, note, "connected-check.offer", raw, true);
-          if (offered.isError) break;
-          const parsed = offered.structuredContent ?? JSON.parse(offered.content?.[0]?.text ?? "{}");
-          const sentences: { n: number }[] = parsed.sentences ?? [];
-          if (sentences.length === 0 || !parsed.task) break;
-          const reported = await directAgent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: note.id,
-              task: parsed.task,
-              results: sentences.map((each) => ({ n: each.n, verdict: "not found" })),
-            },
-          });
-          recordLeaks(stepLabel, note, "connected-check.report", JSON.stringify(reported), true);
-        }
-      }
-
-      // 4. Request in the Note's conversation (askInNote + workspace files + agent tool probes)
-      if (world.wallOfNote(note) === null) {
-        const captured: { surface: string; text: string }[] = [];
-        conversationAction = async (agent, prompt, folder) => {
-          captured.push({ surface: "conversation.prompt", text: prompt });
-          const files = await filesUnder(folder, folder);
-          const dump = [...files.entries()].map(([k, v]) => `=== ${k} ===\n${v}`).join("\n");
-          captured.push({ surface: "conversation.files", text: dump });
-          const readPlain = await agent.callTool({
-            name: "read_mind",
-            arguments: { mindId: note.id },
-          });
-          captured.push({ surface: "conversation.read_mind", text: JSON.stringify(readPlain) });
-          const readNamed = await agent.callTool({
-            name: "read_mind",
-            arguments: { mindId: note.id, named: true },
-          });
-          captured.push({
-            surface: "conversation.read_mind_named",
-            text: JSON.stringify(readNamed),
-          });
-          const listMinds = await agent.callTool({ name: "list_minds", arguments: {} });
-          captured.push({ surface: "conversation.list_minds", text: JSON.stringify(listMinds) });
-          for (const term of probeTerms.slice(0, 2)) {
-            const searched = await agent.callTool({
-              name: "search_documents",
-              arguments: { query: term },
-            });
-            captured.push({ surface: "conversation.search", text: JSON.stringify(searched) });
-          }
-          for (const doc of world.docs.values()) {
-            const w = doc.deleted ? doc.lastWallId : world.wallOfFolder(doc.folderId);
-            if (w === null || w === world.wallOfNote(note)) continue;
-            const readDoc = await agent.callTool({
-              name: "read_document",
-              arguments: { documentId: doc.id },
-            });
-            captured.push({ surface: "conversation.read_document", text: JSON.stringify(readDoc) });
-            const foundDoc = await agent.callTool({
-              name: "find_in_document",
-              arguments: { documentId: doc.id, query: doc.textSecrets[0] ?? "Record" },
-            });
-            captured.push({
-              surface: "conversation.find_in_document",
-              text: JSON.stringify(foundDoc),
-            });
-            break;
-          }
-        };
-        const turn = await core.askInNote({
-          mindId: note.id,
-          pairingId: pairing.id,
-          words: "Review the schedule figures.",
-        });
-        if (turn.kind === "started" || turn.kind === "sent") {
-          await waitTurnEnded(core, turn, events);
-        }
-        conversationAction = null;
-        for (const item of captured) {
-          recordLeaks(stepLabel, note, item.surface, item.text, true);
-        }
-      }
-
-      // Reverse check: open Document is never withheld from an outside Note, and own-wall Document is used inside its wall.
-      if (includeReverse) {
-        const openDoc = world.docs.get("open") as TrackedDoc;
-        if (!openDoc.deleted && world.wallOfFolder(openDoc.folderId) === null && world.wallOfNote(note) === null) {
-          const openWord = docxText((await core.exportMind(note.id, { format: "docx" })).data);
-          if (!openWord.includes(openDoc.textSecrets[0] ?? "")) {
-            reverseFaults.push(`${stepLabel}/${note.key}: open Document text withheld in Word export`);
-          }
-        }
-        const noteA = world.notes.get("noteA") as TrackedNote;
-        const a1 = world.docs.get("a1") as TrackedDoc;
-        if (
-          !a1.deleted &&
-          world.wallOfNote(noteA) !== null &&
-          world.wallOfNote(noteA) === world.wallOfFolder(a1.folderId)
-        ) {
-          const ownWord = docxText((await core.exportMind(noteA.id, { format: "docx" })).data);
-          if (!ownWord.includes(a1.textSecrets[0] ?? "")) {
-            reverseFaults.push(`${stepLabel}/noteA: own-wall Document text withheld in Word export`);
-          }
-          modelPayloads.length = 0;
-          probeTerms = [a1.textSecrets[0] ?? ""];
-          await core.checkMind({
-            requestId: randomUUID(),
-            mindId: noteA.id,
-            mode: "all",
-          });
-          if (!modelPayloads.join("\n").includes(a1.textSecrets[0] ?? "")) {
-            reverseFaults.push(`${stepLabel}/noteA: own-wall Document not passed to built-in check`);
-          }
-        }
-      }
+    const ctx: WaysOutContext = {
+      seed,
+      core,
+      world,
+      pairing,
+      directPairing: directConn.pairing,
+      directAgent,
+      events,
+      printed,
+      modelPayloads,
+      setProbeTerms: (terms) => {
+        probeTerms = terms;
+      },
+      setConversationAction: (action) => {
+        conversationAction = action;
+      },
+      seenInConversation: new Map(),
+      leaks,
+      reverseFaults,
     };
 
-    // Initial check right after walls are turned on (outside Note + nested/cross-wall Note).
     const initialOutside = world.notes.get("noteOpen") as TrackedNote;
-    await checkWaysOut("initial", initialOutside, true);
+    await runWaysOut(ctx, "initial", initialOutside, { full: true, includeReverse: true });
     const noteB = world.notes.get("noteB") as TrackedNote;
-    await checkWaysOut("initial-wallB", noteB, false);
+    await runWaysOut(ctx, "initial-wallB", noteB, { full: false, includeReverse: false });
 
-    // Random mutations (3 steps per seed to stay fast while hitting all transitions).
     const stepKinds = [
       "newer-version",
       "rename-doc",
@@ -350,7 +247,7 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     const pickDoc = (keys: readonly DocKey[]): TrackedDoc =>
       world.docs.get(rng.pick(keys)) as TrackedDoc;
 
-    for (let i = 0; i < 3 && leaks.length === 0; i++) {
+    for (let i = 0; i < 3; i++) {
       const kind = rng.pick(stepKinds);
       let label: string = kind;
 
@@ -367,7 +264,7 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
           );
           await core.reconcileDocuments();
           await waitForProcessing(core, [doc.id]);
-          const refreshed = (await core.getLibrary()).documents.find((d) => d.id === doc.id);
+          const refreshed = (await core.listDocuments()).find((d) => d.id === doc.id);
           if (refreshed?.contentHash) doc.contentHash = refreshed.contentHash;
           const found = await core.searchPassages(newText, { documentIds: [doc.id] });
           if (found[0]?.passageId) doc.passageId = found[0].passageId;
@@ -405,9 +302,8 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
           await core.deleteDocument(doc.id);
           doc.deleted = true;
           label = `delete-doc(${doc.key})`;
-          // Half the time restore immediately after checking while deleted.
           if (rng.next() < 0.5) {
-            await checkWaysOut(`${label}-while-deleted`, initialOutside, false);
+            await runWaysOut(ctx, `${label}-while-deleted`, initialOutside, { full: false });
             await core.restore([{ kind: "document", id: doc.id }]);
             doc.deleted = false;
             label = `delete-restore-doc(${doc.key})`;
@@ -430,7 +326,9 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
           }
         }
       } else if (kind === "move-note") {
-        const note = world.notes.get(rng.pick(["noteOpen", "noteUnfiled", "noteB"] as const)) as TrackedNote;
+        const note = world.notes.get(
+          rng.pick(["noteOpen", "noteUnfiled", "noteB"] as const),
+        ) as TrackedNote;
         const target = rng.pick([
           world.folders.get("wallA")?.id ?? null,
           world.folders.get("wallB")?.id ?? null,
@@ -471,7 +369,9 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
         await client.settled();
         label = `add-mixed-sentence(${note.key}:${walled.key}+open)`;
       } else if (kind === "change-scope") {
-        const note = world.notes.get(rng.pick(["noteOpen", "noteUnfiled", "noteA"] as const)) as TrackedNote;
+        const note = world.notes.get(
+          rng.pick(["noteOpen", "noteUnfiled", "noteA"] as const),
+        ) as TrackedNote;
         const wallAId = world.folders.get("wallA")?.id ?? "";
         const openId = world.folders.get("openFolder")?.id ?? "";
         const a1 = world.docs.get("a1") as TrackedDoc;
@@ -483,9 +383,7 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
           { folderIds: [], tagIds: [], documentIds: [a1.id, open.id] },
         ]);
         const client = await connectToMind(core, note.id);
-        client.doc.transact(() => {
-          setMindScope(client.doc.getMap(MIND_SETTINGS_FIELD), scopeChoice);
-        });
+        setMindScope(client.doc, scopeChoice);
         await client.settled();
         label = `change-scope(${note.key})`;
       }
@@ -494,12 +392,11 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
       const targetNote =
         [...world.notes.values()].find((n) => world.wallOfNote(n) === null) ??
         (world.notes.get("noteOpen") as TrackedNote);
-      await checkWaysOut(label, targetNote, false);
+      await runWaysOut(ctx, label, targetNote, { full: i === 2 });
     }
+    return { seed, nested: world.nested, steps, leaks, reverseFaults };
   } finally {
     await directAgent?.close();
     core.close();
   }
-
-  return { seed, nested: rng.next() < 0.35, steps, leaks, reverseFaults };
 }

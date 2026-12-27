@@ -9,6 +9,7 @@ import type { JSONContent } from "@tiptap/core";
 import type { Core, Document } from "../../src/core";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
+  CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
@@ -26,8 +27,11 @@ import { FORMULA_VERSION } from "../../src/shared/formula";
 import { addAndProcess, writeSourceFile } from "./documents";
 import { connectToMind } from "./mindClient";
 import { writeMind } from "./minds";
-import type { Random } from "./random";
+import { para, pptxOf, sp, txBody } from "./pptx";
+import type { random } from "./random";
 import { paragraph as docxParagraph, wordFile } from "./word";
+
+type Random = ReturnType<typeof random>;
 
 export type DocKey = "a1" | "a2" | "b1" | "b2" | "open" | "unfiled";
 export type FolderKey = "wallA" | "wallB" | "openFolder";
@@ -45,7 +49,7 @@ export interface TrackedDoc {
   key: DocKey;
   id: string;
   path: string;
-  ext: "md" | "docx" | "csv";
+  ext: "md" | "docx" | "csv" | "pptx";
   folderId: string | null;
   lastWallId: string | null;
   deleted: boolean;
@@ -63,6 +67,7 @@ export interface TrackedDoc {
   analysisNum: string;
   analysisCol: string;
   calcNum: string;
+  wbTextSecret: string;
   version: number;
 }
 
@@ -71,6 +76,17 @@ export interface TrackedNote {
   id: string;
   title: string;
   folderId: string | null;
+  comparisonTableId: string;
+  firstParagraphId: string;
+  mixedParagraphId: string;
+}
+
+export interface TrackedMeeting {
+  id: string;
+  mindId: string;
+  transcriptId: string;
+  folderKey: FolderKey;
+  speechSecret: string;
 }
 
 export interface ForbiddenSecret {
@@ -83,7 +99,8 @@ export interface ForbiddenSecret {
     | "chart-num"
     | "analysis-num"
     | "analysis-col"
-    | "calc-num";
+    | "calc-num"
+    | "wb-text";
   source: string;
 }
 
@@ -161,13 +178,14 @@ function figureNode(doc: TrackedDoc): JSONContent {
 }
 
 export function docContent(
-  ext: "md" | "docx" | "csv",
+  ext: "md" | "docx" | "csv" | "pptx",
   textSecret: string,
   quoteNum: string,
 ): string | Buffer {
   const sentence = `Record ${textSecret} reports ${quoteNum} units on schedule.`;
   if (ext === "md") return `# Overview\n\n${sentence}\n`;
   if (ext === "csv") return `Item,Amount\n${textSecret},${quoteNum}\n`;
+  if (ext === "pptx") return pptxOf({ slides: [{ shapes: sp({ body: txBody(para(sentence)) }) }] });
   return wordFile({ body: docxParagraph(sentence) });
 }
 
@@ -175,6 +193,7 @@ export class KeptInsideWorld {
   readonly folders = new Map<FolderKey, TrackedFolder>();
   readonly docs = new Map<DocKey, TrackedDoc>();
   readonly notes = new Map<NoteKey, TrackedNote>();
+  readonly meetings = new Map<"meetingA" | "meetingOpen", TrackedMeeting>();
   readonly nested: boolean;
   readonly seed: number;
 
@@ -220,8 +239,13 @@ export class KeptInsideWorld {
    * Secrets that MUST NOT appear in outputs of `note`.
    * - `includeCalcNum`: true for AI prompts, AI copies, connected checks, check records;
    *   false for exported prose files and copied text where calculated numeric figures stay (#4059).
+   * - `includeFolderName`: false for the User's own AI (`agentWallWording` in wallWording.ts:49
+   *   intentionally names the walled Folder to the connected AI); true for exports and built-in checks.
    */
-  forbiddenFor(note: TrackedNote, { includeCalcNum = true } = {}): ForbiddenSecret[] {
+  forbiddenFor(
+    note: TrackedNote,
+    { includeCalcNum = true, includeFolderName = true } = {},
+  ): ForbiddenSecret[] {
     const noteWall = this.wallOfNote(note);
     const anyOutsideWall = this.hasWallOutside(note);
     const out: ForbiddenSecret[] = [];
@@ -232,9 +256,19 @@ export class KeptInsideWorld {
       out.push({ token, kind, source });
     };
 
-    for (const folder of this.folders.values()) {
-      if (folder.keepInside && folder.id !== noteWall) {
-        add(folder.name, "folder-name", folder.key);
+    if (includeFolderName) {
+      for (const folder of this.folders.values()) {
+        if (folder.keepInside && folder.id !== noteWall) {
+          add(folder.name, "folder-name", folder.key);
+        }
+      }
+    }
+
+    for (const meeting of this.meetings.values()) {
+      const folder = this.folders.get(meeting.folderKey);
+      const meetingWall = folder ? this.wallOfFolder(folder.id) : null;
+      if (meetingWall !== null && meetingWall !== noteWall) {
+        add(meeting.speechSecret, "doc-text", meeting.folderKey);
       }
     }
 
@@ -250,6 +284,7 @@ export class KeptInsideWorld {
       add(doc.chartNum, "chart-num", doc.key);
       add(doc.analysisNum, "analysis-num", doc.key);
       add(doc.analysisCol, "analysis-col", doc.key);
+      add(doc.wbTextSecret, "wb-text", doc.key);
       if (includeCalcNum) {
         add(doc.calcNum, "calc-num", doc.key);
         add(Number(doc.calcNum).toLocaleString("en-US"), "calc-num", doc.key);
@@ -299,7 +334,7 @@ export class KeptInsideWorld {
     const specs: {
       key: DocKey;
       folder: FolderKey | null;
-      ext: "md" | "docx" | "csv";
+      ext: "md" | "docx" | "csv" | "pptx";
       stem: string;
       text: string;
       offset: number;
@@ -331,7 +366,7 @@ export class KeptInsideWorld {
       {
         key: "b2",
         folder: "wallB",
-        ext: "csv",
+        ext: "pptx",
         stem: `OspreyDocB2s${s}`,
         text: `ZQXVB2S${s}DELTA`,
         offset: 51,
@@ -347,7 +382,7 @@ export class KeptInsideWorld {
       {
         key: "unfiled",
         folder: null,
-        ext: "md",
+        ext: "csv",
         stem: `LooseDocU1s${s}`,
         text: `OPENCLUEU1S${s}FOXTROT`,
         offset: 83,
@@ -393,6 +428,7 @@ export class KeptInsideWorld {
         analysisNum: String(base + spec.offset + 400000),
         analysisCol: `Col${spec.key.toUpperCase()}s${s}`,
         calcNum: String(base + spec.offset + 600000),
+        wbTextSecret: `WBTEXT${spec.key.toUpperCase()}S${s}CLAUSE`,
         version: 1,
       });
     }
@@ -410,7 +446,15 @@ export class KeptInsideWorld {
         title: spec.title,
         ...(folderId ? { folderId } : {}),
       });
-      this.notes.set(spec.key, { key: spec.key, id: mind.id, title: spec.title, folderId });
+      this.notes.set(spec.key, {
+        key: spec.key,
+        id: mind.id,
+        title: spec.title,
+        folderId,
+        comparisonTableId: "",
+        firstParagraphId: "",
+        mixedParagraphId: "",
+      });
     }
 
     for (const note of this.notes.values()) {
@@ -475,7 +519,7 @@ export class KeptInsideWorld {
         tables: [
           {
             key: bindingA.table,
-            label: "Quarterly breakdown",
+            label: `Quarterly ${a1.analysisCol}`,
             table: {
               columns: ["Item", a1.analysisCol],
               rows: [["Total", Number(a1.analysisNum)]],
@@ -521,13 +565,68 @@ export class KeptInsideWorld {
     });
 
     const commentId = `comment-${note.key}`;
+    const comparisonTableId = randomUUID();
+    const firstPara = paragraph(
+      text("First statement confirmed in review.", [
+        checkMark(`chk-a-${note.key}`, a1, "First statement confirmed in review.", quoteA),
+      ]),
+      { type: CITATION_NODE, attrs: citationAttrs(a1, quoteA) },
+    );
+    const mixedPara = paragraph(
+      text("Combined statement draws on two sources."),
+      { type: CITATION_NODE, attrs: citationAttrs(a1, quoteA) },
+      { type: CITATION_NODE, attrs: citationAttrs(open, quoteO) },
+    );
+    note.comparisonTableId = comparisonTableId;
+    note.firstParagraphId = String(firstPara.attrs?.id ?? "");
+    note.mixedParagraphId = String(mixedPara.attrs?.id ?? "");
+    const wbTextFigureNode = (doc: TrackedDoc): JSONContent => ({
+      type: CALCULATED_FIGURE_NODE,
+      attrs: {
+        id: randomUUID(),
+        analysisId: null,
+        figure: {
+          label: "Clause text",
+          formula: "",
+          inputs: [],
+          value: doc.wbTextSecret,
+          unit: { kind: "plain" },
+          approximate: false,
+          shown: doc.wbTextSecret,
+          show: { language: "en", as: null, decimals: null, scale: null },
+          literals: [],
+          engine: FORMULA_VERSION,
+          written: null,
+          workbook: {
+            cell: {
+              sheet: "LedgerSheet",
+              ref: "C4",
+              label: "Clause",
+              formula: "IF(B4>0, C2, C3)",
+              value: doc.wbTextSecret,
+              input: null,
+            },
+            steps: [],
+            formulaCells: 1,
+            moreInputs: 0,
+            saved: doc.wbTextSecret,
+            savedShown: doc.wbTextSecret,
+            text: {
+              value: doc.wbTextSecret,
+              citation: {
+                ...citationAttrs(doc, doc.wbTextSecret),
+                location: { kind: "rows", sheet: "LedgerSheet", from: 4, to: 4 },
+              },
+            },
+            changes: [],
+            kept: [],
+            engine: 1,
+          },
+        },
+      },
+    });
     const blocks: JSONContent[] = [
-      paragraph(
-        text("First statement confirmed in review.", [
-          checkMark(`chk-a-${note.key}`, a1, "First statement confirmed in review.", quoteA),
-        ]),
-        { type: CITATION_NODE, attrs: citationAttrs(a1, quoteA) },
-      ),
+      firstPara,
       paragraph(
         text("Second statement confirmed in review.", [
           checkMark(`chk-b-${note.key}`, b1, "Second statement confirmed in review.", quoteB),
@@ -540,11 +639,7 @@ export class KeptInsideWorld {
         ]),
         { type: CITATION_NODE, attrs: citationAttrs(open, quoteO) },
       ),
-      paragraph(
-        text("Combined statement draws on two sources."),
-        { type: CITATION_NODE, attrs: citationAttrs(a1, quoteA) },
-        { type: CITATION_NODE, attrs: citationAttrs(open, quoteO) },
-      ),
+      mixedPara,
       paragraph(text("Referenced files: "), chip(a1), text(" "), chip(b1), text(" "), chip(open)),
       paragraph(
         text("Calculated metrics: "),
@@ -553,6 +648,10 @@ export class KeptInsideWorld {
         figureNode(b1),
         text(", "),
         figureNode(open),
+        text(". Workbook clause: "),
+        wbTextFigureNode(a1),
+        text(", "),
+        wbTextFigureNode(open),
         text("."),
       ),
       {
@@ -561,10 +660,13 @@ export class KeptInsideWorld {
           id: randomUUID(),
           kind: "bar",
           title: "Quarterly series",
-          source: null,
+          drawn: null,
+          source: { kind: "figures" },
           data: {
             labelHeading: "Quarter",
             series: ["Series One", "Series Two", "Series Open"],
+            cutFrom: null,
+            cutRows: [],
             rows: [
               {
                 label: "Q1",
@@ -575,6 +677,7 @@ export class KeptInsideWorld {
                     unit: { kind: "plain" },
                     scale: 1,
                     citation: citationAttrs(a1, quoteA),
+                    from: { kind: "text", line: 0 },
                   },
                   {
                     shown: b1.chartNum,
@@ -582,6 +685,7 @@ export class KeptInsideWorld {
                     unit: { kind: "plain" },
                     scale: 1,
                     citation: citationAttrs(b1, quoteB),
+                    from: { kind: "text", line: 0 },
                   },
                   {
                     shown: open.chartNum,
@@ -589,6 +693,7 @@ export class KeptInsideWorld {
                     unit: { kind: "plain" },
                     scale: 1,
                     citation: citationAttrs(open, quoteO),
+                    from: { kind: "text", line: 0 },
                   },
                 ],
               },
@@ -638,7 +743,7 @@ export class KeptInsideWorld {
       {
         type: COMPARISON_TABLE_NODE,
         attrs: {
-          id: randomUUID(),
+          id: comparisonTableId,
           questions: [{ id: "q1", text: "Schedule note" }],
         },
         content: [
