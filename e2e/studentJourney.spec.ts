@@ -377,7 +377,7 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
       expect(firstWordExport).toMatch(/\.docx$/);
 
       const docx = unzip(await readFile(firstWordExport));
-      const docText = paragraphsOf(docx).join("\n");
+      const docText = paragraphsOf(part(docx, "word/document.xml")).join("\n");
       const footnotesXml = part(docx, "word/footnotes.xml");
       expect(docText).toContain(PAPER_1_QUOTE);
       expect(docText).toContain(PAPER_2_LINE.slice(0, -1));
@@ -479,7 +479,7 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
 
         const returned = unzip(await readFile(secondWordExport));
         const returnedDoc = part(returned, "word/document.xml");
-        const returnedText = paragraphsOf(returned).join("\n");
+        const returnedText = paragraphsOf(returnedDoc).join("\n");
         const returnedComments = part(returned, "word/comments.xml");
         expect(returnedText).toContain(PAPER_2_LINE.slice(0, -1));
         expect(returnedText).toContain(STUDENT_ADDITION);
