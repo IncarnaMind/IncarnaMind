@@ -217,7 +217,11 @@ export async function connectLegacyAgent(
 }
 
 /** A scripted AI sets a plain heading aside before a fixture exercises its body. */
-export async function setAsideHeading(agent: Client, mindId: string, heading: string): Promise<void> {
+export async function setAsideHeading(
+  agent: Client,
+  mindId: string,
+  heading: string,
+): Promise<void> {
   const result = await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
   if (result.isError) throw new Error(resultText(result));
   const page = result.structuredContent as {
