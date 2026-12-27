@@ -235,7 +235,6 @@ function runner(
       return true;
     },
     async run(request) {
-      runs.push(request);
       // As the command line does, once the request is on its way to the model.
       request.started?.();
       const connecting = connect(request.server);
@@ -265,6 +264,7 @@ function runner(
         );
         return { kind: "finished", reply: "" };
       }
+      runs.push(request);
       return act(agent, request);
     },
   };
