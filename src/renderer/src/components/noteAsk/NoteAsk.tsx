@@ -62,7 +62,7 @@ import { ChevronRightLineIcon } from "../icons";
 import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
-import { useLineBackOnRedo } from "./lineBackOnRedo";
+import { useLineBackOnRedo, useLineGoneOnUndo } from "./lineBackOnRedo";
 import { useLiveTurnWaiting } from "./liveWaiting";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
@@ -506,8 +506,9 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   useRestorePreflightDraft(mindId, storedPreflightTurn, conversationId);
   const lineTurn = cachedTurns?.find((each) => each.id === lineAsk?.turnId);
   const liveWaiting = useLiveTurnWaiting(lineAsk, mindId, editor, lineTurn);
+  const lineGone = useLineGoneOnUndo(mindId, lineAsk, footAsk);
   const line =
-    lineAsk && !liveWaiting.allDecided ? (
+    lineAsk && !lineGone && !liveWaiting.allDecided ? (
       <NoteAskPill
         ask={lineAsk}
         mindId={mindId}
