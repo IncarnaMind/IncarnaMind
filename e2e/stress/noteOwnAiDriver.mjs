@@ -1527,6 +1527,22 @@ async function runTurn(message, queued = false) {
         : callTool("propose_changes", { mindId, version: read.version, changes });
     };
     const listAllMinds = async () => {
+      for (const dir of ["library", "incarnamind-library"]) {
+        const indexPath = join(process.cwd(), dir, "INDEX.txt");
+        if (!existsSync(indexPath)) continue;
+        const index = readFileSync(indexPath, "utf8");
+        const out = [];
+        for (const match of index.matchAll(
+          /^- [^|\n]+ \| ([^|\n]+) \| note \| mindId: ([^|\s]+)/gm,
+        )) {
+          out.push({
+            id: (match[2] ?? "").trim(),
+            title: (match[1] ?? "").trim(),
+            yours: /^Harbour log$|^港口日志$/.test((match[1] ?? "").trim()),
+          });
+        }
+        if (out.length > 0) return out;
+      }
       const listed = await callTool("list_minds", {});
       return (Array.isArray(listed?.folders) ? listed.folders : []).flatMap((f) =>
         Array.isArray(f?.minds) ? f.minds : [],

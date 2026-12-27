@@ -1215,7 +1215,8 @@ class Walk {
         !line.includes("agents.ownAiConversation.ended problem=kept-yours") &&
         // The walk's scripted fail-halfway answer intentionally ends with is_error: true (529 Overloaded).
         !(
-          line.includes("agents.ownAiConversation.ended problem=failed") &&
+          (line.includes("agents.ownAiConversation.ended problem=failed") ||
+            line.includes("A request of the User's own Claude Code failed:")) &&
           this.latelyAi("fail-halfway")
         ) &&
         // The call's floating panel asks for something just as it goes with the call.
@@ -1696,6 +1697,9 @@ class Walk {
         win.moveTop();
         win.focus();
       });
+      // Sync words of the window we just switched back to before checking if this step changes them.
+      for (const [id, said] of Object.entries((await this.look(page)).notes))
+        this.words.set(id, said);
     }
     if (step.ai) {
       const lang = await page.evaluate(() =>
@@ -1778,7 +1782,15 @@ class Walk {
         this.pressed.set(target.key, (this.pressed.get(target.key) ?? 0) + 1);
         // A new check judges a sentence as it reads by then.
         if (/^(?:note-check|claim-check-again) /.test(target.key)) this.judged.clear();
-        return this.pressAt(page, target.x, target.y, step.kind === "menu" ? "right" : "left");
+        await this.pressAt(page, target.x, target.y, step.kind === "menu" ? "right" : "left");
+        if (step.ai && !step.hurries) {
+          const stop = page.getByTestId("note-ask-stop").first();
+          await stop.waitFor({ state: "visible", timeout: 1_500 }).catch(() => undefined);
+          await expect(page.getByTestId("note-ask-stop"))
+            .toHaveCount(0, { timeout: 25_000 })
+            .catch(() => undefined);
+        }
+        return;
       }
       case "type":
       case "erase":
