@@ -5,7 +5,6 @@ const rejected = new Error("ENOSPC: disk full");
 const cancelled = new DOMException("stopped", "AbortError");
 let failWith: unknown = rejected;
 let frame: {
-  event?: { type: string; isTrusted: boolean };
   incarnamind: unknown;
   incarnamindFiles: unknown;
   addEventListener(type: string, listener: (event: { reason: unknown }) => void): void;
@@ -35,14 +34,14 @@ beforeAll(async () => {
 beforeEach(() => {
   notices.setState({ errors: [], confirmation: null });
   failWith = rejected;
-  frame.event = undefined;
+  vi.stubGlobal("event", undefined);
 });
 
 async function rejection(trusted: boolean, error: unknown = rejected) {
   failWith = error;
-  frame.event = { type: "click", isTrusted: trusted };
+  vi.stubGlobal("event", { type: "click", isTrusted: trusted });
   const call = core.updateSettings({});
-  frame.event = undefined;
+  vi.stubGlobal("event", undefined);
   try {
     await call;
   } catch (reason) {
