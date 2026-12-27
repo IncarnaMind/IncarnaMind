@@ -162,6 +162,47 @@ describe("Meetings", () => {
 
     expect(useMeetings.getState().meetings).toEqual([before]);
   });
+
+  test("two rapid microphone switches that both fail put back the confirmed Meeting, not the first unconfirmed switch", async () => {
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const before = meeting(null);
+    useMeetings.setState({ meetings: [before] });
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    method("setMeetingMicrophone")
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    const paused = useMeetings.getState().setMicrophonePaused("meeting", true);
+    const resumed = useMeetings.getState().setMicrophonePaused("meeting", false);
+    first.reject(new Error("The microphone couldn't be switched."));
+    await paused;
+    second.reject(new Error("The microphone couldn't be switched."));
+    await resumed;
+
+    expect(useMeetings.getState().meetings[0]?.microphonePausedAtMs).toBeNull();
+  });
+
+  test("if the first rapid microphone switch succeeds and the second fails, rollback keeps the first switch", async () => {
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const before = meeting(null);
+    const confirmedPaused = meeting(60_000);
+    useMeetings.setState({ meetings: [before] });
+    const first = Promise.withResolvers<Meeting>();
+    const second = Promise.withResolvers<Meeting>();
+    method("setMeetingMicrophone")
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    const paused = useMeetings.getState().setMicrophonePaused("meeting", true);
+    const resumed = useMeetings.getState().setMicrophonePaused("meeting", false);
+    first.resolve(confirmedPaused);
+    await paused;
+    second.reject(new Error("The microphone couldn't be switched."));
+    await resumed;
+
+    expect(useMeetings.getState().meetings[0]).toEqual(confirmedPaused);
+  });
 });
 
 const provider = (id: string, kind: ChatProvider["kind"]) => ({ id, kind }) as ChatProvider;

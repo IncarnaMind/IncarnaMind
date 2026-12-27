@@ -59,7 +59,12 @@ import { holderOf, isFootnote, notedWords } from "./footnotes";
 import { plainWords, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { splitSectionLines } from "./sectionLines";
 import { isTableCaption, type SelectedSentence, wordsOf, wordsReader } from "./sentences";
-import { givenStructureOf, type TableStructure, tableStructureOf } from "./tableStructure";
+import {
+  givenStructureOf,
+  givenStructureWithout,
+  type TableStructure,
+  tableStructureOf,
+} from "./tableStructure";
 
 /** A scale word said of the text: "in thousands", "as millions of litres", "thousands of USD", "(bn)"; never "thousands of customers". */
 const SCALE_WORDS = new RegExp(
@@ -178,22 +183,34 @@ export interface TableLayout extends TableStructure {
 export interface TableLayouts {
   readonly isGiven: boolean;
   readonly tables: Map<Y.XmlElement, TableLayout>;
+  readonly omit?: ReadonlySet<Y.XmlElement>;
 }
 
 export const wholeLayouts = (): TableLayouts => ({ isGiven: false, tables: new Map() });
-export const givenLayouts = (): TableLayouts => ({ isGiven: true, tables: new Map() });
+export const givenLayouts = (omit?: ReadonlySet<Y.XmlElement>): TableLayouts => ({
+  isGiven: true,
+  tables: new Map(),
+  ...(omit && omit.size > 0 && { omit }),
+});
 
-function tableLayout(table: Y.XmlElement, { isGiven, tables }: TableLayouts): TableLayout {
+function tableLayout(table: Y.XmlElement, { isGiven, tables, omit }: TableLayouts): TableLayout {
   const known = tables.get(table);
   if (known) return known;
   const before = table.prevSibling;
   const caption =
-    before instanceof Y.XmlElement && before.nodeName !== "table" && !(isGiven && isLeftOut(before))
+    before instanceof Y.XmlElement &&
+    before.nodeName !== "table" &&
+    !(isGiven && isLeftOut(before)) &&
+    !omit?.has(before)
       ? plainWords(before, isGiven)
       : "";
   countFigureSteps(caption.length);
   const layout: TableLayout = {
-    ...(isGiven ? givenStructureOf : tableStructureOf)(table),
+    ...(isGiven
+      ? omit && omit.size > 0
+        ? givenStructureWithout(table, omit)
+        : givenStructureOf(table)
+      : tableStructureOf(table)),
     caption,
     captionFromHeading: before instanceof Y.XmlElement && before.nodeName === "heading",
     headerReads: new Map(),
@@ -319,7 +336,8 @@ function tableCellParts(element: Y.XmlElement, layouts: TableLayouts): TableCell
     table.layout.caption && !table.layout.captionFromHeading ? table.layout.caption : "";
   const outer = outsideTable(element);
   const before = outer.nodeName === "table" ? outer.prevSibling : null;
-  const captionLeftOut = before instanceof Y.XmlElement && leftOut(before);
+  const captionLeftOut =
+    before instanceof Y.XmlElement && (leftOut(before) || (layouts.omit?.has(before) ?? false));
   return {
     caption,
     captionLeftOut,
@@ -568,7 +586,20 @@ const givenWords = perBlockText((block: Y.XmlElement): string =>
 );
 
 /** What a Block says of one under it. What a result stands on keeps a Block left out within another. */
-const wordsAbove = (block: Y.XmlElement, isGiven: boolean): string => {
+const wordsAbove = (
+  block: Y.XmlElement,
+  isGiven: boolean,
+  omit?: ReadonlySet<Y.XmlElement>,
+): string => {
+  if (omit && omit.size > 0) {
+    if (omit.has(block) || (isGiven && isLeftOut(block))) return "";
+    return textBlocksOf(block)
+      .flatMap(({ element }) =>
+        omit.has(element) || (isGiven && isLeftOut(element)) ? [] : [plainWords(element).trim()],
+      )
+      .filter(Boolean)
+      .join("\n");
+  }
   if (isGiven) return isLeftOut(block) ? "" : givenWords(block);
   return leftOut(block) ? "" : blockWords(block);
 };
@@ -611,13 +642,15 @@ interface Chain {
 export interface SectionsRead {
   /** As a model is given them (`TableLayouts`). */
   readonly isGiven: boolean;
+  readonly omit?: ReadonlySet<Y.XmlElement>;
   up: Map<Y.XmlElement, Up>;
   chains: Map<Y.XmlElement, Chain>;
   sections: Map<Y.XmlElement, SectionAbove[]>;
 }
 
-export const sectionsRead = (isGiven: boolean): SectionsRead => ({
+export const sectionsRead = (isGiven: boolean, omit?: ReadonlySet<Y.XmlElement>): SectionsRead => ({
   isGiven,
+  ...(omit && omit.size > 0 && { omit }),
   up: new Map(),
   chains: new Map(),
   sections: new Map(),
@@ -643,8 +676,13 @@ function blockBefore(node: Y.XmlElement): Y.XmlElement | null {
 }
 
 /** `up`, one Block further up: with `before`'s words when they are said of what follows. */
-function upPast(before: Y.XmlElement, up: Up, isGiven: boolean): Up {
-  const words = saysOfText(before) ? wordsAbove(before, isGiven) : "";
+function upPast(
+  before: Y.XmlElement,
+  up: Up,
+  isGiven: boolean,
+  omit?: ReadonlySet<Y.XmlElement>,
+): Up {
+  const words = saysOfText(before) ? wordsAbove(before, isGiven, omit) : "";
   return words ? { lines: { words, rest: up.lines }, heading: up.heading } : up;
 }
 
@@ -659,12 +697,12 @@ function upOf(block: Y.XmlElement, read: SectionsRead): Up {
     const before = blockBefore(at);
     const met = before && read.up.get(before);
     if (before === null || before.nodeName === "heading") up = { lines: null, heading: before };
-    else if (met) up = upPast(before, met, read.isGiven);
+    else if (met) up = upPast(before, met, read.isGiven, read.omit);
     else at = before;
   }
   let below: Y.XmlElement | null = null;
   for (const at of unread.reverse()) {
-    if (below) up = upPast(below, up, read.isGiven);
+    if (below) up = upPast(below, up, read.isGiven, read.omit);
     read.up.set(at, up);
     below = at;
   }
@@ -747,7 +785,10 @@ function sectionsAbove(
     return kept;
   };
   const sections = chain.sections.map(({ heading, lines }, index): SectionAbove => {
-    const text = (read.isGiven ? isLeftOut : leftOut)(heading) ? "" : headingWords(heading);
+    const text =
+      (read.isGiven ? isLeftOut : leftOut)(heading) || read.omit?.has(heading)
+        ? ""
+        : headingWords(heading);
     const own = ownSection && index === 0;
     const id = heading.getAttribute("id");
     const scope = typeof id === "string" && id !== "" ? `h:${id}` : `t:${headingWords(heading)}`;
@@ -786,6 +827,7 @@ function listLeadIns(
   block: Y.XmlElement,
   isGiven: boolean,
   stopAt: Y.XmlElement | null = null,
+  omit?: ReadonlySet<Y.XmlElement>,
 ): string[] {
   const leads: string[] = [];
   for (
@@ -795,7 +837,7 @@ function listLeadIns(
   ) {
     const lead = LISTS.has(at.nodeName) ? at.prevSibling : null;
     if (lead instanceof Y.XmlElement && lead.nodeName !== "heading" && saysOfText(lead))
-      leads.push(wordsAbove(lead, isGiven));
+      leads.push(wordsAbove(lead, isGiven, omit));
   }
   return leads;
 }
@@ -1100,7 +1142,9 @@ export function sentenceContext(
   const { opening, above, merged, openingScopes } = splitSectionLines(
     sections,
     [
-      ...(outerList !== null ? listLeadIns(block, layouts.isGiven, outerList).reverse() : []),
+      ...(outerList !== null
+        ? listLeadIns(block, layouts.isGiven, outerList, layouts.omit).reverse()
+        : []),
       notedWords(element, layouts) ?? "",
     ],
     ABOVE_CHARACTERS,

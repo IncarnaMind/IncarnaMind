@@ -17,6 +17,7 @@ export type ParsedExportOptions = Required<
   Omit<ExportMindOptions, "includeMyComments" | "checkComments">
 > & { includeMyComments?: boolean };
 
+import { enclosingWalledAnalysisTable } from "../checkRecord/analysisWall";
 import {
   canShowPassage,
   evaluateSentenceMarkWall,
@@ -111,6 +112,7 @@ export function failedSentences(
   for (const marked of checkedSentences(fragment)) {
     const ofFootnote = isFootnote(marked.element);
     if (ofFootnote && context.withholdsNote?.(marked.element)) continue;
+    if (enclosingWalledAnalysisTable(marked.element, context.gate)) continue;
     const { cited } = marked;
     const check = reading.asNow(marked.check);
     const { id } = check;

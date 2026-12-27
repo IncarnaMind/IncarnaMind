@@ -2848,6 +2848,11 @@
       padding-block: 4px 16px;
     }
   }
+  /* Match `.mind-scroller`'s 8px classic scrollbar gutter from frame 0 on Windows and Linux (#3766). */
+  :root[data-title-bar="overlay"] .note-ask-foot,
+  :root[data-title-bar="native"] .note-ask-foot {
+    padding-right: 8px;
+  }
   /*
    * The meeting's row is the text's measure, as a plain Note's input is: the control on the text's
    * left edge, the input to its right edge, and the sheet over them on the same two edges (#3762).
@@ -2855,7 +2860,7 @@
   .note-ask-foot--meeting {
     padding-block: 4px 16px;
     /* With the input in the window's column, the control stands on the column input's line. */
-    &:not(:has(.note-ask)) {
+    &:not(:has(.note-ask)):not([data-ask-in-foot]) {
       padding-bottom: 12px;
     }
   }
@@ -3043,7 +3048,7 @@
    * With the input in the window's column, the control is alone at the Note's foot: centred on the
    * text, with Write notes and what it says over it centred on it.
    */
-  .note-ask-foot--meeting:has(.meeting-foot-ask:empty) {
+  .note-ask-foot--meeting:has(.meeting-foot-ask:empty:not([data-expected])) {
     .meeting-foot-row {
       justify-content: center;
     }

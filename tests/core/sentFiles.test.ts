@@ -12,6 +12,7 @@ import { openDeckApp, walkDeck } from "../helpers/sentDeckWalk";
 import { markdownNote, readMarkdown, seen } from "../helpers/sentMarkdown";
 import { sheetFaults } from "../helpers/sentSheet";
 import { walkWordFile } from "../helpers/sentWordWalk";
+import { measureLibreOfficeWordCitations } from "../helpers/wordCitationLibreOffice";
 
 /*
  * Files as the User corrects and sends them (#5189): made by seed from the parts real ones hold,
@@ -105,5 +106,25 @@ describe("a file the User corrects and sends", () => {
     for (const seed of seeds(COUNT * 4))
       bad.push(...told(seed, [], await sheetFaults(random(seed))));
     expect(bad).toEqual([]);
+  });
+
+  // protects=Word Citations survive a real LibreOffice save with >=95% restored, none on the wrong sentence, and judgements kept only on unchanged sentences (#4949); fails_when=Citations are lost, misplaced onto another sentence, or a judgement survives on an edited sentence
+  test("Word Citations after LibreOffice save", { timeout: 180_000 }, async () => {
+    if (process.env.SHARD && process.env.SHARD !== "1") return;
+    const measurements = await measureLibreOfficeWordCitations(office, { full: false });
+    const enFull = measurements.find((m) => m.name === "en-all-kinds" && m.mode === "unchanged");
+    const zhFull = measurements.find((m) => m.name === "zh-all-kinds" && m.mode === "unchanged");
+    expect(enFull?.noterefsExported ?? 0).toBeGreaterThanOrEqual(1);
+    expect(zhFull?.noterefsExported ?? 0).toBeGreaterThanOrEqual(1);
+    for (const m of measurements) {
+      const detail = `${m.name}/${m.mode} (restored=${m.restored}/${m.expected}, footnoteOnly=${m.footnoteOnly}, lost=${m.lost}, diag=${m.diagnostics.join(" | ")})`;
+      expect(m.wrongSentence, `${detail} wrongSentence`).toBe(0);
+      expect(m.judgementsOnChanged, `${detail} judgementsOnChanged`).toBe(0);
+      expect(m.restored / m.expected, `${detail} restore rate`).toBeGreaterThanOrEqual(0.95);
+      expect(
+        m.judgementsKeptOnUnchanged,
+        `${detail} judgementsKeptOnUnchanged`,
+      ).toBeGreaterThanOrEqual(Math.ceil(m.judgementsExpectedOnUnchanged * 0.95));
+    }
   });
 });

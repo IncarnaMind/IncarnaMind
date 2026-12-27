@@ -15,6 +15,7 @@ import type { HandedFileAsked } from "../agents/ask";
 import { withTabFences } from "../agents/tabs";
 import { textTitleOf, wordItemOf } from "../agents/wordFiles";
 import { type ExportFile, MIND_CONTENT_FIELD, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
+import { withheldAnalysisTableText } from "../checkRecord/analysisWall";
 import {
   agentWallWritingFor,
   agentWithheldFigureFor,
@@ -115,6 +116,8 @@ export function setupOutputFiles(ctx: Stage13) {
           withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
           withheldDocumentChip: (element) =>
             withheldChipText(element, wallWriting.gate, wallWriting),
+          withheldAnalysisTable: (table) =>
+            withheldAnalysisTableText(table, wallWriting.gate, wallWriting),
           comparisonRowName: (id) => withheldComparisonRowName(id, wallWriting.gate, wallWriting),
         }),
         trimBeforeCitation: true,
@@ -124,7 +127,7 @@ export function setupOutputFiles(ctx: Stage13) {
           : {}),
       });
       const blocks = wallWriting
-        ? withholdWalledTextFigures(read, wallWriting, true, fragment.doc)
+        ? withholdWalledTextFigures(read, wallWriting, true, fragment.doc, fragment)
         : read;
       copy?.destroy();
       return { blocks, title: resolvedTitle };

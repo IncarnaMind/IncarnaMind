@@ -939,17 +939,22 @@ export function namedNote(
     }
     if (emittedTables.has(table)) return;
     emittedTables.add(table);
-    const rendered = namedTable(table, byId, line, own, placeOf);
-    const shownCells = new Set(
-      rendered.rows.flatMap((row) => row.cells.flatMap((cell) => cell.at)),
-    );
-    for (const [place, each] of paragraphs.entries()) {
-      if (!each.table && tableFor.get(each.blockId) === table && !shownCells.has(place)) {
-        each.gone = true;
-      }
-    }
     const at = tableNames.get(table) ?? null;
     const head = at === null ? undefined : paragraphs[at];
+    const withheldTable = words.figure?.(table) ?? null;
+    const rendered = withheldTable === null ? namedTable(table, byId, line, own, placeOf) : null;
+    const shownCells = new Set(rendered?.rows.flatMap((r) => r.cells.flatMap((c) => c.at)) ?? []);
+    for (const [place, each] of paragraphs.entries()) {
+      if (!each.table && tableFor.get(each.blockId) === table && !shownCells.has(place))
+        each.gone = true;
+    }
+    if (!rendered) {
+      const label = head
+        ? [named(head), status(head), withheldTable].filter(Boolean).join(" ")
+        : (withheldTable ?? "");
+      shown.push({ at: places[index] ?? 0, text: label });
+      return;
+    }
     if (head && at !== null) {
       tables.set(head.blockId, { at, rows: rendered.rows, merged: rendered.merged, labels });
     }

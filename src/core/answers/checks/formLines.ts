@@ -49,9 +49,11 @@ const linesIn = perNote((blocks) => {
   const lines: FormLine[] = [];
   /** `lines` as a model may read them: a question the User left out stands before no answer. */
   const given: FormLine[] = [];
+  const elements: Y.XmlElement[] = [];
   const places = new Map<Y.XmlElement, number>();
   for (const { element } of textBlocks(blocks)) {
     places.set(element, lines.length);
+    elements.push(element);
     const line = {
       id: String(element.getAttribute(BLOCK_ID_ATTRIBUTE) ?? ""),
       text: lineOf(element),
@@ -62,44 +64,57 @@ const linesIn = perNote((blocks) => {
     lines.push(line);
     given.push(isLeftOut(element) ? { ...line, apart: true } : line);
   }
-  return { lines, given, places };
+  return { lines, given, elements, places };
 });
 
 export const formLinesOf = (blocks: Y.XmlFragment): readonly FormLine[] => linesIn(blocks).lines;
 
-function placeOf(
-  element: Y.XmlElement,
-): { lines: readonly FormLine[]; given: readonly FormLine[]; at: number } | null {
+function placeOf(element: Y.XmlElement): {
+  lines: readonly FormLine[];
+  given: readonly FormLine[];
+  elements: readonly Y.XmlElement[];
+  at: number;
+} | null {
   let root: unknown = element.parent;
   while (root instanceof Y.XmlElement) root = root.parent;
   if (!(root instanceof Y.XmlFragment)) return null;
-  const { lines, given, places } = linesIn(root);
+  const { lines, given, elements, places } = linesIn(root);
   const at = places.get(element);
-  return at === undefined ? null : { lines, given, at };
+  return at === undefined ? null : { lines, given, elements, at };
 }
 
 type Answer = Pick<SelectedSentence, "element" | "from" | "text">;
 
 /** The question a short answer stands under or after in its own Block; "" for any other sentence. */
-function askedOf({ element, from, text }: Answer): string {
+function askedOf({ element, from, text }: Answer, omit?: ReadonlySet<Y.XmlElement>): string {
   if (!isShortAnswer(text)) return "";
   const place = placeOf(element);
   const line = place?.lines[place.at];
   if (!place || !line || line.apart || line.text.length > LONGEST_LINE) return "";
   const before = line.text.slice(0, from);
-  if (SAYS.test(before)) return asks(before) ? plain(before) : "";
-  const given = isLeftOut(element) ? place.given.with(place.at, line) : place.given;
+  if (SAYS.test(before)) return omit?.has(element) ? "" : asks(before) ? plain(before) : "";
+  const base =
+    omit && omit.size > 0
+      ? place.given.map((each, idx) => {
+          const el = place.elements[idx];
+          return el && omit.has(el) ? { ...each, apart: true } : each;
+        })
+      : place.given;
+  const given = isLeftOut(element) ? base.with(place.at, line) : base;
   return askedBefore(given, place.at).slice(-LONGEST_LINE);
 }
 
 /** The lines of a sentence's Block, or of its table row's cells, each with its boxes to tick. */
-function linesAround(element: Y.XmlElement): { inRow: boolean; lines: [Y.XmlElement, string][] } {
+function linesAround(
+  element: Y.XmlElement,
+  omit?: ReadonlySet<Y.XmlElement>,
+): { inRow: boolean; lines: [Y.XmlElement, string][] } {
   const row = inTextBox(element) ? null : cellAround(element)?.parent;
   const inRow = row instanceof Y.XmlElement;
   const read = inRow
     ? textBlocksOf(row)
         .map((each) => each.element)
-        .filter((each) => each === element || !isLeftOut(each))
+        .filter((each) => each === element || (!isLeftOut(each) && !omit?.has(each)))
     : [element];
   return { inRow, lines: read.map((each) => [each, lineOf(each)]) };
 }
@@ -108,8 +123,8 @@ function linesAround(element: Y.XmlElement): { inRow: boolean; lines: [Y.XmlElem
  * The line a sentence is in, or its table row's cells, where a box to tick is in them: Word's own is
  * no character of the text, and one before a sentence is no part of it.
  */
-function boxesOf(element: Y.XmlElement): string[] {
-  const { inRow, lines } = linesAround(element);
+function boxesOf(element: Y.XmlElement, omit?: ReadonlySet<Y.XmlElement>): string[] {
+  const { inRow, lines } = linesAround(element, omit);
   return lines
     .filter(([each, line]) => line !== textOf(each) || (!inRow && hasBox(line)))
     .map(([, line]) => plain(line).slice(0, LONGEST_LINE));
@@ -149,10 +164,16 @@ export const questionOf = (answer: Answer): string =>
   [askedOf(answer), ...boxesOf(answer.element)].filter(Boolean).join("\n");
 
 /** `questionOf` without the boxes the AI is given in the answer's own words, a file's row being given whole. */
-export function questionBeside(answer: Answer, wholeRow: boolean): string {
+export function questionBeside(
+  answer: Answer,
+  wholeRow: boolean,
+  omit?: ReadonlySet<Y.XmlElement>,
+): string {
   const given = withSigns(answer.element, answer.text);
-  const boxes = wholeRow ? [] : boxesOf(answer.element).filter((line) => !given.includes(line));
-  return [askedOf(answer), ...boxes].filter(Boolean).join("\n");
+  const boxes = wholeRow
+    ? []
+    : boxesOf(answer.element, omit).filter((line) => !given.includes(line));
+  return [askedOf(answer, omit), ...boxes].filter(Boolean).join("\n");
 }
 
 const digestOf = (question: string) =>

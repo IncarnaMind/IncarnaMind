@@ -83,12 +83,8 @@ import {
   isWorkbookTextFigure,
   readCalculatedFigureAttributes,
 } from "../../../shared/calculatedFigures";
-import {
-  type ChartAttributes,
-  listedRows,
-  readChart,
-  valueCitations,
-} from "../../../shared/charts";
+import { type ChartAttributes, listedRows, readChart } from "../../../shared/charts";
+import { chartHasBlockedValue } from "../../../shared/chartWall";
 import { liveDocumentOf } from "../../../shared/citations";
 import { boundTablesIn, calculatedFiguresIn, readTableBinding } from "../../../shared/figureRuns";
 import { translate } from "../../../shared/i18n";
@@ -478,24 +474,10 @@ function isChartWallBlocked(
   if (!libraryLoaded) return true;
   if (gate.seesAllDocuments) return false;
   if (chartDataNamesWalled(rawData, gate)) return true;
-  return listedRows(chart.data).some((row) =>
-    row.values.some((value) => {
-      if (!value) return false;
-      const cites = [
-        ...valueCitations(value),
-        ...(value.inputs ?? []),
-        ...(value.citation ? [value.citation] : []),
-        ...(value.citations ?? []),
-      ];
-      return (
-        cites.some(
-          (cite) => gateCitation(cite, gate).ownBlocked || citationHasWalledVerdictRef(cite, gate),
-        ) ||
-        (value.figure !== undefined &&
-          value.figure !== null &&
-          isFigureWallBlocked(value.figure, runsById, gate, libraryLoaded))
-      );
-    }),
+  return chartHasBlockedValue(
+    chart,
+    (cite) => gateCitation(cite, gate).ownBlocked || citationHasWalledVerdictRef(cite, gate),
+    (figure) => isFigureWallBlocked(figure, runsById, gate, libraryLoaded),
   );
 }
 

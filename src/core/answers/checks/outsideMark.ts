@@ -1,3 +1,5 @@
+import { restsOn } from "../../../shared/claimChecks";
+import { isLibraryCitation } from "../../../shared/libraryFacts";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import type {
   ClaimCheckAttributes,
@@ -5,6 +7,7 @@ import type {
   JudgedWith,
   RecordAiUseInput,
 } from "../../api";
+import { retainedVersionProblem } from "../../documents/retention";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
 import { checkingMark } from "./checkingMark";
 import { sumsDigest } from "./standingDigest";
@@ -94,4 +97,62 @@ export function recordOutsideCheckUse<
     }
   }
   return result;
+}
+
+const isPositiveUnit = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+
+/** Checks a newly built mark's raw evidence before writing it; null when retention accepts every cite. */
+export function rawEvidenceProblem(check: ClaimCheckAttributes): {
+  cite: { document: string; pageFrom: number | null; pageTo: number | null };
+  reason: string;
+} | null {
+  for (const evidence of restsOn(check)) {
+    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) continue;
+    const problem = retainedVersionProblem({
+      documentId: evidence.documentId,
+      contentHash: evidence.contentHash,
+      pageFrom: evidence.pageFrom,
+      pageTo: evidence.pageTo,
+      location: evidence.location,
+    });
+    if (problem) {
+      const from = evidence.pageFrom;
+      const to = evidence.pageTo;
+      const reason =
+        isPositiveUnit(from) && isPositiveUnit(to) && from > to
+          ? "reversed-units"
+          : (from === null) !== (to === null)
+            ? "incomplete-units"
+            : from !== null && to !== null && (!isPositiveUnit(from) || !isPositiveUnit(to))
+              ? "invalid-units"
+              : problem;
+      return {
+        cite: {
+          document: evidence.documentName || evidence.documentId,
+          pageFrom: evidence.pageFrom,
+          pageTo: evidence.pageTo,
+        },
+        reason,
+      };
+    }
+  }
+  return null;
+}
+
+/** First non-library citation on a mark, for naming which cite failed retention (#3961). */
+export function firstCiteOf(check: ClaimCheckAttributes): {
+  document: string;
+  pageFrom: number | null;
+  pageTo: number | null;
+} {
+  for (const evidence of restsOn(check)) {
+    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) continue;
+    return {
+      document: evidence.documentName || evidence.documentId,
+      pageFrom: evidence.pageFrom,
+      pageTo: evidence.pageTo,
+    };
+  }
+  return { document: "", pageFrom: null, pageTo: null };
 }

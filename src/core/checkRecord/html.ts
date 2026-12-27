@@ -206,7 +206,10 @@ function renderFigures(
       const reasonText = hideSource ? "" : figureReason(row, language);
       return `<tr>${[
         `<td>${row.number}</td>`,
-        cell(`${row.calculated ? "= " : ""}${row.reading.chars}`, figurePlaceText(row, language)),
+        cell(
+          row.withheldChart ?? `${row.calculated ? "= " : ""}${row.reading.chars}`,
+          row.withheldChart ? "" : figurePlaceText(row, language),
+        ),
         cell(hideSource ? "" : (sourceValueText(row) ?? "")),
         cell(
           withheld ? (row.withheldDocument ?? "") : (citation?.documentName ?? ""),

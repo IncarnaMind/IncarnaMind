@@ -12,6 +12,7 @@ import { fileLineContext } from "./fileTableFrame";
 import { questionBeside } from "./formLines";
 import { type LinkedDocument, linkedDocuments, type SavedFrom } from "./linkedDocuments";
 import { clausesOfBlock } from "./namedClauses";
+import type { OutsideWallOmit } from "./outsideWall";
 import { textOf } from "./readText";
 import type { SelectedSentence } from "./sentences";
 import { isPerCellWorkbook, workbookCellsOf } from "./standing";
@@ -46,13 +47,14 @@ export function contextReader(
   tableCache: TableCache,
   title: string,
   savedFrom?: SavedFrom,
+  omit?: OutsideWallOmit,
 ): (line: Pick<SelectedSentence, "element" | "from" | "to" | "text">) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification);
-  const grids = givenLayouts();
-  const read = sectionsRead(true);
-  const units = unitsByTable.get(tableCache) ?? unitLinesCache();
-  unitsByTable.set(tableCache, units);
+  const grids = givenLayouts(omit?.elements);
+  const read = sectionsRead(true, omit?.elements);
+  const units = omit ? unitLinesCache() : (unitsByTable.get(tableCache) ?? unitLinesCache());
+  if (!omit) unitsByTable.set(tableCache, units);
   const figures = figuresByTable.get(tableCache) ?? new Map<string, boolean>();
   figuresByTable.set(tableCache, figures);
   const hasFigures = (text: string): boolean => {
@@ -81,10 +83,10 @@ export function contextReader(
     const aboveLines = above === "" ? [] : above.split("\n");
     const extraUnits =
       !perCellWorkbook && !verification?.slides && hasFigures(row || line.text)
-        ? ownSectionUnitLines(line, true, units).filter((unit) => !aboveLines.includes(unit))
+        ? ownSectionUnitLines(line, true, units, omit).filter((unit) => !aboveLines.includes(unit))
         : [];
     const withUnits = [above, ...extraUnits].filter(Boolean).join("\n");
-    const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row));
+    const question = perCellWorkbook ? "" : questionBeside(line, Boolean(row), omit?.elements);
     const nextAbove = !withUnits.endsWith(question)
       ? [withUnits, question].filter(Boolean).join("\n")
       : withUnits;
