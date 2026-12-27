@@ -86,13 +86,22 @@ function placeOf(element: Y.XmlElement): {
 type Answer = Pick<SelectedSentence, "element" | "from" | "text">;
 
 /** The question a short answer stands under or after in its own Block; "" for any other sentence. */
-function askedOf({ element, from, text }: Answer, omit?: ReadonlySet<Y.XmlElement>): string {
+function askedOf(
+  { element, from, text }: Answer,
+  omit?: ReadonlySet<Y.XmlElement>,
+  isGiven = false,
+): string {
   if (!isShortAnswer(text)) return "";
   const place = placeOf(element);
   const line = place?.lines[place.at];
   if (!place || !line || line.apart || line.text.length > LONGEST_LINE) return "";
   const before = line.text.slice(0, from);
-  if (SAYS.test(before)) return omit?.has(element) ? "" : asks(before) ? plain(before) : "";
+  if (SAYS.test(before))
+    return (isGiven && isLeftOut(element)) || omit?.has(element)
+      ? ""
+      : asks(before)
+        ? plain(before)
+        : "";
   const base =
     omit && omit.size > 0
       ? place.given.map((each, idx) => {
@@ -172,8 +181,12 @@ export function questionBeside(
   const given = withSigns(answer.element, answer.text);
   const boxes = wholeRow
     ? []
-    : boxesOf(answer.element, omit).filter((line) => !given.includes(line));
-  return [askedOf(answer, omit), ...boxes].filter(Boolean).join("\n");
+    : boxesOf(answer.element, omit).filter(
+        (line) =>
+          !given.includes(line) &&
+          (!isLeftOut(answer.element) || withoutBoxes(line) === withoutBoxes(given)),
+      );
+  return [askedOf(answer, omit, true), ...boxes].filter(Boolean).join("\n");
 }
 
 const digestOf = (question: string) =>

@@ -12,6 +12,7 @@ import type {
   RecordCiteResult,
 } from "../../api";
 import { depositionMapper } from "../../documents/deposition";
+import type { EvidenceScope } from "../../documents/evidence";
 import { TranslatableError } from "../../errors";
 import { LANGUAGE_NAMES, type Language } from "../../language";
 import type { PreparedChatModel } from "../../providers/chat";
@@ -37,6 +38,9 @@ import { inCheck } from "./checkedText";
 import { failureOf } from "./checkResults";
 import type { ClaimCheckRequest } from "./claimCheck";
 import { CHECK_TAGS } from "./prompt";
+import { recordClaimFacts } from "./recordCiteFacts";
+
+export { recordClaimFacts } from "./recordCiteFacts";
 
 /**
  * What a model is asked about the exact Passage a record cite names (#1709). It may reason
@@ -122,25 +126,6 @@ export interface RecordCiteJudgement {
   uncovered?: string;
 }
 
-export function recordClaimFacts(
-  claim: string,
-  results: readonly Pick<RecordCiteResult, "from" | "to">[],
-): string {
-  const ranges = results
-    .flatMap(({ from, to }) =>
-      typeof from === "number" && typeof to === "number" ? [{ from, to }] : [],
-    )
-    .sort((left, right) => right.from - left.from);
-  let text = claim;
-  for (const range of ranges) text = `${text.slice(0, range.from)}${text.slice(range.to)}`;
-  return text
-    .replace(/\s+/g, " ")
-    .replace(/\([\s;,]*\)/g, "")
-    .replace(/\s+([.,;:!?])/g, "$1")
-    .replace(/([.;,])(?:[.;,])+/g, "$1")
-    .trim();
-}
-
 type NotJudged = { failed: ProviderError } | { unreadable: true } | { stopped: true };
 
 export async function judgeRecordCite(
@@ -211,6 +196,7 @@ export async function judgeResolvedRecordCites(
   signal: AbortSignal,
   language: Language,
   allResults: readonly ResolvableRecordCiteResult[] = results,
+  modelFor?: (result: ResolvableRecordCiteResult) => PreparedChatModel,
 ): Promise<{ recordCites: RecordCiteResult[]; failure?: NotJudged }> {
   const recordCites: RecordCiteResult[] = [];
   let failure: NotJudged | undefined;
@@ -224,7 +210,8 @@ export async function judgeResolvedRecordCites(
       recordCites.push(withoutCandidates({ ...result, outcome: "not-found" }));
       continue;
     }
-    const judgement = await judgeRecordCite(model, facts, result.passage, signal, language);
+    const guarded = modelFor?.(result) ?? model;
+    const judgement = await judgeRecordCite(guarded, facts, result.passage, signal, language);
     if (!("outcome" in judgement)) {
       failure ??= judgement;
       recordCites.push(
@@ -245,7 +232,13 @@ export async function judgeResolvedRecordCites(
     const candidates = result.nearbyCandidates ?? (result.nearby ? [result.nearby] : []);
     let nearby: RecordCiteResult["nearby"];
     for (const candidate of candidates) {
-      const alternative = await judgeRecordCite(model, facts, candidate.passage, signal, language);
+      const alternative = await judgeRecordCite(
+        guarded,
+        facts,
+        candidate.passage,
+        signal,
+        language,
+      );
       if (!("outcome" in alternative)) continue;
       if (alternative.outcome !== "unsupported") {
         nearby = candidate;
@@ -279,6 +272,8 @@ function compare<T>(
 
 export interface RecordCiteDependencies {
   language(): Language;
+  scopeNow?(request: ClaimCheckRequest): EvidenceScope;
+  modelFor?(request: ClaimCheckRequest, result: ResolvableRecordCiteResult): PreparedChatModel;
   documents: RecordCiteSource & {
     /** The Note's source choices, by canonical alias. */
     recordChoices?(mindId: string): Readonly<Record<string, RecordCiteChoice>>;
@@ -301,7 +296,7 @@ async function checkRecordCites(
     mindId && paragraphs ? () => paragraphs(mindId) : undefined,
   );
   if (own === 0) return [];
-  const library = recordCiteLibrary(deps.documents, request.scope);
+  const library = recordCiteLibrary(deps.documents, deps.scopeNow?.(request) ?? request.scope);
   const resolved = resolveRecordCites({
     cites: cites.map(resolverInput),
     documents: library.documents,
@@ -316,6 +311,8 @@ async function checkRecordCites(
     claim,
     request.signal,
     deps.language(),
+    undefined,
+    deps.modelFor && ((result) => deps.modelFor?.(request, result) ?? request.model),
   );
   const first = cites.length - own;
   const through = readThrough(cites);

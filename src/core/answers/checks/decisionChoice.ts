@@ -182,11 +182,11 @@ export function createDecisionChoice(options: DecisionChoiceOptions) {
       return {
         model: { providerId: null, modelId: choice.modelId },
         lines,
-        ask: (state, questions, signal) =>
+        ask: (state, questions, signal, beforeSend) =>
           atOnce.run(async () => {
             if (failed || signal.aborted) return null;
             try {
-              return await ask(state, questions, signal);
+              return await ask(state, questions, signal, beforeSend);
             } catch (error) {
               if (!signal.aborted && !failed) {
                 failed = true;

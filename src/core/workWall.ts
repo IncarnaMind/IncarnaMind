@@ -17,6 +17,7 @@ import {
   type SearchScope,
   type TurnPlace,
 } from "./api";
+import { createBlockedDocuments } from "./blockedDocuments";
 import { NotFoundError } from "./errors";
 import { resolveSearchScope, type ScopeSources } from "./scope";
 import type { WorkWallOptions } from "./workWallFiles";
@@ -146,6 +147,12 @@ export function createWorkWall(options: WorkWallOptions) {
       .folders()
       .filter((folder) => folder.keepInside)
       .flatMap((folder) => behindWall(folder.id));
+  const blockedDocuments = createBlockedDocuments(
+    library,
+    (id) => walledFolder(id),
+    behindWall,
+    options.wallVersion,
+  );
   const walledFolderName = (documentId: string): string | null =>
     wallOfDocument(documentId)?.name ?? null;
   const hasAnyWall = (): boolean =>
@@ -340,6 +347,7 @@ export function createWorkWall(options: WorkWallOptions) {
     walledFolderId,
     walledDocument,
     walledDocuments,
+    blockedDocuments,
     walledByDocument,
     documentWalls,
     walledFolderName,

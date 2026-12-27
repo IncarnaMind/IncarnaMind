@@ -31,7 +31,6 @@
  * Citations a wall or its Search scope keeps from it, and one the decision model couldn't be
  * asked about.
  */
-import { caseCitations } from "../../../shared/caseCitations";
 import {
   CHECK_QUOTE_CHARS_AT_MOST,
   partWithResult,
@@ -41,11 +40,10 @@ import type { Citation, ClaimCheckResult, ClaimFirstReading, ClaimVerdict } from
 import type { Evidence } from "../../documents/evidence";
 import type { WindowedPassage } from "../../documents/search";
 import type { JevNoulQuestion } from "../../providers/jev";
-import { recordCiteSpans } from "../../recordCites/parser";
 import { matchingOf } from "../citations";
 import { sentencesOfLines } from "../wholeSentences";
 import { createCheckResults } from "./checkResults";
-import { asPassage, citedOutsideScope, citedSources, keptInside, listsFor } from "./checkSetup";
+import { asPassage, citedSources, listsFor } from "./checkSetup";
 import { type ClaimCheckDependencies, type ClaimCheckRequest, lineLocation } from "./claimCheck";
 import { aboutLibrary } from "./decisionLibrary";
 import {
@@ -58,6 +56,9 @@ import {
   standsAlone,
   standsIfLimitsKept,
 } from "./decisionLines";
+import { mayRun, readsPassages, readsSheet } from "./decisionScope";
+import { guardedDecisionReader } from "./liveCheckModel";
+import { liveCheckScope, readableNow } from "./liveCheckScope";
 import { quotableLines } from "./nearest";
 import { type CheckRuns, checkRunOf, recordCheck } from "./runCheck";
 import { numbersWritten } from "./writtenNumbers";
@@ -75,6 +76,7 @@ export interface DecisionReader {
     state: Record<string, unknown>,
     questions: Record<string, JevNoulQuestion>,
     signal: AbortSignal,
+    beforeSend?: () => void,
   ): Promise<Record<string, number> | null>;
 }
 
@@ -326,42 +328,6 @@ async function mayQuote(
   return alone && quoteStands(side, alone, reader.lines);
 }
 
-/**
- * Whether the sentence's check reads only Passages, which a decision model can read too. A figure
- * IncarnaMind worked out rests on its calculation's record, which a decision model is never given.
- */
-function readsPassages(deps: ClaimCheckDependencies, request: ClaimCheckRequest): boolean {
-  return (
-    request.claim.trim() !== "" &&
-    !request.figures?.length &&
-    recordCiteSpans(request.claim).length === 0 &&
-    caseCitations(request.claim).length === 0 &&
-    keptInside(deps, request) === null &&
-    citedOutsideScope(deps, request) === null
-  );
-}
-
-/**
- * Whether the sentence's check may run code where Python runs: over a data file's rows
- * ("analysis-results"), in a check the User started (#3282), or over the Library's lists
- * ("library-counts"), in a check that runs by itself too (#3357).
- */
-const mayRun = (
-  deps: ClaimCheckDependencies,
-  request: ClaimCheckRequest,
-  kind: "analysis-results" | "library-counts",
-): boolean =>
-  deps.analysisRuntime !== undefined &&
-  (request.sends === undefined || request.sends.includes(kind));
-
-/** Whether any of `passages` is of a sheet or a CSV file. */
-function readsSheet(deps: ClaimCheckDependencies, passages: readonly WindowedPassage[]): boolean {
-  const ids = [...new Set(passages.map((each) => each.documentId))];
-  return (deps.documents.getMany?.(ids) ?? []).some(
-    (document) => document.kind === "xlsx" || document.kind === "csv",
-  );
-}
-
 type Source = NonNullable<ReturnType<ClaimCheckDependencies["documents"]["citationSource"]>>;
 
 /** The Passage as its Document holds it now, when a verdict may quote it. */
@@ -454,22 +420,31 @@ export function createFirstReading(deps: Dependencies) {
     reader: DecisionReader,
     leans?: (firstReading: ClaimFirstReading) => void,
   ): Promise<FirstReading> => {
+    request = { ...request, scope: liveCheckScope(deps, request) };
     if (!readsPassages(deps, request)) return null;
     const plan = { kind: "fact" as const, span: { start: 0, end: request.claim.length } };
     const { signal } = request;
     const results = createCheckResults();
     const found = await deps.evidence.best(request.claim, request.scope, PASSAGES_READ, signal);
-    const cited = citedSources(request.cited ?? [], request.scope, deps).map(asPassage);
+    const cited = citedSources(request.cited ?? [], liveCheckScope(deps, request), deps).map(
+      asPassage,
+    );
     const passages = [
-      ...new Map([...cited, ...found.passages].map((each) => [each.passageId, each])).values(),
+      ...new Map(
+        [...cited, ...found.passages]
+          .filter((each) => readableNow(deps, request.mindId, each.documentId))
+          .map((each) => [each.passageId, each]),
+      ).values(),
     ];
+    reader = guardedDecisionReader(reader, deps, request, passages);
     // With no Passage to read, the sentence's check says what its Documents lack.
     if (passages.length === 0) return null;
     // A sheet's rows state no total over them: where the sentence's own check can work a figure
     // out from the whole file, a sentence that reads a data file is left to it (#3282).
     if (mayRun(deps, request, "analysis-results") && readsSheet(deps, passages)) return null;
     for (const passage of passages) results.readVersion(passage.documentId, passage.contentHash);
-    for (const each of found.excluded) results.leftOut(each);
+    for (const each of found.excluded)
+      if (readableNow(deps, request.mindId, each.documentId)) results.leftOut(each);
     const scores = await scoresOfEach(reader, request, passages, signal);
     if (!scores) return null;
     const scored = scores.map((each, at) => ({

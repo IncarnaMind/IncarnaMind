@@ -134,7 +134,12 @@ export function ownSectionUnitLines(
       if (inner.length > 0) before = before.length > 0 ? [...before, ...inner] : inner;
     }
   }
-  if (place.from === undefined || place.from <= 0 || omit?.wholeElements.has(place.element))
+  if (
+    place.from === undefined ||
+    place.from <= 0 ||
+    (isGiven && isLeftOut(place.element)) ||
+    omit?.wholeElements.has(place.element)
+  )
     return before;
   const extra: string[] = [];
   const read = readTextOf(place.element);

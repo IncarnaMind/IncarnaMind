@@ -8,7 +8,7 @@ import {
   questionNow,
   withSigns,
 } from "../../src/core/answers/checks/formLines";
-import { INCLUDE_IN_CONTEXT_ATTRIBUTE } from "../../src/core/api";
+import { INCLUDE_IN_CONTEXT_ATTRIBUTE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { INLINE_NODE } from "../../src/shared/sentences";
 import { checkedFilesCore, countsOf, resultsIn } from "../helpers/checkedFiles";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
@@ -18,6 +18,26 @@ import { editMind, note, writeMind } from "../helpers/minds";
 import { clause, numberedWord } from "../helpers/numberedWord";
 import { paragraph, table, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
+
+test("leaving a question out keeps its local digest while hiding it from the request", () => {
+  const doc = new Y.Doc();
+  try {
+    const paragraph = new Y.XmlElement("paragraph");
+    const text = new Y.XmlText();
+    const question = "What is the private total? ";
+    text.insert(0, `${question}12.`);
+    paragraph.insert(0, [text]);
+    doc.getXmlFragment(MIND_CONTENT_FIELD).insert(0, [paragraph]);
+    const answer = { element: paragraph, from: question.length, text: "12." };
+    const before = questionGiven(answer);
+    expect(before.question).toBeDefined();
+    paragraph.setAttribute(INCLUDE_IN_CONTEXT_ATTRIBUTE, false as unknown as string);
+    expect(questionGiven(answer)).toEqual(before);
+    expect(questionBeside(answer, false)).not.toContain(question.trim());
+  } finally {
+    doc.destroy();
+  }
+});
 
 const FORM = {
   en: {

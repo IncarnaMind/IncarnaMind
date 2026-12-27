@@ -247,6 +247,8 @@ export const claimTextOf = (sentence: SelectedSentence): string =>
 export function checkText(
   sentence: SelectedSentence,
   layouts: TableLayouts = givenLayouts(),
+  omit?: ReadonlySet<Y.XmlElement>,
+  ownWords?: string,
 ): {
   claim: string;
   projection?: InlineTextProjection;
@@ -261,7 +263,7 @@ export function checkText(
   // Charts keep their own figure context so chart prompts stay unchanged.
   // Of a Block the User left out, a model is given the words they chose alone.
   const words = wrapsRead(
-    isLeftOut(sentence.element) ? claimTextOf(sentence) : wordsOf(sentence.element),
+    ownWords ?? (isLeftOut(sentence.element) ? claimTextOf(sentence) : wordsOf(sentence.element)),
   );
   const around =
     sentence.element.nodeName === CHART_NODE
@@ -271,8 +273,8 @@ export function checkText(
   return {
     claim: claimTextOf(sentence),
     ...(sentence.projection && { projection: sentence.projection }),
-    context: [...readAbove(sentence.element).map(wrapsRead), around].join("\n\n"),
-    near: [headingAbove(sentence.element).heading, around].filter(Boolean).join("\n\n"),
+    context: [...readAbove(sentence.element, omit).map(wrapsRead), around].join("\n\n"),
+    near: [headingAbove(sentence.element, omit).heading, around].filter(Boolean).join("\n\n"),
     ...(worked.length > 0 && {
       figures: withAboveNow(namedAsGiven(worked, sentence.element, layouts), sentence.element),
     }),

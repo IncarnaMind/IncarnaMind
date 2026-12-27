@@ -3,6 +3,7 @@ import { formatLocation } from "../../shared/locations";
 import { silentLogger } from "../activityLog";
 import { createAnswers } from "../answers";
 import { createAskedChanges } from "../answers/applyAsked";
+import { outsideWallGateFor } from "../answers/checks/outsideWall";
 import type { ChatModelChoice } from "../api";
 import { inCurrency } from "../cost/price";
 import { callOfTranscript, otherCallTranscripts } from "../meetings";
@@ -111,6 +112,15 @@ export function setupAnswers(ctx: Stage7) {
       }),
     engine: answerEngine,
     readableMindName,
+    wallGateFor: (mindId) =>
+      outsideWallGateFor(mindId, {
+        documents,
+        hasWallOutside: wall.hasWallOutside,
+        mayRecheckIn: wall.mayRecheckIn,
+        walledDocument: wall.walledDocument,
+        walledFolder: wall.walledFolder,
+        walledFolderName: wall.walledFolderName,
+      }),
     liveTranscript: (mindId, question) => late.liveTranscriptOf(mindId, question),
     noteCall: (mindId) => late.noteCallOf(mindId),
     meetingHelp: (mindId, question) => late.meetingHelpOf(mindId, question),

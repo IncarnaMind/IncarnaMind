@@ -205,6 +205,7 @@ interface Written {
 export interface MeetingFillOptions {
   localOnly(): boolean;
   wallGateFor?(mindId: string): OutsideWallGate | null;
+  noteTitle?(mindId: string): { titled: boolean } | null;
   content: Pick<MindContent, "read" | "edit">;
   meetings: {
     get(meetingId: string): Meeting;
@@ -228,6 +229,7 @@ export interface MeetingFillOptions {
       context: QuestionContext;
       passages: WindowedPassage[];
       documentIds: string[];
+      transcriptNameForModel?: string;
       model: ChatModelChoice;
       signal: AbortSignal;
     }): Promise<CellAnswer>;
@@ -740,7 +742,7 @@ function speakersTold(): SpeakersTold {
 
 export function createMeetingFill(options: MeetingFillOptions) {
   const { content, meetings, log } = options;
-  const { givenLines, writableLines } = createFillWall(options, findLine);
+  const { givenLines, writableLines, givenMemoName } = createFillWall(options, findLine);
   const running = new Map<string, AbortController>();
   /**
    * Fills started while their call's speakers are told apart (#2773). They are written once
@@ -778,12 +780,14 @@ export function createMeetingFill(options: MeetingFillOptions) {
     transcriptId: string,
     route: Routed,
     signal: AbortSignal,
+    transcriptNameForModel?: string,
   ): Promise<CellAnswer> {
     signal.throwIfAborted();
     const answer = await options.answers.answerMeetingFill({
       context,
       passages: part,
       documentIds: [transcriptId],
+      ...(transcriptNameForModel && { transcriptNameForModel }),
       model: route.model,
       signal,
     });
@@ -1347,9 +1351,10 @@ export function createMeetingFill(options: MeetingFillOptions) {
     const passages = await passagesOf(transcriptId);
     const parts = transcriptParts(passages, partTokens(route));
     const context = memoContext(words("memos.fill.question"));
+    const nameForModel = givenMemoName(meeting.mindId);
     const replies: NodeJSON[] = [];
     for (const part of parts) {
-      replies.push(...(await ask(context, part, transcriptId, route, signal)).blocks);
+      replies.push(...(await ask(context, part, transcriptId, route, signal, nameForModel)).blocks);
     }
     const note = tidiedNote(replies);
     if (note.paragraphs.length === 0) {
