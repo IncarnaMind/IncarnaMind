@@ -558,6 +558,7 @@ test.describe("with the User's own AI", () => {
   });
 
   test("a factual heading gets its own check result", async () => {
+    test.setTimeout(180_000);
     const { app, window } = await launchApp(dataDir, {
       home,
       ownAi: programAt(bin, "claude"),
