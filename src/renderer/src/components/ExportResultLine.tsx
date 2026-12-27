@@ -95,9 +95,19 @@ const othersWord = (result: SavedResult) => result.format === "docx" && result.o
  * made it, and Show opens the check card that names the files its checks couldn't read (#740).
  * Esc or ✕ closes them without writing another file.
  */
-export function ExportResultLine({ mindId }: { mindId: string }) {
+export function ExportResultLine({
+  mindId,
+  scope = "note",
+}: {
+  mindId: string;
+  scope?: "note" | "figure-schedule";
+}) {
   const t = useT();
-  const result = useExports((state) => (state.result?.mindId === mindId ? state.result : null));
+  const result = useExports((state) => {
+    if (state.result?.mindId !== mindId) return null;
+    const isSchedule = state.result.format === FIGURE_SCHEDULE_EXCEL;
+    return (scope === "figure-schedule") === isSchedule ? state.result : null;
+  });
   const dismiss = useExports((state) => state.dismiss);
   const line = useRef<HTMLDivElement>(null);
   // Judged when the line mounts, so a line the pointer is on isn't dropped by a later render.

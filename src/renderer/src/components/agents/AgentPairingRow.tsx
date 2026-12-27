@@ -1,34 +1,33 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import {
-  type AgentActivity,
-  type AgentClientId,
-  type AgentDisconnected,
-  type AgentPairing,
-  type AgentSetupResult,
-  ALL_SHARED_ID,
-  type LibraryGroup,
-  NOT_IN_A_FOLDER_ID,
+import type {
+  AgentActivity,
+  AgentClientId,
+  AgentDisconnected,
+  AgentPairing,
+  AgentSetupResult,
+  LibraryGroup,
 } from "../../../../core/api";
-import { unitsOf } from "../../../../shared/i18n/join";
-import { choiceOfAll, sharedInside } from "../../agentFolders";
 import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { SettingsRow } from "../settings/SettingsGroup";
 import { buttonStyle, rowFieldClass } from "../ui";
-import { useAgentFolderRows } from "./AgentFolderList";
-import { AgentShareChoice } from "./AgentShareChoice";
 import {
   activityWords,
   doneWords,
   helpUrl,
   pairingInSentence,
-  readsLine,
   takesParts,
   timeWords,
 } from "./agentWords";
 import { LaunchDetails } from "./LaunchDetails";
+import {
+  PairingFoldersButton,
+  PairingFoldersFieldset,
+  PairingReadsLines,
+  usePairingFolders,
+} from "./PairingFolders";
 import { PairingMissingLine, PairingRepairLine } from "./PairingProgramLines";
 import { ProposeChoice } from "./ProposeChoice";
 
@@ -66,6 +65,7 @@ export function AgentPairingRow({
   onUndone,
   onInstallReopened,
   onDisconnected,
+  hideFolders = false,
 }: {
   pairing: AgentPairing;
   /** IncarnaMind's current Skill is in the agent's skills folder. */
@@ -93,6 +93,8 @@ export function AgentPairingRow({
   onInstallReopened(rotated?: boolean): void;
   /** The agent is disconnected; `agent` is how a sentence names it. */
   onDisconnected(agent: string, left: AgentDisconnected): void;
+  /** Shown once in the parent program row when the program is also switched on. */
+  hideFolders?: boolean;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -131,47 +133,7 @@ export function AgentPairingRow({
     });
   }, [open, pairing.id, reportError]);
 
-  // The Folders as the User just chose them, shown at once; the core's answer then replaces them.
-  const [chosen, setChosen] = useState(pairing.folderIds);
-  // What the core said last, which a refused change goes back to: the Folders as they were when
-  // it was asked can be older than an agents.changed that came meanwhile (#2302).
-  const said = useRef(pairing.folderIds);
-  useEffect(() => {
-    said.current = pairing.folderIds;
-    setChosen(pairing.folderIds);
-  }, [pairing.folderIds]);
-  // As the User just ticked it, shown at once; the core's answer then replaces it.
-  const [propose, setPropose] = useState(pairing.propose);
-  useEffect(() => setPropose(pairing.propose), [pairing.propose]);
-  const changePropose = (value: boolean) => {
-    setPropose(value);
-    core.updateAgent(pairing.id, { propose: value }).catch((error: unknown) => {
-      setPropose(pairing.propose);
-      reportError(error);
-    });
-  };
-  const all = chosen.includes(ALL_SHARED_ID);
-  const rows = useAgentFolderRows(open === "folders", all || chosen.includes(NOT_IN_A_FOLDER_ID));
-  const names = [
-    ...folders.filter((folder) => chosen.includes(folder.id)).map((folder) => folder.name),
-    ...(chosen.includes(NOT_IN_A_FOLDER_ID) ? [t("library.unsorted")] : []),
-  ];
-  // What a pairing made before #3394 reaches now too, named on its row (#3394).
-  const inside = all ? [] : sharedInside(folders, chosen);
-  const insideNames = folders
-    .filter((folder) => inside.includes(folder.id))
-    .map((folder) => folder.name);
-  const share = (next: string[]) => {
-    setChosen(next);
-    core.updateAgent(pairing.id, { folderIds: next }).catch((error: unknown) => {
-      setChosen(said.current);
-      reportError(error);
-    });
-  };
-  const setFolder = (folderId: string, on: boolean) =>
-    share(on ? [...chosen, folderId] : chosen.filter((id) => id !== folderId));
-  // Choosing Folders starts from what all reaches now, so the agent loses nothing at the click.
-  const setAll = (value: boolean) => share(value ? [ALL_SHARED_ID] : choiceOfAll(folders, rows));
+  const folderState = usePairingFolders(pairing, folders, !hideFolders && open === "folders");
   const copySettings = async (what: "settings" | "skill") => {
     try {
       const setup = await core.copyAgentSetup(pairing.id);
@@ -218,15 +180,14 @@ export function AgentPairingRow({
       }
       detail={
         <>
-          <span data-testid="agent-pairing-reads" className="block">
-            {all ? t("agents.pairing.readsAll") : readsLine(names, t, language)}
-          </span>
-          {insideNames.length > 0 && (
-            <span data-testid="agent-pairing-inside" className="block">
-              {t("agents.pairing.inside", { folders: unitsOf(insideNames, language) })}
-            </span>
+          {!hideFolders && (
+            <PairingReadsLines
+              all={folderState.all}
+              names={folderState.names}
+              insideNames={folderState.insideNames}
+            />
           )}
-          {propose && (
+          {folderState.propose && (
             <span data-testid="agent-pairing-proposes" className="block">
               {t("agents.pairing.proposes")}
             </span>
@@ -379,15 +340,9 @@ export function AgentPairingRow({
       }
       control={
         <>
-          <button
-            type="button"
-            data-testid="agent-folders"
-            aria-expanded={open === "folders"}
-            onClick={() => toggle("folders")}
-            className={buttonStyle("secondary", "sm")}
-          >
-            {t("agents.pairing.folders")}
-          </button>
+          {!hideFolders && (
+            <PairingFoldersButton open={open === "folders"} onToggle={() => toggle("folders")} />
+          )}
           <button
             type="button"
             data-testid="agent-activity-toggle"
@@ -412,22 +367,16 @@ export function AgentPairingRow({
         </>
       }
     >
-      {open === "folders" && (
-        <fieldset data-testid="agent-pairing-folders" className="mb-2 flex min-w-0 flex-col">
-          <legend className="text-ui leading-5 text-ink">
-            {t("agents.pairing.foldersTitle", { agent: pairingInSentence(pairing, t) })}
-          </legend>
-          <AgentShareChoice
-            all={all}
-            onAll={setAll}
-            rows={rows}
-            chosen={new Set(chosen)}
-            onToggle={setFolder}
-          />
+      {!hideFolders && open === "folders" && (
+        <PairingFoldersFieldset pairing={pairing} state={folderState}>
           <div className="mt-2">
-            <ProposeChoice checked={propose} onChange={changePropose} noFolders={all} />
+            <ProposeChoice
+              checked={folderState.propose}
+              onChange={folderState.changePropose}
+              noFolders={folderState.all}
+            />
           </div>
-        </fieldset>
+        </PairingFoldersFieldset>
       )}
       {open === "activity" && (
         <ol

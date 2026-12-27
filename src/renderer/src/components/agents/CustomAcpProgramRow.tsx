@@ -5,7 +5,7 @@
  * conversations (never sealed background Checks).
  */
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
-import type { AgentSettings, CustomAcpProbeResult } from "../../../../core/api";
+import type { AgentSettings, CustomAcpProbeResult, LibraryGroup } from "../../../../core/api";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
@@ -13,6 +13,7 @@ import { SettingsRow, SettingsSwitch } from "../settings/SettingsGroup";
 import { buttonStyle, fieldClass } from "../ui";
 import { AgentMark } from "./AgentMark";
 import { setupProblem } from "./agentWords";
+import { ProgramFoldersControl } from "./PairingFolders";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -37,10 +38,19 @@ function probeProblemText(result: CustomAcpProbeResult, t: Translate): string | 
 
 export interface CustomAcpProgramRowProps {
   settings: AgentSettings;
+  folders: readonly LibraryGroup[];
+  canKeepKey?: boolean;
+  onSecretStorageError?(): void;
   onSettingsChange(next: AgentSettings): void;
 }
 
-export function CustomAcpProgramRow({ settings, onSettingsChange }: CustomAcpProgramRowProps) {
+export function CustomAcpProgramRow({
+  settings,
+  folders,
+  canKeepKey = true,
+  onSecretStorageError,
+  onSettingsChange,
+}: CustomAcpProgramRowProps) {
   const { customAcpCommand: savedCommand = null } = settings;
   const pairing = settings.pairings.find((each) => each.client === "custom-acp");
   const ticked = settings.hostedEnabled?.includes("custom-acp") ?? false;
@@ -75,7 +85,7 @@ export function CustomAcpProgramRow({ settings, onSettingsChange }: CustomAcpPro
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !canKeepKey) return;
     setBusy(true);
     setProblem(null);
     try {
@@ -89,6 +99,7 @@ export function CustomAcpProgramRow({ settings, onSettingsChange }: CustomAcpPro
       }
     } catch (error) {
       setProblem(setupProblem(error, t));
+      onSecretStorageError?.();
     } finally {
       setBusy(false);
     }
@@ -117,6 +128,7 @@ export function CustomAcpProgramRow({ settings, onSettingsChange }: CustomAcpPro
       onSettingsChange(await core.setOwnAiProgram("custom-acp", next));
     } catch (error) {
       setProblem(setupProblem(error, t));
+      if (next) onSecretStorageError?.();
     } finally {
       setBusy(false);
     }
@@ -156,7 +168,7 @@ export function CustomAcpProgramRow({ settings, onSettingsChange }: CustomAcpPro
         configured ? (
           <SettingsSwitch
             checked={ticked}
-            disabled={busy}
+            disabled={busy || (!ticked && !canKeepKey)}
             onChange={() => void handleToggle(!ticked)}
             testId="custom-acp-toggle"
             ariaLabel={t("agents.programs.toggleAria", { agent: label })}
@@ -173,6 +185,9 @@ export function CustomAcpProgramRow({ settings, onSettingsChange }: CustomAcpPro
         ) : undefined
       }
     >
+      {configured && ticked && pairing && !editing && (
+        <ProgramFoldersControl pairing={pairing} folders={folders} />
+      )}
       {configured && !editing && (
         <div className="flex flex-wrap items-center gap-3 ps-11">
           <button
@@ -225,7 +240,7 @@ export function CustomAcpProgramRow({ settings, onSettingsChange }: CustomAcpPro
             <button
               type="submit"
               data-testid="custom-acp-submit"
-              disabled={busy}
+              disabled={busy || !canKeepKey}
               className={buttonStyle("primary", "sm")}
             >
               {t(busy ? "agents.customAcp.checking" : "agents.customAcp.use")}
