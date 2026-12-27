@@ -19,7 +19,14 @@ import {
   MIND_COMMENTS_FIELD,
   type MindExport,
 } from "../../src/core/api";
-import { descendants, parseXml, walk, type XmlElement } from "../../src/core/documents/formats/xml";
+import {
+  child,
+  descendants,
+  elements,
+  parseXml,
+  walk,
+  type XmlElement,
+} from "../../src/core/documents/formats/xml";
 import {
   outOfDateProposals,
   pendingProposals,
@@ -108,7 +115,8 @@ function paragraphsByFigure(blocks: readonly JSONContent[]): Map<string, string>
     (node.content ?? []).map(words).join("");
   const visit = (node: JSONContent, around = "") => {
     if (!(node.content ?? []).some((each) => each.type === "text") && node.content) {
-      const proposed = `${around}${node.type}${node.attrs?.proposal ? JSON.stringify(node.attrs.proposal) : ""}`;
+      const span = Number(node.attrs?.colspan) > 1 ? `x${node.attrs?.colspan}` : "";
+      const proposed = `${around}${node.type}${span}${node.attrs?.proposal ? JSON.stringify(node.attrs.proposal) : ""}`;
       for (const each of node.content) visit(each, proposed);
       return;
     }
@@ -222,10 +230,13 @@ export interface WordCase {
   faults: string[];
 }
 
+const EXTRA_TABLE_ACTS = new Set(["a row added", "a column added", "a column suggested"]);
+
 export class WordWalk {
   readonly steps: string[] = [];
   readonly faults: string[] = [];
   private readonly rng: ReturnType<typeof random>;
+  private readonly legacyActs: boolean;
   private readonly file: SentFile;
   private original: Parts;
   private core: Core;
@@ -254,8 +265,9 @@ export class WordWalk {
     return text;
   }
 
-  constructor(seed: number) {
+  constructor(seed: number, legacyActs = false) {
     this.rng = random(seed);
+    this.legacyActs = legacyActs;
     this.file = sentWordFile(this.rng);
     this.original = unzip(this.file.bytes);
     this.people = new Set(this.file.people);
@@ -389,10 +401,69 @@ export class WordWalk {
     "a row taken out": () =>
       this.edit((blocks) => {
         const table = blocks.find((each) => each.type === "table");
-        if ((table?.content?.length ?? 0) > 2) table?.content?.pop();
+        const rows = table?.content;
+        if (!rows || rows.length <= 2) return;
+        const removed = rows.length - 1;
+        rows.pop();
+        for (const [r, row] of rows.entries()) {
+          for (const cell of row.content ?? []) {
+            const down = Number(cell.attrs?.rowspan) || 1;
+            if (r + down > removed) {
+              cell.attrs = { ...cell.attrs, rowspan: Math.max(1, removed - r) };
+            }
+          }
+        }
+      }),
+    "a row added": () =>
+      this.edit((blocks) => {
+        const table = blocks.find((each) => each.type === "table");
+        const first = table?.content?.[0]?.content;
+        if (!table?.content || !first) return;
+        const width = first.reduce((sum, cell) => sum + (Number(cell.attrs?.colspan) || 1), 0);
+        if (width < 1) return;
+        table.content.push({
+          type: "tableRow",
+          content: Array.from({ length: width }, (_, c) => ({
+            type: "tableCell",
+            attrs: { colspan: 1, rowspan: 1 },
+            content: [
+              {
+                type: "paragraph",
+                content:
+                  c === 0
+                    ? [{ type: "text", text: "East" }]
+                    : c === 1
+                      ? [{ type: "text", text: this.write("figure") }]
+                      : [],
+              },
+            ],
+          })),
+        });
+      }),
+    "a column added": () =>
+      this.edit((blocks) => {
+        const table = blocks.find((each) => each.type === "table");
+        if (!table?.content || table.content.length === 0) return;
+        for (const [r, row] of table.content.entries()) {
+          const header = r === 0 && row.content?.[0]?.type === "tableHeader";
+          row.content = [
+            ...(row.content ?? []),
+            {
+              type: header ? "tableHeader" : "tableCell",
+              attrs: { colspan: 1, rowspan: 1 },
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: r === 0 ? "Notes" : this.write("figure") }],
+                },
+              ],
+            },
+          ];
+        }
       }),
     "a suggestion": () => this.suggest(this.rng.pick(["rewrite", "add", "remove"])),
     "a row suggested": () => this.suggestRow(),
+    "a column suggested": () => this.suggestColumn(),
     "a suggestion corrected": async () => {
       this.suggest("add");
       await this.client.settled();
@@ -483,6 +554,28 @@ export class WordWalk {
     });
   }
 
+  /** A column added to a table, or its last taken out, as an AI program sends the table again. */
+  private suggestColumn() {
+    const { tables } = namedNote(this.client.blocks, NAMED);
+    const [blockId, table] = this.rng.pick([...tables]) ?? [];
+    const rows = (table?.rows ?? []).map(({ cells }) => cells.map(({ shown }) => shown));
+    if (rows.length < 2) return;
+    const width = rows[0]?.length ?? 0;
+    if (width < 2 || rows.some((row) => row.length !== width)) return;
+    const add = this.rng.next() < 0.7 || width <= 2;
+    const now = add
+      ? rows.map((row, r) => [...row, r === 0 ? "Depth" : this.file.figure()])
+      : rows.map((row) => row.slice(0, -1));
+    const [first = [], ...rest] = now;
+    const text = [first, first.map(() => "---"), ...rest]
+      .map((row) => `| ${row.join(" | ")} |`)
+      .join("\n");
+    this.propose((note) => {
+      const at = note.paragraphs.findIndex((each) => each.blockId === blockId);
+      return at < 0 ? null : { kind: "rewrite", at, text };
+    });
+  }
+
   private propose(changeOf: (note: NamedNote) => NamedChange | null) {
     const { doc, blocks } = this.client;
     const note = namedNote(blocks, NAMED);
@@ -504,7 +597,10 @@ export class WordWalk {
   }
 
   async step() {
-    const act = this.rng.pick(Object.keys(this.acts));
+    const names = this.legacyActs
+      ? Object.keys(this.acts).filter((name) => !EXTRA_TABLE_ACTS.has(name))
+      : Object.keys(this.acts);
+    const act = this.rng.pick(names);
     this.steps.push(act);
     await this.acts[act]?.();
     await this.client.settled();
@@ -533,6 +629,7 @@ export class WordWalk {
     for (const each of tellsAdded(this.original, parts, [this.dataDir, this.mindId]))
       if (!options.markAiText || !each.startsWith("word/comments.xml")) say(each);
     this.checkText(parts, sent, options, say);
+    this.checkTables(parts, say);
     this.checkUntouched(parts, options, say);
     this.checkPeople(parts, sent, options, say);
     this.checkSums(parts, sent, say);
@@ -703,6 +800,51 @@ export class WordWalk {
     return this.original.get("word/document.xml")?.includes("w:dirty=") ?? false;
   }
 
+  /** Every table has the same row width whether tracked changes are accepted or rejected. */
+  private checkTables(parts: Parts, say: (line: string) => void) {
+    const xml = parts.get("word/document.xml")?.toString("utf8") ?? "";
+    if (!xml.includes("<w:tbl")) return;
+    const root = parseXml(xml);
+    const widthsOf = (tbl: XmlElement, decision: (author: string) => "accept" | "reject") => {
+      const widths: number[] = [];
+      for (const tr of elements(tbl).filter((el) => el.name === "w:tr")) {
+        const trPr = child(tr, "w:trPr");
+        const trIns = trPr && child(trPr, "w:ins");
+        const trDel = trPr && child(trPr, "w:del");
+        if (trIns && decision(trIns.attrs["w:author"] ?? "") === "reject") continue;
+        if (trDel && decision(trDel.attrs["w:author"] ?? "") === "accept") continue;
+        let width = 0;
+        for (const tc of elements(tr).filter((el) => el.name === "w:tc")) {
+          const tcPr = child(tc, "w:tcPr");
+          const cellIns = tcPr && child(tcPr, "w:cellIns");
+          const cellDel = tcPr && child(tcPr, "w:cellDel");
+          if (cellIns && decision(cellIns.attrs["w:author"] ?? "") === "reject") continue;
+          if (cellDel && decision(cellDel.attrs["w:author"] ?? "") === "accept") continue;
+          const tcPrChange = tcPr && child(tcPr, "w:tcPrChange");
+          const eff =
+            tcPrChange && decision(tcPrChange.attrs["w:author"] ?? "") === "reject"
+              ? child(tcPrChange, "w:tcPr")
+              : tcPr;
+          width += Math.max(1, Number(eff && child(eff, "w:gridSpan")?.attrs["w:val"]) || 1);
+        }
+        widths.push(width);
+      }
+      return widths;
+    };
+    const uniform = (widths: number[]) => widths.every((w) => w === widths[0]);
+    for (const tbl of descendants(root, "w:tbl")) {
+      const checks: [string, (author: string) => "accept" | "reject"][] = [
+        ["accepted", () => "accept"],
+        ["rejected", () => "reject"],
+        ["user kept, AI rejected", (a) => (a === USER ? "accept" : "reject")],
+      ];
+      for (const [label, decision] of checks) {
+        const w = widthsOf(tbl, decision);
+        if (w.length > 0 && !uniform(w)) say(`table row widths (${label}): [${w.join(", ")}]`);
+      }
+    }
+  }
+
   /** Word shows a sum it saved until its fields are updated: an old one beside new cells is wrong. */
   private checkSums(parts: Parts, sent: MindExport, say: (line: string) => void) {
     const told = JSON.stringify(sent.word ?? {});
@@ -710,26 +852,43 @@ export class WordWalk {
       parseXml(parts.get("word/document.xml")?.toString("utf8") ?? "<a/>"),
       "w:tbl",
     )) {
-      const rows = descendants(table, "w:tr").map((row) =>
-        descendants(row, "w:tc").map((cell) => shownText(cell)),
-      );
-      const last = rows.at(-1);
-      const at = descendants(table, "w:tr").at(-1);
-      if (
-        !last ||
-        !at ||
-        !descendants(at, "w:instrText").some((each) => each.children.join("").includes("SUM")) ||
-        this.askedToUpdate
-      )
-        continue;
-      const result = last.at(-1) ?? "";
-      const above = rows
-        .slice(0, -1)
-        .map((cells) => cells.at(-1) ?? "")
-        .slice(1);
-      const waits = [...descendants(table, "w:ins"), ...descendants(table, "w:del")].some(
-        (each) => each.attrs["w:author"] !== USER,
-      );
+      const trs = descendants(table, "w:tr");
+      const rowMaps = trs.map((row) => {
+        const byCol = new Map<number, { tc: XmlElement; text: string }>();
+        let col = 0;
+        for (const tc of elements(row).filter((el) => el.name === "w:tc")) {
+          const tcPr = child(tc, "w:tcPr");
+          const span = Math.max(1, Number(tcPr && child(tcPr, "w:gridSpan")?.attrs["w:val"]) || 1);
+          byCol.set(col, { tc, text: shownText(tc) });
+          col += span;
+        }
+        return byCol;
+      });
+      const lastMap = rowMaps.at(-1);
+      const sumEntry = lastMap
+        ? [...lastMap.entries()].find(([, { tc }]) =>
+            descendants(tc, "w:instrText").some((each) => each.children.join("").includes("SUM")),
+          )
+        : undefined;
+      if (!sumEntry || this.askedToUpdate) continue;
+      const [sumCol, { text: result }] = sumEntry;
+      const above = rowMaps.slice(1, -1).map((byCol) => byCol.get(sumCol)?.text ?? "");
+      const hasAiChange = (el: XmlElement, names: readonly string[]) =>
+        names.some((name) => descendants(el, name).some((each) => each.attrs["w:author"] !== USER));
+      const sumCells = [
+        sumEntry[1].tc,
+        ...rowMaps.slice(1, -1).flatMap((byCol) => {
+          const entry = byCol.get(sumCol);
+          return entry ? [entry.tc] : [];
+        }),
+      ];
+      const waits =
+        hasAiChange(table, ["w:cellIns", "w:cellDel", "w:tcPrChange"]) ||
+        trs.slice(1).some((tr) => {
+          const trPr = child(tr, "w:trPr");
+          return trPr !== undefined && hasAiChange(trPr, ["w:ins", "w:del"]);
+        }) ||
+        sumCells.some((tc) => hasAiChange(tc, ["w:ins", "w:del"]));
       if (waits || above.some((each) => Number.isNaN(amountOf(each))) || told.includes(result))
         continue;
       const sum = above.reduce((total, each) => total + amountOf(each), 0);
@@ -854,6 +1013,8 @@ function rejected(xml: string, people: readonly string[]): string {
   let text = "";
   const visit = (element: XmlElement) => {
     if (/^w:(?:ins|moveTo)$/.test(element.name)) return;
+    if (element.name === "w:tr" && child(child(element, "w:trPr") ?? element, "w:ins")) return;
+    if (element.name === "w:tc" && child(child(element, "w:tcPr") ?? element, "w:cellIns")) return;
     if (element.name === "w:del" && people.includes(element.attrs["w:author"] ?? "")) return;
     if (/^w:(?:t|delText|instrText|delInstrText)$/.test(element.name))
       text += element.children.join("");
@@ -893,8 +1054,9 @@ const commentsIn = (parts: Parts) =>
 export async function walkWordFile(
   seed: number,
   look?: (walk: WordWalk) => void,
+  options?: { legacyActs?: boolean },
 ): Promise<WordCase> {
-  const each = new WordWalk(seed);
+  const each = new WordWalk(seed, options?.legacyActs === true);
   try {
     await each.open();
     await each.check({ format: "docx" });

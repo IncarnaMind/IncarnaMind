@@ -20,6 +20,7 @@ vi.mock("../../src/renderer/src/core", () => ({
 import { DocumentStatusLines } from "../../src/renderer/src/components/DocumentStatusLines";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { noteStateOf } from "../../src/renderer/src/noteState";
+import { useAppStore } from "../../src/renderer/src/store";
 import { unreadInChecks } from "../../src/renderer/src/unreadInChecks";
 import { emptyHealth } from "../../src/shared/emptyHealth";
 import { translate } from "../../src/shared/i18n";
@@ -365,6 +366,134 @@ describe("workbook unread sheets vs Check button warning", () => {
     const { narrowUnread } = unreadInChecks(doc, claims);
     expect(narrowUnread).toHaveLength(1);
     expect(narrowUnread[0]?.reason).toBe("password");
+  });
+
+  test("a stale source (changed since read) stays amber even when an earlier request recorded hidden sheets for the same Document", () => {
+    const cases = [
+      ["hidden-first", ["req-hidden", "req-stale"]] as const,
+      ["stale-first", ["req-stale", "req-hidden"]] as const,
+    ];
+    for (const [label, order] of cases) {
+      const doc = new Y.Doc();
+      doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const hiddenFile: UnreadFile = {
+        id: "doc-1",
+        name: "Readings.xlsx",
+        reason: "parts",
+        extension: null,
+        documentId: "doc-1",
+        pages: [],
+        parts: { hiddenSheets: ["Scratch"], rowsCut: [], sheetsNotRead: [] },
+      };
+      const staleFile: UnreadFile = {
+        id: "doc-1",
+        name: "Readings.xlsx",
+        reason: "changed",
+        extension: null,
+        documentId: "doc-1",
+        pages: [],
+      };
+      const byReq: Record<string, UnreadFile[]> = {
+        "req-hidden": [hiddenFile],
+        "req-stale": [staleFile],
+      };
+      const allReqs = new Set(order);
+      for (const req of order) recordCheckUnread(doc, req, byReq[req] ?? [], allReqs);
+
+      const claims = order.map((request, i) => ({
+        from: i * 10 + 1,
+        to: i * 10 + 9,
+        text: `Claim ${i + 1}.`,
+        check: {
+          verdict: "supported" as const,
+          request,
+          // Wide scope ("All Documents"): only a stale source resting on doc-1 keeps it amber.
+          scope: { widened: true, folderIds: [], tagIds: [], documentIds: [] },
+          versions: [{ documentId: "doc-1", contentHash: "hash-v1" }],
+          checkedAt: "2026-12-27T00:00:00.000Z",
+        },
+        shown: { kind: "supported" as const },
+      })) as unknown as Parameters<typeof unreadInChecks>[1];
+
+      const { unread, narrowUnread } = unreadInChecks(doc, claims);
+      expect(narrowUnread, label).toHaveLength(1);
+      expect(narrowUnread[0]?.reason, label).toBe("changed");
+      const health = {
+        ...emptyHealth(),
+        checkable: 2,
+        supported: 2,
+        supportedAt: [1, 11],
+        checkedAt: "2026-12-27T00:00:00.000Z",
+      };
+      const state = noteStateOf(health, unread.length, narrowUnread.length);
+      expect(state?.unreadMatters, label).toBe(true);
+      for (const lang of ["en", "zh-CN"] as const) {
+        const t = (
+          key: Parameters<typeof translate>[1],
+          params?: Parameters<typeof translate>[2],
+        ) => translate(lang, key, params);
+        const button = checkButtonOf(
+          {
+            state,
+            running: null,
+            asked: null,
+            waiting: false,
+            justChecked: false,
+            wholeCheck: true,
+            ranToEnd: true,
+          },
+          t,
+          lang,
+        );
+        expect(button?.tone, `${label}:${lang}`).toBe("warning");
+      }
+    }
+  });
+
+  test("ready Document with unreadPartsUnknown shows the unread-parts wording in its details (en & zh-CN)", async () => {
+    const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+    const view = page.defaultView;
+    Object.assign(globalThis, {
+      window: view,
+      document: page,
+      Node: view.Node,
+      Element: view.Element,
+      HTMLElement: view.HTMLElement,
+    });
+    const doc = {
+      id: "doc-unknown",
+      name: "Readings",
+      kind: "xlsx",
+      path: "/tmp/Readings.xlsx",
+      status: "ready",
+      fileStatus: "available",
+      linkedFolderId: null,
+      unreadParts: null,
+      unreadPartsUnknown: true,
+      failure: null,
+    } as unknown as Document;
+
+    for (const [language, expected] of [
+      ["en", "Some of it hasn’t been read."],
+      ["zh-CN", "部分内容还没有读取。"],
+    ] as const) {
+      useAppStore.setState({
+        settings: { ...(useAppStore.getState().settings ?? {}), language } as ReturnType<
+          typeof useAppStore.getState
+        >["settings"],
+      });
+      const host = page.createElement("div", undefined);
+      page.body.appendChild(host);
+      const root = createRoot(host);
+      await act(async () => {
+        root.render(createElement(DocumentStatusLines, { document: doc, status: "Ready" }));
+      });
+      expect(host.querySelector('[data-testid="info-unread-parts"]')?.textContent).toBe(expected);
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+    }
   });
 
   test("workbook with nothing readable (hidden-only, empty, password-locked, picture-only) keeps the warning", async () => {

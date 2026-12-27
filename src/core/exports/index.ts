@@ -1000,6 +1000,7 @@ export function createExports(deps: ExportsDependencies) {
     let checkComments = 0;
     let footnotes = 0;
     let aiTextMarked = false;
+    let hasAiText = false;
     /** Comments a new .docx has no words for, told before saving like a Word file's losses (#328). */
     let lostComments: MindComment[] = [];
     if (format === "markdown") {
@@ -1010,9 +1011,8 @@ export function createExports(deps: ExportsDependencies) {
         withPictures(blocks, language, deps),
       ]);
       const citationMarks = deps.wordCitationTracker?.(prepared.mindId) ?? undefined;
-      ({ data, commented, checkComments, footnotes, aiTextMarked, lostComments } = renderDocx(
-        drawn,
-        {
+      ({ data, commented, checkComments, footnotes, aiTextMarked, hasAiText, lostComments } =
+        renderDocx(drawn, {
           title,
           labels,
           chinese: prepared.chineseFonts,
@@ -1024,8 +1024,7 @@ export function createExports(deps: ExportsDependencies) {
           lineSpacing: prepared.lineSpacing,
           marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
           citationMarks,
-        },
-      ));
+        }));
       if (citationMarks) data = await citationMarks.readBack(data);
       citationMarks?.commit();
     } else if (format === "html" || format === "share-page") {
@@ -1068,7 +1067,9 @@ export function createExports(deps: ExportsDependencies) {
           ? aiTextMarked
             ? true
             : null
-          : false
+          : hasAiText
+            ? false
+            : null
         : null;
     return {
       ...preview,
@@ -1130,34 +1131,39 @@ export function createExports(deps: ExportsDependencies) {
     try {
       if (state) Y.applyUpdate(doc, state);
       const { exportWordPatch } = await import("./wordPatch");
-      const { data, report, commented, checkComments, footnotes, aiTextMarked, takenOut } =
-        await exportWordPatch({
-          bytes: await deps.wordPackage(prepared.mindId),
-          blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
-          readOptions: prepared.readOptions,
-          labels: exportLabels(language),
-          style,
-          bibliography: prepared.bibliography,
-          listed: prepared.listed,
-          bibliographyHeading: translate(language, "bibliography.title"),
-          sources: sourcesIn(prepared),
-          formatCitations: thin.format,
-          figures: figureWritingOf(prepared),
-          withPictures: (blocks) => withPictures(blocks, language, deps),
-          review: await reviewChoices(prepared, true),
-          comments: prepared.comments,
-          takeOut: prepared.options.cleanCopy
-            ? "all"
-            : new Set(
-                prepared.earlierCheckComments.flatMap(({ word }) =>
-                  word ? [String(word.id)] : [],
-                ),
-              ),
-          marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
-          bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
-          citationMarks: (reserved) =>
-            deps.wordCitationTracker?.(prepared.mindId, reserved) ?? null,
-        });
+      const {
+        data,
+        report,
+        commented,
+        checkComments,
+        footnotes,
+        aiTextMarked,
+        hasAiText,
+        takenOut,
+      } = await exportWordPatch({
+        bytes: await deps.wordPackage(prepared.mindId),
+        blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
+        readOptions: prepared.readOptions,
+        labels: exportLabels(language),
+        style,
+        bibliography: prepared.bibliography,
+        listed: prepared.listed,
+        bibliographyHeading: translate(language, "bibliography.title"),
+        sources: sourcesIn(prepared),
+        formatCitations: thin.format,
+        figures: figureWritingOf(prepared),
+        withPictures: (blocks) => withPictures(blocks, language, deps),
+        review: await reviewChoices(prepared, true),
+        comments: prepared.comments,
+        takeOut: prepared.options.cleanCopy
+          ? "all"
+          : new Set(
+              prepared.earlierCheckComments.flatMap(({ word }) => (word ? [String(word.id)] : [])),
+            ),
+        marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+        bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
+        citationMarks: (reserved) => deps.wordCitationTracker?.(prepared.mindId, reserved) ?? null,
+      });
       deps.log.info("export.word", {
         notKept: report.notKept.length,
         unknownParts: report.unknownParts.length,
@@ -1171,7 +1177,9 @@ export function createExports(deps: ExportsDependencies) {
           ? aiTextMarked
             ? true
             : null
-          : prepared.preview.markAiText,
+          : hasAiText
+            ? prepared.preview.markAiText
+            : null,
         myComments: prepared.preview.myComments - lostMine(lost),
         footnotes,
         data,

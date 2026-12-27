@@ -72,6 +72,7 @@ import {
   type SurroundingText,
   stripNoteEndPeriod,
 } from "./footnoteCitations";
+import { cellChangeXml } from "./wordTableChanges";
 
 export {
   NEW_DOCUMENT_STYLE_IDS,
@@ -246,6 +247,7 @@ export function renderDocx(
   checkComments: number;
   footnotes: number;
   aiTextMarked: boolean;
+  hasAiText: boolean;
   /** Comments whose words were all deleted: a new .docx has no range to keep them on (#328). */
   lostComments: MindComment[];
 } {
@@ -370,6 +372,7 @@ export function renderDocx(
     checkComments: review?.checkComments() ?? 0,
     footnotes: writer.footnoteCount,
     aiTextMarked: review?.hasAiTextMarks() ?? false,
+    hasAiText: review?.hasAiText() ?? false,
     lostComments: review?.lostComments ?? [],
   };
 }
@@ -1116,6 +1119,9 @@ export class DocxWriter {
               pending: context.pending,
               typed: context.typed,
             });
+        const tracking = this.review
+          ? cellChangeXml(this.review, this.target.ids, each.cellChange)
+          : "";
         // A cell ends with a paragraph.
         rowXml += tableXml.docxTableCellXml(
           content.endsWith("</w:p>") ? content : `${content}<w:p/>`,
@@ -1124,6 +1130,7 @@ export class DocxWriter {
           each.colspan,
           each.header,
           merge,
+          tracking,
         );
         at += each.colspan;
       }
@@ -1284,8 +1291,7 @@ export class DocxWriter {
               this.labels.language,
               context.around,
             );
-            const shown =
-              frame.open !== "" ? { ...item, runs: stripNoteEndPeriod(item.runs) } : item;
+            const shown = frame.enclosed ? { ...item, runs: stripNoteEndPeriod(item.runs) } : item;
             cited =
               (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
               this.cite(shown, context) +

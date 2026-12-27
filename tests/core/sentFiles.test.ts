@@ -44,13 +44,13 @@ describe("a file the User corrects and sends", () => {
   }, 60_000);
 
   test("Undo keeps another program's suggestion out of the window history", async () => {
-    const { steps, faults } = await walkWordFile(14552028);
+    const { steps, faults } = await walkWordFile(14552028, undefined, { legacyActs: true });
     expect(steps).toContain("a suggestion");
     expect(faults).toEqual([]);
   }, 30_000);
 
   test("Undo restores an accepted row's proposal across a later delete proposal", async () => {
-    const { steps, faults } = await walkWordFile(14601309);
+    const { steps, faults } = await walkWordFile(14601309, undefined, { legacyActs: true });
     expect(steps).toContain("a row suggested");
     expect(faults).toEqual([]);
   }, 30_000);

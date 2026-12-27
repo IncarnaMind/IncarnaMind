@@ -62,6 +62,7 @@ import {
 } from "../../shared/proposals";
 import { INLINE_NODE } from "../../shared/sentences";
 import { citationElementId } from "../../shared/signOffs";
+import { enclosingTable, tableOf } from "../../shared/tableRows";
 import { type ChangedParagraph, sentenceWords, uncitedSpans } from "../../shared/uncitedSentences";
 import { createElement, nodeOf } from "../answers/blocks";
 import {
@@ -89,7 +90,6 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
-  type ProposalRef,
 } from "../api";
 import { withheldFigureOf } from "../checkRecord/wallWording";
 import {
@@ -152,16 +152,18 @@ import * as meetingUsers from "./meetingNotesGuard";
 import { rowsShown } from "./movedNames";
 import {
   addingProposal,
-  enclosingTable,
   heldWords,
   NON_PROSE_BLOCKS,
   namedBlocks,
   namedBlocksOf,
+  onlyOwn,
+  pendingIn,
+  replacementOf,
   tabLines,
-  tableOf,
   takenOutBy,
   topElement,
   wholeBlockContent,
+  wholeOf,
 } from "./namedBlocks";
 import {
   type AgentWallContext,
@@ -427,47 +429,6 @@ const withoutNulls = (attributes: Attributes): Attributes =>
 const HELD_KEPT = /\uE004(\d{1,4})\uE005/g;
 const heldKept = (n: number) => `\uE004${n}\uE005`;
 const HOLDING_KEPT = /[\uE004\uE005]/g;
-
-/**
- * The Block one of `own`'s requests put in `element`'s place, taking it out whole as one change
- * with the Blocks it added after it: the first of them, which reads under its name (#3970).
- */
-function replacementOf(element: Y.XmlElement, own: OwnProposals | undefined): Y.XmlElement | null {
-  const proposal = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
-  if (proposal?.kind !== "delete" || !matchesOwnProposal(proposal, own)) return null;
-  const next = element.nextSibling;
-  if (!(next instanceof Y.XmlElement)) return null;
-  const added = readProposalAttribute(next.getAttribute(PROPOSAL_ATTRIBUTE));
-  return added?.kind === "insert" && added.id === proposal.id ? next : null;
-}
-
-const sizeOf = (element: Y.XmlElement) =>
-  layout(element).reduce((sum, child) => sum + child.size, 0);
-
-const wholeOf = (element: Y.XmlElement, blockId: string, part: ChosenPart = "whole") => {
-  const [from, to] = part === "whole" ? [0, sizeOf(element)] : part;
-  return { from: { blockId, offset: from }, to: { blockId, offset: to } } as const;
-};
-
-/**
- * The changes waiting in a paragraph: in its words and inline nodes, on it, and on
- * a Block it is in that a change takes out with it.
- */
-function pendingIn(element: Y.XmlElement): ProposalRef[] {
-  const refs: ProposalRef[] = [...pendingProposals(element)];
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    const proposal = readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (proposal) refs.push(proposal);
-  }
-  return refs;
-}
-
-/** Whether every change waiting in a paragraph is one of `own`, and there is at least one. */
-function onlyOwn(element: Y.XmlElement, own: OwnProposals | undefined): boolean {
-  if (!hasOwnProposals(own)) return false;
-  const refs = pendingIn(element);
-  return refs.length > 0 && refs.every((ref) => matchesOwnProposal(ref, own));
-}
 
 /** A Citation's or footnote's id, or, for one written without, its element's (`citationElementId`). */
 const inlineIdOf = (node: Y.XmlElement): string | null => {
@@ -1007,7 +968,10 @@ export function namedNote(
     const at = tableNames.get(table) ?? null;
     const head = at === null ? undefined : paragraphs[at];
     const withheldTable = words.figure?.(table) ?? null;
-    const rendered = withheldTable === null ? namedTable(table, byId, line, own, placeOf) : null;
+    const rendered =
+      withheldTable === null
+        ? namedTable(table, byId, line, own, placeOf, words.wallWriting)
+        : null;
     const shownCells = new Set(rendered?.rows.flatMap((r) => r.cells.flatMap((c) => c.at)) ?? []);
     for (const [place, each] of paragraphs.entries()) {
       if (!each.table && tableFor.get(each.blockId) === table && !shownCells.has(place))
@@ -1339,6 +1303,7 @@ function namedTable(
   line: (paragraph: NamedParagraph) => string,
   own: OwnProposals | undefined,
   placeOf: ReadonlyMap<NamedParagraph, number>,
+  wallWriting?: AgentWallContext | null,
 ): { text: string; rows: ReadRow[]; merged: boolean } {
   const rowLines: string[] = [];
   const rows: ReadRow[] = [];
@@ -1370,11 +1335,20 @@ function namedTable(
       for (const { element } of textBlocksOf(cell)) {
         const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
         const paragraph = typeof id === "string" ? byId.get(id) : undefined;
-        if (!paragraph) continue;
-        lines.push(line(paragraph));
-        at.push(placeOf.get(paragraph) ?? -1);
-        names.push(paragraph.name);
-        parts.push(escapeTableCell(paragraph.yours === "removed" ? "" : paragraph.text));
+        if (paragraph) {
+          lines.push(line(paragraph));
+          at.push(placeOf.get(paragraph) ?? -1);
+          names.push(paragraph.name);
+          parts.push(escapeTableCell(paragraph.yours === "removed" ? "" : paragraph.text));
+          continue;
+        }
+        if (id || isLeftOut(element) || takenOutBy(element, own)) continue;
+        const added = addingProposal(element);
+        if (added && !matchesOwnProposal(added, own)) continue;
+        const escaped = escapeTableCell(
+          escapeOpening(heldWords(element, wallWriting, true)).trim(),
+        );
+        if (escaped) for (const target of [lines, parts]) target.push(escaped);
       }
       cells.push(escapeTableCell(lines.join(" ")));
       read.push({ index: cellIndex, shown: readWords(parts), at, names, parts });

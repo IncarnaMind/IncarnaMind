@@ -4,7 +4,12 @@
 import * as Y from "yjs";
 import { readChart } from "../../shared/charts";
 import { hasMarkIn } from "../../shared/markKeys";
-import { readProposalAttribute, TEXT_BLOCKS, targetHash } from "../../shared/proposals";
+import {
+  pendingProposals,
+  readProposalAttribute,
+  TEXT_BLOCKS,
+  targetHash,
+} from "../../shared/proposals";
 import {
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
@@ -14,14 +19,16 @@ import {
   PICTURE_NODE,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_INSERT_MARK,
+  type ProposalRef,
 } from "../api";
 import { escapeNames } from "../edits/prompt";
 import { codeFence } from "../exports/markdown";
 import { PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { layout } from "../proposals/write";
 import { readRaised, verticalIn } from "../raisedDigits";
+import type { ChosenPart } from "./leftOutNote";
 import { type AgentWallContext, inlineNodeShown } from "./namedReadRich";
-import { matchesOwnProposal, type OwnProposals } from "./reviseProposal";
+import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
 import { tabFence } from "./tabs";
 
 /** A held paragraph's words as the Note holds them: what its changes would add left out. */
@@ -138,20 +145,6 @@ export function namedBlocks(
   return blocks.toArray().flatMap((top) => namedBlocksOf(top, true));
 }
 
-export function enclosingTable(element: Y.XmlElement): Y.XmlElement | null {
-  let found: Y.XmlElement | null = null;
-  for (let at: unknown = element.parent; at instanceof Y.XmlElement; at = at.parent) {
-    if (at.nodeName === "table") found = at;
-  }
-  return found;
-}
-
-export function tableOf(element: Y.XmlElement): Y.XmlElement | null {
-  let top: Y.XmlElement = element;
-  while (top.parent instanceof Y.XmlElement) top = top.parent;
-  return top.nodeName === "table" ? top : null;
-}
-
 export function topElement(element: Y.XmlElement): Y.XmlElement {
   let top: Y.XmlElement = element;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
@@ -169,6 +162,50 @@ export function addingProposal(element: Y.XmlElement) {
 export function takenOutBy(element: Y.XmlElement, own: OwnProposals | undefined): boolean {
   const proposal = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
   return proposal?.kind === "delete" && matchesOwnProposal(proposal, own);
+}
+
+/**
+ * The Block one of `own`'s requests put in `element`'s place, taking it out whole as one change
+ * with the Blocks it added after it: the first of them, which reads under its name (#3970).
+ */
+export function replacementOf(
+  element: Y.XmlElement,
+  own: OwnProposals | undefined,
+): Y.XmlElement | null {
+  const proposal = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
+  if (proposal?.kind !== "delete" || !matchesOwnProposal(proposal, own)) return null;
+  const next = element.nextSibling;
+  if (!(next instanceof Y.XmlElement)) return null;
+  const added = readProposalAttribute(next.getAttribute(PROPOSAL_ATTRIBUTE));
+  return added?.kind === "insert" && added.id === proposal.id ? next : null;
+}
+
+export const sizeOf = (element: Y.XmlElement) =>
+  layout(element).reduce((sum, child) => sum + child.size, 0);
+
+export const wholeOf = (element: Y.XmlElement, blockId: string, part: ChosenPart = "whole") => {
+  const [from, to] = part === "whole" ? [0, sizeOf(element)] : part;
+  return { from: { blockId, offset: from }, to: { blockId, offset: to } } as const;
+};
+
+/**
+ * The changes waiting in a paragraph: in its words and inline nodes, on it, and on
+ * a Block it is in that a change takes out with it.
+ */
+export function pendingIn(element: Y.XmlElement): ProposalRef[] {
+  const refs: ProposalRef[] = [...pendingProposals(element)];
+  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
+    const proposal = readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (proposal) refs.push(proposal);
+  }
+  return refs;
+}
+
+/** Whether every change waiting in a paragraph is one of `own`, and there is at least one. */
+export function onlyOwn(element: Y.XmlElement, own: OwnProposals | undefined): boolean {
+  if (!hasOwnProposals(own)) return false;
+  const refs = pendingIn(element);
+  return refs.length > 0 && refs.every((ref) => matchesOwnProposal(ref, own));
 }
 
 export function tabLines(
