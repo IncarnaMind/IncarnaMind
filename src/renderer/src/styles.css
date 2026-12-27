@@ -2987,8 +2987,22 @@
   }
   .meeting-sheet-meta {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 6px;
+    margin-left: 8px;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--color-ink-meta);
+  }
+  .meeting-sheet-status {
+    display: block;
+    flex: 0 2 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .meeting-foot-problem {
     max-width: 480px;
@@ -3009,13 +3023,6 @@
     line-height: var(--text-ui--line-height);
   }
   .meeting-sheet-details {
-    color: var(--color-ink-meta);
-  }
-  .meeting-sheet-meta {
-    margin-left: 8px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    font-variant-numeric: tabular-nums;
     color: var(--color-ink-meta);
   }
   /*
@@ -3114,6 +3121,11 @@
     padding: 0 8px 0 16px;
   }
   .meeting-sheet-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-secondary);

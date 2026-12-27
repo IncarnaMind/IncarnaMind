@@ -541,11 +541,16 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
             <h2 className="meeting-sheet-title">{t("meetings.views.transcript")}</h2>
             {live && <SheetTime meeting={meeting} />}
             {added && (
-              <span role="status" data-testid="transcript-added" className="meeting-sheet-meta">
+              <span
+                role="status"
+                data-testid="transcript-added"
+                title={t(added)}
+                className="meeting-sheet-meta meeting-sheet-status"
+              >
                 {t(added)}
               </span>
             )}
-            <div className="ml-auto flex items-center gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               {sheetActions && (
                 <button
                   type="button"
