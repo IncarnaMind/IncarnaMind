@@ -177,7 +177,20 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     const mark = window.locator('[data-testid="claim-mark"][data-claim="check-1"]');
     await expect(mark).toHaveAttribute("data-check", "not-checked");
-    // The check card's row of sentences not checked opens its card, as a User reaches it.
+    await editor.evaluate((dom) => {
+      const editor = (dom as unknown as { editor: Editor }).editor;
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    });
+    // The first unmarked line and then the marked sentence are both in the row.
+    await pointAndClick(window, (await checkCard(window)).getByTestId("health-toCheck"));
+    await expect
+      .poll(() =>
+        editor.evaluate(
+          (dom) =>
+            (dom as unknown as { editor: Editor }).editor.state.selection.$from.parent.textContent,
+        ),
+      )
+      .toBe("Tides");
     await pointAndClick(window, (await checkCard(window)).getByTestId("health-toCheck"));
     const card = window.getByTestId("claim-card");
     await expect(card).toBeVisible();

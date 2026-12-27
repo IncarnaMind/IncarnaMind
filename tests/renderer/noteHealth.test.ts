@@ -122,10 +122,12 @@ function healthOf(
     skipped = [],
     unexamined = [],
     kept,
+    wasChecked = false,
   }: {
     skipped?: readonly string[];
     unexamined?: readonly string[];
     kept?: readonly KeptMark[];
+    wasChecked?: boolean;
   } = {},
 ): NoteHealth {
   const claims = claimsOf(doc, {
@@ -140,6 +142,7 @@ function healthOf(
     skipped: new Set(skipped),
     unexamined: new Set(unexamined),
     kept: kept ?? claims.kept,
+    wasChecked,
   });
 }
 
@@ -327,6 +330,43 @@ describe("A Mind's health", () => {
     expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 2 });
   });
 
+  test("a new Note of plain notes stays quiet, while a short amount counts", () => {
+    const plain = docOf(paragraph(text("Thanks!")), paragraph(text("Next steps")));
+    expect(healthOf(plain).toCheck).toHaveLength(0);
+    expect(sentencesToCheck(EditorState.create({ doc: plain })).map((line) => line.text)).toEqual([
+      "Thanks!",
+      "Next steps",
+    ]);
+    const amount = docOf(paragraph(text("Rent: 900 a month")));
+    expect(healthOf(amount).toCheck).toHaveLength(1);
+    expect(healthOf(docOf(paragraph(text("Rent: 900")))).toCheck).toHaveLength(1);
+    const cited = docOf(paragraph(text("Rent"), citation("found")));
+    expect(healthOf(cited).toCheck).toHaveLength(1);
+    const mixed = docOf(paragraph(text("Thanks! Spring tides come twice a month.")));
+    expect(healthOf(mixed).toCheck).toHaveLength(2);
+    expect(healthOf(plain, { wasChecked: true }).toCheck).toHaveLength(2);
+    const withResult = docOf(
+      paragraph(checked("Next steps", "supported")),
+      paragraph(text("Thanks!")),
+    );
+    expect(healthOf(withResult).toCheck).toHaveLength(1);
+    const chinese = docOf(paragraph(text("谢谢！")));
+    expect(healthOf(chinese).toCheck).toHaveLength(0);
+    expect(healthOf(docOf(paragraph(text("租金：900")))).toCheck).toHaveLength(1);
+  });
+
+  test("a plain line before a not-checked result is included in the card's walk", () => {
+    const doc = docOf(
+      paragraph(text("Rent")),
+      paragraph(checked("The annual rent is $95,000.", "not-checked")),
+    );
+    const health = healthOf(doc);
+    expect(health.toCheck.map((pos) => doc.resolve(pos).parent.textContent)).toEqual([
+      "Rent",
+      "The annual rent is $95,000.",
+    ]);
+  });
+
   test("agrees with core everySentence when a waiting insertion completes a sentence", () => {
     const change = { id: "c1", request: "r1", target: "x" };
     const doc = docOf(
@@ -360,7 +400,7 @@ describe("A Mind's health", () => {
         table(paragraph(text(first)), paragraph(text(paid))),
         table(paragraph(text(second)), paragraph(text(due))),
       );
-      const health = healthOf(doc);
+      const health = healthOf(doc, { wasChecked: true });
       expect(health.toCheck.map((pos) => doc.resolve(pos).parent.textContent)).toEqual([paid, due]);
       expect(checkRows(health).find(({ row }) => row === "toCheck")?.places).toHaveLength(2);
     },
@@ -1363,7 +1403,7 @@ describe("The check card's rows (#2831)", () => {
       schema,
       doc: docOf(paragraph(text("North dock"))),
     });
-    expect(healthOf(nonEmptyUncheckable.doc).checkable).toBe(1);
+    expect(healthOf(nonEmptyUncheckable.doc).checkable).toBe(0);
     const localTypingTr = nonEmptyUncheckable.tr.insertText("s");
     expect(shouldCountHealthNow(localTypingTr, { running: false, changed: true })).toBe(false);
 

@@ -36,8 +36,8 @@ import { isLeftOut } from "../../../shared/mailThread";
 import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
 import { countSentence, countTable, type NoteHealth } from "../../../shared/noteHealth";
 import { isLabelAlone } from "../../../shared/rowResults";
-import { INLINE_NODE } from "../../../shared/sentences";
-import { withRecuts } from "../../../shared/skippedRecuts";
+import { INLINE_NODE, isClaim } from "../../../shared/sentences";
+import { ALL_LINES_READS, withRecuts } from "../../../shared/skippedRecuts";
 import { leavesCheckShort } from "../../../shared/unreadKinds";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
@@ -120,6 +120,8 @@ export interface SentenceInput {
   headings?: boolean;
   /** The User asked for the mail thread below their draft to be checked too (`mailThreadChecked`). */
   threadChecked?: boolean;
+  wasChecked?: boolean;
+  checkReads?: number;
 }
 
 export interface NoteHealthInput extends SentenceInput {
@@ -145,6 +147,7 @@ export interface SentencePlace {
   blockId: unknown;
   /** It is in a table cell. */
   inTable: boolean;
+  hasFigures?: boolean;
   heading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
@@ -210,7 +213,7 @@ function eachSentence(
     heard.push({ at, hear: () => hearTable?.(table, at) });
   };
   const disjointClaims = claimsDisjoint(input.claims);
-  const skipped = skippedOn(doc, input.skipped ?? []);
+  const skipped = skippedOn(doc, input.skipped ?? [], (input.checkReads ?? 0) >= ALL_LINES_READS);
   const appRecordLines =
     input.appRecordLines && input.appRecordLines.size > 0
       ? withRecuts(input.appRecordLines, recutKeysOn(doc))
@@ -426,6 +429,7 @@ function eachSentence(
       const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
       visit({
         kind: "chart",
+        hasFigures: true,
         from,
         to,
         text,
@@ -527,6 +531,7 @@ function eachSentence(
         citations: sentence.cited.map((each) => ({ ...each, pos: pos + each.pos })),
         blockId,
         inTable: table,
+        hasFigures,
         ...(isHeading && { heading: true }),
         state,
         ...(inUncheckedBlock && { inUncheckedBlock: true }),
@@ -547,10 +552,20 @@ function eachSentence(
 
 export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHealth {
   const health = emptyHealth();
+  let substantive = Boolean(
+    input.wasChecked ||
+      input.verification ||
+      input.workbook ||
+      input.headings ||
+      input.claims.length ||
+      input.kept?.length,
+  );
   eachSentence(
     doc,
     input,
-    (place) =>
+    (place) => {
+      if (isClaim(place.text) || place.hasFigures || place.citations.length || place.claim)
+        substantive = true;
       countSentence(
         health,
         {
@@ -562,12 +577,22 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
         },
         input.unexamined,
         input.unchecked,
-      ),
+      );
+    },
     (table, pos) => {
       const shown = input.tableShown?.(table);
-      if (shown) countTable(health, pos, shown);
+      if (shown) {
+        substantive = true;
+        countTable(health, pos, shown);
+      }
     },
   );
+  if (!substantive) {
+    const quiet = emptyHealth();
+    quiet.unreadPlaces = unreadPlacesOf(doc);
+    quiet.blankAnswers = blankAnswersOf(doc);
+    return quiet;
+  }
   health.lookClaims.sort((a, b) => a - b);
   health.unreadPlaces = unreadPlacesOf(doc);
   health.blankAnswers = blankAnswersOf(doc);
@@ -633,6 +658,7 @@ export function sentencesToCheck(
   omitted: readonly KeptMark[] = [],
   threadChecked = false,
   captionTitle?: SentenceInput["captionTitle"],
+  checkReads?: number,
 ): SentencePlace[] {
   const places: SentencePlace[] = [];
   eachSentence(
@@ -644,6 +670,7 @@ export function sentencesToCheck(
       omitted,
       threadChecked,
       captionTitle,
+      checkReads,
     },
     (place) => {
       if (place.state.kind === "to-check" && (!within || within(place))) places.push(place);

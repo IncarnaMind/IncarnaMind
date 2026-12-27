@@ -365,7 +365,14 @@ test.each([
     const word = await import("../helpers/word");
     const core = startCore(await createTempDataFolder());
     const sources = await createTempDataFolder();
-    for (const [index, footer] of ["Page 2", "2026-12-27", `${title} | Page 2`, name].entries()) {
+    for (const [index, footer] of [
+      "Page 2",
+      "2026-12-27",
+      `${title} | Page 2`,
+      name,
+      "12月3日",
+      "3 December",
+    ].entries()) {
       const path = join(sources, `${name}${index === 3 ? "" : index}.docx`);
       await writeFile(
         path,

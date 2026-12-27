@@ -202,6 +202,8 @@ export function evaluateCheck(
   const counted = noteHealth(parsed.root, {
     captionTitle: (attrs) => analysisCaptionTitle(parsed.doc ?? null, attrs),
     claims,
+    wasChecked: parsed.checkRun !== null,
+    checkReads: parsed.checkRun?.reads,
     citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
     skipped: new Set(parsed.checkRun?.skipped ?? []),
     unexamined: new Set(parsed.checkRun?.unexamined ?? []),

@@ -373,7 +373,9 @@ describe.each(WORDS)("Blocks left out of what a model is given ($language)", (wo
   // protects=ADR-0022: a row asked whole, as a file's check asks it, is asked without the cells, headings and caption the User left out, while a result it got before is still known by its whole words; fails_when=the row's claim or context holds them, or the reading its result stands on changes
   it("are in no row asked whole", async () => {
     const { client } = await setUp(words);
-    const row = everySentence(client.blocks).find(({ blockId }) => blockId === "spring-0");
+    const row = everySentence(client.blocks, { headings: true }).find(
+      ({ blockId }) => blockId === "spring-0",
+    );
     if (!row) throw new Error("The row's first cell wasn't read.");
     const whole = (isGiven: boolean) =>
       JSON.stringify(tableClaim(row, undefined, createTableCache(isGiven)));

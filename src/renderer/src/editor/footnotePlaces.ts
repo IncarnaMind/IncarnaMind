@@ -45,6 +45,7 @@ export function footnotePlaces(
         citations: cited.map((each) => ({ ...each, pos: pos + each.pos })),
         blockId,
         inTable,
+        hasFigures,
         state,
         ...(inUncheckedBlock(pos, node) && { inUncheckedBlock: true }),
         ...(left && { skippedByCheck: true }),

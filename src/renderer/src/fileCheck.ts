@@ -272,7 +272,7 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       references,
       referencesWithheld: withheld,
       // Not cached with the structure: what is left out changes with the marks (#4244).
-      referencesLeftOut: referencesLeftOutOf(parsed.root, run?.skipped ?? []),
+      referencesLeftOut: referencesLeftOutOf(parsed.root, run?.skipped ?? [], run?.reads),
       // Nor this: an address can change under the same words.
       linkedPages: linkedPagesOf(parsed.root, references),
       readOtherwise: readOtherwiseSince(verification, run),

@@ -24,7 +24,7 @@ export interface TableReading {
   isRowName(element: Y.XmlElement): boolean;
 }
 
-export function tableReading(doc: Y.Doc | null): TableReading {
+export function tableReading(doc: Y.Doc | null, noteRows = true): TableReading {
   let known: { workbook: boolean; note: boolean } | undefined;
   const kind = () => {
     if (known === undefined) {
@@ -46,7 +46,11 @@ export function tableReading(doc: Y.Doc | null): TableReading {
       cellAround(element) !== null &&
       (perCellWorkbook() || kind().note) &&
       inItsTable(element, isFormLabel),
-    isRowName: (element) => kind().note && inItsTable(element, isShortRowName),
+    isRowName: (element) =>
+      noteRows &&
+      cellAround(element) !== null &&
+      kind().note &&
+      inItsTable(element, isShortRowName),
   };
 }
 

@@ -306,7 +306,8 @@ async function readSentencesToCheck(mindId: string): Promise<SentencesToCheck | 
   const editor = mindEditor(mindId) ?? (await whenMindEditor(mindId, OPEN_WAIT_MS));
   const doc = editor && editorDoc(editor);
   if (!editor || editor.isDestroyed || !doc) return null;
-  const skipped = new Set(mindCheckOf(doc)?.skipped ?? []);
+  const check = mindCheckOf(doc);
+  const skipped = new Set(check?.skipped ?? []);
   const sentences = sentencesToCheck(
     editor.state,
     skipped,
@@ -314,6 +315,7 @@ async function readSentencesToCheck(mindId: string): Promise<SentencesToCheck | 
     opinionSentenceRanges(editor.state.doc, doc),
     mailThreadChecked(doc),
     (attrs) => analysisCaptionTitle(doc, attrs),
+    check?.reads,
   );
   const cited = sentences.filter((place) => place.citations.length > 0 && hasWords(place.text));
   return {

@@ -575,7 +575,7 @@ export function everySentence(
   options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string>; figures?: boolean } = {},
 ): SelectedSentence[] {
   const figures = options.onlyBlockIds || options.figures === false ? null : figuresByBlock(blocks);
-  const tables = tableReading(blocks.doc);
+  const tables = tableReading(blocks.doc, !options.headings);
   return textBlocks(blocks, { charts: true, notes: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (busy || typeof blockId !== "string" || options.onlyBlockIds?.has(blockId) === false)

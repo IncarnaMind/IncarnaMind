@@ -13,9 +13,8 @@ const SIGNERS = new RegExp(
   `^(?:${SEPARATOR}(?:${SIGNER} ?)?[（(] ?${SIGNED} ?[)）])*${SEPARATOR}`,
   "iu",
 );
-/** Labels with nothing after them that ask for a signature or its date, and are never a heading. */
-const ASKS =
-  /^(?:签订日期|签署日期|签字日期|签约日期|日期|签字|签名|盖章|签章|公章|法定代表人|授权代表|法定代表人或授权代表|signature|signed|signed by|by|name|title|date|date signed|witness|seal)$/iu;
+const FORM_LABELS =
+  /^(?:签订日期|签署日期|签字日期|签约日期|日期|签字|签名|盖章|签章|公章|法定代表人|授权代表|法定代表人或授权代表|联系电话|signature|signed|signed by|by|name|title|date|date signed|witness|seal|tenant|purchase order number)$/iu;
 
 const NO_TEXT =
   /^[（([【]? ?(?:以下无正文|本页无正文|此页无正文|(?:this page (?:is )?)?intentionally (?:left )?blank)[ .。]*[）)\]】]?$/iu;
@@ -27,7 +26,7 @@ function onlyLabels(piece: string): boolean {
     const rest = part.replace(SIGNERS, "").trimEnd();
     const signs = rest === "" && /[)）]/u.test(part);
     if (index === parts.length - 1) return rest === "";
-    return signs || ASKS.test(rest);
+    return signs || FORM_LABELS.test(rest);
   });
 }
 
