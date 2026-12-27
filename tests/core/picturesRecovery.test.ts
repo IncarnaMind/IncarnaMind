@@ -214,6 +214,217 @@ describe("picture reading recovers without a restart", { timeout: 60_000 }, () =
     expect(await core.searchPassages("quarterly storage", { mode: "keyword" })).toHaveLength(1);
   });
 
+  // protects=when the text recognition utility process is killed during load() (before the first picture request is sent), it restarts once instead of stopping the picture queue for the rest of the session; fails_when=loadOnce marks the model failed and PictureQueue returns no-reader leaving picture words empty
+  test("a text recognition process crash during load restarts once and still reads the words", async () => {
+    let starts = 0;
+    let crashed = false;
+    const fake = createFakeTextRecognizer({
+      script: { pages: { 1: { lines: [...FEES] }, 2: { lines: [...FEES] } } },
+    });
+    const recognizer = createChannelTextRecognizer(() => {
+      starts++;
+      let onResponse: ((res: TextRecognizerResponse) => void) | null = null;
+      let onExit: ((code: number | null) => void) | null = null;
+      const channel: TextRecognizerChannel = {
+        send(req: TextRecognizerRequest) {
+          void (async () => {
+            if (req.type === "load") {
+              if (!crashed) {
+                crashed = true;
+                onExit?.(9);
+                return;
+              }
+              await fake.load(req.files);
+              onResponse?.({ id: req.id });
+              return;
+            }
+            if (req.type === "readFile") {
+              const res = await fake.readFile(req.file, req.page);
+              onResponse?.({
+                id: req.id,
+                lines: res.lines,
+                size: { width: res.width, height: res.height },
+              });
+              return;
+            }
+            onResponse?.({ id: req.id, lines: await fake.read(req.picture, req.page) });
+          })();
+        },
+        onResponse(listener) {
+          onResponse = listener;
+        },
+        onExit(listener) {
+          onExit = listener;
+        },
+        stop() {},
+      };
+      return channel;
+    });
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const file = await writeSourceFile(sources, "Fees.pptx", picturedFile("pptx", OWN));
+    const core = startCore(dataDir, {
+      textRecognizer: recognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+    });
+    onTestFinished(() => core.close());
+    const [doc] = await addAndProcess(core, [file]);
+    if (!doc) throw new Error("not added");
+
+    await vi.waitFor(() => expect(picturesRead(dataDir, doc)).toContain("PP-OCR"), 15_000);
+    expect(starts).toBe(2);
+    expect(await core.searchPassages("quarterly storage", { mode: "keyword" })).toHaveLength(1);
+  });
+
+  // protects=when the text recognition process exits right after load resolves and before readFile runs, readFile throws TextRecognitionProcessError so runWithRestart restarts once instead of marking the Document done with empty picture words; fails_when=plain Error is caught by PictureQueue and skipped permanently
+  test("a text recognition process exit between load and readFile restarts once and still reads the words", async () => {
+    let starts = 0;
+    let crashed = false;
+    const fake = createFakeTextRecognizer({
+      script: { pages: { 1: { lines: [...FEES] }, 2: { lines: [...FEES] } } },
+    });
+    const recognizer = createChannelTextRecognizer(() => {
+      starts++;
+      let onResponse: ((res: TextRecognizerResponse) => void) | null = null;
+      let onExit: ((code: number | null) => void) | null = null;
+      const channel: TextRecognizerChannel = {
+        send(req: TextRecognizerRequest) {
+          void (async () => {
+            if (req.type === "load") {
+              await fake.load(req.files);
+              onResponse?.({ id: req.id });
+              if (!crashed) {
+                crashed = true;
+                // Exit synchronously right after load resolves, before readFile runs on the next tick.
+                onExit?.(9);
+              }
+              return;
+            }
+            if (req.type === "readFile") {
+              const res = await fake.readFile(req.file, req.page);
+              onResponse?.({
+                id: req.id,
+                lines: res.lines,
+                size: { width: res.width, height: res.height },
+              });
+              return;
+            }
+            onResponse?.({ id: req.id, lines: await fake.read(req.picture, req.page) });
+          })();
+        },
+        onResponse(listener) {
+          onResponse = listener;
+        },
+        onExit(listener) {
+          onExit = listener;
+        },
+        stop() {},
+      };
+      return channel;
+    });
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const file = await writeSourceFile(sources, "Fees.pptx", picturedFile("pptx", OWN));
+    const core = startCore(dataDir, {
+      textRecognizer: recognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+    });
+    onTestFinished(() => core.close());
+    const [doc] = await addAndProcess(core, [file]);
+    if (!doc) throw new Error("not added");
+
+    await vi.waitFor(() => expect(picturesRead(dataDir, doc)).toContain("PP-OCR"), 15_000);
+    expect(starts).toBe(2);
+    expect(await core.searchPassages("quarterly storage", { mode: "keyword" })).toHaveLength(1);
+  });
+
+  // protects=when load() fails twice in a row, the Document is not marked done with unread pictures, and either a later Document or systemAwake tries again and reads every pending Document without a restart; fails_when=PictureQueue stays ended for the session or marks the Document done without picture words
+  test.each(["next-document", "system-awake"] as const)(
+    "when load() fails twice in a row, %s retries and reads unread pictures without a restart",
+    async (trigger) => {
+      let starts = 0;
+      let loadFailsLeft = 2;
+      const fake = createFakeTextRecognizer({
+        script: { pages: { 1: { lines: [...FEES] }, 2: { lines: [...FEES] } } },
+      });
+      const recognizer = createChannelTextRecognizer(() => {
+        starts++;
+        let onResponse: ((res: TextRecognizerResponse) => void) | null = null;
+        let onExit: ((code: number | null) => void) | null = null;
+        const channel: TextRecognizerChannel = {
+          send(req: TextRecognizerRequest) {
+            void (async () => {
+              if (req.type === "load") {
+                if (loadFailsLeft > 0) {
+                  loadFailsLeft--;
+                  onExit?.(9);
+                  return;
+                }
+                await fake.load(req.files);
+                onResponse?.({ id: req.id });
+                return;
+              }
+              if (req.type === "readFile") {
+                const res = await fake.readFile(req.file, req.page);
+                onResponse?.({
+                  id: req.id,
+                  lines: res.lines,
+                  size: { width: res.width, height: res.height },
+                });
+                return;
+              }
+              onResponse?.({ id: req.id, lines: await fake.read(req.picture, req.page) });
+            })();
+          },
+          onResponse(listener) {
+            onResponse = listener;
+          },
+          onExit(listener) {
+            onExit = listener;
+          },
+          stop() {},
+        };
+        return channel;
+      });
+      const dataDir = await createTempDataFolder();
+      const sources = await createSourceFolder();
+      const first = await writeSourceFile(sources, "Fees 1.pptx", picturedFile("pptx", OWN));
+      const core = startCore(dataDir, {
+        textRecognizer: recognizer,
+        textRecognitionModelSource: NO_MODEL_FILES,
+      });
+      onTestFinished(() => core.close());
+      const [doc1] = await addAndProcess(core, [first]);
+      if (!doc1) throw new Error("not added");
+
+      await vi.waitFor(() => expect(starts).toBe(2), 15_000);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(picturesRead(dataDir, doc1)).toBeNull();
+      expect(await core.searchPassages("quarterly storage", { mode: "keyword" })).toHaveLength(0);
+
+      if (trigger === "next-document") {
+        const second = await writeSourceFile(
+          sources,
+          "Fees 2.pptx",
+          picturedFile("pptx", ["The second harbour office is open.", "More fees are below."]),
+        );
+        const [doc2] = await addAndProcess(core, [second]);
+        if (!doc2) throw new Error("second not added");
+        await vi.waitFor(() => {
+          expect(picturesRead(dataDir, doc1)).toContain("PP-OCR");
+          expect(picturesRead(dataDir, doc2)).toContain("PP-OCR");
+        }, 15_000);
+        expect(starts).toBe(3);
+        expect(await core.searchPassages("quarterly storage", { mode: "keyword" })).toHaveLength(2);
+      } else {
+        core.systemAwake();
+        await vi.waitFor(() => expect(picturesRead(dataDir, doc1)).toContain("PP-OCR"), 15_000);
+        expect(starts).toBe(3);
+        expect(await core.searchPassages("quarterly storage", { mode: "keyword" })).toHaveLength(1);
+      }
+    },
+  );
+
   // protects=when the text recognition model fails quietly to download while offline, systemAwake retries and reads the pictures without a restart; fails_when=PictureQueue stays idle after no-reader until restart
   test("a quiet model download failure while offline recovers on systemAwake without a restart", async () => {
     let offline = true;
