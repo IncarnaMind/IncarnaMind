@@ -5,6 +5,7 @@ import type {
   ConsentRequest,
   Core,
   CoreAdapters,
+  Document,
   PageCaptureRequest,
   Reranker,
   SuggestionOutcome,
@@ -17,6 +18,8 @@ import {
   suggestionPrompt,
   unfinishedSentence,
 } from "../../src/core/suggestions/prompt";
+import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
+import { FORMULA_VERSION } from "../../src/shared/formula";
 import { numbersBacked } from "../../src/shared/numbersBacked";
 import { setUpWithDocuments } from "../helpers/citations";
 import {
@@ -28,6 +31,7 @@ import {
 } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { mockEmbeddingModels, mockRerankingModels } from "../helpers/embeddingProviders";
+import { writeMind } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
 
 const TIDES = {
@@ -170,6 +174,105 @@ const suggestionOf = (outcome: SuggestionOutcome) => {
 };
 
 describe("suggestions as the User writes", () => {
+  test.each(["chip", "figure"] as const)(
+    "a paragraph holding a kept-inside %s is not sent for a suggestion",
+    async (kind) => {
+      const model = suggestingModel(SPRING);
+      const { core, mind, client, documents } = await setUp(model);
+      const secret = documents.find((each) => each.name === "Bread");
+      if (!secret) throw new Error("missing Document");
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      const protectedNode =
+        kind === "chip"
+          ? { type: "documentChip", attrs: { documentId: secret.id, name: secret.name } }
+          : (() => {
+              const doc: Document = secret;
+              const citation = {
+                passageId: "held",
+                documentId: doc.id,
+                documentName: doc.name,
+                contentHash: doc.contentHash ?? "h",
+                pageFrom: 1,
+                pageTo: 1,
+                location: { kind: "page" as const, from: 1, to: 1 },
+                quote: "Confidential 987654.",
+                check: "found" as const,
+                checkReason: null,
+              };
+              return calculatedFigureNode(
+                {
+                  label: "Private amount",
+                  formula: "b",
+                  inputs: [
+                    {
+                      name: "b",
+                      label: "Private amount",
+                      citation,
+                      number: {
+                        chars: "987654",
+                        at: 13,
+                        value: 987654,
+                        scale: 1,
+                        scaleWord: null,
+                        unit: { kind: "plain" },
+                        decimals: 0,
+                        approximate: false,
+                        reading: null,
+                      },
+                      cell: null,
+                      unitStatement: null,
+                    },
+                  ],
+                  value: 987654,
+                  unit: { kind: "plain" },
+                  approximate: false,
+                  shown: "987654",
+                  show: { language: "en", as: "number", decimals: 0, scale: null },
+                  literals: [],
+                  engine: FORMULA_VERSION,
+                  written: null,
+                },
+                "held-figure",
+              );
+            })();
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: "guarded" },
+          content: [{ type: "text", text: ABOUT_TIDES }, protectedNode],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "open" },
+          content: [{ type: "text", text: ABOUT_TIDES }],
+        },
+      ]);
+      await client.settled();
+      const result = await core.suggestNext({
+        ...requestFor(mind.id, `${ABOUT_TIDES}${kind === "chip" ? secret.name : "987654"}`),
+        blockId: "guarded",
+      });
+      expect(result).toEqual({ kind: "none" });
+      expect(suggestionCalls(model)).toEqual([]);
+      const open = await core.suggestNext({ ...requestFor(mind.id, ABOUT_TIDES), blockId: "open" });
+      expect(open.kind).toBe("suggestion");
+      const source = await createTempDataFolder();
+      const [privateTides] = await addAndProcess(core, [
+        await writeSourceFile(source, "Private tides.md", TIDES.contents),
+      ]);
+      if (!privateTides) throw new Error("missing private Document");
+      await core.assignDocumentGroup(privateTides.id, vault.id);
+      await core.moveToFolder({ mindIds: [mind.id], folderId: vault.id });
+      const inside = await core.suggestNext({
+        ...requestFor(mind.id, `${ABOUT_TIDES}${kind === "chip" ? secret.name : "987654"}`),
+        blockId: "guarded",
+      });
+      expect(inside.kind).toBe("suggestion");
+      await core.close();
+    },
+  );
   test("are off until the User turns them on, and a pause then says whether the scope has Documents to suggest from", async () => {
     const model = suggestingModel(SPRING);
     const { core, mind } = await setUpWithDocuments(model, [TIDES]);

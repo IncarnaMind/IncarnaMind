@@ -21,6 +21,8 @@ export interface SuggestionRequest {
   /** Chosen by the caller, so it can cancel the request (`cancelSuggestion`). */
   requestId: string;
   mindId: string;
+  /** The paragraph the User paused in, when the caller can identify it. */
+  blockId?: string;
   /** The paragraph's text, up to the caret at its end. */
   paragraph: string;
   /** What the Mind's next Question would search: the composer's Search scope. */
@@ -191,6 +193,8 @@ export type EditWithAiResult =
   | { kind: "not-ready"; readiness: Extract<ChatReadiness, { ready: false }> }
   /** Nothing was sent: local mode is on, and the model isn't on this computer. */
   | { kind: "local-mode" }
+  /** A source needed for the edit is kept inside another Folder; nothing was sent. */
+  | { kind: "kept-inside"; detail: string }
   /**
    * The selected text isn't in the Mind any more (its paragraphs were deleted
    * meanwhile), or the change to regenerate has gone: nothing was written.

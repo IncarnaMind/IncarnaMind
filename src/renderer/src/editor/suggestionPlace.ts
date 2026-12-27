@@ -12,6 +12,7 @@ export { MIN_PARAGRAPH_CHARACTERS };
 export interface SuggestionPlace {
   /** The caret's position, at the paragraph's end. */
   pos: number;
+  blockId?: string;
   text: string;
 }
 
@@ -37,8 +38,9 @@ export function suggestionPlace(state: EditorState): SuggestionPlace | null {
     if (NOT_BODY.has(node.type.name) || isSwitchedOff(node)) return null;
   }
   const text = paragraph.textContent;
+  const blockId: unknown = paragraph.attrs.id;
   if ([...text.trim()].length < MIN_PARAGRAPH_CHARACTERS) return null;
-  return { pos: $at.pos, text };
+  return { pos: $at.pos, ...(typeof blockId === "string" && blockId !== "" && { blockId }), text };
 }
 
 const LATIN_END = /[\p{Script=Latin}\p{N}.,;:!?%)\]"'”’]$/u;
