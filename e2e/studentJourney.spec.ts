@@ -386,7 +386,9 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
       expect(docText).toContain("地理学报");
       expect(docText).toContain("林明");
       expect(docText).toContain("生态学报");
-      expect(docText).toContain("[J]");
+      expect(docText).toContain("[J/OL]");
+      expect(docText).toContain("DOI:10.5555/greenspace-2024");
+      expect(docText).toContain("DOI:10.5555/riparian-2025");
       expect(footnotesXml).toContain(FOOTNOTE_TEXT);
     });
 
