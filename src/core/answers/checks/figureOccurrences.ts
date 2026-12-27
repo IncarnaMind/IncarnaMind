@@ -58,6 +58,7 @@ import { earlierCutsKey } from "./earlierCuts";
 import { holderOf, isFootnote, notedWords } from "./footnotes";
 import { plainWords, readTextOf, sentenceSpansIn, textOf } from "./readText";
 import { splitSectionLines } from "./sectionLines";
+import type { SentenceFrame } from "./sentenceFraming";
 import { isTableCaption, type SelectedSentence, wordsOf, wordsReader } from "./sentences";
 import {
   givenStructureOf,
@@ -1079,17 +1080,7 @@ export function cellHeadings(
   return { ...(row && { row }), ...(column && { column }) };
 }
 
-/** Deduplicable structural frame shared by sentences under the same heading, lead-in, or table row (#3973, #4873). */
-export interface SentenceFrame {
-  heading?: string;
-  opening?: string;
-  above?: string;
-  table?: string;
-  headers?: string;
-  /** Of a file's table that marks no headings: its first row, which may be them (#3318). */
-  firstRow?: string;
-  rowLine?: string;
-}
+export type { SentenceFrame };
 
 /** Structural context framing a sentence for an outside check (#3973, #4873). */
 export interface SentenceContext {

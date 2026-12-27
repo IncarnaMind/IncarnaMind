@@ -94,6 +94,8 @@ export interface CheckTask extends BesideHolds {
   sentences: (GivenSums & {
     n: number;
     text: string;
+    /** Sentence directly before the first item of this list, clipped to 200 characters. */
+    before?: string;
     grouped?: string;
     /** The only values its cell can be given, where it has a list (#5137). */
     takesOnly?: readonly string[];
@@ -117,6 +119,8 @@ export interface CheckTask extends BesideHolds {
   opening?: boolean;
   /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
   referenceOffer?: OfferedEntry[];
+  /** For a deck, each referenced slide's text as the file holds it, keyed by slide number (#3455). */
+  slides?: Record<string, string>;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */

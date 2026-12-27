@@ -15,7 +15,7 @@ export const holderOf = (element: Y.XmlElement): Y.XmlElement =>
   isFootnote(element) && element.parent instanceof Y.XmlElement ? element.parent : element;
 
 /** Where the sentence a footnote's number stands on is in its paragraph; null for anything else. */
-function notedSentence(footnote: Y.XmlElement): { from: number; to: number } | null {
+export function notedSentence(footnote: Y.XmlElement): { from: number; to: number } | null {
   const holder = holderOf(footnote);
   if (holder === footnote) return null;
   const start = layout(holder).find(({ node }) => node === footnote)?.start;

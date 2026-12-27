@@ -124,12 +124,17 @@ export interface AgentCheckFrame {
   headers?: string;
   firstRow?: string;
   rowLine?: string;
+  sectionOpening?: string;
+  tableNote?: string;
+  notes?: string;
+  slide?: number;
 }
 
 /** A sentence to judge, with the Passages a check started by IncarnaMind reads first (#3946). */
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  before?: string;
   grouped?: string;
   takesOnly?: readonly string[];
   frame?: number;
@@ -188,6 +193,8 @@ export interface AgentCheckTask extends CheckAside {
   passages?: AgentCheckPassage[];
   /** In a check IncarnaMind started, how many sentences are still to be given out after these. */
   left?: number;
+  /** For a deck, each referenced slide's text as the file holds it, keyed by slide number (#3455). */
+  slides?: Record<string, string>;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
@@ -270,6 +277,8 @@ export interface AgentReported extends CheckAside {
   left?: number;
   /** How to judge the next sentences: the rules, or that this check gave them (#3948). */
   how?: string;
+  /** For a deck, each referenced slide's text as the file holds it, keyed by slide number (#3455). */
+  slides?: Record<string, string>;
   /** Updated workbook sheet context when the sheets changed since the last draw (#3920). */
   sheets?: string[];
   /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
@@ -328,6 +337,7 @@ export interface DrawnTask {
   tooLongVerdicts?: readonly CheckVerdictEntry[];
   /** None of them fits beside the rules or a report, though each fits a page of its own (#3948). */
   waits?: boolean;
+  slides?: Record<string, string>;
   sheets?: string[];
   framingSheets?: string[];
   sheetFraming?: readonly SheetFramingInput[];
@@ -352,6 +362,7 @@ export interface DrawnPart {
   how?: string;
   facts?: string;
   redoLead?: string;
+  slides?: Record<string, string>;
   sheets?: string[];
   sheetsNext?: number;
   /** Sheets whose rows past the cap are left to read with `sheetsFrom`, one line each. */

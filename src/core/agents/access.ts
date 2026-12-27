@@ -112,13 +112,13 @@ import { createCheckEntry } from "./access/checkEntry";
 import { createCheckedItem } from "./access/checkedItem";
 import { createCheckedNote } from "./access/checkedNote";
 import { createCheckFacts } from "./access/checkFacts";
+import { fitOptionalContext, frameParts, framesOf } from "./access/checkFrames";
 import { createCheckRunState } from "./access/checkRunState";
 import { createCheckShare } from "./access/checkShare";
 import { createCheckSheets } from "./access/checkSheets";
 import { createCheckTargets } from "./access/checkTargets";
 import type {
   AgentCheckedNote,
-  AgentCheckFrame,
   AgentCheckPassage,
   AgentCheckSentence,
   AgentCheckTask,
@@ -2403,7 +2403,7 @@ export function createAgentAccess(
         const allPending = peeked.value.sentences;
         assertEditableMind(mindId);
         const { pageCap, isWorkbookPage } = pageCapFor(allPending);
-        const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
+        const { sheets, framingSheets, sheetFraming, frames, slides } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } =
           workbookSheets.buildRequiredForOf(sheets, framingSheets, sheetFraming);
@@ -2418,21 +2418,11 @@ export function createAgentAccess(
         const { how } = howOf({
           ...frameHolds(peeked.value),
           sheets: sheets !== undefined && sheets.length > 0,
+          ...(slides && { slides: true }),
           rows: rowsAsked(sentSheets, sentSheetFraming),
         });
         const suffixDigits = String(share.tasks.size + 2).length;
         const provisionalTask = `${peeked.value.task.split(".")[0]}.${"9".repeat(suffixDigits)}`;
-        const framesOf = (list: readonly AgentCheckSentence[]) => {
-          const seen = new Set<number>();
-          const kept: AgentCheckFrame[] = [];
-          for (const each of list) {
-            if (each.frame === undefined || seen.has(each.frame)) continue;
-            seen.add(each.frame);
-            const found = frameById.get(each.frame);
-            if (found) kept.push(found);
-          }
-          return kept;
-        };
         const sheetNotes = sentSheets
           ? omittedSheetLines(
               sentSheetFraming && sentSheetFraming.length > 0
@@ -2446,11 +2436,11 @@ export function createAgentAccess(
         const tooLongIds: string[] = [];
         for (const candidate of allPending.slice(0, pageCap)) {
           const { id: _id, ...own } = candidate;
-          const ownFrames = framesOf([own]);
+          const ownFrames = framesOf([own], frameById);
           const ok = resultFitsBound(
             page({
               task: provisionalTask,
-              ...(ownFrames.length > 0 && { frames: ownFrames }),
+              ...frameParts(ownFrames, slides),
               sentences: [own],
               left: Number.MAX_SAFE_INTEGER,
               how: RULES_GIVEN,
@@ -2523,7 +2513,7 @@ export function createAgentAccess(
         ) => {
           const slice = allPending.slice(0, count);
           const sentences: AgentCheckSentence[] = slice.map(({ id: _id, ...pub }) => pub);
-          const sentFrames = framesOf(sentences);
+          const sentFrames = framesOf(sentences, frameById);
           const leftNow = Math.max(0, allPending.length - count);
           const redoLead = redoLeadOf(
             redo,
@@ -2536,7 +2526,7 @@ export function createAgentAccess(
           );
           return build({
             task: provisionalTask,
-            ...(sentFrames.length > 0 && { frames: sentFrames }),
+            ...frameParts(sentFrames, slides),
             sentences,
             left: leftNow,
             how,
@@ -2608,7 +2598,7 @@ export function createAgentAccess(
           return pub;
         });
         const finalIds = claimed.value.sentences.map(sentenceIdOf);
-        const finalFrames = claimed.value.frames;
+        const finalFrameParts = frameParts(claimed.value.frames, claimed.value.slides);
         if (!conversation?.offer) {
           heldTasks.set(mindId, claimedTask);
           tasksGiven.push(claimedTask);
@@ -2633,7 +2623,7 @@ export function createAgentAccess(
           (asked) =>
             build({
               task: claimedTask,
-              ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
+              ...finalFrameParts,
               sentences: finalSentences,
               ...(asked && { references: asked }),
               left: share.left,
@@ -2667,7 +2657,7 @@ export function createAgentAccess(
         ) =>
           build({
             task: claimedTask,
-            ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
+            ...finalFrameParts,
             sentences,
             ...(references && { references }),
             ...(passages && { passages }),
@@ -2687,6 +2677,7 @@ export function createAgentAccess(
                   givenHow({
                     ...frameHolds(peeked.value),
                     sheets: false,
+                    ...(finalFrameParts.slides && { slides: true }),
                     rows: false,
                   }),
                 makeCandidate: makeOffer,
@@ -2700,7 +2691,7 @@ export function createAgentAccess(
           ok: true,
           value: {
             task: claimedTask,
-            ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
+            ...finalFrameParts,
             sentences: offerWithPassages ? offerWithPassages.sentences : finalSentences,
             ...(references && { references }),
             ...(offerWithPassages && { passages: offerWithPassages.passages }),
@@ -2752,7 +2743,7 @@ export function createAgentAccess(
         throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
       }
       draws += 1;
-      const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
+      const { task, sheets, framingSheets, sheetFraming, frames, slides } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
@@ -2770,6 +2761,7 @@ export function createAgentAccess(
       const { how, short } = howOf({
         ...frameHolds(drawn.value),
         sheets: sheets !== undefined && sheets.length > 0,
+        ...(slides && { slides: true }),
         rows: rowsAsked(sentSheets, sentSheetFraming),
       });
       heldTasks.set(mindId, task);
@@ -2796,7 +2788,7 @@ export function createAgentAccess(
           (sentences, passages, sentFrames, evidenceOmitted) =>
             build({
               task,
-              ...(sentFrames.length > 0 && { frames: sentFrames }),
+              ...frameParts(sentFrames, slides),
               sentences,
               passages,
               left: share.left + (drawn.value.sentences.length - sentences.length),
@@ -2809,7 +2801,7 @@ export function createAgentAccess(
             resultFits(
               page({
                 task,
-                ...(ownFrames.length > 0 && { frames: ownFrames }),
+                ...frameParts(ownFrames, slides),
                 sentences: [sentence],
                 passages: [],
                 left: Number.MAX_SAFE_INTEGER,
@@ -2897,7 +2889,7 @@ export function createAgentAccess(
           (asked) =>
             build({
               task,
-              ...(fit.frames && { frames: fit.frames }),
+              ...frameParts(fit.frames, slides),
               sentences: fit.sentences,
               ...(asked && { references: asked }),
               passages: fit.passages,
@@ -2925,7 +2917,7 @@ export function createAgentAccess(
           ok: true,
           value: {
             task,
-            ...(fit.frames && { frames: fit.frames }),
+            ...frameParts(fit.frames, slides),
             sentences: fit.sentences,
             ...(references && { references }),
             passages: fit.passages,
@@ -3008,6 +3000,7 @@ export function createAgentAccess(
     const {
       task,
       frames,
+      slides,
       sentences: allSentences,
       referenceOffer,
       sheets,
@@ -3147,6 +3140,7 @@ export function createAgentAccess(
           folderId: mind.folderId,
           ...frameHolds(found.value),
           sheets: sheets !== undefined && sheets.length > 0,
+          ...(slides && { slides: true }),
           notRead: aside.notRead !== undefined,
           rows: rowsAsked(initialSentSheets, initialSentSheets ? sheetFraming : undefined),
         },
@@ -3162,6 +3156,7 @@ export function createAgentAccess(
       // Every sentence is sized alone in a task of its own, all saying the same counts.
       const moreTexts = new Map<string, string | undefined>();
       const shown = ({ id: _id, ...sentence }: (typeof pendingSentences)[number]) => sentence;
+      const framesList = [...(frames ?? [])];
       const buildTask = (
         list: typeof pendingSentences,
         rest: number,
@@ -3193,13 +3188,13 @@ export function createAgentAccess(
           moreTexts.set(moreKey, more);
         }
         const used = new Set(list.map((each) => each.frame));
-        const listFrames = (frames ?? []).filter((each) => used.has(each.id));
+        const listFrames = framesList.filter((each) => used.has(each.id));
         return {
           mindId: mind.id,
           title,
           task,
           how: withSheetNotes(how, sheetsNext, sheetNotes),
-          ...(listFrames.length > 0 && { frames: listFrames }),
+          ...frameParts(listFrames, slides),
           sentences: list.map(shown),
           ...citedNumbersIn(mind.id, list),
           ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
@@ -3264,12 +3259,17 @@ export function createAgentAccess(
         return size;
       };
       for (const sentence of pendingSentences) {
-        const alone = [
-          envelopeOf(sentence, tooLongCount() + 1),
-          jsonSize(shown(sentence)),
-          jsonSize(citedNumbersIn(mind.id, [sentence])),
-        ];
-        if (joinedFits(alone, bound)) eligible.push(sentence);
+        const fitted = fitOptionalContext(sentence, framesList, (candidate) =>
+          joinedFits(
+            [
+              envelopeOf(candidate, tooLongCount() + 1),
+              jsonSize(shown(candidate)),
+              jsonSize(citedNumbersIn(mind.id, [candidate])),
+            ],
+            bound,
+          ),
+        );
+        if (fitted) eligible.push(fitted);
         else tooLongItems.push(sentence);
       }
       if (tooLongItems.length > 0) {
@@ -7302,6 +7302,7 @@ export function createAgentAccess(
             ...(part.references && { references: part.references }),
             ...(part.passages !== undefined && { passages: part.passages }),
             left: part.left,
+            ...(part.slides && { slides: part.slides }),
             ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
             ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
             ...aside,

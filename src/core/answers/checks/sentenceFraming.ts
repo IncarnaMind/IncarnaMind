@@ -2,7 +2,6 @@ import type * as Y from "yjs";
 import type { JudgedWith } from "../../api";
 import {
   type SectionsRead,
-  type SentenceFrame,
   sectionsRead,
   sentenceContext,
   type TableLayouts,
@@ -10,6 +9,26 @@ import {
 } from "./figureOccurrences";
 import type { LineContext } from "./lineContext";
 import { joinsQuotation, namesPaper } from "./saidOfSources";
+
+/** Deduplicable structural frame shared by sentences under the same heading, lead-in, or table row (#3973, #4873). */
+export interface SentenceFrame {
+  heading?: string;
+  opening?: string;
+  above?: string;
+  table?: string;
+  headers?: string;
+  /** Of a file's table that marks no headings: its first row, which may be them (#3318). */
+  firstRow?: string;
+  rowLine?: string;
+  /** Opening paragraph of a long section when the section continues from an earlier list. */
+  sectionOpening?: string;
+  /** Note directly under the table. */
+  tableNote?: string;
+  /** Footnote or marker note attached to this sentence. */
+  notes?: string;
+  /** Slide number in `slides` for a verified presentation deck (#3455). */
+  slide?: number;
+}
 
 /** Two-part framing digests of one sentence (`frame` + optional `opening`, plus legacy `framing`, #4873). */
 export interface SentenceFramingParts {
@@ -118,6 +137,10 @@ export const frameKeyOf = (frame: SentenceFrame | undefined): string =>
         frame.table ?? "",
         frame.headers ?? frame.firstRow ?? "",
         frame.rowLine ?? "",
+        frame.sectionOpening ?? "",
+        frame.tableNote ?? "",
+        frame.notes ?? "",
+        frame.slide ?? "",
       ])
     : "";
 
@@ -173,11 +196,15 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ctx.frame.table ?? "",
         ctx.frame.headers ?? ctx.frame.firstRow ?? "",
         ctx.frame.rowLine ?? "",
+        ctx.frame.tableNote ?? "",
+        ctx.frame.notes ?? "",
+        ctx.frame.slide ?? "",
       ])
     : "";
   const opening = ctx.frame?.opening ?? "";
   const hasStructural =
     structural !== "" ||
+    ctx.sectionOpening !== undefined ||
     ctx.cell !== undefined ||
     ctx.row !== undefined ||
     ctx.column !== undefined ||
@@ -190,6 +217,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
   const structuralKey = hasStructural
     ? JSON.stringify([
         structural,
+        ctx.sectionOpening?.text ?? "",
         ctx.cell ?? "",
         ctx.row ?? "",
         ctx.column ?? "",

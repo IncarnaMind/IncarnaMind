@@ -894,6 +894,10 @@ export function createAgentServer(
         references: referenceBlocks,
         passages: z.array(checkPassage).optional().describe(activeGivenPassages),
         left: z.number().optional().describe(LEFT_TO_GIVE),
+        slides: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe("For a deck, each slide's text as the file holds it, keyed by slide number."),
         sheets: z
           .array(z.string())
           .optional()
@@ -956,6 +960,10 @@ export function createAgentServer(
         passages: z.array(checkPassage).optional().describe(activeGivenPassages),
         left: z.number().optional().describe(LEFT_TO_GIVE),
         how: z.string().optional(),
+        slides: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe("For a deck, each slide's text as the file holds it, keyed by slide number."),
         sheets: z
           .array(z.string())
           .optional()
