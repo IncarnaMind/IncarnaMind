@@ -295,7 +295,13 @@ export async function viewOf({ core, places }: World): Promise<View> {
     view.decks[name] = {
       says,
       before: sitting && (await keptText(places, id, sitting.id)),
-      suggestions: (await core.deckProposals(id)).map((proposal) => JSON.stringify(proposal)),
+      // The day it is compared with was followed in another Library, where every id is another.
+      suggestions: (await core.deckProposals(id)).map(({ agentName, items }) =>
+        [
+          agentName,
+          ...items.map((each) => `${each.shapeLabel}: ${each.before} → ${each.after}`),
+        ].join(" · "),
+      ),
     };
   }
   for (const path of filesUnder(places.output)) {
