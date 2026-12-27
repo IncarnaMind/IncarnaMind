@@ -109,20 +109,20 @@ function seedTagsAndConversationHistory(
     const now = new Date().toISOString();
     const tagDefs = zh
       ? [
-          { name: "港口运营", colour: "blue" },
-          { name: "预算财务", colour: "green" },
-          { name: "合同法务", colour: "amber" },
-          { name: "安全巡检", colour: "red" },
-          { name: "泊位维护", colour: "purple" },
-          { name: "董事会纪要", colour: "stone" },
+          { name: "港口复核", colour: "blue" },
+          { name: "泊位审计", colour: "green" },
+          { name: "夜班调度", colour: "amber" },
+          { name: "船台计划", colour: "red" },
+          { name: "潮汐预测", colour: "purple" },
+          { name: "董事会议程", colour: "stone" },
         ]
       : [
-          { name: "Harbour ops", colour: "blue" },
-          { name: "Budget", colour: "green" },
-          { name: "Contracts", colour: "amber" },
-          { name: "Safety", colour: "red" },
-          { name: "Maintenance", colour: "purple" },
-          { name: "Board papers", colour: "stone" },
+          { name: "Harbour review", colour: "blue" },
+          { name: "Berth audit", colour: "green" },
+          { name: "Night shift", colour: "amber" },
+          { name: "Slipway plan", colour: "red" },
+          { name: "Tide forecast", colour: "purple" },
+          { name: "Board docket", colour: "stone" },
         ];
     const insertTag = db.prepare(
       `INSERT INTO tags (id, name, description, preset, colour, made_by_user, created_at, updated_at)
@@ -430,23 +430,23 @@ export async function makeLargeLibrary(
             ...(parentId ? { parentId } : {}),
             ...(keepInside ? { keepInside: true } : {}),
           });
-        const ops = await mk(isZh ? "港口运营" : "Operations");
-        const fin = await mk(isZh ? "财务预算" : "Finance");
-        const legal = await mk(isZh ? "合同法务" : "Legal");
-        const walled = await mk(isZh ? "保密专案" : "Confidential matter", undefined, true);
+        const ops = await mk(isZh ? "泊位运营" : "Berth Ops");
+        const fin = await mk(isZh ? "潮汐台账" : "Tide Ledger");
+        const legal = await mk(isZh ? "引航调度" : "Pilot Desk");
+        const walled = await mk(isZh ? "港口密库" : "Harbour Vault", undefined, true);
 
         const northQuay = await mk(isZh ? "北码头" : "North Quay", ops.id);
-        const fleet = await mk(isZh ? "船队调度" : "Fleet", ops.id);
-        const budgets = await mk(isZh ? "季度预算" : "Budgets", fin.id);
-        const audits = await mk(isZh ? "内部审计" : "Audits", fin.id);
-        const contracts = await mk(isZh ? "供货合同" : "Contracts", legal.id);
-        const permits = await mk(isZh ? "航道许可" : "Permits", legal.id);
-        const boardPapers = await mk(isZh ? "董事会文件" : "Board papers", walled.id, true);
+        const fleet = await mk(isZh ? "船员排班" : "Vessel Crew", ops.id);
+        const budgets = await mk(isZh ? "干船坞" : "Drydock", fin.id);
+        const audits = await mk(isZh ? "船台检修" : "Slipway", fin.id);
+        const contracts = await mk(isZh ? "南栈桥" : "South Pier", legal.id);
+        const permits = await mk(isZh ? "货运码头" : "Cargo Wharf", legal.id);
+        const boardPapers = await mk(isZh ? "保密泊位" : "Restricted Berth", walled.id, true);
 
-        const lighting = await mk(isZh ? "照明改造" : "Lighting", northQuay.id);
+        const lighting = await mk(isZh ? "系泊日志" : "Mooring", northQuay.id);
         const dredging = await mk(isZh ? "航道疏浚" : "Dredging", northQuay.id);
-        const q1 = await mk(isZh ? "第一季度" : "Q1", budgets.id);
-        const q2 = await mk(isZh ? "第二季度" : "Q2", budgets.id);
+        const q1 = await mk(isZh ? "吊机堆场" : "Crane Yard", budgets.id);
+        const q2 = await mk(isZh ? "灯塔巡检" : "Beacon Log", budgets.id);
 
         const regularIds = [
           ops.id,
