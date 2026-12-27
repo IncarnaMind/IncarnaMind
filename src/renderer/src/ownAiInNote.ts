@@ -1300,7 +1300,7 @@ export async function sendUnsent(
 
 /** Answers what the User's own AI asks in the conversation (#3653). */
 export const answerInNote = (conversationId: string, questionId: string, answer: NoteAnswer) =>
-  core.answerInNote(conversationId, questionId, answer).catch(useAppStore.getState().reportError);
+  core.answerInNote(conversationId, questionId, answer);
 
 /**
  * A window opened while a request runs hears of it, and of what its AI asks, from the core: a

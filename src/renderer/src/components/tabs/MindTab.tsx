@@ -43,7 +43,7 @@ import { useVersionView } from "../versions/useVersions";
 import { VersionMoreMenu } from "../versions/VersionMoreMenu";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
-import { WindowColumnContext } from "./windowColumn";
+import { publishScrollbarRoom, WindowColumnContext } from "./windowColumn";
 
 /**
  * A Mind's tab: its page, which holds only its text (#908), with the ⋯
@@ -312,6 +312,7 @@ function useScrollbarRoom(scroller: HTMLElement | null, foot: HTMLDivElement | n
   useLayoutEffect(() => {
     if (!scroller || !foot) return;
     const apply = (room: number) => {
+      publishScrollbarRoom(room);
       const next = `${room}px`;
       if (foot.style.paddingRight !== next) foot.style.paddingRight = next;
     };
