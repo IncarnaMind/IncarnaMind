@@ -434,11 +434,14 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
       "export to Word and verify headings, tables, figure, caption, footnote, Citations, and comment on disk",
       async () => {
         await exportFromMenu(running.window, "docx");
-        await expect(running.window.getByTestId("export-result")).toHaveAttribute(
-          "data-state",
-          "saved",
-          { timeout: 30_000 },
-        );
+        const result = running.window.getByTestId("export-result");
+        await expect(result).toHaveAttribute("data-state", "saved", { timeout: 30_000 });
+        // Own comments stay out of Word by default (#328); include them through the Saved line.
+        await expect(result.getByTestId("export-my-comments-include")).toBeVisible();
+        await pointAndClick(running.window, result.getByTestId("export-my-comments-include"));
+        await expect(result.getByTestId("export-my-comments")).toHaveText("with 1 comment", {
+          timeout: 15_000,
+        });
         const files = (await readdir(out)).sort();
         const docxName = files.find((name) => name.endsWith(".docx"));
         expect(docxName, `Expected Word file in ${files.join(", ")}`).toBeTruthy();
