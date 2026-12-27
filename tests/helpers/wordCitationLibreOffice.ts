@@ -125,12 +125,21 @@ function countFootnoteOnly(client: MindClient): number {
   return footnotes + noterefAtoms;
 }
 
-function hasSentenceJudgement(attrs: CitationAttributes): boolean {
+function hasAnySentenceJudgement(attrs: CitationAttributes): boolean {
   return (
     attrs.verdict !== undefined ||
     attrs.foundByCheck === true ||
     attrs.check === "contradicted" ||
     attrs.check === "unsupported"
+  );
+}
+
+function hasKeptJudgement(attrs: CitationAttributes): boolean {
+  return (
+    attrs.check === "contradicted" &&
+    typeof attrs.verdict === "string" &&
+    attrs.verdict.length > 0 &&
+    attrs.foundByCheck === true
   );
 }
 
@@ -255,7 +264,7 @@ function buildEnglishFullCase(): CaseSpec {
     ],
     build([ledger, ops]) {
       if (!ledger || !ops) throw new Error("missing docs");
-      const pageLoc: CitationLocation = { kind: "page", from: 2, to: 3 };
+      const pageLoc: CitationLocation = { kind: "page", from: 1, to: 1 };
       const sheetLoc: CitationLocation = { kind: "rows", sheet: "Summary", from: 4, to: 6 };
       const timeLoc: CitationLocation = { kind: "time", from: 65, to: 90, speaker: "Alex" };
       const expected: ExpectedCitation[] = [
@@ -461,7 +470,7 @@ function buildChineseFullCase(): CaseSpec {
     files: [{ name: "财务报告.txt", text: [q1, q2, q3, q4, q5, q6, q7].join("\n") }],
     build([doc]) {
       if (!doc) throw new Error("missing zh doc");
-      const pageLoc: CitationLocation = { kind: "page", from: 1, to: 2 };
+      const pageLoc: CitationLocation = { kind: "page", from: 1, to: 1 };
       const sheetLoc: CitationLocation = { kind: "rows", sheet: "汇总表", from: 4, to: 6 };
       const timeLoc: CitationLocation = { kind: "time", from: 65, to: 90, speaker: "李明" };
       const expected: ExpectedCitation[] = [
@@ -622,8 +631,8 @@ function buildCountCase(name: string, count: number): CaseSpec {
           sharedSourceIndex % 3 === 0
             ? {
                 kind: "page",
-                from: (sharedSourceIndex % 10) + 1,
-                to: (sharedSourceIndex % 10) + 1,
+                from: 1,
+                to: 1,
               }
             : sharedSourceIndex % 3 === 1
               ? {
@@ -742,9 +751,10 @@ export async function measureLibreOfficeWordCitations(
             const matched = remaining.splice(exactIdx, 1)[0];
             if (matched) {
               const isEdited = mode === "edited-cited" && matched.onEditedCited === true;
-              const judgedNow = hasSentenceJudgement(item.attrs);
-              if (isEdited && judgedNow) judgementsOnChanged++;
-              if (!isEdited && matched.judged && judgedNow) judgementsKeptOnUnchanged++;
+              if (isEdited && hasAnySentenceJudgement(item.attrs)) judgementsOnChanged++;
+              if (!isEdited && matched.judged && hasKeptJudgement(item.attrs)) {
+                judgementsKeptOnUnchanged++;
+              }
             }
           } else {
             wrongSentence++;
