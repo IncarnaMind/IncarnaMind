@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
-import type { Pictures } from "../../src/core/adapters";
+import type { Pictures, SystemCalendarEvent } from "../../src/core/adapters";
 import {
   ALL_SHARED_ID,
   CITATION_NODE,
@@ -15,6 +15,7 @@ import {
   type NoteTurnEvent,
   type SearchScope,
 } from "../../src/core/api";
+import { createFakeSystemCalendar } from "../../src/core/calendars/fakeSystem";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -104,6 +105,15 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     {
       generate: (call) => {
         modelPayloads.push(JSON.stringify({ system: call.system, prompt: call.options.prompt }));
+        if (call.system.includes("Prepare three distinct")) {
+          return {
+            text: JSON.stringify([
+              { question: "First check?", source: null, quote: null },
+              { question: "Second check?", source: null, quote: null },
+              { question: "Third check?", source: null, quote: null },
+            ]),
+          };
+        }
         if (call.question === undefined) {
           return { text: JSON.stringify({ text: "", passage: "", quote: "" }) };
         }
@@ -131,6 +141,29 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
   const { printed, printer } = fakePrinter();
   const pictures: Pictures = { png: async () => TINY_PNG };
   const clock = manualClock();
+  const briefOrigin = clock.now().getTime();
+  const briefEvent = (title: string, offsetMinutes: number): SystemCalendarEvent => ({
+    calendarId: "work",
+    id: `${title}-${seed}`,
+    externalId: `${title}-${seed}`,
+    occurrence: null,
+    title,
+    start: new Date(briefOrigin + offsetMinutes * 60_000).toISOString(),
+    end: new Date(briefOrigin + (offsetMinutes + 20) * 60_000).toISOString(),
+    status: "confirmed",
+    allDay: false,
+    organizer: null,
+    attendees: [{ name: "Lee", email: "lee@example.test", self: false, status: "accepted" }],
+    url: null,
+    notes: null,
+    location: null,
+  });
+  const briefEvents = [briefEvent("Walk Earlier Sync", -60), briefEvent("Walk Upcoming Sync", 60)];
+  const systemCalendar = createFakeSystemCalendar({
+    access: "allowed",
+    calendars: [{ id: "work", title: "Work", source: "Local", kind: "local" }],
+    events: briefEvents,
+  });
   const capture = createFakeCapture({ now: () => clock.now().getTime() });
   const meetingSecretA = `ZQXVM1S${seed}SPEECH`;
   const meetingOpenText = `OPENMEETINGS${seed}SPEECH`;
@@ -149,6 +182,7 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
       printer,
       pictures,
       audioCapture: capture,
+      systemCalendar,
       transcriber: engine.transcriber,
       transcriptionModelSource: NO_TRANSCRIPTION_FILES,
       transcriptionKeyFetch: async () => new Response(null, { status: 200 }),
@@ -346,6 +380,48 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     await recordMemoIn("voiceMemoA", "wallA", memoSecretA, memoHeadingA);
     await recordMemoIn("voiceMemoOpen", "openFolder", memoOpenText, `OPENMEMOHDR${seed}`);
 
+    // Set up an earlier untitled open Meeting (first line with a walled chip) + upcoming Meeting for brief checks.
+    let briefMindId: string | null = null;
+    await core.connectCalendar("mac");
+    const calEvents = await core.listCalendarEvents({
+      from: briefEvents[0]?.start ?? "",
+      to: briefEvents.at(-1)?.end ?? "",
+    });
+    const earlierEv = calEvents.find((e) => e.title === "Walk Earlier Sync");
+    const upcomingEv = calEvents.find((e) => e.title === "Walk Upcoming Sync");
+    if (earlierEv && upcomingEv) {
+      const earlierMindId = (await core.takeEventNotes(earlierEv.id)).mindId;
+      briefMindId = (await core.takeEventNotes(upcomingEv.id)).mindId;
+      const openFolderId = world.folders.get("openFolder")?.id ?? null;
+      if (openFolderId) {
+        await core.moveToFolder({ mindIds: [earlierMindId, briefMindId], folderId: openFolderId });
+      }
+      micLines[0] = `Earlier open discussion ${meetingOpenText}.`;
+      theirLines[0] = `Earlier open follow-up ${meetingOpenText}.`;
+      const earlierMeeting = await core.createMeeting({ mindId: earlierMindId });
+      await core.startMeeting({ meetingId: earlierMeeting.id, systemAudio: true });
+      hear(2000, "microphone");
+      hear(1000, null);
+      await until(core, earlierMeeting.id, (t) => t.lines >= 1);
+      await core.stopMeeting(earlierMeeting.id);
+      const savedEarlier = await until(core, earlierMeeting.id, (t) => t.state === "saved");
+      await transcriptRead(core, dataDir, earlierMeeting.id, savedEarlier.documentId as string);
+      await core.renameMind(earlierMindId, "");
+      const a1 = world.docs.get("a1") as TrackedDoc;
+      const earlierClient = await connectToMind(core, earlierMindId);
+      writeMind(earlierClient, [
+        {
+          type: "paragraph",
+          attrs: { id: randomUUID() },
+          content: [
+            { type: "text", text: "Earlier ref " },
+            { type: DOCUMENT_CHIP_NODE, attrs: { documentId: a1.id, name: a1.name } },
+          ],
+        },
+      ]);
+      await earlierClient.settled();
+    }
+
     const ctx: WaysOutContext = {
       seed,
       core,
@@ -353,6 +429,7 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
       pairing,
       directPairing: directConn.pairing,
       directAgent,
+      briefMindId,
       events,
       printed,
       modelPayloads,

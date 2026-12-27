@@ -50,6 +50,7 @@ export interface WaysOutContext {
   pairing: AgentPairing;
   directPairing: AgentPairing;
   directAgent: Awaited<ReturnType<typeof connectLegacyAgent>>;
+  briefMindId: string | null;
   events: NoteTurnEvent[];
   printed: ReturnType<typeof fakePrinter>["printed"];
   modelPayloads: string[];
@@ -889,6 +890,18 @@ export async function runWaysOut(
         ask: { kind: "meeting", meetingId: openMeeting.id },
       });
       record("meeting.ask", JSON.stringify(askedMeeting), { includeFolderName: false });
+    }
+    if (ctx.briefMindId) {
+      const prep = await core.getMeetingBriefPreparation(ctx.briefMindId);
+      if (prep?.route) {
+        modelPayloads.length = 0;
+        const prepared = await core.prepareMeetingBrief(ctx.briefMindId, prep.route.id);
+        record(
+          "meeting-brief.model",
+          `${JSON.stringify(prepared)}\n---\n${modelPayloads.join("\n---\n")}`,
+          { includeCalcNum: true },
+        );
+      }
     }
   }
 

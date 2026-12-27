@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import type { Core, Document } from "../../src/core";
+import type { SystemCalendarEvent } from "../../src/core/adapters";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
@@ -17,6 +18,7 @@ import {
   DOCUMENT_CHIP_NODE,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
+import { createFakeSystemCalendar } from "../../src/core/calendars/fakeSystem";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { installFigureRuns } from "../../src/shared/figureRuns";
@@ -30,9 +32,13 @@ import {
 } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
+import { judgesNothing, scriptedModel, scriptedModels } from "../helpers/models";
 import {
   inProcessTranscriber,
   NO_TRANSCRIPTION_FILES,
+  savedCues,
+  stoppedMeeting,
+  transcribingCore,
   transcriptRead,
   until,
 } from "../helpers/transcription";
@@ -828,5 +834,139 @@ describe("Use as a source and first-line names follow kept-inside Folders", () =
     expect(withUnrelatedWall).toEqual(withoutWall);
     expect(withUnrelatedWall.sourceName).toBe("Open PublicOpenDoc 511,111");
     expect(withUnrelatedWall.transcriptName).toBe("Transcript · Open PublicOpenDoc 511,111");
+  });
+
+  // protects=an earlier untitled Meeting's first-line title sent to the AI by prepareMeetingBrief uses givenMindName (falling back to Untitled when only withheld labels remain), while the brief's own screen (getMeetingBriefHistory) keeps the app's full title; fails_when=a kept-inside chip name, Folder name, or calculated figure from an earlier Meeting's first line reaches briefQuestionsPrompt.
+  test("Meeting brief withholds kept-inside chips and figures from earlier untitled Meeting titles sent to the AI while keeping the screen history title", async () => {
+    const origin = manualClock().now().getTime();
+    const time = (minutes: number) => new Date(origin + minutes * 60_000).toISOString();
+    const invite = (title: string, start: number): SystemCalendarEvent => ({
+      calendarId: "work",
+      id: title,
+      externalId: title,
+      occurrence: null,
+      title,
+      start: time(start),
+      end: time(start + 20),
+      status: "confirmed",
+      allDay: false,
+      organizer: null,
+      attendees: [{ name: "Lee", email: "lee@example.test", self: false, status: "accepted" }],
+      url: null,
+      notes: null,
+      location: null,
+    });
+    const events = [invite("Sync One", -60), invite("Sync Two", -30), invite("Sync Next", 30)];
+    const system = createFakeSystemCalendar({
+      access: "allowed",
+      calendars: [{ id: "work", title: "Work", source: "Local", kind: "local" }],
+      events,
+    });
+    let sentPacket = "";
+    const models = scriptedModels(
+      scriptedModel(() => ({ text: "" }), {
+        generate(call) {
+          if (!call.system.includes("Prepare three distinct")) return judgesNothing(call);
+          sentPacket = call.prompt;
+          return {
+            text: JSON.stringify([
+              { question: "First follow-up?", source: null, quote: null },
+              { question: "Second follow-up?", source: null, quote: null },
+              { question: "Third follow-up?", source: null, quote: null },
+            ]),
+          };
+        },
+      }),
+    );
+    const dataDir = await createTempDataFolder();
+    const sourcesDir = await createSourceFolder();
+    const { core, record } = await transcribingCore(dataDir, {
+      systemCalendar: system,
+      createChatModel: models.createChatModel,
+    });
+    try {
+      const wallA = await core.createLibraryGroup({ name: "VaultAlphaName", description: "" });
+      const pathA = await writeSourceFile(
+        sourcesDir,
+        "SecretAlphaDoc.md",
+        "# Alpha\n\nSecretAlphaText value 712345 on file.\n",
+      );
+      const [docA] = (await addAndProcess(core, [pathA])) as [Document];
+      await core.assignDocumentGroup(docA.id, wallA.id);
+      const pA = (await core.searchPassages("SecretAlphaText", { documentIds: [docA.id] }))[0]
+        ?.passageId as string;
+
+      await core.connectCalendar("mac");
+      const visible = await core.listCalendarEvents({
+        from: events[0]?.start ?? "",
+        to: events.at(-1)?.end ?? "",
+      });
+      const take = async (title: string) => {
+        const event = visible.find((row) => row.title === title);
+        if (!event) throw new Error(`Missing calendar event: ${title}`);
+        return (await core.takeEventNotes(event.id)).mindId;
+      };
+      const earlierChipMind = await take("Sync One");
+      const earlierFigMind = await take("Sync Two");
+      const upcomingMind = await take("Sync Next");
+
+      // Record both earlier Meetings while outside wallA, then make them untitled with
+      // first lines holding a kept-inside chip (with text) and a kept-inside figure (alone).
+      for (const mindId of [earlierChipMind, earlierFigMind]) {
+        const meeting = await core.createMeeting({ mindId });
+        await core.startMeeting({ meetingId: meeting.id });
+        record(6_000);
+        await until(core, meeting.id, (t) => t.lines >= 2);
+        const { document } = await stoppedMeeting(core, dataDir, meeting.id);
+        const [cue] = await savedCues(core, meeting.id);
+        if (cue) await core.addMeetingTranscriptAction(meeting.id, document.id, cue);
+      }
+
+      const host = await core.saveChatProvider({
+        kind: "anthropic",
+        modelId: "claude-haiku-5-5",
+        apiKey: "sk-test",
+      });
+      if (host.service) await core.allowDataFlow("chat", host.service.id);
+
+      // Switch wallA ON before editing the earlier Meetings' untitled first lines.
+      await core.updateLibraryGroup(wallA.id, {
+        name: wallA.name,
+        description: "",
+        keepInside: true,
+      });
+
+      const quoteA = "SecretAlphaText value 712345 on file.";
+      await core.renameMind(earlierChipMind, "");
+      const chipClient = await connectToMind(core, earlierChipMind);
+      writeMind(chipClient, [para(txt("Prefix "), chip(docA))]);
+      await chipClient.settled();
+
+      await core.renameMind(earlierFigMind, "");
+      const figClient = await connectToMind(core, earlierFigMind);
+      writeMind(figClient, [para(numFigureOf(docA, pA, quoteA, 712345))]);
+      await figClient.settled();
+
+      const prep = await core.getMeetingBriefPreparation(upcomingMind);
+      if (!prep?.route) throw new Error("Expected Meeting brief route.");
+      await core.prepareMeetingBrief(upcomingMind, prep.route.id);
+
+      expect(sentPacket).not.toBe("");
+      expect(sentPacket).not.toContain("SecretAlphaDoc");
+      expect(sentPacket).not.toContain("VaultAlphaName");
+      expect(sentPacket).not.toContain("712,345");
+      const parsed = JSON.parse(sentPacket) as { sources: { title: string }[] };
+      const titles = parsed.sources.map((s) => s.title);
+      expect(titles).toContain("Prefix Kept inside its Folder");
+      expect(titles).toContain("Untitled");
+
+      // The brief's own screen keeps the app's full name as today.
+      const history = await core.getMeetingBriefHistory(upcomingMind);
+      const historyTitles = history.map((item) => item.title);
+      expect(historyTitles).toContain("Prefix SecretAlphaDoc");
+      expect(historyTitles).toContain("712,345");
+    } finally {
+      core.close();
+    }
   });
 });
