@@ -46,7 +46,7 @@ const BOWLER_PDF = buildPdf(
         "Urban Cooling from Green Spaces",
         "Diana E. Bowler and Lisette Buyung-Ali",
         "https://doi.org/10.5555/urban-cooling-2010",
-        "Across 24 field sites, urban parks lowered night temperatures by 1.4 degrees Celsius in summer.",
+        "Urban parks lowered night temperatures by 1.4 degrees Celsius across field sites in summer.",
         "Tree canopy cover above 35 percent accounted for most of the cooling effect.",
       ],
     },
@@ -61,7 +61,7 @@ const PATEL_PDF = buildPdf(
         "Street Trees and Pedestrian Heat",
         "Meera Patel",
         "https://doi.org/10.5555/street-trees-2022",
-        "Across 18 corridors, street trees reduced afternoon surface temperatures by 2.6 degrees Celsius.",
+        "Street trees reduced afternoon surface temperatures by 2.6 degrees Celsius across urban corridors.",
         "Irrigated corridors maintained cooling through dry August heatwaves.",
       ],
     },
@@ -76,7 +76,7 @@ const CHEN_PDF = buildPdf(
         "Reflective Roofs in Coastal Cities",
         "Wei Chen",
         "https://doi.org/10.5555/cool-roofs-2024",
-        "Reflective roofs cut peak building cooling load by 19 percent across 12 coastal districts.",
+        "Reflective roofs cut peak building cooling load by 19 percent across coastal districts.",
         "High albedo coatings lost 4 percent reflectance after three winters without washing.",
       ],
     },
@@ -116,11 +116,11 @@ const PAPERS_BIB = `@article{bowler2010,
 `;
 
 const SUPPORTED_LINE =
-  "Across 24 field sites, urban parks lowered night temperatures by 1.4 degrees Celsius in summer.";
+  "Urban parks lowered night temperatures by 1.4 degrees Celsius across field sites in summer.";
 const CONTRADICTED_TREES =
-  "Across 18 corridors, street trees reduced afternoon surface temperatures by 6.5 degrees Celsius.";
+  "Street trees reduced afternoon surface temperatures by 6.5 degrees Celsius across urban corridors.";
 const CONTRADICTED_ROOFS =
-  "Reflective roofs cut peak building cooling load by 42 percent across 12 coastal districts.";
+  "Reflective roofs cut peak building cooling load by 42 percent across coastal districts.";
 
 let dataDir: string;
 let sources: string;
@@ -234,22 +234,22 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
         "Paper",
         "Intervention",
         "Measured effect",
-        "Bowler (2010)",
+        "Bowler",
         "Urban parks",
-        "1.4 C night cooling",
-        "Patel (2022)",
+        "1.4 degrees Celsius night",
+        "Patel",
         "Street trees",
-        "2.6 C afternoon cooling",
-        "Chen (2024)",
+        "2.6 degrees Celsius afternoon",
+        "Chen",
         "Reflective roofs",
-        "19% cooling load cut",
+        "19 percent cooling load",
       ];
       for (let i = 0; i < cells.length; i += 1) {
         if (i > 0) await running.window.keyboard.press("Tab");
         await running.window.keyboard.insertText(cells[i] ?? "");
       }
-      await expect(table).toContainText("Bowler (2010)");
-      await expect(table).toContainText("Chen (2024)");
+      await expect(table).toContainText("Bowler");
+      await expect(table).toContainText("Chen");
 
       // Move below the table and type the three draft sentences.
       const afterTable = editor.locator(":scope > p").last();
@@ -281,7 +281,7 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
           await openFromAll(running.window, "Urban Heat Synthesis");
         }
         const editor = frontMind(running.window).getByTestId("mind-editor");
-        await expect(editor.locator("table").first()).toContainText("Patel (2022)", {
+        await expect(editor.locator("table").first()).toContainText("Patel", {
           timeout: 30_000,
         });
         await expect(
@@ -326,10 +326,11 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
       async () => {
         const note = frontMind(running.window);
         await runCommand(running.window, "mind.everyCheckResult", "Show every check result");
-        const supportedMarks = note.locator('[data-testid="claim-mark"][data-check="supported"]');
-        const count = await supportedMarks.count();
-        expect(count).toBeGreaterThanOrEqual(3);
-        for (let i = 0; i < count; i += 1) {
+        const supportedMarks = note
+          .getByTestId("mind-editor")
+          .locator(':scope > p [data-testid="claim-mark"][data-check="supported"]');
+        await expect(supportedMarks).toHaveCount(3, { timeout: 15_000 });
+        for (let i = 0; i < 3; i += 1) {
           await pointAndClick(running.window, supportedMarks.nth(i));
           const card = running.window.getByTestId("claim-card");
           await expect(card).toBeVisible();
@@ -377,9 +378,9 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
         const docx = unzip(await readFile(join(out, docxName as string)));
         const docXml = part(docx, "word/document.xml");
         expect(docXml).toContain("<w:tbl>");
-        expect(docXml).toContain("Bowler (2010)");
-        expect(docXml).toContain("Patel (2022)");
-        expect(docXml).toContain("Chen (2024)");
+        expect(docXml).toContain("Bowler");
+        expect(docXml).toContain("Patel");
+        expect(docXml).toContain("Chen");
         expect(docXml).toContain("2.6 degrees Celsius");
         expect(docXml).toContain("19 percent");
         expect(docXml).not.toContain("6.5 degrees Celsius");
