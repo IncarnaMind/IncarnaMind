@@ -284,9 +284,6 @@ export interface RecordSources {
   keptInside?: ((documentId: string) => string | null) | null;
   /** Whether any kept-inside Folder exists outside this Mind, even if currently empty (#4050). */
   hasWall?: boolean;
-  outsideCitationGate?:
-    | ((line: { cited: readonly import("../api").CitedQuote[] }) => string | null)
-    | undefined;
   /** Shared `WallGate` created once by `createCheckRecord.build` and reused across all sections (#4050). */
   gate?: WallGate;
 }
@@ -577,8 +574,7 @@ export function readRecord(sources: RecordSources): {
       blockWalled ||
       (sources.reach != null &&
         !gate.seesAllDocuments &&
-        (walledDetailOfSpan(element, from, to, gate) !== null ||
-          sources.outsideCitationGate?.({ cited }) != null));
+        walledDetailOfSpan(element, from, to, gate) !== null);
     const sentenceText = spanWalled ? withheldDocumentLabel(sources.t) : recordSentence(said);
     if (!result || (kept && !foundAgainst(check, result))) {
       if (kept || shown.state === "kept")

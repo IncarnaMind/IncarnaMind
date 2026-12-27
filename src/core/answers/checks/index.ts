@@ -1825,7 +1825,6 @@ export function createChecks(given: ChecksOptions) {
 
   return {
     ...verify,
-    outsideCitationGate: (targetId: string) => wallGateFor(targetId)?.citationDetail,
     refreshUnread: createUnreadRefresh({ ...options, content: judgedContent }),
     pictureNotRead,
 

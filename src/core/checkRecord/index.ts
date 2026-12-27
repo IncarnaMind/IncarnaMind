@@ -88,7 +88,6 @@ export interface CheckRecordDependencies {
   keptInside?(mindId: string, documentId: string): string | null;
   /** Whether any kept-inside Folder exists outside this Mind (even if currently empty) (#4050). */
   hasWall?(mindId: string): boolean;
-  outsideCitationGate?(mindId: string): import("./read").RecordSources["outsideCitationGate"];
 }
 
 export interface CheckRecord {
@@ -222,7 +221,6 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         keptInside,
         ...(hasWall !== undefined && { hasWall }),
         gate: loadedGate,
-        ...(reach !== null && { outsideCitationGate: deps.outsideCitationGate?.(mind.id) }),
       });
       const loadedFigures =
         reach === null

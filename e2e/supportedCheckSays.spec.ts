@@ -652,7 +652,7 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  test(`a checked sentence names its other Citation kept inside (${language})`, async (_fixtures, testInfo) => {
+  test(`a checked sentence names its other Citation kept inside (${language})`, async () => {
     const copy = COPY[language];
     const openPath = join(sources, `${copy.docName}.pdf`);
     const keptPath = join(sources, `${copy.oldDocName}.pdf`);
@@ -764,7 +764,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card.getByTestId("claim-kept-inside")).toHaveText(copy.keptInside);
       if (language === "en") {
         await motionSettled(window);
-        await testInfo.attach("mixed-citation-kept-inside", {
+        await test.info().attach("mixed-citation-kept-inside", {
           body: await window.screenshot(),
           contentType: "image/png",
         });

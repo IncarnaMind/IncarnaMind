@@ -24,12 +24,7 @@ import { askedIn, askedOf } from "./checkingMark";
 import { landResult } from "./landingKeep";
 import { findNarrowTarget, type SingleSentenceCheckScope } from "./narrowCheck";
 import { outsidePendingMark } from "./outsideMark";
-import {
-  everySentence,
-  type MarkedSentence,
-  marksOfElement,
-  type SelectedSentence,
-} from "./sentences";
+import { type MarkedSentence, marksOfElement, type SelectedSentence } from "./sentences";
 import { type Reader, readingOf } from "./standing";
 
 export interface OutsideWallGate extends WallGate {
@@ -114,7 +109,7 @@ export const walledDetailOfLine = (
 ): string | null =>
   walledDetailOfSpan(line.element, line.from, line.to, gate) ?? gate.citationDetail?.(line) ?? null;
 
-/** Every Block element in `blocks` holding a walled chart, calculated figure, Document chip or Citation. */
+/** Every Block element in `blocks` holding a walled chart, calculated figure or Document chip. */
 export function walledElementsIn(
   blocks: Y.XmlFragment,
   gate: OutsideWallGate,
@@ -149,11 +144,6 @@ export function walledElementsIn(
   };
   for (const child of blocks.toArray()) {
     if (child instanceof Y.XmlElement) visit(child);
-  }
-  if (gate.citationDetail) {
-    for (const line of everySentence(blocks, { headings: true, figures: false })) {
-      if (gate.citationDetail(line) !== null) out.add(line.element);
-    }
   }
   return out;
 }

@@ -39,6 +39,10 @@ import { paragraph as docxParagraph, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
+const givenSentences = (result: unknown) =>
+  JSON.stringify(
+    (result as { structuredContent?: { sentences?: unknown } }).structuredContent?.sentences ?? [],
+  );
 const text = (words: string, marks?: JSONContent["marks"]): JSONContent => ({
   type: "text",
   text: words,
@@ -1575,7 +1579,7 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
           name: "check_mind_yourself",
           arguments: { mindId: agentNote.mind.id },
         });
-        expect(JSON.stringify(result)).not.toContain(sentence);
+        expect(givenSentences(result)).not.toContain(sentence);
       });
       await agentNote.client.settled();
       expect(
@@ -1613,29 +1617,15 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
     }
   });
 
-  it("does not send a walled unit sentence as context for an open sentence in the same paragraph", async () => {
+  it("does not give a walled figure as a unit line for another sentence in its paragraph", async () => {
     const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld("en");
     try {
-      const selected = await core.citeSelection({
-        documentId: secret.id,
-        parts: [{ unit: 1, text: "Figure 987654." }],
-      });
-      const privateLine = "The scale was 15 percent.";
       const openLine = "The harbour holds 12 ships.";
       const note = await writeNote("A shared paragraph", [
         paragraph(
-          text(privateLine),
-          {
-            type: CITATION_NODE,
-            attrs: {
-              ...selected,
-              documentId: secret.id,
-              documentName: secret.name,
-              quote: "Figure 987654.",
-              check: "found",
-            },
-          },
-          text(` ${openLine}`),
+          text("All amounts from "),
+          figureFrom(secret, "987,654", 987654, "same-block-figure"),
+          text(` are in euros. ${openLine}`),
         ),
       ]);
       await wallSecret();
@@ -1647,7 +1637,88 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
           }),
         );
         expect(response).toContain(openLine);
-        expect(response).not.toContain(privateLine);
+        expect(response).not.toContain("987,654");
+        expect(response).not.toContain(secret.name);
+        expect(response).not.toContain("All amounts from");
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("gives a readable sentence the unit line that cites a kept-inside Document", async () => {
+    const { core, pairing, secret, open, writeNote, runAs, wallSecret } =
+      await createAgentWorld("en");
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const readable = await core.citeSelection({
+        documentId: open.id,
+        parts: [{ unit: 1, text: "Public berth holds 12 ships." }],
+      });
+      const unitLine = "All amounts are in thousands of euros.";
+      const line = "Revenue was 1,200.";
+      const cite = (attrs: typeof selected, doc: Document, quote: string) => ({
+        type: CITATION_NODE,
+        attrs: { ...attrs, documentId: doc.id, documentName: doc.name, quote, check: "found" },
+      });
+      const note = await writeNote("Units", [
+        paragraph(text(unitLine), cite(selected, secret, "Figure 987654.")),
+        paragraph(text(line), cite(readable, open, "Public berth holds 12 ships.")),
+      ]);
+      await wallSecret();
+      await runAs(pairing.id, note.mind.id, async (agent) => {
+        const response = (await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.mind.id },
+        })) as { structuredContent: { sentences: unknown[]; frames?: unknown[] } };
+        const task = JSON.stringify(response.structuredContent);
+        expect(JSON.stringify(response.structuredContent.sentences)).toContain(line);
+        expect(JSON.stringify(response.structuredContent.sentences)).not.toContain(unitLine);
+        expect(JSON.stringify(response.structuredContent.frames ?? [])).toContain(unitLine);
+        expect(task).not.toContain(secret.name);
+        expect(task).not.toContain("Vault");
+        expect(task).not.toContain("Figure 987654.");
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("names the user's sentence and its kept-inside reason in the connected check record", async () => {
+    const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld("en");
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const sentence = "The funding was approved.";
+      const note = await writeNote("Record", [
+        paragraph(text(sentence), {
+          type: CITATION_NODE,
+          attrs: {
+            ...selected,
+            documentId: secret.id,
+            documentName: secret.name,
+            quote: "Figure 987654.",
+            check: "found",
+          },
+        }),
+      ]);
+      await wallSecret();
+      await runAs(pairing.id, note.mind.id, async (agent) => {
+        const response = (await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.mind.id },
+        })) as { structuredContent: { sentences: unknown[]; checked: unknown } };
+        expect(JSON.stringify(response.structuredContent.sentences)).not.toContain(sentence);
+        const record = JSON.stringify(response.structuredContent.checked);
+        expect(record).toContain(sentence);
+        expect(record.toLowerCase()).toContain("kept inside");
+        expect(record).not.toContain(secret.name);
+        expect(record).not.toContain("Figure 987654.");
       });
     } finally {
       await core.close();
@@ -1836,12 +1907,13 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
       ]);
       await wallSecret();
       await runAs(pairing.id, note.mind.id, async (agent) => {
-        const task = JSON.stringify(
-          await agent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: note.mind.id },
-          }),
-        );
+        const result = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.mind.id },
+        });
+        const task = givenSentences(result);
+        expect(JSON.stringify(result)).not.toContain(secret.name);
+        expect(JSON.stringify(result)).not.toContain("Figure 987654.");
         expect(task).not.toContain("The inland berth holds 15 ships.");
         expect(task).not.toContain("The channel holds 27 ships.");
         expect(task).toContain("A public berth holds 12 ships.");
@@ -1908,7 +1980,7 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
       ]);
       await wallSecret();
       await runAs(pairing.id, note.mind.id, async (agent) => {
-        const task = JSON.stringify(
+        const task = givenSentences(
           await agent.callTool({
             name: "check_mind_yourself",
             arguments: { mindId: note.mind.id, again: true },
@@ -1985,7 +2057,7 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
         pendingId = checkedSentences(client.blocks).find(
           ({ check }) => check.request === "narrow-citation" && check.state === "checking",
         )?.check.id;
-        const task = JSON.stringify(
+        const task = givenSentences(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
         );
         expect(task).not.toContain("The first is 15.");
