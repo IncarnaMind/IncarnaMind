@@ -13,7 +13,12 @@ import { DATABASE_FILE } from "../../src/core";
 import type { AskedCheckEnd, OwnAiCheckEnd } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
-import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import {
+  buildAgentShim,
+  connectLegacyAgent,
+  setAsideHeading,
+  startAgentsCore,
+} from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
@@ -29,7 +34,12 @@ import {
 import { noteNow, shapeOf, stable } from "../helpers/transcript";
 
 /** `ask`: what the User does before each check_mind_yourself, for a Note the agent didn't write. */
-function transcript(client: MindClient, ended: () => unknown, ask?: () => Promise<void>) {
+function transcript(
+  client: MindClient,
+  ended: () => unknown,
+  ask?: () => Promise<void>,
+  headingSkipped: readonly string[] = [],
+) {
   const steps: unknown[] = [];
   return {
     steps,
@@ -40,7 +50,15 @@ function transcript(client: MindClient, ended: () => unknown, ask?: () => Promis
       return shaped;
     },
     async note(label: string) {
-      steps.push({ after: label, ...(await noteNow(client)), ended: ended() });
+      const note = await noteNow(client);
+      if (headingSkipped.length > 0 && note.record) {
+        expect(note.record.skipped).toEqual(expect.arrayContaining([...headingSkipped]));
+        note.record = {
+          ...note.record,
+          skipped: note.record.skipped.filter((key) => !headingSkipped.includes(key)),
+        };
+      }
+      steps.push({ after: label, ...note, ended: ended() });
     },
   };
 }
@@ -135,7 +153,24 @@ async function library(names: readonly { file: string; body: string }[]) {
     if (!found) throw new Error(`No Citation of "${quote}".`);
     return found;
   };
-  return { core, dataDir, docs, sources, pairing, agent, asks, cite };
+  return { core, dataDir, docs, sources, pairing, launch, agent, asks, cite, folderId: coast.id };
+}
+
+async function prepareHeading(
+  core: Awaited<ReturnType<typeof startAgentsCore>>["core"],
+  mindId: string,
+  folderId: string,
+  heading: string,
+) {
+  const { pairing, launch } = await core.connectAgent({
+    name: "Heading reader",
+    folderIds: [folderId],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+  await setAsideHeading(agent, mindId, heading);
+  await agent.close();
 }
 
 const snapshot = (name: string) => `../fixtures/report-landing/${name}.json.snap`;
@@ -147,14 +182,24 @@ describe("what a report lands stays as it was (#3948)", () => {
 
   // protects=a plain Note's reports land, refuse and leave the same results, marks and check record as before landing stopped re-reading the Note (#3948): a duplicate sentence skipped with its copy, a sentence the report left out, one the User changed while its report was out, evidence that can't be kept, a verdict with no Citation, and the ask ending once nothing is left; fails_when=any report result, refusal, mark, check record field or the ask's end differs from the recorded transcript
   it("a plain Note, asked to check, with the User writing between reports", async () => {
-    const { core, dataDir, docs, pairing, agent, asks, cite } = await library([
+    const {
+      core,
+      dataDir,
+      docs,
+      pairing,
+      launch,
+      folderId,
+      asks,
+      cite,
+      agent: preparing,
+    } = await library([
       { file: "Tides.md", body: TIDES },
       { file: "Birds.md", body: BIRDS },
     ]);
     const birds = docs[1];
     if (!birds) throw new Error("Birds wasn't added.");
     const created = shapeOf(
-      await agent.callTool({
+      await preparing.callTool({
         name: "create_mind",
         arguments: {
           title: "Coast notes",
@@ -173,8 +218,12 @@ describe("what a report lands stays as it was (#3948)", () => {
       }),
     ).given as { mindId: string };
     const { mindId } = created;
+    await prepareHeading(core, mindId, folderId, "Coast notes");
+    const agent = await connectLegacyAgent(launch);
     const client = await connectToMind(core, mindId);
-    const log = transcript(client, () => [...asks]);
+    const headingSkipped = (await noteNow(client)).record?.skipped ?? [];
+    expect(headingSkipped).toHaveLength(1);
+    const log = transcript(client, () => [...asks], undefined, headingSkipped);
     await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
 
     const first = (await log.call(agent, "check_mind_yourself", { mindId })).given as Drawn;
@@ -267,9 +316,17 @@ describe("what a report lands stays as it was (#3948)", () => {
 
   // protects=a Note's table lands its cells' reports as before (#3948): a value cell said to hold nothing to check stays to check, a row label is skipped, and the cell reported again lands; fails_when=any report result, mark or check record field differs from the recorded transcript
   it("a Note with a table", async () => {
-    const { core, pairing, agent, asks, cite } = await library([{ file: "Tides.md", body: TIDES }]);
+    const {
+      core,
+      pairing,
+      launch,
+      folderId,
+      asks,
+      cite,
+      agent: preparing,
+    } = await library([{ file: "Tides.md", body: TIDES }]);
     const { mindId } = shapeOf(
-      await agent.callTool({
+      await preparing.callTool({
         name: "create_mind",
         arguments: {
           title: "Tide table",
@@ -284,8 +341,12 @@ describe("what a report lands stays as it was (#3948)", () => {
         },
       }),
     ).given as { mindId: string };
+    await prepareHeading(core, mindId, folderId, "Tide table");
+    const agent = await connectLegacyAgent(launch);
     const client = await connectToMind(core, mindId);
-    const log = transcript(client, () => [...asks]);
+    const headingSkipped = (await noteNow(client)).record?.skipped ?? [];
+    expect(headingSkipped).toHaveLength(1);
+    const log = transcript(client, () => [...asks], undefined, headingSkipped);
     await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
     const twice = await cite("spring tides twice a month", "Spring tides happen twice a month");
     const rise = await cite(
@@ -331,9 +392,17 @@ describe("what a report lands stays as it was (#3948)", () => {
 
   // protects=a check of every line again keeps its ask while a line it hasn't judged is left, worked out after its report lands (#3948): a sentence the User writes while the report is out keeps the ask, the next task holds only it, and its report ends the ask; fails_when=any report result, mark, check record field or the ask's end differs from the recorded transcript
   it("a check of every line again, with the User writing a sentence while its report is out", async () => {
-    const { core, pairing, agent, asks, cite } = await library([{ file: "Tides.md", body: TIDES }]);
+    const {
+      core,
+      pairing,
+      launch,
+      folderId,
+      asks,
+      cite,
+      agent: preparing,
+    } = await library([{ file: "Tides.md", body: TIDES }]);
     const { mindId } = shapeOf(
-      await agent.callTool({
+      await preparing.callTool({
         name: "create_mind",
         arguments: {
           title: "Harbour notes",
@@ -347,8 +416,12 @@ describe("what a report lands stays as it was (#3948)", () => {
         },
       }),
     ).given as { mindId: string };
+    await prepareHeading(core, mindId, folderId, "Harbour notes");
+    const agent = await connectLegacyAgent(launch);
     const client = await connectToMind(core, mindId);
-    const log = transcript(client, () => [...asks]);
+    const headingSkipped = (await noteNow(client)).record?.skipped ?? [];
+    expect(headingSkipped).toHaveLength(1);
+    const log = transcript(client, () => [...asks], undefined, headingSkipped);
     const twice = await cite("spring tides twice a month", "Spring tides happen twice a month");
     const rise = await cite(
       "neap tides 1 metre",
@@ -360,7 +433,7 @@ describe("what a report lands stays as it was (#3948)", () => {
           ? { n: each.n, verdict: "supported", cites: [twice] }
           : each.text.startsWith("Neap")
             ? { n: each.n, verdict: "supported", cites: [rise] }
-            : each.text.startsWith("These notes")
+            : each.text.startsWith("These notes") || each.text === "Harbour notes"
               ? { n: each.n, verdict: "nothing to check" }
               : { n: each.n, verdict: "not found" },
       );
@@ -388,14 +461,24 @@ describe("what a report lands stays as it was (#3948)", () => {
 
   // protects=a sentence whose evidence can't be kept, twice in one run, is done for that run and no longer keeps the ask, worked out after the report lands (#3948); fails_when=any report result, mark, check record field or the ask's end differs from the recorded transcript
   it("evidence that can't be kept twice in one run", async () => {
-    const { core, dataDir, docs, pairing, agent, asks, cite } = await library([
+    const {
+      core,
+      dataDir,
+      docs,
+      pairing,
+      launch,
+      folderId,
+      asks,
+      cite,
+      agent: preparing,
+    } = await library([
       { file: "Tides.md", body: TIDES },
       { file: "Birds.md", body: BIRDS },
     ]);
     const birds = docs[1];
     if (!birds) throw new Error("Birds wasn't added.");
     const { mindId } = shapeOf(
-      await agent.callTool({
+      await preparing.callTool({
         name: "create_mind",
         arguments: {
           title: "Cliff notes",
@@ -407,8 +490,12 @@ describe("what a report lands stays as it was (#3948)", () => {
         },
       }),
     ).given as { mindId: string };
+    await prepareHeading(core, mindId, folderId, "Cliff notes");
+    const agent = await connectLegacyAgent(launch);
     const client = await connectToMind(core, mindId);
-    const log = transcript(client, () => [...asks]);
+    const headingSkipped = (await noteNow(client)).record?.skipped ?? [];
+    expect(headingSkipped).toHaveLength(1);
+    const log = transcript(client, () => [...asks], undefined, headingSkipped);
     const twice = await cite("spring tides twice a month", "Spring tides happen twice a month");
     const nest = await cite(
       "penguins nest cliffs",

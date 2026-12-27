@@ -50,7 +50,7 @@ import { checkingModel } from "../helpers/checks";
 import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { seedDocumentTag, seedTag } from "../helpers/tags";
 
@@ -1218,6 +1218,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
               arguments: { title: "Unfiled own note", markdown: CLAIM },
             }),
           );
+          await removeCreatedTitle(env.core, created.mindId, "Unfiled own note");
           // Move the Note out of Harbor into no Folder (folderId: null) with no chosen scope.
           await env.core.moveToFolder({
             documentIds: [],
@@ -2013,6 +2014,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
             arguments: { title: "Unfiled narrowed mark", folderId: env.harbor.id, markdown: CLAIM },
           }),
         );
+        await removeCreatedTitle(env.core, unfiled.mindId, "Unfiled narrowed mark");
         await env.core.moveToFolder({
           documentIds: [],
           mindIds: [unfiled.mindId],

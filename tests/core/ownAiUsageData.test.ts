@@ -31,7 +31,7 @@ import {
 } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { DECK, PLANS, SURVEY } from "../helpers/handedFiles";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { plainDeck } from "../helpers/pptx";
 
@@ -689,6 +689,8 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
           }),
         );
 
+        await removeCreatedTitle(core, created.mindId, "Outside Note");
+
         // Outside agent checks the Note it created -> started_by: "outside_agent".
         const outsideTask = structured<{ task: string }>(
           await outsideWriter.callTool({
@@ -726,6 +728,7 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
             },
           }),
         );
+        await removeCreatedTitle(core, inAppOutsideCreated.mindId, "In-app outside check");
         structured(
           await outsideWriter.callTool({
             name: "check_mind",

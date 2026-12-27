@@ -40,6 +40,7 @@
     "stress:library": "electron-vite build --mode test && playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/library.stress.ts",
     "stress:walk": "playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/walk.stress.ts",
     "stress:refusals": "playwright test -c e2e/stress/playwright.stress.config.ts e2e/stress/refusals.stress.ts",
+    "upgrade:walk": "node scripts/upgrade-walk.mjs",
     "stress:window": "electron-vite build --mode test && playwright test -c e2e/stress/playwright.window.config.ts",
     "test:packaged": "playwright test -c e2e/packaged/playwright.packaged.config.ts",
     "demo:record": "playwright test -c e2e/demo/playwright.demo.config.ts readmeDemo",

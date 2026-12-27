@@ -61,8 +61,8 @@ function Item({
       className={`${menuItemClass} pl-2`}
     >
       {icon}
-      <span className="flex-1 whitespace-nowrap">
-        {label}
+      <span className="min-w-0 flex-1">
+        <span className="block whitespace-nowrap">{label}</span>
         {detail && <span className="block text-small leading-4 text-ink-secondary">{detail}</span>}
       </span>
       {hint && (

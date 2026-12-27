@@ -25,6 +25,7 @@ export function createCheckDirect(base: AccessStage3) {
     const check: DirectCheck = {
       tasks: new Map(),
       landed: new Map(),
+      resultTasks: new Set(),
       ended: false,
       began: nextInOrder(),
       givenAt: new Map(),

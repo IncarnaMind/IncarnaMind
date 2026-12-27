@@ -56,6 +56,7 @@ import {
 } from "../../shared/proposals";
 import { stableJson } from "../../shared/stableJson";
 import type { OpenNoteEditor } from "../adapters";
+import { uncheckedCount } from "../answers/checks/checkTask";
 import { isMarkScopeBeyondReach, omittedChosenNotices } from "../answers/checks/chosenScopeReach";
 import {
   type CheckNumbering,
@@ -3040,7 +3041,14 @@ export function createAgentAccess(
     // that page is sized for the sentence that had no room beside them.
     const checkStands =
       way === "handed" || (way === "call" && lead === check) ? standsIn(check) : null;
-    const held = checkStands ? heldIn(check.tasks, check.landed.keys(), checkStands) : [];
+    const uncountedHeadings = new Set(inNote?.uncountedHeadingIds ?? []);
+    const held = checkStands
+      ? heldIn(
+          check.tasks,
+          check.landed.keys(),
+          (id) => !uncountedHeadings.has(id) && checkStands(id),
+        )
+      : [];
     const skippedNow = new Set(inNote?.skippedIds ?? []);
     // A sentence left with nothing to check by another's result is neither given again nor held.
     const total = new Set([
@@ -3048,7 +3056,9 @@ export function createAgentAccess(
         .flatMap((numbers) => [...numbers.values()])
         .filter(
           (id) =>
-            now === null || (now.has(id) && (!skippedNow.has(id) || check.landed.get(id) === null)),
+            !uncountedHeadings.has(id) &&
+            (now === null ||
+              (now.has(id) && (!skippedNow.has(id) || check.landed.get(id) === null))),
         ),
       ...pendingSentences.map(sentenceIdOf),
     ]).size;
@@ -5790,7 +5800,7 @@ export function createAgentAccess(
             reportHookError("checkTask", mind.id, pairing, error);
           }
         }
-        const unchecked = left?.ok ? left.value.sentences.length : 0;
+        const unchecked = left?.ok ? uncheckedCount(left.value) : 0;
         const { documentIds, disclosedDocumentIds } = collectProposeDocIds(tokens.values(), inline);
         const unreadDocuments = unreadNoteWarning(hears);
         const nextToCheck = leftToCheck(unchecked, false);
@@ -6927,7 +6937,10 @@ export function createAgentAccess(
               if (id === undefined || notStanding.has(each.n)) continue;
               const nothing = each.verdict === "nothing-to-check" ? null : undefined;
               const result = results.get(id) ?? nothing;
-              if (result !== undefined) holder.landed.set(id, result);
+              if (result !== undefined) {
+                holder.landed.set(id, result);
+                if (result !== null) holder.resultTasks.add(task);
+              }
             }
           }
           const trackedAgain = held?.again;
@@ -7496,7 +7509,9 @@ export function createAgentAccess(
           // the last result alone, which its reply is written after (#3948).
           const pagesGiven = share
             ? [...share.tasks.values()].filter((entry) => entry.numbers.length > 0).length
-            : [...(held?.tasks.values() ?? [])].filter((numbers) => numbers.size > 0).length;
+            : deps.fileCheckTarget?.(mind.id)
+              ? [...(held?.tasks.values() ?? [])].filter((numbers) => numbers.size > 0).length
+              : [...(held?.resultTasks ?? [])].filter((id) => held?.tasks.has(id)).length;
           const standsLine = pagesGiven > 1 ? [t("agents.check.countedStands")] : [];
           // What the User checked against Documents this AI can't read counts as not checked here,
           // though their page shows its result (#3465): the line says so, so no count is contradicted.

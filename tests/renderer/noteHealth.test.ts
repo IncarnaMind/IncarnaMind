@@ -330,6 +330,21 @@ describe("A Mind's health", () => {
     expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 2 });
   });
 
+  test("a heading's sentence with no result is not counted beside one a check supported", () => {
+    const doc = docOf({
+      type: "heading",
+      attrs: { level: 2 },
+      content: [
+        checked("Revenue rose 5% in March.", "supported"),
+        text(" Costs fell 2% in March."),
+      ],
+    });
+
+    const health = healthOf(doc);
+    expect(health.supported).toBe(1);
+    expect(parts(health)).toEqual(NOTHING);
+  });
+
   test("a new Note of plain notes stays quiet, while a short amount counts", () => {
     const plain = docOf(paragraph(text("Thanks!")), paragraph(text("Next steps")));
     expect(healthOf(plain).toCheck).toHaveLength(0);

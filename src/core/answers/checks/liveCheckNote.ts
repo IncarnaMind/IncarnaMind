@@ -36,7 +36,7 @@ export function liveNoteCheck(
     if (!gate) return { request };
     const omit = outsideWallOmit(blocks, gate);
     if (!omit) return { request };
-    const sentence = everySentence(blocks).find((each) => {
+    const sentence = everySentence(blocks, { noteHeadings: true }).find((each) => {
       const found = recordPlaceOf(each);
       return found.blockId === place.blockId && found.from === place.from;
     });

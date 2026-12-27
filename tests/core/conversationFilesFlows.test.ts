@@ -238,7 +238,7 @@ describe("a Note's conversation on its files: the User's everyday flows (#4392)"
           arguments: { title: "Passengers", markdown: FERRY },
         }),
       );
-      const task = structured<{ task: string; sentences: { n: number }[] }>(
+      const task = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
       );
       const reported = structured<{ counts: { supported?: number; notChecked?: number } }>(
@@ -247,11 +247,11 @@ describe("a Note's conversation on its files: the User's everyday flows (#4392)"
           arguments: {
             mindId: made.mindId,
             task: task.task,
-            results: task.sentences.map(({ n }) => ({
-              n,
-              verdict: "supported",
-              cites: [{ file: rel, quote: FERRY }],
-            })),
+            results: task.sentences.map(({ n, text }) =>
+              text === "Passengers"
+                ? { n, verdict: "nothing to check" }
+                : { n, verdict: "supported", cites: [{ file: rel, quote: FERRY }] },
+            ),
           },
         }),
       );

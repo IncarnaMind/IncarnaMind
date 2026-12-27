@@ -86,7 +86,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { connectToMind, type MindClient, removeCreatedTitle } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, shownWithChanges, writeMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
 import { plainDeck } from "../helpers/pptx";
@@ -6554,6 +6554,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           createdId = made.mindId;
+          await removeCreatedTitle(core, createdId, "Checked summary");
           const cited = await citeForCheck(agent, request, "ferry passengers 2025", FERRY);
           const task = structured<{ task: string; sentences: { n: number }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
@@ -7011,6 +7012,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         arguments: { title: "External agent note", markdown: FERRY },
       }),
     );
+    await removeCreatedTitle(core, created.mindId, "External agent note");
     const found = structured<{ passages: { passageId: string }[] }>(
       await external.callTool({ name: "search", arguments: { query: "ferry passengers 2025" } }),
     ).passages[0];
@@ -7109,6 +7111,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           createdId = made.mindId;
+          await removeCreatedTitle(core, createdId, "Two claims");
           const cited = await citeForCheck(agent, request, "ferry passengers 2025", FERRY);
           const task = structured<{ task: string; sentences: { n: number }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
@@ -7190,6 +7193,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           createdId = made.mindId;
+          await removeCreatedTitle(core, createdId, "Chart and table note");
           citedFerry = await citeForCheck(agent, request, "ferry passengers 2025", FERRY);
           const task = structured<{ task: string }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
@@ -7531,6 +7535,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               }),
             );
             noEvidenceId = made.mindId;
+            await removeCreatedTitle(core, noEvidenceId, "No evidence case");
             const task = structured<{ task: string }>(
               await agent.callTool({
                 name: "check_mind_yourself",
@@ -7564,6 +7569,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               }),
             );
             typedDuringId = made.mindId;
+            await removeCreatedTitle(core, typedDuringId, "Typed during check");
             const task = structured<{ task: string }>(
               await agent.callTool({
                 name: "check_mind_yourself",
@@ -7721,6 +7727,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           noteId = made.mindId;
+          await removeCreatedTitle(core, noteId, title);
           const task = structured<{ task: string }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
           );
@@ -7937,6 +7944,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           aiAppendNoteId = made.mindId;
+          await removeCreatedTitle(core, aiAppendNoteId, `AI append ${language}`);
           const baseTask = structured<{ task: string }>(
             await agent.callTool({
               name: "check_mind_yourself",
@@ -8042,6 +8050,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           }),
         );
         userTypeNoteId = made.mindId;
+        await removeCreatedTitle(core, userTypeNoteId, `User type ${language}`);
         const baseTask = structured<{ task: string }>(
           await agent.callTool({
             name: "check_mind_yourself",
@@ -8224,6 +8233,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           noteId = made.mindId;
+          await removeCreatedTitle(core, noteId, `Overlap ${language}`);
           // T1 for A (no MindCheckRun yet).
           const t1 = structured<{ task: string; sentences: { n: number }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
@@ -8438,6 +8448,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           noteId = made.mindId;
           createNext = made.next;
+          await removeCreatedTitle(core, noteId, title);
           const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
           );

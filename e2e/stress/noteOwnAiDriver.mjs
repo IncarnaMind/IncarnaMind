@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { plainHeading } from "../fixtures/plainHeading.mjs";
 import { runSealedCheck } from "./checkDriverHelper.mjs";
 import { answerToolFreeMeetingPrompt, runMeetingFill } from "./meetingDriverHelpers.mjs";
 
@@ -484,6 +485,7 @@ async function runTurn(message, queued = false) {
         const text = String(sentence.text ?? "");
         const trimmed = text.trim();
         if (
+          (!sentence.cell && plainHeading(text)) ||
           trimmed === "Regional" ||
           trimmed === "区域" ||
           /^TBL-\d{2}$/.test(trimmed) ||

@@ -15,7 +15,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 
 const TIDES = [
@@ -182,6 +182,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
           arguments: { title: "Tides", markdown: NOTE_TEXT },
         }),
       );
+      await removeCreatedTitle(core, mindId, "Tides");
       const task = structured<CheckTaskOut>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
@@ -303,6 +304,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         arguments: { title: "Supported explanations", markdown: NOTE_TEXT },
       }),
     );
+    await removeCreatedTitle(core, mindId, "Supported explanations");
     const task = structured<CheckTaskOut>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
@@ -417,6 +419,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core, replacedMindId, "Replaced and language");
     const secondTask = structured<CheckTaskOut>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: replacedMindId } }),
     );
@@ -475,6 +478,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         arguments: { title: "Re-read check", markdown: "Spring tides happen twice a month." },
       }),
     );
+    await removeCreatedTitle(core, mindId, "Re-read check");
     const task = structured<CheckTaskOut>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
@@ -645,6 +649,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core, mindId, "Rules alignment");
     const searchTask = structured<CheckTaskOut>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );

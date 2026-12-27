@@ -3,7 +3,7 @@
  * checked in one run, as Verify checks someone else's PDF (#97).
  *
  * 1. The Mind's sentences are read, as for note health: those in paragraphs,
- *    lists, quotes and Answers, not headings or Questions, nor those the User
+ *    lists, quotes, headings and Answers, not Questions, nor those the User
  *    keeps as their own view (#1111).
  * 2. The model names the claims among them, leaving out questions and the
  *    User's own opinions (./findClaims), before the run is asked for, so its
@@ -72,6 +72,7 @@ import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
 import { recordFinishedMindCheck, settleBuiltInSelection, settledByWall } from "./builtInWall";
 import { parseBlockIds, parseCheckMind, parseFigureIds, parseMode } from "./mindCheckParse";
+import { onlyHeadingLines } from "./wholeCheckable";
 
 export { parseFigureIds } from "./mindCheckParse";
 
@@ -522,7 +523,7 @@ export function createMindCheck(options: MindCheckOptions) {
           check,
         );
       // Every sentence is read; the one count decides which have a check to make, whatever makes a claim (#1909).
-      const every = everySentence(blocks);
+      const every = everySentence(blocks, { noteHeadings: true });
       // A write's Check reads only that write's Blocks; the rest of the Note is the Note's own Check's.
       const inWrite = blockIds === null ? null : new Set(blockIds);
       const inReach = inWrite
@@ -561,6 +562,8 @@ export function createMindCheck(options: MindCheckOptions) {
         : 0;
       const widened = new Set<SelectedSentence>();
       const userOwned = new Set<SelectedSentence>();
+      if (onlyHeadingLines(mindId, figureIds, blockIds, inReach))
+        return { fresh: [], again: [], keys, skipped, widened, userOwned, held: [], blocked: 0 };
       const marks = markedSentences(blocks);
       const markOf = (sentence: SelectedSentence) =>
         marks.find(
@@ -801,7 +804,7 @@ export function createMindCheck(options: MindCheckOptions) {
       checkRunOf(options, ready.prepared, signal, mindId).record,
     );
     const nowOf = (blocks: Y.XmlFragment) => {
-      const every = everySentence(blocks);
+      const every = everySentence(blocks, { noteHeadings: true });
       const inWrite = input.blockIds === null ? null : new Set(input.blockIds);
       const current = inWrite
         ? every.filter((sentence) => inWrite.has(topLevelBlockId(sentence)))

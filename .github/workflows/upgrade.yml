@@ -25,6 +25,23 @@ on:
         type: choice
         options: [small, full]
         default: small
+      mode:
+        description: "standard: the hand-built upgrade pass; walk: seeded random days carried over an upgrade"
+        type: choice
+        options: [standard, walk]
+        default: standard
+      walk_seeds:
+        description: "For mode=walk: comma-separated seeds or ranges (e.g. 1,2,3,4,5 or 101-130)"
+        type: string
+        default: "1,2,3,4,5"
+      walk_steps:
+        description: "For mode=walk: random steps on the earlier release before upgrading (150-300)"
+        type: string
+        default: "200"
+      walk_shards:
+        description: "For mode=walk: number of parallel jobs to split walk_seeds across"
+        type: string
+        default: "1"
 
 permissions:
   contents: read
@@ -33,11 +50,12 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
 
 concurrency:
-  group: upgrade-${{ github.ref }}-${{ inputs.os || 'macos' }}
+  group: upgrade-${{ github.ref }}-${{ inputs.os || 'macos' }}-${{ inputs.mode || 'standard' }}
   cancel-in-progress: true
 
 jobs:
   upgrade:
+    if: ${{ (inputs.mode || 'standard') == 'standard' }}
     name: Upgrade from ${{ inputs.from || 'v0.1.0-alpha.10' }} on ${{ inputs.os || 'macos' }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os || 'macos'] }}
     timeout-minutes: 300
@@ -147,6 +165,159 @@ jobs:
           name: upgrade-${{ inputs.os || 'macos' }}-${{ github.run_id }}
           path: |
             before/test-results-seed/
+            before/test-results/
+            now/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  walk-plan:
+    if: ${{ inputs.mode == 'walk' }}
+    name: Plan upgrade walk shards
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - name: Split seeds into shards
+        id: plan
+        env:
+          RAW_SEEDS: ${{ inputs.walk_seeds || '1,2,3,4,5' }}
+          RAW_SHARDS: ${{ inputs.walk_shards || '1' }}
+        run: |
+          node -e '
+            const raw = process.env.RAW_SEEDS.trim();
+            const seeds = [];
+            const seen = new Set();
+            for (const part of raw.split(",")) {
+              const t = part.trim();
+              if (!t) continue;
+              const m = /^(\d+)\s*-\s*(\d+)$/.exec(t);
+              if (m) {
+                const a = Number(m[1]), b = Number(m[2]);
+                if (!Number.isInteger(a) || !Number.isInteger(b) || b < a) throw new Error("Bad range: " + t);
+                for (let s = a; s <= b; s++) if (!seen.has(s)) { seen.add(s); seeds.push(s); }
+              } else {
+                const s = Number(t);
+                if (!Number.isInteger(s) || s < 0) throw new Error("Bad seed: " + t);
+                if (!seen.has(s)) { seen.add(s); seeds.push(s); }
+              }
+            }
+            if (seeds.length === 0) throw new Error("No seeds");
+            const count = Math.max(1, Math.min(seeds.length, Number(process.env.RAW_SHARDS) || 1));
+            const buckets = Array.from({ length: count }, () => []);
+            seeds.forEach((s, i) => buckets[i % count].push(s));
+            const shards = buckets.map((list, i) => ({
+              label: `${i + 1}-of-${count}`,
+              seeds: list.join(","),
+            }));
+            const fs = require("node:fs");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `shards=${JSON.stringify(shards)}\n`);
+          '
+
+  walk:
+    needs: walk-plan
+    if: ${{ inputs.mode == 'walk' }}
+    name: Upgrade walk (${{ matrix.shard.label }}) from ${{ inputs.from || 'v0.1.0-alpha.10' }} on ${{ inputs.os || 'macos' }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os || 'macos'] }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.walk-plan.outputs.shards) }}
+    env:
+      FROM: ${{ inputs.from || 'v0.1.0-alpha.10' }}
+      UPGRADE_WALK_SEEDS: ${{ matrix.shard.seeds }}
+      UPGRADE_WALK_STEPS: ${{ inputs.walk_steps || '200' }}
+      UPGRADE_WALK_AFTER_STEPS: "50"
+      CONFIG: e2e/upgrade/playwright.upgrade.config.ts
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: now
+      - name: Check the tag
+        shell: bash
+        run: '[[ "$FROM" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]'
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.FROM }}
+          path: before
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: now/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            now/package-lock.json
+            before/package-lock.json
+      - name: Install both
+        shell: bash
+        run: |
+          for side in before now; do
+            (cd "$side" && npm ci)
+            for attempt in 1 2 3; do
+              (cd "$side" && node node_modules/electron/install.js) && break
+              [ "$attempt" = 3 ] && exit 1
+              sleep 20
+            done
+            (cd "$side" && npx playwright install ffmpeg)
+          done
+      - name: Let Electron's sandbox start
+        if: runner.os == 'Linux'
+        run: |
+          for side in before now; do
+            sudo chown root:root "$side/node_modules/electron/dist/chrome-sandbox"
+            sudo chmod 4755 "$side/node_modules/electron/dist/chrome-sandbox"
+          done
+      - name: Start a display
+        if: runner.os == 'Linux'
+        run: |
+          Xvfb :98 -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 &
+          for _ in $(seq 100); do [ -S /tmp/.X11-unix/X98 ] && break; sleep 0.2; done
+          echo "DISPLAY=:98" >> "$GITHUB_ENV"
+      - name: Find the pass's folder
+        shell: bash
+        run: echo "UPGRADE_ROOT=$(node -p 'require("node:path").join(require("node:os").tmpdir(), "incarnamind-upgrade")')" >> "$GITHUB_ENV"
+      - name: Build both
+        shell: bash
+        run: |
+          rm -rf before/e2e/upgrade
+          cp -R now/e2e/upgrade before/e2e/upgrade
+          for file in walkEngine.ts noteOwnAiDriver.mjs checkDriverHelper.mjs meetingDriverHelpers.mjs; do
+            cp "now/e2e/stress/$file" "before/e2e/stress/$file"
+          done
+          cp now/tests/helpers/fakeCalendars.ts before/tests/helpers/fakeCalendars.ts
+          (cd before && npx electron-vite build --mode test)
+          (cd now && npx electron-vite build --mode test)
+      - name: Run the random walk on the earlier release
+        shell: bash
+        working-directory: before
+        run: npx playwright test -c "$CONFIG" randomWalk.before.upgrade.ts
+      - name: Open copies with this build and walk 50 more steps
+        shell: bash
+        working-directory: now
+        run: npx playwright test -c "$CONFIG" randomWalk.after.upgrade.ts
+      - name: Say what was found
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p now/test-results/upgrade-walk-json
+          cp "$UPGRADE_ROOT"/walk/seed-*.json "$UPGRADE_ROOT"/walk/report-seed-*.json now/test-results/upgrade-walk-json/ 2>/dev/null || true
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = path.join(process.env.UPGRADE_ROOT, "walk");
+            const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.startsWith("report-seed-")).sort() : [];
+            const lines = ["| Seed | Lang | Ending | Skipped | Exceptions | Diffs | Citations | Startup | Walk50 |", "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"];
+            for (const f of files) {
+              const r = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+              lines.push(`| ${r.seed} | ${r.language} | ${r.ending} | ${r.skippedOnOld.length} | ${r.appliedExceptions.length} | ${r.upgradeDifferences.length} | ${r.citationsMissing.length} | ${r.startupErrors.length} | ${r.walkFaults.length} |`);
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          '
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-walk-${{ inputs.os || 'macos' }}-${{ matrix.shard.label }}-${{ github.run_id }}
+          path: |
             before/test-results/
             now/test-results/
           retention-days: 7

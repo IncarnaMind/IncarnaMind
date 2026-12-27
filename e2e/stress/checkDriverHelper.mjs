@@ -6,6 +6,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { judgeWorkbookCell } from "../../eval/ownAiLive/workbookDryRunJudge.mjs";
+import { plainHeading } from "../fixtures/plainHeading.mjs";
 
 const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
 const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe|recommend)\b|我们认为|我认为|建议/i;
@@ -276,7 +277,10 @@ function judgeWithEntries(
   if (
     !forceJudge &&
     !sentence.cell &&
-    (/[?？]$|thank|谢/i.test(text) || ABOUT_THE_NOTE.test(text) || statesNothing(text))
+    (/[?？]$|thank|谢/i.test(text) ||
+      ABOUT_THE_NOTE.test(text) ||
+      statesNothing(text) ||
+      plainHeading(text))
   ) {
     return { n: sentence.n, verdict: "nothing to check" };
   }

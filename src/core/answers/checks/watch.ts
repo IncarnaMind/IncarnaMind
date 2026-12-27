@@ -290,7 +290,7 @@ export function createContradictionWatch(options: WatchOptions) {
     const at = options.now().toISOString();
     const key = content.edit(mindId, (blocks) => {
       const sentence = unitLines.matchSentenceOccurrence(
-        everySentence(blocks),
+        everySentence(blocks, { noteHeadings: true }),
         claim.blockId,
         claim.occurrence,
         (each) => askedOf(asWords, each),

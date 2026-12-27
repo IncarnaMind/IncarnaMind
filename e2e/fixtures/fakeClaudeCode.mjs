@@ -106,6 +106,7 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { laidOutFile, laidOutFiles } from "./laidOutFile.mjs";
+import { plainHeading } from "./plainHeading.mjs";
 import { whileHeld } from "./whileHeld.mjs";
 
 const args = process.argv.slice(2);
@@ -1842,12 +1843,17 @@ async function run(message) {
       const sentences = batch.sentences ?? [];
       if (mode === "check-bare") slip("report_check");
       await whileHeld(modeFile);
+      let judged = 0;
       batch = await use("report_check", {
         mindId,
         task: batch.task,
-        results: sentences.map((sentence, index) => resultOf(sentence, at + index)),
+        results: sentences.map((sentence) =>
+          !sentence.cell && plainHeading(sentence.text)
+            ? { n: sentence.n, verdict: "nothing to check" }
+            : resultOf(sentence, at + judged++),
+        ),
       });
-      at += sentences.length;
+      at += judged;
     } while (batch?.task && (batch.sentences ?? []).length > 0);
   };
   if (mode === "check-reply-good" || mode === "check-reply-mixed") {

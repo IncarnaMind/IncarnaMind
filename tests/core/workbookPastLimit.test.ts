@@ -21,7 +21,7 @@ import { checkingModel } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { xlsxOf } from "../helpers/office";
@@ -606,6 +606,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
           },
         }),
       );
+      await removeCreatedTitle(core, mindId, "Huge Summary");
       const task = structured<{ task: string; sentences: { n: number }[] }>(
         await client.callTool({
           name: "check_mind_yourself",
