@@ -1053,10 +1053,15 @@ export function readComparisonTable(
     const documentId = stringAttribute(row, "documentId");
     if (!keepsRow(documentId)) continue;
     const gatedName = options.comparisonRowName?.(documentId);
-    const removed =
-      documentId !== "" &&
-      gatedName === undefined &&
-      (options.documentRemoved?.(documentId) ?? false);
+    if (gatedName !== undefined) {
+      rows.push({
+        documentId,
+        name: gatedName,
+        cells: questions.map((): ComparisonCellReading => ({ kind: "empty" })),
+      });
+      continue;
+    }
+    const removed = documentId !== "" && (options.documentRemoved?.(documentId) ?? false);
     const cells = new Map<string, Y.XmlElement>();
     for (const each of row.toArray()) {
       if (each instanceof Y.XmlElement) cells.set(stringAttribute(each, "questionId"), each);

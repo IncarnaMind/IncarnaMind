@@ -27,10 +27,7 @@ export const holdsStandingResult = (
   disjoint: boolean,
 ): boolean =>
   claimsWithin(claims, disjoint, pos, pos + node.nodeSize).some(
-    (claim) =>
-      isStandingRowClaim(claim) ||
-      (claim.check.judgedWith?.file === undefined &&
-        (rowResultStands(claim.shown) || claim.shown.state === "needs-recheck")),
+    (claim) => isStandingRowClaim(claim) || claim.check.judgedWith?.file === undefined,
   );
 
 const firstCellOf = (row: ProseMirrorNode): ProseMirrorNode | undefined =>

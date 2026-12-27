@@ -13,7 +13,7 @@ import type { BesideHolds } from "./sentenceFraming";
 import { markedSentences, type SelectedSentence } from "./sentences";
 import type { GivenSums } from "./tableTotals";
 
-type HeadingMark = { from: number; to: number; check: ClaimCheckAttributes };
+type HeadingMark = { from: number; to: number };
 
 const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
   "supported",
@@ -53,18 +53,16 @@ export function marksCarried(blocks: Y.XmlFragment) {
 export function countsNoteLine(
   line: Pick<SelectedSentence, "element" | "from" | "to">,
   marks: readonly HeadingMark[],
-  settled: (check: ClaimCheckAttributes) => boolean,
 ): boolean {
   return (
     line.element.nodeName !== "heading" ||
-    marks.some((mark) => mark.from < line.to && mark.to > line.from && settled(mark.check))
+    marks.some((mark) => mark.from < line.to && mark.to > line.from)
   );
 }
 
 export function uncountedNoteHeadings<T extends SelectedSentence>(
   lines: readonly T[],
   marks: readonly (HeadingMark & { element: SelectedSentence["element"] })[],
-  settled: (check: ClaimCheckAttributes) => boolean,
 ): T[] {
   const byElement = new Map<SelectedSentence["element"], HeadingMark[]>();
   for (const mark of marks) {
@@ -72,7 +70,7 @@ export function uncountedNoteHeadings<T extends SelectedSentence>(
     list.push(mark);
     byElement.set(mark.element, list);
   }
-  return lines.filter((line) => !countsNoteLine(line, byElement.get(line.element) ?? [], settled));
+  return lines.filter((line) => !countsNoteLine(line, byElement.get(line.element) ?? []));
 }
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */

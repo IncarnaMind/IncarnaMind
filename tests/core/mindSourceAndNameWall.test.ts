@@ -571,7 +571,7 @@ describe("Use as a source and first-line names follow kept-inside Folders", () =
       expect(openText).toContain("211111");
       expect(openText).toContain("OpenMetricCol");
       expect(openText).toContain("611111");
-      expect(openText).toContain("Walled row prose stays.");
+      expect(openText).not.toContain("Walled row prose stays.");
       expect(openText).toContain("Open row prose stays.");
 
       // Note inside wallA keeps its own wallA items, files inside wallA, and still withholds wallB.
