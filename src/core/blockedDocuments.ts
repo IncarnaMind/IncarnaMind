@@ -56,7 +56,11 @@ export function createWallIndex(
     const walledFolders = folders.filter((folder) => folder.keepInside);
     if (walledFolders.length === 0) return EMPTY_SNAPSHOT;
 
-    const walls = lib.wallsOf();
+    const rawWalls = lib.wallsOf();
+    const walls: ReadonlyMap<string, string | null> =
+      rawWalls.size > 0
+        ? rawWalls
+        : new Map(folders.map((folder) => [folder.id, lib.wallOf(folder.id)]));
     const insideByWall = new Map<string, string[]>();
     for (const [id, wall] of walls) {
       if (wall === null) continue;
