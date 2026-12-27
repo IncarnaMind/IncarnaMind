@@ -4,7 +4,7 @@ export function createBlockedDocuments(
   library: WorkWallOptions["library"],
   wallOfNote: (mindId: string) => string | null,
   behindWall: (folderId: string) => string[],
-  wallVersion?: () => string,
+  wallVersion?: () => string | undefined,
 ) {
   let cached: { version: string; mindId: string; blocked: ReadonlySet<string> } | null = null;
   return (mindId: string): ReadonlySet<string> => {

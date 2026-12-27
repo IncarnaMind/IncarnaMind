@@ -21,12 +21,12 @@ export function modelTranscriptNames(
     sized: (item: SizedDocument): SizedDocument =>
       label && item.id === id ? { ...item, name: label, title: null } : item,
     listed: (items: ListedDocuments & { webPages: string[] }) => {
-      if (!label || !id) return items;
+      if (!label || !id || items.names.length === 0) return items;
       const original = originalName();
       return { ...items, names: items.names.map((item) => name(item, original)) };
     },
     named: <T extends { name: string }>(items: readonly T[]): readonly T[] => {
-      if (!label || !id) return items;
+      if (!label || !id || items.length === 0) return items;
       const original = originalName();
       return items.map((item) => ({ ...item, name: name(item.name, original) }));
     },

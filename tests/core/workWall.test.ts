@@ -64,7 +64,7 @@ function wallOver(
   folders: FolderRow[] = FOLDERS,
   unscoped: (mindId: string | null) => string[] | null = () => null,
   onLookup: () => void = () => {},
-  wallVersion?: () => string,
+  wallVersion?: () => string | undefined,
 ) {
   const filed = new Map(Object.entries(FILED));
   const wallOf = (folderId: string): string | null => {
@@ -195,6 +195,18 @@ test("the bulk wall reader refreshes when a Document moves or a wall changes", (
   clientA.keepInside = false;
   version++;
   expect(wall.blockedDocuments("noteOpen").has("o1")).toBe(false);
+});
+
+test("the bulk wall reader does not cache without a change marker", () => {
+  const { wall, filed } = wallOver(
+    FOLDERS,
+    () => null,
+    () => {},
+    () => undefined,
+  );
+  expect(wall.blockedDocuments("noteOpen").has("o1")).toBe(false);
+  filed.set("o1", "clientA");
+  expect(wall.blockedDocuments("noteOpen").has("o1")).toBe(true);
 });
 
 describe("what a place reads", () => {

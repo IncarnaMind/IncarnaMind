@@ -30,8 +30,21 @@ describe("a check's current Document scope", () => {
     const original = workWall.createWorkWall;
     let individualReads = 0;
     let bulkReads = 0;
+    let treeReads = 0;
     const spy = vi.spyOn(workWall, "createWorkWall").mockImplementation((options) => {
-      const wall = original(options);
+      const wall = original({
+        ...options,
+        library: () => {
+          const library = options.library();
+          return {
+            ...library,
+            allTreeDocumentIds: (id) => {
+              treeReads++;
+              return library.allTreeDocumentIds(id);
+            },
+          };
+        },
+      });
       return {
         ...wall,
         blockedDocuments: (mindId) => {
@@ -74,6 +87,7 @@ describe("a check's current Document scope", () => {
         await client.settled();
         individualReads = 0;
         bulkReads = 0;
+        treeReads = 0;
         await core.checkMind({
           requestId: `count-${extra}`,
           mindId: mind.id,
@@ -82,7 +96,7 @@ describe("a check's current Document scope", () => {
         });
         expect(model.doStreamCalls.length + model.doGenerateCalls.length).toBeGreaterThan(0);
         expect(bulkReads).toBeGreaterThan(0);
-        return { individualReads, bulkReads };
+        return { individualReads, bulkReads, treeReads };
       } finally {
         await core.close();
       }
@@ -92,7 +106,7 @@ describe("a check's current Document scope", () => {
       const large = await count(30);
       expect(spy).toHaveBeenCalledTimes(2);
       expect(large.individualReads).toBeLessThanOrEqual(small.individualReads + 2);
-      expect(large.bulkReads).toBeLessThanOrEqual(small.bulkReads + 2);
+      expect(large.treeReads).toBeLessThanOrEqual(small.treeReads + 2);
     } finally {
       spy.mockRestore();
     }
