@@ -11,6 +11,7 @@ import {
   keptVersion,
   ownFile,
 } from "../decks/places";
+import { createDeckProposalStore } from "../decks/proposalStore";
 import { createDeckProposals } from "../decks/proposals";
 import { createDeckSittings } from "../decks/sittings";
 import { hashBytes } from "../documents/files";
@@ -159,6 +160,10 @@ export function setupDeckProposals(ctx: Stage28) {
     return { documentId: written.documentId, saved: written.saved };
   };
   const deckProposals = createDeckProposals({
+    store: createDeckProposalStore(db),
+    onStoreError: (event, error) => {
+      deckUndoLog.error(event, { error: error instanceof Error ? error.name : "unknown" });
+    },
     corrections: deckCorrections,
     read: (documentId) => readDeck(documentId),
     inDocumentTurn: (documentId, run) => deckSittings.inDocumentTurn(documentId, run),

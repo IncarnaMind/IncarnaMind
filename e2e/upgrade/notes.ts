@@ -151,7 +151,7 @@ export interface NoteRead {
   pictures: string[];
   citations: Record<(typeof FIELDS)[number], unknown>[];
   marks: NoteMark[];
-  comments: { id: string; text: string; resolved: boolean }[];
+  comments: { id: string; text: string; resolved: boolean; replies: string[] }[];
   /** Blocks of other kinds than paragraphs and headings, by name: pictures, tables, changes. */
   others: Record<string, number>;
   /** The version of the look its Word file gave it; null for a Note not made from one. */
@@ -291,8 +291,17 @@ export function readNote(state: Uint8Array): NoteRead {
   }
   read.text = line.join("").replace(/\n+/g, "\n").trim();
   for (const [id, value] of doc.getMap(MIND_COMMENTS_FIELD).entries()) {
-    const comment = value as { text?: string; resolvedAt?: string | null };
-    read.comments.push({ id, text: comment.text ?? "", resolved: Boolean(comment.resolvedAt) });
+    const comment = value as {
+      text?: string;
+      resolvedAt?: string | null;
+      replies?: { text?: string }[];
+    };
+    read.comments.push({
+      id,
+      text: comment.text ?? "",
+      resolved: Boolean(comment.resolvedAt),
+      replies: Array.isArray(comment.replies) ? comment.replies.map((r) => r.text ?? "") : [],
+    });
   }
   read.comments.sort((a, b) => a.id.localeCompare(b.id));
   return read;

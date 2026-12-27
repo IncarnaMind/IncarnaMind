@@ -72,6 +72,16 @@ export async function readCheckpointsFromDb(
   });
 }
 
+/** Reads every live Mind's id from `minds` on a closed data folder. */
+export async function readLiveMindIdsFromDb(dataDir: string): Promise<Set<string>> {
+  return withDbCopy(dataDir, (db) => {
+    const rows = db.prepare("SELECT id FROM minds WHERE deleted_at IS NULL").all() as {
+      id: string;
+    }[];
+    return new Set(rows.map((row) => row.id));
+  });
+}
+
 /** Reads every live Skill row's name from `skills` on a closed data folder (including unlisted general Skills). */
 export async function readSkillNamesFromDb(dataDir: string): Promise<string[]> {
   return withDbCopy(dataDir, (db) => {

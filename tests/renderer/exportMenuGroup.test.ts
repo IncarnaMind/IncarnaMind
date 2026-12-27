@@ -39,6 +39,7 @@ const { requestExportMenu, takeExportMenuRequest, useExportMenuRequests } = awai
 );
 const { ExportMenu } = await import("../../src/renderer/src/components/tabs/ExportMenu");
 const { exportCommands } = await import("../../src/renderer/src/commands/exports");
+const { commands } = await import("../../src/renderer/src/commands/registry");
 const { useAppStore } = await import("../../src/renderer/src/store");
 
 const MIND_ID = "mind-shared";
@@ -189,6 +190,48 @@ describe("Export… scoped to the group that asked (#3815)", () => {
       expect(trigger?.getAttribute("aria-label")).toBe(label);
     } finally {
       await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  // protects=long detail lines in ExportMenu items wrap inside min-w-0 flex-1 rather than forcing the shortcut hint past the menu edge; fails_when=the detail line inherits whitespace-nowrap from its parent span
+  test("ExportMenu item detail allows wrapping so the shortcut stays inside the button", async () => {
+    for (const command of exportCommands) {
+      if (!commands.get(command.id)) commands.register(command);
+    }
+    const prevObserver = globalThis.MutationObserver;
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const container = document.createElement("div");
+    page.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(createElement(ExportMenu, { mindId: MIND_ID, groupId: "group-1" }));
+      });
+      const menuEl = container.querySelector<HTMLElement>('[data-testid="export-menu"]');
+      expect(menuEl).not.toBeNull();
+      if (menuEl) {
+        Object.assign(menuEl, { matches: () => false });
+      }
+      await act(async () => {
+        const event = new Event("beforetoggle");
+        Object.assign(event, { newState: "open" });
+        menuEl?.dispatchEvent(event);
+      });
+      const docxItem = container.querySelector('button[data-testid="export-as-docx"]');
+      expect(docxItem).not.toBeNull();
+      const textColumn = docxItem?.querySelector("span.flex-1");
+      expect(textColumn?.className).toContain("min-w-0");
+      expect(textColumn?.className).not.toContain("whitespace-nowrap");
+    } finally {
+      await act(async () => root.unmount());
+      vi.stubGlobal("MutationObserver", prevObserver);
       container.remove();
     }
   });
