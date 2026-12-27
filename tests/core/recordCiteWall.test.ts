@@ -2,10 +2,11 @@ import type { MockLanguageModelV4 } from "ai/test";
 import { expect, test } from "vitest";
 import type { ClaimCheckAttributes, Document } from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { checkingModel } from "../helpers/checks";
+import { checkGenerate, checkingModel, checkReply } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
+import { scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 
 const CLAIM = "The witness denied it (Smith Dep. 45:3; Jones Dep. 45:3; Brown Dep. 45:3).";
@@ -238,3 +239,70 @@ test.each(["a check of the sentence", "Check this Note"])(
     expect(leaked(sent)).toEqual([]);
   },
 );
+
+test("record-cite requests recheck the wall between their judgements", {
+  timeout: 60_000,
+}, async () => {
+  const claim = "The witness denied it (Smith Dep. 45:3; Jones Dep. 45:3).";
+  const secret = "Jones kept inside during the check";
+  const plans = {
+    [claim]: { verdict: "supported" as const, quote: SMITH, judgement: "same" as const },
+  };
+  const held = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  let paused = false;
+  const model = scriptedModel((call) => checkReply(call, plans), {
+    generate: (call) => {
+      const reply = checkGenerate(plans)(call);
+      if (!paused && call.question === "record-cite" && !("error" in reply)) {
+        paused = true;
+        requested.resolve();
+        return { ...reply, until: held.promise };
+      }
+      return reply;
+    },
+  });
+  const setup = await setUpWithDocuments(model, [
+    { name: "Smith Deposition.pdf", contents: deposition(SMITH) },
+    { name: "Jones Deposition.pdf", contents: deposition(secret) },
+  ]);
+  const { core, documents } = setup;
+  try {
+    const jones = documents.find((document) => document.name.includes("Jones"));
+    if (!jones) throw new Error("missing Document");
+    const vault = await core.createLibraryGroup({
+      name: "Vault",
+      description: "",
+      keepInside: true,
+    });
+    const mind = await core.createMind({ title: "Brief" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      { type: "paragraph", attrs: { id: "fact" }, content: [{ type: "text", text: claim }] },
+    ]);
+    await client.settled();
+    const run = core.checkSentences({
+      requestId: "live-record-wall",
+      mindId: mind.id,
+      action: "check-against-documents",
+      allDocuments: true,
+      from: { blockId: "fact", offset: 0 },
+      to: { blockId: "fact", offset: claim.length },
+    });
+    const began = await Promise.race([requested.promise.then(() => true), run.then(() => false)]);
+    expect(began).toBe(true);
+    await core.assignDocumentGroup(jones.id, vault.id);
+    const after = model.doGenerateCalls.length;
+    held.resolve();
+    await run;
+    await client.settled();
+    const sent = JSON.stringify(model.doGenerateCalls.slice(after).map((call) => call.prompt));
+    expect(sent).not.toContain(secret);
+    expect(sent).not.toContain("Jones Deposition.pdf");
+    const [check] = claimSpans(readMind(client), null).map((span) => span.check);
+    expect(check?.recordCites?.[0]).toMatchObject({ outcome: "supported" });
+  } finally {
+    held.resolve();
+    await core.close();
+  }
+});

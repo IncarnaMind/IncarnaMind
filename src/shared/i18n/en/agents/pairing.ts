@@ -19,6 +19,8 @@ export const messages = {
   "agents.pairing.proposes": "Writes notes, Canvases and files; edits notes; proposes deck changes",
   "agents.pairing.reads": "Reads {folders}",
   "agents.pairing.readsAll": "Reads all your Documents and notes, and what you add later",
+  "agents.pairing.readsAll.walled":
+    "Reads all your Documents and notes, and what you add later. A Folder that keeps its work inside it is shared only on its own.",
   "agents.pairing.readsNothing": "Reads no Folders yet",
   "agents.pairing.renameLabel": "Name of {agent}",
   "agents.pairing.repair": "Repair",

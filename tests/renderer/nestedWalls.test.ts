@@ -123,6 +123,16 @@ describe("a wall inside a wall", () => {
     });
   });
 
+  test("documentWalls caches its Map per documentWalls record and rebuilds when replaced", () => {
+    const first = documentWalls(walls);
+    expect(documentWalls(walls)).toBe(first);
+    const next: WallLibrary = {
+      ...walls,
+      documentWalls: { ...walls.documentWalls },
+    };
+    expect(documentWalls(next)).not.toBe(first);
+  });
+
   test.each([
     ["the outer wall's Document from a Note in the inner wall", "lease", "inner", "Client A"],
     [

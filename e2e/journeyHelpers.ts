@@ -46,21 +46,6 @@ export async function closeSettingsInUi(window: Page): Promise<void> {
   }
 }
 
-/** Switches the interface language through Settings › General's language menu. */
-export async function setLanguageInUi(window: Page, language: "en" | "zh-CN"): Promise<void> {
-  const label = language === "zh-CN" ? "简体中文" : "English";
-  const settings = await openSettings(window, "general");
-  await pointAndClick(window, settings.getByTestId("language-choice"));
-  await pointAndClick(
-    window,
-    settings
-      .getByTestId("language-choice-menu")
-      .getByRole("menuitemradio", { name: label, exact: true }),
-  );
-  await expect(window.locator("html")).toHaveAttribute("lang", language);
-  await closeSettingsInUi(window);
-}
-
 /** Sets the User's author name in Settings › General with keyboard input. */
 export async function setAuthorNameInUi(window: Page, name: string): Promise<void> {
   const settings = await openSettings(window, "general");
@@ -98,6 +83,25 @@ export async function connectClaudeCodeInUi(window: Page): Promise<void> {
     await pointAndClick(window, toggle);
     await expect(program).toHaveAttribute("data-ticked", "true", { timeout: 20_000 });
   }
+  await closeSettingsInUi(window);
+}
+
+/** Switches the interface language through Settings › General's language menu. */
+export async function setLanguageInUi(window: Page, language: "en" | "zh-CN"): Promise<void> {
+  const settings = await openSettings(window, "general");
+  const choice = settings.getByTestId("language-choice");
+  await expect(choice).toBeVisible();
+  await pointAndClick(window, choice);
+  const label = language === "zh-CN" ? "简体中文" : "English";
+  await pointAndClick(
+    window,
+    settings.getByTestId("language-choice-menu").getByRole("menuitemradio", {
+      name: label,
+      exact: true,
+    }),
+  );
+  await expect(choice).toContainText(label);
+  await expect(window.locator("html")).toHaveAttribute("lang", language);
   await closeSettingsInUi(window);
 }
 

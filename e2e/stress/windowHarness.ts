@@ -422,6 +422,7 @@ export async function seedDatabase(
     documentCount?: number;
     conversationCount?: number;
     longNames?: boolean;
+    keptInsideFolder?: boolean;
   },
 ): Promise<{
   folderIds: string[];
@@ -451,10 +452,11 @@ export async function seedDatabase(
           : `文件夹 ${String(i + 1).padStart(2, "0")} — 2026年度市政基础设施与气候韧性评估归档材料`
         : `Folder ${String(i + 1).padStart(2, "0")}`;
       const ts = iso(i * 10);
+      const keepInside = options.keptInsideFolder && i === 1 ? 1 : 0;
       db.run(
-        `INSERT INTO library_groups (id, name, description, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
-        [id, name, `Description for folder ${i + 1}`, ts, ts],
+        `INSERT INTO library_groups (id, name, description, keep_inside, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [id, name, `Description for folder ${i + 1}`, keepInside, ts, ts],
       );
       folderIds.push(id);
     }
@@ -500,6 +502,13 @@ export async function seedDatabase(
          VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?)`,
         [id, hash, baseName, baseName, kind, 4096 + i, 4, folderId, ts, ts],
       );
+      if (options.keptInsideFolder && folderId !== null && folderId === folderIds[1]) {
+        db.run(
+          `INSERT INTO document_groups (id, document_id, group_id, source, status, content_hash, request_id, created_at, updated_at, filed_at)
+           VALUES (?, ?, ?, 'user', 'classified', ?, 'seed', ?, ?, ?)`,
+          [randomUUID(), id, folderId, hash, ts, ts, ts],
+        );
+      }
       db.run(`INSERT INTO document_names_fts (document_id, text) VALUES (?, ?)`, [id, baseName]);
       const passageText = isZh
         ? `第 ${i + 1} 份监测报告记录了港口潮汐变化与储能调度指标（编号 DOC-${i + 1}）。`

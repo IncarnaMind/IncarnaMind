@@ -70,7 +70,7 @@ import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
-import { recordFinishedMindCheck, settleBuiltInWall, settledByWall } from "./builtInWall";
+import { recordFinishedMindCheck, settleBuiltInSelection, settledByWall } from "./builtInWall";
 import { parseBlockIds, parseCheckMind, parseFigureIds, parseMode } from "./mindCheckParse";
 
 export { parseFigureIds } from "./mindCheckParse";
@@ -89,6 +89,7 @@ import type { DocumentsSince } from "./documentsSince";
 import { cellHeadings, givenLayouts, inValueCell, type TableLayouts } from "./figureOccurrences";
 import { type ClaimsFound, claimsAmong } from "./findClaims";
 import type { Searched } from "./judgedOutside";
+import { liveSortGate } from "./liveSortGate";
 import { withoutMailThread } from "./mailThread";
 import { recordOpinions, type SortedSentence } from "./opinions";
 import {
@@ -305,6 +306,7 @@ export function createMindCheck(options: MindCheckOptions) {
       /** Hears a sentence's parts as the sort names them, before it ends. */
       named(sentence: SelectedSentence, parts: readonly ClaimPartPlan[]): void;
     },
+    attempt = 0,
   ): Promise<
     | {
         kind: "found";
@@ -327,6 +329,7 @@ export function createMindCheck(options: MindCheckOptions) {
       outsideWallOmit(blocks, options.wallGateFor?.(mindId) ?? null),
     );
     const grids = givenLayouts(omit?.elements);
+    const live = liveSortGate(mindId, content, options.wallGateFor, fresh, omit);
     const partsOf = (sentence: SelectedSentence, said: readonly ClaimPartPlan[]) => {
       const { claim } = checkText(sentence, grids);
       // A sort that names nothing in a value cell would leave its figure out unchecked, so the
@@ -355,8 +358,14 @@ export function createMindCheck(options: MindCheckOptions) {
       };
       // A decision model in use sorts (#3334); where it can't, the AI model does, as with none.
       const found =
-        (decision && (await sortedByDecision(decision, texts, signal, hears?.named))) ??
-        (await claimsAmong(prepared, texts, "own", signal, hears));
+        (decision &&
+          (await sortedByDecision(live.decision(decision), texts, signal, hears?.named))) ??
+        (await claimsAmong(live.model(prepared), texts, "own", signal, hears));
+      if (live.changed()) {
+        return attempt < 2
+          ? sort(mindId, proposedFresh, prepared, decision, signal, along, attempt + 1)
+          : { kind: "cancelled" };
+      }
       if (found.kind !== "found") return found;
       for (const [index, sentence] of unsorted.entries()) {
         if (found.undecided.has(index)) continue;
@@ -705,7 +714,14 @@ export function createMindCheck(options: MindCheckOptions) {
     const decision = (await options.decision?.(ready.prepared.provider.service)) ?? null;
     const found = await sort(mindId, fresh, ready.prepared, decision, signal);
     if (found.kind !== "found") return found;
-    const claims = found.claims.length + again.length + blocked;
+    const currentGate = options.wallGateFor?.(mindId) ?? null;
+    const currentBlocked = currentGate
+      ? sending(mindId, mode, input.figureIds, input.blockIds).blocked
+      : 0;
+    const claims =
+      found.claims.filter((line) => !settledByWall(line, currentGate)).length +
+      again.filter((line) => !settledByWall(line, currentGate)).length +
+      currentBlocked;
     return claims === 0 ? { kind: "nothing" } : { kind: "found", claims };
   }
 
@@ -723,16 +739,7 @@ export function createMindCheck(options: MindCheckOptions) {
     outsideLists?: LibraryLists,
   ): Promise<CheckMindResult> {
     const { mindId, requestId, mode } = input;
-    const settled = settleBuiltInWall(
-      options,
-      mindId,
-      options.wallGateFor?.(mindId) ?? null,
-      input.allDocuments,
-      {
-        figureIds: input.figureIds,
-        blockIds: input.blockIds,
-      },
-    );
+    let settled = settleBuiltInSelection(options, input);
     // An earlier check's mark on a sentence that only names its source goes: none reads it now (#3093).
     if (content.read(mindId, (blocks) => marksASourceName(blocks, sourceNamesIn(blocks))))
       content.edit(mindId, (blocks) => unmarkSourceNames(blocks, sourceNamesIn(blocks)));
@@ -1086,6 +1093,7 @@ export function createMindCheck(options: MindCheckOptions) {
       settleUnfinishedCheck(() => options.settleStopped(mindId, requestId), mindId, runFailure);
     }
     if (signal.aborted) return { kind: "cancelled" };
+    settled += settleBuiltInSelection(options, input, true);
     recordFinishedMindCheck(options, mindId, input, keys, skipped, unexamined, ran.stop);
     return {
       kind: "checked",

@@ -787,6 +787,7 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
       noteCount: 300,
       documentCount: 1700,
       longNames: true,
+      keptInsideFolder: true,
     });
 
     const launched = await launchApp(dataDir);

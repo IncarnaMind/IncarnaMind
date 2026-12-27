@@ -4,6 +4,7 @@ import { translate } from "../../shared/i18n";
 import { libraryPresetKeys } from "../../shared/libraryPresets";
 import { sameName } from "../../shared/names";
 import type { DocumentKind, FolderDeletion, MovedDocument } from "../api";
+import { documentDataStamp } from "../documents/searchCatalog";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { SettingsStore } from "../settings";
 import type { Database } from "../storage";
@@ -185,9 +186,10 @@ export function createLibrary(options: {
    * Every live Folder's nearest walled Folder, or null, in one pass: kept until the Library
    * changes, so a search or a move over many Folders reads them once, not once per Folder.
    */
-  let wallsCache: { revision: number; walls: Map<string, string | null> } | null = null;
+  let wallsCache: { stamp: string; walls: Map<string, string | null> } | null = null;
   const wallsOf = (): ReadonlyMap<string, string | null> => {
-    if (wallsCache?.revision === revision) return wallsCache.walls;
+    const stamp = `${revision}:${documentDataStamp(db)}`;
+    if (wallsCache?.stamp === stamp) return wallsCache.walls;
     const folders = groups();
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
     const walls = new Map<string, string | null>();
@@ -219,7 +221,7 @@ export function createLibrary(options: {
       return wall;
     };
     for (const folder of folders) nearest(folder.id);
-    wallsCache = { revision, walls };
+    wallsCache = { stamp, walls };
     return walls;
   };
   /** The id of the Folder keeping its work inside it that a Folder is in, or is; null outside every wall. */
@@ -459,6 +461,15 @@ export function createLibrary(options: {
     },
     allTreeDocumentIds(folderId: string): string[] {
       return [...new Set(tree(folderId).flatMap((id) => everyFiledDocumentIdsOf(id)))];
+    },
+    deletedDocumentFolders(): { documentId: string; folderId: string }[] {
+      return db.all<{ documentId: string; folderId: string }>(
+        `SELECT a.document_id AS documentId, a.group_id AS folderId
+         FROM document_groups a JOIN library_groups g ON g.id = a.group_id
+         LEFT JOIN documents d ON d.id = a.document_id
+         WHERE a.deleted_at IS NULL AND g.deleted_at IS NULL
+           AND (d.id IS NULL OR d.deleted_at IS NOT NULL)`,
+      );
     },
     /** The live Folder a Document is filed in, or null for one in none, "Not in a Folder". */
     folderOfDocument: (documentId: string): string | null => liveFolderOf(assignment(documentId)),

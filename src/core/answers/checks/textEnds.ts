@@ -51,6 +51,9 @@ export const textEndsIn = perNote((blocks: Y.XmlFragment): TextEnds | null =>
   computeTextEnds(blocks),
 );
 
+export const textEndsWithOmit = (blocks: Y.XmlFragment, omit: ReadonlySet<Y.XmlElement>) =>
+  computeTextEnds(blocks, omit);
+
 type Check = (request: ClaimCheckRequest) => Promise<ClaimCheckResult>;
 
 const isFileCheck = (blocks: Y.XmlFragment) =>

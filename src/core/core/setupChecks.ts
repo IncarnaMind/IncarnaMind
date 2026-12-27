@@ -170,6 +170,7 @@ export function setupChecks(ctx: Stage10) {
     walledFolderName,
     hasWallOutside: ctx.hasWallOutside,
     mayRecheckIn: ctx.mayRecheckIn,
+    blockedDocuments: ctx.wall.blockedDocuments,
     searchedScope,
     originalOf: (mindId) =>
       checkTargets.originalOf(

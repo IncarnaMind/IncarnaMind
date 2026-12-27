@@ -325,9 +325,13 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
         state: AskJevInput["state"],
         questions: AskJevInput["questions"],
         stop: AbortSignal,
+        beforeSend?: () => void,
       ) =>
         askJev({
-          beforeSend: () => gate.check(flow, service),
+          beforeSend: () => {
+            gate.check(flow, service);
+            beforeSend?.();
+          },
           baseUrl: endpoint.url,
           endpoint,
           apiKey,

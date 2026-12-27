@@ -5,6 +5,7 @@ import type { AnswerSearchOptions } from "../answers/engine";
 import type { TurnPlace } from "../api";
 import { readQuestionPlace } from "../conversations/questionPlace";
 import { createOwnFiles } from "../documents/ownFiles";
+import { documentDataStamp } from "../documents/searchCatalog";
 import type { Reranker } from "../documents/searchTool";
 import { tunedSearch } from "../documents/searchTuning";
 import { InvalidInputError, isRecord } from "../errors";
@@ -203,6 +204,7 @@ export function setupSources(ctx: Stage5) {
     documents,
     linkedFolders: folders,
     ownFiles,
+    wallVersion: () => documentDataStamp(db),
     folderOfNote,
     folderOfTurn: ({ mindId, conversationId }) => {
       if (mindId !== null) return minds.get(mindId).folderId;

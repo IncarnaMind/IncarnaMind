@@ -191,7 +191,7 @@ test("Journey 5 — Litigator (English): kept-inside Folder, record check, resta
           '[data-testid="agent-program"][data-client="claude-code"]',
         );
         await expect(program.getByTestId("agent-pairing-reads")).toHaveText(
-          "Reads all your Documents and notes, and what you add later",
+          "Reads all your Documents and notes, and what you add later. A Folder that keeps its work inside it is shared only on its own.",
         );
         await pointAndClick(running.window, program.getByTestId("agent-folders"));
         const picker = program.getByTestId("agent-pairing-folders");

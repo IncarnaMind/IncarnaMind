@@ -17,6 +17,7 @@ import {
   type SearchScope,
   type TurnPlace,
 } from "./api";
+import { createWallIndex, type WallFolder, type WallSnapshot } from "./blockedDocuments";
 import { NotFoundError } from "./errors";
 import { resolveSearchScope, type ScopeSources } from "./scope";
 import type { WorkWallOptions } from "./workWallFiles";
@@ -26,7 +27,7 @@ export type { WorkWallOptions };
 export type WorkWall = ReturnType<typeof createWorkWall>;
 
 export function createWorkWall(options: WorkWallOptions) {
-  const { library, documents, linkedFolders, ownFiles, folderOfNote } = options;
+  const { library, documents, linkedFolders, folderOfNote } = options;
   const sources: ScopeSources = {
     folderTree: (folderId) => linkedFolders.subtree(folderId),
     organizedFolderDocuments: (folderId) => library().treeDocumentIds(folderId),
@@ -57,16 +58,14 @@ export function createWorkWall(options: WorkWallOptions) {
     }
     return { ...scope, folderIds: scope.folderIds.filter((id) => library().wallOf(id) === null) };
   };
+  const wallIndex = createWallIndex(options);
   /** The ids of the live Documents a Search scope covers, read from `mindId`'s side of the walls; null with no Search scope (every Document). */
   const resolveScope = (scope: SearchScope | null, mindId: string | null = null) => {
     const wanted = scope ?? NO_SCOPE;
-    const walled = library()
-      .folders()
-      .filter((folder) => folder.keepInside);
-    const own = folderOfNote(mindId);
-    const ownWall = own === null ? null : library().wallOf(own);
+    const snapshot = wallIndex();
+    const ownWall = mindId === null ? null : snapshot.wallOfNote(mindId);
     const explicitFolderScope = explicitWalledFolderScope(wanted, mindId, (id) =>
-      id === null ? null : library().wallOf(id),
+      id === null || id === NOT_IN_A_FOLDER_ID ? null : (snapshot.walls.get(id) ?? null),
     );
     if (ownWall !== null || explicitFolderScope) {
       return resolveSearchScope(
@@ -77,9 +76,8 @@ export function createWorkWall(options: WorkWallOptions) {
     const constrained = constrainedScope(wanted, mindId);
     if (ownWall === null && hasSearchScope(wanted) && !hasSearchScope(constrained)) return [];
     const resolved = resolveSearchScope(constrained, sources);
-    if (ownWall !== null || walled.length === 0) return resolved;
-    const excluded = new Set(walledDocuments());
-    return (resolved ?? documents.ids({})).filter((id) => !excluded.has(id));
+    if (ownWall !== null || !snapshot.hasAnyWall) return resolved;
+    return (resolved ?? documents.ids({})).filter((id) => !snapshot.liveWalledSet.has(id));
   };
   const folderIdsInScope = (folderIds: readonly string[]) =>
     folderIds.length === 1 && walledFolderId(folderIds[0] ?? null) !== null
@@ -88,79 +86,42 @@ export function createWorkWall(options: WorkWallOptions) {
   /** The wall a Folder is behind: itself, or the nearest Folder above it keeping its work inside; null for none, and for no Folder. */
   const walledFolderId = (folderId: string | null): string | null => {
     if (folderId === null || folderId === NOT_IN_A_FOLDER_ID) return null;
-    return library().wallOf(folderId);
+    const snapshot = wallIndex();
+    return snapshot.hasAnyWall ? (snapshot.walls.get(folderId) ?? null) : null;
   };
-  // Behind a wall: filed in it or in a Folder inside it, or a file IncarnaMind wrote from one of
-  // its Notes, wherever in its tree that Note is, and wherever the file was indexed again (a
-  // Linked folder holding the Output location).
-  const behindWall = (folderId: string) => {
-    const walls = library().wallsOf();
-    const inside = [...walls].filter(([, wall]) => wall === folderId).map(([id]) => id);
-    return [...library().allTreeDocumentIds(folderId), ...ownFiles.writtenFrom(inside)];
-  };
-  const wallOfDocument = (documentId: string) => {
-    const folders = library().folders();
-    if (!folders.some((folder) => folder.keepInside)) return undefined;
-    const live = folders.find(
-      (folder) => folder.keepInside && behindWall(folder.id).includes(documentId),
-    );
-    if (live || documents.getMany([documentId]).length > 0) return live;
+  const wallOfDocumentIn = (snapshot: WallSnapshot, documentId: string): WallFolder | undefined => {
+    const found = snapshot.byDocument.get(documentId);
+    if (found !== undefined || snapshot.hasDeletedIndex || !snapshot.hasAnyWall) return found;
+    if (documents.getMany([documentId]).length > 0) return undefined;
     const folderId = library().folderOfDocument?.(documentId);
-    const wallId = folderId ? library().wallOf(folderId) : null;
-    return folders.find((folder) => folder.id === wallId);
+    const wallId = folderId ? (snapshot.walls.get(folderId) ?? null) : null;
+    return snapshot.walledFolders.find((folder) => folder.id === wallId);
   };
   /** The wall a Document is behind; null for none. */
   const walledDocument = (documentId: string): string | null =>
-    wallOfDocument(documentId)?.id ?? null;
+    wallOfDocumentIn(wallIndex(), documentId)?.id ?? null;
   /**
    * Each walled Document's wall, and whether a Note behind that wall searches it (`byUser`),
    * from the same rules `wallOfDocument` and `resolveScope` use (#3131).
    */
-  const walledByDocument = (): Record<string, DocumentWall> => {
-    const found: Record<string, DocumentWall> = {};
-    for (const folder of library().folders()) {
-      if (!folder.keepInside) continue;
-      const byUser = new Set(library().treeDocumentIds(folder.id));
-      for (const id of behindWall(folder.id)) {
-        found[id] ??= { wallId: folder.id, byUser: byUser.has(id) };
-      }
-    }
-    return found;
-  };
+  const walledByDocument = (): Record<string, DocumentWall> => wallIndex().walledByDocument();
   /** All walls around each Document, including a Note's output indexed again in another Folder. */
-  const documentWalls = () => {
-    const byDocument = new Map<string, string[]>();
-    for (const folder of library().folders()) {
-      if (!folder.keepInside) continue;
-      for (const id of new Set(behindWall(folder.id))) {
-        const walls = byDocument.get(id) ?? [];
-        walls.push(folder.id);
-        byDocument.set(id, walls);
-      }
-    }
-    return byDocument;
-  };
+  const documentWalls = () => wallIndex().documentWalls();
   /** The Documents behind any wall. */
-  const walledDocuments = (): string[] =>
-    library()
-      .folders()
-      .filter((folder) => folder.keepInside)
-      .flatMap((folder) => behindWall(folder.id));
+  const walledDocuments = (): string[] => [...wallIndex().liveWalledDocuments];
+  const blockedDocuments = (mindId: string): ReadonlySet<string> => {
+    const snapshot = wallIndex();
+    return snapshot.blockedFor(snapshot.wallOfNote(mindId));
+  };
   const walledFolderName = (documentId: string): string | null =>
-    wallOfDocument(documentId)?.name ?? null;
-  const hasAnyWall = (): boolean =>
-    library()
-      .folders()
-      .some((folder) => folder.keepInside);
+    wallOfDocumentIn(wallIndex(), documentId)?.name ?? null;
+  const hasAnyWall = (): boolean => wallIndex().hasAnyWall;
   /** Whether any live kept-inside Folder exists outside `mindId`'s own wall (#4050). */
   const hasWallOutside = (mindId: string): boolean => {
-    const walled = library()
-      .folders()
-      .filter((folder) => folder.keepInside);
-    if (walled.length === 0) return false;
-    if (walled.length > 1) return true;
-    const ownWall = walledFolder(mindId);
-    return walled[0]?.id !== ownWall;
+    const snapshot = wallIndex();
+    if (snapshot.walledFolders.length === 0) return false;
+    if (snapshot.walledFolders.length > 1) return true;
+    return snapshot.walledFolders[0]?.id !== snapshot.wallOfNote(mindId);
   };
   /**
    * The wall of a Question asked from a Note, else in a conversation with no Note open: the
@@ -171,7 +132,7 @@ export function createWorkWall(options: WorkWallOptions) {
   const turnWall = (place: TurnPlace): string | null => walledFolderId(options.folderOfTurn(place));
   /** The wall a Note is behind; null when it is behind none. */
   const walledFolder = (mindId: string | null): string | null =>
-    walledFolderId(folderOfNote(mindId));
+    mindId === null ? null : wallIndex().wallOfNote(mindId);
   /**
    * Whether a Note may read again the Document a Citation names (#1934): never a Document kept
    * inside a walled Folder the Note is outside. Recheck, Add to Note, the edit's kept Citations
@@ -180,8 +141,9 @@ export function createWorkWall(options: WorkWallOptions) {
    * reading as browsing is, and may.
    */
   const mayRecheckIn = (mindId: string | null, documentId: string): boolean => {
-    const wall = walledDocument(documentId);
-    return wall === null || mindId === null || wall === walledFolder(mindId);
+    const snapshot = wallIndex();
+    const wall = wallOfDocumentIn(snapshot, documentId);
+    return wall === undefined || mindId === null || wall.id === snapshot.wallOfNote(mindId);
   };
   /**
    * Whether a Citation may be read again from where it is shown (#1934, #2782): the wall of the
@@ -190,11 +152,17 @@ export function createWorkWall(options: WorkWallOptions) {
    * gone) may not.
    */
   const mayRecheckFrom = (place: TurnPlace, documentId: string): boolean => {
-    const wall = walledDocument(documentId);
-    if (wall === null) return true;
+    const snapshot = wallIndex();
+    const wall = wallOfDocumentIn(snapshot, documentId);
+    if (wall === undefined) return true;
     if (place.mindId === null && place.conversationId === null) return true;
     try {
-      return wall === turnWall(place);
+      const folder = options.folderOfTurn(place);
+      const placeWall =
+        folder === null || folder === NOT_IN_A_FOLDER_ID
+          ? null
+          : (snapshot.walls.get(folder) ?? null);
+      return wall.id === placeWall;
     } catch (error) {
       if (error instanceof NotFoundError) return false;
       throw error;
@@ -340,6 +308,7 @@ export function createWorkWall(options: WorkWallOptions) {
     walledFolderId,
     walledDocument,
     walledDocuments,
+    blockedDocuments,
     walledByDocument,
     documentWalls,
     walledFolderName,
