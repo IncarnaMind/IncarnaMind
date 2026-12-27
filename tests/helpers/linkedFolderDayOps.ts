@@ -377,14 +377,13 @@ export async function opReplaceWithOtherKind(
   await rm(join(root.path, ...file.relPath.split("/")), { force: true });
   await ensureWrite(root, newRel, bytes);
   root.files.delete(file.relPath);
-  root.missingByKey.set(fsPathKey(file.relPath), {
+  root.missingByKey.set(file.relPath, {
     docId: file.docId,
     notCited: file.notCited,
     movedFolderId: file.movedFolderId,
   });
-  const priorKey = fsPathKey(newRel);
-  const prior = root.missingByKey.get(priorKey);
-  if (prior) root.missingByKey.delete(priorKey);
+  const prior = root.missingByKey.get(newRel);
+  if (prior) root.missingByKey.delete(newRel);
   root.files.set(newRel, {
     relPath: newRel,
     kind: newKind,

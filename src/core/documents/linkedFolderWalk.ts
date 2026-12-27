@@ -8,6 +8,7 @@ import {
 } from "./files";
 import { walk } from "./folderWalk";
 import type { WatchedLinkedFolder } from "./libraryWatchers";
+import type { TreeSnapshot, UnreadableDir } from "./watchSweep";
 
 /**
  * Walks `parts` of one Linked folder during a reconciliation pass, never marking Documents missing
@@ -39,6 +40,12 @@ export async function walkLinkedFolderParts<
     /** `part` was looked at: the folders in it that couldn't be listed, itself among them. */
     onWalked?: (part: string, unreadable: readonly { path: string; code: string }[]) => void;
     settling?: (path: string) => boolean;
+    /** Called after a whole-folder walk (`part === row.path`) with its metadata snapshot. */
+    onSnapshot?: (
+      snapshot: TreeSnapshot | null,
+      unreadableDirs?: readonly UnreadableDir[],
+      skippedPaths?: ReadonlySet<string>,
+    ) => void;
   },
 ): Promise<void> {
   let sawUnreadable = false;
@@ -53,11 +60,13 @@ export async function walkLinkedFolderParts<
     let files: FoundFile[] = [];
     let unread: string[] = [];
     let unreadableDirs: { path: string; code: string }[] = [];
+    let snapshot: TreeSnapshot | undefined;
     try {
       ({
         files,
         unsupported: unread,
         unreadableDirs,
+        snapshot,
       } = await walk(part, {
         root: row.path,
         ignore: ctx.ignore,
@@ -67,6 +76,7 @@ export async function walkLinkedFolderParts<
     } catch (error) {
       if (ctx.isClosed()) return;
       if (part === row.path) {
+        ctx.onSnapshot?.(null);
         for (const doc of partKnown) ctx.known.delete(doc.path);
         ctx.scanned.delete(row.id);
         const code = isGone(error) ? null : errorCodeOf(error);
@@ -105,9 +115,18 @@ export async function walkLinkedFolderParts<
     for (const path of unread) ctx.notRead.add(path);
     // A path the watcher still waits on, there or not (a save that replaces the file), is neither
     // read nor taken as gone: the watcher reports it when it has settled (#4407).
-    for (const doc of partKnown) if (ctx.settling?.(doc.path)) ctx.known.delete(doc.path);
+    const skippedSettling = new Set<string>();
+    for (const doc of partKnown) {
+      if (ctx.settling?.(doc.path)) {
+        skippedSettling.add(doc.path);
+        ctx.known.delete(doc.path);
+      }
+    }
     for (const file of files) {
-      if (ctx.settling?.(file.path)) continue;
+      if (ctx.settling?.(file.path)) {
+        skippedSettling.add(file.path);
+        continue;
+      }
       if (file.besidePage && !ctx.known.has(file.path)) continue;
       if (!file.onlineOnly || ctx.known.has(file.path)) {
         ctx.found.set(file.path, { ...file, owner: row });
@@ -118,6 +137,9 @@ export async function walkLinkedFolderParts<
       } else {
         ctx.placeholders.set(file.path, file.size);
       }
+    }
+    if (part === row.path && snapshot) {
+      ctx.onSnapshot?.(snapshot, unreadableDirs, skippedSettling);
     }
   }
   if (!sawUnreadable && parts[0] === row.path) ctx.onReadable(row.id);

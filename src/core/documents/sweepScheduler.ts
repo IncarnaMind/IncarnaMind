@@ -238,7 +238,12 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
       if (tasks.includes(task)) return;
       tasks.push(task);
       idleRounds = 0;
-      if (!running) scheduleAfter(0);
+      if (task.needsBaseline()) {
+        if (!running) scheduleAfter(0);
+      } else {
+        nextFullAt = Math.max(nextFullAt, performance.now() + fullIdleFloorMs);
+        if (!running) scheduleAfter(activeMinCadence());
+      }
     },
 
     remove(task: ScheduledSweepTask): void {

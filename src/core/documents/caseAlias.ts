@@ -7,7 +7,17 @@ import { realpath } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import type { Database } from "../storage";
-import { type FileIdentity, type HashedFile, isGone, statFile } from "./files";
+import { mapWithConcurrency } from "./batchFound";
+import {
+  type FileIdentity,
+  type FoundFile,
+  type HashedFile,
+  isGone,
+  isLegacyCopy,
+  nameAt,
+  statFile,
+} from "./files";
+import { goneWithName, savedAgain } from "./libraryHelpers";
 import { FILE_COLUMNS, type FileRow } from "./libraryTypes";
 
 const MAY_FOLD_CASE = process.platform === "darwin" || process.platform === "win32";
@@ -64,6 +74,18 @@ export async function stillAtExactPath(path: string, root: string | null): Promi
 
 const hasValidNumber = (number: string | null | undefined): number is string =>
   typeof number === "string" && number.length > 0 && number !== "0";
+
+export const identityKey = (identity: FileIdentity | null | undefined): string | null =>
+  identity && hasValidNumber(identity.number) && identity.createdNs !== null
+    ? `${identity.device}:${identity.number}:${identity.createdNs}`
+    : null;
+
+export const rowIdentityKey = (
+  row: Pick<FileRow, "file_device" | "file_number" | "file_created_ns">,
+): string | null =>
+  row.file_device !== null && hasValidNumber(row.file_number) && row.file_created_ns !== null
+    ? `${row.file_device}:${row.file_number}:${row.file_created_ns}`
+    : null;
 
 /**
  * Finds the existing live Document in the same Linked folder that `file` was renamed from when
@@ -150,4 +172,140 @@ export async function findSameFileGone(
     }
   }
   return [...found.values()];
+}
+
+export interface MatchContext {
+  db: Database;
+  dataDir: string;
+  maybeGone: (row: FileRow) => boolean;
+  ownerPathOf: (row: FileRow) => string | null;
+}
+
+/**
+ * The Document a newly appeared file is, moved: one with the same content whose file went, in
+ * this pass (`removed`) or earlier (missing or a legacy copy). When several gone Documents share
+ * the content, prefers the one with matching disk identity (`dev` + `ino` + birth time), and
+ * never steals a Document whose stored identity belongs to another file in the same scan.
+ */
+export async function findMovedDocument(
+  ctx: MatchContext,
+  contentHash: string,
+  path: string,
+  identity: FileIdentity | null,
+  removed: readonly FileRow[],
+  reservedIdentities: ReadonlySet<string>,
+  single = false,
+): Promise<FileRow | undefined> {
+  const { db, dataDir, maybeGone, ownerPathOf } = ctx;
+  const myKey = identityKey(identity);
+  const isReserved = (row: FileRow): boolean => {
+    const key = rowIdentityKey(row);
+    return key !== null && key !== myKey && reservedIdentities.has(key);
+  };
+  const name = basename(path);
+  const byNameAndAge = (a: FileRow, b: FileRow) =>
+    Number(nameAt(b.path) === name) - Number(nameAt(a.path) === name) ||
+    a.created_at.localeCompare(b.created_at) ||
+    a.id.localeCompare(b.id);
+
+  const inPass = removed.filter(
+    (row) =>
+      row.content_hash === contentHash && (!single || !row.linked_folder_id) && !isReserved(row),
+  );
+  if (myKey !== null) {
+    const exactInPass = inPass.find((row) => rowIdentityKey(row) === myKey);
+    if (exactInPass) return exactInPass;
+  } else if (inPass.length > 0) {
+    return [...inPass].sort(byNameAndAge)[0];
+  }
+
+  const inPassIds = new Set(inPass.map((row) => row.id));
+  const dbCandidates = db
+    .all<FileRow>(
+      `SELECT ${FILE_COLUMNS} FROM documents
+       WHERE content_hash = ? AND path <> ? AND deleted_at IS NULL
+         ${single ? "AND linked_folder_id IS NULL" : ""}`,
+      [contentHash, path],
+    )
+    .filter((row) => !inPassIds.has(row.id) && !isReserved(row));
+
+  const combined = [...inPass, ...dbCandidates].sort((a, b) => {
+    const idDiff =
+      Number(myKey !== null && rowIdentityKey(b) === myKey) -
+      Number(myKey !== null && rowIdentityKey(a) === myKey);
+    if (idDiff !== 0) return idDiff;
+    const passDiff = Number(inPassIds.has(b.id)) - Number(inPassIds.has(a.id));
+    if (passDiff !== 0) return passDiff;
+    return byNameAndAge(a, b);
+  });
+
+  for (const row of combined) {
+    if (inPassIds.has(row.id)) return row;
+    if (single && isLegacyCopy(dataDir, row.path)) continue;
+    if (row.file_status === "missing" || isLegacyCopy(dataDir, row.path)) return row;
+    if (!maybeGone(row) && (single || row.linked_folder_id !== null)) continue;
+    if (!(await stillAtExactPath(row.path, ownerPathOf(row)).catch(() => true))) return row;
+  }
+  return undefined;
+}
+
+/**
+ * The Document a newly appeared file is, moved and edited (#389, #604), once its content matched
+ * none: first by disk identity, then by name and creation/modified time among recently gone files.
+ */
+export async function findEditedDocument(
+  ctx: MatchContext,
+  file: Pick<FoundFile, "path" | "kind" | "size" | "mtimeMs">,
+  identity: FileIdentity | null,
+  removed: readonly FileRow[],
+  missingBefore: ReadonlySet<string>,
+  twins: ReadonlySet<string>,
+  single = false,
+): Promise<FileRow | undefined> {
+  const { db, dataDir, maybeGone, ownerPathOf } = ctx;
+  if (!identity) return undefined;
+  const fits = (row: FileRow) =>
+    row.kind === file.kind &&
+    !isLegacyCopy(dataDir, row.path) &&
+    (!single || !row.linked_folder_id);
+  let candidates = (
+    await findSameFileGone(db, file.path, identity, removed, maybeGone, ownerPathOf)
+  ).filter(fits);
+  const named =
+    candidates.length === 0 ? goneWithName(db, file.path, removed, missingBefore).filter(fits) : [];
+  if (named.length > 0) candidates = savedAgain(file, identity, named, twins);
+  const [match] = candidates;
+  if (!match || candidates.length > 1) return undefined;
+  return match;
+}
+
+/**
+ * Reads disk identities once for all candidate newly-appeared files in a scan so equal-content
+ * matching never lets one file steal a Document whose identity belongs to another file in the scan.
+ */
+export async function reserveScanIdentities(
+  db: Database,
+  candidates: readonly { path: string }[],
+  hasRemoved: boolean,
+  identify: (path: string) => Promise<FileIdentity | null>,
+  isClosed: () => boolean,
+): Promise<{
+  preIdentified: Map<string, FileIdentity | null>;
+  scanIdentities: Set<string>;
+}> {
+  const preIdentified = new Map<string, FileIdentity | null>();
+  const scanIdentities = new Set<string>();
+  if (
+    candidates.length > 1 &&
+    (hasRemoved || db.get("SELECT 1 FROM documents WHERE deleted_at IS NULL LIMIT 1") !== undefined)
+  ) {
+    await mapWithConcurrency(candidates, 8, async (file) => {
+      if (isClosed()) return;
+      const id = await identify(file.path);
+      preIdentified.set(file.path, id);
+      const key = identityKey(id);
+      if (key) scanIdentities.add(key);
+    });
+  }
+  return { preIdentified, scanIdentities };
 }

@@ -53,7 +53,13 @@ import { folderIdFor } from "../folders";
 import { isRefusedWrite } from "../refusedWrites";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
 import { type BlockedWhy, blockedWhy, createBlockedFiles, openRefusal } from "./blockedFiles";
-import { findCaseAliasRow, findSameFileGone, stillAtExactPath } from "./caseAlias";
+import {
+  findCaseAliasRow,
+  findEditedDocument,
+  findMovedDocument,
+  reserveScanIdentities,
+  stillAtExactPath,
+} from "./caseAlias";
 import { createFilePlaces, onlyVaultDiffers } from "./filePlaces";
 import {
   createIgnore,
@@ -68,7 +74,6 @@ import {
   isOnlineOnly,
   kindOf,
   mtimeMsOf,
-  nameAt,
   nameFromPath,
   parentOf,
   pathIn,
@@ -85,7 +90,6 @@ import {
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
   fileTimeMoved,
-  goneWithName,
   IDENTITY_COLUMNS,
   identityValues,
   isRacilyClean,
@@ -95,7 +99,6 @@ import {
   placeDiffers,
   placeValues,
   queryDocumentsUnder,
-  savedAgain,
   suggestLayout,
 } from "./libraryHelpers";
 import {
@@ -678,81 +681,8 @@ export function createLibrary(options: LibraryOptions) {
   const maybeGone = (row: FileRow) =>
     row.file_status === "available" || reach.isEmptied(row.linked_folder_id);
 
-  /**
-   * The Document a new file is, moved: one with the same content whose file
-   * went, in this pass (`removed`) or before (missing, or added on its own from
-   * a folder that isn't here, as on another computer), or whose copy in the
-   * data folder the old layout made. With `single`, only a file added on its
-   * own, and not such a copy.
-   */
-  async function movedDocument(
-    contentHash: string,
-    path: string,
-    removed: FileRow[],
-    single = false,
-  ): Promise<FileRow | undefined> {
-    const name = basename(path);
-    const byNameAndAge = (a: FileRow, b: FileRow) =>
-      Number(nameAt(b.path) === name) - Number(nameAt(a.path) === name) ||
-      a.created_at.localeCompare(b.created_at) ||
-      a.id.localeCompare(b.id);
-    const inPass = removed
-      .filter((row) => row.content_hash === contentHash && (!single || !row.linked_folder_id))
-      .sort(byNameAndAge)[0];
-    if (inPass) return inPass;
-    const candidates = db
-      .all<FileRow>(
-        `SELECT ${FILE_COLUMNS} FROM documents
-       WHERE content_hash = ? AND path <> ? AND deleted_at IS NULL
-         ${single ? "AND linked_folder_id IS NULL" : ""}`,
-        [contentHash, path],
-      )
-      .sort(byNameAndAge);
-    for (const row of candidates) {
-      if (single && isLegacyCopy(options.dataDir, row.path)) continue;
-      if (row.file_status === "missing" || isLegacyCopy(options.dataDir, row.path)) return row;
-      if (!maybeGone(row) && (single || row.linked_folder_id !== null)) continue;
-      if (!(await stillAtExactPath(row.path, ownerPathOf(row)).catch(() => true))) return row;
-    }
-    return undefined;
-  }
-
-  /**
-   * The Document a new file is, moved and edited where IncarnaMind didn't see
-   * it (#389), once its content matched none: the one whose file went that was
-   * this file on its disk. Or one whose file went in this pass or was found
-   * missing in the last, with the file's name: on the same disk, saved by an
-   * editor that replaces the file (#604), the one with its creation time, or
-   * else one with an older modified time; from another disk, which gives the
-   * file a new number, one with an older modified time and a size close to
-   * its. Those without the creation time only if no other new file in the
-   * pass has that name (`twins`). Never one of two that fit. With `single`,
-   * only a file added on its own.
-   */
-  async function editedDocument(
-    file: Found,
-    identity: FileIdentity | null,
-    removed: FileRow[],
-    twins: ReadonlySet<string>,
-    single = false,
-  ): Promise<FileRow | undefined> {
-    if (!identity) return undefined;
-    const fits = (row: FileRow) =>
-      row.kind === file.kind &&
-      !isLegacyCopy(options.dataDir, row.path) &&
-      (!single || !row.linked_folder_id);
-    let candidates = (
-      await findSameFileGone(db, file.path, identity, removed, maybeGone, ownerPathOf)
-    ).filter(fits);
-    const named =
-      candidates.length === 0
-        ? goneWithName(db, file.path, removed, missingBefore).filter(fits)
-        : [];
-    if (named.length > 0) candidates = savedAgain(file, identity, named, twins);
-    const [match] = candidates;
-    if (!match || candidates.length > 1) return undefined;
-    return match;
-  }
+  const EMPTY_IDENTITIES: ReadonlySet<string> = new Set();
+  const matchCtx = { db, dataDir: options.dataDir, maybeGone, ownerPathOf };
 
   /** Matches a newly appeared file against an existing Document (handed copy, case alias, move, or edit). */
   async function matchExisting(
@@ -761,13 +691,21 @@ export function createLibrary(options: LibraryOptions) {
     identity: FileIdentity | null,
     removed: FileRow[],
     twins: ReadonlySet<string>,
+    reserved: ReadonlySet<string> = EMPTY_IDENTITIES,
   ): Promise<{ moved: FileRow | undefined; isCopy: boolean }> {
     const copy = file.owner ? handedCopyAt(file.path) : undefined;
     const moved =
       copy ??
       (await findCaseAliasRow(db, file, hashed, identity, removed)) ??
-      (await movedDocument(hashed.contentHash, file.path, removed)) ??
-      (await editedDocument(file, identity, removed, twins));
+      (await findMovedDocument(
+        matchCtx,
+        hashed.contentHash,
+        file.path,
+        identity,
+        removed,
+        reserved,
+      )) ??
+      (await findEditedDocument(matchCtx, file, identity, removed, missingBefore, twins));
     return { moved, isCopy: moved !== undefined && moved === copy };
   }
 
@@ -941,6 +879,8 @@ export function createLibrary(options: LibraryOptions) {
     removed: FileRow[],
     changes: Changes,
     twins: ReadonlySet<string>,
+    reserved: ReadonlySet<string> = EMPTY_IDENTITIES,
+    preIdentified?: ReadonlyMap<string, FileIdentity | null>,
   ): Promise<void> {
     // Read only if a file added on its own, of this size, can have its content.
     const sameSize = (row: Pick<FileRow, "size" | "linked_folder_id">) =>
@@ -961,11 +901,22 @@ export function createLibrary(options: LibraryOptions) {
         return; // gone again, or not readable: not one to follow now
       }
     }
-    const identity = await identify(file.path);
+    const identity = preIdentified?.has(file.path)
+      ? (preIdentified.get(file.path) ?? null)
+      : await identify(file.path);
     if (closed || documentAt(file.path)) return;
     const moved =
-      (hashed && (await movedDocument(hashed.contentHash, file.path, removed, true))) ??
-      (await editedDocument(file, identity, removed, twins, true));
+      (hashed &&
+        (await findMovedDocument(
+          matchCtx,
+          hashed.contentHash,
+          file.path,
+          identity,
+          removed,
+          reserved,
+          true,
+        ))) ??
+      (await findEditedDocument(matchCtx, file, identity, removed, missingBefore, twins, true));
     if (!moved || closed) return;
     const seen = {
       size: hashed?.size ?? file.size,
@@ -1099,9 +1050,10 @@ export function createLibrary(options: LibraryOptions) {
         parts.splice(0, parts.length, row.path);
         statuses.set(row.id, "scanning");
       }
-      startWatcher(row.id); // before reading, so nothing that changes meanwhile is missed
+      const willWalkWhole = parts[0] === row.path;
+      startWatcher(row.id, willWalkWhole); // before reading, so nothing that changes meanwhile is missed
       changes.folders.add(row.id);
-      if (parts[0] === row.path) scanned.add(row.id);
+      if (willWalkWhole) scanned.add(row.id);
       const ignore = ignoreOf(row);
       const placeholders = onlineOnly.get(row.id) ?? new Map<string, number>();
       onlineOnly.set(row.id, placeholders);
@@ -1129,6 +1081,8 @@ export function createLibrary(options: LibraryOptions) {
         },
         onWalked: (part, unreadable) => access.walked(row.id, part, unreadable),
         settling: (path) => folderWatchers.settling(row.id, path),
+        onSnapshot: (snapshot, unreadableDirs, skippedPaths) =>
+          folderWatchers.seedSnapshot(row.id, snapshot, unreadableDirs, skippedPaths),
       });
       if (closed) return;
     }
@@ -1200,6 +1154,17 @@ export function createLibrary(options: LibraryOptions) {
       if (file.owner) pendingNew.set(file.owner.id, (pendingNew.get(file.owner.id) ?? 0) + 1);
     }
     const twins = repeatedNames([...fresh, ...arrivals].map((file) => file.path));
+    const { preIdentified, scanIdentities } = await reserveScanIdentities(
+      db,
+      [
+        ...fresh.filter((file) => !file.owner || !removedByUser(file.path, file.owner)),
+        ...arrivals,
+      ],
+      removed.length > 0,
+      identify,
+      () => closed,
+    );
+    if (closed) return;
     announceFolders();
     const batchHashStartMs = new Map<string, number>();
     try {
@@ -1211,7 +1176,10 @@ export function createLibrary(options: LibraryOptions) {
           batchHashStartMs.set(path, Date.now());
           return hashFile(path);
         },
-        identify,
+        identify: (path) =>
+          preIdentified.has(path)
+            ? Promise.resolve(preIdentified.get(path) ?? null)
+            : identify(path),
         markUnreadable: notRead,
         clearUnreadable: nowRead,
         tryRelocate: async (file, hashed, identity) => {
@@ -1221,7 +1189,14 @@ export function createLibrary(options: LibraryOptions) {
             hashedAtMs.set(back, batchHashStartMs.get(file.path) ?? Date.now());
             return "relocated";
           }
-          const { moved, isCopy } = await matchExisting(file, hashed, identity, removed, twins);
+          const { moved, isCopy } = await matchExisting(
+            file,
+            hashed,
+            identity,
+            removed,
+            twins,
+            scanIdentities,
+          );
           if (closed || !ownerStillActive(file.owner)) return "skip";
           const seen = {
             size: hashed.size,
@@ -1267,7 +1242,7 @@ export function createLibrary(options: LibraryOptions) {
     // A file added on its own, moved or renamed, perhaps.
     for (const file of arrivals) {
       if (closed) return;
-      await arrived(file, removed, changes, twins);
+      await arrived(file, removed, changes, twins, scanIdentities, preIdentified);
     }
 
     // What is still unmatched has gone.

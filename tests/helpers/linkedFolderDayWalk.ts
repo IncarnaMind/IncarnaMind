@@ -588,7 +588,9 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
       await rename(join(root, "Harbour report.md"), join(root, "moved", "Harbour report.md"));
     }
     // 3. Delete 档案/港口记录.txt (50% chance) or edit it
-    if (rng.next() < 0.5) {
+    const deletedSecond = rng.next() < 0.5;
+    let editedSecondHash: string | null = null;
+    if (deletedSecond) {
       for (const root of [openDir, closedDir]) {
         await rm(join(root, "档案", "港口记录.txt"), { force: true });
       }
@@ -599,6 +601,7 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
         secondFile.stable,
         `OpenClosed ${seed} 费率555。`,
       );
+      editedSecondHash = bytesHash(editedZh);
       await writeBoth("档案/港口记录.txt", editedZh);
     }
     // 4. Add a new file with emoji
@@ -623,6 +626,8 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
 
     // Wait for open app's watcher to settle, then reconcile.
     const deadline = Date.now() + 8_000;
+    let nudged = false;
+    const waitStarted = Date.now();
     while (Date.now() < deadline) {
       const d = await openRun.core.listDocuments();
       const movedDoc = d.find(
@@ -633,13 +638,26 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
           each.status === "ready" &&
           each.contentHash === bytesHash(edited),
       );
+      const secondDoc = d.find(
+        (each) => each.path && fsPathKey(each.path).endsWith("档案/港口记录.txt"),
+      );
+      const secondReady = deletedSecond
+        ? secondDoc?.fileStatus === "missing"
+        : secondDoc?.fileStatus === "available" &&
+          secondDoc.status === "ready" &&
+          secondDoc.contentHash === editedSecondHash;
       const addedDoc = d.find((each) => each.name === "🚢 Cargo parity" && each.status === "ready");
       if (
         movedDoc &&
+        secondReady &&
         addedDoc &&
         !d.some((x) => x.status === "queued" || x.status === "extracting")
       ) {
         break;
+      }
+      if (!nudged && Date.now() - waitStarted >= 2_500) {
+        nudged = true;
+        openRun.core.checkWatchedFolders();
       }
       await sleep(60);
     }

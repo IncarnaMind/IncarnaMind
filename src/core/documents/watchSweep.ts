@@ -3,7 +3,7 @@
  * changes that the OS file watcher delayed or dropped (macOS `fseventsd` stalls, network or
  * iCloud drives) without turning unreadable folders into false deletions (#4407).
  */
-import type { BigIntStats, Dirent, Stats } from "node:fs";
+import type { BigIntStats, Dirent } from "node:fs";
 import { lstat, opendir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errorCodeOf, fileSignatureOf, isGone, isInside, mtimeMsOf, relativePath } from "./files";
@@ -42,13 +42,15 @@ export type DirScanResult = TreeScanResult | { kind: "unchanged"; unreadableDirs
 
 const fileSignature = fileSignatureOf;
 
-async function probeRoot(root: string): Promise<Stats | "gone" | { unreadable: string }> {
+async function probeRoot(
+  root: string,
+): Promise<{ dev: bigint; ino: bigint; mtimeMs: number } | "gone" | { unreadable: string }> {
   try {
-    const info = await lstat(root);
+    const info = await lstat(root, { bigint: true });
     if (!info.isDirectory()) return "gone";
     // Its permissions, or the system's privacy settings, can close it and leave its times alone.
     await (await opendir(root)).close();
-    return info;
+    return { dev: info.dev, ino: info.ino, mtimeMs: mtimeMsOf(info) };
   } catch (error) {
     return isGone(error) ? "gone" : { unreadable: errorCodeOf(error) };
   }
