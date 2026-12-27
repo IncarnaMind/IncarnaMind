@@ -6,6 +6,7 @@ import type { SearchScope, UnreadFile } from "../../core/api";
 import { checkUnreadOf, observeCheckUnread, unreadAskKey } from "../../shared/unreadFiles";
 import { core } from "./core";
 import { claimChecksToken, type ShownClaim, shownClaims } from "./editor/claimChecks";
+import { logCaught } from "./errorLog";
 import { useAppStore } from "./store";
 import { isStaleSource, keepAmber, keepsCheckAmber, requestsOf, restOn } from "./unreadInChecks";
 
@@ -47,8 +48,8 @@ export function useUnreadFiles(scope: SearchScope | null | "none"): UnreadFile[]
       .then((found) => {
         if (current) setLoaded({ wanted, files: found });
       })
-      .catch(() => {
-        // Nothing to say when it can't be asked: no line is better than a wrong one.
+      .catch((error: unknown) => {
+        logCaught(error);
         if (current) setLoaded({ wanted, files: EMPTY_UNREAD });
       });
     return () => {

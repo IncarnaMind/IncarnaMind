@@ -5,6 +5,7 @@ import { isProcessing } from "../../shared/documentStatus";
 import { isListedMind } from "../../shared/listedMinds";
 import { hasSearchScope } from "../../shared/searchScope";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { createHomeNoteStateReader, type HomeNoteReading } from "./homeNoteStates";
 import { isListedDocument } from "./meetingTranscript";
 import { useSelection } from "./selection";
@@ -122,6 +123,7 @@ export function useMindNoteStates(
       readMindContents: (ids) => core.readMindContents(ids),
       onChange: setStates,
       onError: (error) => useAppStore.getState().reportError(error),
+      onDisposedError: logCaught,
     });
     readerRef.current = reader;
     let pause: ReturnType<typeof setTimeout> | undefined;

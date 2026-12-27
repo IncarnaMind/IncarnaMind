@@ -203,7 +203,7 @@ function MeetingStart({ meeting }: { meeting: Meeting }) {
           <p className="text-small leading-[18px] text-ink-meta">{t(keptKey)}</p>
         </div>
       </div>
-      {problem && <ProblemLine testId="meeting-start-problem">{problem}</ProblemLine>}
+      {problem && <ProblemLine testId="meeting-start-problem">{problem(t)}</ProblemLine>}
     </section>
   );
 }
@@ -293,7 +293,7 @@ export function MeetingAudioLine({
   if (problem && audio.kept) {
     return (
       <ProblemLine role="alert" testId="meeting-audio-problem" className={className}>
-        {problem}
+        {problem(t)}
       </ProblemLine>
     );
   }

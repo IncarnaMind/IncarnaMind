@@ -1377,7 +1377,7 @@ describe("the meeting's control and sheet after #3762's review", () => {
   );
 
   test("with the microphone denied, a full disk, a failed Stop and the speech model's failed download each keep their line over the control", async () => {
-    useMeetings.setState({ problems: { meeting: "Couldn't stop the recording." } });
+    useMeetings.setState({ problems: { meeting: () => "Couldn't stop the recording." } });
     recording({
       sources: { microphone: "denied", system: "recording" },
       saveError: "full",

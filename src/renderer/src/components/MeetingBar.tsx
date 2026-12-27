@@ -180,7 +180,7 @@ export function MeetingLines({
   });
   const lines: { key: string; text: string; action?: ProblemAction }[] = [];
 
-  if (problem) lines.push({ key: "problem", text: problem });
+  if (problem) lines.push({ key: "problem", text: problem(t) });
   if (meeting.saveError) {
     lines.push({ key: "save", text: t(SAVE_FAILED[meeting.saveError]) });
   }

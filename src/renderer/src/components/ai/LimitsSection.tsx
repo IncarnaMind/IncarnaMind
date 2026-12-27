@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { RegisteredDataFlow } from "../../../../core/api";
 import { core } from "../../core";
+import { logCaught } from "../../errorLog";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { LocalOnlyRow } from "../providers/LocalOnlySetting";
@@ -31,7 +32,7 @@ export function LimitsSection() {
     const read = () =>
       core.listRegisteredDataFlows().then(
         (flows) => setAllowed(allowedServices(flows)),
-        (failure: unknown) => console.error("Couldn't read what each service may read:", failure),
+        (failure: unknown) => logCaught(failure),
       );
     void read();
     return core.on("dataFlows.changed", (flows) => setAllowed(allowedServices(flows)));

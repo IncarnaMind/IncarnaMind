@@ -28,9 +28,14 @@ function wrongIn(
     const { judgedWith } = check;
     if (check.state !== "contradicted" && !doesntAddUp(check)) continue;
     if (comparableSentence(sentence) !== comparableSentence(check.text)) continue;
+    const row =
+      judgedWith?.table !== undefined || judgedWith?.firstRow !== undefined
+        ? rowGivenWith(element, tableCache)
+        : undefined;
     const now: JudgedWith = {
       ...(judgedWith?.work && { work: workOf(check, element) }),
-      ...(judgedWith?.table && rowGivenWith(element, tableCache)),
+      ...(judgedWith?.table !== undefined && { table: row?.table ?? "none" }),
+      ...(judgedWith?.firstRow !== undefined && { firstRow: row?.firstRow ?? "none" }),
     };
     if (judgedWith && judgedOtherwise(judgedWith, now)) continue;
     if (check.state !== "contradicted" && !doesntAddUp(withWorkNow(check, now))) continue;

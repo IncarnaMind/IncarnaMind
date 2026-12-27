@@ -47,6 +47,7 @@ export interface HomeNoteStateReaderOptions {
   readMindContents: (mindIds: readonly string[]) => Promise<HomeSnapshot[]>;
   onChange: (states: ReadonlyMap<string, HomeNoteReading>) => void;
   onError: (error: unknown) => void;
+  onDisposedError?: (error: unknown) => void;
   decode?: typeof decodeHomeSnapshot;
 }
 
@@ -59,6 +60,7 @@ export function createHomeNoteStateReader({
   readMindContents,
   onChange,
   onError,
+  onDisposedError,
   decode = decodeHomeSnapshot,
 }: HomeNoteStateReaderOptions) {
   let minds: readonly HomeNoteTarget[] = [];
@@ -227,7 +229,10 @@ export function createHomeNoteStateReader({
         if (changed && !disposed) emit();
       })
       .catch((error: unknown) => {
-        if (disposed) return;
+        if (disposed) {
+          onDisposedError?.(error);
+          return;
+        }
         for (const id of ids) {
           if (requestedGen.get(id) === gen && !snapshots.has(id)) requestedGen.delete(id);
         }

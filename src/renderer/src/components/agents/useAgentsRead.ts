@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentClient, AgentSettings } from "../../../../core/api";
 import { refreshClaudeCodeInstallAvailability } from "../../claudeCodeInstall";
 import { core } from "../../core";
+import { logCaught } from "../../errorLog";
 
 export interface AgentsRead {
   settings: AgentSettings | null;
@@ -50,7 +51,7 @@ export function useAgentsRead(): AgentsRead {
         setFailed(false);
       },
       (failure: unknown) => {
-        console.error("Couldn't read the agents' settings for Settings › AI:", failure);
+        logCaught(failure);
         setFailed(true);
       },
     );
@@ -68,7 +69,7 @@ export function useAgentsRead(): AgentsRead {
       },
       (failure: unknown) => {
         if (seq !== listSeq.current) return;
-        console.error("Couldn't list the agents to connect for Settings › AI:", failure);
+        logCaught(failure);
         setClients((shown) => shown ?? []);
         setClientsFailed(true);
         setRefreshing(false);

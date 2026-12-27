@@ -3,6 +3,7 @@ import type { Skill, SkillDraft, SkillImportError, SkillImportPreview } from "..
 import { newestReads } from "../../../core/newest";
 import type { SkillPickKind } from "../../../shared/bridge";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { errorMessage } from "../errors";
 import { useLanguage, useT } from "../i18n";
 import { pickSkill, removedBuiltInsLine, skillTitle } from "../skills";
@@ -274,7 +275,7 @@ function useRemovedBuiltIns(): string[] {
         .then((names) => {
           if (current) setRemoved(names);
         })
-        .catch(() => undefined);
+        .catch(logCaught);
     };
     refresh();
     const stop = core.on("skills.changed", refresh);

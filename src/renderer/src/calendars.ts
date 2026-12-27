@@ -83,6 +83,8 @@ export const useCalendars = create<CalendarsStore>()((set, get) => {
         account = await core.connectCalendar(service);
       } catch (error) {
         keepProblem(service, error);
+        const { settingsOpen, settingsPage } = useAppStore.getState();
+        if (!settingsOpen || settingsPage !== "meetings") report(error);
         return;
       }
       // Cancelled, or the Mac's access refused: its row says how to allow it.

@@ -1,5 +1,6 @@
 import { type Draft, NO_MIND, useComposer } from "./composer";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { WINDOW_ID } from "./layoutSlice";
 import { useNoteColumns } from "./noteConversations";
 
@@ -37,7 +38,7 @@ export function installNotesInUse(): void {
     told = key;
     core.setNotesInUse(WINDOW_ID, ids).catch((error: unknown) => {
       told = "";
-      console.error("Telling the core which Notes have words waiting failed.", error);
+      logCaught(error);
     });
   };
   useComposer.subscribe((state, previous) => {

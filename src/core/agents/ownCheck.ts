@@ -195,7 +195,7 @@ const JOINED_LINE =
   "Words in quotation marks joined by `…` must still say what the source says there: read what stands between them. Where the join gives the second part another subject or meaning, the sentence is overstated, though each part is in the source.";
 
 const FIRST_ROW_LINE =
-  "A frame's `firstRow` is the first row of the item's table in a file that doesn't say whether it names the columns; tell by the rows below it. Where it names them (`Item | Amount`, `Name | Role | 2024`), it gives the other rows their columns' names, units and periods, and the item that is that row itself is `nothing to check`. Where it states a fact as the rows below do (`Client | Fernway Ltd` above `Fee | £4,000`), judge the item that is that row like any other, also when it holds no figure; it then says nothing of the rows below it.";
+  "A frame's `firstRow` is the first row (or up to three leading rows, one per line) of the item's table in a file that doesn't say whether it names the columns; tell by the rows below it. Where a row names them (`Item | Amount`, `Name | Role | 2024`), it gives the other rows their columns' names, units and periods, and the item that is that row itself is `nothing to check`. Where it states a fact as the rows below do (`Client | Fernway Ltd` above `Fee | £4,000`), judge the item that is that row like any other, also when it holds no figure; it then says nothing of the rows below it.";
 
 const LISTS_LINE =
   "A cell with `takesOnly` can hold only one of those values, so its `change` makes it one of them.";

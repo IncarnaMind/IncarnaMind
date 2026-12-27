@@ -3,6 +3,7 @@ import type { Document } from "../../../core/api";
 import { placeWorked } from "../../../core/documents/formats/sheetLayout";
 import { joinsUnspaced } from "../../../shared/transcriptTurns";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
 import { useVersionContentHash } from "./useDocumentFile";
 
@@ -48,7 +49,7 @@ export function useWorkedValues(
         if (current) setWorked(matches ? bySheet(text.pages) : NONE);
       })
       .catch((error: unknown) => {
-        console.error("viewer.sheet.workedValues", error);
+        logCaught(error);
         if (current) setWorked(NONE);
       });
     return () => {

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import type { ChatProvider } from "../../core/api";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 
 interface SavedProvidersState {
   /** The ids of the saved chat providers; null until first listed. */
@@ -18,7 +19,7 @@ const read = () =>
   core.listChatProviders().then(
     (providers) =>
       useSavedProviders.setState({ ids: new Set(providers.map(({ id }) => id)), providers }),
-    (error: unknown) => console.error("The saved chat providers couldn't be listed.", error),
+    (error: unknown) => logCaught(error),
   );
 
 // Readiness changes whenever a provider is saved or removed.

@@ -4,6 +4,7 @@ import { formatLocation } from "../../../../shared/locations";
 import { meetingBriefEvents } from "../../../../shared/meetingBrief";
 import { useConnectedAgentsRead, useNoteAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { core } from "../../core";
+import { logCaught } from "../../errorLog";
 import { useT } from "../../i18n";
 import { openCited } from "../../openCited";
 import { useNoAiConnected } from "../../ownAiPanel";
@@ -34,10 +35,8 @@ export function MeetingBrief({ mindId }: { mindId: string }) {
       .then(([history, preparation]) => {
         if (current === sequence.current) setView(preparation ? { history, preparation } : null);
       })
-      .catch((error: unknown) => {
-        if (current === sequence.current) report(error);
-      });
-  }, [mindId, report]);
+      .catch(logCaught);
+  }, [mindId]);
   useEffect(() => {
     refresh();
     const subscriptions = meetingBriefEvents.map((event) => core.on(event, refresh));

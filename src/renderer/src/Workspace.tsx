@@ -19,6 +19,7 @@ import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
 import { InfoPanel } from "./components/InfoPanel";
 import { LinkAddress } from "./components/LinkAddress";
+import { LinkFolderDialog } from "./components/LinkFolderDialog";
 import { MindStyleHost } from "./components/MindStyle";
 import { OldConversationSheet } from "./components/OldConversationSheet";
 import { PanelBoundary } from "./components/PanelBoundary";
@@ -321,6 +322,7 @@ export function Workspace() {
           <PictureViewer />
           <SpellingMenu />
           <AddWebPageDialog />
+          <LinkFolderDialog />
           <FeedbackDialog />
           <WordImportDialog />
           <ChatGptWelcomeDialog />

@@ -13,6 +13,7 @@ import { extractXlsx } from "../../src/core/documents/formats/xlsx";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
 import { cellNumber } from "../../src/shared/units";
+import { isWorkbookTextFigure } from "../../src/shared/workbookTable";
 import { checkedResult } from "../helpers/citations";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
@@ -223,5 +224,25 @@ describe("through the core", { timeout: 30_000 }, () => {
       passageId: expect.any(String),
     });
     second.close();
+  });
+
+  test("a footnote mark after a figure in a workbook keeps row 1 as the header", async () => {
+    const marked = workbook(
+      `<row r="1">${text("A1", "Entity")}${text("B1", "Revenue¹")}${text("C1", "Margin*")}</row>` +
+        `<row r="2">${text("A2", "Alpha Ltd")}${text("B2", "1,240²")}${text("C2", "18.5%*")}</row>` +
+        `<row r="3">${text("A3", "Beta Inc")}${number("B3", 0, 980)}${number("C3", 1, 0.162)}</row>`,
+    );
+    const { units } = await extractXlsx(new Uint8Array(marked));
+    expect(units[0]?.label?.headings).toEqual([1]);
+    expect(isWorkbookTextFigure("1,240²")).toBe(true);
+    expect(isWorkbookTextFigure("18.5%*")).toBe(true);
+
+    const markedYears = workbook(
+      `<row r="1">${text("A1", "Tax item")}${text("B1", "2023¹")}${text("C1", "2024²")}</row>` +
+        `<row r="2">${text("A2", "Corporate tax")}${number("B2", 0, 48.2)}${number("C2", 0, 54.6)}</row>` +
+        `<row r="3">${text("A3", "Deferred tax")}${number("B3", 0, 12.1)}${number("C3", 0, 14.0)}</row>`,
+    );
+    const { units: yearUnits } = await extractXlsx(new Uint8Array(markedYears));
+    expect(yearUnits[0]?.label?.headings).toEqual([1]);
   });
 });

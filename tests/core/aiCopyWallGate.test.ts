@@ -17,8 +17,6 @@ import {
   COMPARISON_TABLE_NODE,
   type Document,
 } from "../../src/core/api";
-import { createWallGate } from "../../src/core/checkRecord/wallGate";
-import { editWallReader } from "../../src/core/edits/wall";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { resultText } from "../helpers/agents";
@@ -27,8 +25,10 @@ import { filesUnder } from "../helpers/conversationFilesWorld";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
+import { wholeMind } from "../helpers/editing";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
+import { scriptedModel } from "../helpers/models";
 
 const text = (words: string): JSONContent => ({ type: "text", text: words });
 const paragraph = (...content: JSONContent[]): JSONContent => ({
@@ -91,17 +91,23 @@ function figureFrom(doc: Document, shown: string, value: number, id: string = ra
   );
 }
 
-async function createWorld(language: "en" | "zh-CN") {
+async function createWorld(
+  language: "en" | "zh-CN",
+  checkModel?: ReturnType<typeof scriptedModel>,
+) {
   const asked: { prompt: string; files: ReadonlyMap<string, string> }[] = [];
   let nextAction: ((agent: Agent) => Promise<void>) | null = null;
-  const started = await setupCoreWithFiles(async (agent, request, folder) => {
-    const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
-    asked.push({ prompt, files: await filesUnder(folder, folder) });
-    const run = nextAction;
-    nextAction = null;
-    if (run) await run(agent);
-    return { kind: "finished", reply: "Done." };
-  });
+  const started = await setupCoreWithFiles(
+    async (agent, request, folder) => {
+      const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+      asked.push({ prompt, files: await filesUnder(folder, folder) });
+      const run = nextAction;
+      nextAction = null;
+      if (run) await run(agent);
+      return { kind: "finished", reply: "Done." };
+    },
+    checkModel ? { checkModel } : {},
+  );
   const { core, pairing, events } = started;
   await core.updateSettings({ user: { language } });
   const sources = await createSourceFolder();
@@ -835,8 +841,13 @@ describe("AI copy withholds kept-inside comparison names, chart values and named
   });
 
   it("withholds a calculated figure whose Analysis record is missing in read_mind, source copy, and edits under a wall while sent files keep the number", async () => {
-    const world = await createWorld("en");
-    const { core, secret, writeNote, ask, askInside, wallSecret } = world;
+    const editPrompts: string[] = [];
+    const editModel = scriptedModel((call) => {
+      editPrompts.push(JSON.stringify(call.prompt));
+      return { text: "Computed: [=1]." };
+    });
+    const world = await createWorld("en", editModel);
+    const { core, writeNote, ask, askInside, wallSecret } = world;
     try {
       const secretFigure = "987654";
       const missingRunFigure: JSONContent = {
@@ -871,7 +882,7 @@ describe("AI copy withholds kept-inside comparison names, chart values and named
       );
       expect(md).toContain(secretFigure);
 
-      // Source copy, read_mind (plain & named), and editWallReader withhold it under a wall.
+      // Source copy, read_mind (plain & named), and editWithAi withhold it under a wall.
       const snapshot = await readFile((await core.saveMindAsSource(target.mind.id)).path, "utf8");
       expect(snapshot).not.toContain(secretFigure);
 
@@ -891,18 +902,12 @@ describe("AI copy withholds kept-inside comparison names, chart values and named
       expect(readPlain).not.toContain(secretFigure);
       expect(readNamed).not.toContain(secretFigure);
 
-      const docs = await core.listDocuments();
-      const gate = createWallGate({
-        documents: docs,
-        keptInside: (id) => (id === secret.id ? vault.name : null),
-        hasWall: true,
+      await core.editWithAi({
+        ...wholeMind(target.client, target.mind.id, "Polish the text."),
+        requestId: randomUUID(),
       });
-      const reader = editWallReader(gate, "en");
-      const figEl = target.client.blocks
-        .toArray()
-        .flatMap((block) => ("toArray" in block ? block.toArray() : []))
-        .find((child) => "nodeName" in child && child.nodeName === CALCULATED_FIGURE_NODE);
-      expect(figEl && "nodeName" in figEl ? reader?.(figEl) : null).not.toBeNull();
+      expect(editPrompts.length).toBeGreaterThan(0);
+      expect(editPrompts.join("\n")).not.toContain(secretFigure);
 
       // Inside the Folder (no wall), read_mind keeps the figure.
       const inside = await writeNote("Inside Missing Analysis", blocks, vault.id);

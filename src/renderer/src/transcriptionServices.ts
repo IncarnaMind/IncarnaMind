@@ -9,6 +9,7 @@ import type { Language } from "../../core/language";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { core } from "./core";
 import { formatMoney, joinMeta } from "./cost";
+import { logCaught } from "./errorLog";
 import { useAppStore } from "./store";
 import { type Read, useRead } from "./useRead";
 
@@ -57,9 +58,7 @@ export const useTranscriptionServices = create<TranscriptionServicesState>()((se
 core.on("chatReadiness.changed", () => {
   const { services, load } = useTranscriptionServices.getState();
   if (services === null) return;
-  load().catch((error: unknown) =>
-    console.error("The transcription services couldn't be read again.", error),
-  );
+  load().catch(logCaught);
 });
 
 /** What one view knows of the services: the read it owns, which its children draw from. */
@@ -117,7 +116,7 @@ export async function checkTranscriptionKey(route: CloudTranscriptionRoute): Pro
     if (service?.key !== "own") openSettings("ai", service?.providerId ? "model" : "add-provider");
     else openSettings("ai", service.hasKey ? `transcription-key:${route}` : "transcription");
   } catch (error) {
-    console.error("The transcription services couldn't be read.", error);
+    logCaught(error);
     openSettings("ai", "transcription");
   }
 }
@@ -128,7 +127,7 @@ export async function addTranscriptionCredit(route: CloudTranscriptionRoute): Pr
   try {
     url = (await servicesNow()).find((each) => each.route === route)?.billingUrl ?? null;
   } catch (error) {
-    console.error("The transcription services couldn't be read.", error);
+    logCaught(error);
   }
   if (url) window.open(url, "_blank", "noreferrer");
   else await checkTranscriptionKey(route);

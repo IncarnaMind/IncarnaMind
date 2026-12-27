@@ -4,6 +4,7 @@ import type { ClaimCheckAttributes, PictureNotRead } from "../../../core/api";
 import { MetaLine } from "../components/MetaLine";
 import { UnreadFilesLine } from "../components/UnreadFilesLine";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
 import { documentsNotSearched, useNotReadLine } from "../scopeDocuments";
 import { useAppStore } from "../store";
@@ -32,7 +33,7 @@ function usePictureNotRead(targetId: string, checkId: string): PictureNotRead | 
       (picture) => {
         if (current) setFound(picture);
       },
-      (error: unknown) => console.error(error),
+      (error: unknown) => logCaught(error),
     );
     return () => {
       current = false;

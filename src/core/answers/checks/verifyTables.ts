@@ -15,49 +15,13 @@ import {
   workbookCellClaim,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
-import type { TableGrid } from "../../documents/tables";
-import type { NodeJSON } from "../blocks";
 import { rowCellsOf, type SelectedSentence, workbookCellsOfCheck } from "./sentences";
 import { captionOf } from "./tableCaption";
 import { inTextBox } from "./textBox";
-import { firstCellText, MAY_HEAD_ATTRIBUTE, mayHead, tableGridHeadings } from "./verifyTableGrid";
+import { firstCellText, mayHead, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf, givenCellsOf } from "./workbookCellTree";
 
-const cell = (type: string, text: string, right: boolean | undefined): NodeJSON => ({
-  type,
-  attrs: { colspan: 1, rowspan: 1, ...(right && { align: "right" }) },
-  content: [{ type: "paragraph", ...(text !== "" && { content: [{ type: "text", text }] }) }],
-});
-
-/**
- * A table of cells as the Mind keeps it, its figures to the right. Its headings are a row of header
- * cells, never asked about, only where they leave the first cell blank or are `carried` from the page
- * before: any other may be a row that says something, as "Client | Fernway Ltd" over "Fee | £4,000"
- * is (#3318).
- */
-export function tableNode({ headings, rows, numeric }: TableGrid, carried = false): NodeJSON {
-  const headed = headings.some((heading) => heading !== "");
-  const maybe = headings[0] !== "";
-  const type = maybe && !carried ? "tableCell" : "tableHeader";
-  return {
-    type: "table",
-    content: [
-      ...(headed
-        ? [
-            {
-              type: "tableRow",
-              ...(maybe && { attrs: { [MAY_HEAD_ATTRIBUTE]: true } }),
-              content: headings.map((text, column) => cell(type, text, numeric[column])),
-            },
-          ]
-        : []),
-      ...rows.map((row) => ({
-        type: "tableRow",
-        content: row.cells.map((text, column) => cell("tableCell", text, numeric[column])),
-      })),
-    ],
-  };
-}
+export { tableNode } from "./verifyTableGrid";
 
 /** A workbook's cells in its Note's table, by their paragraphs' ids (#3278). */
 export interface WorkbookCells {

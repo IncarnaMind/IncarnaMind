@@ -263,7 +263,7 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
             : again(t(fill.state === "undone" ? words.again : "meetings.fill.tryAgain"))
         }
       >
-        {problem}
+        {problem(t)}
       </ProblemLine>
     );
   }

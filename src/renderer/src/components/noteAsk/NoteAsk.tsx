@@ -21,6 +21,7 @@ import { readMindHandle } from "../../commands/handles";
 import { pressesKeys, pressesShortcut } from "../../commands/keymap";
 import { core } from "../../core";
 import { redoInNote, undoInNote } from "../../editor/noteUndoKeys";
+import { logCaught } from "../../errorLog";
 import { useT } from "../../i18n";
 import { meetingNoteViewFor } from "../../meetingViews";
 import { isNoteAskOverLimit } from "../../noteAskSelection";
@@ -144,9 +145,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   useEffect(() => {
     if (!pairingId) return;
     if (!seeded) {
-      seedConversationFor(mindId, pairingId).catch((error: unknown) =>
-        console.warn("The Note's conversation couldn't be read:", error),
-      );
+      seedConversationFor(mindId, pairingId).catch(logCaught);
     } else {
       void refreshNoteConversations().catch(useAppStore.getState().reportError);
     }
@@ -155,9 +154,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   // A window opened while a request runs hears of it, and of what its AI asks, from the record.
   useEffect(() => {
     if (!conversationId) return;
-    seedRunning(conversationId).catch((error: unknown) =>
-      console.warn("The request running in this conversation couldn't be read:", error),
-    );
+    seedRunning(conversationId).catch(logCaught);
   }, [conversationId]);
 
   // While the conversation column is open (including its narrow upward fallback), Stop and the
@@ -231,7 +228,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
           setPersistedUnread(null);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        logCaught(error);
         if (alive) setPersistedUnread(null);
       });
     return () => {

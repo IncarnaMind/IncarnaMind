@@ -17,6 +17,7 @@ import { historyEditor, keepHistory } from "./editor/keptHistories";
 import { keepOthersWords } from "./editor/othersWords";
 import { relinkRedoneBlocks } from "./editor/relinkRedoneBlocks";
 import { type OpenedCopy, openMindCopy } from "./mindCopies";
+import { showMindSaveNotice } from "./mindSaveRetry";
 import { useAppStore } from "./store";
 import { keepTabPlace, keptTabPlace } from "./tabPlaces";
 import { useUndo } from "./undo";
@@ -146,6 +147,11 @@ function open(tabId: string, mindId: string): Kept {
     endHistory: () => undefined,
   };
   kept.set(keyOf(tabId, mindId), entry);
+  let clearNotice: (() => void) | null = null;
+  const clearSaveNotice = () => {
+    clearNotice?.();
+    clearNotice = null;
+  };
   entry.close = openMindCopy(
     mindId,
     (copy) => {
@@ -170,11 +176,18 @@ function open(tabId: string, mindId: string): Kept {
     },
     (error) => {
       // One that never opened is opened again when its tab next shows the Note.
-      if (!entry.ready) end(entry);
-      const holders = [...entry.holders];
-      if (holders.length === 0) useAppStore.getState().reportError(error);
-      for (const holder of holders) holder.failed(error);
+      if (!entry.ready) {
+        end(entry);
+        const holders = [...entry.holders];
+        if (holders.length === 0) useAppStore.getState().reportError(error);
+        for (const holder of holders) holder.failed(error);
+        return;
+      }
+      // Once open, save failures show one notice until a later send lands (`onRecovered`).
+      clearSaveNotice();
+      clearNotice = showMindSaveNotice(error);
     },
+    { onRecovered: clearSaveNotice },
   );
   return entry;
 }
