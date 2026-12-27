@@ -591,15 +591,15 @@ test("with no model, one press of Check asks the User's own AI and the Note says
       const RAN = "In 2025 the company ran 2,816 crossings.";
       const FUEL = "Fuel cost £310,000 over the year, up from £284,000 in 2024.";
       const numbered = (text: string) => sentences.find((each) => each.text === text)?.n;
+      const heading = numbered(TITLE);
+      expect(heading).toBeDefined();
       await agent.callTool({
         name: "report_check",
         arguments: {
           mindId,
           task,
           results: [
-            ...sentences
-              .filter(({ text }) => text === TITLE)
-              .map(({ n }) => ({ n, verdict: "nothing to check" })),
+            { n: heading, verdict: "nothing to check" },
             { n: numbered(CROSSINGS), verdict: "supported", cites: [await cite(RAN)] },
             {
               n: numbered(OVERSTATED),
@@ -730,9 +730,6 @@ test("with no model, a check the User asks of their own AI lands its marks on a 
           mindId,
           task,
           results: [
-            ...sentences
-              .filter(({ text }) => text === OWN_TITLE)
-              .map(({ n }) => ({ n, verdict: "nothing to check" })),
             { n: numbered(CROSSINGS), verdict: "supported", cites: [await cite(RAN)] },
             {
               n: numbered(OVERSTATED),
