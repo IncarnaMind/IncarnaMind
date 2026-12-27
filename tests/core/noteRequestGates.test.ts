@@ -54,3 +54,15 @@ test.each(["web-search", "update-citation"] as const)(
     ).toBe("Please search: The hidden value was Kept inside its Folder.");
   },
 );
+
+test("inserts gated words literally when the sentence holds a replacement pattern", () => {
+  const typed = { sentence: "$& reports 42.", verdict: "contradicted" as const };
+  const safe = gateEditedRequest(
+    { sentenceGateFor: () => [{ ...typed, sentence: "$& reports Kept inside its Folder." }] },
+    "pair",
+    "note",
+    `Fix: ${typed.sentence}`,
+    { kind: "fix", sentences: [typed] },
+  );
+  expect(safe).toBe("Fix: $& reports Kept inside its Folder.");
+});

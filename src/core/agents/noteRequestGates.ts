@@ -89,7 +89,7 @@ export function gateEditedRequest(
         } else if (occurrences === 0 || occurrences > expected) {
           throw new InvalidInputError({ key: "error.noteAsk.quoteUnverifiable" });
         } else {
-          result = result.replaceAll(original.sentence, replacement.sentence);
+          result = result.replaceAll(original.sentence, () => replacement.sentence);
           replaced.add(original.sentence);
         }
       }

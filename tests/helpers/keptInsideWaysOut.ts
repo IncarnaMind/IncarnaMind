@@ -955,7 +955,9 @@ export async function runWaysOut(
           ],
         },
       });
-      if (fix.kind === "started" || fix.kind === "sent") await waitTurnEnded(core, fix, events);
+      if (fix.kind !== "started" && fix.kind !== "sent")
+        throw new Error(`The Fix request wasn't delivered: ${JSON.stringify(fix)}`);
+      await waitTurnEnded(core, fix, events);
     }
     ctx.setConversationAction(null);
     const seenNames = ctx.seenInConversation.get(note.id) ?? new Set<string>();
