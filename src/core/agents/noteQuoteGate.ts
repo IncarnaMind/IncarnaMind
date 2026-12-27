@@ -17,6 +17,10 @@ import {
 } from "../checkRecord/wallGate";
 import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import { gatedFileRow, gatedSentenceText } from "./noteQuoteText";
+import { requestSentences } from "./requestSentences";
+
+const requestWords = (text: string) =>
+  comparableSentence(text).replace(/\s+([.,;:!?。，；：！？])/gu, "$1");
 
 /**
  * A mark's quote is its cited Document's own words, and that Document is checked against the wall
@@ -97,24 +101,27 @@ export function createNoteQuoteGate(deps: {
       const byWords = new Map<string, typeof marked>();
       for (const each of marked) {
         for (const words of new Set([each.sentence, each.said, each.check.text])) {
-          const key = comparableSentence(words);
+          const key = requestWords(words);
           const matches = byWords.get(key) ?? [];
           matches.push(each);
           byWords.set(key, matches);
         }
       }
-      let all: ReturnType<typeof everySentence> | undefined;
+      let all:
+        | (ReturnType<typeof requestSentences>[number] | ReturnType<typeof everySentence>[number])[]
+        | undefined;
       return sentences.map((asked): AskedSentence => {
         let found = asked.checkId ? byId.get(asked.checkId) : undefined;
         let current:
           | (typeof marked)[number]
+          | ReturnType<typeof requestSentences>[number]
           | ReturnType<typeof everySentence>[number]
           | undefined = found;
         if (!found) {
-          if (!all) all = everySentence(fragment);
-          const markedMatches = byWords.get(comparableSentence(asked.sentence)) ?? [];
+          if (!all) all = [...requestSentences(fragment), ...everySentence(fragment)];
+          const markedMatches = byWords.get(requestWords(asked.sentence)) ?? [];
           const matches = all.filter(
-            (each) => comparableSentence(each.text) === comparableSentence(asked.sentence),
+            (each) => requestWords(each.text) === requestWords(asked.sentence),
           );
           const withheldIn = (each: NonNullable<typeof current>) => {
             const span = "sentences" in each ? each.sentences : each;
@@ -135,10 +142,16 @@ export function createNoteQuoteGate(deps: {
           return { ...rest, sentence: withheldDocumentLabel(t) };
         }
         const rendered =
-          (found && gatedFileRow(found, gate, t)) ?? gatedSentenceText(current, gate, t);
+          (found && gatedFileRow(found, gate, t)) ??
+          gatedSentenceText(
+            current,
+            gate,
+            t,
+            "documentChipWords" in current && current.documentChipWords,
+          );
         const same =
-          comparableSentence(rendered.text) === comparableSentence(asked.sentence) ||
-          (found && comparableSentence(found.sentence) === comparableSentence(asked.sentence));
+          requestWords(rendered.text) === requestWords(asked.sentence) ||
+          (found && requestWords(found.sentence) === requestWords(asked.sentence));
         const sentence = rendered.withheld
           ? rendered.text || withheldDocumentLabel(t)
           : same

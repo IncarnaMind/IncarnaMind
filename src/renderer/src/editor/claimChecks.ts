@@ -45,13 +45,9 @@ import {
   workedOutOf,
 } from "../../../shared/claimChecks";
 import { firstReadingOf } from "../../../shared/claimParts";
-import { resultsInText } from "../../../shared/claimSentences";
 import { madeForFootnote } from "../../../shared/footnoteChecks";
 import {
-  type InlineTextPiece,
   inlineRange,
-  nodePiece,
-  projectInlineText,
   sentenceIn,
   sliceInlineText,
   wholeInlineRange,
@@ -59,17 +55,19 @@ import {
 import { ySyncOf } from "../../../shared/markKeys";
 import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
-import { sentenceSpansWith } from "../../../shared/sentenceCuts";
-import { numbersItsLine, wordsAt } from "../../../shared/sentences";
+import { numbersItsLine } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { onWrongRow, withWorkNow } from "../../../shared/workedFigures";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
+import { claimPlaces } from "./claimPlaces";
 import { isKept, type KeptPlace, type KeptShown, keptPlace, keptShown } from "./keptMarks";
 import { readPlaces } from "./paragraphPlaces";
-import { resultsOn } from "./placedResults";
-import { raisedReader, saidOf, wordsNow } from "./saidWords";
+
+export { claimPlaces } from "./claimPlaces";
+
+import { saidOf, wordsNow } from "./saidWords";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** The room a sentence's check mark takes at the end of its sentence when the Mind's margin folds. */
@@ -107,66 +105,6 @@ export const ClaimCheck = Mark.create({
   extendMarkSchema: (extension) =>
     extension.name === CLAIM_CHECK_MARK ? ySyncOf(CLAIM_CHECK_MARK) : {},
 });
-
-function computeClaimPlaces(block: ProseMirrorNode, pos: number) {
-  const raw = readPlaces(block, pos);
-  const read = raisedReader(block, pos);
-  const pieces: InlineTextPiece[] = [];
-  let at = 0;
-  const addText = (to: number) => {
-    for (let next = at; at < to; at = next) {
-      do next++;
-      while (next < to && raw.starts[next] === raw.ends[next - 1]);
-      const [from, end] = [raw.starts[at], raw.ends[next - 1]];
-      if (from === undefined || end === undefined) continue;
-      const text = raw.text.slice(at, next);
-      pieces.push({ kind: "text", text, ...(read && { said: read(text, from) }), from, to: end });
-    }
-  };
-  for (const each of raw.inline) {
-    addText(each.at);
-    const place = { from: each.pos, to: raw.ends[each.at] ?? each.pos + each.node.nodeSize };
-    pieces.push(nodePiece(each.node.type.name, each.node.attrs, place));
-    at = each.at + 1;
-  }
-  addText(raw.text.length);
-  const projection = projectInlineText(pieces);
-  const citations = pieces.filter((piece) => piece.kind === "citation");
-  const results = resultsInText(projection, resultsOn(block, pos));
-  const sentences = sentenceSpansWith(projection.text, results).flatMap((span, index, all) => {
-    const range = inlineRange(projection, span.from, span.to);
-    if (!range) return [];
-    const { from, to: end } = range;
-    const next = projection.starts[all[index + 1]?.from ?? projection.text.length] ?? Infinity;
-    const to = citations
-      .filter((cite) => cite.from >= end && cite.to <= next)
-      .reduce((last, cite) => Math.max(last, cite.to), end);
-    const text = wordsAt(projection.text, span);
-    const said = read && { said: wordsAt(projection.said, span) };
-    return [{ start: span.from, end: span.to, from, to, text, ...said }];
-  });
-  const inline = raw.inline.map((each) => {
-    const at = projection.rawStarts.findIndex((start) => start !== null && start >= each.at);
-    return { ...each, at: at < 0 ? projection.text.length : at };
-  });
-  return { ...projection, inline, sentences };
-}
-
-/**
- * Per-block zero-based sentence places shared between `ClaimChecks` and `noteHealth` (#3943).
- */
-const zeroPlacesCache = new WeakMap<ProseMirrorNode, ReturnType<typeof computeClaimPlaces>>();
-
-export function claimPlaces(block: ProseMirrorNode, pos: number) {
-  if (pos === 0) {
-    const cached = zeroPlacesCache.get(block);
-    if (cached) return cached;
-    const computed = computeClaimPlaces(block, 0);
-    zeroPlacesCache.set(block, computed);
-    return computed;
-  }
-  return computeClaimPlaces(block, pos);
-}
 
 /**
  * Where characters `from`–`to` of a check's sentence, as its check read it, are in the document,

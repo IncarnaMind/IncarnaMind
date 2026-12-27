@@ -1,8 +1,18 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { CITATION_NODE } from "../../src/core/api";
+import * as Y from "yjs";
+import { createNoteQuoteGate } from "../../src/core/agents/noteQuoteGate";
+import { createElement, type NodeJSON } from "../../src/core/answers/blocks";
+import {
+  CITATION_NODE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
+} from "../../src/core/api";
+import { sentenceForUpdate } from "../../src/renderer/src/editor/citationSentence";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { EndedNoteTurn } from "../../src/renderer/src/ownAiInNote";
+import { FORMULA_VERSION } from "../../src/shared/formula";
 
 const schema = getSchema(noteExtensions());
 
@@ -66,7 +76,7 @@ const {
 });
 
 vi.mock("../../src/renderer/src/core", () => ({
-  core: {},
+  core: { on: vi.fn() },
 }));
 vi.mock("../../src/renderer/src/editWithAi", () => ({
   requestEdit,
@@ -142,17 +152,19 @@ const { deriveCardFollowUpState } = await import(
 );
 const { patchDiscardedTurn } = await import("../../src/renderer/src/ownAiTurnApply");
 
-const textBetweenMock = vi.fn(() => "The closing period is sixty (60) days from signing.");
+const sampleWords = "The closing period is sixty (60) days from signing.";
+const sampleDoc = schema.nodeFromJSON({
+  type: "doc",
+  content: [{ type: "paragraph", content: [{ type: "text", text: sampleWords }] }],
+});
 const editor = {
   isDestroyed: false,
   view: { focus: vi.fn() },
   state: {
-    doc: {
-      textBetween: textBetweenMock,
-    },
+    doc: sampleDoc,
   },
 } as never;
-const RANGE = { from: 3, to: 40 };
+const RANGE = { from: 1, to: sampleWords.length + 1 };
 const switchCitation = vi.fn();
 const dismissCard = vi.fn();
 const openNewVersion = vi.fn();
@@ -286,7 +298,6 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     expect(requestEdit).not.toHaveBeenCalled();
     expect(dismissCard).toHaveBeenCalledOnce();
     expect(openNewVersion).toHaveBeenCalledOnce();
-    expect(textBetweenMock).toHaveBeenCalledWith(RANGE.from, RANGE.to, " ", "");
     const [, asked, opts] = askInNote.mock.calls[0] ?? [];
     expect(asked.fixAsk).toBe(true);
     expect(asked.purpose).toEqual({ kind: "update-citation" });
@@ -934,5 +945,398 @@ describe("the new version opened beside the Note on Update the sentence… (#439
     expect(opened(false)).not.toHaveProperty("number");
     expect(opened(true)).toMatchObject({ number: 1 });
     expect(opened(true).label).not.toBeNull();
+  });
+});
+
+const requestCite = (documentId = "open"): JSONContent => ({
+  type: "citation",
+  attrs: {
+    id: "request-cite",
+    documentId,
+    documentName: documentId === "open" ? "Open" : "Private",
+    contentHash: "h",
+    passageId: "p",
+    quote: "Evidence",
+    pageFrom: 1,
+    pageTo: 1,
+    check: "found",
+  },
+});
+const requestText = (text: string): JSONContent => ({ type: "text", text });
+const requestFigure = (documentId = "open"): JSONContent => ({
+  type: "calculatedFigure",
+  attrs: {
+    id: "figure",
+    figure: {
+      label: "Rent",
+      formula: "",
+      inputs: [],
+      value: "42",
+      unit: { kind: "plain" },
+      approximate: false,
+      shown: "42",
+      show: { language: "en", as: null, decimals: null, scale: null },
+      literals: [],
+      engine: FORMULA_VERSION,
+      written: null,
+      workbook: {
+        cell: { sheet: "S", ref: "A1", label: "Rent", formula: "", value: "42", input: null },
+        steps: [],
+        formulaCells: 0,
+        moreInputs: 0,
+        saved: "42",
+        savedShown: "42",
+        text: {
+          value: "42",
+          citation: {
+            documentId,
+            documentName: documentId === "open" ? "Open" : "Private",
+            contentHash: "h",
+            passageId: "p",
+            quote: "Evidence",
+            check: "found",
+            checkReason: null,
+            location: { kind: "page", from: 1, to: 1 },
+            pageFrom: 1,
+            pageTo: 1,
+          },
+        },
+        changes: [],
+        kept: [],
+        engine: 1,
+      },
+    },
+  },
+});
+const requestParagraph = (...content: JSONContent[]): JSONContent => ({
+  type: "paragraph",
+  attrs: { id: "line" },
+  content,
+});
+
+async function updateWordsThroughGate(
+  content: JSONContent[],
+  action: "update" | "search" = "update",
+) {
+  const footnote = content[0]?.content?.find((node) => node.type === "footnote");
+  const pm = schema.nodeFromJSON({
+    type: "doc",
+    content: footnote ? [requestParagraph(...(footnote.content ?? []))] : content,
+  });
+  let pos: number | undefined;
+  pm.descendants((node, at) => {
+    if (node.type.name === "citation" && pos === undefined) pos = at;
+  });
+  if (pos === undefined) throw new Error("Citation missing");
+  const range = sentenceForUpdate(pm, pos);
+  if (!range) throw new Error("Sentence missing");
+  const y = new Y.Doc();
+  const blocks = y.getXmlFragment("content");
+  blocks.insert(
+    0,
+    content.map((each) => createElement(each as NodeJSON)),
+  );
+  noModelMock.mockReturnValue(true);
+  askInNote.mockResolvedValue("started");
+  const renderedEditor = {
+    state: { doc: pm },
+    view: { focus: vi.fn() },
+    isDestroyed: false,
+  } as never;
+  let composed: { sentence: string };
+  if (action === "search") {
+    const { claimPlaces } = await import("../../src/renderer/src/editor/claimChecks");
+    const { sentenceOf } = await import("../../src/renderer/src/unsupportedFixes");
+    const { searchWebWithOwnAi } = await import("../../src/renderer/src/askAboutNote");
+    const place = pm.resolve(range.from);
+    const sentence = claimPlaces(place.parent, place.before()).sentences.find(
+      (each) => each.from < range.to && each.to > range.from,
+    );
+    if (!sentence) throw new Error("Check sentence missing");
+    const words = sentenceOf(renderedEditor, { sentence } as never);
+    askFirstAgent.mockResolvedValue("asked");
+    await searchWebWithOwnAi("mind", words);
+    composed = askFirstAgent.mock.calls[0]?.[1].composed;
+  } else {
+    expect(
+      followNewVersion({
+        editor: renderedEditor,
+        mindId: "mind",
+        range,
+        wordsChanged: true,
+        switchCitation,
+        ownAi: OWN_AI,
+      }),
+    ).toBe(true);
+    await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
+    composed = askInNote.mock.calls[0]?.[1].composed;
+  }
+  const gate = createNoteQuoteGate({
+    liveDocuments: () => [
+      { id: "open", name: "Open", contentHash: "h" },
+      { id: "private", name: "Private", contentHash: "h" },
+    ],
+    readableDocumentIds: () => ["open"],
+    mayRecheckIn: (_, id) => id === "open",
+    walledFolderName: () => "Vault",
+    hasWallOutside: () => true,
+    peekMind: (_, read) => read(blocks),
+  });
+  const result = gate.sentenceGateFor("pair", "mind", [
+    { sentence: composed.sentence, verdict: "not-found" },
+  ])[0];
+  y.destroy();
+  return { sent: composed.sentence as string, gated: result?.sentence };
+}
+
+describe("Citation request words follow the sentence and its Folder", () => {
+  const cite = requestCite();
+  const removed = {
+    type: "text",
+    text: "old ",
+    marks: [
+      {
+        type: PROPOSAL_DELETE_MARK,
+        attrs: { id: `${WORD_CHANGE_ID}word:delete#0`, request: "r", target: "" },
+      },
+    ],
+  };
+  const cases: [string, JSONContent[], string][] = [
+    [
+      "space before stop",
+      [requestParagraph(requestText("Rent is 42 "), cite, requestText("."))],
+      "Rent is 42.",
+    ],
+    [
+      "no space before stop",
+      [requestParagraph(requestText("Rent is 42"), cite, requestText("."))],
+      "Rent is 42.",
+    ],
+    [
+      "space before comma",
+      [requestParagraph(requestText("Rent is 42 "), cite, requestText(", due in May."))],
+      "Rent is 42, due in May.",
+    ],
+    [
+      "after stop",
+      [requestParagraph(requestText("Rent is 42."), cite, requestText(" Next sentence."))],
+      "Rent is 42.",
+    ],
+    [
+      "figure",
+      [
+        requestParagraph(
+          requestText("Rent is "),
+          requestFigure(),
+          requestText(" a year "),
+          cite,
+          requestText("."),
+        ),
+      ],
+      "Rent is 42 a year.",
+    ],
+    [
+      "document chip",
+      [
+        requestParagraph(
+          requestText("See "),
+          { type: "documentChip", attrs: { documentId: "open", name: "Open" } },
+          requestText(" for rent "),
+          cite,
+          requestText("."),
+        ),
+      ],
+      "See Open for rent.",
+    ],
+    [
+      "heading",
+      [
+        {
+          type: "heading",
+          attrs: { id: "head", level: 2 },
+          content: [requestText("Rent is 42 pounds "), cite],
+        },
+      ],
+      "Rent is 42 pounds",
+    ],
+    [
+      "line break",
+      [
+        requestParagraph(
+          requestText("Rent is a"),
+          { type: "hardBreak" },
+          requestText("yearly 42 pounds "),
+          cite,
+          requestText("."),
+        ),
+      ],
+      "Rent is a yearly 42 pounds.",
+    ],
+    ["no stop", [requestParagraph(requestText("Rent is 42 pounds "), cite)], "Rent is 42 pounds"],
+    [
+      "Chinese",
+      [requestParagraph(requestText("租金为42万元"), cite, requestText("。"))],
+      "租金为42万元。",
+    ],
+    [
+      "removed words",
+      [
+        requestParagraph(
+          requestText("Rent is "),
+          removed,
+          requestText("42 "),
+          cite,
+          requestText("."),
+        ),
+      ],
+      "Rent is 42.",
+    ],
+    [
+      "waiting change",
+      [
+        requestParagraph(
+          requestText("Rent is "),
+          {
+            type: "text",
+            text: "42 ",
+            marks: [
+              { type: PROPOSAL_INSERT_MARK, attrs: { id: "pending", request: "r", target: "" } },
+            ],
+          },
+          cite,
+          requestText("."),
+        ),
+      ],
+      "Rent is 42.",
+    ],
+    [
+      "list item",
+      [
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [requestParagraph(requestText("Rent is 42 "), cite, requestText("."))],
+            },
+          ],
+        },
+      ],
+      "Rent is 42.",
+    ],
+    [
+      "quote",
+      [
+        {
+          type: "blockquote",
+          content: [requestParagraph(requestText("Rent is 42 "), cite, requestText("."))],
+        },
+      ],
+      "Rent is 42.",
+    ],
+    [
+      "table cell",
+      [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [requestParagraph(requestText("Rent is 42 "), cite, requestText("."))],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      "Rent is 42.",
+    ],
+    [
+      "table caption",
+      [
+        requestParagraph(requestText("Rent is 42 "), cite, requestText("."), {
+          type: "analysisTable",
+          attrs: { id: "table-caption" },
+        }),
+      ],
+      "Rent is 42.",
+    ],
+    [
+      "footnote",
+      [
+        requestParagraph(requestText("Footnote"), {
+          type: "footnote",
+          content: [requestText("Rent is 42 "), cite, requestText(".")],
+        }),
+      ],
+      "Rent is 42.",
+    ],
+  ];
+  test.each(cases)("%s", async (_name, content, expected) => {
+    const { sent, gated } = await updateWordsThroughGate(content);
+    expect(sent).toBe(expected);
+    expect(gated).toBe(expected);
+  });
+  test.each(cases.filter(([name]) => name === "heading" || name === "figure"))(
+    "Search the web: %s",
+    async (_name, content) => {
+      const { sent, gated } = await updateWordsThroughGate(content, "search");
+      expect(gated).toBe(sent);
+      expect(gated).not.toContain("Kept inside");
+    },
+  );
+  test.each(["figure", "citation"] as const)("withholds a %s in the sentence", async (kind) => {
+    const { sent, gated } = await updateWordsThroughGate([
+      requestParagraph(
+        requestText("Rent is "),
+        ...(kind === "figure"
+          ? [requestFigure("private"), requestText(" "), cite]
+          : [requestText("42 "), requestCite("private")]),
+        requestText("."),
+      ),
+    ]);
+    expect(sent).toBe("Rent is 42.");
+    expect(gated).toContain("Kept inside");
+    if (kind === "figure") expect(gated).not.toContain("42");
+  });
+  test("withholds a Document chip in the sentence", async () => {
+    const { sent, gated } = await updateWordsThroughGate([
+      requestParagraph(
+        requestText("See "),
+        { type: "documentChip", attrs: { documentId: "private", name: "Private" } },
+        requestText(" for rent "),
+        cite,
+        requestText("."),
+      ),
+    ]);
+    expect(sent).toBe("See Private for rent.");
+    expect(gated).toContain("Kept inside");
+    expect(gated).not.toContain("Private");
+  });
+  test.each(
+    cases.flatMap(([name, content]) =>
+      (["figure", "citation"] as const).map((kind) => [name, content, kind] as const),
+    ),
+  )("%s with a withheld %s", async (_name, original, kind) => {
+    const content = structuredClone(original);
+    const insert = (node: JSONContent): boolean => {
+      const children = node.content ?? [];
+      const at = children.findIndex((child) => child.type === "citation");
+      if (at < 0) return children.some(insert);
+      const extra = kind === "figure" ? requestFigure("private") : requestCite("private");
+      const before = children[at - 1];
+      const stop = before?.type === "text" ? before.text?.match(/[.!?。！？]$/u)?.[0] : undefined;
+      if (before && stop && before.text) {
+        before.text = before.text.slice(0, -stop.length);
+        children.splice(at, 0, extra, requestText(stop));
+      } else children.splice(at, 0, extra);
+      return true;
+    };
+    expect(content.some(insert)).toBe(true);
+    const { gated } = await updateWordsThroughGate(content);
+    expect(gated).toContain("Kept inside");
   });
 });

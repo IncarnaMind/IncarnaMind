@@ -25,6 +25,7 @@ export function gatedSentenceText(
     | { element: Y.XmlElement; from: number; to: number; citations: Partial<CitationAttributes>[] },
   gate: WallGate,
   t: Say,
+  documentChipWords = false,
 ) {
   const span = "sentences" in current ? current.sentences : current;
   const { element } = current;
@@ -48,7 +49,7 @@ export function gatedSentenceText(
   }
   let withheld = false;
   let withheldCitation = false;
-  const parts = inlinePieces(element).flatMap((piece): InlineTextPiece[] => {
+  const parts = inlinePieces(element, { documentChipWords }).flatMap((piece): InlineTextPiece[] => {
     if (piece.from >= span.to || piece.to <= span.from || piece.kind === "removed") return [];
     const node = nodes.get(piece.from);
     if (node) {
