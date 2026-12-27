@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { type ElectronApplication, expect, type Locator, type Page } from "@playwright/test";
+import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { fromFolderMenu, openFolderInAll } from "./all";
 import { interceptOpenDialog, openSettings, pointAndClick, runCommand } from "./app";
 import { installOwnAiDriverShim } from "./ownAiStandIn";
@@ -48,14 +48,28 @@ export async function closeSettingsInUi(window: Page): Promise<void> {
 
 /**
  * Turns on the scripted Claude Code program in Settings › AI using real clicks, leaving no
- * built-in model set up in the app.
+ * built-in model set up in the app. On Linux without a keyring, accepts plain-text secret storage
+ * through the on-screen notice checkbox as a User does.
  */
 export async function connectClaudeCodeInUi(window: Page): Promise<void> {
   const settings = await openSettings(window, "ai");
   const program = settings.locator('[data-testid="agent-program"][data-client="claude-code"]');
   await expect(program).toBeVisible({ timeout: 20_000 });
   if ((await program.getAttribute("data-ticked")) !== "true") {
-    await pointAndClick(window, program.getByTestId("agent-program-toggle"));
+    const toggle = program.getByTestId("agent-program-toggle");
+    const notice = settings.getByTestId("plain-text-secrets");
+    if ((await notice.isVisible()) || (await toggle.isDisabled())) {
+      await expect(notice).toBeVisible({ timeout: 10_000 });
+      await expect(toggle).toBeDisabled();
+      await test.info().attach("settings-ai-plain-text-notice.png", {
+        body: await window.screenshot(),
+        contentType: "image/png",
+      });
+      await pointAndClick(window, notice.getByRole("checkbox"));
+      await expect(notice).toBeHidden();
+    }
+    await expect(toggle).toBeEnabled({ timeout: 20_000 });
+    await pointAndClick(window, toggle);
     await expect(program).toHaveAttribute("data-ticked", "true", { timeout: 20_000 });
   }
   await closeSettingsInUi(window);

@@ -79,6 +79,8 @@ export interface OwnAiProgramsSectionProps {
   repairNeeds: ReadonlySet<string> | null;
   justSetUp: JustSetUp | null;
   refreshing: boolean;
+  canKeepKey?: boolean;
+  onSecretStorageError?(): void;
   onRefresh(): void;
   onSettingsChange(next: AgentSettings): void;
   onSetUpExternal(client: AgentClient): void;
@@ -98,6 +100,8 @@ function FoundProgramRow({
   folders,
   broken,
   justSetUp,
+  canKeepKey,
+  onSecretStorageError,
   onToggle,
   onSetUpExternal,
   onRepaired,
@@ -114,6 +118,8 @@ function FoundProgramRow({
   folders: readonly LibraryGroup[];
   broken: boolean;
   justSetUp: JustSetUp | null;
+  canKeepKey: boolean;
+  onSecretStorageError?(): void;
   onToggle(clientId: AgentClientId, next: boolean): Promise<void>;
   onSetUpExternal(client: AgentClient): void;
   onRepaired(): void;
@@ -143,6 +149,7 @@ function FoundProgramRow({
       await onToggle(client.id, next);
     } catch (error) {
       setProblem(setupProblem(error, t));
+      if (next) onSecretStorageError?.();
     } finally {
       setBusy(false);
     }
@@ -170,7 +177,7 @@ function FoundProgramRow({
       control={
         <SettingsSwitch
           checked={ticked}
-          disabled={busy}
+          disabled={busy || (!ticked && !canKeepKey)}
           onChange={() => void handleToggle(!ticked)}
           testId="agent-program-toggle"
           ariaLabel={t("agents.programs.toggleAria", { agent: label })}
@@ -276,6 +283,8 @@ export function OwnAiProgramsSection({
   repairNeeds,
   justSetUp,
   refreshing,
+  canKeepKey = true,
+  onSecretStorageError,
   onRefresh,
   onSettingsChange,
   onSetUpExternal,
@@ -336,6 +345,8 @@ export function OwnAiProgramsSection({
                   folders={folders}
                   broken={pairing ? (repairNeeds?.has(pairing.id) ?? false) : false}
                   justSetUp={justSetUp}
+                  canKeepKey={canKeepKey}
+                  onSecretStorageError={onSecretStorageError}
                   onToggle={toggleProgram}
                   onSetUpExternal={onSetUpExternal}
                   onRepaired={onRepaired}
