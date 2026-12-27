@@ -51,6 +51,7 @@ const workspaceGate = deferred<void>();
 let workspaceMounts = 0;
 let pendingAllAgents: Promise<AgentPairing[]> | null = null;
 let pendingMindAgents: Promise<AgentPairing[]> | null = null;
+let pendingByMind: Record<string, Promise<AgentPairing[]>> = {};
 const askedCalls: unknown[] = [];
 
 vi.mock("../../src/renderer/src/core", () => ({
@@ -72,7 +73,7 @@ vi.mock("../../src/renderer/src/core", () => ({
     listAgentsToAsk: (mindId: string | null) =>
       mindId === null
         ? (pendingAllAgents ?? Promise.resolve([CHATGPT]))
-        : (pendingMindAgents ?? Promise.resolve([CHATGPT])),
+        : (pendingByMind[mindId] ?? pendingMindAgents ?? Promise.resolve([CHATGPT])),
     listNoteAgents: async () => [],
     ownAiRunsHere: async () => [],
     askAgent: async (input: unknown) => {
@@ -168,6 +169,7 @@ let container: HTMLElement;
 beforeEach(() => {
   pendingAllAgents = null;
   pendingMindAgents = null;
+  pendingByMind = {};
   askedCalls.length = 0;
   useAskable.setState({
     byMind: {},
@@ -341,5 +343,77 @@ test("Ctrl+J waits for connected AIs before assuming none are connected", async 
   await vi.waitFor(() => {
     expect(askedCalls).toHaveLength(1);
   });
+  expect(openSettings).not.toHaveBeenCalled();
+});
+
+const twoNotes = (): WindowLayout => ({
+  groups: [
+    {
+      id: "g1",
+      tabs: ["1", "2"].map((n) => ({
+        id: `tab-${n}`,
+        item: { kind: "mind", mindId: `mind-${n}` },
+        preview: false,
+        pinned: false,
+        place: null,
+        opened: 0,
+      })),
+      activeTabId: "tab-1",
+      width: 1,
+    },
+  ],
+  focusedGroupId: "g1",
+  reopenable: 0,
+  conversationId: null,
+  assistant: DEFAULT_ASSISTANT,
+});
+
+const showTab = (layout: WindowLayout, tabId: string) => {
+  useAppStore.setState({
+    layout: {
+      ...layout,
+      groups: layout.groups.map((group) => ({ ...group, activeTabId: tabId })),
+    },
+  });
+};
+
+test.each([false, true])(
+  "a delayed Ask is cancelled when the User leaves the Note, return: %s",
+  async (returns) => {
+    const layout = twoNotes();
+    const openSettings = vi.fn();
+    useAppStore.setState({ status: { kind: "ready" }, layout, openSettings });
+    useAskable.setState({ byMind: { "": [CHATGPT], "mind-2": [CHATGPT] } });
+    const gate = deferred<AgentPairing[]>();
+    pendingByMind["mind-1"] = gate.promise;
+    const cmd = focusCommand();
+    cmd.run({ selection: [], focus: null, surface: "mind" });
+    showTab(layout, "tab-2");
+    if (returns) showTab(layout, "tab-1");
+    gate.resolve([CHATGPT]);
+    await vi.waitFor(() => expect(useAskable.getState().byMind["mind-1"]).toEqual([CHATGPT]));
+    expect(askedCalls).toEqual([]);
+    expect(openSettings).not.toHaveBeenCalled();
+  },
+);
+
+test("a newer Ask waits for the new Note while the first Note is still loading", async () => {
+  const layout = twoNotes();
+  const openSettings = vi.fn();
+  useAppStore.setState({ status: { kind: "ready" }, layout, openSettings });
+  useAskable.setState({ byMind: { "": [CHATGPT] } });
+  const first = deferred<AgentPairing[]>();
+  const second = deferred<AgentPairing[]>();
+  pendingByMind = { "mind-1": first.promise, "mind-2": second.promise };
+  const cmd = focusCommand();
+  cmd.run({ selection: [], focus: null, surface: "mind" });
+  showTab(layout, "tab-2");
+  cmd.run({ selection: [], focus: null, surface: "mind" });
+  second.resolve([CHATGPT]);
+  await vi.waitFor(() => expect(askedCalls).toHaveLength(1));
+  expect(askedCalls[0]).toMatchObject({ pairingId: CHATGPT.id, mindId: "mind-2" });
+  first.resolve([CHATGPT]);
+  await vi.waitFor(() => expect(useAskable.getState().byMind["mind-1"]).toEqual([CHATGPT]));
+  expect(askedCalls).toHaveLength(1);
   expect(openSettings).not.toHaveBeenCalled();
 });

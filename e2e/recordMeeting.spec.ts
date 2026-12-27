@@ -368,6 +368,74 @@ test("Record while a Meeting records opens that Meeting and makes nothing", asyn
   await app.close();
 });
 
+test("a Meeting started after the User changes tabs opens with its recording and Stop visible", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await recordedBefore(window);
+    await newMind(window);
+    const first = await window
+      .locator('[data-testid="mind-tab"][aria-selected="true"]')
+      .getAttribute("data-mind-id");
+    await newMind(window);
+    const second = await window
+      .locator('[data-testid="mind-tab"][aria-selected="true"]')
+      .getAttribute("data-mind-id");
+    if (!first || !second) throw new Error("The Notes have no tabs.");
+    await pointAndClick(
+      window,
+      window.locator(`[data-testid="mind-tab"][data-mind-id="${first}"]`),
+    );
+    await app.evaluate(({ ipcMain }) => {
+      const handlers = (
+        ipcMain as unknown as {
+          _invokeHandlers: Map<string, (event: unknown, ...args: unknown[]) => unknown>;
+        }
+      )._invokeHandlers;
+      const original = handlers.get("core:createMeeting");
+      if (!original) throw new Error("The Meeting handler is unavailable.");
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const state = { entered: false, release };
+      (globalThis as unknown as { heldMeeting: typeof state }).heldMeeting = state;
+      ipcMain.removeHandler("core:createMeeting");
+      ipcMain.handle("core:createMeeting", async (event, ...args) => {
+        state.entered = true;
+        await held;
+        return original(event, ...args);
+      });
+    });
+    await pointAndClick(window, window.getByTestId("plus-menu"));
+    await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+    await expect
+      .poll(() =>
+        app.evaluate(
+          () =>
+            (globalThis as unknown as { heldMeeting: { entered: boolean } }).heldMeeting.entered,
+        ),
+      )
+      .toBe(true);
+    const secondTab = window.locator(`[data-testid="mind-tab"][data-mind-id="${second}"]`);
+    await pointAndClick(window, secondTab);
+    await expect(secondTab).toHaveAttribute("aria-selected", "true");
+    await app.evaluate(() =>
+      (globalThis as unknown as { heldMeeting: { release(): void } }).heldMeeting.release(),
+    );
+    await expect(control(window)).toHaveAttribute("data-status", "recording");
+    await expect(control(window).getByTestId("meeting-foot-stop")).toBeVisible();
+    await expect(
+      window.locator(
+        '[data-testid="mind-tab"][aria-selected="true"] [data-testid="mind-tab-recording"]',
+      ),
+    ).toBeVisible();
+    await stopMeeting(window);
+  } finally {
+    await app.close();
+  }
+});
+
 for (const language of ["en", "zh-CN"] as const) {
   test(`on a copy that can't record audio, Record says so in one line, with the way on (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { noAudioEngine: true });
