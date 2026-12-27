@@ -23,6 +23,7 @@ import {
   wordFile,
 } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
+import { buildZip } from "../helpers/zip";
 
 const KAHNEMAN: ReferencePatch = {
   type: "article-journal",
@@ -935,7 +936,7 @@ test.each(["ieee", "apa", "oscola", "china-national-standard-gb-t-7714-2015-note
   },
 );
 
-test("a Word file with only restored Citation notes keeps ibid for new Citations", async () => {
+test("new Citations are full when restored Word notes are not passed to the style engine", async () => {
   const { core, mind, client, prospect } = await setUp("en");
   await core.setMindCitationStyle(mind.id, "oscola");
   const page = (from: number) => ({ kind: "page" as const, from, to: from });
@@ -960,7 +961,8 @@ test("a Word file with only restored Citation notes keeps ibid for new Citations
       ),
     ),
   );
-  expect(notes.at(-1)).toMatch(/ibid/i);
+  expect(notes.at(-1)).toContain("Kahneman");
+  expect(notes.at(-1)).not.toMatch(/ibid/i);
 });
 
 test("an added user footnote expands earlier restored Word Citation notes", async () => {
@@ -1012,3 +1014,970 @@ test("an added user footnote expands earlier restored Word Citation notes", asyn
     if (!trackChanges) expect(Object.values(notes).join("\n")).not.toMatch(/\bibid\b|\(n \d+\)/i);
   }
 });
+
+test.each([false, true])(
+  "an unchanged Word file keeps its Citation marks and notes (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    writeMind(
+      client,
+      Array.from({ length: 5 }, (_, index) =>
+        paragraph(
+          text(`Fact ${index} holds here.`),
+          citation(prospect, { kind: "page", from: index + 1, to: index + 1 }),
+          ...(index === 1 ? [footnote(text("Harbour Authority."))] : []),
+        ),
+      ),
+    );
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    const second = (await core.exportMind(imported.mindId, { format: "docx", trackChanges })).data;
+    expect(part(unzip(second), "word/document.xml")).toBe(part(unzip(first), "word/document.xml"));
+    expect(footnotesOf(part(unzip(second), "word/footnotes.xml"))).toEqual(
+      footnotesOf(part(unzip(first), "word/footnotes.xml")),
+    );
+  },
+);
+
+test.each([
+  ["en", "oscola", false],
+  ["en", "oscola", true],
+  ["en", "bluebook-law-review", false],
+  ["en", "bluebook-law-review", true],
+  ["zh-CN", "china-national-standard-gb-t-7714-2015-note", false],
+  ["zh-CN", "china-national-standard-gb-t-7714-2015-note", true],
+] as const)(
+  "an inserted Citation makes a later kept back-reference full (%s, %s, tracked: %s)",
+  async (language, style, trackChanges) => {
+    const { core, mind, client, prospect, qian } = await setUp(language);
+    const [source, other] = language === "zh-CN" ? [qian, prospect] : [prospect, qian];
+    await core.setMindCitationStyle(mind.id, style);
+    const at = (doc: Document, page: number) => ({
+      ...citation(doc, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [
+      paragraph(text("First."), at(source, 5)),
+      paragraph(text("Second."), at(source, 6)),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    expect(Object.values(footnotesOf(part(unzip(first), "word/footnotes.xml")))[1]).toMatch(
+      /ibid|\bid\.|同上/i,
+    );
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, style);
+    editMind(imported.client, (nodes) => [
+      nodes[0] ?? paragraph(text("First.")),
+      paragraph(text("Inserted."), at(other, 5)),
+      ...nodes.slice(1),
+    ]);
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    const accepted = part(out, "word/document.xml").replace(
+      /<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g,
+      "",
+    );
+    expect(accepted.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/)?.[0]).toBe(
+      part(unzip(first), "word/document.xml").match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/)?.[0],
+    );
+    const visible = shownMarks(accepted).map((mark) => notes[String(mark.note)]);
+    expect(visible).toHaveLength(3);
+    expect(visible[2]).toContain(language === "zh-CN" ? "钱学森" : "Kahneman");
+    expect(visible[2]).toContain("6");
+    expect(visible[2]).not.toMatch(/\bibid\b|\bid\.|同上/i);
+  },
+);
+
+test.each([false, true])(
+  "a removed earlier Citation makes a kept ibid a full reference (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const at = (page: number) => ({
+      ...citation(prospect, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(prospect, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [paragraph(text("First."), at(5)), paragraph(text("Second."), at(6))]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    editMind(imported.client, (nodes) => nodes.slice(1));
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    const accepted = part(out, "word/document.xml").replace(
+      /<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g,
+      "",
+    );
+    const visible = shownMarks(accepted).map((mark) => notes[String(mark.note)]);
+    expect(visible).toHaveLength(1);
+    expect(visible[0]).toContain("Kahneman");
+    expect(visible[0]).toContain("6.");
+    expect(visible[0]).not.toMatch(/\bibid\b/i);
+  },
+);
+
+test.each([false, true])(
+  "a note added after a kept ibid leaves that Citation intact (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const at = (page: number) => ({
+      ...citation(prospect, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(prospect, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [paragraph(text("First."), at(5)), paragraph(text("Second."), at(6))]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    const originalNotes = footnotesOf(part(unzip(first), "word/footnotes.xml"));
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    editMind(imported.client, (nodes) => [
+      ...nodes,
+      paragraph(text("Later."), footnote(text("Another note."))),
+    ]);
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    expect(notes["2"]).toBe(originalNotes["2"]);
+    expect(notes["2"]).toMatch(/ibid/i);
+  },
+);
+
+test.each([false, true])(
+  "a reused kept back-reference follows its rewritten note (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect, qian } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola-no-ibid");
+    const at = (doc: Document, page: number) => ({
+      ...citation(doc, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [
+      paragraph(text("First."), at(prospect, 5)),
+      paragraph(text("Second."), at(prospect, 6)),
+      paragraph(text("Third."), at(prospect, 6)),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    expect(part(unzip(first), "word/document.xml")).toContain("NOTEREF");
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola-no-ibid");
+    editMind(imported.client, (nodes) => [
+      nodes[0] ?? paragraph(text("First.")),
+      paragraph(text("Inserted."), at(qian, 5)),
+      ...nodes.slice(1),
+    ]);
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    const accepted = part(out, "word/document.xml").replace(
+      /<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g,
+      "",
+    );
+    const visible = shownMarks(accepted).map((mark) => notes[String(mark.note)]);
+    expect(visible).toHaveLength(4);
+    for (const item of visible.slice(2)) {
+      expect(item).toContain("Kahneman");
+      expect(item).toContain("6.");
+      expect(item).not.toMatch(/\bibid\b|\(n\s+\d+\)/i);
+    }
+  },
+);
+
+test.each([false, true])(
+  "changing an earlier Citation expands a later kept back-reference (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect, qian } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const at = (doc: Document, page: number) => ({
+      ...citation(doc, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [
+      paragraph(text("First."), at(prospect, 5)),
+      paragraph(text("Second."), at(prospect, 6)),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    editMind(imported.client, (nodes) =>
+      nodes.map((node, index) =>
+        index === 0
+          ? {
+              ...node,
+              content: node.content?.map((child) =>
+                child.type === "citation"
+                  ? { ...child, attrs: { ...child.attrs, ...at(qian, 5).attrs } }
+                  : child,
+              ),
+            }
+          : node,
+      ),
+    );
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    const accepted = part(out, "word/document.xml").replace(
+      /<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g,
+      "",
+    );
+    const visible = shownMarks(accepted).map((mark) => notes[String(mark.note)]);
+    expect(visible).toHaveLength(2);
+    expect(visible[1]).toContain("Kahneman");
+    expect(visible[1]).toContain("6.");
+    expect(visible[1]).not.toMatch(/\bibid\b/i);
+  },
+);
+
+test.each([
+  ["unchanged", false],
+  ["unchanged", true],
+  ["changed", false],
+  ["changed", true],
+  ["removed", false],
+  ["removed", true],
+] as const)(
+  "an imported user note before a kept back-reference is %s (tracked: %s)",
+  async (action, trackChanges) => {
+    const { core, mind, client, prospect } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const at = (page: number) => ({
+      ...citation(prospect, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(prospect, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [paragraph(text("First."), at(5)), paragraph(text("Second."), at(6))]);
+    await client.settled();
+    const first = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
+    const body = part(first, "word/document.xml").replace(
+      "</w:p>",
+      '<w:r><w:footnoteReference w:id="3"/></w:r></w:p>',
+    );
+    const notes = part(first, "word/footnotes.xml").replace(
+      "</w:footnotes>",
+      '<w:footnote w:id="3"><w:p><w:r><w:t>Original typed note.</w:t></w:r></w:p></w:footnote></w:footnotes>',
+    );
+    const file = buildZip(
+      [...first].map(([name, data]) => ({
+        name,
+        data: name === "word/document.xml" ? body : name === "word/footnotes.xml" ? notes : data,
+      })),
+    );
+    const imported = await importWordBytes(core, await createTempDataFolder(), file, {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    if (action !== "unchanged") {
+      editMind(imported.client, (nodes) =>
+        nodes.map((node, index) =>
+          index !== 0
+            ? node
+            : {
+                ...node,
+                content: node.content?.flatMap((child) =>
+                  child.type !== FOOTNOTE_NODE
+                    ? [child]
+                    : action === "removed"
+                      ? []
+                      : [{ ...child, content: [text("Changed typed note.")] }],
+                ),
+              },
+        ),
+      );
+      await imported.client.settled();
+    }
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const outBody = part(out, "word/document.xml");
+    expect(outBody.match(/>Bibliography</g)).toHaveLength(1);
+    const outNotes = footnotesOf(part(out, "word/footnotes.xml"));
+    if (action === "unchanged") {
+      expect(outBody).toBe(body);
+      expect(outNotes["2"]).toMatch(/ibid/i);
+    } else {
+      const accepted = outBody.replace(/<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g, "");
+      const visible = shownMarks(accepted).map((mark) => outNotes[String(mark.note)]);
+      expect(visible.at(-1)).toContain("Kahneman");
+      expect(visible.at(-1)).toContain("6.");
+      expect(visible.at(-1)).not.toMatch(/\bibid\b/i);
+    }
+  },
+);
+
+test.each([false, true])(
+  "a kept Australian above-note reference is expanded after a note is inserted (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect, qian } = await setUp("en");
+    const style = "australian-guide-to-legal-citation-3rd-edition";
+    await core.setMindCitationStyle(mind.id, style);
+    const at = (doc: Document, page: number) => ({
+      ...citation(doc, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [
+      paragraph(text("First."), at(prospect, 5)),
+      paragraph(text("Second."), at(qian, 5)),
+      paragraph(text("Third."), at(prospect, 6)),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    expect(Object.values(footnotesOf(part(unzip(first), "word/footnotes.xml")))[2]).toMatch(
+      /above n\s*\d+/i,
+    );
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, style);
+    editMind(imported.client, (nodes) => [
+      nodes[0] ?? paragraph(text("First.")),
+      paragraph(text("Inserted."), footnote(text("Typed note."))),
+      ...nodes.slice(1),
+    ]);
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    const accepted = part(out, "word/document.xml").replace(
+      /<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g,
+      "",
+    );
+    const visible = shownMarks(accepted).map((mark) => notes[String(mark.note)]);
+    expect(visible.at(-1)).toMatch(/Prospect theory/i);
+    expect(visible.at(-1)).not.toMatch(/above n\s*\d+/i);
+  },
+);
+
+test.each([false, true])(
+  "a kept Chinese numbered back-reference is expanded after a note is inserted (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect, qian } = await setUp("zh-CN");
+    const style = "china-national-standard-gb-t-7714-2015-note";
+    await core.setMindCitationStyle(mind.id, style);
+    const at = (doc: Document, page: number) => ({
+      ...citation(doc, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [
+      paragraph(text("第一。"), at(qian, 5)),
+      paragraph(text("第二。"), at(prospect, 5)),
+      paragraph(text("第三。"), at(qian, 6)),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    expect(Object.values(footnotesOf(part(unzip(first), "word/footnotes.xml")))[2]).toMatch(
+      /同\s*1/,
+    );
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, style);
+    editMind(imported.client, (nodes) => [
+      nodes[0] ?? paragraph(text("第一。")),
+      paragraph(text("插入。"), footnote(text("附注。"))),
+      ...nodes.slice(1),
+    ]);
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    const accepted = part(out, "word/document.xml").replace(
+      /<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g,
+      "",
+    );
+    const visible = shownMarks(accepted).map((mark) => notes[String(mark.note)]);
+    expect(visible.at(-1)).toContain("钱学森");
+    expect(visible.at(-1)).not.toMatch(/同\s*\d+/);
+  },
+);
+
+test("a kept n-above reference is expanded after a note is inserted", async () => {
+  const { core, mind, client, prospect, qian } = await setUp("en");
+  const style = "transnational-environmental-law";
+  await core.setMindCitationStyle(mind.id, style);
+  const at = (doc: Document, page: number) => ({
+    ...citation(doc, { kind: "page", from: page, to: page }),
+    attrs: {
+      ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+      pageFrom: page,
+      pageTo: page,
+    },
+  });
+  writeMind(client, [
+    paragraph(text("First."), at(prospect, 5)),
+    paragraph(text("Second."), at(qian, 5)),
+    paragraph(text("Third."), at(prospect, 6)),
+  ]);
+  await client.settled();
+  const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+  expect(Object.values(footnotesOf(part(unzip(first), "word/footnotes.xml")))[2]).toMatch(
+    /n\.\s*\d+\s+above/i,
+  );
+  const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+    origin: "own",
+    addOriginal: false,
+  });
+  await core.setMindCitationStyle(imported.mindId, style);
+  editMind(imported.client, (nodes) => [
+    nodes[0] ?? paragraph(text("First.")),
+    paragraph(text("Inserted."), footnote(text("Typed note."))),
+    ...nodes.slice(1),
+  ]);
+  await imported.client.settled();
+  const out = unzip(
+    (await core.exportMind(imported.mindId, { format: "docx", cleanCopy: true })).data,
+  );
+  const notes = footnotesOf(part(out, "word/footnotes.xml"));
+  const visible = shownMarks(part(out, "word/document.xml")).map(
+    (mark) => notes[String(mark.note)],
+  );
+  expect(visible.at(-1)).toMatch(/Prospect theory/i);
+  expect(visible.at(-1)).not.toMatch(/n\.\s*\d+\s+above/i);
+});
+
+test("a kept short note reference is expanded after a note is inserted", async () => {
+  const { core, mind, client, prospect, qian } = await setUp("en");
+  const style = "journal-of-law-medicine-ethics";
+  await core.setMindCitationStyle(mind.id, style);
+  const at = (doc: Document, page: number) => ({
+    ...citation(doc, { kind: "page", from: page, to: page }),
+    attrs: {
+      ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+      pageFrom: page,
+      pageTo: page,
+    },
+  });
+  writeMind(client, [
+    paragraph(text("First."), at(prospect, 5)),
+    paragraph(text("Second."), at(qian, 5)),
+    paragraph(text("Third."), at(prospect, 6)),
+  ]);
+  await client.settled();
+  const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+  expect(Object.values(footnotesOf(part(unzip(first), "word/footnotes.xml")))[2]).toMatch(
+    /note\s+1/i,
+  );
+  const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+    origin: "own",
+    addOriginal: false,
+  });
+  await core.setMindCitationStyle(imported.mindId, style);
+  editMind(imported.client, (nodes) => [
+    nodes[0] ?? paragraph(text("First.")),
+    paragraph(text("Inserted."), footnote(text("Typed note."))),
+    ...nodes.slice(1),
+  ]);
+  await imported.client.settled();
+  const out = unzip(
+    (await core.exportMind(imported.mindId, { format: "docx", cleanCopy: true })).data,
+  );
+  const notes = footnotesOf(part(out, "word/footnotes.xml"));
+  const visible = shownMarks(part(out, "word/document.xml")).map(
+    (mark) => notes[String(mark.note)],
+  );
+  expect(visible.at(-1)).toMatch(/Prospect theory/i);
+  expect(visible.at(-1)).not.toMatch(/note\s+\d+/i);
+});
+
+test("a kept French note reference is expanded after a note is inserted", async () => {
+  const { core, mind, client, prospect, qian } = await setUp("en");
+  const style = "lluelles";
+  await core.setMindCitationStyle(mind.id, style);
+  const at = (doc: Document, page: number) => ({
+    ...citation(doc, { kind: "page", from: page, to: page }),
+    attrs: {
+      ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+      pageFrom: page,
+      pageTo: page,
+    },
+  });
+  writeMind(client, [
+    paragraph(text("First."), at(prospect, 5)),
+    paragraph(text("Second."), at(qian, 5)),
+    paragraph(text("Third."), at(prospect, 6)),
+  ]);
+  await client.settled();
+  const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+  expect(Object.values(footnotesOf(part(unzip(first), "word/footnotes.xml")))[2]).toMatch(
+    /note\s+1/i,
+  );
+  const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+    origin: "own",
+    addOriginal: false,
+  });
+  await core.setMindCitationStyle(imported.mindId, style);
+  editMind(imported.client, (nodes) => [
+    nodes[0] ?? paragraph(text("First.")),
+    paragraph(text("Inserted."), footnote(text("Typed note."))),
+    ...nodes.slice(1),
+  ]);
+  await imported.client.settled();
+  const out = unzip(
+    (await core.exportMind(imported.mindId, { format: "docx", cleanCopy: true })).data,
+  );
+  const notes = footnotesOf(part(out, "word/footnotes.xml"));
+  const visible = shownMarks(part(out, "word/document.xml")).map(
+    (mark) => notes[String(mark.note)],
+  );
+  expect(visible.at(-1)).toMatch(/Prospect theory/i);
+  expect(visible.at(-1)).not.toMatch(/note\s+\d+/i);
+});
+
+test("a kept bracket-number reference is expanded after a note is inserted", async () => {
+  const { core, mind, client, prospect, qian } = await setUp("en");
+  const style = "leonardo";
+  await core.setMindCitationStyle(mind.id, style);
+  const at = (doc: Document, page: number) => ({
+    ...citation(doc, { kind: "page", from: page, to: page }),
+    attrs: {
+      ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+      pageFrom: page,
+      pageTo: page,
+    },
+  });
+  writeMind(client, [
+    paragraph(text("First."), at(prospect, 5)),
+    paragraph(text("Second."), at(qian, 5)),
+    paragraph(text("Third."), at(prospect, 6)),
+  ]);
+  await client.settled();
+  const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+  expect(Object.values(footnotesOf(part(unzip(first), "word/footnotes.xml")))[2]).toMatch(/\[1\]/);
+  const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+    origin: "own",
+    addOriginal: false,
+  });
+  await core.setMindCitationStyle(imported.mindId, style);
+  editMind(imported.client, (nodes) => [
+    nodes[0] ?? paragraph(text("First.")),
+    paragraph(text("Inserted."), footnote(text("Typed note."))),
+    ...nodes.slice(1),
+  ]);
+  await imported.client.settled();
+  const out = unzip(
+    (await core.exportMind(imported.mindId, { format: "docx", cleanCopy: true })).data,
+  );
+  const notes = footnotesOf(part(out, "word/footnotes.xml"));
+  const visible = shownMarks(part(out, "word/document.xml")).map(
+    (mark) => notes[String(mark.note)],
+  );
+  expect(visible.at(-1)).toMatch(/Prospect theory/i);
+  expect(visible.at(-1)).not.toMatch(/\[1\]/);
+});
+
+test.each([false, true])(
+  "a first reference containing brackets stays as written after an earlier note changes (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect } = await setUp("en");
+    const source = await core.updateReference(prospect.id, {
+      ...KAHNEMAN,
+      title: "Evidence [1] in the harbour",
+    });
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const cited = citation(source, { kind: "page", from: 5, to: 5 });
+    writeMind(client, [
+      paragraph(text("Before."), footnote(text("Original note."))),
+      paragraph(text("Fact."), { ...cited, attrs: { ...cited.attrs, pageFrom: 5, pageTo: 5 } }),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    const firstNotes = footnotesOf(part(unzip(first), "word/footnotes.xml"));
+    expect(firstNotes["2"]).toContain("[1]");
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    editMind(imported.client, (nodes) =>
+      nodes.map((node, index) =>
+        index !== 0
+          ? node
+          : {
+              ...node,
+              content: node.content?.map((child) =>
+                child.type === FOOTNOTE_NODE
+                  ? { ...child, content: [text("Changed note.")] }
+                  : child,
+              ),
+            },
+      ),
+    );
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    expect(notes["2"]).toBe(firstNotes["2"]);
+    expect(shownMarks(part(out, "word/document.xml")).at(-1)?.note).toBe(2);
+    expect(part(out, "word/document.xml").match(/>Bibliography</g)).toHaveLength(1);
+  },
+);
+
+test.each([false, true])(
+  "an earlier original full reference remains intact after note order changes (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const at = (page: number) => ({
+      ...citation(prospect, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(prospect, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [
+      paragraph(text("First."), at(5)),
+      paragraph(text("Typed."), footnote(text("Original."))),
+      paragraph(text("Second."), at(6)),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    const firstNotes = footnotesOf(part(unzip(first), "word/footnotes.xml"));
+    expect(firstNotes["3"]).toContain("Kahneman");
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    editMind(imported.client, (nodes) => [
+      nodes[0] ?? paragraph(text("First.")),
+      paragraph(text("Inserted."), footnote(text("Added."))),
+      ...nodes.slice(1),
+    ]);
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    expect(notes["3"]).toBe(firstNotes["3"]);
+    expect(shownMarks(part(out, "word/document.xml")).at(-1)?.note).toBe(3);
+    expect(part(out, "word/document.xml").match(/>Bibliography</g)).toHaveLength(1);
+  },
+);
+
+test.each([false, true])(
+  "a preceding typed note with no Citation record stays unknown (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const at = (page: number) => ({
+      ...citation(prospect, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(prospect, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [paragraph(text("First."), at(5)), paragraph(text("Second."), at(6))]);
+    await client.settled();
+    const first = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
+    const body = part(first, "word/document.xml").replace(
+      /<w:p>.*?<\/w:p>/,
+      '<w:p><w:r><w:t>Typed.</w:t></w:r><w:r><w:footnoteReference w:id="3"/></w:r></w:p>',
+    );
+    const notes = part(first, "word/footnotes.xml").replace(
+      "</w:footnotes>",
+      '<w:footnote w:id="3"><w:p><w:r><w:t>Typed source.</w:t></w:r></w:p></w:footnote></w:footnotes>',
+    );
+    const file = buildZip(
+      [...first].map(([name, data]) => ({
+        name,
+        data: name === "word/document.xml" ? body : name === "word/footnotes.xml" ? notes : data,
+      })),
+    );
+    const imported = await importWordBytes(core, await createTempDataFolder(), file, {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    editMind(imported.client, (nodes) =>
+      nodes.map((node, index) =>
+        index !== 0
+          ? node
+          : {
+              ...node,
+              content: node.content?.map((child) =>
+                child.type === FOOTNOTE_NODE
+                  ? { ...child, content: [text("Changed typed source.")] }
+                  : child,
+              ),
+            },
+      ),
+    );
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    expect(footnotesOf(part(out, "word/footnotes.xml"))["2"]).toMatch(/ibid/i);
+    expect(shownMarks(part(out, "word/document.xml")).at(-1)?.note).toBe(2);
+  },
+);
+
+test("a Citation newly added to a Word file still adds its Bibliography", async () => {
+  const { core, prospect } = await setUp("en");
+  const folder = await createTempDataFolder();
+  const path = join(folder, "Plain.docx");
+  await writeFile(path, wordFile({ body: docxParagraph(docxRun("A fact.")) }));
+  const imported = await core.importWordFile({ path, origin: "own", addOriginal: false });
+  if (!imported.ok) throw new Error(`Word import failed: ${imported.refusal}`);
+  await core.setMindCitationStyle(imported.mind.id, "oscola");
+  const client = await connectToMind(core, imported.mind.id);
+  await vi.waitFor(() => expect(client.blocks.length).toBeGreaterThan(0));
+  editMind(client, (nodes) =>
+    nodes.map((node, index) =>
+      index === 0
+        ? {
+            ...node,
+            content: [
+              ...(node.content ?? []),
+              citation(prospect, { kind: "page", from: 5, to: 5 }),
+            ],
+          }
+        : node,
+    ),
+  );
+  await client.settled();
+  const output = unzip(
+    (await core.exportMind(imported.mind.id, { format: "docx", cleanCopy: true })).data,
+  );
+  const body = part(output, "word/document.xml");
+  expect(body.match(/>Bibliography</g)).toHaveLength(1);
+  expect(body).toContain("Kahneman");
+});
+
+test.each([false, true])(
+  "a repeated Document expands the whole kept Citation cluster (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect, qian } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const at = (doc: Document, page: number) => ({
+      ...citation(doc, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [
+      paragraph(text("First."), at(prospect, 5)),
+      paragraph(text("Both."), at(prospect, 6), at(qian, 5)),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    editMind(imported.client, (nodes) => [
+      nodes[0] ?? paragraph(text("First.")),
+      paragraph(text("Inserted."), footnote(text("Typed note."))),
+      ...nodes.slice(1),
+    ]);
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    const accepted = part(out, "word/document.xml").replace(
+      /<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g,
+      "",
+    );
+    const visible = shownMarks(accepted).map((mark) => notes[String(mark.note)]);
+    expect(visible.at(-1)).toContain("Kahneman");
+    expect(visible.at(-1)).toContain("钱学森");
+    expect(visible.at(-1)).not.toMatch(/\bibid\b/i);
+  },
+);
+
+test.each([false, true])(
+  "a removed original cluster counts every Document it cited (tracked: %s)",
+  async (trackChanges) => {
+    const { core, mind, client, prospect, qian } = await setUp("en");
+    await core.setMindCitationStyle(mind.id, "oscola");
+    const at = (doc: Document, page: number) => ({
+      ...citation(doc, { kind: "page", from: page, to: page }),
+      attrs: {
+        ...citation(doc, { kind: "page", from: page, to: page }).attrs,
+        pageFrom: page,
+        pageTo: page,
+      },
+    });
+    writeMind(client, [
+      paragraph(text("First."), at(prospect, 5), at(qian, 5)),
+      paragraph(text("Second."), at(qian, 6)),
+    ]);
+    await client.settled();
+    const first = (await core.exportMind(mind.id, { format: "docx" })).data;
+    const original = Object.values(footnotesOf(part(unzip(first), "word/footnotes.xml")));
+    expect(original[1]).not.toContain("一个科学新领域");
+    const imported = await importWordBytes(core, await createTempDataFolder(), Buffer.from(first), {
+      origin: "own",
+      addOriginal: false,
+    });
+    await core.setMindCitationStyle(imported.mindId, "oscola");
+    editMind(imported.client, (nodes) => nodes.slice(1));
+    await imported.client.settled();
+    const out = unzip(
+      (
+        await core.exportMind(imported.mindId, {
+          format: "docx",
+          trackChanges,
+          cleanCopy: !trackChanges,
+        })
+      ).data,
+    );
+    const notes = footnotesOf(part(out, "word/footnotes.xml"));
+    const accepted = part(out, "word/document.xml").replace(
+      /<w:del(?:\s[^>]*)?>[\s\S]*?<\/w:del>/g,
+      "",
+    );
+    const visible = shownMarks(accepted).map((mark) => notes[String(mark.note)]);
+    expect(visible.at(-1)).toContain("一个科学新领域");
+  },
+);

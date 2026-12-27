@@ -25,6 +25,7 @@ import { kindAt, type WordDocument } from "../../documents/formats/docxImport";
 import { type WordCitationPlace, wordCitationPlaces } from "../../wordCitationPlaces";
 import type { WordCitationTracker } from "../wordCitationTracker";
 import type { AtomPlan } from "./atoms";
+import { changedNoteReferences } from "./noteOrder";
 
 export const KEPT_CITATION_SOURCE = "__wordCitationSource";
 export const KEPT_CITATION_KIND = "__wordCitationKind";
@@ -76,16 +77,20 @@ const PART_RE = /^(\d+)\/(\d+)$/;
  * `notesSplices`, and `DocumentPatch` keep their original XML marks byte for byte.
  * Also returns paragraphs to rewrite: those whose Citation lost its own bookmark, so it gets
  * another and comes back; those whose `NOTEREF` Citation lost its target footnote or that
- * footnote's bookmark, so no dangling `NOTEREF` stays in the file; and with Citations `listed`
- * at the end or their style needs a first reference, all that hold one.
+ * footnote's bookmark, so no dangling `NOTEREF` stays in the file; a back-reference whose earlier
+ * notes changed; and with Citations `listed` at the end, all that hold one.
  */
-export function annotateKeptCitations(
+export async function annotateKeptCitations(
   doc: Y.Doc,
   base: WordDocument,
   current: readonly NodeJSON[],
   yOf: ReadonlyMap<NodeJSON, Y.XmlElement>,
   rewriteAll: boolean,
-): { kept: KeptCitationMark[]; forceRewrite: Set<NodeJSON> } {
+  noteStyle: boolean,
+  tracker: WordCitationTracker | null,
+  fullFirst: (nodes: readonly NodeJSON[]) => Promise<string>,
+  withheld: (element: Y.XmlElement) => boolean,
+): Promise<{ kept: KeptCitationMark[]; forceRewrite: Set<NodeJSON>; expandedReferences: boolean }> {
   const candidates: (KeptCitationMark & { owner: NodeJSON | null })[] = [];
   const keptFootnoteSources = new Set<string>();
   const keptBookmarks = new Set<string>();
@@ -153,15 +158,33 @@ export function annotateKeptCitations(
   };
   scan(current, null);
   const forceRewrite = new Set<NodeJSON>();
-  if (candidates.length === 0) return { kept: [], forceRewrite };
+  if (candidates.length === 0) return { kept: [], forceRewrite, expandedReferences: false };
 
   if (rewriteAll) {
     for (const { owner } of candidates) if (owner) forceRewrite.add(owner);
-    return { kept: [], forceRewrite };
+    return { kept: [], forceRewrite, expandedReferences: false };
   }
 
   const { places, footnoteOf, boundsOf } = wordCitationPlaces(base);
   const placeOf = new Map(places.map((place) => [place.source, place]));
+  const changedReferences = noteStyle
+    ? await changedNoteReferences(
+        doc,
+        base,
+        current,
+        yOf,
+        candidates,
+        places,
+        tracker,
+        fullFirst,
+        withheld,
+      )
+    : new Set<NodeJSON>();
+  for (const candidate of candidates) {
+    if (candidate.nodes.some((node) => changedReferences.has(node))) {
+      keptFootnoteSources.delete(candidate.source);
+    }
+  }
   const bookmarkKept = (name: string | null | undefined) =>
     typeof name === "string" &&
     (boundsOf.get(name)?.every((atom) => keptBookmarks.has(atom)) ?? false);
@@ -178,7 +201,7 @@ export function annotateKeptCitations(
         keptFootnoteSources.has(target.source) &&
         marked(target) &&
         bookmarkKept(place?.refersTo));
-    if (!marked(place) || !refers) {
+    if (!marked(place) || !refers || candidate.nodes.some((node) => changedReferences.has(node))) {
       if (candidate.owner) forceRewrite.add(candidate.owner);
       continue;
     }
@@ -194,7 +217,7 @@ export function annotateKeptCitations(
     }
     kept.push(candidate);
   }
-  return { kept, forceRewrite };
+  return { kept, forceRewrite, expandedReferences: changedReferences.size > 0 };
 }
 
 function citationAttrsOf(node: NodeJSON): CitationAttributes {
