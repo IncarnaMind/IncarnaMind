@@ -2707,49 +2707,63 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
     }
   });
 
-  it("does not send a kept-inside figure during a contradiction watch", async () => {
-    const calls: ModelCall[] = [];
-    const { core, secret, open, writeNote, wallSecret } = await createAgentWorld("en", true, calls);
-    try {
-      const folder = await core.createLibraryGroup({ name: "Open", description: "" });
-      await core.assignDocumentGroup(open.id, folder.id);
-      const sources = await createSourceFolder();
-      const [another] = await addAndProcess(core, [
-        await writeSourceFile(sources, "Other.md", "Another report gives an amount."),
-      ]);
-      if (!another) throw new Error("missing Document");
-      await core.assignDocumentGroup(another.id, folder.id);
-      const blockId = randomUUID();
-      const note = await writeNote(
-        "Watched",
-        [
-          {
-            type: "paragraph",
-            attrs: { id: blockId },
-            content: [
-              text("The amount was "),
-              figureFrom(secret, "987654", 987654),
-              text(" "),
-              { type: CITATION_NODE, attrs: citationFor(open, "Public berth holds 12 ships.") },
-              text("."),
-            ],
-          },
-        ],
-        folder.id,
+  it.each(["whole", "selected"] as const)(
+    "does not send a kept-inside figure during a %s contradiction watch",
+    async (route) => {
+      const calls: ModelCall[] = [];
+      const { core, secret, open, writeNote, wallSecret } = await createAgentWorld(
+        "en",
+        true,
+        calls,
       );
-      await wallSecret();
-      const result = await core.checkContradictions({
-        requestId: randomUUID(),
-        mindId: note.mind.id,
-      });
-      expect(result.kind).toBe("nothing");
-      expect(calls).toEqual([]);
-      await note.client.settled();
-      expect(checkedSentences(note.client.blocks)).toEqual([]);
-    } finally {
-      await core.close();
-    }
-  });
+      try {
+        const folder = await core.createLibraryGroup({ name: "Open", description: "" });
+        await core.assignDocumentGroup(open.id, folder.id);
+        const sources = await createSourceFolder();
+        const [another] = await addAndProcess(core, [
+          await writeSourceFile(sources, "Other.md", "Another report gives an amount."),
+        ]);
+        if (!another) throw new Error("missing Document");
+        await core.assignDocumentGroup(another.id, folder.id);
+        const blockId = randomUUID();
+        const note = await writeNote(
+          "Watched",
+          [
+            {
+              type: "paragraph",
+              attrs: { id: blockId },
+              content: [
+                text("The amount was "),
+                figureFrom(secret, "987654", 987654),
+                text(" "),
+                { type: CITATION_NODE, attrs: citationFor(open, "Public berth holds 12 ships.") },
+                text("."),
+              ],
+            },
+          ],
+          folder.id,
+        );
+        await wallSecret();
+        const requestId = randomUUID();
+        const result =
+          route === "whole"
+            ? await core.checkContradictions({ requestId, mindId: note.mind.id })
+            : await core.checkSentences({
+                requestId,
+                mindId: note.mind.id,
+                action: "contradiction-watch",
+                from: { blockId, offset: 0 },
+                to: { blockId, offset: 1 },
+              });
+        expect(result.kind).toBe("nothing");
+        expect(calls).toEqual([]);
+        await note.client.settled();
+        expect(checkedSentences(note.client.blocks)).toEqual([]);
+      } finally {
+        await core.close();
+      }
+    },
+  );
 
   it("watches a mixed-Citation sentence against other open Documents without the walled source", async () => {
     const calls: ModelCall[] = [];
