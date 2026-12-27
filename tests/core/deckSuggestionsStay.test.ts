@@ -90,7 +90,7 @@ async function waitingDeck() {
   return { ...world, agent, path, bytes, deck, input };
 }
 
-test("a changed Deck refuses Confirm after restart and keeps the suggestion", async () => {
+test("a changed Deck removes a stale suggestion after Confirm and restart", async () => {
   const world = await waitingDeck();
   const proposal = structured<{ proposalId: string }>(
     await world.agent.callTool({ name: "propose_deck_changes", arguments: world.input }),
@@ -98,6 +98,9 @@ test("a changed Deck refuses Confirm after restart and keeps the suggestion", as
   await world.agent.close();
   const reopened = await world.restart();
   try {
+    expect((await reopened.deckProposals(world.deck.id)).map((each) => each.id)).toEqual([
+      proposal.proposalId,
+    ]);
     const changed = plainDeck([
       { title: "Changed elsewhere", lines: ["The harbour has 17 boats."] },
     ]);
@@ -105,13 +108,58 @@ test("a changed Deck refuses Confirm after restart and keeps the suggestion", as
     await expect(reopened.acceptDeckProposal(proposal.proposalId)).rejects.toMatchObject({
       wording: { key: "error.deck.proposalStale" },
     });
-    expect((await reopened.deckProposals(world.deck.id)).map((each) => each.id)).toEqual([
-      proposal.proposalId,
-    ]);
+    expect(await reopened.deckProposals(world.deck.id)).toEqual([]);
     expect(await readFile(world.path)).toEqual(changed);
-    expect(await reopened.rejectDeckProposal(proposal.proposalId)).toBe(true);
+    const again = await world.restart();
+    try {
+      expect(await again.deckProposals(world.deck.id)).toEqual([]);
+    } finally {
+      await again.close();
+    }
   } finally {
     await reopened.close();
+  }
+}, 60_000);
+
+test("a refused removal after Confirm keeps its receipt and never applies the suggestion twice", async () => {
+  const world = await waitingDeck();
+  const proposal = structured<{ proposalId: string }>(
+    await world.agent.callTool({ name: "propose_deck_changes", arguments: world.input }),
+  );
+  const waiting = await world.core.deckProposals(world.deck.id);
+  const db = openDatabase(join(world.dataDir, DATABASE_FILE));
+  db.exec(`CREATE TRIGGER refuse_removal BEFORE UPDATE OF deleted_at ON deck_proposals
+    BEGIN SELECT RAISE(FAIL, 'disk full'); END`);
+  db.close();
+  await world.agent.close();
+  try {
+    const receipt = await world.core.acceptDeckProposal(proposal.proposalId);
+    expect(receipt.undoId).toBeTruthy();
+    expect(await readFile(world.path)).not.toEqual(world.bytes);
+    expect(await world.core.deckProposals(world.deck.id)).toEqual(waiting);
+    expect(world.log.lines.some((line) => line.includes("deck.proposal.removeFailed"))).toBe(true);
+    await expect(world.core.acceptDeckProposal(proposal.proposalId)).rejects.toBeDefined();
+    expect(await readFile(world.path)).toEqual(Buffer.from(receipt.bytes));
+    await world.core.undoDeckProposal(receipt.undoId);
+    expect(await readFile(world.path)).toEqual(world.bytes);
+    await expect(world.core.acceptDeckProposal(proposal.proposalId)).rejects.toBeDefined();
+    expect(await readFile(world.path)).toEqual(world.bytes);
+    const reopened = await world.restart();
+    try {
+      await expect(reopened.acceptDeckProposal(proposal.proposalId)).rejects.toBeDefined();
+      expect(await readFile(world.path)).toEqual(world.bytes);
+      const recovered = openDatabase(join(world.dataDir, DATABASE_FILE));
+      recovered.exec("DROP TRIGGER refuse_removal");
+      recovered.close();
+      await expect(reopened.acceptDeckProposal(proposal.proposalId)).rejects.toMatchObject({
+        wording: { key: "error.deck.proposalStale" },
+      });
+      expect(await reopened.deckProposals(world.deck.id)).toEqual([]);
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    await world.core.close();
   }
 }, 60_000);
 

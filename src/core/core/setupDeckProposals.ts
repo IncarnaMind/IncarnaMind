@@ -161,6 +161,9 @@ export function setupDeckProposals(ctx: Stage28) {
   };
   const deckProposals = createDeckProposals({
     store: createDeckProposalStore(db),
+    onStoreError: (event, error) => {
+      deckUndoLog.error(event, { error: error instanceof Error ? error.name : "unknown" });
+    },
     corrections: deckCorrections,
     read: (documentId) => readDeck(documentId),
     inDocumentTurn: (documentId, run) => deckSittings.inDocumentTurn(documentId, run),

@@ -10,9 +10,10 @@
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createDeckCorrections } from "../../src/core/decks/corrections";
 import { createNodeDeckFiles } from "../../src/core/decks/places";
+import { createDeckProposalStore } from "../../src/core/decks/proposalStore";
 import { createDeckProposals } from "../../src/core/decks/proposals";
 import { readDeckStructure } from "../../src/core/decks/readDeck";
 import { openPackage } from "../../src/core/documents/formats/zip";
@@ -21,7 +22,9 @@ import { Deck } from "../../src/core/exports/pptxPatch/deck";
 import { CITATION_TAG_NAME } from "../../src/core/exports/pptxPatch/deckChanges";
 import { readShapeTags, setShapeTags } from "../../src/core/exports/pptxPatch/shapes";
 import { Workbook } from "../../src/core/exports/pptxPatch/workbook";
+import { migrate, openDatabase } from "../../src/core/storage";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess } from "../helpers/documents";
 import { handOver, started, structured } from "../helpers/handedFiles";
 import { para, pptxOf, rel, sp, txBody, xfrm } from "../helpers/pptx";
@@ -811,9 +814,7 @@ describe("targeted AI edits on existing PowerPoint decks (#149 part 2)", () => {
     await expect(core.acceptDeckProposal(proposed.proposalId)).rejects.toMatchObject({
       wording: { key: "error.deck.proposalStale" },
     });
-    expect((await core.deckProposals(readRes.documentId)).map((each) => each.id)).toContain(
-      proposed.proposalId,
-    );
+    expect(await core.deckProposals(readRes.documentId)).toEqual([]);
   });
 
   // protects=M2 inline formatting (bold, hyperlinks, fields, line breaks) survives paragraph edits and untouched paragraphs stay byte-identical; fails_when=inline XML runs or fields are flattened or dropped
@@ -1556,8 +1557,7 @@ describe("targeted AI edits on existing PowerPoint decks (#149 part 2)", () => {
     await expect(core.acceptDeckProposal(prop.proposalId)).rejects.toMatchObject({
       wording: { key: "error.deck.proposalStale" },
     });
-    expect((await core.deckProposals(doc.id)).map((each) => each.id)).toContain(prop.proposalId);
-    await core.rejectDeckProposal(prop.proposalId);
+    expect(await core.deckProposals(doc.id)).toEqual([]);
     expect(sha256(new Uint8Array(await readFile(deckPath)))).toBe(sha256(externalBytes));
 
     // Re-read after the external save, propose on Slide 1, then make an app-own hand edit on Slide 2 -> Confirm succeeds!
@@ -1758,20 +1758,30 @@ describe("targeted AI edits on existing PowerPoint decks (#149 part 2)", () => {
   });
 
   // protects=a failed undo-snapshot write leaves the deck untouched, and a tampered undo snapshot hash is refused cleanly on Undo (#149); fails_when=deck writes even though undo snapshot failed, or corrupted undo bytes overwrite the deck
-  it("leaves the deck untouched if storing the Undo snapshot fails, and refuses Undo if the snapshot is tampered", async () => {
+  it("allows retry after failed writes and refuses Undo if the snapshot is tampered", async () => {
     const initial = multiSlideDeck();
+    const db = openDatabase(join(await createTempDataFolder(), "deck-proposals.db"));
+    onTestFinished(() => db.close());
+    migrate(db);
+    db.exec(`INSERT INTO documents (id, content_hash, name, kind, size, status, created_at, updated_at)
+      VALUES ('doc-1', 'hash', 'Deck', 'pptx', 1, 'ready', '2026-11-25T12:00:00.000Z', '2026-11-25T12:00:00.000Z')`);
     let writeDeckCalled = false;
+    let refuseWrite = true;
     const proposals = createDeckProposals({
+      store: createDeckProposalStore(db),
+      onStoreError: vi.fn(),
       corrections: createDeckCorrections(),
       read: async () => initial,
       writeDeck: async (documentId) => {
         writeDeckCalled = true;
+        if (refuseWrite) throw new Error("file locked");
         return { documentId, saved: { kind: "file", name: "Deck.pptx", keptId: null, letGo: [] } };
       },
       undoStore: {
-        put: async () => {
-          throw new Error("ENOSPC: disk full");
-        },
+        put: vi
+          .fn()
+          .mockRejectedValueOnce(new Error("ENOSPC: disk full"))
+          .mockResolvedValue(undefined),
         get: async () => null,
         del: async () => undefined,
       },
@@ -1788,6 +1798,10 @@ describe("targeted AI edits on existing PowerPoint decks (#149 part 2)", () => {
     });
     await expect(proposals.accept(proposed.id)).rejects.toThrow(/disk full/i);
     expect(writeDeckCalled).toBe(false);
+    await expect(proposals.accept(proposed.id)).rejects.toThrow(/file locked/i);
+    expect(writeDeckCalled).toBe(true);
+    refuseWrite = false;
+    await expect(proposals.accept(proposed.id)).resolves.toMatchObject({ proposalId: proposed.id });
 
     // Tampered undo file on disk is refused by hash verification.
     const { core, dataDir, coast, writer, files } = await started();

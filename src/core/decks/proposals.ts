@@ -51,7 +51,8 @@ export interface DeckProposalUndoStore {
 }
 
 export interface DeckProposalDeps {
-  store?: DeckProposalStore;
+  store: DeckProposalStore;
+  onStoreError(event: string, error: unknown): void;
   read(documentId: string): Promise<Uint8Array>;
   /**
    * Atomically writes `nextBytes` to `documentId` (checking that the file still holds `baseBytes`,
@@ -140,24 +141,13 @@ function validateChangeBounds(changes: readonly DeckChange[], summary: string): 
 }
 
 export function createDeckProposals(deps: DeckProposalDeps) {
-  const waiting = new Map<string, DeckProposal>();
   const undos = new Map<string, StoredUndo>();
   const undoOrder: string[] = [];
   const pairingHistory = new Map<string, number[]>();
 
-  const listFor = (documentId: string): DeckProposal[] =>
-    deps.store?.list(documentId) ??
-    [...waiting.values()].filter((each) => each.documentId === documentId);
-  const get = (id: string): DeckProposal | null =>
-    deps.store ? deps.store.get(id) : (waiting.get(id) ?? null);
-  const put = (proposal: DeckProposal) => {
-    if (deps.store) deps.store.put(proposal);
-    else waiting.set(proposal.id, proposal);
-  };
-  const remove = (id: string) => {
-    if (deps.store) deps.store.remove(id, deps.now());
-    else waiting.delete(id);
-  };
+  const listFor = (documentId: string): DeckProposal[] => deps.store.list(documentId);
+  const get = (id: string): DeckProposal | null => deps.store.get(id);
+  const remove = (id: string) => deps.store.remove(id, deps.now());
 
   const notify = (documentId: string) => {
     deps.onChanged?.(documentId, listFor(documentId));
@@ -340,7 +330,7 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         fitUnchecked: items.some((each) => each.fitUnchecked === true),
         createdAt: deps.now(),
       };
-      put(proposal);
+      deps.store.put(proposal);
       notify(proposal.documentId);
       return proposal;
     },
@@ -358,6 +348,15 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         if (!proposal) {
           throw new NotFoundError({ key: "error.deck.proposalGone" });
         }
+        if (deps.store.confirming(proposal.id)) {
+          try {
+            remove(proposal.id);
+            notify(proposal.documentId);
+          } catch (error) {
+            deps.onStoreError("deck.proposal.removeFailed", error);
+          }
+          throw new TranslatableError({ key: "error.deck.proposalStale" });
+        }
         if (deps.hasWaitingEdit?.(proposal.documentId)) {
           throw new InvalidInputError({ key: "error.deck.waiting" });
         }
@@ -368,6 +367,8 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         // (e.g. a hand edit or another confirmed proposal on a different shape) and targeted shapes match.
         if (currentHash !== proposal.baseVersion) {
           if (!deps.isAppOwnChange?.(proposal.documentId, proposal.baseVersion, currentHash)) {
+            remove(proposal.id);
+            notify(proposal.documentId);
             throw new TranslatableError({ key: "error.deck.proposalStale" });
           }
           const { structure } = await readDeckStructure(currentBytes);
@@ -381,6 +382,8 @@ export function createDeckProposals(deps: DeckProposalDeps) {
           for (const item of proposal.items) {
             const now = inspectTarget(structure, item.change);
             if (now.fingerprint !== item.targetFingerprint) {
+              remove(proposal.id);
+              notify(proposal.documentId);
               throw new TranslatableError({ key: "error.deck.proposalStale" });
             }
           }
@@ -411,18 +414,33 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         await storeUndo(undoRecord, currentBytes);
 
         let result: { documentId: string; saved: DeckSaved };
+        let marked = false;
         try {
+          // Removal can fail after the Deck is written; a restart must not apply it twice.
+          deps.store.setConfirming(proposal.id, true, deps.now());
+          marked = true;
           result = await deps.writeDeck(proposal.documentId, currentBytes, applied.bytes, {
             keepOriginal: true,
           });
         } catch (error) {
+          if (marked) {
+            try {
+              deps.store.setConfirming(proposal.id, false, deps.now());
+            } catch (storeError) {
+              deps.onStoreError("deck.proposal.resetFailed", storeError);
+            }
+          }
           await removeUndo(undoId);
           throw error;
         }
         undoRecord.documentId = result.documentId;
 
-        remove(proposal.id);
-        notify(proposal.documentId);
+        try {
+          remove(proposal.id);
+          notify(proposal.documentId);
+        } catch (error) {
+          deps.onStoreError("deck.proposal.removeFailed", error);
+        }
         const leftFigures = await deps.corrections.wrote(currentBytes, applied.bytes);
 
         return {
