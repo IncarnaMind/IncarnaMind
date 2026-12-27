@@ -505,4 +505,64 @@ describe("case-only and Unicode-form renames in Linked folders", { timeout: 60_0
     expect(after[0]?.name).toBe("harbour");
     await core.close();
   });
+
+  test("deleting, adding back by hand, then renaming only in case keeps the live Document available", async () => {
+    const root = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+    const at = await writeSourceFile(root, "Harbour.md", `# Harbour\n\n${STABLE}\n`);
+    const core = startCore(dataDir, {
+      linkedFolders: { watch: () => ({ close: () => undefined }) },
+    });
+    const [doc] = await linkAndProcess(core, root);
+    if (!doc) throw new Error("Missing doc");
+    await core.deleteDocument(doc.id);
+    await core.reconcileDocuments();
+    await core.addDocuments([at]);
+    await core.reconcileDocuments();
+    const afterReadd = await core.listDocuments();
+    expect(afterReadd).toHaveLength(1);
+    expect(afterReadd[0]?.fileStatus).toBe("available");
+
+    const renamed = join(root, "harbour.md");
+    await rename(at, renamed);
+    await core.reconcileDocuments();
+    const afterRename = await core.listDocuments();
+    expect(afterRename).toHaveLength(1);
+    expect(afterRename[0]?.fileStatus).toBe("available");
+    expect(afterRename[0]?.path).toBe(renamed);
+    await core.close();
+  });
+
+  test("deleting, adding back by hand, then renaming in accent form (with restarts) keeps the live Document available", async () => {
+    const root = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+    const nfcName = "Café.md".normalize("NFC");
+    const nfdName = "Café.md".normalize("NFD");
+    const at = await writeSourceFile(root, nfcName, `# Café\n\n${STABLE}\n`);
+    const opts = { linkedFolders: { watch: () => ({ close: () => undefined }) } };
+
+    const first = startCore(dataDir, opts);
+    const [doc] = await linkAndProcess(first, root);
+    if (!doc) throw new Error("Missing doc");
+    await first.deleteDocument(doc.id);
+    await first.reconcileDocuments();
+    await first.close();
+
+    const second = startCore(dataDir, opts);
+    await second.addDocuments([at]);
+    await second.reconcileDocuments();
+    const afterReadd = await second.listDocuments();
+    expect(afterReadd).toHaveLength(1);
+    expect(afterReadd[0]?.fileStatus).toBe("available");
+    await second.close();
+
+    const renamed = join(root, nfdName);
+    await rename(at, renamed);
+    const third = startCore(dataDir, opts);
+    await third.reconcileDocuments();
+    const afterRename = await third.listDocuments();
+    expect(afterRename).toHaveLength(1);
+    expect(afterRename[0]?.fileStatus).toBe("available");
+    await third.close();
+  });
 });

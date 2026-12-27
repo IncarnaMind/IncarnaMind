@@ -51,9 +51,13 @@ export interface CitationOptions {
   otherNotes: boolean;
 }
 
-export const hasOtherWordNotes = (nodes: readonly NodeJSON[], base: WordDocument): boolean =>
+export const hasOtherWordNotes = (
+  nodes: readonly NodeJSON[],
+  base: WordDocument,
+  doc?: Y.Doc | null,
+): boolean =>
   nodes.some((node) => {
-    if (isOtherNoteNode(node.type, node.attrs)) return true;
+    if (isOtherNoteNode(node.type, node.attrs, doc)) return true;
     if (node.type === WORD_ATOM_NODE || node.type === WORD_BLOCK_NODE) {
       const atom = readWordAtom(node.attrs ?? {});
       const source = atom.source ? base.places.get(atom.source) : undefined;
@@ -64,7 +68,7 @@ export const hasOtherWordNotes = (nodes: readonly NodeJSON[], base: WordDocument
       )
         return true;
     }
-    return hasOtherWordNotes(node.content ?? [], base);
+    return hasOtherWordNotes(node.content ?? [], base, doc);
   });
 
 const isCitation = (token: Token | undefined) =>

@@ -298,6 +298,7 @@ describe("A Linked folder whose files all went at once", { timeout: 60_000 }, ()
     expect(await reached(first)).toEqual(["unavailable", true, "unavailable"]);
     const [linked] = await first.listLinkedFolders();
     await first.confirmLinkedFolderEmpty(linked?.id ?? "");
+    await first.reconcileDocuments();
     expect(Object.values(await statuses(first))).toEqual(["missing", "missing"]);
 
     // Both files return on disk, but the watcher reports only Tides.md before the app closes.

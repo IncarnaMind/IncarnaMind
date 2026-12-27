@@ -4,8 +4,9 @@ import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CitationFormatRequest } from "../../src/core/api";
-import { CITATION_NODE, FOOTNOTE_NODE } from "../../src/core/api";
+import { CALCULATED_FIGURE_NODE, CITATION_NODE, FOOTNOTE_NODE } from "../../src/core/api";
 import type { CitationStyleId } from "../../src/shared/citationStyles";
+import { FORMULA_VERSION } from "../../src/shared/formula";
 
 /*
  * One Note open in two tabs: each tab's editor keeps the Note's formatting in step, and closing one
@@ -199,5 +200,147 @@ describe("one Note in two tabs (#3943)", () => {
     expect(formatted?.clusters).toHaveLength(2);
     expect(formatted?.clusters[0]?.runs.map((r) => r.text).join("")).toBe("Kahneman 1979.");
     expect(formatted?.clusters[1]?.runs.map((r) => r.text).join("")).toBe("Kahneman 1979.");
+  });
+
+  test("in a note style, an ordinary calculated figure keeps short forms while a lost-Analysis figure formats Citations in full", async () => {
+    formatCitations.mockImplementation((request: CitationFormatRequest) =>
+      Promise.resolve({
+        form: "note",
+        clusters: request.clusters.map((_, index) => ({
+          runs: [{ text: index === 0 ? "Kahneman 1979." : "ibid." }],
+        })),
+        bibliography: [],
+      }),
+    );
+    const citeAttrs = (page: number) => ({
+      documentId: "doc-1",
+      documentName: "Paper",
+      contentHash: "h1",
+      quote: "Loss aversion.",
+      pageFrom: page,
+      pageTo: page,
+    });
+    const ordinaryFigure = {
+      type: CALCULATED_FIGURE_NODE,
+      attrs: {
+        id: "fig-ordinary",
+        analysisId: null,
+        figure: {
+          label: "Total",
+          formula: "a",
+          inputs: [
+            {
+              name: "a",
+              label: "A",
+              cell: null,
+              unitStatement: null,
+              number: {
+                chars: "42",
+                at: 0,
+                value: 42,
+                scale: 1,
+                scaleWord: null,
+                unit: { kind: "plain" },
+                decimals: 0,
+                approximate: false,
+                reading: null,
+              },
+              citation: {
+                passageId: "p-1",
+                documentId: "doc-1",
+                documentName: "Paper",
+                contentHash: "h1",
+                quote: "42",
+                check: "found",
+                checkReason: null,
+                pageFrom: 1,
+                pageTo: 1,
+                location: { kind: "page", from: 1, to: 1 },
+              },
+            },
+          ],
+          value: 42,
+          unit: { kind: "plain" },
+          approximate: false,
+          shown: "42",
+          show: { language: "en", as: null, decimals: null, scale: null },
+          literals: [],
+          engine: FORMULA_VERSION,
+          written: null,
+        },
+      },
+    };
+    const lostFigure = {
+      type: CALCULATED_FIGURE_NODE,
+      attrs: {
+        id: "fig-lost",
+        analysisId: "missing-analysis",
+        figure: {
+          label: "Total",
+          formula: "",
+          inputs: [],
+          value: 42,
+          unit: { kind: "plain" },
+          approximate: false,
+          shown: "42",
+          show: { language: "en", as: null, decimals: null, scale: null },
+          literals: [],
+          engine: FORMULA_VERSION,
+          written: null,
+          analysis: { analysis: 1, result: "total" },
+        },
+      },
+    };
+    const makeEditor = (figure: object) => {
+      const ed = new Editor({
+        element: globalThis.document.createElement("div"),
+        extensions: [...noteExtensions(), CitationClusters],
+        content: {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "First." },
+                { type: CITATION_NODE, attrs: citeAttrs(1) },
+              ],
+            },
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "Total " }, figure],
+            },
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Second." },
+                { type: CITATION_NODE, attrs: citeAttrs(2) },
+              ],
+            },
+          ],
+        },
+      });
+      editors.push(ed);
+      return ed;
+    };
+
+    await show([{ editor: makeEditor(ordinaryFigure), style: "oscola" }]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      formattingNow()
+        ?.formatted?.clusters[1]?.runs.map((r) => r.text)
+        .join(""),
+    ).toBe("ibid.");
+
+    await show([{ editor: makeEditor(lostFigure), style: "oscola" }]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      formattingNow()
+        ?.formatted?.clusters[1]?.runs.map((r) => r.text)
+        .join(""),
+    ).toBe("Kahneman 1979.");
   });
 });

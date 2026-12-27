@@ -1983,17 +1983,134 @@ test.each([false, true])(
   },
 );
 
-test("a calculated figure whose Analysis record is lost writes surrounding note-style Citations in full", async () => {
-  const { core, mind, client, prospect } = await setUp("en");
+test("an ordinary calculated figure with sources keeps short forms, while a lost-Analysis or withheld figure writes Citations in full", async () => {
+  const { core, mind, client, prospect, qian } = await setUp("en");
   await core.setMindCitationStyle(mind.id, "oscola");
-  const citeAt = (page: number) => ({
-    ...citation(prospect, { kind: "page", from: page, to: page }),
+  const citeAt = (doc: Document, page: number) => ({
+    ...citation(doc, { kind: "page", from: page, to: page }),
     attrs: {
-      ...citation(prospect, { kind: "page", from: page, to: page }).attrs,
+      ...citation(doc, { kind: "page", from: page, to: page }).attrs,
       pageFrom: page,
       pageTo: page,
     },
   });
+  const quote = "Scores are 49 and 50.";
+  const ordinaryFigure = (doc: Document): JSONContent => ({
+    type: CALCULATED_FIGURE_NODE,
+    attrs: {
+      id: randomUUID(),
+      analysisId: null,
+      figure: {
+        label: "Combined",
+        formula: "a + b",
+        inputs: [
+          {
+            name: "a",
+            label: "A",
+            cell: null,
+            unitStatement: null,
+            number: {
+              chars: "49",
+              at: quote.indexOf("49"),
+              value: 49,
+              scale: 1,
+              scaleWord: null,
+              unit: { kind: "plain" },
+              decimals: 0,
+              approximate: false,
+              reading: null,
+            },
+            citation: {
+              passageId: randomUUID(),
+              documentId: doc.id,
+              documentName: doc.name,
+              contentHash: doc.contentHash,
+              quote,
+              check: "found",
+              checkReason: null,
+              pageFrom: 1,
+              pageTo: 1,
+              location: { kind: "page", from: 1, to: 1 },
+            },
+          },
+          {
+            name: "b",
+            label: "B",
+            cell: null,
+            unitStatement: null,
+            number: {
+              chars: "50",
+              at: quote.indexOf("50"),
+              value: 50,
+              scale: 1,
+              scaleWord: null,
+              unit: { kind: "plain" },
+              decimals: 0,
+              approximate: false,
+              reading: null,
+            },
+            citation: {
+              passageId: randomUUID(),
+              documentId: doc.id,
+              documentName: doc.name,
+              contentHash: doc.contentHash,
+              quote,
+              check: "found",
+              checkReason: null,
+              pageFrom: 1,
+              pageTo: 1,
+              location: { kind: "page", from: 1, to: 1 },
+            },
+          },
+        ],
+        value: 99,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: "99",
+        show: { language: "en", as: null, decimals: null, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+      },
+    },
+  });
+
+  // 1. Ordinary calculated figure with sources is in the same CSL run, so ibid stays right.
+  writeMind(client, [
+    paragraph(text("First."), citeAt(prospect, 1)),
+    paragraph(text("Total "), ordinaryFigure(prospect), text(".")),
+    paragraph(text("Second."), citeAt(prospect, 2)),
+  ]);
+  await client.settled();
+  const ordinaryBytes = (await core.exportMind(mind.id, { format: "docx" })).data;
+  const ordinaryNotes = Object.values(
+    footnotesOf(part(unzip(ordinaryBytes), "word/footnotes.xml")),
+  );
+  expect(ordinaryNotes).toHaveLength(3);
+  expect(ordinaryNotes[2]).toMatch(/\bibid\b/i);
+
+  // 2. A withheld calculated figure behind a kept-inside Folder wall forces full form (no "(n 1)" or "ibid").
+  const wall = await core.createLibraryGroup({ name: "Private", description: "" });
+  await core.assignDocumentGroup(qian.id, wall.id);
+  await core.updateLibraryGroup(wall.id, {
+    name: "Private",
+    description: "",
+    keepInside: true,
+  });
+  writeMind(client, [
+    paragraph(text("First."), citeAt(prospect, 1)),
+    paragraph(text("Total "), ordinaryFigure(qian), text(".")),
+    paragraph(text("Second."), citeAt(prospect, 2)),
+  ]);
+  await client.settled();
+  const walledBytes = (await core.exportMind(mind.id, { format: "docx" })).data;
+  const walledNotes = Object.values(footnotesOf(part(unzip(walledBytes), "word/footnotes.xml")));
+  expect(walledNotes).toHaveLength(3);
+  expect(walledNotes[1]).toContain("Kept inside its Folder");
+  expect(walledNotes[2]).toContain("Daniel Kahneman");
+  expect(walledNotes[2]).not.toMatch(/\(n \d+\)|\bibid\b/i);
+
+  // 3. A calculated figure whose Analysis record is lost forces full form.
   const lostFigure: JSONContent = {
     type: CALCULATED_FIGURE_NODE,
     attrs: {
@@ -2016,20 +2133,20 @@ test("a calculated figure whose Analysis record is lost writes surrounding note-
     },
   };
   writeMind(client, [
-    paragraph(text("First."), citeAt(1)),
+    paragraph(text("First."), citeAt(prospect, 1)),
     paragraph(text("Total "), lostFigure, text(".")),
-    paragraph(text("Second."), citeAt(2)),
+    paragraph(text("Second."), citeAt(prospect, 2)),
   ]);
   await client.settled();
-  const bytes = (await core.exportMind(mind.id, { format: "docx" })).data;
-  const notes = Object.values(footnotesOf(part(unzip(bytes), "word/footnotes.xml")));
-  expect(notes).toHaveLength(3);
-  expect(notes[2]).toContain("Kahneman");
-  expect(notes[2]).not.toMatch(/\bibid\b/i);
+  const lostBytes = (await core.exportMind(mind.id, { format: "docx" })).data;
+  const lostNotes = Object.values(footnotesOf(part(unzip(lostBytes), "word/footnotes.xml")));
+  expect(lostNotes).toHaveLength(3);
+  expect(lostNotes[2]).toContain("Kahneman");
+  expect(lostNotes[2]).not.toMatch(/\bibid\b/i);
 });
 
 test("inserting a calculated figure before a kept restored Word Citation expands ibid in full", async () => {
-  const { core, mind, client, prospect } = await setUp("en");
+  const { core, mind, client, prospect, qian } = await setUp("en");
   await core.setMindCitationStyle(mind.id, "oscola");
   const citeAt = (page: number) => ({
     ...citation(prospect, { kind: "page", from: page, to: page }),
@@ -2079,9 +2196,9 @@ test("inserting a calculated figure before a kept restored Word Citation expands
             },
             citation: {
               passageId: randomUUID(),
-              documentId: prospect.id,
-              documentName: prospect.name,
-              contentHash: prospect.contentHash,
+              documentId: qian.id,
+              documentName: qian.name,
+              contentHash: qian.contentHash,
               quote,
               check: "found",
               checkReason: null,
@@ -2108,9 +2225,9 @@ test("inserting a calculated figure before a kept restored Word Citation expands
             },
             citation: {
               passageId: randomUUID(),
-              documentId: prospect.id,
-              documentName: prospect.name,
-              contentHash: prospect.contentHash,
+              documentId: qian.id,
+              documentName: qian.name,
+              contentHash: qian.contentHash,
               quote,
               check: "found",
               checkReason: null,

@@ -261,7 +261,7 @@ export function useCitationFormattingFor(
         clusters: gathered.map(({ works }) => ({ works })),
         language: textLanguage,
       };
-      const hasOtherNotes = docHasOtherNotes(editor.state.doc);
+      const hasOtherNotes = docHasOtherNotes(editor.state.doc, doc);
       // A record edited or a Document renamed since is a new request, though the Citations are as they were.
       const records = new Map(
         documents.map((document) => [

@@ -834,18 +834,16 @@ export function createLibrary(options: LibraryOptions) {
     // A paused (or removed) Linked folder's files are left alone, unless the User adds one.
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
     const identity = await identify(file.path);
-    if (
-      !explicit &&
-      file.owner &&
-      (await linkedAgain.keepsOutAlias(file.owner, file.path, hashed.contentHash, identity))
-    )
-      return undefined;
     const claimed = await claimExisting(file, hashed, identity, removed, twins, changes, explicit);
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
     if (claimed) {
       hashedAtMs.set(claimed.id, hashStartMs);
       if (claimed.restored) announceBack(changes);
       return claimed.id;
+    }
+    if (!explicit && file.owner) {
+      if (await linkedAgain.keepsOutAlias(file.owner, file.path, hashed.contentHash, identity))
+        return undefined;
     }
     // Checked just before writing, with nothing awaited in between: another task may have added it.
     const there = documentAt(file.path);
@@ -1186,6 +1184,7 @@ export function createLibrary(options: LibraryOptions) {
     if (closed) return;
     announceFolders();
     const batchHashStartMs = new Map<string, number>();
+    const isKeptOutAlias = linkedAgain.keptOutChecker();
     try {
       await processFreshInBatches(fresh, {
         write: (insert) => changes.write(() => db.transaction(insert)),
@@ -1200,11 +1199,6 @@ export function createLibrary(options: LibraryOptions) {
         clearUnreadable: nowRead,
         tryRelocate: async (file, hashed, identity) => {
           if (!ownerStillActive(file.owner) || documentAt(file.path)) return "skip";
-          if (
-            file.owner &&
-            (await linkedAgain.keepsOutAlias(file.owner, file.path, hashed.contentHash, identity))
-          )
-            return "skip";
           const claimed = await claimExisting(
             file,
             hashed,
@@ -1220,6 +1214,11 @@ export function createLibrary(options: LibraryOptions) {
             hashedAtMs.set(claimed.id, batchHashStartMs.get(file.path) ?? Date.now());
             return "relocated";
           }
+          if (
+            file.owner &&
+            (await isKeptOutAlias(file.owner, file.path, hashed.contentHash, identity))
+          )
+            return "skip";
           return "insert";
         },
         insertInTransaction: (file, hashed, identity) => {
@@ -1638,14 +1637,13 @@ export function createLibrary(options: LibraryOptions) {
     },
 
     /** The User says a Linked folder found with nothing in it is really empty. */
-    async reallyEmpty(idInput: unknown): Promise<LinkedFolder> {
+    reallyEmpty(idInput: unknown): LinkedFolder {
       const row = getRow(idInput);
       for (const id of reach.reallyEmpty(row.id)) hooks.announce(id);
       statuses.set(row.id, "scanning");
       announceFolders();
       request({ folders: [row.id] });
-      await idle();
-      return toLinkedFolder(folderRow(row.id) ?? row);
+      return toLinkedFolder(row);
     },
 
     setLayout(idInput: unknown, layout: unknown): LinkedFolder {

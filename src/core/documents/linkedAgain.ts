@@ -7,7 +7,13 @@
 
 import { earliestRestorable } from "../earliestRestorable";
 import type { Database } from "../storage";
-import { identityKey, isCaseOrFormAlias, rowIdentityKey, stillAtExactPath } from "./caseAlias";
+import {
+  foldPath,
+  identityKey,
+  isCaseOrFormAlias,
+  rowIdentityKey,
+  stillAtExactPath,
+} from "./caseAlias";
 import { type FileIdentity, isInside, pathIn, relativePath } from "./files";
 import { FILE_COLUMNS, type FileRow } from "./libraryTypes";
 
@@ -207,6 +213,29 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
       return latest !== undefined && latest.file_status !== WAITS_FOR_FILE;
     },
 
+    /** Latest User-deleted Document per relative path in `owner`, grouped by folded path. */
+    keptOutByFoldedPath(owner: Owner): ReadonlyMap<string, FileRow[]> {
+      const rows = db.all<FileRow>(
+        `SELECT ${FILE_COLUMNS} FROM documents
+         WHERE linked_folder_id = ? AND deleted_at IS NOT NULL AND relative_path IS NOT NULL
+         ORDER BY deleted_at DESC, rowid DESC`,
+        [owner.id],
+      );
+      const seenRel = new Set<string>();
+      const byFolded = new Map<string, FileRow[]>();
+      for (const row of rows) {
+        const oldRel = row.relative_path;
+        if (oldRel === null || seenRel.has(oldRel)) continue;
+        seenRel.add(oldRel);
+        if (row.file_status === WAITS_FOR_FILE) continue;
+        const key = foldPath(oldRel);
+        const list = byFolded.get(key);
+        if (list) list.push(row);
+        else byFolded.set(key, [row]);
+      }
+      return byFolded;
+    },
+
     /**
      * Whether `path` is the same User-deleted file renamed only in case or Unicode form
      * (so it stays out), while a different file or a sibling on a case-sensitive disk comes in.
@@ -216,39 +245,44 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
       path: string,
       contentHash: string,
       identity?: FileIdentity | null,
+      byFolded?: ReadonlyMap<string, FileRow[]>,
     ): Promise<boolean> {
       const rel = relativePath(owner.path, path);
+      const candidates = (byFolded ?? this.keptOutByFoldedPath(owner)).get(foldPath(rel));
+      if (!candidates) return false;
       const myKey = identityKey(identity);
-      const candidates =
-        myKey !== null && identity
-          ? db.all<FileRow>(
-              `SELECT ${FILE_COLUMNS} FROM documents
-               WHERE linked_folder_id = ? AND file_number = ? AND file_device = ?
-                 AND deleted_at IS NOT NULL AND relative_path IS NOT NULL AND relative_path <> ?
-               ORDER BY deleted_at DESC, rowid DESC`,
-              [owner.id, identity.number, identity.device, rel],
-            )
-          : db.all<FileRow>(
-              `SELECT ${FILE_COLUMNS} FROM documents
-               WHERE linked_folder_id = ? AND content_hash = ?
-                 AND deleted_at IS NOT NULL AND relative_path IS NOT NULL AND relative_path <> ?
-               ORDER BY deleted_at DESC, rowid DESC`,
-              [owner.id, contentHash, rel],
-            );
-      const checked = new Set<string>();
       for (const row of candidates) {
         const oldRel = row.relative_path;
-        if (oldRel === null || checked.has(oldRel)) continue;
-        checked.add(oldRel);
-        if (!isCaseOrFormAlias(oldRel, rel)) continue;
-        if (myKey !== null ? rowIdentityKey(row) !== myKey : rowIdentityKey(row) !== null) {
+        if (oldRel === null || !isCaseOrFormAlias(oldRel, rel)) continue;
+        if (
+          myKey !== null
+            ? rowIdentityKey(row) !== myKey
+            : rowIdentityKey(row) !== null || row.content_hash !== contentHash
+        ) {
           continue;
         }
         const oldPath = pathIn(owner.path, oldRel);
-        if (!this.keepsOut(owner, oldPath)) continue;
         if (!(await stillAtExactPath(oldPath, owner.path).catch(() => true))) return true;
       }
       return false;
+    },
+
+    /** Per-pass checker that loads each Linked folder's User-deleted rows once, keyed by folded path. */
+    keptOutChecker() {
+      const byFolder = new Map<string, ReadonlyMap<string, FileRow[]>>();
+      return (
+        owner: Owner,
+        path: string,
+        contentHash: string,
+        identity?: FileIdentity | null,
+      ): Promise<boolean> => {
+        let map = byFolder.get(owner.id);
+        if (!map) {
+          map = this.keptOutByFoldedPath(owner);
+          byFolder.set(owner.id, map);
+        }
+        return this.keepsOutAlias(owner, path, contentHash, identity, map);
+      };
     },
   };
 }
