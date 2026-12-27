@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
@@ -12,7 +12,12 @@ import { stopEditing } from "../../editWithAi";
 import { useT } from "../../i18n";
 import { assistantTabOf } from "../../layoutSlice";
 import { useWritingProperties } from "../../mindStyles";
-import { useActiveConversation } from "../../ownAiInNote";
+import {
+  useActiveConversation,
+  useColumnOpen,
+  useNoteAskShown,
+  useNoteColumns,
+} from "../../ownAiInNote";
 import { useReviewPanes, useRoomBeside } from "../../reviewPane";
 import { useAppStore } from "../../store";
 import { undoBandFor, useUndoPillBands } from "../../undoPill";
@@ -38,6 +43,7 @@ import { useVersionView } from "../versions/useVersions";
 import { VersionMoreMenu } from "../versions/VersionMoreMenu";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
+import { WindowColumnContext } from "./windowColumn";
 
 /**
  * A Mind's tab: its page, which holds only its text (#908), with the ⋯
@@ -73,6 +79,12 @@ export function MindTab({ mindId }: { mindId: string }) {
   const writing = useWritingProperties(mindId);
   const meetingFoot = useMeetingFootShown(mindId);
   const meetingSheetOpen = useSheetOpen(tabId, mindId);
+  const noteAskShown = useNoteAskShown(mindId);
+  const columnOpen = useColumnOpen();
+  const columnPlace = useNoteColumns((state) => state.place);
+  const columnSlot = useContext(WindowColumnContext).slot;
+  const askInFoot =
+    meetingFoot && noteAskShown && (columnPlace === "upward" || !columnOpen || columnSlot === null);
   const review = useReviewShown(mindId);
   // The finished change is said once (#3762): where the active conversation shows its Undo for
   // this Note, the page draws no line of that change's own.
@@ -253,6 +265,7 @@ export function MindTab({ mindId }: { mindId: string }) {
           <div
             ref={setFoot}
             data-page-foot=""
+            data-ask-in-foot={askInFoot ? "" : undefined}
             className={`note-ask-foot ${meetingFoot ? "note-ask-foot--meeting" : ""}`}
           >
             {isExample && (
@@ -261,7 +274,11 @@ export function MindTab({ mindId }: { mindId: string }) {
             {meetingFoot ? (
               <div className="mind-measure meeting-foot-row">
                 <MeetingFoot mindId={mind.id} />
-                <div ref={setAsk} className="meeting-foot-ask" />
+                <div
+                  ref={setAsk}
+                  data-expected={askInFoot ? "" : undefined}
+                  className="meeting-foot-ask"
+                />
               </div>
             ) : (
               <div ref={setAsk} className="mind-measure" />
@@ -295,7 +312,7 @@ function useScrollbarRoom(scroller: HTMLElement | null, foot: HTMLDivElement | n
   useLayoutEffect(() => {
     if (!scroller || !foot) return;
     const apply = (room: number) => {
-      const next = room > 0 ? `${room}px` : "";
+      const next = `${room}px`;
       if (foot.style.paddingRight !== next) foot.style.paddingRight = next;
     };
     const observer = new ResizeObserver((entries) => {
