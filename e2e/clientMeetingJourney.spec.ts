@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { openFirstNote } from "./all";
 import {
+  confirmFirstRecording,
   createDataFolder,
   dismissChatSetup,
   focusSettled,
@@ -99,8 +100,10 @@ test("Journey 4 — Client meeting (Chinese): fake microphone, live Transcript, 
       async () => {
         await pointAndClick(running.window, running.window.getByTestId("plus-menu"));
         await pointAndClick(running.window, running.window.getByTestId("plus-record-meeting"));
+        await confirmFirstRecording(running.window);
         const foot = running.window.getByTestId("meeting-foot");
         await expect(foot).toBeVisible({ timeout: 20_000 });
+        await expect(foot).toHaveAttribute("data-status", "recording");
 
         // Jot brief client meeting lines in Chinese while recording.
         const editor = frontMind(running.window).getByTestId("mind-editor");
@@ -114,11 +117,14 @@ test("Journey 4 — Client meeting (Chinese): fake microphone, live Transcript, 
         await pointAndClick(running.window, foot.getByTestId("meeting-foot-transcript"));
         const sheet = running.window.getByTestId("meeting-sheet");
         await expect(sheet).toBeVisible({ timeout: 15_000 });
-        const lines = sheet.getByTestId("meeting-transcript-line");
+        const lines = sheet.getByTestId("transcript-line");
         await expect.poll(async () => lines.count(), { timeout: 25_000 }).toBeGreaterThanOrEqual(2);
 
-        // Stop recording and verify the meeting is ready to fill in notes.
-        await pointAndClick(running.window, foot.getByTestId("meeting-stop"));
+        // Stop recording and close the Transcript sheet; verify notes are ready to fill in.
+        await pointAndClick(running.window, foot.getByTestId("meeting-foot-stop"));
+        await expect(foot).toHaveAttribute("data-status", "stopped", { timeout: 20_000 });
+        await pointAndClick(running.window, sheet.getByTestId("meeting-sheet-hide"));
+        await expect(sheet).toBeHidden();
         await expect(running.window.getByTestId("meeting-write-notes")).toBeVisible({
           timeout: 30_000,
         });

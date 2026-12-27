@@ -14,6 +14,7 @@ import { part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import { expectDocumentStatus, openFromAll } from "./all";
 import {
+  checkChanged,
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
@@ -21,6 +22,7 @@ import {
   interceptOpenDialog,
   launchApp,
   nameMind,
+  noteCheck,
   pointAndClick,
   removeDataFolder,
   runCommand,
@@ -258,7 +260,7 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
       }
 
       // Run Check on the draft.
-      const checkBtn = note.getByTestId("note-check");
+      const checkBtn = noteCheck(running.window);
       await expect(checkBtn).toHaveAttribute("data-state", "check");
       await pointAndClick(running.window, checkBtn);
       await expect(checkBtn).toHaveAttribute("data-state", "look", { timeout: 90_000 });
@@ -310,14 +312,13 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
       await expect(editor).not.toContainText("42 percent");
 
       // Re-check so all three draft sentences settle as Supported.
-      const checkBtn = note.getByTestId("note-check");
-      await pointAndClick(running.window, checkBtn);
-      const card = running.window.getByTestId("check-card");
-      if (await card.isVisible()) {
-        const checkAgain = card.getByRole("button", { name: /^Check/ });
-        if ((await checkAgain.count()) > 0) await pointAndClick(running.window, checkAgain.first());
+      const checkBtn = noteCheck(running.window);
+      if ((await checkBtn.getAttribute("data-state")) === "check") {
+        await pointAndClick(running.window, checkBtn);
+      } else {
+        await checkChanged(running.window);
       }
-      await expect(checkBtn).toHaveAttribute("data-state", "supported", { timeout: 90_000 });
+      await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 90_000 });
     });
 
     await timer.step(
