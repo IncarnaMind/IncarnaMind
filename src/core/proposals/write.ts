@@ -3870,7 +3870,7 @@ export function proposeAfter(
     return { proposals: [], droppedCitations: 0, notes: noNotes() };
   const { proposals, next } = proposalsOf(request, newId);
   const paragraphs = text
-    .replace(/\s*\[\^?\d+\]/g, "")
+    .replace(/[ \t]*\[[=^]?\d+\]/g, "")
     .split(/\n[ \t]*\n+/)
     .map((paragraph) => paragraph.trim())
     .filter((paragraph) => paragraph !== "");

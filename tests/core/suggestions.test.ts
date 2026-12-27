@@ -31,7 +31,7 @@ import {
 } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { mockEmbeddingModels, mockRerankingModels } from "../helpers/embeddingProviders";
-import { writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
 
 const TIDES = {
@@ -270,6 +270,127 @@ describe("suggestions as the User writes", () => {
         blockId: "guarded",
       });
       expect(inside.kind).toBe("suggestion");
+      await core.close();
+    },
+  );
+  test.each(["chip", "figure"] as const)(
+    "an open paragraph with an allowed %s still gets a suggestion while a kept-inside Folder exists, while walled, left-out, stale and missing-blockId requests are refused",
+    async (kind) => {
+      const model = suggestingModel(SPRING);
+      const { core, mind, client, documents } = await setUp(model);
+      const tides = documents.find((each) => each.name === "Tides");
+      const secret = documents.find((each) => each.name === "Bread");
+      if (!tides || !secret) throw new Error("missing Documents");
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      const allowedNode =
+        kind === "chip"
+          ? { type: "documentChip", attrs: { documentId: tides.id, name: tides.name } }
+          : calculatedFigureNode(
+              {
+                label: "Public tides",
+                formula: "a",
+                inputs: [
+                  {
+                    name: "a",
+                    label: "Public tides",
+                    citation: {
+                      passageId: "open",
+                      documentId: tides.id,
+                      documentName: tides.name,
+                      contentHash: tides.contentHash ?? "h",
+                      pageFrom: 1,
+                      pageTo: 1,
+                      location: { kind: "page" as const, from: 1, to: 1 },
+                      quote: "The Moon raises 2 bulges.",
+                      check: "found" as const,
+                      checkReason: null,
+                    },
+                    number: {
+                      chars: "2",
+                      at: 16,
+                      value: 2,
+                      scale: 1,
+                      scaleWord: null,
+                      unit: { kind: "plain" },
+                      decimals: 0,
+                      approximate: false,
+                      reading: null,
+                    },
+                    cell: null,
+                    unitStatement: null,
+                  },
+                ],
+                value: 2,
+                unit: { kind: "plain" },
+                approximate: false,
+                shown: "2",
+                show: { language: "en", as: "number", decimals: 0, scale: null },
+                literals: [],
+                engine: FORMULA_VERSION,
+                written: null,
+              },
+              "open-figure",
+            );
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: "allowed" },
+          content: [{ type: "text", text: ABOUT_TIDES }, allowedNode],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "guarded" },
+          content: [
+            { type: "text", text: ABOUT_TIDES },
+            { type: "documentChip", attrs: { documentId: secret.id, name: secret.name } },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "left-out", includeInContext: false },
+          content: [{ type: "text", text: ABOUT_TIDES }],
+        },
+      ]);
+      await client.settled();
+      const doc = readMind(client);
+      const textOfBlock = (id: string) => {
+        let found = "";
+        doc.forEach((node) => {
+          if (node.attrs.id === id) found = node.textContent;
+        });
+        return found;
+      };
+      const allowedText = textOfBlock("allowed");
+      expect(allowedText).toBe(ABOUT_TIDES);
+      const ok = await core.suggestNext({
+        ...requestFor(mind.id, allowedText),
+        blockId: "allowed",
+      });
+      expect(ok.kind).toBe("suggestion");
+      const callsAfterOk = suggestionCalls(model).length;
+      expect(callsAfterOk).toBe(1);
+      expect(
+        await core.suggestNext({
+          ...requestFor(mind.id, textOfBlock("guarded")),
+          blockId: "guarded",
+        }),
+      ).toEqual({ kind: "none" });
+      expect(
+        await core.suggestNext({
+          ...requestFor(mind.id, textOfBlock("left-out")),
+          blockId: "left-out",
+        }),
+      ).toEqual({ kind: "none" });
+      expect(
+        await core.suggestNext({
+          ...requestFor(mind.id, `${allowedText} stale`),
+          blockId: "allowed",
+        }),
+      ).toEqual({ kind: "none" });
+      expect(await core.suggestNext(requestFor(mind.id, allowedText))).toEqual({ kind: "none" });
+      expect(suggestionCalls(model)).toHaveLength(callsAfterOk);
       await core.close();
     },
   );
