@@ -538,9 +538,9 @@ export class DeckWalk {
     allowed.push(...[...touched].map((each) => new RegExp(`^${each}$`)));
     if (expected.notes) {
       const { slide, lines } = expected.notes;
-      const name = `ppt/notesSlides/notesSlide${slide}.xml`;
+      const name = notesPart(before, slide);
       allowed.push(
-        before.has(name)
+        name
           ? new RegExp(`^${name}$`)
           : new RegExp(
               `^(?:ppt/notes.*|ppt/theme/.*|ppt/slides/_rels/slide${slide}.xml.rels|ppt/presentation.xml|ppt/_rels/presentation.xml.rels|\\[Content_Types\\].xml)$`,
@@ -728,11 +728,16 @@ const blank = (): Line => ({ source: null, look: null, letters: [] });
 
 const sameShape = (one: Place, two: Place) => one.slide === two.slide && one.shape === two.shape;
 
-const notesAt = (parts: Parts, slide: number): Line[] => {
+const notesPart = (parts: Parts, slide: number): string | null => {
   const relations = xmlOf(parts, `ppt/slides/_rels/slide${slide}.xml.rels`);
   const target = /Target="\.\.\/(notesSlides\/[^"]*)"/.exec(relations)?.[1];
-  if (!target) return [];
-  const xml = xmlOf(parts, `ppt/${target}`);
+  return target ? `ppt/${target}` : null;
+};
+
+const notesAt = (parts: Parts, slide: number): Line[] => {
+  const part = notesPart(parts, slide);
+  if (!part) return [];
+  const xml = xmlOf(parts, part);
   const shape = /<p:cNvPr id="(\d+)"[^>]*>(?:(?!<\/p:sp>).)*?<p:ph type="body"/s.exec(
     xml.slice(xml.indexOf('name="Notes') - 20),
   )?.[1];
