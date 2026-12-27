@@ -45,7 +45,16 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollback";
-import { spanOf } from "./tableRows";
+import {
+  type ColumnPlace,
+  cellsInColumnsOf,
+  layoutGrid,
+  spanOf,
+  type TableGrid,
+} from "./tableRows";
+
+export { type ColumnPlace, cellsInColumnsOf, layoutGrid, type TableGrid };
+
 import { setTextOrigin } from "./textOrigins";
 
 export { followsOf };
@@ -279,6 +288,14 @@ function foundTargets(blocks: Y.XmlFragment): {
             child,
           );
           atom++;
+          if (child.nodeName === "tableCell" || child.nodeName === "tableHeader") {
+            for (const inner of child.toArray()) {
+              if (inner instanceof Y.XmlElement && inner.nodeName === "table") {
+                tables.push(inner);
+                visit(inner);
+              }
+            }
+          }
           continue;
         }
         if (child.nodeName === "table") tables.push(child);
@@ -336,93 +353,6 @@ export function keepingTablesDecidable<T>(
   return result;
 }
 
-/**
- * A table as its changes' decisions meet it: each row's own change, and each cell's, whether it
- * holds anything, and how many columns it spans (a merged cell more than one).
- */
-export type TableGrid = readonly {
-  ref: ProposalAttribute | null;
-  cells: readonly { ref: ProposalAttribute | null; filled: boolean; span: number }[];
-}[];
-
-/** A cell of a row the User added or pasted, in the place of a column a change takes out or puts in. */
-export interface ColumnPlace {
-  ref: ProposalAttribute;
-  row: number;
-  cell: number;
-  /** What takes it out with the column's own cells: an Accept of a column taken out, a Reject of one put in. */
-  on: "accept" | "reject";
-  filled: boolean;
-  /**
-   * For a merged cell, which of its columns is the place: the decision narrows it by that one,
-   * as deleting a column in the editor does, and it stays with its words. Null for a cell of its own.
-   */
-  within: number | null;
-}
-
-/**
- * The cells of rows the User added or pasted while a column's change waited that lie in the
- * place of that column's cells in the rows the change was made for, counted in columns, a merged
- * cell as the columns it spans. The decision that takes the column's cells out takes these out
- * too, or narrows a merged cell there, or the row is left a column wider with its values under
- * other headings (#3958). One the User filled makes the change out of date when an Accept would
- * take it out; one a Reject would take out is drawn with the column it goes with. Rows of another
- * width than the change's are left as they are.
- */
-export function cellsInColumnsOf(grid: TableGrid): {
-  places: ColumnPlace[];
-  outOfDate: Set<string>;
-} {
-  const widthOf = (row: TableGrid[number]) =>
-    row.cells.reduce((width, cell) => width + cell.span, 0);
-  const columns = new Map<
-    string,
-    { ref: ProposalAttribute; width: number; at: Map<number, "accept" | "reject"> }
-  >();
-  for (const row of grid) {
-    if (row.ref) continue;
-    const width = widthOf(row);
-    let column = 0;
-    for (const cell of row.cells) {
-      const at = column;
-      column += cell.span;
-      if (!cell.ref) continue;
-      const known = columns.get(cell.ref.id) ?? {
-        ref: cell.ref,
-        width,
-        at: new Map<number, "accept" | "reject">(),
-      };
-      if (known.width === width) known.at.set(at, cell.ref.kind === "delete" ? "accept" : "reject");
-      columns.set(cell.ref.id, known);
-    }
-  }
-  const places: ColumnPlace[] = [];
-  const outOfDate = new Set<string>();
-  for (const [rowAt, row] of grid.entries()) {
-    // A row another change takes out is still the User's till that change is decided.
-    if (row.ref?.kind === "insert") continue;
-    const marked = new Set(row.cells.flatMap((cell) => cell.ref?.id ?? []));
-    const starts: number[] = [];
-    let column = 0;
-    for (const cell of row.cells) {
-      starts.push(column);
-      column += cell.span;
-    }
-    for (const [id, { ref, width, at }] of columns) {
-      if (marked.has(id) || width !== column || row.ref?.id === id) continue;
-      for (const [place, on] of at) {
-        const cellAt = starts.findLastIndex((start) => start <= place);
-        const cell = row.cells[cellAt];
-        if (!cell) continue;
-        const within = cell.span > 1 ? place - (starts[cellAt] ?? 0) : null;
-        places.push({ ref, row: rowAt, cell: cellAt, on, filled: cell.filled, within });
-        if (on === "accept" && cell.filled && within === null) outOfDate.add(id);
-      }
-    }
-  }
-  return { places, outOfDate };
-}
-
 const elementsOf = (parent: Y.XmlElement) =>
   parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
 
@@ -436,6 +366,7 @@ export function gridOf(table: Y.XmlElement): TableGrid {
       ref: refOf(cell),
       filled: holdsContent(cell),
       span: spanOf(cell.getAttribute("colspan")),
+      rowspan: spanOf(cell.getAttribute("rowspan")),
     })),
   }));
 }

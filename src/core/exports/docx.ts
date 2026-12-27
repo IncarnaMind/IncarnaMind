@@ -72,6 +72,7 @@ import {
   type SurroundingText,
   stripNoteEndPeriod,
 } from "./footnoteCitations";
+import { cellChangeXml } from "./wordTableChanges";
 
 export {
   NEW_DOCUMENT_STYLE_IDS,
@@ -1118,6 +1119,9 @@ export class DocxWriter {
               pending: context.pending,
               typed: context.typed,
             });
+        const tracking = this.review
+          ? cellChangeXml(this.review, this.target.ids, each.cellChange)
+          : "";
         // A cell ends with a paragraph.
         rowXml += tableXml.docxTableCellXml(
           content.endsWith("</w:p>") ? content : `${content}<w:p/>`,
@@ -1126,6 +1130,7 @@ export class DocxWriter {
           each.colspan,
           each.header,
           merge,
+          tracking,
         );
         at += each.colspan;
       }
