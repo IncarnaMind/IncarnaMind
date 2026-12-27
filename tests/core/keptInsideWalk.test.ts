@@ -14,9 +14,6 @@ if (!(Number.isInteger(FIRST) && Number.isInteger(COUNT) && FIRST > 0 && COUNT >
 const seeds = Array.from({ length: COUNT }, (_, at) => FIRST + at);
 const TIMEOUT = 30_000 + COUNT * 10_000;
 
-// Temporary exception while mid-check wall toggle fix lands in parallel.
-const IN_FLIGHT_SURFACES = new Set(["mid-check-wall-on.model"]);
-
 describe("kept-inside Folders random walk", () => {
   beforeAll(async () => {
     await buildAgentShim();
@@ -27,10 +24,9 @@ describe("kept-inside Folders random walk", () => {
     const bad: string[] = [];
     for (const seed of seeds) {
       const { steps, leaks, reverseFaults } = await walkKeptInside(seed);
-      const unexpected = leaks.filter((l) => !IN_FLIGHT_SURFACES.has(l.surface));
-      if (unexpected.length > 0 || reverseFaults.length > 0) {
+      if (leaks.length > 0 || reverseFaults.length > 0) {
         const lines = [
-          ...unexpected.map(
+          ...leaks.map(
             (l) =>
               `LEAK [${l.step}] note=${l.note} surface=${l.surface} kind=${l.kind} source=${l.source} token=${l.token} :: ${l.excerpt}`,
           ),

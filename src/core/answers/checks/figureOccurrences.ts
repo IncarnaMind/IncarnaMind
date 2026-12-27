@@ -245,7 +245,7 @@ function tableHeaderRead(
   return read;
 }
 
-function tableContext(element: Y.XmlElement, layouts: TableLayouts) {
+export function tableContext(element: Y.XmlElement, layouts: TableLayouts) {
   if (isFootnote(element)) return null;
   let cell: unknown = element.parent;
   while (
@@ -556,10 +556,13 @@ function topBlockOf(node: Y.XmlElement): Y.XmlElement {
 }
 
 /** The heading above a Block, which says what the lines under it are about; none for one the User left out (ADR-0022). */
-export function headingAbove(node: Y.XmlElement): { heading?: string } {
+export function headingAbove(
+  node: Y.XmlElement,
+  omit?: ReadonlySet<Y.XmlElement>,
+): { heading?: string } {
   for (let at = topBlockOf(node).prevSibling; at; at = at.prevSibling)
     if (at instanceof Y.XmlElement && at.nodeName === "heading") {
-      const words = isLeftOut(at) ? "" : plainWords(at).trim();
+      const words = isLeftOut(at) || omit?.has(at) ? "" : plainWords(at).trim();
       return words ? { heading: words.slice(0, 200) } : {};
     }
   return {};
@@ -897,8 +900,8 @@ export function outsideTable(node: Y.XmlElement): Y.XmlElement {
  * Those lines as the Note reads, from its top: what a sentence of `node` is about, for a check of
  * a line that doesn't say it itself (#3332).
  */
-export function readAbove(node: Y.XmlElement): string[] {
-  return sectionsAbove(outsideTable(node), "", sectionsRead(true))
+export function readAbove(node: Y.XmlElement, omit?: ReadonlySet<Y.XmlElement>): string[] {
+  return sectionsAbove(outsideTable(node), "", sectionsRead(true, omit))
     .reverse()
     .flatMap(({ heading, lines }) => [
       ...(heading === undefined ? [] : [heading]),

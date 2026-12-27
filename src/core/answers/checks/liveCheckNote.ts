@@ -6,6 +6,7 @@ import { wallCheckText } from "./builtInWallText";
 import type { ClaimCheckDependencies, ClaimCheckRequest } from "./claimCheck";
 import { type OutsideWallGate, outsideWallOmit, walledDetailOfLine } from "./outsideWall";
 import { everySentence, recordPlaceOf } from "./sentences";
+import { textEndsWithOmit } from "./textEnds";
 
 export const mayHoldWithheld = perNote((blocks) => {
   const visit = (node: Y.XmlElement): boolean => {
@@ -44,12 +45,14 @@ export function liveNoteCheck(
     if (detail !== null) return { detail };
     const given = wallCheckText(sentence, titleOf(mindId), omit);
     const { textEnds: _ends, clauses: _clauses, about: _about, ...rest } = request;
+    const textEnds = request.textEnds ? textEndsWithOmit(blocks, omit.elements) : null;
     return {
       request: {
         ...rest,
         context: given.context,
         near: given.near,
         figures: given.figures,
+        ...(textEnds && { textEnds }),
       },
     };
   });

@@ -1,12 +1,29 @@
 import { isLeftOut } from "../../leftOut";
-import { givenLayouts, type TableLayouts } from "./figureOccurrences";
+import { givenLayouts, type TableLayouts, tableContext, wholeLayouts } from "./figureOccurrences";
 import { contextReader } from "./lineContext";
 import type { OutsideWallOmit } from "./outsideWall";
 import { walledDetailOfSpan } from "./outsideWall";
 import { readTextOf, sentenceSpansIn } from "./readText";
-import { checkText, type SelectedSentence, wordsOf } from "./sentences";
+import { checkText, claimTextOf, type SelectedSentence, wordsOf } from "./sentences";
 import { ownSectionUnitLines } from "./unitLinesAbove";
 import { createTableCache } from "./verifyTables";
+
+function figureContextAsGiven(
+  element: SelectedSentence["element"],
+  context: string,
+  layouts: TableLayouts,
+  safeWords: string,
+): string {
+  const original = tableContext(element, wholeLayouts())?.header;
+  const current = tableContext(element, layouts)?.header;
+  if (original === undefined && current === undefined) return context;
+  const words = !original
+    ? context
+    : context.startsWith(`${original}\n`)
+      ? context.slice(original.length + 1)
+      : safeWords;
+  return [current, words].filter(Boolean).join("\n");
+}
 
 export function wallCheckText(
   sentence: SelectedSentence,
@@ -15,11 +32,10 @@ export function wallCheckText(
   layouts?: TableLayouts,
 ): ReturnType<typeof checkText> {
   if (!omit) return checkText(sentence, layouts);
-  const raw = checkText(sentence, layouts ?? givenLayouts(omit.elements));
   const frame = contextReader(null, createTableCache(), title, undefined, omit)(sentence).frame;
   const read = readTextOf(sentence.element);
   const own = isLeftOut(sentence.element)
-    ? raw.claim
+    ? claimTextOf(sentence)
     : omit.elements.has(sentence.element)
       ? sentenceSpansIn(sentence.element, read)
           .filter(
@@ -35,16 +51,19 @@ export function wallCheckText(
           .filter(Boolean)
           .join(" ")
       : wordsOf(sentence.element);
-  const safeOwn = own || raw.claim;
+  const safeOwn = own || claimTextOf(sentence);
+  const given = layouts ?? givenLayouts(omit.elements);
+  const raw = checkText(sentence, given, omit.elements, safeOwn);
   const units = ownSectionUnitLines(sentence, true, undefined, omit).join("\n");
   const figures = raw.figures?.map((figure) => {
     const { unitLines: _oldUnits, ...rest } = figure;
     const record = rest.analysisRecord;
-    if (!record) return { ...rest, context: safeOwn, ...(units && { unitLines: units }) };
+    const context = figureContextAsGiven(sentence.element, rest.context, given, raw.claim);
+    if (!record) return { ...rest, context, ...(units && { unitLines: units }) };
     const { heading: _oldHeading, above: _oldAbove, ...safeRecord } = record;
     return {
       ...rest,
-      context: safeOwn,
+      context,
       analysisRecord: {
         ...safeRecord,
         ...(frame?.heading && { heading: frame.heading }),
@@ -54,8 +73,6 @@ export function wallCheckText(
   });
   return {
     ...raw,
-    context: [...Object.values(frame ?? {}), safeOwn].filter(Boolean).join("\n\n"),
-    near: [frame?.heading, safeOwn].filter(Boolean).join("\n\n"),
     ...(figures && { figures }),
   };
 }

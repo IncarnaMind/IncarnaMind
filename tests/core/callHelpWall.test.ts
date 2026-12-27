@@ -139,7 +139,7 @@ test.each([
         const transcript = (await core.listDocuments()).find(
           (item) => item.id === current?.transcript?.documentId,
         );
-        expect(transcript?.name).toContain(doc.name);
+        expect(transcript?.name).toContain(inside ? doc.name : "Kept inside its Folder");
       }
       const result = await core.askMeetingQuestion({ meetingId: meeting.id, text: "What next?" });
       if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);

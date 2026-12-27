@@ -12,7 +12,13 @@ import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { DATABASE_FILE } from "../../src/core";
 import type { Pictures } from "../../src/core/adapters";
-import { checkedSentences, everySentence } from "../../src/core/answers/checks/sentences";
+import { wallCheckText } from "../../src/core/answers/checks/builtInWallText";
+import { outsideWallOmit } from "../../src/core/answers/checks/outsideWall";
+import {
+  checkedSentences,
+  checkText,
+  everySentence,
+} from "../../src/core/answers/checks/sentences";
 import {
   ALL_SHARED_ID,
   ANALYSIS_TABLE_ATTRIBUTE,
@@ -3122,6 +3128,337 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
           expect(JSON.stringify(sent)).not.toContain("987654");
           expect(JSON.stringify(sent)).not.toContain("987,654");
           expect(JSON.stringify(sent)).not.toContain(secret.name);
+        }
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it.each(["app", "app-with-wall", "connected"] as const)(
+    "does not send an earlier unit sentence from a left-out paragraph (%s)",
+    async (route) => {
+      const calls: ModelCall[] = [];
+      const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld(
+        "en",
+        route !== "connected",
+        calls,
+      );
+      try {
+        const blockId = randomUUID();
+        const hidden = "All amounts below are in USD thousands.";
+        const chosen = "Revenue was 12.";
+        const prefix = `${hidden} `;
+        const note = await writeNote("Left-out units", [
+          paragraph(text("All amounts are in euros.")),
+          {
+            type: "paragraph",
+            attrs: { id: blockId, [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+            content: [text(prefix + chosen)],
+          },
+          ...(route === "app" ? [] : [paragraph(text("Private "), chip(secret.id, secret.name))]),
+        ]);
+        if (route !== "app") await wallSecret();
+        if (route === "connected") {
+          await runAs(pairing.id, note.mind.id, async (agent) => {
+            const response = JSON.stringify(
+              await agent.callTool({
+                name: "check_mind_yourself",
+                arguments: { mindId: note.mind.id, only: [chosen] },
+              }),
+            );
+            expect(response).toContain(chosen);
+            expect(response).toContain("All amounts are in euros.");
+            expect(response).not.toContain(hidden);
+          });
+        } else {
+          calls.length = 0;
+          await core.checkSentences({
+            requestId: randomUUID(),
+            mindId: note.mind.id,
+            action: "check-against-documents",
+            allDocuments: true,
+            from: { blockId, offset: prefix.length },
+            to: { blockId, offset: prefix.length + chosen.length },
+          });
+          expect(calls.length).toBeGreaterThan(0);
+          expect(JSON.stringify(calls)).toContain(chosen);
+          expect(JSON.stringify(calls)).toContain("All amounts are in euros.");
+          expect(JSON.stringify(calls)).not.toContain(hidden);
+        }
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it.each(["app", "connected"] as const)(
+    "does not send a question from the left-out paragraph beside its chosen answer (%s)",
+    async (route) => {
+      const calls: ModelCall[] = [];
+      const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld(
+        "en",
+        route === "app",
+        calls,
+      );
+      try {
+        const blockId = randomUUID();
+        const hidden = "What is the private total?";
+        const prefix = `${hidden} `;
+        const chosen = "12.";
+        const note = await writeNote("Left-out question", [
+          {
+            type: "paragraph",
+            attrs: { id: blockId, [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+            content: [text(prefix + chosen)],
+          },
+          paragraph(text("Other "), chip(secret.id, secret.name)),
+        ]);
+        await wallSecret();
+        if (route === "connected") {
+          await runAs(pairing.id, note.mind.id, async (agent) => {
+            const response = JSON.stringify(
+              await agent.callTool({
+                name: "check_mind_yourself",
+                arguments: { mindId: note.mind.id, only: [chosen] },
+              }),
+            );
+            expect(response).toContain(chosen);
+            expect(response).not.toContain(hidden);
+          });
+        } else {
+          calls.length = 0;
+          await core.checkSentences({
+            requestId: randomUUID(),
+            mindId: note.mind.id,
+            action: "check-against-documents",
+            from: { blockId, offset: prefix.length },
+            to: { blockId, offset: prefix.length + chosen.length },
+          });
+          expect(calls.length).toBeGreaterThan(0);
+          expect(JSON.stringify(calls)).not.toContain(hidden);
+        }
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it.each(["table", "figure", "footnote", "paragraph"] as const)(
+    "keeps the whole open %s request the same beside a walled item",
+    async (kind) => {
+      const target =
+        kind === "table"
+          ? "12"
+          : kind === "figure"
+            ? "Revenue was 12."
+            : kind === "footnote"
+              ? "The count was 12."
+              : "The harbour held 12 ships.";
+      const calls: ModelCall[] = [];
+      const plans = {
+        [target]: { verdict: "unsupported" as const },
+        "North — 12": { verdict: "unsupported" as const },
+      };
+      const { core, secret, open, writeNote, wallSecret } = await createAgentWorld(
+        "en",
+        true,
+        calls,
+        plans,
+      );
+      try {
+        const blockId = randomUUID();
+        const line = {
+          type: "paragraph",
+          attrs: { id: blockId },
+          content:
+            kind === "figure"
+              ? [text("Revenue was "), figureFrom(open, "12", 12, "open-figure"), text(".")]
+              : [text(target)],
+        };
+        const contents: JSONContent[] =
+          kind === "table" || kind === "figure"
+            ? [
+                {
+                  type: "table",
+                  attrs: { id: randomUUID() },
+                  content: [
+                    {
+                      type: "tableRow",
+                      content: [
+                        { type: "tableHeader", content: [paragraph(text("Berth"))] },
+                        { type: "tableHeader", content: [paragraph(text("Ships"))] },
+                      ],
+                    },
+                    {
+                      type: "tableRow",
+                      content: [
+                        { type: "tableCell", content: [paragraph(text("North"))] },
+                        { type: "tableCell", content: [line] },
+                      ],
+                    },
+                  ],
+                },
+              ]
+            : kind === "footnote"
+              ? [
+                  paragraph(text("The pier was measured."), {
+                    type: FOOTNOTE_NODE,
+                    attrs: { id: blockId },
+                    content: [text(target)],
+                  }),
+                ]
+              : [line];
+        const note = await writeNote("Open context", contents);
+        await wallSecret();
+        const selected = () => {
+          const sentence = everySentence(note.client.blocks).find(
+            (each) => each.blockId === blockId,
+          );
+          if (!sentence) throw new Error("Sentence missing");
+          return sentence;
+        };
+        const figureContext =
+          kind === "figure" ? checkText(selected()).figures?.[0]?.context : null;
+        const request = async () => {
+          calls.length = 0;
+          await core.checkMind({
+            requestId: randomUUID(),
+            mindId: note.mind.id,
+            mode: "all",
+            allDocuments: true,
+          });
+          const call = calls.find((each) => isCheckRun(each) && each.prompt.includes(target));
+          if (!call) throw new Error(`No check request for ${target}`);
+          return {
+            system: call.system,
+            prompt: call.prompt,
+            tools: call.tools,
+            json: call.json,
+            results: call.results,
+            options: JSON.parse(JSON.stringify(call.options)) as unknown,
+          };
+        };
+        const without = await request();
+        writeMind(note.client, [
+          ...contents,
+          paragraph(text("Other "), chip(secret.id, secret.name)),
+        ]);
+        await note.client.settled();
+        const withWall = await request();
+        if (kind === "figure") {
+          expect(figureContext).toContain("Ships");
+          const gate = createWallGate({
+            documents: [secret, open],
+            hasWall: true,
+            keptInside: (id) => (id === secret.id ? "Vault" : null),
+          });
+          const omit = outsideWallOmit(note.client.blocks, gate);
+          expect(omit).toBeTruthy();
+          expect(
+            wallCheckText(selected(), "Open context", omit ?? undefined).figures?.[0]?.context,
+          ).toBe(figureContext);
+        }
+        if (kind === "table" || kind === "figure") {
+          expect(without.prompt).toContain("North");
+          expect(without.prompt).toContain("Ships");
+        }
+        if (kind === "footnote") expect(without.prompt).toContain("The pier was measured.");
+        expect(withWall).toEqual(without);
+        expect(JSON.stringify(withWall)).not.toContain(secret.name);
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it.each(["plain", "figure"] as const)(
+    "leaves a walled table label out while keeping the open labels (%s)",
+    async (kind) => {
+      const calls: ModelCall[] = [];
+      const { core, secret, open, writeNote, wallSecret } = await createAgentWorld(
+        "en",
+        true,
+        calls,
+      );
+      try {
+        const blockId = randomUUID();
+        const note = await writeNote("Open table", [
+          {
+            type: "table",
+            attrs: { id: randomUUID() },
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  { type: "tableHeader", content: [paragraph(text("Berth"))] },
+                  {
+                    type: "tableHeader",
+                    content: [
+                      {
+                        type: "paragraph",
+                        attrs: { id: randomUUID(), [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+                        content: [text("Unshared header")],
+                      },
+                      paragraph(text("Private "), chip(secret.id, secret.name)),
+                    ],
+                  },
+                ],
+              },
+              {
+                type: "tableRow",
+                content: [
+                  { type: "tableCell", content: [paragraph(text("North"))] },
+                  {
+                    type: "tableCell",
+                    content: [
+                      {
+                        type: "paragraph",
+                        attrs: { id: blockId },
+                        content:
+                          kind === "figure"
+                            ? [text("Revenue was "), figureFrom(open, "12", 12), text(".")]
+                            : [text("12")],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ]);
+        await wallSecret();
+        const words = plainOf(note.client, blockId);
+        calls.length = 0;
+        await core.checkSentences({
+          requestId: randomUUID(),
+          mindId: note.mind.id,
+          action: "check-against-documents",
+          from: { blockId, offset: 0 },
+          to: { blockId, offset: words.length },
+        });
+        expect(calls.length).toBeGreaterThan(0);
+        const sent = JSON.stringify(calls);
+        expect(sent).toContain("North");
+        expect(sent).not.toContain(secret.name);
+        expect(sent).not.toContain("Unshared header");
+        expect(sent).not.toContain("987654");
+        if (kind === "figure") {
+          const sentence = everySentence(note.client.blocks).find(
+            (each) => each.blockId === blockId,
+          );
+          if (!sentence) throw new Error("Sentence missing");
+          const gate = createWallGate({
+            documents: [secret, open],
+            hasWall: true,
+            keptInside: (id) => (id === secret.id ? "Vault" : null),
+          });
+          const omit = outsideWallOmit(note.client.blocks, gate);
+          const context = wallCheckText(sentence, "Open table", omit ?? undefined).figures?.[0]
+            ?.context;
+          expect(context).toContain("North");
+          expect(context).not.toContain(secret.name);
+          expect(context).not.toContain("Unshared header");
         }
       } finally {
         await core.close();
