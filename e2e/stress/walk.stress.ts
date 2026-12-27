@@ -1202,6 +1202,8 @@ class Walk {
           line.includes("agents.ownAiConversation.ended problem=read-only") &&
           this.pressed.has("agent-propose input")
         ) &&
+        // The AI tried to overwrite words the User typed in the Note, so the app kept the User's words.
+        !line.includes("agents.ownAiConversation.ended problem=kept-yours") &&
         // The call's floating panel asks for something just as it goes with the call.
         !(line.includes("Refused a call from an unknown page") && this.lately(/-stop\b/)) &&
         !(

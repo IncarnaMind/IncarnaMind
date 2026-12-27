@@ -10148,10 +10148,14 @@
       flex: none;
     }
     & > .meta-part:has(> .claim-source-name) {
-      flex: 0 1 auto;
+      flex: 0 1000 auto;
     }
     & > .meta-part:has(> .claim-source-folder) {
       max-width: 40%;
+    }
+    & > .meta-part:has(> .claim-source-place--text) {
+      flex: 0 1 auto;
+      max-width: 60%;
     }
     .claim-card-cited {
       display: inline-flex;
@@ -10171,9 +10175,16 @@
     text-overflow: ellipsis;
   }
   .claim-source-place {
-    display: inline-flex;
+    display: flex;
     align-items: baseline;
     gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .claim-source-place-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   /* A quote and its source line act as one press target that opens the source (#4933). */
   .claim-quote-target {
