@@ -22,7 +22,6 @@ import { chosenSeries } from "../../shared/charts";
 import { citedSpeakers, type LiveDocument, shownDocumentName } from "../../shared/citations";
 import { withFigureText } from "../../shared/figureMarkers";
 import { citationLocation, englishLocation } from "../../shared/locations";
-import { wordFileOf } from "../../shared/wordFiles";
 import type { MarkedCitation, MarkedFigure } from "../api";
 import {
   type Block,
@@ -30,16 +29,21 @@ import {
   type Inline,
   type Marks,
   NO_MARKS,
-  type ReadOptions,
   type ReviewReading,
   readBlock,
   readBlocks,
   type TableCell,
   tableLayout,
-  theirChangesReading,
 } from "../mindText";
 import { changedContent, changeSpans, type ShownChange } from "../shownChanges";
+import { changeWords, notAMark } from "./contextChanges";
 import type { ContextCitations } from "./contextCitations";
+import {
+  type ContextWall,
+  contextReadOptions,
+  gatedContextBlocks,
+  withheldContextCitation,
+} from "./contextWall";
 import { markedText } from "./markedText";
 
 /** The live Documents a Citation's name is looked up in; null: not known, so names stay as cited. */
@@ -55,6 +59,7 @@ interface Naming {
   missingNumber?: string | undefined;
   /** Without what the User left out of what an AI is given (ADR-0022): an Answer's fingerprint reads all. */
   isGiven?: boolean;
+  wall?: ContextWall;
 }
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : null);
@@ -65,7 +70,12 @@ const textOf = (value: unknown) => (typeof value === "string" ? value : null);
  * earlier Answers. It names the Document as it is named now. One without a
  * Document's name is not shown.
  */
-function citationSource(attributes: Record<string, unknown>, { documents, ids }: Naming): Footnote {
+function citationSource(
+  attributes: Record<string, unknown>,
+  { documents, ids, wall }: Naming,
+): Footnote {
+  const withheld = withheldContextCitation(attributes, wall);
+  if (withheld) return withheld;
   const cited = {
     documentId: textOf(attributes.documentId),
     contentHash: textOf(attributes.contentHash),
@@ -124,30 +134,6 @@ export function answerMarkdown(
     .trim();
 }
 
-/** Questions are read too, as the User's words; the space before a Citation stays. */
-const readOptions = (naming: Naming): ReadOptions => ({
-  includeQuestions: true,
-  footnote: (attributes) => citationSource(attributes, naming),
-  trimBeforeCitation: false,
-  ...(naming.missingNumber && { missingNumber: naming.missingNumber }),
-  ...(naming.isGiven && { leftOutText: () => "" }),
-});
-
-/**
- * How an element is read: with the changes `review` reads as changes, else, in a Mind
- * imported from a Word file, with someone's changes as changes.
- */
-function readingOf(
-  element: Y.XmlElement,
-  naming: Naming,
-  review: ReviewReading | undefined,
-): ReadOptions {
-  const { doc } = element;
-  const options = readOptions(naming);
-  if (review) return { ...options, review };
-  return doc && wordFileOf(doc) ? { ...options, review: theirChangesReading(doc) } : options;
-}
-
 /**
  * A Block (or any element) as Markdown, e.g. for Question context. Its Citations name their
  * Documents as `documents` names them now. An Answer's fingerprint (`contentHash`) gives none
@@ -161,9 +147,20 @@ export function elementMarkdown(
   ids?: ContextCitations,
   missingNumber?: string,
   isGiven = false,
+  wall?: ContextWall,
 ): string {
-  const naming = { documents, ids, missingNumber, isGiven };
-  return blocksMarkdown(readBlock(element, readingOf(element, naming, review)), naming).trim();
+  const naming = { documents, ids, missingNumber, isGiven, wall };
+  return blocksMarkdown(
+    gatedContextBlocks(
+      readBlock(
+        element,
+        contextReadOptions(element, naming, review, (attrs) => citationSource(attrs, naming)),
+      ),
+      element,
+      wall,
+    ),
+    naming,
+  ).trim();
 }
 
 /** An element's content as Markdown: its child Blocks separated by blank lines. */
@@ -173,9 +170,20 @@ export function contentMarkdownOf(
   review?: ReviewReading,
   ids?: ContextCitations,
   missingNumber?: string,
+  wall?: ContextWall,
 ): string {
-  const naming = { documents, ids, missingNumber };
-  return blocksMarkdown(readBlocks(element, readingOf(element, naming, review)), naming).trim();
+  const naming = { documents, ids, missingNumber, wall };
+  return blocksMarkdown(
+    gatedContextBlocks(
+      readBlocks(
+        element,
+        contextReadOptions(element, naming, review, (attrs) => citationSource(attrs, naming)),
+      ),
+      element,
+      wall,
+    ),
+    naming,
+  ).trim();
 }
 
 function blocksMarkdown(blocks: readonly Block[], naming: Naming): string {
@@ -360,28 +368,6 @@ function inlineMarkdown(content: readonly Inline[]): string {
       return change ? `[${changeWords(change)}: ${text}]` : text;
     })
     .join("");
-}
-
-/** Text that reads like a change's mark, escaped: only the reader writes "[deleted by …" or "[waiting change". */
-const notAMark = (text: string) =>
-  text.replace(/\[(?=\s*(?:(?:inserted|deleted) by\b|waiting change\b))/gi, "\\[");
-
-/** The longest author name a change's mark shows: the file says what it likes. */
-const AUTHOR_LENGTH = 80;
-
-/**
- * Who made a change and when, for the model: "deleted by Priya Nair, 2026-10-02"; one of
- * IncarnaMind's own, which names no one, as waiting: "waiting change, adds".
- */
-function changeWords({ kind, pending }: ShownChange): string {
-  if (pending.by === undefined) return `waiting change, ${kind === "insert" ? "adds" : "removes"}`;
-  const day = /^\d{4}-\d{2}-\d{2}/.exec(pending.at ?? "")?.[0];
-  // A name can't close the mark, or open another.
-  const author = (pending.by ?? "")
-    .replace(/[[\]\r\n]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return `${kind === "insert" ? "inserted" : "deleted"} by ${author.slice(0, AUTHOR_LENGTH) || "someone"}${day ? `, ${day}` : ""}`;
 }
 
 function inlineText(inline: Inline): string {

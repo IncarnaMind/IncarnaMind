@@ -36,6 +36,7 @@ import type { RunPicture } from "../runs/engine";
 import { contentMarkdown, textAttribute, toMarkdown } from "./blocks";
 import type { ContextCitations } from "./contextCitations";
 import { answerMarkdown } from "./contextText";
+import type { ContextWall } from "./contextWall";
 import type { AnswerMessage } from "./engine";
 import { askedAbout, CALL_TAGS, onScreenLine } from "./prompt";
 import {
@@ -181,19 +182,20 @@ function pieceOf(
   review?: ReviewReading,
   ids?: ContextCitations,
   missingNumber?: string,
+  wall?: ContextWall,
 ): Piece | null {
   if (block.nodeName === QUESTION_BLOCK) {
-    const text = toMarkdown(block, documents, review, ids, missingNumber);
+    const text = toMarkdown(block, documents, review, ids, missingNumber, false, wall);
     return text ? { role: "user", text } : null;
   }
   if (block.nodeName === ANSWER_BLOCK) {
     if (textAttribute(block, "status") === "failed") return null;
-    const text = contentMarkdown(block, documents, review, ids, missingNumber);
+    const text = contentMarkdown(block, documents, review, ids, missingNumber, wall);
     return text ? { role: "assistant", text } : null;
   }
   // A Note.
   if (leftOut(block)) return null;
-  const text = toMarkdown(block, documents, review, ids, missingNumber, true);
+  const text = toMarkdown(block, documents, review, ids, missingNumber, true, wall);
   return text ? { role: "user", text } : null;
 }
 
@@ -348,6 +350,7 @@ export function readMind(
   applied: ReadonlySet<string> = new Set(),
   /** The words the mark where a figure couldn't be calculated reads as (#2577). */
   missingNumber?: string,
+  wall?: ContextWall,
 ): MindReading {
   const recordedOrigins = blocks.doc?.getMap<unknown>(MIND_TEXT_ORIGINS_FIELD);
   const recorded = recordedOrigins && recordedOrigins.size > 0 ? recordedOrigins : null;
@@ -361,7 +364,7 @@ export function readMind(
   const review = reviewReading(blocks, applied);
   for (const block of blocks.toArray()) {
     if (!(block instanceof Y.XmlElement)) continue;
-    const piece = pieceOf(block, documents, review, ids, missingNumber);
+    const piece = pieceOf(block, documents, review, ids, missingNumber, wall);
     const id = textAttribute(block, BLOCK_ID_ATTRIBUTE);
     if (id) {
       byId.set(id, {

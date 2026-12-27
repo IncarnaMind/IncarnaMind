@@ -24,6 +24,7 @@ export function setupMeetingFill(ctx: Stage25) {
     late,
     meetingWriteupTemplate,
     meetings,
+    minds,
     modelInUseIn,
     notesReady,
     ownModelIn,
@@ -43,6 +44,7 @@ export function setupMeetingFill(ctx: Stage25) {
   // After Stop, the notes filled in from the Transcript (#142), on the Answers route.
   const meetingFill = createMeetingFill({
     localOnly: () => embedding.localOnly(),
+    noteTitle: (mindId) => minds.locate(mindId),
     wallGateFor: (mindId) =>
       outsideWallGateFor(mindId, {
         documents,
