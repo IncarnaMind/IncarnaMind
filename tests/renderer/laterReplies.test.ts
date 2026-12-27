@@ -135,6 +135,171 @@ const meeting = (microphonePausedAtMs: number | null, status = "recording"): Mee
   }) as unknown as Meeting;
 
 describe("Meetings", () => {
+  test("a started Meeting opens when its list of AIs never answers", async () => {
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const agents = Promise.withResolvers<unknown[]>();
+    const open = vi.fn(async () => undefined);
+    const ready = {
+      id: "new-meeting",
+      mindId: "new-note",
+      status: "ready",
+      systemAudio: false,
+    } as Meeting;
+    const recording = { ...ready, status: "recording" } as Meeting;
+    useAppStore.setState({
+      layout: null,
+      settings: { meetingAudio: "microphone", device: { meetingNoticeAccepted: true } },
+      minds: [],
+      changeLayout: open,
+    } as never);
+    useMeetings.setState({ meetings: [], problems: {}, starting: {} });
+    method("createMeeting").mockResolvedValue(ready);
+    method("startMeeting").mockResolvedValue(recording);
+    method("listAgentsToAsk").mockReturnValue(agents.promise);
+    method("listNoteAgents").mockResolvedValue([]);
+    const making = useMeetings.getState().record();
+    await vi.waitFor(() => expect(method("startMeeting")).toHaveBeenCalledOnce());
+    await making;
+    expect(useMeetings.getState().meetings.find((each) => each.id === ready.id)?.status).toBe(
+      "recording",
+    );
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  test("a Meeting waits for a quickly answered AI list before opening", async () => {
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const agents = Promise.withResolvers<unknown[]>();
+    const open = vi.fn(async () => undefined);
+    const ready = {
+      id: "quick-meeting",
+      mindId: "quick-note",
+      status: "ready",
+      systemAudio: false,
+    } as Meeting;
+    useAppStore.setState({
+      layout: null,
+      settings: { meetingAudio: "microphone", device: { meetingNoticeAccepted: true } },
+      minds: [],
+      changeLayout: open,
+    } as never);
+    useMeetings.setState({ meetings: [], problems: {}, starting: {} });
+    method("createMeeting").mockResolvedValue(ready);
+    method("startMeeting").mockResolvedValue({ ...ready, status: "recording" });
+    method("listAgentsToAsk").mockReturnValue(agents.promise);
+    method("listNoteAgents").mockResolvedValue([]);
+    const making = useMeetings.getState().record();
+    await settle();
+    expect(open).not.toHaveBeenCalled();
+    agents.resolve([]);
+    await making;
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  test("a Meeting opens and reports a failed AI list", async () => {
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const failure = new Error("AI list failed");
+    const reportError = vi.fn();
+    const open = vi.fn(async () => undefined);
+    const ready = {
+      id: "failed-meeting",
+      mindId: "failed-note",
+      status: "ready",
+      systemAudio: false,
+    } as Meeting;
+    useAppStore.setState({
+      layout: null,
+      settings: { meetingAudio: "microphone", device: { meetingNoticeAccepted: true } },
+      minds: [],
+      changeLayout: open,
+      reportError,
+    } as never);
+    useMeetings.setState({ meetings: [], problems: {}, starting: {} });
+    method("createMeeting").mockResolvedValue(ready);
+    method("startMeeting").mockResolvedValue({ ...ready, status: "recording" });
+    method("listAgentsToAsk").mockRejectedValue(failure);
+    method("listNoteAgents").mockResolvedValue([]);
+    await useMeetings.getState().record();
+    expect(reportError).toHaveBeenCalledWith(failure);
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  test("a new Meeting opens in front in its original group when the User moved on", async () => {
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const created = Promise.withResolvers<Meeting>();
+    const open = vi.fn(async () => undefined);
+    const layout = {
+      groups: [
+        { id: "g1", tabs: [], activeTabId: null, width: 0.5 },
+        { id: "g2", tabs: [], activeTabId: null, width: 0.5 },
+      ],
+      focusedGroupId: "g1",
+      reopenable: 0,
+      conversationId: null,
+      assistant: { kind: "closed" },
+    };
+    useAppStore.setState({
+      layout,
+      settings: { meetingAudio: "microphone", device: { meetingNoticeAccepted: true } },
+      minds: [],
+      changeLayout: open,
+    } as never);
+    useMeetings.setState({ meetings: [], problems: {}, starting: {} });
+    method("createMeeting").mockReturnValue(created.promise);
+    method("startMeeting").mockResolvedValue({
+      id: "later-meeting",
+      mindId: "later-note",
+      status: "recording",
+      systemAudio: false,
+    });
+    method("listAgentsToAsk").mockResolvedValue([]);
+    method("listNoteAgents").mockResolvedValue([]);
+    const making = useMeetings.getState().record();
+    useAppStore.setState({ layout: { ...layout, focusedGroupId: "g2" } } as never);
+    created.resolve({
+      id: "later-meeting",
+      mindId: "later-note",
+      status: "ready",
+      systemAudio: false,
+    } as Meeting);
+    await making;
+    expect(open).toHaveBeenCalledWith({
+      type: "open",
+      item: { kind: "mind", mindId: "later-note" },
+      where: { in: "group", groupId: "g1" },
+    });
+    expect(useMeetings.getState().meetings[0]?.status).toBe("recording");
+    expect(useAppStore.getState().bodyToFocus).toBeNull();
+  });
+
+  test("a recording voice memo opens when its list of AIs never answers", async () => {
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const agents = Promise.withResolvers<unknown[]>();
+    const open = vi.fn(async () => undefined);
+    useAppStore.setState({
+      layout: null,
+      settings: { meetingAudio: "microphone" },
+      minds: [],
+      changeLayout: open,
+    } as never);
+    useMeetings.setState({ meetings: [], problems: {}, starting: {} });
+    method("recordMemo").mockResolvedValue({
+      id: "memo-meeting",
+      mindId: "memo-note",
+      status: "recording",
+    });
+    method("listAgentsToAsk").mockReturnValue(agents.promise);
+    method("listNoteAgents").mockResolvedValue([]);
+    const making = useMeetings.getState().recordMemo();
+    await vi.waitFor(() => expect(method("recordMemo")).toHaveBeenCalledOnce());
+    await making;
+    expect(open).toHaveBeenCalledOnce();
+  });
+
   test("a refused microphone switch doesn't put back a Meeting older than the core's", async () => {
     const { useMeetings } = await import("../../src/renderer/src/meetings");
     useMeetings.setState({ meetings: [meeting(null)] });
