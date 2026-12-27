@@ -91,7 +91,7 @@ export async function findCaseAliasRow(
       )
     : db.all<FileRow>(
         `SELECT ${FILE_COLUMNS} FROM documents
-         WHERE linked_folder_id = ? AND content_hash = ?
+         WHERE +linked_folder_id = ? AND content_hash = ?
            AND path <> ? AND deleted_at IS NULL`,
         [owner.id, hashed.contentHash, file.path],
       );
