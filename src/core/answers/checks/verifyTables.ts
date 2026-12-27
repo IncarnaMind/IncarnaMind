@@ -16,9 +16,9 @@ import {
   workbookRowLabel,
 } from "../../../shared/workbookTable";
 import type { TableGrid } from "../../documents/tables";
-import { isLeftOut } from "../../leftOut";
 import type { NodeJSON } from "../blocks";
-import { rowCellsOf, type SelectedSentence, wordsOf, workbookCellsOfCheck } from "./sentences";
+import { rowCellsOf, type SelectedSentence, workbookCellsOfCheck } from "./sentences";
+import { captionOf } from "./tableCaption";
 import { inTextBox } from "./textBox";
 import { firstCellText, MAY_HEAD_ATTRIBUTE, mayHead, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf, givenCellsOf } from "./workbookCellTree";
@@ -101,13 +101,17 @@ export interface TableCache {
   tables: Map<Y.XmlElement, CachedTable>;
   /** Read as a model is given them, with nothing the User left out (ADR-0022). */
   readonly isGiven: boolean;
+  readonly omit?: ReadonlySet<Y.XmlElement>;
 }
 
-export function createTableCache(isGiven = false): TableCache {
-  return { tables: new Map(), isGiven };
+export function createTableCache(isGiven = false, omit?: ReadonlySet<Y.XmlElement>): TableCache {
+  return { tables: new Map(), isGiven, ...(omit && { omit }) };
 }
 
-const readerOf = ({ isGiven }: TableCache) => (isGiven ? givenCellsOf : rowCellsOf);
+const readerOf = ({ isGiven, omit }: TableCache) =>
+  isGiven
+    ? (row: Y.XmlElement, workbook?: WorkbookCells) => givenCellsOf(row, workbook, omit)
+    : rowCellsOf;
 
 interface FoundTable {
   cell: Y.XmlElement;
@@ -131,13 +135,13 @@ function cachedTableOf(
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
   const read = readerOf(cache);
   const { headings, cellColumns, overHeadings } = tableGridHeadings(rows, workbook, read);
-  const caption = captionOf(table, cache.isGiven);
+  const caption = captionOf(table, cache.isGiven, cache.omit);
   const sections = new Map<Y.XmlElement, string | undefined>();
   let currentSection: string | undefined;
   for (const each of rows) {
     sections.set(each, currentSection);
     if (/[:：]$/.test(firstCellText(each))) {
-      if (isWorkbookSectionRow(cellsOf(each, workbook)))
+      if (isWorkbookSectionRow(cellsOf(each, workbook, read)))
         currentSection = cellsOf(each, workbook, read)[0];
     }
   }
@@ -240,12 +244,6 @@ function sectionAbove(
   }
   return undefined;
 }
-
-const captionOf = (table: Y.XmlElement, isGiven = false): string => {
-  const before = table.prevSibling;
-  if (!(before instanceof Y.XmlElement) || before.nodeName === "table") return "";
-  return isGiven && isLeftOut(before) ? "" : wordsOf(before).trim();
-};
 
 /** The table a file's row is in, and what of its place the row's result stands on (`rowClaim`). */
 export function tableRowFrame(element: Y.XmlElement, tableCache?: TableCache) {

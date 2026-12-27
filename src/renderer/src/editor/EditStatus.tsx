@@ -34,6 +34,13 @@ export function editProblemParts(
   onRetry?: () => void,
 ): EditProblemParts {
   switch (problem.kind) {
+    case "kept-inside":
+      return {
+        text: problem.detail
+          ? t("claim.reason.kept-inside", { detail: problem.detail })
+          : t("checkRecord.keptInsideUnnamed"),
+        role: "alert",
+      };
     case "not-ready": {
       const { readiness } = problem;
       const service = "provider" in readiness ? serviceName(readiness.provider, t, language) : "";

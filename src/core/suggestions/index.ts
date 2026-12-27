@@ -46,11 +46,11 @@ import type { Consent } from "../consent";
 import { keywordTerms } from "../documents/keywords";
 import { ConsentDeclinedError, InvalidInputError, isRecord, LocalModeError } from "../errors";
 import type { createEventHub } from "../events";
-import { parseIds, parseMindId } from "../minds";
 import { givesStructuredOutput } from "../providers/capabilities";
 import type { PreparedChatModel } from "../providers/chat";
 import { outputTokens } from "../providers/outputLimits";
 import type { WorkWall } from "../workWall";
+import { parseRequest } from "./parseRequest";
 import {
   continuationOf,
   readReply,
@@ -164,6 +164,7 @@ export interface SuggestionsOptions {
   citing: Citing;
   /** Throws `NotFoundError` unless the Mind exists. */
   requireMind(mindId: string): void;
+  safeParagraph(mindId: string, blockId: string | undefined, paragraph: string): string | null;
   wall: Pick<WorkWall, "scopeDocuments" | "searchedScope">;
   /** How many of these Documents (null: all) have Passages to search. */
   searchableCount(documentIds: readonly string[] | null): number;
@@ -177,26 +178,6 @@ export interface SuggestionsOptions {
   writeValue(key: string, value: unknown): void;
   now(): Date;
   reportError(error: unknown): void;
-}
-
-function parseRequest(input: unknown): SuggestionRequest {
-  if (!isRecord(input)) throw new InvalidInputError("suggestNext expects an object.");
-  const { requestId, paragraph, scope } = input;
-  if (typeof requestId !== "string" || requestId === "") {
-    throw new InvalidInputError("A suggestion request needs an id.");
-  }
-  if (typeof paragraph !== "string") throw new InvalidInputError("paragraph must be text.");
-  if (!isRecord(scope)) throw new InvalidInputError("scope must be a Search scope.");
-  return {
-    requestId,
-    mindId: parseMindId(input.mindId),
-    paragraph,
-    scope: {
-      folderIds: parseIds(scope.folderIds, "scope.folderIds"),
-      tagIds: parseIds(scope.tagIds, "scope.tagIds"),
-      documentIds: parseIds(scope.documentIds, "scope.documentIds"),
-    },
-  };
 }
 
 /** The computer's day, as "2026-10-11". */
@@ -386,10 +367,12 @@ export function createSuggestions(options: SuggestionsOptions) {
       if (!options.enabled()) {
         return { kind: "off", scopeHasDocuments: options.searchableCount(documentIds) > 0 };
       }
+      const paragraph = options.safeParagraph(request.mindId, request.blockId, request.paragraph);
+      if (paragraph === null) return NONE;
       const controller = new AbortController();
       current = { requestId: request.requestId, controller };
       try {
-        return await suggestFor(request, documentIds, controller.signal);
+        return await suggestFor({ ...request, paragraph }, documentIds, controller.signal);
       } catch (error) {
         if (controller.signal.aborted) return NONE;
         // Nothing to show while typing; the log says why (never the User's text).

@@ -1,4 +1,8 @@
 import * as Y from "yjs";
+import {
+  isWorkbookTextFigure,
+  readCalculatedFigureAttributes,
+} from "../../shared/calculatedFigures";
 import { type ChartAttributes, readChart } from "../../shared/charts";
 import { figureRunsFor, readTableBinding } from "../../shared/figureRuns";
 import {
@@ -11,6 +15,7 @@ import {
 } from "../api";
 import type { WallGate } from "./wallGate";
 import {
+  calculatedCitationsOf,
   chartWalledFolder,
   chipWalledFolder,
   citationsWalledFolder,
@@ -141,4 +146,31 @@ export function walledDetailOfSpan(
     }
   }
   return null;
+}
+
+/** Whether `[from, to)` in `element` holds a walled workbook text figure (#4059). */
+export function hasWalledWorkbookTextFigureInSpan(
+  element: Y.XmlElement,
+  from: number,
+  to: number,
+  gate: WallGate,
+): boolean {
+  if (gate.seesAllDocuments) return false;
+  let at = 0;
+  for (const node of element.toArray()) {
+    if (!(node instanceof Y.XmlText || node instanceof Y.XmlElement)) continue;
+    const start = at;
+    at += node instanceof Y.XmlText ? node.length : 1;
+    if (!(node instanceof Y.XmlElement) || start < from || start >= to) continue;
+    if (node.nodeName !== CALCULATED_FIGURE_NODE) continue;
+    const attrs = readCalculatedFigureAttributes(node.getAttributes() as Record<string, unknown>);
+    if (!attrs) return true;
+    if (
+      isWorkbookTextFigure(attrs.figure) &&
+      citationsWalledFolder(calculatedCitationsOf(attrs, node.doc), gate) !== null
+    ) {
+      return true;
+    }
+  }
+  return false;
 }

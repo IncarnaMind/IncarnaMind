@@ -1,5 +1,6 @@
 import { setMindModel } from "../../shared/mindModel";
 import { silentLogger } from "../activityLog";
+import { outsideWallGateFor } from "../answers/checks/outsideWall";
 import { saidBetween } from "../answers/cueMarks";
 import { withoutOverlap } from "../answers/documentText";
 import type { AgentPairing } from "../api";
@@ -31,12 +32,26 @@ export function setupMeetingFill(ctx: Stage25) {
     settings,
     transcriptCues,
     writtenAtStart,
+    hasWallOutside,
+    mayRecheckIn,
+    walledDocument,
+    walledFolder,
+    walledFolderName,
   } = ctx;
   /** See `OwnAiConversations.runsOn`; set once the Notes' conversations are. */
   bind({ ownAiRunsOn: async (_mindId: string): Promise<AgentPairing | null> => null });
   // After Stop, the notes filled in from the Transcript (#142), on the Answers route.
   const meetingFill = createMeetingFill({
     localOnly: () => embedding.localOnly(),
+    wallGateFor: (mindId) =>
+      outsideWallGateFor(mindId, {
+        documents,
+        hasWallOutside,
+        mayRecheckIn,
+        walledDocument,
+        walledFolder,
+        walledFolderName,
+      }),
     notesAgentId: () => settings.get().device.meetingNotesAgentId,
     content,
     meetings,

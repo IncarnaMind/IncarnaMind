@@ -68,6 +68,7 @@ export type EditProblem = (
   /** `said`: the AI's own words, when it wrote them instead of a change (#2356). */
   | { kind: "unchanged"; said?: string }
   | { kind: "not-ready"; readiness: Extract<ChatReadiness, { ready: false }> }
+  | { kind: "kept-inside"; detail: string }
   | { kind: "failed"; message: string; retry: () => void }
   | { kind: "consent-revoked"; error: ProviderError }
 ) & {

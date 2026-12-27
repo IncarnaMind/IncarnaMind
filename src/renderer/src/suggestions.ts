@@ -36,7 +36,7 @@ export function describeSuggestion(suggestion: Suggestion) {
 /** At a pause at the end of a paragraph in a Mind, with suggestions on: a suggestion, or null. */
 export async function askForSuggestion(
   mindId: string,
-  request: { requestId: string; paragraph: string },
+  request: { requestId: string; paragraph: string; blockId?: string },
 ): Promise<Suggestion | null> {
   const { settings, minds } = useAppStore.getState();
   if (!settings?.user.suggestWhileWriting) return null;

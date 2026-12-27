@@ -244,15 +244,57 @@ const verdictCites = (rec: Record<string, unknown>): unknown[] => [
   ...listOf(rec.scanQuotes),
 ];
 
+/** Whether a `CLAIM_CHECK_MARK` holds a `kept-inside` reason on itself or any part (whose `detail` names the Folder). */
+function hasKeptInsideCheckReason(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const rec = raw as Record<string, unknown>;
+  if (rec.reason === "kept-inside") return true;
+  return (
+    Array.isArray(rec.parts) &&
+    rec.parts.some(
+      (part) =>
+        part &&
+        typeof part === "object" &&
+        (part as Record<string, unknown>).reason === "kept-inside",
+    )
+  );
+}
+
+/** Drops any `CLAIM_CHECK_MARK` carrying a `kept-inside` reason even when no wall is active today. */
+function stripKeptInsideCheckMarks(fragment: Fragment): Fragment {
+  let changed = false;
+  const out: ProseMirrorNode[] = [];
+  for (let i = 0; i < fragment.content.length; i++) {
+    const child = fragment.content[i];
+    if (!child) continue;
+    const marks = child.marks.filter(
+      (mark) => !(mark.type.name === CLAIM_CHECK_MARK && hasKeptInsideCheckReason(mark.attrs)),
+    );
+    const dropMath =
+      child.type.name === "blockMath" && hasKeptInsideCheckReason(child.attrs.claimCheck);
+    const nextContent = child.isLeaf ? child.content : stripKeptInsideCheckMarks(child.content);
+    if (marks.length === child.marks.length && !dropMath && nextContent === child.content) {
+      out.push(child);
+      continue;
+    }
+    changed = true;
+    const attrs = dropMath ? { ...child.attrs, claimCheck: null } : child.attrs;
+    out.push(child.isText ? child.mark(marks) : child.type.create(attrs, nextContent, marks));
+  }
+  return changed ? Fragment.fromArray(out) : fragment;
+}
+
 /** Whether a `claimCheck` mark or node attribute touches any walled Document (or is unproven). */
 function isClaimCheckWalled(raw: unknown, gate: WallGate, libraryLoaded: boolean): boolean {
   if (!libraryLoaded) return true;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
+  if (hasKeptInsideCheckReason(raw)) return true;
   const rec = raw as Record<string, unknown>;
   const versions = Array.isArray(rec.versions) ? rec.versions : [];
   if (versions.length === 0) return true;
   const blockedId = (id: unknown): boolean =>
     typeof id === "string" && id !== "" && isWallBlocked(gate.checkId(id));
+  if (blockedId(rec.detailDocumentId)) return true;
   const blockedCite = (value: unknown): boolean => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     return citationBlockedOrCrossWalled(value as Partial<CitationAttributes>, gate);
@@ -267,8 +309,10 @@ function isClaimCheckWalled(raw: unknown, gate: WallGate, libraryLoaded: boolean
   if (Array.isArray(rec.parts)) {
     for (const part of rec.parts) {
       if (!part || typeof part !== "object") continue;
-      const evidence = (part as Record<string, unknown>).evidence;
-      if (Array.isArray(evidence) && evidence.some(blockedCite)) return true;
+      const partRec = part as Record<string, unknown>;
+      if (partRec.reason === "kept-inside" || blockedId(partRec.detailDocumentId)) return true;
+      const evidence = partRec.evidence;
+      if (Array.isArray(evidence) ? evidence.some(blockedCite) : blockedCite(evidence)) return true;
     }
   }
   const given = objectOf(rec.given);
@@ -775,9 +819,14 @@ function sanitizeFragmentWithRuns(
   const { schema, gate, libraryLoaded, language, documents } = ctx;
   const { runsById, blockedRunIds } = resolved;
   const unrestricted = gate.seesAllDocuments && libraryLoaded;
-  // No-wall copy must equal `main` byte-for-byte (#4059).
+  // No-wall copy must equal `main` byte-for-byte (#4059), except marks carrying a historical
+  // `kept-inside` reason whose `detail` names a Folder.
   if (unrestricted) {
-    return { fragment, replacedStartDepth: null, replacedEndDepth: null };
+    return {
+      fragment: stripKeptInsideCheckMarks(fragment),
+      replacedStartDepth: null,
+      replacedEndDepth: null,
+    };
   }
 
   const sourceFootnotes = resolveSourceFootnotes(ctx);
@@ -1304,13 +1353,16 @@ function maxEdgeDepth(fragment: Fragment, side: "start" | "end"): number {
 }
 
 export function sanitizeCopiedFragment(fragment: Fragment, ctx: SanitizeContext): Fragment {
-  if (ctx.gate.seesAllDocuments && ctx.libraryLoaded) return fragment;
+  if (ctx.gate.seesAllDocuments && ctx.libraryLoaded) return stripKeptInsideCheckMarks(fragment);
   const resolved = resolveRuns(fragment, ctx);
   return sanitizeFragmentWithRuns(fragment, ctx, resolved).fragment;
 }
 
 export function sanitizeCopiedSlice(slice: Slice, ctx: SanitizeContext): Slice {
-  if (ctx.gate.seesAllDocuments && ctx.libraryLoaded) return slice;
+  if (ctx.gate.seesAllDocuments && ctx.libraryLoaded) {
+    const content = stripKeptInsideCheckMarks(slice.content);
+    return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd);
+  }
   const resolved = resolveRuns(slice.content, ctx);
   const {
     fragment: content,

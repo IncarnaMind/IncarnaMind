@@ -205,14 +205,8 @@ describe.each(OUT_OF_REACH)("a verdict kept with its Document $name", (reach) =>
 
       await reach.shut(on);
       await way.check(on, false);
-      if (way === CHECK_THIS_NOTE && reach === WALL) {
-        // Check this Note leaves a sentence behind another Folder's wall Not checked where a check
-        // of the sentence keeps its verdict (#1934): neither reads Supported.
-        expect(await shown(on)).toBe("not-checked");
-      } else {
-        expect(await shown(on)).toBe("needs-recheck (context)");
-        expect(storedCheck(on.client).judgedWith).toEqual(judged);
-      }
+      expect(await shown(on)).toBe("needs-recheck (context)");
+      expect(storedCheck(on.client).judgedWith).toEqual(judged);
 
       await reach.open(on);
       await way.check(on, false);

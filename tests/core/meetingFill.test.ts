@@ -4,6 +4,8 @@
  * are none, every retained addition AI text citing the Transcript, one Undo, and nothing written
  * when no safe item survives, a quit cuts it short, or Local mode keeps it off the cloud.
  */
+
+import { randomUUID } from "node:crypto";
 import { getEventListeners } from "node:events";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
@@ -19,7 +21,12 @@ import type {
   MeetingFill,
   SpeakerSeparator,
 } from "../../src/core";
-import { DATABASE_FILE } from "../../src/core";
+import {
+  ANALYSIS_TABLE_ATTRIBUTE,
+  DATABASE_FILE,
+  type Document,
+  type RetainedFigureAnalysis,
+} from "../../src/core";
 import { CITE_RETRY_INSTRUCTIONS, QUOTE_RETRY_INSTRUCTIONS } from "../../src/core/answers/prompt";
 import type { WindowedPassage } from "../../src/core/documents/search";
 import type { FakeCaptureOptions } from "../../src/core/meetings/fakeCapture";
@@ -36,6 +43,7 @@ import { openDatabase } from "../../src/core/storage";
 import { createFakeChatModel } from "../../src/main/fakeChat";
 import { citationAttributesOf } from "../../src/shared/citations";
 import { clockTime } from "../../src/shared/clock";
+import { installFigureRuns } from "../../src/shared/figureRuns";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { formatLocation } from "../../src/shared/locations";
 import { mindModelOf, setMindModel } from "../../src/shared/mindModel";
@@ -366,6 +374,162 @@ const NOTES = [
 describe("After Stop, the notes are filled in from the Transcript (#142)", {
   timeout: 60_000,
 }, () => {
+  test.each([false, true])(
+    "a kept-inside Analysis table in notes fill, inside its Folder: %s",
+    async (inside) => {
+      const prompts: string[] = [];
+      const model = fillingModel(
+        PRICING_REPLY,
+        { 1: MY_LINES[0] as string },
+        {},
+        {
+          seen: (call) => {
+            if (isFill(call)) prompts.push(call.prompt);
+          },
+        },
+      );
+      let secret: Document | undefined;
+      let vaultId: string | undefined;
+      const binding = { id: "meeting-wall-run", table: { result: "exposure" } };
+      const { core, meeting } = await recorded(
+        model,
+        null,
+        async (started) => {
+          const source = await createSourceFolder();
+          [secret] = await addAndProcess(started, [
+            await writeSourceFile(source, "Private Ledger.md", "Confidential 987654."),
+          ]);
+          if (!secret) throw new Error("missing Document");
+          const vault = await started.createLibraryGroup({ name: "Vault", description: "" });
+          vaultId = vault.id;
+          await started.updateLibraryGroup(vault.id, {
+            name: "Vault",
+            description: "",
+            keepInside: true,
+          });
+          await started.assignDocumentGroup(secret.id, vault.id);
+        },
+        (client) => {
+          if (!secret) throw new Error("missing Document");
+          const citation = {
+            passageId: "p-secret",
+            documentId: secret.id,
+            documentName: secret.name,
+            contentHash: secret.contentHash ?? "h",
+            pageFrom: 1,
+            pageTo: 1,
+            location: { kind: "page" as const, from: 1, to: 1 },
+            quote: "Confidential 987654.",
+            check: "found" as const,
+            checkReason: null,
+          };
+          const run: RetainedFigureAnalysis = {
+            id: binding.id,
+            language: "python",
+            title: "Exposure",
+            code: "return 987654",
+            codeSha256: "a".repeat(64),
+            ranAt: "2026-10-12T14:30:00.000Z",
+            inputs: [
+              {
+                kind: "range",
+                name: "ledger",
+                sha256: "b".repeat(64),
+                range: "A1:B2",
+                rows: 1,
+                columns: 2,
+                rowCount: 1,
+                cut: false,
+                citation,
+              },
+            ],
+            versions: null,
+            values: [],
+            tables: [
+              {
+                key: binding.table,
+                label: "Exposure",
+                table: {
+                  columns: ["Deal", "Amount"],
+                  rows: [["Private", 987654]],
+                  rowCount: 1,
+                  columnCount: 2,
+                },
+                columns: [],
+              },
+            ],
+          };
+          const p = (value: string) => ({
+            type: "paragraph",
+            attrs: { id: randomUUID() },
+            content: [{ type: "text", text: value }],
+          });
+          writeMind(client, [
+            p("Price for 40 seats?"),
+            {
+              type: "table",
+              attrs: { id: randomUUID(), [ANALYSIS_TABLE_ATTRIBUTE]: binding },
+              content: [
+                {
+                  type: "tableRow",
+                  content: [{ type: "tableHeader", content: [p("Private heading")] }],
+                },
+                {
+                  type: "tableRow",
+                  content: [{ type: "tableCell", content: [p("Confidential 987654")] }],
+                },
+              ],
+            },
+            {
+              type: "table",
+              attrs: { id: randomUUID() },
+              content: [
+                {
+                  type: "tableRow",
+                  content: [
+                    {
+                      type: "tableCell",
+                      content: [
+                        {
+                          type: "paragraph",
+                          attrs: { id: randomUUID() },
+                          content: [
+                            { type: "text", text: "Ordinary private cell " },
+                            {
+                              type: "documentChip",
+                              attrs: { documentId: secret.id, name: secret.name },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ]);
+          client.doc.transact(() => installFigureRuns(client.doc, [run]));
+        },
+        { folder: () => (inside ? vaultId : undefined) },
+      );
+      try {
+        await settledFill(core, meeting);
+        expect(prompts.length).toBeGreaterThan(0);
+        if (inside) {
+          expect(JSON.stringify(prompts)).toContain("987654");
+          expect(JSON.stringify(prompts)).toContain("Private heading");
+          expect(JSON.stringify(prompts)).toContain("Ordinary private cell");
+        } else {
+          expect(JSON.stringify(prompts)).not.toContain("987654");
+          expect(JSON.stringify(prompts)).not.toContain("Private heading");
+          expect(JSON.stringify(prompts)).not.toContain("Ordinary private cell");
+          expect(JSON.stringify(prompts)).toContain("Kept inside");
+        }
+      } finally {
+        await core.close();
+      }
+    },
+  );
   // protects=in a call, the notes start from the saved Transcript while its speakers are told apart (#2773), and are written as soon as they are ready, the pass still running, once (#2839); fails_when=the fill waits for the pass before its request or before writing, or is made twice; no_claim=the pass's labels, which tests/core/speakerPass.test.ts covers.
   test("a call's notes are written as soon as they are ready, while its speakers are still told apart", async () => {
     let release = () => {};
