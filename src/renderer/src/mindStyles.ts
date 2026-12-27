@@ -105,7 +105,13 @@ async function change(
   update: (style: MindStyle) => MindStyle,
   said: Words,
 ): Promise<void> {
-  const before = await currentStyle(mindId);
+  let before: MindStyle;
+  try {
+    before = await currentStyle(mindId);
+  } catch (error) {
+    useAppStore.getState().reportError(error);
+    return;
+  }
   const next = update(before);
   if (sameStyle(before, next)) return;
   const { know } = useMindStyles.getState();
@@ -155,19 +161,19 @@ export const chooseLineSpacing = (mindId: string, lineSpacing: LineSpacing) =>
 
 /** Makes `style` the one new Minds start in; Undo puts the one before back. */
 export async function makeDefaultForNewMinds(style: MindStyle): Promise<void> {
-  const { settings, updateSettings, reportError } = useAppStore.getState();
+  const { settings, saveSettings, reportError } = useAppStore.getState();
   const before = settings?.user.newMindStyle ?? DEFAULT_MIND_STYLE;
   if (sameStyle(before, style)) return;
   try {
-    await updateSettings({ user: { newMindStyle: style } });
+    await saveSettings({ user: { newMindStyle: style } });
   } catch (error) {
     reportError(error);
     return;
   }
   useUndo.getState().push({
     said: (t) => t("mindStyle.defaultSet"),
-    undo: () => updateSettings({ user: { newMindStyle: before } }),
-    redo: () => updateSettings({ user: { newMindStyle: style } }),
+    undo: () => saveSettings({ user: { newMindStyle: before } }),
+    redo: () => saveSettings({ user: { newMindStyle: style } }),
   });
 }
 

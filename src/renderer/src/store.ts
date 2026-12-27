@@ -317,13 +317,13 @@ export interface AppState extends LayoutSlice {
    */
   createFolder(items?: MoveItems, name?: string, parentId?: string | null): Promise<string | null>;
   /** Names the Folder just made: part of making it, so one Undo takes both back. */
-  nameNewFolder(folderId: string, name: string): Promise<void>;
+  nameNewFolder(folderId: string, name: string): Promise<boolean>;
   /** Puts a Folder inside another, or at the top level (null), with Undo. */
   moveFolder(folderId: string, parentId: string | null): Promise<void>;
   /** Puts the Folders selected together inside another, or at the top level (null), as one Undo. */
   moveFolders(folderIds: readonly string[], parentId: string | null): Promise<void>;
   /** Renames a Folder, keeping its description. */
-  renameFolder(folderId: string, name: string): Promise<void>;
+  renameFolder(folderId: string, name: string): Promise<boolean>;
   /** Changes a Folder's name, description or evidence choice, with Undo. Throws what the core throws. */
   editFolder(folderId: string, input: LibraryGroupInput): Promise<void>;
   /** Deletes a Folder, with Undo: its Documents and Minds go to Not in a Folder. */
@@ -368,7 +368,7 @@ export interface AppState extends LayoutSlice {
   /** A line about the tabs, in the sidebar foot's one slot: a tab closed, or why a shortcut did nothing. */
   showTabNotice(notice: TabNotice): void;
   /** Renames a Mind, with Undo. */
-  renameMind(id: string, title: string): Promise<void>;
+  renameMind(id: string, title: string): Promise<boolean>;
   /**
    * Copies a Mind, with its Citations and their checks, names the copy "{name} (copy)" and opens
    * it. Undo sends the copy to Recently deleted; the Mind it came from is untouched.
@@ -446,7 +446,7 @@ export interface AppState extends LayoutSlice {
    * "other" when the file was a different one (and became a Document of its own).
    */
   locateDocumentFile(id: string): Promise<"cancelled" | "located" | "other">;
-  renameDocument(id: string, name: string): Promise<void>;
+  renameDocument(id: string, name: string): Promise<boolean>;
   /**
    * Who's who in a Meeting's Transcript (#138), whole: shown at once, then kept, with one Undo
    * whose line `said` words, named `name` in the Edit menu ("Change who speaks" when not given).
@@ -522,7 +522,7 @@ const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
  * line just split) amends instead of adding a step: one Undo takes both back (#138).
  */
 export interface SpeakersStep {
-  amend(speakers: TranscriptSpeakers): Promise<void>;
+  amend(speakers: TranscriptSpeakers): Promise<boolean>;
 }
 
 interface SpeakersExpectation {
@@ -1060,6 +1060,15 @@ export const useAppStore = create<AppState>()((set, get) => {
     return ids;
   };
 
+  const openExamples = async () => {
+    let { examples } = get();
+    if (!examples?.mindId) {
+      examples = await core.createExamples();
+      set({ examples });
+    }
+    if (examples.mindId) get().openMind(examples.mindId);
+  };
+
   return {
     ...createLayoutSlice(set, get, (error) => useNotices.getState().showError(error)),
     status: { kind: "loading" },
@@ -1491,19 +1500,11 @@ export const useAppStore = create<AppState>()((set, get) => {
       });
     },
 
-    openExamples: () =>
-      attempt(async () => {
-        let { examples } = get();
-        if (!examples?.mindId) {
-          examples = await core.createExamples();
-          set({ examples });
-        }
-        if (examples.mindId) get().openMind(examples.mindId);
-      }),
+    openExamples: () => attempt(openExamples),
 
     showExamples: () =>
       attempt(async () => {
-        await get().openExamples();
+        await openExamples();
         push({
           said: (t) => t("undo.examplesShown"),
           name: (t) => t("undo.name.showExamples"),
@@ -1558,7 +1559,23 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       // At once, so ticks made together don't undo each other; the core's event confirms it.
       set({ settings: { ...settings, device: { ...settings.device, gettingStarted: next } } });
-      core.updateSettings({ device: { gettingStarted: next } }).catch(get().reportError);
+      core.updateSettings({ device: { gettingStarted: next } }).catch((error: unknown) => {
+        set((state) => {
+          if (!state.settings) return {};
+          const shown = state.settings.device.gettingStarted;
+          const reverted = { ...shown };
+          for (const key of Object.keys(patch) as (keyof GettingStarted)[]) {
+            if (shown[key] === next[key]) Object.assign(reverted, { [key]: current[key] });
+          }
+          return {
+            settings: {
+              ...state.settings,
+              device: { ...state.settings.device, gettingStarted: reverted },
+            },
+          };
+        });
+        get().reportError(error);
+      });
     },
 
     openMind(id, options) {
@@ -1802,16 +1819,20 @@ export const useAppStore = create<AppState>()((set, get) => {
         };
         push(change);
         step = {
-          amend: (next) =>
-            attempt(async () => {
+          amend: async (next) => {
+            let kept = false;
+            await attempt(async () => {
               // Only while it is still the last step: otherwise the choice is a step of its own.
               if (useUndo.getState().done.at(-1) !== change) {
-                await get().setTranscriptSpeakers(documentId, next, said, name);
+                kept = (await get().setTranscriptSpeakers(documentId, next, said, name)) !== null;
                 return;
               }
               await putAgain(next);
               after = next;
-            }),
+              kept = true;
+            });
+            return kept;
+          },
         };
       };
       if (expected) await save();

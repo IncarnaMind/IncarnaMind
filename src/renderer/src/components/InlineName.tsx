@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { pressesShortcut } from "../commands/keymap";
 import { nameKeyAction } from "../nameKeys";
+import { clearRefusedDraft, keepRefusedDraft, refusedDraft } from "../refusedDraft";
 import { useAppStore } from "../store";
 import { rowInputClass } from "./sidebarRows";
 
@@ -14,6 +15,7 @@ import { rowInputClass } from "./sidebarRows";
  */
 export function InlineName({
   value,
+  draftKey,
   label,
   placeholder,
   maxLength,
@@ -24,6 +26,7 @@ export function InlineName({
   onCancel,
 }: {
   value: string;
+  draftKey?: string;
   /** What a screen reader calls the field: "Rename Board minutes". */
   label: string;
   placeholder?: string;
@@ -33,10 +36,11 @@ export function InlineName({
   /** A blank name is saved, as a Mind's: it is then named by its first line again (#908). */
   clearable?: boolean;
   /** The new name, trimmed; its failure is reported as a problem. */
-  onCommit(name: string): void | Promise<void>;
+  onCommit(name: string): unknown;
   onCancel(): void;
 }) {
-  const [draft, setDraft] = useState(value);
+  const [opened] = useState(() => (draftKey ? refusedDraft(draftKey, value) : undefined));
+  const [draft, setDraft] = useState(() => opened ?? value);
   const field = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   const edited = useRef(false);
@@ -51,10 +55,16 @@ export function InlineName({
     finished.current = true;
     const name = draft.trim();
     if (!save || (name === "" && !clearable) || name === value) {
+      // A refusal that came after the field opened was never seen here.
+      if (draftKey && (!save || refusedDraft(draftKey, value) === opened))
+        clearRefusedDraft(draftKey);
       onCancel();
       return;
     }
-    Promise.resolve(onCommit(name)).catch(useAppStore.getState().reportError);
+    const work = Promise.resolve(onCommit(name));
+    void (draftKey ? keepRefusedDraft(draftKey, draft, value, work) : work).catch(
+      useAppStore.getState().reportError,
+    );
   };
 
   return (

@@ -18,6 +18,7 @@ let mockPairings: AgentPairing[] = [];
 let mockRequests: ConsentRequest[] = [];
 const responded: { id: string; accepted: boolean }[] = [];
 let mockFileWrites: FileWriteRequest[] = [];
+let rejectConsent = false;
 const consentListeners: { requested?: (request: ConsentRequest) => void } = {};
 
 beforeAll(async () => {
@@ -40,6 +41,7 @@ beforeAll(async () => {
         checksOnly: [],
       }),
       respondToConsent: async (id: string, accepted: boolean) => {
+        if (rejectConsent) throw new Error("ENOSPC: disk full");
         responded.push({ id, accepted });
       },
       listFileWriteRequests: async () => mockFileWrites,
@@ -100,6 +102,7 @@ afterEach(async () => {
   mockPairings = [];
   mockRequests = [];
   mockFileWrites = [];
+  rejectConsent = false;
   responded.length = 0;
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({ settings: { language: "en" }, consentQueue: [] } as never);
@@ -357,4 +360,23 @@ describe("unified connect wording across first run and Settings > AI (#4850)", (
     );
     expect(container.textContent).not.toContain("AGENTS.md");
   });
+});
+
+describe("a refused answer", () => {
+  it.each(["en", "zh-CN"] as const)(
+    "keeps the question on a failed Yes in %s",
+    async (language) => {
+      rejectConsent = true;
+      const request: ConsentRequest = {
+        requestId: "req",
+        flow: { id: "find-sources", service: { id: "arxiv", name: "arXiv" }, sends: ["queries"] },
+        newKinds: ["queries"],
+      };
+      const el = await renderConsent(request, language);
+      await clickOn(el, "consent-allow", 1);
+      expect(el.querySelector('[data-testid="consent-decline"]')).not.toBeNull();
+      expect(el.querySelector('[data-testid="consent-problem"]')?.textContent).toBeTruthy();
+      expect(responded).toEqual([]);
+    },
+  );
 });
