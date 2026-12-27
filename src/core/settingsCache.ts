@@ -49,7 +49,7 @@ export function createSettingsCache<T>(db: Database, load: () => T): () => T {
     const dv = Number(
       db.get<{ data_version: number | bigint }>("PRAGMA data_version")?.data_version ?? 0,
     );
-    const stamp = `${v}:${dv}`;
+    const stamp = `${v}:${dv}:${db.rollbacks?.() ?? 0}`;
     if (cached?.stamp === stamp) return cached.value;
     const value = load();
     cached = { stamp, value };

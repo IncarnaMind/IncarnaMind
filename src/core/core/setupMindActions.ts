@@ -1,17 +1,32 @@
+import * as Y from "yjs";
 import { chosenCitationStyle, citationStyleIn } from "../../shared/mindCitationStyle";
 import { isPaperOrBook } from "../../shared/references";
 import { outsideWallGateFor, outsideWallOmit } from "../answers/checks/outsideWall";
-import { plainWords } from "../answers/checks/readText";
 import { addCitedVersions, type CitedVersions } from "../answers/citedVersions";
 import { createCiting } from "../answers/citing";
 import type { Document, MindCitationStyle } from "../api";
 import { createCitationStyles } from "../citationStyles";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { NoteReader } from "../exports/agentWordFiles";
+import { isLeftOut } from "../leftOut";
 import { mindTextLanguage } from "../mindText";
 import { textBlocks } from "../proposals/write";
 import { createSuggestions } from "../suggestions";
 import type { Stage8 } from "./setupAnswers";
+
+const elementTextContent = (node: Y.XmlElement | Y.XmlText): string =>
+  node instanceof Y.XmlText
+    ? (node.toDelta() as { insert: unknown }[])
+        .map(({ insert }) => (typeof insert === "string" ? insert : ""))
+        .join("")
+    : node
+        .toArray()
+        .map((child) =>
+          child instanceof Y.XmlText || child instanceof Y.XmlElement
+            ? elementTextContent(child)
+            : "",
+        )
+        .join("");
 
 export function setupMindActions(ctx: Stage8) {
   const {
@@ -92,8 +107,9 @@ export function setupMindActions(ctx: Stage8) {
         const element = textBlocks(blocks).find(
           (line) => line.element.getAttribute("id") === blockId,
         )?.element;
-        if (!element || outsideWallOmit(blocks, gate)?.elements.has(element)) return null;
-        const text = plainWords(element, true);
+        if (!element || isLeftOut(element) || outsideWallOmit(blocks, gate)?.elements.has(element))
+          return null;
+        const text = elementTextContent(element);
         return text === paragraph ? text : null;
       });
     },

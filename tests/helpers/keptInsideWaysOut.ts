@@ -734,7 +734,10 @@ export async function runWaysOut(
       captured.push({ surface: "conversation.files", text: nonManifest });
       const manifest = [...files.entries()]
         .filter(([k]) => k.endsWith(".incarnamind-library-manifest.json"))
-        .map(([k, v]) => `=== ${k} ===\n${v}`)
+        .map(
+          ([k, v]) =>
+            `=== ${k} ===\n${v.replace(/"(?:mtimeNs|ctimeNs|ino|size|sha256)":(?:"[^"]*"|\d+)/g, "")}`,
+        )
         .join("\n");
       if (manifest) captured.push({ surface: "conversation.manifest", text: manifest });
 

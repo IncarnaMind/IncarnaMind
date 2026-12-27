@@ -92,6 +92,7 @@ const CONSENT_FACTS = [
   "agents.connectAll.reads.all.write",
   "agents.connectAll.reads.walled",
   "agents.pairing.readsAll",
+  "agents.pairing.readsAll.walled",
   "agents.connect.backup",
   "agents.connect.body",
   "agents.connectAll.body",

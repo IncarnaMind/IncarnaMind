@@ -46,6 +46,17 @@ export async function closeSettingsInUi(window: Page): Promise<void> {
   }
 }
 
+/** Sets the User's author name in Settings › General with keyboard input. */
+export async function setAuthorNameInUi(window: Page, name: string): Promise<void> {
+  const settings = await openSettings(window, "general");
+  const field = settings.getByTestId("author-name");
+  await pointAndClick(window, field);
+  await field.fill(name);
+  await field.press("Enter");
+  await expect(field).toHaveValue(name);
+  await closeSettingsInUi(window);
+}
+
 /**
  * Turns on the scripted Claude Code program in Settings › AI using real clicks, leaving no
  * built-in model set up in the app. On Linux without a keyring, accepts plain-text secret storage
@@ -72,6 +83,25 @@ export async function connectClaudeCodeInUi(window: Page): Promise<void> {
     await pointAndClick(window, toggle);
     await expect(program).toHaveAttribute("data-ticked", "true", { timeout: 20_000 });
   }
+  await closeSettingsInUi(window);
+}
+
+/** Switches the interface language through Settings › General's language menu. */
+export async function setLanguageInUi(window: Page, language: "en" | "zh-CN"): Promise<void> {
+  const settings = await openSettings(window, "general");
+  const choice = settings.getByTestId("language-choice");
+  await expect(choice).toBeVisible();
+  await pointAndClick(window, choice);
+  const label = language === "zh-CN" ? "简体中文" : "English";
+  await pointAndClick(
+    window,
+    settings.getByTestId("language-choice-menu").getByRole("menuitemradio", {
+      name: label,
+      exact: true,
+    }),
+  );
+  await expect(choice).toContainText(label);
+  await expect(window.locator("html")).toHaveAttribute("lang", language);
   await closeSettingsInUi(window);
 }
 
@@ -143,4 +173,67 @@ export async function openFigureScheduleInUi(
   const schedule = window.getByTestId("figure-schedule");
   await expect(schedule).toBeVisible({ timeout: 30_000 });
   return schedule;
+}
+
+/** Searches through the sidebar's Search button, asserts a matching result, and closes Search. */
+export async function searchInPalette(
+  window: Page,
+  query: string,
+  expected: string | RegExp,
+): Promise<void> {
+  await pointAndClick(window, window.getByTestId("sidebar-search"));
+  const palette = window.getByTestId("palette");
+  await expect(palette).toBeVisible();
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(query);
+  await expect(
+    palette.getByTestId("palette-item").filter({ hasText: expected }).first(),
+  ).toBeVisible({ timeout: 15_000 });
+  await window.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+}
+
+/** Inserts a Citation at the caret through the "/" menu's Cite… search and confirms it lands. */
+export async function citeAtCaretInUi(
+  window: Page,
+  query: string,
+  expectedDocument: string,
+): Promise<void> {
+  await window.keyboard.type(" /");
+  const item = window.getByTestId("slash-item-cite");
+  await expect(item).toBeVisible();
+  await pointAndClick(window, item);
+  const search = window.getByTestId("cite-search");
+  await expect(search).toBeVisible();
+  const field = search.getByTestId("cite-query");
+  await expect(field).toBeFocused();
+  await window.keyboard.press("ControlOrMeta+a");
+  await window.keyboard.type(query);
+  const result = search.getByTestId("cite-result").filter({ hasText: expectedDocument }).first();
+  await expect(result).toBeVisible({ timeout: 15_000 });
+  await pointAndClick(window, result);
+  await expect(search).toBeHidden();
+}
+
+/** Inserts a grid table via "/table" and fills its cells row by row with Tab. */
+export async function insertTableInUi(
+  window: Page,
+  editor: Locator,
+  cells: readonly string[],
+  extraRows = 0,
+): Promise<Locator> {
+  const before = await editor.locator("table").count();
+  await window.keyboard.type("/table");
+  await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
+  await window.keyboard.press("Enter");
+  await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+  for (let i = 0; i < extraRows; i += 1) await window.keyboard.press("ArrowDown");
+  await window.keyboard.press("Enter");
+  const table = editor.locator("table").nth(before);
+  await expect(table).toBeVisible();
+  for (let i = 0; i < cells.length; i += 1) {
+    if (i > 0) await window.keyboard.press("Tab");
+    await window.keyboard.insertText(cells[i] ?? "");
+  }
+  return table;
 }

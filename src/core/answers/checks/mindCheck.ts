@@ -29,7 +29,7 @@ import { checkedSentence } from "../../../shared/claimChecks";
 import { partsToCheck } from "../../../shared/claimParts";
 import { ANALYSIS_REASONS } from "../../../shared/figureChecks";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { lineKeys, readMindCheck, recordMindCheck, sentenceKey } from "../../../shared/mindCheck";
+import { lineKeys, readMindCheck, sentenceKey } from "../../../shared/mindCheck";
 import { mindModelOf } from "../../../shared/mindModel";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
@@ -70,7 +70,7 @@ import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
-import { settleBuiltInSelection, settledByWall } from "./builtInWall";
+import { recordFinishedMindCheck, settleBuiltInSelection, settledByWall } from "./builtInWall";
 import { parseBlockIds, parseCheckMind, parseFigureIds, parseMode } from "./mindCheckParse";
 
 export { parseFigureIds } from "./mindCheckParse";
@@ -554,7 +554,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const blocked = gate
         ? walledLinesToSettle(
             wallCandidates,
-            (line) => !settledByWall(line, gate) || leftOut(line),
+            (line) => !settledByWall(line, gate) || (!figureIds && leftOut(line)),
             gate,
             (line, check) => theUsers.ofSentence(line, check).state !== "needs-recheck",
           ).length
@@ -699,11 +699,13 @@ export function createMindCheck(options: MindCheckOptions) {
     signal: AbortSignal,
   ): Promise<FindMindClaimsResult> {
     const { mindId, mode } = input;
-    let settled = settleBuiltInSelection(options, input);
     const sent = sending(mindId, mode, input.figureIds, input.blockIds);
-    const { fresh, again } = sent;
-    if (fresh.length + again.length === 0)
-      return settled > 0 ? { kind: "found", claims: settled } : { kind: "nothing" };
+    const { fresh, again, blocked } = sent;
+    if (fresh.length + again.length === 0) {
+      if (blocked === 0) return { kind: "nothing" };
+      const { empty } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
+      return empty ?? { kind: "found", claims: blocked };
+    }
     const { empty } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
     if (empty) return empty;
     const ready = await options.prepare(input.model ?? modelOf(mindId));
@@ -712,12 +714,14 @@ export function createMindCheck(options: MindCheckOptions) {
     const decision = (await options.decision?.(ready.prepared.provider.service)) ?? null;
     const found = await sort(mindId, fresh, ready.prepared, decision, signal);
     if (found.kind !== "found") return found;
-    settled += settleBuiltInSelection(options, input, true);
     const currentGate = options.wallGateFor?.(mindId) ?? null;
+    const currentBlocked = currentGate
+      ? sending(mindId, mode, input.figureIds, input.blockIds).blocked
+      : 0;
     const claims =
       found.claims.filter((line) => !settledByWall(line, currentGate)).length +
       again.filter((line) => !settledByWall(line, currentGate)).length +
-      settled;
+      currentBlocked;
     return claims === 0 ? { kind: "nothing" } : { kind: "found", claims };
   }
 
@@ -748,10 +752,12 @@ export function createMindCheck(options: MindCheckOptions) {
       outsideLists ?? null,
     );
     const { fresh, again, keys, skipped, widened } = sent;
-    if (fresh.length + again.length === 0)
-      return settled > 0
-        ? { kind: "checked", sentences: settled, checked: 0, smallModel: false, stop: null }
-        : { kind: "nothing" };
+    if (fresh.length + again.length === 0) {
+      if (settled === 0) return { kind: "nothing" };
+      const unexamined = new Set(content.readSettings(mindId, readMindCheck)?.unexamined ?? []);
+      recordFinishedMindCheck(options, mindId, input, keys, skipped, unexamined, null);
+      return { kind: "checked", sentences: settled, checked: 0, smallModel: false, stop: null };
+    }
     await options.evidenceReady(signal, mindId, everywhere(input.allDocuments, sent));
     if (signal.aborted) return { kind: "cancelled" };
     const { empty, check: found } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
@@ -1088,17 +1094,7 @@ export function createMindCheck(options: MindCheckOptions) {
     }
     if (signal.aborted) return { kind: "cancelled" };
     settled += settleBuiltInSelection(options, input, true);
-    const sentences = content.read(mindId, (blocks) => markedSentences(blocks).length);
-    if (input.figureIds === null && input.blockIds === null)
-      content.editSettings(mindId, (settings) =>
-        recordMindCheck(settings, input.mode !== "added", {
-          at: options.now().toISOString(),
-          sentences,
-          stop: ran.stop,
-          skipped: [...skipped].filter((key) => keys.has(key)),
-          unexamined: [...unexamined].filter((key) => keys.has(key)),
-        }),
-      );
+    recordFinishedMindCheck(options, mindId, input, keys, skipped, unexamined, ran.stop);
     return {
       kind: "checked",
       sentences: ran.sentences + settled,
