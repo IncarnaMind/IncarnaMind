@@ -11,19 +11,25 @@ export function modelTranscriptNames(
 ) {
   const passage = (item: WindowedPassage): WindowedPassage =>
     label && item.documentId === id ? { ...item, documentName: label } : item;
-  const name = (text: string): string => {
+  const name = (text: string, original?: string): string => {
     if (!label || !id) return text;
-    const original = names().find((doc) => doc.id === id)?.name;
     return original ? text.replaceAll(original, label) : label;
   };
+  const originalName = () => names().find((doc) => doc.id === id)?.name;
   return {
     passage,
     sized: (item: SizedDocument): SizedDocument =>
       label && item.id === id ? { ...item, name: label, title: null } : item,
-    listed: (items: ListedDocuments & { webPages: string[] }) =>
-      label ? { ...items, names: items.names.map(name) } : items,
-    named: <T extends { name: string }>(items: readonly T[]): readonly T[] =>
-      label ? items.map((item) => ({ ...item, name: name(item.name) })) : items,
+    listed: (items: ListedDocuments & { webPages: string[] }) => {
+      if (!label || !id) return items;
+      const original = originalName();
+      return { ...items, names: items.names.map((item) => name(item, original)) };
+    },
+    named: <T extends { name: string }>(items: readonly T[]): readonly T[] => {
+      if (!label || !id) return items;
+      const original = originalName();
+      return items.map((item) => ({ ...item, name: name(item.name, original) }));
+    },
     scoped: (documents: AnswerDocuments): AnswerDocuments => {
       if (!label || !id) return documents;
       return {

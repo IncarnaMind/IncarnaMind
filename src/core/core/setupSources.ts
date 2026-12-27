@@ -203,6 +203,11 @@ export function setupSources(ctx: Stage5) {
     documents,
     linkedFolders: folders,
     ownFiles,
+    wallVersion: () => {
+      const writes = db.get<{ value: number }>("SELECT total_changes() AS value")?.value;
+      const other = db.get<{ data_version: number }>("PRAGMA data_version")?.data_version;
+      return `${writes}:${other}`;
+    },
     folderOfNote,
     folderOfTurn: ({ mindId, conversationId }) => {
       if (mindId !== null) return minds.get(mindId).folderId;

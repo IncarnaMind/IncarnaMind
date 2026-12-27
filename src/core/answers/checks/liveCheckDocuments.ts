@@ -2,12 +2,12 @@ import { NOT_READ } from "../../documents/evidence";
 import { type AnswerDocuments, documentNamedAmong } from "../citations";
 import type { CheckResults } from "./checkResults";
 import type { ClaimCheckDependencies, ClaimCheckRequest } from "./claimCheck";
-import { liveCheckScope, readableNow } from "./liveCheckScope";
+import { liveCheckScope, readableDocuments, readableNow } from "./liveCheckScope";
 
 export function liveCheckDocuments(
   deps: Pick<
     ClaimCheckDependencies,
-    "documents" | "evidence" | "callMark" | "hasWallOutside" | "mayRecheckIn"
+    "documents" | "evidence" | "callMark" | "hasWallOutside" | "mayRecheckIn" | "blockedDocuments"
   >,
   request: Pick<ClaimCheckRequest, "scope" | "about" | "callIn" | "mindId">,
   results: Pick<CheckResults, "readVersion" | "leftOut">,
@@ -22,13 +22,14 @@ export function liveCheckDocuments(
   const scoped: AnswerDocuments = {
     searchableCount: () => deps.documents.searchableCount(currentScope().documentIds),
     // A search may name one Document, as an Answer's may: the one a Citation quotes, often.
-    documentNamed: (name) =>
-      documentNamedAmong(
+    documentNamed: (name) => {
+      return documentNamedAmong(
         deps.documents
           .searchableBySize(currentScope().documentIds)
-          .filter((each) => readable(each.id) && !scope.excluded.has(each.id)),
+          .filter((each) => !scope.excluded.has(each.id)),
         name,
-      ),
+      );
+    },
     async search(query, searchSignal, within) {
       const found = await deps.evidence.search(
         query,
@@ -42,14 +43,15 @@ export function liveCheckDocuments(
         { about: request.about ?? NOT_READ, checkRank: true },
       );
       // A web search's result never settles a citation of a court decision.
+      const mayRead = readableDocuments(deps, request.mindId);
       const passages = found.passages.filter(
         (passage) =>
-          readable(passage.documentId) &&
+          mayRead(passage.documentId) &&
           (!hasDecisions || !deps.documents.savedBySearch(passage.documentId)),
       );
       onSearch([...new Set(passages.map((passage) => passage.documentId))]);
       for (const passage of passages) results.readVersion(passage.documentId, passage.contentHash);
-      for (const each of found.excluded) if (readable(each.documentId)) results.leftOut(each);
+      for (const each of found.excluded) if (mayRead(each.documentId)) results.leftOut(each);
       return passages;
     },
     citationSource: (passageId) => {

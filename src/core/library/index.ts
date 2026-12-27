@@ -460,6 +460,15 @@ export function createLibrary(options: {
     allTreeDocumentIds(folderId: string): string[] {
       return [...new Set(tree(folderId).flatMap((id) => everyFiledDocumentIdsOf(id)))];
     },
+    deletedDocumentFolders(): { documentId: string; folderId: string }[] {
+      return db.all<{ documentId: string; folderId: string }>(
+        `SELECT a.document_id AS documentId, a.group_id AS folderId
+         FROM document_groups a JOIN library_groups g ON g.id = a.group_id
+         LEFT JOIN documents d ON d.id = a.document_id
+         WHERE a.deleted_at IS NULL AND g.deleted_at IS NULL
+           AND (d.id IS NULL OR d.deleted_at IS NOT NULL)`,
+      );
+    },
     /** The live Folder a Document is filed in, or null for one in none, "Not in a Folder". */
     folderOfDocument: (documentId: string): string | null => liveFolderOf(assignment(documentId)),
     /**

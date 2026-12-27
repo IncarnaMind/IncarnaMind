@@ -4756,6 +4756,96 @@ describe("a Folder wall switched on during a Check", { timeout: 60_000 }, () => 
 });
 
 describe("a wall closing during queued checks", { timeout: 60_000 }, () => {
+  it("does not send a walled source when rechecking an Answer asked from an open Note", async () => {
+    const sent: string[] = [];
+    const model = scriptedModel((call) => checkReply(call, {}), {
+      generate: (call) => {
+        if (call.question !== "sentence-batch") return checkGenerate({})(call);
+        sent.push(call.prompt);
+        return {
+          text: JSON.stringify({
+            sentences: [...call.prompt.matchAll(/<sentence number="(\d+)">/g)].map((m) => ({
+              number: Number(m[1]),
+              kind: "fact",
+              verdict: "supported",
+              roles: "same",
+              time: "same",
+              quoted: "states",
+              says: "The figure is stated.",
+            })),
+          }),
+        };
+      },
+    });
+    const { core, dataDir } = await setupCoreWithFiles(
+      async () => ({ kind: "finished", reply: "Done." }),
+      { checkModel: model },
+    );
+    try {
+      const dir = await createSourceFolder();
+      const [secret, open] = await addAndProcess(core, [
+        await writeSourceFile(dir, "Private Ledger.md", "Private value 987654."),
+        await writeSourceFile(dir, "Open Plan.md", "Public value 12."),
+      ]);
+      if (!secret || !open) throw new Error("Documents missing");
+      const citations = await Promise.all(
+        [secret, open].map(async (doc, index) => ({
+          ...(await core.citeSelection({
+            documentId: doc.id,
+            parts: [{ unit: 1, text: index ? "Public value 12." : "Private value 987654." }],
+          })),
+          documentId: doc.id,
+          documentName: doc.name,
+          marker: index + 1,
+          check: "not-checked",
+          checkReason: null,
+        })),
+      );
+      const provider = (await core.listChatProviders())[0];
+      if (!provider) throw new Error("Scripted model missing");
+      const note = await core.createMind({ title: "Outside" });
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      const at = "2026-10-01T00:00:00.000Z";
+      try {
+        db.run(
+          "INSERT INTO conversations (id, auto_title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+          ["c-live-wall", "Question", at, at],
+        );
+        db.run(
+          "INSERT INTO conversation_messages (id, conversation_id, position, kind, text, asked_from_mind_id, folder_asked_in, status, created_at, updated_at) VALUES (?, ?, 0, 'question', ?, ?, '', NULL, ?, ?)",
+          ["q-live-wall", "c-live-wall", "Question", note.id, at, at],
+        );
+        db.run(
+          "INSERT INTO conversation_messages (id, conversation_id, position, kind, question_id, text, citations, provider_id, model_id, status, created_at, updated_at) VALUES (?, ?, 1, 'answer', ?, ?, ?, ?, ?, 'done', ?, ?)",
+          [
+            "a-live-wall",
+            "c-live-wall",
+            "q-live-wall",
+            Array.from({ length: 80 }, (_, i) => `The report lists item ${i + 1}.[^1][^2]`).join(
+              "\n\n",
+            ),
+            JSON.stringify(citations),
+            provider.id,
+            "local-model",
+            at,
+            at,
+          ],
+        );
+      } finally {
+        db.close();
+      }
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      await core.checkAnswerAgain({ conversationId: "c-live-wall", answerId: "a-live-wall" });
+      expect(sent.length).toBeGreaterThan(0);
+      expect(JSON.stringify(sent)).not.toContain(secret.name);
+      expect(JSON.stringify(sent)).not.toContain("987654");
+    } finally {
+      await core.close();
+    }
+  });
+
   it("settles later sentences that only cite the newly walled Document", async () => {
     const first = "Public berth holds 12 ships.";
     const later = Array.from({ length: 18 }, (_, at) => `Storage unit ${at + 1} holds parts.`);

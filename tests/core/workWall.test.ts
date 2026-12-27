@@ -37,6 +37,7 @@ const FILED: Record<string, string | null> = {
   o2: "sub",
   free: null,
   written: null,
+  gone: "drafts",
 };
 
 const NOTES: Record<string, string | null> = {
@@ -63,6 +64,7 @@ function wallOver(
   folders: FolderRow[] = FOLDERS,
   unscoped: (mindId: string | null) => string[] | null = () => null,
   onLookup: () => void = () => {},
+  wallVersion?: () => string,
 ) {
   const filed = new Map(Object.entries(FILED));
   const wallOf = (folderId: string): string | null => {
@@ -78,33 +80,43 @@ function wallOver(
   const tree = (folderId: string): string[] => [
     folderId,
     ...folders
-      .filter((folder) => folder.parentId === folderId)
+      .filter((folder) => folder.parentId === folderId && !folder.keepInside)
       .flatMap((folder) => tree(folder.id)),
   ];
   const filedIn = (folderId: string) => {
     const inside = folders.some((folder) => folder.id === folderId) ? tree(folderId) : [];
-    return [...filed].filter(([, at]) => at !== null && inside.includes(at)).map(([id]) => id);
+    return [...filed]
+      .filter(([id, at]) => id !== "gone" && at !== null && inside.includes(at))
+      .map(([id]) => id);
   };
   const wall = createWorkWall({
+    ...(wallVersion && { wallVersion }),
     library: () => ({
       folders: () => folders,
       wallOf,
       wallsOf: () => new Map(folders.map((folder) => [folder.id, wallOf(folder.id)])),
       treeDocumentIds: filedIn,
       allTreeDocumentIds: filedIn,
+      deletedDocumentFolders: () => [{ documentId: "gone", folderId: "drafts" }],
+      folderOfDocument: (id) => filed.get(id) ?? null,
       assign: (documentId, folderId) => filed.set(documentId, folderId),
     }),
     documents: {
       ids: (filter) =>
-        [...filed.keys()].filter((id) => filter.ids === undefined || filter.ids.includes(id)),
+        [...filed.keys()].filter(
+          (id) => id !== "gone" && (filter.ids === undefined || filter.ids.includes(id)),
+        ),
       getMany: (ids) => {
         onLookup();
-        return ids.map(() => ({ status: "ready", fileStatus: "available" }));
+        return ids
+          .filter((id) => id !== "gone")
+          .map(() => ({ status: "ready", fileStatus: "available" }));
       },
     },
     linkedFolders: { subtree: () => [] },
     ownFiles: { writtenFrom: (folderIds) => (folderIds.includes("drafts") ? ["written"] : []) },
-    folderOfNote: (mindId) => (mindId === null ? null : (NOTES[mindId] ?? null)),
+    folderOfNote: (mindId) =>
+      mindId === "noteNested" ? "nested" : mindId === null ? null : (NOTES[mindId] ?? null),
     folderOfTurn: ({ mindId, conversationId }) => {
       const folderOf = (among: Record<string, string | null>, id: string) => {
         if (!(id in among)) throw gone();
@@ -139,6 +151,50 @@ test("looking up a Document without any wall does not read the Document", () => 
   );
   expect(wall.walledDocument("o1")).toBeNull();
   expect(lookups).toBe(0);
+});
+
+test("the bulk wall reader agrees with individual checks on either side of the walls", () => {
+  const { wall } = wallOver();
+  for (const note of ["noteA", "noteDrafts", "noteB", "noteOpen", "noteNone"]) {
+    const blocked = wall.blockedDocuments(note);
+    for (const id of Object.keys(FILED)) {
+      expect(blocked.has(id), `${note}: ${id}`).toBe(!wall.mayRecheckIn(note, id));
+    }
+  }
+});
+
+test("the bulk wall reader agrees for a wall inside another wall", () => {
+  const { wall, filed } = wallOver([
+    ...FOLDERS,
+    { id: "nested", name: "Nested", parentId: "drafts", keepInside: true },
+  ]);
+  filed.set("nestedDocument", "nested");
+  for (const note of ["noteA", "noteNested", "noteOpen"]) {
+    const blocked = wall.blockedDocuments(note);
+    for (const id of [...Object.keys(FILED), "nestedDocument"]) {
+      expect(blocked.has(id), `${note}: ${id}`).toBe(!wall.mayRecheckIn(note, id));
+    }
+  }
+});
+
+test("the bulk wall reader refreshes when a Document moves or a wall changes", () => {
+  let version = 0;
+  const folders = FOLDERS.map((folder) => ({ ...folder }));
+  const { wall, filed } = wallOver(
+    folders,
+    () => null,
+    () => {},
+    () => String(version),
+  );
+  expect(wall.blockedDocuments("noteOpen").has("o1")).toBe(false);
+  filed.set("o1", "clientA");
+  version++;
+  expect(wall.blockedDocuments("noteOpen").has("o1")).toBe(true);
+  const clientA = folders.find((folder) => folder.id === "clientA");
+  if (!clientA) throw new Error("Folder missing");
+  clientA.keepInside = false;
+  version++;
+  expect(wall.blockedDocuments("noteOpen").has("o1")).toBe(false);
 });
 
 describe("what a place reads", () => {

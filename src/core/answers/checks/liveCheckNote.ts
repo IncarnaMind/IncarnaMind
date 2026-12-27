@@ -86,11 +86,15 @@ export function withLiveCheckNotes<T extends ClaimCheckDependencies>(
 ) {
   const hasWallOutside = options.hasWallOutside;
   const mayRecheckIn = options.mayRecheckIn;
+  const blockedDocuments = options.blockedDocuments;
   return {
     ...options,
     ...(hasWallOutside && { hasWallOutside: (id: string) => hasWallOutside(scopeMindOf(id)) }),
     ...(mayRecheckIn && {
       mayRecheckIn: (id: string, documentId: string) => mayRecheckIn(scopeMindOf(id), documentId),
+    }),
+    ...(blockedDocuments && {
+      blockedDocuments: (id: string) => blockedDocuments(scopeMindOf(id)),
     }),
     refreshNote: (request: ClaimCheckRequest) =>
       liveNoteCheck(

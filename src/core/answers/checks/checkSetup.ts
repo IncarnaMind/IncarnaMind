@@ -204,7 +204,13 @@ const ROWS_NOT_READ =
 export function setUpRun(
   deps: Pick<
     ClaimCheckDependencies,
-    "documents" | "evidence" | "callMark" | "walledDocument" | "hasWallOutside" | "mayRecheckIn"
+    | "documents"
+    | "evidence"
+    | "callMark"
+    | "walledDocument"
+    | "hasWallOutside"
+    | "mayRecheckIn"
+    | "blockedDocuments"
   >,
   request: Pick<
     ClaimCheckRequest,

@@ -40,6 +40,7 @@ export interface OutsideWallOmit {
 export interface ChecksWallDeps {
   hasWallOutside?(mindId: string): boolean;
   mayRecheckIn?(mindId: string, documentId: string): boolean;
+  blockedDocuments?(mindId: string): ReadonlySet<string>;
   walledFolder(mindId: string | null): string | null;
   walledDocument(documentId: string): string | null;
   walledFolderName(documentId: string): string | null;

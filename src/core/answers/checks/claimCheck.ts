@@ -77,6 +77,7 @@ export interface ClaimCheckDependencies {
   refreshNote?(request: ClaimCheckRequest): LiveNoteCheck;
   hasWallOutside?(mindId: string): boolean;
   mayRecheckIn?(mindId: string, documentId: string): boolean;
+  blockedDocuments?(mindId: string): ReadonlySet<string>;
   /** The interface language: what a check's sentence is written in. */
   language(): Language;
   /** The wall a Document belongs to, or null when it belongs to none. */

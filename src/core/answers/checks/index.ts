@@ -245,7 +245,7 @@ export const READ_WAIT_MS = 120_000;
 
 export interface ChecksOptions
   extends FileShapes,
-    Pick<ChecksWallDeps, "hasWallOutside" | "mayRecheckIn">,
+    Pick<ChecksWallDeps, "hasWallOutside" | "mayRecheckIn" | "blockedDocuments">,
     Pick<PictureNotReadOptions, "passagesByWords" | "units">,
     Pick<
       VerifyOptions,
