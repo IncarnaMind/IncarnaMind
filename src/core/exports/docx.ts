@@ -1291,7 +1291,7 @@ export class DocxWriter {
               this.labels.language,
               context.around,
             );
-            const shown = frame.enclosed ? { ...item, runs: stripNoteEndPeriod(item.runs) } : item;
+            const shown = { ...item, runs: stripNoteEndPeriod(item.runs) };
             cited =
               (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
               this.cite(shown, context) +
