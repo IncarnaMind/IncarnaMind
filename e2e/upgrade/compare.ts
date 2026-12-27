@@ -73,6 +73,20 @@ export function compareUpgradeManifests(
   const byId = <T extends { id: string }>(items: T[]) =>
     new Map(items.map((item) => [item.id, item]));
 
+  const killedRecordingTranscriptDocIds = new Set<string>();
+  if (options.killed === true) {
+    for (const meeting of before.meetings) {
+      if (
+        meeting.transcriptDocumentId &&
+        (options.recordingMeetingIds?.has(meeting.id) === true ||
+          meeting.transcriptState === "live" ||
+          meeting.transcriptState === "preparing")
+      ) {
+        killedRecordingTranscriptDocIds.add(meeting.transcriptDocumentId);
+      }
+    }
+  }
+
   const beforeDocumentIds = new Set(before.documents.map((document) => document.id));
   const afterDocuments = byId(after.documents);
   for (const document of before.documents) {
@@ -91,9 +105,13 @@ export function compareUpgradeManifests(
         out.push(`Document ${document.name}: ${key} ${document[key]} → ${now[key]}`);
     }
     if (now.contentHash !== document.contentHash) {
-      if (wasReadingAtKill && document.kind === "transcript") {
+      if (
+        options.killed === true &&
+        document.kind === "transcript" &&
+        (wasReadingAtKill || killedRecordingTranscriptDocIds.has(document.id))
+      ) {
         noteException(
-          "killed-reading-settled",
+          wasReadingAtKill ? "killed-reading-settled" : "killed-recording-recovered",
           `Document ${document.name}`,
           `transcript contentHash updated after kill (${document.contentHash.slice(0, 10)} → ${now.contentHash.slice(0, 10)})`,
         );

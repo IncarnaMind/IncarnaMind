@@ -42,6 +42,7 @@ export interface Manifest {
   meetings: {
     id: string;
     mindId: string;
+    transcriptDocumentId: string | null;
     transcriptLines: number;
     transcriptState: string | null;
     transcriptText: string | null;
@@ -282,6 +283,7 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         return {
           id: meeting.id,
           mindId: meeting.mindId,
+          transcriptDocumentId: meeting.transcript?.documentId ?? null,
           transcriptLines: meeting.transcript?.lines ?? 0,
           transcriptState: meeting.transcript?.state ?? null,
           transcriptText: raw.meetingTexts[meeting.id] ?? null,

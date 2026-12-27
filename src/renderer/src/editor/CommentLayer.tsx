@@ -179,6 +179,8 @@ export function CommentLayer({
     };
     later();
     const observer = new ResizeObserver(later);
+    const frameEl = layer.current?.parentElement ?? null;
+    if (frameEl) observer.observe(frameEl);
     for (const card of layer.current?.querySelectorAll("[data-comment-card]") ?? []) {
       observer.observe(card);
     }

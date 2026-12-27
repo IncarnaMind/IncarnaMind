@@ -1,4 +1,5 @@
 import { getSchema } from "@tiptap/core";
+import { DOMParser } from "linkedom";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { PROPOSAL_ATTRIBUTE } from "../../src/core/api";
@@ -10,6 +11,7 @@ import {
   removesWithoutReplacing,
   stackMarginCards,
 } from "../../src/renderer/src/editor/changeCards";
+import { touchesCommentCards } from "../../src/renderer/src/editor/changeCardsMargin";
 import { MARGIN_CARDS_EDGE, marginCheckEdge } from "../../src/renderer/src/editor/marginMarks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { PendingProposal } from "../../src/renderer/src/editor/proposalReview";
@@ -318,5 +320,40 @@ describe("Change Card grouping, description, metadata and margin stacking", () =
     );
     expect(removesWithoutReplacing({ removed: "", added: "new text", block: null })).toBe(false);
     expect(removesWithoutReplacing({ removed: "", added: "", block: "insert" })).toBe(false);
+  });
+});
+
+describe("touchesCommentCards", () => {
+  // protects=ChangeCardsLayer re-measures when margin comment cards mount, move, or unmount without looping on its own change-card style updates; fails_when=comment-card mutations are missed or change-card mutations trigger re-measurement
+  test("detects comment card mutations and ignores change-card slot updates", () => {
+    const doc = new DOMParser().parseFromString(
+      `<div class="mind-editor-frame">
+        <div data-testid="comment-layer"><div data-comment-card="c1" style="top: 40px"></div></div>
+        <div data-testid="change-cards-layer"><div data-change-card-slot="p1" style="top: 80px"></div></div>
+      </div>`,
+      "text/html",
+    );
+    const frame = doc.querySelector(".mind-editor-frame");
+    const commentLayer = doc.querySelector('[data-testid="comment-layer"]');
+    const commentCard = doc.querySelector('[data-comment-card="c1"]');
+    const changeSlot = doc.querySelector('[data-change-card-slot="p1"]');
+    if (!frame || !commentLayer || !commentCard || !changeSlot) throw new Error("Missing DOM.");
+    const prevElement = globalThis.Element;
+    globalThis.Element = doc.defaultView.Element as unknown as typeof Element;
+    try {
+      const recordOf = (
+        target: Node,
+        addedNodes: Node[] = [],
+        removedNodes: Node[] = [],
+      ): MutationRecord => ({ target, addedNodes, removedNodes }) as unknown as MutationRecord;
+
+      expect(touchesCommentCards([recordOf(commentCard)])).toBe(true);
+      expect(touchesCommentCards([recordOf(frame, [commentLayer])])).toBe(true);
+      expect(touchesCommentCards([recordOf(frame, [], [commentCard])])).toBe(true);
+      expect(touchesCommentCards([recordOf(changeSlot)])).toBe(false);
+      expect(touchesCommentCards([recordOf(frame, [changeSlot])])).toBe(false);
+    } finally {
+      globalThis.Element = prevElement;
+    }
   });
 });

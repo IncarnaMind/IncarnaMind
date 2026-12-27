@@ -289,11 +289,11 @@ jobs:
       - name: Run the random walk on the earlier release
         shell: bash
         working-directory: before
-        run: npx playwright test -c "$CONFIG" walk.seed.upgrade.ts
+        run: npx playwright test -c "$CONFIG" randomWalk.before.upgrade.ts
       - name: Open copies with this build and walk 50 more steps
         shell: bash
         working-directory: now
-        run: npx playwright test -c "$CONFIG" walk.open.upgrade.ts
+        run: npx playwright test -c "$CONFIG" randomWalk.after.upgrade.ts
       - name: Say what was found
         if: always()
         shell: bash

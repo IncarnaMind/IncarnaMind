@@ -28,12 +28,16 @@ import {
 import {
   type ChangeCardGroup,
   changeCardMeta,
-  type OccupiedBand,
   shouldShowNarrowApplied,
   stackMarginCards,
-  type VerticalSlot,
 } from "./changeCards";
 import { setChangeCardsLayoutInfo, useAppliedChangeRecord } from "./changeCardsLayout";
+import {
+  anchorTopOf,
+  commentBandsIn,
+  observeChangeCardsMargin,
+  readChangeCardSlots,
+} from "./changeCardsMargin";
 import { activeChangeCardId, narrowCardWithBar } from "./changeStepperState";
 import { NarrowAnchoredCard, NarrowAppliedDock } from "./NarrowChangeCard";
 import { focusProposal } from "./ProposalBars";
@@ -46,34 +50,10 @@ import {
   shownProposal,
   sourcesRemoved,
 } from "./proposalReview";
-import { rangeBox } from "./rangeBox";
 import { uncitedSentences } from "./uncitedSentences";
 import { blockAt } from "./writingPlace";
 
 const LEAVE_MS = 300;
-
-function anchorTopOf(editor: Editor, frameTop: number, pos: number, end = pos): number {
-  // A rewritten paragraph hides its struck words, so the change starts where its first line shows.
-  const shown = end > pos ? rangeBox(editor, pos, end) : null;
-  if (shown) return Math.max(0, shown.top - frameTop);
-  try {
-    const safe = Math.max(0, Math.min(pos, editor.state.doc.content.size));
-    const coords = editor.view.coordsAtPos(safe);
-    return Math.max(0, coords.top - frameTop);
-  } catch {
-    return 0;
-  }
-}
-
-function commentBandsIn(frame: Element, frameTop: number): OccupiedBand[] {
-  const bands: OccupiedBand[] = [];
-  for (const el of frame.querySelectorAll<HTMLElement>("[data-comment-card]")) {
-    const rect = el.getBoundingClientRect();
-    if (rect.height < 1) continue;
-    bands.push({ top: rect.top - frameTop, bottom: rect.bottom - frameTop });
-  }
-  return bands;
-}
 
 export function ChangeCardsLayer({
   editor,
@@ -199,6 +179,10 @@ export function ChangeCardsLayer({
   }, [editor]);
 
   const layerRef = useRef<HTMLDivElement>(null);
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+  const appliedRef = useRef(appliedRecord);
+  appliedRef.current = appliedRecord;
   const [placed, setPlaced] = useState<{ id: string; top: number }[]>([]);
   const cardsKey = `${cards.map((c) => `${c.id}:${c.from}:${c.ids.length}`).join("|")}|${appliedRecord?.id ?? ""}`;
 
@@ -207,14 +191,13 @@ export function ChangeCardsLayer({
     const frame = element?.parentElement;
     if (!element || !frame || editor.isDestroyed) return;
     const frameTop = frame.getBoundingClientRect().top;
-    const slots: VerticalSlot[] = [];
-    for (const wrapper of element.querySelectorAll<HTMLElement>("[data-change-card-slot]")) {
-      const id = wrapper.dataset.changeCardSlot;
-      if (!id) continue;
-      const anchor = Number(wrapper.dataset.anchorTop ?? "0");
-      const height = wrapper.getBoundingClientRect().height;
-      slots.push({ id, anchorTop: anchor, height });
-    }
+    const slots = readChangeCardSlots(
+      element,
+      editor,
+      frameTop,
+      cardsRef.current,
+      appliedRef.current,
+    );
     const occupied = commentBandsIn(frame, frameTop);
     const next = stackMarginCards(slots, occupied, 8);
     const heights = new Map(slots.map((slot) => [slot.id, slot.height]));
@@ -244,23 +227,9 @@ export function ChangeCardsLayer({
       setPlaced([]);
       return;
     }
-    let rafId = 0;
-    const later = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(measureMargin);
-    };
-    measureMargin();
-    const observer = new ResizeObserver(later);
-    for (const el of layerRef.current?.querySelectorAll("[data-change-card-slot]") ?? []) {
-      observer.observe(el);
-    }
-    editor.on("update", later);
-    window.addEventListener("resize", later);
+    const stop = observeChangeCardsMargin(layerRef.current, frameEl, editor, measureMargin);
     return () => {
-      cancelAnimationFrame(rafId);
-      observer.disconnect();
-      if (!editor.isDestroyed) editor.off("update", later);
-      window.removeEventListener("resize", later);
+      stop();
       frameEl?.style.removeProperty("--change-cards-height");
     };
   }, [beside, hasAnyCards, editor, measureMargin, cardsKey]);

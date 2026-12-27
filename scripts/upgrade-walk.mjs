@@ -88,8 +88,16 @@ try {
 
   run("npx", ["--no-install", "electron-vite", "build", "--mode", "test"], beforeDir);
   run("npx", ["--no-install", "electron-vite", "build", "--mode", "test"], nowDir);
-  run("npx", ["--no-install", "playwright", "test", "-c", config, "walk.seed.upgrade.ts"], beforeDir);
-  run("npx", ["--no-install", "playwright", "test", "-c", config, "walk.open.upgrade.ts"], nowDir);
+  run(
+    "npx",
+    ["--no-install", "playwright", "test", "-c", config, "randomWalk.before.upgrade.ts"],
+    beforeDir,
+  );
+  run(
+    "npx",
+    ["--no-install", "playwright", "test", "-c", config, "randomWalk.after.upgrade.ts"],
+    nowDir,
+  );
 
   const reportFile = join(upgradeRoot, "walk", `report-seed-${seed}.json`);
   if (existsSync(reportFile)) {
