@@ -10,6 +10,7 @@ import { sha256 } from "../documents";
 import { connectToMind, type MindClient } from "../mindClient";
 import { editMind, note } from "../minds";
 import { PNG } from "../word";
+import { audioOf } from "./audio";
 import { DECK_BOX, deckOf } from "./deck";
 import { untouched } from "./faults";
 import type { Step } from "./plan";
@@ -325,7 +326,11 @@ export function workIn(world: World) {
         return;
       case "keepLastAudio":
         if (!lastCall) throw new Error("No Meeting to keep.");
-        await core.keepMeetingAudio({ meetingId: lastCall, kept: true });
+        if (
+          (await audioOf(world)).some((meeting) => meeting.id === lastCall && meeting.parts > 0)
+        ) {
+          await core.keepMeetingAudio({ meetingId: lastCall, kept: true });
+        }
         return;
       case "ask":
       case "askToChange": {

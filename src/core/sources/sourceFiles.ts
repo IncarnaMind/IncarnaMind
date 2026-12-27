@@ -33,7 +33,7 @@ export async function addSourceFile<T>(
   } catch (error) {
     if (!stored) {
       await rm(path, { force: true }).catch((cleanup: unknown) => {
-        console.error("Removing a downloaded copy after adding failed failed.", cleanup);
+        console.error("Could not remove the downloaded copy after adding failed.", cleanup);
       });
     }
     throw error;

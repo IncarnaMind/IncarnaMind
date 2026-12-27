@@ -65,7 +65,7 @@ function outsideFiles(folder: string): Record<string, string> {
   return found;
 }
 
-function markerOf(item: DeletedItem, before: View): string | null {
+function markerOf(item: DeletedItem, before: View, dataDir: string): string | null {
   if (item.kind === "mind") {
     const words = before.notes[item.name]?.text.join("\n") ?? "";
     return [...words.matchAll(/RetentionMARK\d+X\d+END/g)].at(-1)?.[0] ?? null;
@@ -74,8 +74,17 @@ function markerOf(item: DeletedItem, before: View): string | null {
     const text = before.documents[item.name]?.text;
     if (!text) return null;
     const pages: unknown = JSON.parse(text);
-    const first = Array.isArray(pages) && typeof pages[0] === "string" ? pages[0] : "";
-    return /^# (Walk\d+D\d+ [^\n]+)/.exec(first)?.[0] ?? null;
+    let first = Array.isArray(pages) && typeof pages[0] === "string" ? pages[0] : "";
+    if (!first) {
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        const file = db.get<{ path: string }>("SELECT path FROM documents WHERE id = ?", [item.id]);
+        if (file && existsSync(file.path)) first = readFileSync(file.path, "utf8");
+      } finally {
+        db.close();
+      }
+    }
+    return /^# Walk\d+D\d+ [^\n]+\n/.exec(first)?.[0] ?? null;
   }
   return null;
 }
@@ -127,7 +136,7 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
   let previous: View | null = null;
   let previousAudio: AudioView[] = [];
   let beforeWork: Step[] = [];
-  let waitingSuggestion: { note: string; deck: string } | null = null;
+  let waitingSuggestion: string | null = null;
   let run = 0;
   try {
     for (let day = 0; day < 3; day++) {
@@ -161,6 +170,12 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
       const done = worked.said.filter((each) => each.said === "done");
       for (const each of done) {
         if (each.said !== "done" || !each.view || !each.deleted) continue;
+        if (each.action?.do === "askToChange" && each.action.note === waitingSuggestion) {
+          const before = previous?.notes[each.action.note]?.suggestions ?? 0;
+          const after = each.view.notes[each.action.note]?.suggestions ?? 0;
+          if (after <= before)
+            problems.push(`day ${day}: the requested Note suggestion was not made`);
+        }
         const current = new Set(each.deleted.map(key));
         for (const [id, gone] of tracked) {
           if (current.has(id)) continue;
@@ -176,7 +191,11 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
           const was = tracked.get(key(item));
           if (!was || was.item.deletedAt !== item.deletedAt) {
             const before = previous ?? each.view;
-            tracked.set(key(item), { item, before, marker: markerOf(item, before) });
+            tracked.set(key(item), {
+              item,
+              before,
+              marker: markerOf(item, before, join(folder, "data")),
+            });
           }
         }
         previous = each.view;
@@ -364,14 +383,18 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
                 ) {
                   problems.push(`day ${day}: ${key(item)} did not restore its Versions`);
                 }
+                if (beforeNote && beforeNote.suggestions !== afterNote?.suggestions) {
+                  problems.push(`day ${day}: ${key(item)} did not restore its suggestions`);
+                }
               } else if (item.kind === "document") {
                 const beforeDoc = before.documents[item.name];
                 const afterDoc = restoredView.view.documents[item.name];
-                if (
-                  beforeDoc &&
-                  JSON.stringify(beforeDoc.text) !== JSON.stringify(afterDoc?.text)
-                ) {
-                  problems.push(`day ${day}: ${key(item)} did not restore its text`);
+                if (beforeDoc && !afterDoc) {
+                  problems.push(`day ${day}: ${key(item)} was not restored`);
+                } else if (beforeDoc?.status === "ready" && beforeDoc.text !== afterDoc?.text) {
+                  problems.push(
+                    `day ${day}: ${key(item)} ${item.name} did not restore its text: ${JSON.stringify(beforeDoc)} -> ${JSON.stringify(afterDoc)}`,
+                  );
                 }
                 if (
                   beforeDoc &&
@@ -391,8 +414,9 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
         ({ item }) => item.name !== "" && ["mind", "document", "folder"].includes(item.kind),
       );
       if (waitingSuggestion) {
-        beforeWork.push({ do: "restoreNote", note: waitingSuggestion.note });
-        beforeWork.push({ do: "answerDeckChange", deck: waitingSuggestion.deck, accept: false });
+        if (recent.some(({ item }) => item.kind === "mind" && item.name === waitingSuggestion)) {
+          beforeWork.push({ do: "restoreNote", note: waitingSuggestion });
+        }
         waitingSuggestion = null;
       } else if (choices.length > 0 && draw.next() < 0.65) {
         const { item } = draw.pick(choices);
@@ -433,18 +457,11 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
         beforeWork.push({ do: "keepVersion", note, name: `Cited ${seed} day ${day}` });
         beforeWork.push({ do: "deleteFiles", files: [file] });
       }
-      const decks = Object.keys(saw.view.decks);
-      if (day === 0 && liveNotes.length > 0 && decks.length > 0 && draw.next() < 0.6) {
+      if (day === 0 && liveNotes.length > 0 && draw.next() < 0.6) {
         const note = draw.pick(liveNotes);
-        const deck = draw.pick(decks);
-        beforeWork.push({
-          do: "askForDeckChange",
-          note,
-          deck,
-          text: `Waiting ${seed} day ${day}.`,
-        });
+        beforeWork.push({ do: "askToChange", note, line: `Waiting ${seed} day ${day}.` });
         beforeWork.push({ do: "deleteNote", note });
-        waitingSuggestion = { note, deck };
+        waitingSuggestion = note;
       }
       previous = saw.view;
       clock = at;

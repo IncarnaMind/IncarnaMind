@@ -39,10 +39,15 @@ test("a copy already belonging to a Document stays when a later step fails", asy
   const path = join(await createTempDataFolder(), "kept.pdf");
   await writeFile(path, "Document words");
   await expect(
-    addSourceFile(path, async (stored) => {
-      stored();
-      throw new Error("later failure");
-    }),
+    addSourceFile(
+      path,
+      null,
+      async (_path, _folder, stored) => {
+        stored("document");
+        throw new Error("later failure");
+      },
+      () => {},
+    ),
   ).rejects.toThrow("later failure");
   expect(await readFile(path, "utf8")).toBe("Document words");
 });
