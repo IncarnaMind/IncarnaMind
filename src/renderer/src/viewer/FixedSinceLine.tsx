@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FixedSince } from "../../../core/api";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import type { FileCheckView } from "../fileCheck";
 import { useLanguage, useT } from "../i18n";
 
@@ -22,9 +23,7 @@ export function FixedSinceLine({ file }: { file: FileCheckView }) {
       .then((found) => {
         if (!left) setSince(found);
       })
-      .catch((error: unknown) =>
-        console.error("What a file's new version fixed wasn't read.", error),
-      );
+      .catch(logCaught);
     return () => {
       left = true;
     };

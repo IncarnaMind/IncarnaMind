@@ -4,6 +4,7 @@ import { create } from "zustand";
 import type { HandedFileOfMind } from "../../core/api";
 import { verificationOf } from "../../shared/verification";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { useAppStore } from "./store";
 
 /** Each Note's handed-over file as last read: null for a Note that checks none (#3412). */
@@ -52,7 +53,7 @@ export function useHandedFile(mindId: string | null, doc: Y.Doc): HandedFileOfMi
       .then((found) =>
         useHanded.setState(({ byMind }) => ({ byMind: { ...byMind, [mindId]: found } })),
       )
-      .catch((error: unknown) => console.error("The handed-over file couldn't be read.", error));
+      .catch(logCaught);
   }, [mindId, version, checksFile, minds]);
   return checksFile ? handed : null;
 }

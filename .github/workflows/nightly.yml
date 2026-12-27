@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside, linked-folders)
+        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside, linked-folders, refusals)
         type: choice
         default: all
         options:
@@ -20,6 +20,7 @@ on:
           - given-files
           - kept-inside
           - linked-folders
+          - refusals
       first_seed:
         description: First seed for shard 1 of sent-files, given-files, kept-inside and linked-folders (blank for nightly default)
         type: string
@@ -541,11 +542,84 @@ jobs:
       batch: -journeys
       specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts e2e/studentJourney.spec.ts e2e/engineerJourney.spec.ts
 
+  # Seeded random User whose saves and IPC calls are refused (~15 min per system).
+  refusals-linux:
+    name: Refused saves walk (Linux)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'refusals' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick nightly refusal seeds
+        shell: bash
+        run: |
+          base=$(( (${{ github.run_number }} % 1000) * 12 + 1 ))
+          echo "REFUSAL_SEEDS=${base},$((base+1)),$((base+2)),$((base+3))" >> "$GITHUB_ENV"
+          echo "REFUSAL_STEPS=120" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: refusals-nightly-linux
+          script: stress:refusals
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: refusals-nightly-linux-report
+          path: test-results/refusals/
+          retention-days: 7
+
+  refusals-windows:
+    name: Refused saves walk (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'refusals' }}
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick nightly refusal seeds
+        shell: bash
+        run: |
+          base=$(( (${{ github.run_number }} % 1000) * 12 + 5 ))
+          echo "REFUSAL_SEEDS=${base},$((base+1)),$((base+2)),$((base+3))" >> "$GITHUB_ENV"
+          echo "REFUSAL_STEPS=120" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: refusals-nightly-windows
+          script: stress:refusals
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: refusals-nightly-windows-report
+          path: test-results/refusals/
+          retention-days: 7
+
+  refusals-macos:
+    name: Refused saves walk (macOS)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'refusals' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick nightly refusal seeds
+        shell: bash
+        run: |
+          base=$(( (${{ github.run_number }} % 1000) * 12 + 9 ))
+          echo "REFUSAL_SEEDS=${base},$((base+1)),$((base+2)),$((base+3))" >> "$GITHUB_ENV"
+          echo "REFUSAL_STEPS=120" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: refusals-nightly-macos
+          script: stress:refusals
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: refusals-nightly-macos-report
+          path: test-results/refusals/
+          retention-days: 7
+
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, kept-inside, linked-folders, journeys-linux, journeys-windows, journeys-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, kept-inside, linked-folders, journeys-linux, journeys-windows, journeys-macos, refusals-linux, refusals-windows, refusals-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

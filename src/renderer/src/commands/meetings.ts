@@ -64,7 +64,8 @@ async function leaveMark(): Promise<void> {
   const current = useMeetings.getState().meetings.find((each) => each.id === meeting.id);
   const ms = writingTime(current, Date.now());
   if (!note || ms === null || !markNow(note, ms)) {
-    throw new Error(translateNow("meetings.mark.noNote"));
+    useAppStore.getState().reportError(new Error(translateNow("meetings.mark.noNote")));
+    return;
   }
 }
 

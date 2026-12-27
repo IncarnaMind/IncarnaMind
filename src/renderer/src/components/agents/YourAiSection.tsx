@@ -437,7 +437,7 @@ export function YourAiSection({
             pairings={externalConnected}
             onDisconnected={(left) => setLeftBehind(leftBehindBy(left))}
           />
-          {listed && clientsFailed && (
+          {(listed || showPrograms) && clientsFailed && (
             <ProblemLine
               testId="agents-list-failed"
               action={{ label: t("answer.error.retry"), onClick: retry }}

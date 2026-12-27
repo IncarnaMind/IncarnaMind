@@ -9,6 +9,7 @@ import type { LookedPlace } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import { formulaResults } from "../../../shared/formulaResults";
 import type { Translate } from "../../../shared/locations";
+import { logCaught } from "../errorLog";
 import type { FileCheckView, FileMarkState } from "../fileCheck";
 import { useAppStore } from "../store";
 import { cellMarksOf } from "./sheetCells";
@@ -88,6 +89,6 @@ export function rememberLooked(tabId: string, { checkId, rank, at }: LookedPlace
     .getState()
     .changeLayout({ type: "looked", tabId, looked: { checkId, rank, at } }, { quiet: true })
     .then((layout) => {
-      if (layout === null) console.error("The place last gone to in a check wasn't kept.");
+      if (layout === null) logCaught("The place last gone to in a check wasn't kept.");
     });
 }

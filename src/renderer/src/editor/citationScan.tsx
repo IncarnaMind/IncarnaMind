@@ -10,6 +10,7 @@ import { quoteInUnits } from "../../../shared/locations";
 import { readableQuoteText } from "../../../shared/readableQuote";
 import { normaliseText } from "../../../shared/text";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { useCitedPage } from "../viewer/citedPageSaved";
@@ -35,7 +36,7 @@ export function useScannedQuote(attributes: CitationAttributes): ScannedQuote | 
           if (current) setScanned(answer);
         },
         // A card that can't say it was a scan is the card as it always was.
-        (error: unknown) => console.error(error),
+        (error: unknown) => logCaught(error),
       );
     return () => {
       current = false;
@@ -76,7 +77,7 @@ export function useReadableQuote(
           if (current && text) setRead({ quote, vault, text });
         },
         // A card that can't read the Document's text shows the quote as it can read it alone.
-        (error: unknown) => console.error(error),
+        (error: unknown) => logCaught(error),
       );
     return () => {
       current = false;
@@ -293,7 +294,7 @@ export function useScannedText(documentId: string | null): ScannedText | null {
         if (current) setScanned(text);
       },
       // A card that can't read the pages shows the quote alone.
-      (error: unknown) => console.error(error),
+      logCaught,
     );
     return () => {
       current = false;

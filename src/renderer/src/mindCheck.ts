@@ -46,6 +46,7 @@ import {
   withCheckAll,
 } from "./checks";
 import { clientId } from "./clientId";
+import { useVersionView } from "./components/versions/useVersions";
 import { checkContradictionsNow, dismissContradictions, watchSentencesNow } from "./contradictions";
 import { core } from "./core";
 import { estimateLine } from "./cost";
@@ -54,6 +55,7 @@ import { type SentencePlace, sentencesToCheck } from "./editor/healthCounts";
 import { mindEditor, whenMindEditor } from "./editor/openEditors";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { editorDoc } from "./editor/proposalReview";
+import { logCaught } from "./errorLog";
 import { languageNow, translateNow } from "./i18n";
 import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { modelInUseOf } from "./modelInUse";
@@ -152,7 +154,7 @@ async function releaseHold(requestId: string): Promise<void> {
   try {
     await core.cancelCheck(requestId);
   } catch (error) {
-    console.warn(`Couldn't free the Note a Check kept while it was planned (${requestId}).`, error);
+    logCaught(error);
   }
 }
 
@@ -393,6 +395,11 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
       error,
       retry: () => void start(mindId, planned),
     });
+    showCheckCard(mindId);
+    const viewingOldVersion = Object.values(useVersionView.getState().byTab).some(
+      (view) => view.target.kind === "mind" && view.target.id === mindId,
+    );
+    if (!mindEditor(mindId) || viewingOldVersion) useAppStore.getState().reportError(error);
     return { kind: "threw", error };
   } finally {
     // The User's own AI says how its check goes once asked, and a run took the running state over.
@@ -677,8 +684,6 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
       }
     }
     return result;
-  } catch (error) {
-    throw error;
   } finally {
     if (started) setCheckRunning(mindId, null);
     await releaseHold(requestId);

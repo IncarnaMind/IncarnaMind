@@ -9,6 +9,7 @@ import { create } from "zustand";
 import type { NoteConversationSummary, NoteTurn, NoteTurnEvent } from "../../core/api";
 import { core } from "./core";
 import { clearMissingProgramProblem } from "./noteAskMissing";
+import { useNotices } from "./notices";
 
 /** Display title of a conversation: user-chosen title, else its first request's words. */
 export const noteConversationTitle = (
@@ -161,7 +162,7 @@ function setActiveConversation(
   });
   if (persist) {
     void core.selectNoteConversation(pairingId, conversationId).catch((error: unknown) => {
-      console.warn("The active Note conversation couldn't be saved:", error);
+      useNotices.getState().showError(error);
     });
   }
 }

@@ -69,21 +69,21 @@ export function VersionsMenuItem({
 export function VersionChip({ tabId, target }: { tabId: string; target: VersionTarget }) {
   const t = useT();
   const language = useLanguage();
-  const { list, reload } = useItemVersions(target);
+  const { list, problem, reload } = useItemVersions(target);
   const viewing = useVersionView((state) => state.byTab[tabId] ?? null);
   const storeSignal = useVersionView((state) => state.openSignal[tabId] ?? 0);
   const consumeOpen = useVersionView((state) => state.consumeOpen);
   const openVersion = useVersionView((state) => state.open);
   const closeVersion = useVersionView((state) => state.close);
   const updateVersion = useVersionView((state) => state.updateVersion);
-  const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const [button, setButton] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
     if (storeSignal > 0) {
       consumeOpen(tabId);
       if (list && list.versions.length === 0) return;
-      reload();
+      reload(true);
       setOpen(true);
     }
   }, [storeSignal, tabId, consumeOpen, reload, list]);
@@ -103,7 +103,33 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
 
   const now = useMemo(() => new Date(), []);
 
-  if (!list?.versions?.length) return null;
+  if (!list?.versions?.length) {
+    if (!open || !problem) return null;
+    const problemAnchor = resolveAnchor(button);
+    return (
+      <>
+        <span ref={setButton} aria-hidden="true" className="hidden" />
+        {problemAnchor && (
+          <VersionListPopover
+            anchor={problemAnchor}
+            target={target}
+            list={{
+              target,
+              storeKind: target.kind,
+              numbered: false,
+              readOnlyHistory: false,
+              versions: [],
+            }}
+            problem={problem}
+            onRetry={() => reload(true)}
+            activeVersionId={null}
+            onSelect={() => undefined}
+            onClose={() => setOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
 
   const activeVersion =
     viewing && viewing.target.kind === target.kind && viewing.target.id === target.id
@@ -131,7 +157,7 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
         aria-expanded={open}
         className="version-chip"
         onClick={() => {
-          if (!open) reload();
+          if (!open) reload(true);
           setOpen((prev) => !prev);
         }}
       >
@@ -143,6 +169,8 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
           anchor={anchor}
           target={target}
           list={list}
+          problem={problem}
+          onRetry={() => reload(true)}
           activeVersionId={activeVersion?.id ?? null}
           onSelect={handleSelect}
           onClose={() => setOpen(false)}

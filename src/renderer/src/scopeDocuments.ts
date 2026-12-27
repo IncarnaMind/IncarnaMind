@@ -3,6 +3,7 @@ import type { ClaimCheckScope, SearchScope } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
 import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { useT } from "./i18n";
 import { DELETED_NAMES, type ScopeLibrary, scopeCounts } from "./scope";
 import { type AppState, useAppStore } from "./store";
@@ -58,7 +59,7 @@ export function useScopeDocumentCount(
         if (current) setCounted({ wanted, count });
       })
       .catch((error: unknown) => {
-        console.warn("Couldn't count the Documents of a Search scope.", error);
+        logCaught(error);
         if (current) setCounted({ wanted, count: null });
       });
     return () => {

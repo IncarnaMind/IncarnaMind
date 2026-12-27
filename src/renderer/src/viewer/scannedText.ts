@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Document } from "../../../core/api";
 import type { TextPiece } from "../../../shared/quoteMatch";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 
 /** One run of a scanned page's text layer: a line read, and where its box is on the page. */
 export interface ScannedRun {
@@ -83,7 +84,7 @@ export function useScannedPages(document: Document | null): ReadonlyMap<number, 
         );
       },
       // Without its scanned text, a page shows its picture, as before it was read.
-      (error: unknown) => console.error(error),
+      logCaught,
     );
     return () => {
       current = false;

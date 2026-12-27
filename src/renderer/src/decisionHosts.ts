@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DecisionHostStatus } from "../../core/api";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 
 export const hostName = (host: Pick<DecisionHostStatus, "name">, language: string) =>
   host.name[language === "zh-CN" ? "zh" : "en"];
@@ -17,7 +18,7 @@ export function useDecisionHosts(): [
   const [hosts, setHosts] = useState<DecisionHostStatus[] | null>(null);
   useEffect(() => {
     core.listDecisionHosts().then(setHosts, (failure: unknown) => {
-      console.error("The decision model hosts couldn't be read.", failure);
+      logCaught(failure);
       setHosts([]);
     });
     return core.on("decisions.changed", setHosts);

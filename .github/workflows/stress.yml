@@ -33,18 +33,19 @@ on:
           - meetings
           - meetings-duration
           - walk
+          - refusals
           - calls
           - call-window
       seed:
-        description: "walk, calls, call-window: the first seed"
+        description: "walk, refusals, calls, call-window: the first seed"
         type: string
         default: "1"
       seeds:
-        description: "walk, calls, call-window: how many seeds, from that one on"
+        description: "walk, refusals, calls, call-window: how many seeds, from that one on"
         type: string
         default: "1"
       steps:
-        description: "walk: the steps of each seed, 300 if empty; calls (11), call-window (1): the calls of each"
+        description: "walk (300), refusals (120): steps per seed; calls (11), call-window (1): calls"
         type: string
         default: ""
       size:
@@ -55,7 +56,7 @@ on:
           - small
           - large
       os:
-        description: "walk, calls, call-window: auto splits even/odd across Linux and Windows; pick one OS to run all seeds there"
+        description: "walk, refusals, calls, call-window: auto splits even/odd across Linux and Windows; pick one OS to run all seeds there"
         type: choice
         default: auto
         options:
@@ -75,7 +76,7 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
 
 concurrency:
-  group: stress-${{ github.ref }}
+  group: stress-${{ github.ref }}-${{ inputs.os || 'schedule' }}
   cancel-in-progress: false
 
 jobs:
@@ -231,7 +232,7 @@ jobs:
   # same language: even seeds on Linux, odd ones on Windows (e2e/stress/walk.stress.ts).
   seeds:
     name: "Stress: seeds"
-    if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["walk", "calls", "call-window"]'), inputs.suite) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["walk", "refusals", "calls", "call-window"]'), inputs.suite) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -287,6 +288,34 @@ jobs:
         with:
           name: stress-walk-${{ inputs.size || 'small' }}-${{ matrix.job.name }}
           path: test-results/walk/
+          retention-days: 7
+
+  stress-refusals:
+    name: "Stress: refusals ${{ matrix.job.name }}"
+    if: ${{ inputs.suite == 'refusals' }}
+    needs: seeds
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        job: ${{ fromJSON(needs.seeds.outputs.jobs) }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 240
+    env:
+      REFUSAL_SEEDS: ${{ matrix.job.seeds }}
+      REFUSAL_STEPS: ${{ inputs.steps }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: refusals-${{ matrix.job.name }}
+          script: stress:refusals
+      - name: Upload what was walked
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: refusals-report-${{ matrix.job.name }}
+          path: test-results/refusals/
           retention-days: 7
 
   # Made calls whose every word is known (tests/core/keptCalls.test.ts, #5203): each seed is a

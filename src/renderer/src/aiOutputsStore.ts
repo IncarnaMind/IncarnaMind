@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import type { AiOutput, AiOutputVersion } from "../../core/api";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { useAppStore } from "./store";
 
 interface AiOutputsState {
@@ -29,6 +30,7 @@ export const useAiOutputsStore = create<AiOutputsState>((set) => ({
       if (seq !== inFlight) return;
       set({ failed: true });
       if (options?.report) useAppStore.getState().reportError(error);
+      else logCaught(error);
     }
   },
 }));

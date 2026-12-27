@@ -9,6 +9,7 @@
  */
 import type { AgentOpened } from "../../core/api";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { useAppStore } from "./store";
 
 /** Where an earlier version's check of the file a Note checks is open: an unpinned tab. */
@@ -38,10 +39,7 @@ async function earlierVersionTab(mindId: string): Promise<EarlierVersionTab | nu
 
 async function openNote(mindId: string, front: boolean): Promise<void> {
   const earlier = await earlierVersionTab(mindId).catch((error: unknown) => {
-    console.error(
-      `The versions of the file Note ${mindId} checks couldn't be read; it opens in a tab of its own.`,
-      error,
-    );
+    logCaught(error);
     return null;
   });
   const { openMind, changeLayout } = useAppStore.getState();
