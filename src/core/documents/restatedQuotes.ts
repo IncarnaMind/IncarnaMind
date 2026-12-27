@@ -220,6 +220,8 @@ export function restateAllQuotes(
   if (restated.length > 0) hooks.quotesRestated?.(version, now, restated);
 }
 
+const TABLE_LABEL_KINDS = new Set(["docx", "pdf", "pptx"]);
+
 /**
  * Re-checks cited quotes when a same-bytes re-read kept Passages unchanged but changed stored table
  * labels (`document_pages.label.tables`), so checks resting on those tables are offered for
@@ -227,13 +229,15 @@ export function restateAllQuotes(
  */
 export function restateChangedTables(
   db: Database,
-  version: { documentId: string; contentHash: string },
-  now: readonly PageText[],
+  row: { id: string; kind: string },
+  result: { contentHash: string; pages: readonly PageText[]; parts: unknown },
   hooks: RestatedHooks,
   at: string,
   hidden: readonly string[] = [],
 ): void {
-  if (!hooks.citedQuotes) return;
+  if (!hooks.citedQuotes || !TABLE_LABEL_KINDS.has(row.kind)) return;
+  const version = { documentId: row.id, contentHash: result.contentHash };
+  const now = result.pages;
   const stored = db.all<{ page: number | null; label: string | null }>(
     `SELECT page, label FROM document_pages
      WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,

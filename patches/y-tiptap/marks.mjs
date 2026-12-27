@@ -72,7 +72,7 @@ export const attributesToMarks = (attrs, schema) => {
   marks.sort((a, b) => a.type.rank - b.type.rank);
   const kept = [];
   for (const mark of marks) {
-    if (!kept.some((each) => each.type.excludes(mark.type) || mark.type.excludes(each.type))) {
+    if (!kept.some((each) => each.type.excludes(mark.type) && mark.type.excludes(each.type))) {
       kept.push(mark);
     }
   }

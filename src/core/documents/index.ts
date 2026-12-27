@@ -1420,7 +1420,7 @@ export function createDocuments(options: DocumentsOptions) {
       }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
       if (result.outcome === "ready" && unchanged && !staged && !restoredQuoted) {
-        restateChangedTables(db, version, result.pages, options, at, hiddenWordsIn(result.parts));
+        restateChangedTables(db, row, result, options, at, hiddenWordsIn(result.parts));
       }
       if (!staged && !restoredQuoted) deletePages(db, version, at);
       if (!restoredQuoted && result.outcome !== "ready") textCopies.forget(version);

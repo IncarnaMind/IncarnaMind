@@ -106,6 +106,24 @@ function diffTables(was: readonly UnitTable[], now: readonly UnitTable[]): UnitT
   return changed;
 }
 
+const BETWEEN_TABLE_CELLS = /^[ \t]*$/;
+
+function rowSpanIn(text: string, cells: readonly string[], from: number): TextRange | null {
+  const [first, ...rest] = cells;
+  if (first === undefined) return null;
+  for (let start = text.indexOf(first, from); start >= 0; start = text.indexOf(first, start + 1)) {
+    let end = start + first.length;
+    const fits = rest.every((cell) => {
+      const at = text.indexOf(cell, end);
+      if (at < 0 || !BETWEEN_TABLE_CELLS.test(text.slice(end, at))) return false;
+      end = at + cell.length;
+      return true;
+    });
+    if (fits) return { start, end };
+  }
+  return null;
+}
+
 function tableSpanIn(text: string, table: UnitTable): TextRange | null {
   const rows = [
     ...(table.headings.some((cell) => cell.trim() !== "") ? [table.headings] : []),
@@ -117,22 +135,11 @@ function tableSpanIn(text: string, table: UnitTable): TextRange | null {
   for (const row of rows) {
     const cells = row.map((cell) => cell.trim()).filter((cell) => cell !== "");
     if (cells.length === 0) continue;
-    let pos = from;
-    let rowStart: number | null = null;
-    let ok = true;
-    for (const cell of cells) {
-      const at = text.indexOf(cell, pos);
-      if (at < 0) {
-        ok = false;
-        break;
-      }
-      if (rowStart === null) rowStart = at;
-      pos = at + cell.length;
-    }
-    if (!ok || rowStart === null) continue;
-    if (first === null) first = rowStart;
-    last = pos;
-    from = pos;
+    const found = rowSpanIn(text, cells, from);
+    if (!found) continue;
+    if (first === null) first = found.start;
+    last = found.end;
+    from = found.end;
   }
   return first !== null && last > first ? { start: first, end: last } : null;
 }

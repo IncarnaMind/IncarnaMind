@@ -7,7 +7,7 @@ import {
   WORD_CHANGE_ID,
 } from "../../api";
 import { child, type XmlElement } from "../../documents/formats/xml";
-import type { ReviewReading, TableCell } from "../../mindText";
+import { type ReviewReading, type TableCell, tableLayout } from "../../mindText";
 import { endOf, type Splice, sliceOf, startOf } from "../packagePatch/text";
 import type { Review } from "../wordReview";
 import { importedChangesWithin, nodePendings } from "./mind";
@@ -183,30 +183,46 @@ export function patchResolvedTableMarks(text: string, resolved: ResolvedTableMar
   return splices;
 }
 
-/** Computes in-place `<w:trPr>`/`<w:tcPr>` splices for resolved marks on a `sameShape` table. */
-export function sameShapeResolvedSplices(
-  text: string,
+/** Computes resolved marks for a `sameShape` table with layout-aware column coordinates. */
+export function sameShapeResolvedMarks(
   baseRows: readonly NodeJSON[],
   rows: readonly NodeJSON[],
   origins: ReadonlyMap<NodeJSON, XmlElement>,
-): Splice[] {
-  return patchResolvedTableMarks(
-    text,
-    resolvedTableMarks(
-      rows.map((row, r) => {
-        const baseRow = baseRows[r] as NodeJSON;
-        let col = 0;
-        const cells = (row.content ?? []).flatMap((cell, c) => {
-          const span = Math.max(Math.trunc(Number(cell.attrs?.colspan)) || 1, 1);
-          const start = col;
-          col += span;
-          const baseCell = (baseRow.content ?? [])[c] as NodeJSON | undefined;
-          const tc = baseCell ? origins.get(baseCell) : undefined;
-          return tc && baseCell ? [{ col: start, span, tc, baseCell, cell }] : [];
-        });
-        return { tr: origins.get(baseRow) ?? null, baseRow, row, cells };
-      }),
-    ),
+): ResolvedTableMarks {
+  const cellIndex = new Map<TableCell, number>();
+  const shapes: TableCell[][] = rows.map((row) =>
+    (row.content ?? []).map((node, idx) => {
+      const cell: TableCell = {
+        header: node.type === "tableHeader",
+        colspan: Math.max(Math.trunc(Number(node.attrs?.colspan)) || 1, 1),
+        rowspan: Math.max(Math.trunc(Number(node.attrs?.rowspan)) || 1, 1),
+        align: null,
+        content: [],
+      };
+      cellIndex.set(cell, idx);
+      return cell;
+    }),
+  );
+  const layout = tableLayout(shapes);
+  return resolvedTableMarks(
+    layout.rows.map((slots, r) => {
+      const baseRow = baseRows[r] as NodeJSON;
+      const row = rows[r] as NodeJSON;
+      let col = 0;
+      const cells = slots.flatMap((slot) => {
+        const span = slot.cell?.colspan ?? 1;
+        const start = col;
+        col += span;
+        if (!slot.cell || slot.continued) return [];
+        const c = cellIndex.get(slot.cell);
+        const cell = c !== undefined ? (row.content ?? [])[c] : undefined;
+        const baseCell =
+          c !== undefined ? ((baseRow.content ?? [])[c] as NodeJSON | undefined) : undefined;
+        const tc = baseCell ? origins.get(baseCell) : undefined;
+        return tc && baseCell && cell ? [{ col: start, span, tc, baseCell, cell }] : [];
+      });
+      return { tr: origins.get(baseRow) ?? null, baseRow, row, cells };
+    }),
   );
 }
 
@@ -275,10 +291,21 @@ export function sameShapeTableSplices(
   const pendings = rows.map((row) => nodePendings(row, reading));
   if (pendings.some((each) => each.inserted) || hasCellLevelTableChanges(rows, reading))
     return null;
+  const resolvedMarks = sameShapeResolvedMarks(baseRows, rows, origins);
+  // If a row's imported `w:del` was refused and a new Proposal now deletes that same row, rebuild
+  // so the old `w:del` is replaced by the new pending deletion instead of silently stripped.
+  if (
+    baseRows.some((row, r) => {
+      const tr = origins.get(row);
+      return Boolean(pendings[r]?.deleted && tr && resolvedMarks.rows.get(tr)?.has("w:del"));
+    })
+  ) {
+    return null;
+  }
   const taken = baseRows.flatMap((row, r) =>
     review.rowTakenOut(origins.get(row), pendings[r] ?? {}),
   );
-  const resolved = sameShapeResolvedSplices(text, baseRows, rows, origins);
+  const resolved = patchResolvedTableMarks(text, resolvedMarks);
   if (splicesClash(taken, sizes, resolved)) return null;
   return [...sizes, ...taken, ...resolved];
 }
