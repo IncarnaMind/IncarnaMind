@@ -114,6 +114,7 @@ export function deletedColumnsAt(
       const from = startOf(tcPr);
       const to = endOf(tcPr);
       const props = Properties.ofOrder("w:tcPr", removedTcXml.slice(from, to), CELL_ORDER);
+      props.remove("w:cellIns", "w:cellMerge");
       props.set("w:cellDel", cellDel);
       out += removedTcXml.slice(0, from) + props.toXml() + removedTcXml.slice(to);
     } else if (tcEl.openEnd !== undefined) {

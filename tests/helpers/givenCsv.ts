@@ -66,6 +66,9 @@ export function givenCsv(rng: Random): GivenSheets & { delimiter: string; encodi
   };
 
   const width = 2 + Math.floor(next() * 4);
+  const cellLists = delimiter === "," && width >= 3 && chance(0.2);
+  const listSep = pick([";", "|"]);
+  const varyingList = chance(0.5);
   if (chance(0.15)) {
     line([pick(words.title), ...(chance(0.5) ? Array.from({ length: width - 1 }, () => "") : [])]);
     if (chance(0.5)) lines.push("");
@@ -74,13 +77,19 @@ export function givenCsv(rng: Random): GivenSheets & { delimiter: string; encodi
   const headRow = lines.length;
   const count = chance(0.2) ? 60 + Math.floor(next() * 100) : 1 + Math.floor(next() * 12);
   for (let item = 1; item <= count; item++) {
-    const values = [`${pick(words.items)} ${item}`, write(figure().replace(",", ""))];
-    if (width > 2) values.push(chance(0.1) ? "" : write(figure().replace(",", "")));
+    const listLen = varyingList ? 1 + Math.floor(next() * 3) : 2;
+    const listCell = Array.from({ length: listLen }, (_, at) => `${1 + ((item + at) % 14)}`).join(
+      listSep,
+    );
+    const values = cellLists
+      ? [`${pick(words.items)} ${item}`, listCell, write(figure().replace(",", ""))]
+      : [`${pick(words.items)} ${item}`, write(figure().replace(",", ""))];
+    if (!cellLists && width > 2) values.push(chance(0.1) ? "" : write(figure().replace(",", "")));
     if (width > 3) values.push(pick(words.notes));
     if (width > 4) values.push(pick(["2026-03-14", "14/03/2026", "14.03.2026"]));
     const row = lines.length + 1;
     line(values, (column) =>
-      column === 1 || column === 2
+      column === 2 || (!cellLists && column === 1)
         ? { rowHead: { row, column: 0 }, columnHeads: [{ row: headRow, column }] }
         : {},
     );
