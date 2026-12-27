@@ -39,6 +39,7 @@ vi.mock("node:sqlite", () => ({
 const WAL = "PRAGMA journal_mode = WAL";
 const pragmas = [
   WAL,
+  "PRAGMA secure_delete = ON",
   "PRAGMA synchronous = FULL",
   "PRAGMA checkpoint_fullfsync = ON",
   "PRAGMA foreign_keys = ON",

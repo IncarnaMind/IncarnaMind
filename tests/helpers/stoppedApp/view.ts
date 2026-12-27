@@ -15,6 +15,7 @@ import { METADATA_CURRENT_SINCE } from "../../../src/core/documents/metadataVers
 import { openDatabase } from "../../../src/core/storage";
 import { docFromUpdates } from "../../../src/core/storage/yjsUpdates";
 import { claimSpans } from "../../../src/renderer/src/editor/claimChecks";
+import { pendingProposals } from "../../../src/shared/proposals";
 import { part, textOf, unzip } from "../docx";
 import { readMind } from "../minds";
 import { deckText } from "./deck";
@@ -156,7 +157,13 @@ const blocksOf = (state: Uint8Array) => {
 export interface View {
   notes: Record<
     string,
-    { folder: string | null; text: string[]; marks: string[]; versions: string[] }
+    {
+      folder: string | null;
+      text: string[];
+      marks: string[];
+      versions: string[];
+      suggestions: number;
+    }
   >;
   documents: Record<
     string,
@@ -171,7 +178,7 @@ export interface View {
   calls: Record<string, { status: string; pausedBy: string | null; lines: number }>;
   output: Record<string, string>;
   /** The User's decks as their files on disk say, and how each can be put back. */
-  decks: Record<string, { says: string; before: string | null }>;
+  decks: Record<string, { says: string; before: string | null; suggestions: string[] }>;
 }
 
 const count = (names: readonly string[]) => {
@@ -233,7 +240,8 @@ export async function viewOf({ core, places }: World): Promise<View> {
   const titles = count(minds.map((each) => each.title));
   for (const [at, mind] of minds.entries()) {
     const { state } = await core.openMind(mind.id);
-    const read = readMind(blocksOf(state));
+    const blocks = blocksOf(state);
+    const read = readMind(blocks);
     const { checkpoints } = await core.listCheckpoints(mind.id);
     const text: string[] = [];
     read.forEach((block) => {
@@ -246,6 +254,7 @@ export async function viewOf({ core, places }: World): Promise<View> {
         ({ sentence, check }) => `${check.state}: ${sentence.text}`,
       ),
       versions: checkpoints.flatMap((each) => (each.name === null ? [] : [each.name])).sort(),
+      suggestions: pendingProposals(blocks.blocks).length,
     };
     for (const turn of await core.noteTurnsForMind(mind.id)) {
       if (turn.mindId === mind.id) {
@@ -283,7 +292,17 @@ export async function viewOf({ core, places }: World): Promise<View> {
     if (kind !== "pptx") continue;
     const { sitting } = await core.keptDeckStates(id);
     const says = await deckText(new Uint8Array(readFileSync(path)));
-    view.decks[name] = { says, before: sitting && (await keptText(places, id, sitting.id)) };
+    view.decks[name] = {
+      says,
+      before: sitting && (await keptText(places, id, sitting.id)),
+      // The day it is compared with was followed in another Library, where every id is another.
+      suggestions: (await core.deckProposals(id)).map(({ agentName, items }) =>
+        [
+          agentName,
+          ...items.map((each) => `${each.shapeLabel}: ${each.before} → ${each.after}`),
+        ].join(" · "),
+      ),
+    };
   }
   for (const path of filesUnder(places.output)) {
     view.output[relative(places.output, path)] = savedText(path);
