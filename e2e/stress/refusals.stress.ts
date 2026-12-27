@@ -1205,7 +1205,7 @@ class RefusalWalk {
       // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
       const retriedVisibleProblem =
         afterProblems.length > 0 &&
-        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|version-row|checks-added-check|choice-menu|notes-export-start|meeting-sheet-screen|agent-disconnect)\b/i.test(
+        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|version-row|checks-added-check|choice-menu|notes-export-start|meeting-sheet-screen|meeting-start-record|agent-disconnect)\b/i.test(
           step.key ?? "",
         ) ||
           /^(?:Try again|重试)$/i.test(step.name ?? "") ||

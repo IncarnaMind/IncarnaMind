@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   planContradictionCheck: vi.fn(),
   getSettings: vi.fn(),
   getLayout: vi.fn(),
+  changeLayout: vi.fn(),
   listeners: new Map<string, Set<(payload: unknown) => void>>(),
 }));
 
@@ -68,6 +69,7 @@ const bridge = {
   planContradictionCheck: (...args: unknown[]) => mocks.planContradictionCheck(...args),
   getSettings: (...args: unknown[]) => mocks.getSettings(...args),
   getLayout: (...args: unknown[]) => mocks.getLayout(...args),
+  changeLayout: (...args: unknown[]) => mocks.changeLayout(...args),
 };
 
 const filesBridge = {
@@ -106,7 +108,7 @@ const { stopInNote } = await import("../../src/renderer/src/ownAiInNote");
 const { useCalendars } = await import("../../src/renderer/src/calendars");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
-const { followLayout } = await import("../../src/renderer/src/layoutSlice");
+const { createLayoutSlice, followLayout } = await import("../../src/renderer/src/layoutSlice");
 
 function makeSnapshot(names: string[]): LibrarySnapshot {
   return {
@@ -320,5 +322,66 @@ describe("refusals audit fixes", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(mocks.getLayout).toHaveBeenCalledTimes(2);
     expect(applied).toEqual([{ layout: recovered, optimisticSourceBeside: null }]);
+  });
+
+  test("failed changeLayout after layout.changed does not resurrect a deleted Note tab", async () => {
+    const withDeleted = {
+      groups: [
+        {
+          id: "g1",
+          tabs: [
+            { id: "t-keep", item: { kind: "mind" as const, mindId: "m-keep" }, pinned: false },
+            { id: "t-del", item: { kind: "mind" as const, mindId: "m-del" }, pinned: false },
+          ],
+          activeTabId: "t-del",
+        },
+      ],
+      focusedGroupId: "g1",
+      sidebarHidden: false,
+      sidebarWidth: 260,
+      assistant: { open: false, width: 320, height: 240, side: "right" as const },
+    };
+    const afterDelete = {
+      ...withDeleted,
+      groups: [
+        {
+          id: "g1",
+          tabs: [
+            { id: "t-keep", item: { kind: "mind" as const, mindId: "m-keep" }, pinned: false },
+          ],
+          activeTabId: "t-keep",
+        },
+      ],
+    };
+
+    let state = {} as ReturnType<typeof createLayoutSlice>;
+    const set = (patch: Partial<ReturnType<typeof createLayoutSlice>>) => {
+      state = { ...state, ...patch };
+    };
+    state = createLayoutSlice(
+      set as Parameters<typeof createLayoutSlice>[0],
+      () => state,
+      () => undefined,
+    );
+
+    mocks.getLayout.mockResolvedValueOnce(withDeleted).mockResolvedValueOnce(afterDelete);
+    await state.loadLayout();
+    expect(state.layout?.groups[0]?.tabs).toHaveLength(2);
+
+    const before = new Set(mocks.listeners.get("layout.changed") ?? []);
+    followLayout(set as Parameters<typeof followLayout>[0], () => undefined);
+    const added = [...(mocks.listeners.get("layout.changed") ?? [])].filter(
+      (listener) => !before.has(listener),
+    );
+    added[0]?.({ windowId: "main" });
+    await vi.waitFor(() => expect(state.layout?.groups[0]?.tabs).toHaveLength(1));
+
+    mocks.changeLayout.mockRejectedValueOnce(new Error("EBUSY: resource busy or locked"));
+    await state.changeLayout({
+      type: "open",
+      item: { kind: "document", documentId: "doc-1" },
+      where: { in: "group" },
+    });
+    expect(state.layout?.groups[0]?.tabs.map((tab) => tab.id)).toEqual(["t-keep"]);
   });
 });

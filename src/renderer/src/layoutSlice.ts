@@ -107,14 +107,15 @@ let foldShownFor = 0;
  * starts rendering or scrolling to its page while a newer jump for that Document is in flight (#1741).
  */
 const latestDocumentOpen = new Map<string, number>();
+/** Last layout confirmed by the core, used to roll back a refused optimistic tab switch. */
+let confirmed: WindowLayout | null = null;
 
 export function createLayoutSlice(
   set: Set,
   get: Get,
   report: (error: unknown) => void,
 ): LayoutSlice {
-  /** Last layout confirmed by the core, used to roll back a refused optimistic tab switch. */
-  let confirmed: WindowLayout | null = null;
+  confirmed = null;
   let inFlightOptimistic = 0;
   /**
    * For the core's answer to what is asked now: its assistant is older than a placing made since,
@@ -270,8 +271,10 @@ export function followLayout(set: Set, report: (error: unknown) => void): void {
         sidebarChanges === asked.sidebarChanges &&
         layoutChanges === asked.layoutChanges &&
         latestDocumentOpen.size === 0
-      )
+      ) {
+        confirmed = layout;
         set({ layout, optimisticSourceBeside: null });
+      }
     },
   );
   core.on("layout.changed", ({ windowId }) => {
