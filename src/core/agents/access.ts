@@ -3041,7 +3041,14 @@ export function createAgentAccess(
     // that page is sized for the sentence that had no room beside them.
     const checkStands =
       way === "handed" || (way === "call" && lead === check) ? standsIn(check) : null;
-    const held = checkStands ? heldIn(check.tasks, check.landed.keys(), checkStands) : [];
+    const uncountedHeadings = new Set(inNote?.uncountedHeadingIds ?? []);
+    const held = checkStands
+      ? heldIn(
+          check.tasks,
+          check.landed.keys(),
+          (id) => !uncountedHeadings.has(id) && checkStands(id),
+        )
+      : [];
     const skippedNow = new Set(inNote?.skippedIds ?? []);
     // A sentence left with nothing to check by another's result is neither given again nor held.
     const total = new Set([
@@ -3049,7 +3056,9 @@ export function createAgentAccess(
         .flatMap((numbers) => [...numbers.values()])
         .filter(
           (id) =>
-            now === null || (now.has(id) && (!skippedNow.has(id) || check.landed.get(id) === null)),
+            !uncountedHeadings.has(id) &&
+            (now === null ||
+              (now.has(id) && (!skippedNow.has(id) || check.landed.get(id) === null))),
         ),
       ...pendingSentences.map(sentenceIdOf),
     ]).size;

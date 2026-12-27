@@ -209,7 +209,7 @@ export function createCheckFacts(
       drawn.delete(task);
       drawn.set(task, numbers);
     }
-    const held = heldIn(drawn, share.landed);
+    const held = heldIn(drawn, share.landedResults.keys());
     if (!handed && held.length === 0) return undefined;
     return checkFacts(held, {
       task: part.task,

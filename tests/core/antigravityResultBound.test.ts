@@ -47,7 +47,7 @@ import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from 
 import { checkingModel } from "../helpers/checks";
 import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 import { xlsxOf } from "../helpers/office";
@@ -363,6 +363,7 @@ describe("Antigravity host result bound (#4339)", () => {
       }),
     );
     const checkNoteId = createdCheckNote.parsed.mindId;
+    await removeCreatedTitle(core, checkNoteId, "Long Check Note");
 
     // 1. list_minds: paginates across pages, every page <= ANTIGRAVITY_RESULT_BYTES, reaches all folders & notes.
     const seenNoteIds = new Set<string>();
@@ -600,6 +601,7 @@ describe("Antigravity host result bound (#4339)", () => {
       }),
     );
     const mindId = created.mindId;
+    await removeCreatedTitle(core, mindId, "Thirty claims");
     let calls = 0;
     const check = async (args: { task?: string; again?: boolean }) => {
       calls += 1;
@@ -1654,6 +1656,8 @@ describe("Antigravity host result bound (#4339)", () => {
             },
           }),
         ).parsed.mindId;
+        await removeCreatedTitle(core, noteA, "Chain Note A");
+        await removeCreatedTitle(core, noteB, "Chain Note B");
 
         // 2a + 4: Note B carrying Note A's Part 1 task starts Note B at Part 1 AND leaves Note A's chain intact.
         const a1 = expectInsideAntigravityBound<AgentCheckTask>(
@@ -1935,6 +1939,7 @@ describe("Antigravity host result bound (#4339)", () => {
             },
           }),
         ).parsed.mindId;
+        await removeCreatedTitle(core, mindId, "Long Sentence Note");
 
         const alone = parseToolResult<AgentCheckTask>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),

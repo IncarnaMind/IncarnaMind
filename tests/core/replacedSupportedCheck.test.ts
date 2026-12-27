@@ -23,7 +23,12 @@ import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { recordCheckRead } from "../../src/shared/checkRead";
 import { readClaimCheck } from "../../src/shared/claimChecks";
-import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import {
+  buildAgentShim,
+  connectLegacyAgent,
+  setAsideHeading,
+  startAgentsCore,
+} from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -103,17 +108,7 @@ async function checkTaskWithoutTitle(
     structured<{ task: string; sentences: { n: number; text: string }[] }>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
-  const first = await read();
-  const heading = first.sentences.find((sentence) => sentence.text === title);
-  if (!heading) return first;
-  await agent.callTool({
-    name: "report_check",
-    arguments: {
-      mindId,
-      task: first.task,
-      results: [{ n: heading.n, verdict: "nothing to check" }],
-    },
-  });
+  await setAsideHeading(agent, mindId, title);
   return read();
 }
 

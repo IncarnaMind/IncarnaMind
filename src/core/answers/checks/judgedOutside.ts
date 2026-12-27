@@ -83,6 +83,7 @@ import {
   type CheckFrame,
   type CheckTask,
   countsNoteLine,
+  isSettled,
   marksCarried,
   uncountedNoteHeadings,
 } from "./checkTask";
@@ -512,16 +513,6 @@ export interface JudgedOutsideOptions {
   now(): Date;
 }
 
-const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
-  "supported",
-  "unsupported",
-  "contradicted",
-]);
-
-const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
-  SETTLED.has(check.state) ||
-  (check.state === "not-checked" && check.reason !== null && SETTLED_NOT_CHECKED.has(check.reason));
-
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
   hasWords(sentence.text) ||
@@ -751,6 +742,7 @@ interface GivenSentence {
   occurrence: number;
   text: string;
   said: string;
+  heading?: true;
   /** Serialized framing context handed out with the sentence, so edits to headings/captions/labels invalidate landing (#3973). */
   contextKey?: string;
 }
@@ -1156,17 +1148,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const workbook = rawWorkbook
       ? workbookSnapshots.acquire(rawWorkbook.tables, rawWorkbook.activeSkippedItems)
       : undefined;
+    const doc = sentences[0]?.element.doc;
+    const file = doc ? verificationOf(doc) !== null : false;
     workbookSnapshots.release(previous?.workbook);
     given.delete(task);
     given.set(task, {
       mindId,
-      sentences: sentences.map(({ blockId, occurrence, text, said }, index) => {
+      sentences: sentences.map(({ blockId, occurrence, text, said, element }, index) => {
         const contextKey = contextKeys[index] ?? "";
         return {
           blockId,
           occurrence,
           text,
           said,
+          ...(!file && element.nodeName === "heading" && { heading: true as const }),
           ...(contextKey && { contextKey }),
         };
       }),
@@ -1235,7 +1230,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const n = kept.numbers[index] ?? index + 1;
       const sentence = byId.get(id);
       if (sentence) matches.push({ sentence, n, contextKey: each.contextKey ?? "" });
-      else if (keepUnchanged) missing.push({ id, n });
+      else if (keepUnchanged || each.heading) missing.push({ id, n });
       else return "changed";
     }
     return { matches, missing };
@@ -1355,6 +1350,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // Read for the results the sentences hold: each is read in full only when given (#1741).
         if (peek && !draw) {
           const carried = marksCarried(blocks);
+          const uncountedHeadingIds =
+            verification === null && lines.some((line) => line.element.nodeName === "heading")
+              ? uncountedNoteHeadings(lines, markedSentences(blocks), isSettled).map(lineId)
+              : [];
           return {
             ok: true,
             value: {
@@ -1371,6 +1370,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               skippedIds: lines
                 .filter((line) => isLineSkipped(line, skipped, resolvedBasis))
                 .map(lineId),
+              ...(uncountedHeadingIds.length > 0 && { uncountedHeadingIds }),
             },
           };
         }
@@ -1540,7 +1540,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           !direct &&
           verification === null &&
           sentences.some((sentence) => sentence.element.nodeName === "heading")
-            ? uncountedNoteHeadings(sentences, markedSentences(blocks), isSettled)
+            ? uncountedNoteHeadings(sentences, markedSentences(blocks), isSettled).length
             : 0;
         const framed =
           frames.length > 0 ||

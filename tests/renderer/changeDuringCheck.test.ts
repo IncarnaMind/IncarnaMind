@@ -17,7 +17,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { refusal, structured } from "../helpers/handedFiles";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 
 vi.mock("../../src/renderer/src/core", () => ({ core: { on: () => () => {} } }));
 vi.mock("../../src/renderer/src/editWithAi", () => ({
@@ -120,6 +120,7 @@ describe.each(Object.entries(WORDS))("a sentence changed while its Note is check
     const { mindId } = structured<{ mindId: string }>(
       await call("create_mind", { title: "Quays", markdown: `${w.north}\n\n${w.south}` }),
     );
+    await removeCreatedTitle(core, mindId, "Quays");
     const client = await connectToMind(core, mindId);
     await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
 

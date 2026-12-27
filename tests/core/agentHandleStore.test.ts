@@ -1208,7 +1208,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
           },
         }),
       );
-      await removeCreatedTitle(core, made.mindId, "Bound check");
+      await removeCreatedTitle(core2, made.mindId, "Bound check");
       const task = structured<CheckTaskOut>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
       );

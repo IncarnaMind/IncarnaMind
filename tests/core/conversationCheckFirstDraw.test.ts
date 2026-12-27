@@ -198,10 +198,15 @@ async function reportSupported(
   task: string,
   sentences: readonly DrawnSentence[],
   cache: Map<string, CiteValue>,
+  headings: ReadonlySet<string> = new Set(),
 ): Promise<ReportResult> {
   const results = [];
   for (const s of sentences) {
-    results.push({ n: s.n, verdict: "supported", cites: [await citeFor(agent, s.text, cache)] });
+    results.push(
+      headings.has(s.text)
+        ? { n: s.n, verdict: "nothing to check" }
+        : { n: s.n, verdict: "supported", cites: [await citeFor(agent, s.text, cache)] },
+    );
   }
   return structured<ReportResult>(
     await agent.callTool({ name: "report_check", arguments: { mindId, task, results } }),
@@ -912,7 +917,14 @@ describe("Note-conversation small first draw (#4036)", () => {
           let frames = (first.frames ?? []).map((f) => f.heading ?? "");
           while (sentences.length > 0) {
             pages.push({ sentences, frames });
-            const next = await reportSupported(agent, mindId, task, sentences, cites);
+            const next = await reportSupported(
+              agent,
+              mindId,
+              task,
+              sentences,
+              cites,
+              new Set(["North Berths (2025 figures)", "South Berths (2025 figures)"]),
+            );
             task = next.task ?? "";
             sentences = next.sentences ?? [];
             frames = (next.frames ?? []).map((f) => f.heading ?? "");
@@ -935,7 +947,10 @@ describe("Note-conversation small first draw (#4036)", () => {
           await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this Note." });
           expect((await ctx.ended(1))?.state).toBe("landed");
           expect(run.failure()).toBeNull();
-          expect(pages.map((p) => p.sentences.length)).toEqual([3, 7]);
+          expect(pages.map((p) => p.sentences.length)).toEqual([3, 9]);
+          expect(pages.flatMap((page) => page.sentences.map((line) => line.text))).toEqual(
+            expect.arrayContaining(["North Berths (2025 figures)", "South Berths (2025 figures)"]),
+          );
           expect(pages[0]?.frames.join("\n")).toContain("North Berths (2025 figures)");
           expect(pages[0]?.frames.join("\n")).not.toContain("South Berths (2025 figures)");
           expect(pages[1]?.frames.join("\n")).toContain("South Berths (2025 figures)");

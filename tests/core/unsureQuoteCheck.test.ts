@@ -24,7 +24,7 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
 import {
@@ -823,6 +823,7 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
           },
         }),
       );
+      await removeCreatedTitle(core, noteMade.mindId, "Case table matrix");
       const task = structured<DrawnTask>(
         await agent.callTool({
           name: "check_mind_yourself",
@@ -1069,6 +1070,7 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
           },
         }),
       );
+      await removeCreatedTitle(core, noteMade.mindId, "Berth 4 account");
       const task = structured<DrawnTask>(
         await agent.callTool({
           name: "check_mind_yourself",
@@ -1196,6 +1198,7 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
           },
         }),
       );
+      await removeCreatedTitle(core, noteMade.mindId, "Stale token check");
       const task = structured<DrawnTask>(
         await agent.callTool({
           name: "check_mind_yourself",
@@ -1291,6 +1294,7 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
           },
         }),
       );
+      await removeCreatedTitle(core, noteMade.mindId, "Stretch check");
       const task = structured<DrawnTask>(
         await agent.callTool({
           name: "check_mind_yourself",

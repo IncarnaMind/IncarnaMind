@@ -33,7 +33,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { checkingModel } from "../helpers/checks";
 import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 
 const TIDES = [
@@ -563,6 +563,7 @@ describe("which Note a check may take (#3967)", () => {
         }),
       );
       aiMindId = created.mindId;
+      await removeCreatedTitle(fx.core, aiMindId, "AI Note");
       await fx.askAndWait(aiMindId);
       expect(marked).toBe(1);
     },
@@ -815,6 +816,7 @@ describe("which Note a check may take (#3967)", () => {
         }),
       );
       aiNoteN = created.mindId;
+      await removeCreatedTitle(fx.core, aiNoteN, "AI Note N");
       await fx.askAndWait(fx.noteM.mindId);
       expect(marked).toBe(1);
     },
@@ -1047,6 +1049,7 @@ describe("which Note a check may take (#3967)", () => {
         arguments: { title: "Standalone AI Note", folderId: fx.coast.id, markdown: SPRING },
       }),
     );
+    await removeCreatedTitle(fx.core, created.mindId, "Standalone AI Note");
     const res = await checkAndReport(agent, created.mindId);
     expect(res.marked).toBe(1);
   });

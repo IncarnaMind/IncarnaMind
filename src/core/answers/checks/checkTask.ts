@@ -4,6 +4,7 @@ import type * as Y from "yjs";
 import type { WorkbookSheetFraming } from "../../../shared/workbookTable";
 import type { ClaimCheckAttributes } from "../../api";
 import { askedOf } from "./checkingMark";
+import { SETTLED_NOT_CHECKED } from "./claimFailureTypes";
 import type { SentenceFrame } from "./figureOccurrences";
 import type { DrawnLinks, NamedLink } from "./linkedDocuments";
 import type { OfferedEntry } from "./referenceEntries";
@@ -13,6 +14,16 @@ import { markedSentences, type SelectedSentence } from "./sentences";
 import type { GivenSums } from "./tableTotals";
 
 type HeadingMark = { from: number; to: number; check: ClaimCheckAttributes };
+
+const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
+  "supported",
+  "unsupported",
+  "contradicted",
+]);
+
+export const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">): boolean =>
+  SETTLED.has(check.state) ||
+  (check.state === "not-checked" && check.reason !== null && SETTLED_NOT_CHECKED.has(check.reason));
 
 const EMPTY_MARKS: readonly ReturnType<typeof markedSentences>[number][] = [];
 
@@ -50,19 +61,18 @@ export function countsNoteLine(
   );
 }
 
-export function uncountedNoteHeadings(
-  lines: readonly SelectedSentence[],
+export function uncountedNoteHeadings<T extends SelectedSentence>(
+  lines: readonly T[],
   marks: readonly (HeadingMark & { element: SelectedSentence["element"] })[],
   settled: (check: ClaimCheckAttributes) => boolean,
-): number {
+): T[] {
   const byElement = new Map<SelectedSentence["element"], HeadingMark[]>();
   for (const mark of marks) {
     const list = byElement.get(mark.element) ?? [];
     list.push(mark);
     byElement.set(mark.element, list);
   }
-  return lines.filter((line) => !countsNoteLine(line, byElement.get(line.element) ?? [], settled))
-    .length;
+  return lines.filter((line) => !countsNoteLine(line, byElement.get(line.element) ?? [], settled));
 }
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
@@ -79,6 +89,8 @@ export interface CheckTask extends BesideHolds {
   task: string;
   /** Unmarked Note headings in this task, which are read but not counted as unchecked. */
   uncountedHeadings?: number;
+  /** Read with peek: Note headings with no result, by line id. */
+  uncountedHeadingIds?: string[];
   /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
   frames?: CheckFrame[];
   sentences: (GivenSums & {

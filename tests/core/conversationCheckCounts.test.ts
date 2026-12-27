@@ -13,7 +13,7 @@ import { type CheckRow, checkRows } from "../../src/shared/noteHealth";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
 interface Agent {
@@ -471,6 +471,7 @@ describe("Whole-Note check counts agree with the Check card (#4138 box 2)", () =
           arguments: { title: "Agent copy", folderId: folder.id, markdown: lines.join("\n\n") },
         }),
       );
+      await removeCreatedTitle(core, created.mindId, "Agent copy");
       const task = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await directAgent.callTool({
           name: "check_mind_yourself",
