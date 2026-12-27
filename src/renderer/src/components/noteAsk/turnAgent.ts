@@ -22,3 +22,9 @@ export const waitingNotesOf = (changes: readonly NoteTurnChange[] | undefined) =
   (changes ?? []).flatMap((each) =>
     each.waiting > 0 ? [{ mindId: each.mindId, title: each.title, count: each.waiting }] : [],
   );
+
+/** Created-Note entries carried by a stored turn's persisted Note change cards. */
+export const madeNotesOf = (changes: readonly NoteTurnChange[] | undefined) =>
+  (changes ?? []).flatMap((each) =>
+    each.created ? [{ mindId: each.mindId, title: each.title }] : [],
+  );

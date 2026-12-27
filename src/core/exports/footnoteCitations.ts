@@ -34,14 +34,57 @@ export function footnoteParens(language: Language | undefined): FootnoteParens {
     : { open: "(", close: ")", separator: "; ", spaceBefore: true };
 }
 
-export function inlineTextBefore(content: readonly Inline[], index: number): string {
-  const prev = content[index - 1];
-  return prev?.kind === "text" ? prev.text : "";
+export interface SurroundingText {
+  before: string;
+  after: string;
 }
 
-export function inlineTextAfter(content: readonly Inline[], index: number): string {
-  const next = content[index + 1];
-  return next?.kind === "text" ? next.text : "";
+/** Collects consecutive character tokens on either side of `index` in a wordPatch paragraph. */
+export function surroundingChars(
+  tokens: readonly { kind: string; char: string }[],
+  index: number,
+): SurroundingText {
+  let before = "";
+  for (let i = index - 1; i >= 0; i--) {
+    const token = tokens[i];
+    if (token?.kind !== "char") break;
+    before = token.char + before;
+  }
+  let after = "";
+  for (let i = index + 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token?.kind !== "char") break;
+    after += token.char;
+  }
+  return { before, after };
+}
+
+export function inlineTextBefore(
+  content: readonly Inline[],
+  index: number,
+  around?: SurroundingText,
+): string {
+  let text = "";
+  for (let i = index - 1; i >= 0; i--) {
+    const item = content[i];
+    if (item?.kind !== "text") break;
+    text = item.text + text;
+  }
+  return text === "" && index === 0 ? (around?.before ?? "") : text;
+}
+
+export function inlineTextAfter(
+  content: readonly Inline[],
+  index: number,
+  around?: SurroundingText,
+): string {
+  let text = "";
+  for (let i = index + 1; i < content.length; i++) {
+    const item = content[i];
+    if (item?.kind !== "text") break;
+    text += item.text;
+  }
+  return text === "" && index === content.length - 1 ? (around?.after ?? "") : text;
 }
 
 export function alreadyEnclosedInParens(before: string, after: string): boolean {
@@ -62,10 +105,11 @@ export function inlineCiteLeadingSpace(
   content: readonly Inline[],
   index: number,
   runs: readonly StyledRun[],
+  around?: SurroundingText,
 ): string {
   const first = runs[0];
   return needsSpaceBeforeInlineCite(
-    inlineTextBefore(content, index),
+    inlineTextBefore(content, index, around),
     first?.text ?? "",
     first?.script === "sup",
   )
@@ -109,10 +153,11 @@ export function footnoteCitationFrame(
   start: number,
   end: number,
   language: Language | undefined,
+  around?: SurroundingText,
 ): { before: string; open: string; close: string; separator: string } {
   const parens = footnoteParens(language);
-  const prev = inlineTextBefore(content, start);
-  const next = inlineTextAfter(content, end - 1);
+  const prev = inlineTextBefore(content, start, around);
+  const next = inlineTextAfter(content, end - 1, around);
   if (alreadyEnclosedInParens(prev, next)) {
     return { before: "", open: "", close: "", separator: parens.separator };
   }

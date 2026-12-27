@@ -101,28 +101,37 @@ export function useLiveTurnWaiting(
     editor,
     selector: ({ editor: current }) => {
       if (!hereSource) return 0;
+      if (hereSource.requests.length === 0) return hereSource.fallback;
       const items = pendingIn(current.state).filter((each) => !each.theirs);
-      if (hereSource.requests.length === 0) return items.length;
       return items.filter((each) => hereSource.requests.includes(each.request)).length;
     },
   });
 
-  const watchRows = useMemo(
-    () => otherSources.map((each) => ({ mindId: each.mindId, requests: each.requests })),
+  const watchableOthers = useMemo(
+    () => otherSources.filter((each) => each.requests.length > 0),
     [otherSources],
   );
+  const watchRows = useMemo(
+    () => watchableOthers.map((each) => ({ mindId: each.mindId, requests: each.requests })),
+    [watchableOthers],
+  );
   const watched = useWaitingChanges(watchRows);
+  const watchedByMind = new Map(watchableOthers.map((each, i) => [each.mindId, watched[i]]));
 
   const open: LiveWaitingEntry[] = [];
   if (hereSource && herePending > 0) {
     open.push({ mindId, title: hereSource.title, count: herePending, here: true });
   }
-  for (let i = 0; i < otherSources.length; i++) {
-    const source = otherSources[i];
-    if (!source) continue;
-    const live = watched[i];
+  for (const source of otherSources) {
+    const live = source.requests.length > 0 ? watchedByMind.get(source.mindId) : undefined;
     const count =
-      live?.count === "gone" ? 0 : typeof live?.count === "number" ? live.count : source.fallback;
+      source.requests.length === 0
+        ? source.fallback
+        : live?.count === "gone"
+          ? 0
+          : typeof live?.count === "number"
+            ? live.count
+            : source.fallback;
     if (count > 0) {
       open.push({ mindId: source.mindId, title: source.title, count, here: false });
     }

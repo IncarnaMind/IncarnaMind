@@ -1339,7 +1339,7 @@ export function askFromStoredTurn(
     checkDoc: turn.checkDoc,
     changed: turn.changedCount,
     waiting: ta.waitingNotesOf(turn.noteChanges),
-    made: [],
+    made: ta.madeNotesOf(turn.noteChanges),
     quiet: false,
     documentsFound: 0,
     questions: [],

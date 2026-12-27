@@ -361,6 +361,158 @@ describe("NoteAskPill live waiting changes", () => {
     expect(el.querySelector('[data-testid="note-ask-pill"]')).toBeNull();
   });
 
+  test("two turns left changes in one Note: first turn counts only its own and clears when decided", async () => {
+    useAppStore.setState({ minds: [MIND_A, MIND_B] });
+    // Note has 2 proposals from turn 1 and 1 proposal from turn 2.
+    pendingState.set([
+      { id: "p1", request: "turn1-req-1" },
+      { id: "p2", request: "turn1-req-2" },
+      { id: "p3", request: "turn2-req-1" },
+    ]);
+
+    const turn1 = makeTurn({
+      id: "turn-1",
+      reply: "First turn waiting.",
+      noteChanges: [
+        makeNoteChange({
+          mindId: MIND_A.id,
+          title: MIND_A.title,
+          waiting: 2,
+          requests: ["turn1-req-1", "turn1-req-2"],
+          waitingRequests: ["turn1-req-1", "turn1-req-2"],
+        }),
+      ],
+    });
+    const ask1 = makeAsk({
+      turnId: "turn-1",
+      reply: "First turn waiting.",
+      waiting: [{ mindId: MIND_A.id, title: MIND_A.title, count: 2 }],
+    });
+
+    const el = page.createElement("div", undefined) as unknown as HTMLElement;
+    host = el;
+    page.body.appendChild(el);
+    root = createRoot(el);
+
+    await act(async () => {
+      root?.render(
+        createElement(NoteAskPill, {
+          ask: ask1,
+          mindId: MIND_A.id,
+          editor: fakeEditor,
+          turn: turn1,
+          onOpen: () => undefined,
+        }),
+      );
+    });
+
+    // Counts only turn 1's 2 proposals (not turn 2's 3rd).
+    expect(el.querySelector('[data-testid="note-ask-waiting"]')?.textContent).toContain(
+      "2 changes wait",
+    );
+
+    // Decide both of turn 1's proposals while turn 2's proposal still waits -> turn 1's pill goes.
+    await act(async () => {
+      pendingState.set([{ id: "p3", request: "turn2-req-1" }]);
+    });
+    expect(el.querySelector('[data-testid="note-ask-pill"]')).toBeNull();
+  });
+
+  test("when a turn has no known requests, shows its stored count instead of the Note total", async () => {
+    useAppStore.setState({ minds: [MIND_A, MIND_B] });
+    pendingState.set([
+      { id: "p1", request: "other-req-1" },
+      { id: "p2", request: "other-req-2" },
+      { id: "p3", request: "other-req-3" },
+    ]);
+
+    const ask = makeAsk({
+      turnId: "turn-legacy",
+      reply: "Legacy waiting turn.",
+      waiting: [{ mindId: MIND_A.id, title: MIND_A.title, count: 1 }],
+    });
+
+    const el = page.createElement("div", undefined) as unknown as HTMLElement;
+    host = el;
+    page.body.appendChild(el);
+    root = createRoot(el);
+
+    await act(async () => {
+      root?.render(
+        createElement(NoteAskPill, {
+          ask,
+          mindId: MIND_A.id,
+          editor: fakeEditor,
+          onOpen: () => undefined,
+        }),
+      );
+    });
+
+    expect(el.querySelector('[data-testid="note-ask-waiting"]')?.textContent).toContain(
+      "1 change waits",
+    );
+  });
+
+  test("after a restart, askFromStoredTurn keeps created Notes in made so their link stays and allDecided does not hide the line", async () => {
+    useAppStore.setState({ minds: [MIND_A, MIND_B] });
+    pendingState.set([]);
+
+    const storedTurn = makeTurn({
+      id: "turn-created",
+      reply: "",
+      noteChanges: [
+        makeNoteChange({
+          mindId: MIND_A.id,
+          title: MIND_A.title,
+          waiting: 1,
+          requests: ["req-w1"],
+          waitingRequests: ["req-w1"],
+        }),
+        makeNoteChange({
+          mindId: MIND_B.id,
+          title: MIND_B.title,
+          created: true,
+          waiting: 0,
+          requests: [],
+          waitingRequests: [],
+        }),
+      ],
+    });
+    const resolved = resolveNoteAskLine({
+      cachedTurns: [storedTurn],
+      footAsk: undefined,
+      going: false,
+      shownOpen: false,
+      mindId: MIND_A.id,
+      conversationId: "conv-1",
+      agent: "Claude Code",
+      pairingId: "pairing-1",
+    });
+    expect(resolved.lineAsk?.made).toEqual([{ mindId: MIND_B.id, title: MIND_B.title }]);
+    if (!resolved.lineAsk) throw new Error("Expected resolved lineAsk");
+
+    const el = page.createElement("div", undefined) as unknown as HTMLElement;
+    host = el;
+    page.body.appendChild(el);
+    root = createRoot(el);
+
+    await act(async () => {
+      root?.render(
+        createElement(NoteAskPill, {
+          ask: resolved.lineAsk as NoteAsk,
+          mindId: MIND_A.id,
+          editor: fakeEditor,
+          turn: storedTurn,
+          onOpen: () => undefined,
+        }),
+      );
+    });
+
+    // Waiting proposal is already decided (0 open), yet the created Note's link stays visible.
+    expect(el.querySelector('[data-testid="note-ask-pill"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="note-ask-open-note"]')?.textContent).toBe(MIND_B.title);
+  });
+
   test("after a restart, resolveNoteAskLine restores open waiting changes and omits settled ones", () => {
     const openTurn = makeTurn({
       noteChanges: [makeNoteChange({ waiting: 1, waitingRequests: ["req-2"] })],

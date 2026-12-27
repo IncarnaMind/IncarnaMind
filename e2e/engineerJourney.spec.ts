@@ -151,8 +151,8 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         await running.window.keyboard.type("## 1.1 Design Limits and Field Readings");
         await running.window.keyboard.press("Enter");
 
-        // Plain-paragraph table caption + hand-typed table of settlement readings, charted underneath.
-        await running.window.keyboard.type("Table 1 — Pier Settlement Readings");
+        // Table heading + hand-typed table of settlement readings, charted underneath.
+        await running.window.keyboard.type("### Table 1 — Pier Settlement Readings");
         await running.window.keyboard.press("Enter");
         const settlementTable = await insertTableInUi(running.window, editor, [
           "Location",

@@ -9,7 +9,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import { MIND_CONTENT_FIELD, type UnreadFile } from "../../src/core/api";
+import type { Document, UnreadFile } from "../../src/core/api";
+import { MIND_CONTENT_FIELD } from "../../src/core/api";
 
 vi.mock("../../src/renderer/src/core", () => ({
   core: { on: () => () => undefined, readDocumentText: async () => ({ pages: [] }) },
@@ -138,7 +139,10 @@ function pictureOnlyWorkbook(): Buffer {
   });
 }
 
-function buttonForUnread(files: readonly UnreadFile[]) {
+function buttonForUnread(
+  files: readonly UnreadFile[],
+  documents?: readonly Pick<Document, "id" | "status">[] | null,
+) {
   const doc = new Y.Doc();
   doc.getXmlFragment(MIND_CONTENT_FIELD);
   const reqId = "req-narrow-1";
@@ -158,7 +162,7 @@ function buttonForUnread(files: readonly UnreadFile[]) {
       shown: { kind: "supported" as const },
     },
   ] as unknown as Parameters<typeof unreadInChecks>[1];
-  const { unread, narrowUnread } = unreadInChecks(doc, claims);
+  const { unread, narrowUnread } = unreadInChecks(doc, claims, documents);
   const health = {
     ...emptyHealth(),
     checkable: 1,
@@ -202,9 +206,10 @@ describe("workbook unread sheets vs Check button warning", () => {
 
     const unread = await core.listUnreadFiles(null);
     expect(unread).toHaveLength(1);
-    expect(unread[0]).toMatchObject({ reason: "parts", partial: true });
+    expect(unread[0]).toMatchObject({ reason: "parts" });
+    expect(unread[0]?.partial).toBeUndefined();
 
-    const { state, button } = buttonForUnread(unread);
+    const { state, button } = buttonForUnread(unread, doc ? [doc] : null);
     expect(state?.kind).toBe("checked");
     expect(state?.unreadMatters).toBe(false);
     expect(button?.kind).toBe("checked");
@@ -234,6 +239,134 @@ describe("workbook unread sheets vs Check button warning", () => {
     });
   });
 
+  test("only hidden-only parts stay calm; hidden + rowsCut, damagedSheets, characters, and unknown stay amber", () => {
+    const base = {
+      id: "doc-1",
+      name: "Budget.xlsx",
+      reason: "parts" as const,
+      extension: null,
+      documentId: "doc-1",
+      pages: [],
+    };
+    const cases: { label: string; file: UnreadFile; calm: boolean }[] = [
+      {
+        label: "hiddenSheets only",
+        file: { ...base, parts: { hiddenSheets: ["Scratch"], rowsCut: [], sheetsNotRead: [] } },
+        calm: true,
+      },
+      {
+        label: "hidden + rowsCut",
+        file: {
+          ...base,
+          parts: {
+            hiddenSheets: ["Scratch"],
+            rowsCut: [{ sheet: "Main", from: 20000 }],
+            sheetsNotRead: [],
+          },
+        },
+        calm: false,
+      },
+      {
+        label: "hidden + damagedSheets",
+        file: {
+          ...base,
+          parts: {
+            hiddenSheets: ["Scratch"],
+            rowsCut: [],
+            sheetsNotRead: [],
+            damagedSheets: ["Broken"],
+          },
+        },
+        calm: false,
+      },
+      {
+        label: "hidden + characters",
+        file: {
+          ...base,
+          parts: {
+            hiddenSheets: ["Scratch"],
+            rowsCut: [],
+            sheetsNotRead: [],
+            characters: true,
+          },
+        },
+        calm: false,
+      },
+      {
+        label: "unknown parts (no parts payload)",
+        file: { ...base },
+        calm: false,
+      },
+    ];
+
+    for (const each of cases) {
+      const { state, button } = buttonForUnread([each.file]);
+      if (each.calm) {
+        expect(state?.unreadMatters, each.label).toBe(false);
+        expect(button?.kind, each.label).toBe("checked");
+        expect(button?.tone, each.label).toBe("success");
+      } else {
+        expect(state?.unreadMatters, each.label).toBe(true);
+        expect(button?.tone, each.label).toBe("warning");
+        expect(button?.words, each.label).toBe("1 file couldn’t be read");
+      }
+    }
+  });
+
+  test("an earlier hidden-only record for a Document never hides a later password failure for the same Document", () => {
+    const doc = new Y.Doc();
+    doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const req1 = "req-earlier";
+    const req2 = "req-later";
+    recordCheckUnread(
+      doc,
+      req1,
+      [
+        {
+          id: "doc-1",
+          name: "Readings.xlsx",
+          reason: "parts",
+          extension: null,
+          documentId: "doc-1",
+          pages: [],
+          parts: { hiddenSheets: ["Scratch"], rowsCut: [], sheetsNotRead: [] },
+        },
+      ],
+      new Set([req1, req2]),
+    );
+    recordCheckUnread(
+      doc,
+      req2,
+      [
+        {
+          id: "doc-1",
+          name: "Readings.xlsx",
+          reason: "password",
+          extension: null,
+          documentId: "doc-1",
+          pages: [],
+        },
+      ],
+      new Set([req1, req2]),
+    );
+    const claims = [req1, req2].map((request, i) => ({
+      from: i * 10 + 1,
+      to: i * 10 + 9,
+      text: `Claim ${i + 1}.`,
+      check: {
+        verdict: "supported" as const,
+        request,
+        scope: { folderIds: ["folder-1"], tagIds: [], documentIds: [] },
+        versions: [],
+        checkedAt: "2026-12-27T00:00:00.000Z",
+      },
+      shown: { kind: "supported" as const },
+    })) as unknown as Parameters<typeof unreadInChecks>[1];
+    const { narrowUnread } = unreadInChecks(doc, claims);
+    expect(narrowUnread).toHaveLength(1);
+    expect(narrowUnread[0]?.reason).toBe("password");
+  });
+
   test("workbook with nothing readable (hidden-only, empty, password-locked, picture-only) keeps the warning", async () => {
     for (const [name, bytes] of [
       ["HiddenOnly.xlsx", workbookWithOnlyHiddenSheet()],
@@ -245,10 +378,11 @@ describe("workbook unread sheets vs Check button warning", () => {
       await writeSourceFile(library, name, bytes);
       const core = startCore(await createTempDataFolder());
       await linkAndProcess(core, library);
+      const docs = await core.listDocuments();
       const unread = await core.listUnreadFiles(null);
       expect(unread, name).toHaveLength(1);
       expect(unread[0]?.partial, name).toBeUndefined();
-      const { state, button } = buttonForUnread(unread);
+      const { state, button } = buttonForUnread(unread, docs);
       expect(state?.kind, name).toBe("needs-look");
       expect(state?.unreadMatters, name).toBe(true);
       expect(button?.tone, name).toBe("warning");

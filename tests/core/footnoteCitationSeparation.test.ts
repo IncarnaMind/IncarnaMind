@@ -5,15 +5,18 @@
  * and numbered list), in English and Chinese.
  */
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import type { CitationLocation, Document, ReferencePatch } from "../../src/core";
-import { FOOTNOTE_NODE } from "../../src/core/api";
+import { FOOTNOTE_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { footnotesOf, part, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
-import { writeMind } from "../helpers/minds";
+import { editMind, writeMind } from "../helpers/minds";
+import { paragraph as docxParagraph, run as docxRun, wordFile } from "../helpers/word";
 
 const KAHNEMAN: ReferencePatch = {
   type: "article-journal",
@@ -269,5 +272,56 @@ describe("Citation separation inside exported footnotes (Word, PDF, web page)", 
     expect(out.docxNotes[0]).toMatch(pattern);
     expect(out.pdfNotes[0]).toMatch(pattern);
     expect(out.html).toMatch(pattern);
+  });
+
+  test("Word patch path: adding a Citation inside existing parentheses of an imported footnote never doubles them", async () => {
+    const { core, prospect } = await setUp("en");
+    const folder = await createTempDataFolder();
+    const docxPath = join(folder, "Imported.docx");
+    await writeFile(
+      docxPath,
+      wordFile({
+        body: docxParagraph(
+          `${docxRun("Settlement totaled 24.0 mm")}<w:r><w:footnoteReference w:id="1"/></w:r>${docxRun(".")}`,
+        ),
+        footnotes: `<w:footnote w:id="1">${docxParagraph(docxRun("See ()."))}</w:footnote>`,
+      }),
+    );
+    const imported = await core.importWordFile({
+      path: docxPath,
+      origin: "own",
+      addOriginal: false,
+    });
+    if (!imported.ok) throw new Error(`Word import failed: ${imported.refusal}`);
+    const client = await connectToMind(core, imported.mind.id);
+    // Wait for import to finish writing the footnote, then insert a Citation between "(" and ")".
+    const blocks = client.doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const waitStart = Date.now();
+    while (blocks.length === 0 && Date.now() - waitStart < 10_000) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    editMind(client, (nodes) =>
+      nodes.map((node) => ({
+        ...node,
+        content: node.content?.map((child) =>
+          child.type === FOOTNOTE_NODE
+            ? {
+                ...child,
+                content: [
+                  text("See ("),
+                  citation(prospect, { kind: "page", from: 270, to: 270 }),
+                  text(")."),
+                ],
+              }
+            : child,
+        ),
+      })),
+    );
+    await client.settled();
+
+    const exported = unzip((await core.exportMind(imported.mind.id, { format: "docx" })).data);
+    const notes = Object.values(footnotesOf(part(exported, "word/footnotes.xml")));
+    expect(notes).toContain("See (prospect, p. 270).");
+    expect(notes.join("\n")).not.toContain("((");
   });
 });

@@ -69,6 +69,7 @@ import {
   citationClusterInNote,
   footnoteCitationFrame,
   inlineCiteLeadingSpace,
+  type SurroundingText,
   stripNoteEndPeriod,
 } from "./footnoteCitations";
 
@@ -546,6 +547,8 @@ interface Context {
   todo?: number;
   /** In a footnote's text, whose links are the footnotes part's. */
   note?: boolean;
+  /** Surrounding text when patching a single inline inside an imported footnote. */
+  around?: SurroundingText;
   /** In a Block a change still waiting gives or takes away, whose Citations share no note. */
   pending?: boolean;
   /** In one a change gives that isn't all its own: the words the User typed stay theirs (#5192). */
@@ -648,7 +651,10 @@ export class DocxWriter {
   }
 
   /** Inline content in a paragraph of the text: runs, and a footnote's reference for each Citation. */
-  inlineXml(content: readonly Inline[], { note = false } = {}): string {
+  inlineXml(
+    content: readonly Inline[],
+    { note = false, around }: { note?: boolean; around?: SurroundingText } = {},
+  ): string {
     return this.inline(content, {
       indent: 0,
       style: null,
@@ -657,6 +663,7 @@ export class DocxWriter {
       width: this.textWidth,
       align: null,
       ...(note && { note: true }),
+      ...(around && { around }),
     });
   }
 
@@ -1207,7 +1214,13 @@ export class DocxWriter {
         case "citation":
           if (context.note) {
             const cluster = citationClusterInNote(content, index, to);
-            const frame = footnoteCitationFrame(content, index, cluster.end, this.labels.language);
+            const frame = footnoteCitationFrame(
+              content,
+              index,
+              cluster.end,
+              this.labels.language,
+              context.around,
+            );
             const parts = cluster.items
               .map((each, i) => this.source(each.footnote, i === 0 ? "" : frame.separator))
               .join("");
@@ -1264,7 +1277,13 @@ export class DocxWriter {
         case "cite": {
           let cited: string;
           if (context.note && item.note) {
-            const frame = footnoteCitationFrame(content, index, index + 1, this.labels.language);
+            const frame = footnoteCitationFrame(
+              content,
+              index,
+              index + 1,
+              this.labels.language,
+              context.around,
+            );
             const shown =
               frame.open !== "" ? { ...item, runs: stripNoteEndPeriod(item.runs) } : item;
             cited =
@@ -1274,7 +1293,7 @@ export class DocxWriter {
           } else {
             cited = this.cite(item, context);
             if (context.note) {
-              const space = inlineCiteLeadingSpace(content, index, item.runs);
+              const space = inlineCiteLeadingSpace(content, index, item.runs, context.around);
               if (space) cited = run(space) + cited;
             }
           }

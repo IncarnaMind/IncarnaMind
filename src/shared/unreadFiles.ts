@@ -200,7 +200,6 @@ function keptFiles(value: unknown): Omit<UnreadFile, "id">[] {
           ? each.pages.filter((page): page is number => Number.isInteger(page) && page >= 1)
           : [],
         ...(parts ? { parts } : {}),
-        ...(each.partial === true && { partial: true as const }),
         ...(each.linked === true && { linked: true as const }),
       },
     ];
@@ -227,14 +226,13 @@ export function recordCheckUnread(
     // Without a file's path, which is this computer's, not the Mind's.
     unread.set(
       request,
-      files.map(({ name, reason, extension, documentId, pages, parts, partial, linked }) => ({
+      files.map(({ name, reason, extension, documentId, pages, parts, linked }) => ({
         name,
         reason,
         extension,
         documentId,
         pages: [...pages],
         ...(parts && { parts: cloneUnreadParts(parts) }),
-        ...(partial && { partial: true }),
         ...(linked && { linked: true }),
       })),
     );
@@ -247,7 +245,11 @@ export function recordCheckUnread(
  * one request stay two). The file a check checks is never one of its sources,
  * so it isn't among them (#5038).
  */
-export function checkUnreadOf(doc: Y.Doc, requests: Iterable<string>): UnreadFile[] {
+export function checkUnreadOf(
+  doc: Y.Doc,
+  requests: Iterable<string>,
+  keep?: (file: Omit<UnreadFile, "id">) => boolean,
+): UnreadFile[] {
   const unread = unreadOf(doc);
   const checked = verificationOf(doc)?.documentId;
   const found = new Map<string, UnreadFile>();
@@ -255,6 +257,7 @@ export function checkUnreadOf(doc: Y.Doc, requests: Iterable<string>): UnreadFil
     const seen = new Map<string, number>();
     for (const file of keptFiles(unread.get(request))) {
       if (file.documentId !== null && file.documentId === checked) continue;
+      if (keep && !keep(file)) continue;
       const key = file.documentId ?? file.name;
       const nth = seen.get(key) ?? 0;
       seen.set(key, nth + 1);
