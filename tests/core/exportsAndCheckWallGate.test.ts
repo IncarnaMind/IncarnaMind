@@ -41,7 +41,7 @@ import { FORMULA_VERSION } from "../../src/shared/formula";
 import { translate } from "../../src/shared/i18n";
 import { writeOpinionSentences } from "../../src/shared/opinions";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { checkGenerate, checkingModel, checkReply } from "../helpers/checks";
+import { checkGenerate, checkingModel, checkReply, isCheckRun } from "../helpers/checks";
 import { type Agent, setupCoreWithFiles, waitTurnEnded } from "../helpers/conversationFiles";
 import { createTempDataFolder, nextEvent, saveProviderUnasked, startCore } from "../helpers/core";
 import {
@@ -4653,6 +4653,319 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
         await note.client.settled();
         expect(checkedSentences(note.client.blocks)).toEqual([]);
       } finally {
+        await core.close();
+      }
+    },
+  );
+});
+
+describe("a Folder wall switched on during a Check", { timeout: 60_000 }, () => {
+  it.each(["whole", "selected", "watch"] as const)(
+    "does not send a moved Document after the wall closes during a %s check",
+    async (route) => {
+      const claim = "Public berth holds 12 ships.";
+      const plans = { [claim]: { verdict: "supported" as const, quote: claim } };
+      const calls: ModelCall[] = [];
+      const held = Promise.withResolvers<void>();
+      const requested = Promise.withResolvers<void>();
+      let paused = false;
+      const model = scriptedModel(
+        (call) => {
+          calls.push(call);
+          const reply = checkReply(call, plans);
+          if (!paused && isCheckRun(call) && !("error" in reply)) {
+            paused = true;
+            return {
+              ...reply,
+              pause: { after: 0, until: held.promise, reached: requested.resolve },
+            };
+          }
+          return reply;
+        },
+        { generate: checkGenerate(plans) },
+      );
+      const { core, secret, open, writeNote } = await createAgentWorld(
+        "en",
+        true,
+        calls,
+        plans,
+        model,
+      );
+      try {
+        await writeFile(secret.path, `${claim} Figure 987654.`);
+        await core.reconcileDocuments();
+        await waitForProcessing(core, [secret.id]);
+        const folder = await core.createLibraryGroup({ name: "Open", description: "" });
+        const vault = await core.createLibraryGroup({
+          name: "Vault",
+          description: "",
+          keepInside: true,
+        });
+        await core.moveToFolder({ documentIds: [secret.id, open.id], folderId: folder.id });
+        const sources = await createSourceFolder();
+        const [other] = await addAndProcess(core, [
+          await writeSourceFile(sources, "Other.md", claim),
+        ]);
+        if (!other) throw new Error("missing Document");
+        await core.assignDocumentGroup(other.id, folder.id);
+        const blockId = randomUUID();
+        const content = [text(claim), { type: CITATION_NODE, attrs: citationFor(open, claim) }];
+        if (route !== "watch")
+          content.push({ type: CITATION_NODE, attrs: citationFor(secret, "Figure 987654.") });
+        const note = await writeNote(
+          "Current",
+          [
+            heading(2, text("Context "), chip(secret.id, secret.name)),
+            { type: "paragraph", attrs: { id: blockId }, content },
+          ],
+          folder.id,
+        );
+        const requestId = randomUUID();
+        calls.length = 0;
+        const run =
+          route === "whole"
+            ? core.checkMind({ requestId, mindId: note.mind.id, mode: "all" })
+            : route === "selected"
+              ? core.checkSentences({
+                  requestId,
+                  mindId: note.mind.id,
+                  action: "check-against-documents",
+                  from: { blockId, offset: 0 },
+                  to: { blockId, offset: claim.length },
+                })
+              : core.checkContradictions({ requestId, mindId: note.mind.id });
+        const began = await Promise.race([
+          requested.promise.then(() => true),
+          run.then(() => false),
+        ]);
+        expect(began).toBe(true);
+        await core.assignDocumentGroup(secret.id, vault.id);
+        const after = calls.length;
+        held.resolve();
+        await run;
+        const sent = JSON.stringify(calls.slice(after));
+        expect(calls.length).toBeGreaterThan(after);
+        expect(sent).not.toContain("Secret Merger Ledger");
+        expect(sent).not.toContain("987654");
+      } finally {
+        held.resolve();
+        await core.close();
+      }
+    },
+  );
+});
+
+describe("a wall closing during queued checks", { timeout: 60_000 }, () => {
+  it("settles later sentences that only cite the newly walled Document", async () => {
+    const first = "Public berth holds 12 ships.";
+    const later = Array.from({ length: 18 }, (_, at) => `Storage unit ${at + 1} holds parts.`);
+    const plans = Object.fromEntries(
+      [first, ...later].map((claim) => [claim, { verdict: "own view" as const }]),
+    );
+    const calls: ModelCall[] = [];
+    const held = Promise.withResolvers<void>();
+    const requested = Promise.withResolvers<void>();
+    let flipped = false;
+    const model = scriptedModel(
+      (call) => {
+        calls.push(call);
+        const reply = checkReply(call, plans);
+        if (!flipped && isCheckRun(call) && !("error" in reply)) {
+          return { ...reply, pause: { after: 0, until: held.promise, reached: requested.resolve } };
+        }
+        return reply;
+      },
+      { generate: checkGenerate(plans) },
+    );
+    const { core, secret, open, writeNote } = await createAgentWorld(
+      "en",
+      true,
+      calls,
+      plans,
+      model,
+    );
+    try {
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      const note = await writeNote("Queue", [
+        paragraph(text(first), { type: CITATION_NODE, attrs: citationFor(open, first) }),
+        ...later.map((claim) =>
+          paragraph(text(claim), {
+            type: CITATION_NODE,
+            attrs: citationFor(secret, "Figure 987654."),
+          }),
+        ),
+      ]);
+      calls.length = 0;
+      const run = core.checkMind({
+        requestId: randomUUID(),
+        mindId: note.mind.id,
+        mode: "all",
+        allDocuments: true,
+      });
+      const began = await Promise.race([requested.promise.then(() => true), run.then(() => false)]);
+      expect(began).toBe(true);
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      flipped = true;
+      const after = calls.length;
+      held.resolve();
+      await run;
+      await note.client.settled();
+      const checks = checkedSentences(note.client.blocks);
+      expect(checks.filter(({ check }) => check.reason === "kept-inside").length).toBeGreaterThan(
+        0,
+      );
+      expect(JSON.stringify(calls.slice(after))).not.toContain(secret.name);
+      expect(JSON.stringify(calls.slice(after))).not.toContain("987654");
+    } finally {
+      held.resolve();
+      await core.close();
+    }
+  });
+
+  it("keeps an answer already in flight when its source becomes kept inside", async () => {
+    const claim = "The berth holds 12 ships.";
+    const held = Promise.withResolvers<void>();
+    const requested = Promise.withResolvers<void>();
+    const calls: ModelCall[] = [];
+    const plans = { [claim]: { verdict: "own view" as const } };
+    const model = scriptedModel(
+      (call) => {
+        calls.push(call);
+        if (isCheckRun(call))
+          return {
+            text: "Verdict: own view\nEvidence: []",
+            pause: { after: 0, until: held.promise, reached: requested.resolve },
+          };
+        return checkReply(call, plans);
+      },
+      { generate: checkGenerate(plans) },
+    );
+    const { core, secret, writeNote } = await createAgentWorld("en", true, calls, plans, model);
+    try {
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const note = await writeNote("Already answered", [
+        paragraph(text(claim), {
+          type: CITATION_NODE,
+          attrs: {
+            ...selected,
+            documentId: secret.id,
+            documentName: secret.name,
+            quote: "Figure 987654.",
+            check: "found",
+          },
+        }),
+      ]);
+      calls.length = 0;
+      const run = core.checkMind({
+        requestId: randomUUID(),
+        mindId: note.mind.id,
+        mode: "all",
+        allDocuments: true,
+      });
+      const began = await Promise.race([requested.promise.then(() => true), run.then(() => false)]);
+      expect(began).toBe(true);
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      const after = calls.length;
+      held.resolve();
+      await run;
+      await note.client.settled();
+      const checks = checkedSentences(note.client.blocks);
+      expect(checks).toHaveLength(1);
+      expect(checks[0]?.check.state).toBe("unsupported");
+      expect(checks[0]?.check.reason).not.toBe("kept-inside");
+      expect(JSON.stringify(calls.slice(after))).not.toContain(secret.name);
+      expect(JSON.stringify(calls.slice(after))).not.toContain("987654");
+    } finally {
+      held.resolve();
+      await core.close();
+    }
+  });
+});
+
+describe("a wall closing while Check sorts the Note", { timeout: 60_000 }, () => {
+  it.each([
+    ["check", false],
+    ["check", true],
+    ["find", false],
+  ] as const)(
+    "does not send a newly withheld figure during %s with only one Document: %s",
+    async (route, onlyDocument) => {
+      const held = Promise.withResolvers<void>();
+      const requested = Promise.withResolvers<void>();
+      let paused = false;
+      const plans = {};
+      const model = scriptedModel((call) => checkReply(call, plans), {
+        generate: (call) => {
+          const reply = checkGenerate(plans)(call);
+          if (!paused && call.question === "find-claims" && !("error" in reply)) {
+            paused = true;
+            requested.resolve();
+            return { ...reply, until: held.promise };
+          }
+          return reply;
+        },
+      });
+      const { core, secret, open, writeNote } = await createAgentWorld(
+        "en",
+        true,
+        [],
+        plans,
+        model,
+      );
+      try {
+        if (onlyDocument) await core.deleteDocument(open.id);
+        const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+        await core.assignDocumentGroup(secret.id, vault.id);
+        const note = await writeNote(
+          "Sorting",
+          Array.from({ length: 30 }, (_, at) =>
+            paragraph(
+              text(`Report ${at + 1} gives `),
+              figureFrom(secret, "987654", 987654),
+              text(" as the amount."),
+            ),
+          ),
+        );
+        const input = {
+          requestId: randomUUID(),
+          mindId: note.mind.id,
+          mode: "all" as const,
+          allDocuments: true,
+        };
+        const run = route === "find" ? core.findMindClaims(input) : core.checkMind(input);
+        const began = await Promise.race([
+          requested.promise.then(() => true),
+          run.then(() => false),
+        ]);
+        expect(began).toBe(true);
+        await core.updateLibraryGroup(vault.id, {
+          name: "Vault",
+          description: "",
+          keepInside: true,
+        });
+        const streams = model.doStreamCalls.length;
+        const generates = model.doGenerateCalls.length;
+        held.resolve();
+        const result = await run;
+        expect(result.kind).toBe(route === "find" ? "found" : "checked");
+        await note.client.settled();
+        const sent = JSON.stringify([
+          ...model.doStreamCalls.slice(streams).map((call) => call.prompt),
+          ...model.doGenerateCalls.slice(generates).map((call) => call.prompt),
+        ]);
+        expect(sent).not.toContain("987654");
+        expect(
+          checkedSentences(note.client.blocks).filter(({ check }) => check.reason === "kept-inside")
+            .length,
+        ).toBeGreaterThan(0);
+      } finally {
+        held.resolve();
         await core.close();
       }
     },

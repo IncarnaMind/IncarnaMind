@@ -16,7 +16,6 @@
  * A decision model the User's checks use reads the sentence first (./decisionFirst), and only a
  * sentence it leaves undecided comes here.
  */
-import { partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { translate } from "../../../shared/i18n";
 import { joinUnits, locationOf, quoteInUnits } from "../../../shared/locations";
 import { workingAddsUp } from "../../../shared/plainFigures";
@@ -48,7 +47,7 @@ import type { matchingOf } from "../citations";
 import type { AnswerEngine } from "../engine";
 import type { TurnCheck } from "../turnChecks";
 import { endedAs, rowsOf, workingOf } from "./analysisWorking";
-import { citedBehindWall, withoutWalledCitation } from "./checkCitations";
+import { citedBehindWall } from "./checkCitations";
 import { createCheckResults, uniqueCitations } from "./checkResults";
 import {
   citedOutsideScope,
@@ -59,7 +58,10 @@ import {
   withoutDocumentLeftOut,
 } from "./checkSetup";
 import type { ClaimCheckDocuments } from "./claimCheckDocuments";
-import { explainedIn } from "./explanations";
+import { type Judged, wrapClaimCheck } from "./claimRun";
+import { guardedCheckModel } from "./liveCheckModel";
+import { type LiveNoteCheck, noteRequestChanged } from "./liveCheckNote";
+import { liveCheckScope, readableNow, scopeNarrowed } from "./liveCheckScope";
 import {
   checkInstructions,
   claimPrompt,
@@ -67,11 +69,14 @@ import {
   readsAsRefusal,
   readVerdict,
 } from "./prompt";
-import { keepScanQuotes, withUncheckedQuotes } from "./scanQuotes";
+import { withUncheckedQuotes } from "./scanQuotes";
 import type { BatchCall } from "./sentenceBatch";
 import type { TextEnds } from "./textEnds";
 
 export interface ClaimCheckDependencies {
+  refreshNote?(request: ClaimCheckRequest): LiveNoteCheck;
+  hasWallOutside?(mindId: string): boolean;
+  mayRecheckIn?(mindId: string, documentId: string): boolean;
   /** The interface language: what a check's sentence is written in. */
   language(): Language;
   /** The wall a Document belongs to, or null when it belongs to none. */
@@ -192,44 +197,10 @@ const CITE_FIRST =
 const MARKERS_READ = 8;
 
 /** The sentence as the one part of its result: what a sentence's mark and its card are made from. */
-const asWhole = (
-  claim: string,
-  { more, retryRefusal: _retry, ...result }: Judged,
-): ClaimCheckResult =>
-  claim.length === 0
-    ? { ...result, parts: [] }
-    : keepScanQuotes(
-        resultFromParts([
-          partWithResult({ kind: "fact", span: { start: 0, end: claim.length } }, result, more),
-        ]),
-        result,
-      );
-
-/** A sentence's result, with the quotes that decide it beside the first, which its card shows too. */
-type Judged = ClaimCheckResult & { more?: readonly Citation[]; retryRefusal?: true };
-
-export function createClaimCheck(deps: ClaimCheckDependencies) {
-  return async (request: ClaimCheckRequest): Promise<ClaimCheckResult> => {
-    let result = await judged(deps, request);
-    // A provider can refuse one request in a concurrent Note check with a passing 400 (#3339):
-    // try the check once more from a clean Run before leaving the sentence Not checked.
-    if (result.retryRefusal && !request.signal.aborted) {
-      result = await judged(deps, request);
-    }
-    const hidden = request.cited
-      ?.map((c) => citedBehindWall(deps, c, request.scope))
-      .find((id) => id !== null);
-    result = withoutWalledCitation(result, hidden ? (deps.walledFolderName(hidden) ?? "") : null);
-    const explained = await explainedIn(result, {
-      language: deps.language(),
-      model: request.model,
-      signal: request.signal,
-    });
-    return asWhole(request.claim, explained);
-  };
-}
+export const createClaimCheck = (deps: ClaimCheckDependencies) => wrapClaimCheck(deps, judged);
 
 async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest): Promise<Judged> {
+  request = { ...request, scope: liveCheckScope(deps, request) };
   const { signal, model } = request;
   const results = createCheckResults();
   const { facts, notChecked, failedCheck } = results;
@@ -272,6 +243,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   const {
     scoped,
     session,
+    finishReading,
     decisions,
     citedShown,
     citedDocumentIds,
@@ -395,51 +367,69 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   let setAside: readonly string[] = [];
   let failed: ProviderError | null = null;
   let finished = false;
-  for await (const event of deps.engine.generate({
-    instructions: (mode, options) =>
-      checkInstructions(
-        mode,
-        language,
-        options?.passages,
-        request.callIn !== undefined,
-        calculates,
-        runtime !== undefined && rows && sheets,
-        countsLibrary,
-      ),
-    messages: [
-      {
-        role: "user",
-        content: claimPrompt({ ...request, figures, citedShown, language, notRead }),
-      },
-    ],
-    question: request.claim,
-    model: model.thinking ?? model.model,
-    documents: tools,
-    tools: [],
-    toolSet: "check",
-    retrieveFirst: true,
-    thirdParty: request.thirdParty ?? [],
-    support: model.support,
-    structuredOutput: givesStructuredOutput(model.capabilities),
-    takesTemperature: model.capabilities.facts.temperature,
-    ...(model.capabilities.facts.forcedToolChoice === false && { forcedToolChoice: false }),
-    window: model.window,
-    ...(model.capabilities.facts.maxOutput !== undefined && {
-      maxOutput: model.capabilities.facts.maxOutput,
-    }),
-    retryQuotes: model.retryQuotes,
-    cacheKey: request.cacheKey,
-    isReply: (text) => readVerdict(text) !== null,
-    turnChecks,
-    signal,
-  })) {
-    if (event.type === "text-delta") reply += event.text;
-    else if (event.type === "text-retracted") reply = reply.slice(0, -event.length);
-    else if (event.type === "text-set-aside") setAside = event.texts;
-    else if (event.type === "failed") failed = event.error;
-    else if (event.type === "finished") finished = true;
+  let wallChanged = false;
+  const beforeStep = () => {
+    if (!request.mindId || (deps.hasWallOutside && !deps.hasWallOutside(request.mindId))) return;
+    const note = deps.refreshNote?.(request);
+    if (
+      scopeNarrowed(deps, request) ||
+      (note !== undefined && noteRequestChanged(request, note)) ||
+      readDocumentIds().some((id) => !readableNow(deps, request.mindId, id))
+    ) {
+      wallChanged = true;
+      throw new Error("A Document is no longer available to this check.");
+    }
+  };
+  try {
+    for await (const event of deps.engine.generate({
+      instructions: (mode, options) =>
+        checkInstructions(
+          mode,
+          language,
+          options?.passages,
+          request.callIn !== undefined,
+          calculates,
+          runtime !== undefined && rows && sheets,
+          countsLibrary,
+        ),
+      messages: [
+        {
+          role: "user",
+          content: claimPrompt({ ...request, figures, citedShown, language, notRead }),
+        },
+      ],
+      question: request.claim,
+      model: guardedCheckModel(model.thinking ?? model.model, beforeStep),
+      documents: tools,
+      tools: [],
+      toolSet: "check",
+      retrieveFirst: true,
+      thirdParty: request.thirdParty ?? [],
+      support: model.support,
+      structuredOutput: givesStructuredOutput(model.capabilities),
+      takesTemperature: model.capabilities.facts.temperature,
+      ...(model.capabilities.facts.forcedToolChoice === false && { forcedToolChoice: false }),
+      window: model.window,
+      ...(model.capabilities.facts.maxOutput !== undefined && {
+        maxOutput: model.capabilities.facts.maxOutput,
+      }),
+      retryQuotes: model.retryQuotes,
+      cacheKey: request.cacheKey,
+      isReply: (text) => readVerdict(text) !== null,
+      turnChecks,
+      signal,
+    })) {
+      if (event.type === "text-delta") reply += event.text;
+      else if (event.type === "text-retracted") reply = reply.slice(0, -event.length);
+      else if (event.type === "text-set-aside") setAside = event.texts;
+      else if (event.type === "failed") failed = event.error;
+      else if (event.type === "finished") finished = true;
+    }
+  } catch (error) {
+    if (!wallChanged) throw error;
   }
   if (signal.aborted) return notChecked("stopped");
+  if (wallChanged) return { ...notChecked("kept-inside"), retryWall: true };
   if (failed) {
     return {
       ...failedCheck(failed),
@@ -454,6 +444,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   if (!read) return notChecked(turns.some(readsAsRefusal) ? "refused" : "malformed");
   if (!looked() && !restsOnOwnFigure(read)) return notChecked("unread");
 
+  finishReading();
   session.check();
   const found = (markers: readonly number[]) =>
     uniqueCitations(

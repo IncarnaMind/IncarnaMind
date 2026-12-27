@@ -134,6 +134,9 @@ import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judg
 import { byTheUser, checkWrites } from "./keptApplied";
 import { withViewsKept } from "./landingKeep";
 import { noSourceOf } from "./leftOutCites";
+import { withLiveCheckNotes } from "./liveCheckNote";
+import { liveCheckScope } from "./liveCheckScope";
+import { liveRecordCites } from "./liveRecordCites";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { createNamedClauses, withClausesRead } from "./namedClauses";
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
@@ -148,12 +151,7 @@ import {
 import { heldWhileRead, SEARCHED_BEFORE_START, scannedPagesLanded } from "./pagesReading";
 import { type ParsedCheck, parseCheck } from "./parseCheck";
 import { createPictureNotRead, type PictureNotReadOptions } from "./pictureNotRead";
-import {
-  judgeResolvedRecordCites,
-  notJudgedError,
-  unplacedRecordCites,
-  withRecordCites,
-} from "./recordCites";
+import { judgeResolvedRecordCites, notJudgedError, unplacedRecordCites } from "./recordCites";
 import { recordUnreadForBlocks as recordUnread } from "./recordOutsideMeta";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
 import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
@@ -800,14 +798,15 @@ export function createChecks(given: ChecksOptions) {
     recordChoices: (mindId: string) => content.readSettings(mindId, readRecordCiteChoices),
     noteParagraphs: (mindId: string) => content.read(mindId, recordCiteParagraphs),
   };
+  const claimOptions = withLiveCheckNotes(options, content, wallGateFor, titleOf, scopeMindOf);
   const withCites = (check: ReturnType<typeof createClaimCheck>) =>
-    withRecordCites(check, { language: options.language, documents: recordCiteDocuments });
+    liveRecordCites(check, claimOptions, recordCiteDocuments);
   // Every request a check makes is told apart by its sentence (./checkedText).
   const asCheck =
     (check: (request: ClaimCheckRequest) => Promise<ClaimCheckResult>) =>
     (request: ClaimCheckRequest) =>
       inCheck({ sentence: request.claim, part: null }, () => check(request));
-  const firstReading = clauses.unlessNamed(createFirstReading(options));
+  const firstReading = clauses.unlessNamed(createFirstReading(claimOptions));
   const readers = new WeakMap<PreparedChatModel, Promise<DecisionReader | null>>();
   /**
    * The decision model the User's checks use, in front of a sentence's check, whichever flow asks
@@ -817,6 +816,9 @@ export function createChecks(given: ChecksOptions) {
   const readFirst =
     (check: (request: ClaimCheckRequest) => Promise<ClaimCheckResult>) =>
     async (request: ClaimCheckRequest): Promise<ClaimCheckResult> => {
+      const note = claimOptions.refreshNote(request);
+      if (note.detail !== undefined) return check(request);
+      request = { ...note.request, scope: liveCheckScope(claimOptions, note.request) };
       const { decision } = options;
       if (request.about || !decision) return check(request);
       const reader =
@@ -837,8 +839,8 @@ export function createChecks(given: ChecksOptions) {
       if (!read) return check(request);
       return "result" in read ? read.result : check({ ...request, about: read.about });
     };
-  const checkByAiModel = asCheck(withCites(createClaimCheck(options)));
-  const claimCheck = asCheck(readFirst(withCites(createClaimCheck(options))));
+  const checkByAiModel = asCheck(withCites(createClaimCheck(claimOptions)));
+  const claimCheck = asCheck(readFirst(withCites(createClaimCheck(claimOptions))));
   // A check that starts by itself (of what the assistant wrote, of an Answer's own sentences)
   // sends what the written check may: no code runs over a data file's rows unless the User asked.
   const unaskedCheck: typeof claimCheck = (request) =>

@@ -8,6 +8,7 @@ import { libraryVersion } from "../../library/lists";
 import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn } from "../../referenceChecks/list";
 import type { MindCheckOptions } from "./mindCheck";
+import type { parseCheckMind } from "./mindCheckParse";
 import {
   isWalledLine,
   type OutsideWallGate,
@@ -41,11 +42,12 @@ export function settleBuiltInWall(
     stretches?: readonly TextStretch[];
     figureIds?: readonly string[] | null;
     blockIds?: readonly string[] | null;
+    duringRun?: boolean;
   },
 ): number {
   if (!gate) return 0;
   const { empty, check } = options.scopeOf(mindId, allDocuments);
-  if (empty) return 0;
+  if (empty && !select?.duringRun) return 0;
   const reader = {
     versions: versionsWithLibrary(
       options.documentVersions(),
@@ -86,4 +88,22 @@ export function settleBuiltInWall(
     withResult: options.withResult,
     now: options.now,
   });
+}
+
+export function settleBuiltInSelection(
+  options: MindCheckOptions,
+  input: ReturnType<typeof parseCheckMind>,
+  duringRun = false,
+): number {
+  return settleBuiltInWall(
+    options,
+    input.mindId,
+    options.wallGateFor?.(input.mindId) ?? null,
+    input.allDocuments,
+    {
+      figureIds: input.figureIds,
+      blockIds: input.blockIds,
+      duringRun,
+    },
+  );
 }
