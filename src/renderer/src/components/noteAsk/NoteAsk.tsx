@@ -228,7 +228,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
           setPersistedUnread(null);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        logCaught(error);
         if (alive) setPersistedUnread(null);
       });
     return () => {
