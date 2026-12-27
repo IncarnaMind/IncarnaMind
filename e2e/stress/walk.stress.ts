@@ -1371,7 +1371,9 @@ class Walk {
     const chosen = this.oneOf(able, rng);
     const triggersAi =
       chosen.kind === "press" &&
-      /(?:^|-)ask(?:-send|-again|-try-again)?\b|send-again|claim-fix/.test(chosen.key ?? "");
+      /(?:^|-)(?:ask|column)-send\b|(?:^|-)ask(?:-again|-try-again)?\b|send-again|claim-fix/.test(
+        chosen.key ?? "",
+      );
     return {
       ...step,
       ...chosen,

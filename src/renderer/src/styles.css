@@ -2887,6 +2887,9 @@
   .mind-tab-sheet[data-meeting-sheet-open] .ProseMirror .is-editor-empty::before {
     visibility: hidden;
   }
+  .mind-tab-sheet[data-meeting-sheet-open] :is(.changes-foot-bar, .change-card-narrow) {
+    display: none;
+  }
   .meeting-sheet-place {
     position: absolute;
     inset: var(--meeting-notice-clear, 0px) 0 8px;
@@ -8138,10 +8141,12 @@
     position: fixed;
     z-index: 31;
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
-    gap: 8px;
-    height: 32px;
+    column-gap: 8px;
+    row-gap: 4px;
+    min-height: 32px;
     padding: 3px 3px 3px 6px;
     border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
     border-radius: 8px;
@@ -8154,7 +8159,7 @@
     white-space: nowrap;
 
     &[data-narrow] {
-      gap: 6px;
+      column-gap: 6px;
       padding-inline: 5px;
     }
   }
