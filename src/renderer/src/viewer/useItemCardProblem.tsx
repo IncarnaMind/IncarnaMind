@@ -125,11 +125,11 @@ export function useItemCardProblem({
         problem.next === "again"
           ? next
           : {
-              label: t("agents.ownCheck.openSettings"),
+              label: problem.actionLabel ?? t("agents.ownCheck.openSettings"),
               testId: "file-check-open-settings",
               onClick: () => {
-                onClose();
-                useAppStore.getState().openSettings("ai");
+                dismiss();
+                useAppStore.getState().openSettings(problem.settingsPage ?? "ai");
               },
             },
       other,

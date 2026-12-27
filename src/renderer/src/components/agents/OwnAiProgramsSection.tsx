@@ -38,6 +38,7 @@ import { buttonStyle } from "../ui";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
 import { clientName, setupProblem } from "./agentWords";
+import { ProgramFoldersControl } from "./PairingFolders";
 
 function programDisplayName(client: AgentClient, t: ReturnType<typeof useT>): string {
   if (client.id === "codex") return "Codex";
@@ -79,6 +80,8 @@ export interface OwnAiProgramsSectionProps {
   repairNeeds: ReadonlySet<string> | null;
   justSetUp: JustSetUp | null;
   refreshing: boolean;
+  canKeepKey?: boolean;
+  onSecretStorageError?(): void;
   onRefresh(): void;
   onSettingsChange(next: AgentSettings): void;
   onSetUpExternal(client: AgentClient): void;
@@ -98,6 +101,8 @@ function FoundProgramRow({
   folders,
   broken,
   justSetUp,
+  canKeepKey,
+  onSecretStorageError,
   onToggle,
   onSetUpExternal,
   onRepaired,
@@ -114,6 +119,8 @@ function FoundProgramRow({
   folders: readonly LibraryGroup[];
   broken: boolean;
   justSetUp: JustSetUp | null;
+  canKeepKey: boolean;
+  onSecretStorageError?(): void;
   onToggle(clientId: AgentClientId, next: boolean): Promise<void>;
   onSetUpExternal(client: AgentClient): void;
   onRepaired(): void;
@@ -143,6 +150,7 @@ function FoundProgramRow({
       await onToggle(client.id, next);
     } catch (error) {
       setProblem(setupProblem(error, t));
+      if (next) onSecretStorageError?.();
     } finally {
       setBusy(false);
     }
@@ -170,7 +178,7 @@ function FoundProgramRow({
       control={
         <SettingsSwitch
           checked={ticked}
-          disabled={busy}
+          disabled={busy || (!ticked && !canKeepKey)}
           onChange={() => void handleToggle(!ticked)}
           testId="agent-program-toggle"
           ariaLabel={t("agents.programs.toggleAria", { agent: label })}
@@ -184,6 +192,13 @@ function FoundProgramRow({
             {problem}
           </ProblemLine>
         </div>
+      )}
+      {ticked && pairing && (
+        <ProgramFoldersControl
+          pairing={pairing}
+          folders={folders}
+          showPropose={externallyConfigured}
+        />
       )}
       {showOptionalStep && (
         <div className="ps-11">
@@ -221,6 +236,7 @@ function FoundProgramRow({
                     onUndone={onUndone}
                     onInstallReopened={(rotated) => onInstallReopened(pairing.id, rotated)}
                     onDisconnected={onDisconnected}
+                    hideFolders={ticked}
                   />
                 </div>
               ) : (
@@ -276,6 +292,8 @@ export function OwnAiProgramsSection({
   repairNeeds,
   justSetUp,
   refreshing,
+  canKeepKey = true,
+  onSecretStorageError,
   onRefresh,
   onSettingsChange,
   onSetUpExternal,
@@ -336,6 +354,8 @@ export function OwnAiProgramsSection({
                   folders={folders}
                   broken={pairing ? (repairNeeds?.has(pairing.id) ?? false) : false}
                   justSetUp={justSetUp}
+                  canKeepKey={canKeepKey}
+                  onSecretStorageError={onSecretStorageError}
                   onToggle={toggleProgram}
                   onSetUpExternal={onSetUpExternal}
                   onRepaired={onRepaired}

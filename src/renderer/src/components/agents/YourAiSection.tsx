@@ -32,6 +32,7 @@ import { type AgentChoice, useAgentConnection } from "./ConnectAgentFields";
 import { ConnectManyDialog } from "./ConnectManyDialog";
 import { type ManyAgentsChoice, useManyAgentConnection } from "./ConnectManyFields";
 import { CustomAcpProgramRow } from "./CustomAcpProgramRow";
+import { AgentSecretNotice, useSecretStorage } from "./connectShared";
 import { leftBehindBy } from "./leftBehind";
 import { OwnAiProgramsSection, RefreshProgramsButton } from "./OwnAiProgramsSection";
 import { type AgentsRead, useAgentsRead } from "./useAgentsRead";
@@ -92,6 +93,7 @@ export function YourAiSection({
   const showPrograms =
     (foundPrograms.length > 0 || Boolean(settings?.customAcpCommand) || clients !== null) &&
     (noModel || connected.length > 0 || addingAnother);
+  const secretState = useSecretStorage("", showPrograms);
   // Open while nothing at all is set up (and no local CLI programs were found); otherwise one row unfolds it.
   const listed = (connected.length === 0 && foundPrograms.length === 0 && noModel) || addingAnother;
 
@@ -338,6 +340,7 @@ export function YourAiSection({
         <div className="flex flex-col gap-3">
           {search}
           {installRow && installUnderWay && <SettingsGroup>{installRow}</SettingsGroup>}
+          {showPrograms && <AgentSecretNotice state={secretState} />}
           {showPrograms && foundPrograms.length > 0 && (
             <OwnAiProgramsSection
               found={foundPrograms.filter((client) => showClient(client.id))}
@@ -347,6 +350,8 @@ export function YourAiSection({
               repairNeeds={repair.needs}
               justSetUp={justSetUp}
               refreshing={refreshing}
+              canKeepKey={secretState.canKeepKey}
+              onSecretStorageError={secretState.retry}
               onRefresh={() => (refreshClients ?? retry)()}
               onSettingsChange={setSettings}
               onSetUpExternal={(client) => {
@@ -450,7 +455,13 @@ export function YourAiSection({
           {showPrograms && (
             <div hidden={!showClient("custom-acp")}>
               <SettingsGroup>
-                <CustomAcpProgramRow settings={settings} onSettingsChange={setSettings} />
+                <CustomAcpProgramRow
+                  settings={settings}
+                  folders={folders}
+                  canKeepKey={secretState.canKeepKey}
+                  onSecretStorageError={secretState.retry}
+                  onSettingsChange={setSettings}
+                />
               </SettingsGroup>
             </div>
           )}
@@ -468,6 +479,7 @@ export function YourAiSection({
           }
           setConnecting(null);
           connection.clearProblem();
+          secretState.retry();
         }}
       />
 
@@ -485,6 +497,7 @@ export function YourAiSection({
           if (many.busy) return;
           setManyClients(null);
           many.clear();
+          secretState.retry();
         }}
       />
     </section>

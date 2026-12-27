@@ -126,7 +126,11 @@ export function QuoteSource({
               key="place"
               className={`claim-source-place${place ? " claim-source-place--text" : ""}`}
             >
-              {place && <span className="claim-source-place-text">{place}</span>}
+              {place && (
+                <span className="claim-source-place-text" title={place}>
+                  {place}
+                </span>
+              )}
               {children}
             </span>
           ),
