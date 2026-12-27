@@ -3,6 +3,7 @@ import { type AgentPairing, ALL_SHARED_ID } from "../../../../core/api";
 import { mindName } from "../../../../shared/naming";
 import { foldersReached } from "../../agentFolders";
 import { moveIntoFolder } from "../../folderDrag";
+import { folderWallOf } from "../../folders";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { MoveToPicker } from "../MoveToPicker";
@@ -48,6 +49,8 @@ export function NoteCantReadLine({
     mind.folderId !== null &&
     connected.some((agent) => agent.folderIds.includes(ALL_SHARED_ID));
   const canMove = mind !== undefined && (offeredFolderIds.length > 0 || includeUnfiled);
+  const walled = mind?.folderId != null && folderWallOf(folders ?? [], mind.folderId) !== null;
+  const settingsFirst = walled || !canMove;
 
   const settingsAction: ProblemAction = {
     label: t("meetings.notesAgent.settings"),
@@ -75,8 +78,8 @@ export function NoteCantReadLine({
         role="status"
         testId={testId}
         {...(className && { className })}
-        action={canMove ? moveAction : settingsAction}
-        also={canMove ? settingsAction : undefined}
+        action={settingsFirst ? settingsAction : moveAction}
+        also={canMove ? (settingsFirst ? moveAction : settingsAction) : undefined}
       >
         {text}
       </ProblemLine>

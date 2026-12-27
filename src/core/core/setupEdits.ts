@@ -22,6 +22,7 @@ import { leavesOut } from "../leftOut";
 import { createLibraryListsCache } from "../library/listsCache";
 import type { NewMind } from "../minds";
 import { insertBlocks } from "../noteAdding";
+import { mindUpdatesHolding } from "../storage/yjsUpdates";
 import type { Stage9 } from "./setupMindActions";
 
 export function setupEdits(ctx: Stage9) {
@@ -243,12 +244,22 @@ export function setupEdits(ctx: Stage9) {
     pageTexts: (documentId: string, contentHash: string, from: number | null, to: number | null) =>
       documents.pageTexts(documentId, contentHash, from, to),
   };
-  // Read from what is stored, without decoding every untitled Note each time their names are listed.
+  // Seed Notes known to hold nothing left out in one SQL scan on first unloaded lookup,
+  // skipping loaded Notes (which may hold unsaved changes) and invalidating per Note on edit.
   const nothingLeftOut = new Set<string>();
+  let seededLeftOut = false;
   events.on("mind.update", ({ mindId }) => nothingLeftOut.delete(mindId));
+  const seedNothingLeftOut = () => {
+    seededLeftOut = true;
+    const holding = mindUpdatesHolding(db, INCLUDE_IN_CONTEXT_ATTRIBUTE);
+    for (const mind of minds.list()) {
+      if (!content.isLoaded(mind.id) && !holding.has(mind.id)) nothingLeftOut.add(mind.id);
+    }
+  };
   const mayLeaveOut = (mindId: string) => {
-    if (nothingLeftOut.has(mindId)) return false;
     if (content.isLoaded(mindId)) return content.read(mindId, leavesOut);
+    if (!seededLeftOut) seedNothingLeftOut();
+    if (nothingLeftOut.has(mindId)) return false;
     const may = content.storedHolds(mindId, INCLUDE_IN_CONTEXT_ATTRIBUTE);
     if (!may) nothingLeftOut.add(mindId);
     return may;

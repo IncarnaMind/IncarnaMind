@@ -53,6 +53,7 @@ import { folderIdFor } from "../folders";
 import { isRefusedWrite } from "../refusedWrites";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
 import { type BlockedWhy, blockedWhy, createBlockedFiles, openRefusal } from "./blockedFiles";
+import { findCaseAliasRow, findSameFileGone, stillAtExactPath } from "./caseAlias";
 import { createFilePlaces, onlyVaultDiffers } from "./filePlaces";
 import {
   createIgnore,
@@ -670,6 +671,9 @@ export function createLibrary(options: LibraryOptions) {
     if (at !== -1) removed.splice(at, 1);
   }
 
+  const ownerPathOf = (row: Pick<FileRow, "linked_folder_id">): string | null =>
+    row.linked_folder_id ? (folderRow(row.linked_folder_id)?.path ?? null) : null;
+
   /** Its file may be gone, though it isn't known to be: moved before its old path was looked at. */
   const maybeGone = (row: FileRow) =>
     row.file_status === "available" || reach.isEmptied(row.linked_folder_id);
@@ -708,7 +712,7 @@ export function createLibrary(options: LibraryOptions) {
       if (single && isLegacyCopy(options.dataDir, row.path)) continue;
       if (row.file_status === "missing" || isLegacyCopy(options.dataDir, row.path)) return row;
       if (!maybeGone(row) && (single || row.linked_folder_id !== null)) continue;
-      if (!(await statFile(row.path).catch(() => true))) return row;
+      if (!(await stillAtExactPath(row.path, ownerPathOf(row)).catch(() => true))) return row;
     }
     return undefined;
   }
@@ -737,7 +741,9 @@ export function createLibrary(options: LibraryOptions) {
       row.kind === file.kind &&
       !isLegacyCopy(options.dataDir, row.path) &&
       (!single || !row.linked_folder_id);
-    let candidates = (await sameFileGone(file.path, identity, removed)).filter(fits);
+    let candidates = (
+      await findSameFileGone(db, file.path, identity, removed, maybeGone, ownerPathOf)
+    ).filter(fits);
     const named =
       candidates.length === 0
         ? goneWithName(db, file.path, removed, missingBefore).filter(fits)
@@ -748,40 +754,21 @@ export function createLibrary(options: LibraryOptions) {
     return match;
   }
 
-  /** The Documents whose file went that had this identity: the same device, file number and creation time. */
-  async function sameFileGone(
-    path: string,
-    identity: FileIdentity,
-    removed: readonly FileRow[],
-  ): Promise<FileRow[]> {
-    const { device, number, createdNs } = identity;
-    if (number === null || createdNs === null) return [];
-    const found = new Map<string, FileRow>();
-    for (const row of removed) {
-      if (
-        row.file_device === device &&
-        row.file_number === number &&
-        row.file_created_ns === createdNs
-      ) {
-        found.set(row.id, row);
-      }
-    }
-    for (const row of db.all<FileRow>(
-      `SELECT ${FILE_COLUMNS} FROM documents
-       WHERE file_number = ? AND file_device = ? AND file_created_ns = ? AND path <> ?
-         AND deleted_at IS NULL`,
-      [number, device, createdNs, path],
-    )) {
-      if (found.has(row.id)) continue;
-      // Gone, though no event has said so yet; one still there is a second link to the file.
-      if (
-        row.file_status === "missing" ||
-        (maybeGone(row) && !(await statFile(row.path).catch(() => true)))
-      ) {
-        found.set(row.id, row);
-      }
-    }
-    return [...found.values()];
+  /** Matches a newly appeared file against an existing Document (handed copy, case alias, move, or edit). */
+  async function matchExisting(
+    file: Found,
+    hashed: { contentHash: string; size: number },
+    identity: FileIdentity | null,
+    removed: FileRow[],
+    twins: ReadonlySet<string>,
+  ): Promise<{ moved: FileRow | undefined; isCopy: boolean }> {
+    const copy = file.owner ? handedCopyAt(file.path) : undefined;
+    const moved =
+      copy ??
+      (await findCaseAliasRow(db, file, hashed, identity, removed)) ??
+      (await movedDocument(hashed.contentHash, file.path, removed)) ??
+      (await editedDocument(file, identity, removed, twins));
+    return { moved, isCopy: moved !== undefined && moved === copy };
   }
 
   /**
@@ -895,18 +882,14 @@ export function createLibrary(options: LibraryOptions) {
       return back;
     }
     // Known by its path alone: whatever the file holds now is that Document's newest version.
-    const copy = file.owner ? handedCopyAt(file.path) : undefined;
-    const moved =
-      copy ??
-      (await movedDocument(hashed.contentHash, file.path, removed)) ??
-      (await editedDocument(file, identity, removed, twins));
+    const { moved, isCopy } = await matchExisting(file, hashed, identity, removed, twins);
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
     const seen = {
       size: hashed.size,
       identity,
       newVersion: moved?.content_hash !== hashed.contentHash,
     };
-    if (moved && (await relocate(moved, file, seen, changes, moved === copy))) {
+    if (moved && (await relocate(moved, file, seen, changes, isCopy))) {
       hashedAtMs.set(moved.id, hashStartMs);
       consumeMatchedSource(moved, removed);
       return moved.id;
@@ -1190,6 +1173,12 @@ export function createLibrary(options: LibraryOptions) {
     for (const file of await Promise.all(there)) found.set(file.path, file);
     if (closed) return;
 
+    for (const file of found.values()) {
+      if (known.has(file.path)) continue;
+      const existing = documentAt(file.path);
+      if (existing) known.set(existing.path, existing);
+    }
+
     // Known files first: what is gone is known before new files are matched against it.
     const removed: FileRow[] = [];
     for (const row of known.values()) {
@@ -1226,24 +1215,20 @@ export function createLibrary(options: LibraryOptions) {
         markUnreadable: notRead,
         clearUnreadable: nowRead,
         tryRelocate: async (file, hashed, identity) => {
-          if (!ownerStillActive(file.owner)) return "skip";
+          if (!ownerStillActive(file.owner) || documentAt(file.path)) return "skip";
           const back = await cameBack(file, hashed, identity, changes);
           if (back) {
             hashedAtMs.set(back, batchHashStartMs.get(file.path) ?? Date.now());
             return "relocated";
           }
-          const copy = file.owner ? handedCopyAt(file.path) : undefined;
-          const moved =
-            copy ??
-            (await movedDocument(hashed.contentHash, file.path, removed)) ??
-            (await editedDocument(file, identity, removed, twins));
+          const { moved, isCopy } = await matchExisting(file, hashed, identity, removed, twins);
           if (closed || !ownerStillActive(file.owner)) return "skip";
           const seen = {
             size: hashed.size,
             identity,
             newVersion: moved?.content_hash !== hashed.contentHash,
           };
-          if (moved && (await relocate(moved, file, seen, changes, moved === copy))) {
+          if (moved && (await relocate(moved, file, seen, changes, isCopy))) {
             hashedAtMs.set(moved.id, batchHashStartMs.get(file.path) ?? Date.now());
             consumeMatchedSource(moved, removed);
             return "relocated";
@@ -1835,7 +1820,10 @@ export function createLibrary(options: LibraryOptions) {
       if (!row) return;
       const owner = ownerOf(row.path) ?? null;
       const info = await statFileBig(row.path).catch(() => undefined);
-      if (!info || owner?.paused) return this.check([row.path]);
+      const exact =
+        info !== undefined &&
+        (await stillAtExactPath(row.path, owner?.path ?? null).catch(() => false));
+      if (!info || !exact || owner?.paused) return this.check([row.path]);
       begin();
       try {
         const changes: Changes = {

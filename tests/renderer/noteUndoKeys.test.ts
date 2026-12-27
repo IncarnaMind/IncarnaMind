@@ -174,16 +174,114 @@ describe("Undo and Redo keys in a Note's text", () => {
       await settled();
       expect(log).toEqual(["this-note undone"]);
 
-      // Redo brings back this Note's Yjs step first, then this Note's core-backed change.
-      expect(press(editor, "Z", true)).toBe(true);
-      expect(editor.getText().trim()).toBe("Seed");
+      // Redo brings back this Note's core-backed change first (LIFO, undone last), then the Note's Yjs step.
       expect(press(editor, "Z", true)).toBe(true);
       await vi.waitFor(() => expect(log).toEqual(["this-note undone", "this-note redone"]));
+      expect(editor.getText()).toBe("");
+      expect(press(editor, "Z", true)).toBe(true);
+      expect(editor.getText().trim()).toBe("Seed");
 
       // Further Redo does nothing.
       expect(press(editor, "Z", true)).toBe(true);
       await settled();
       expect(log).toEqual(["this-note undone", "this-note redone"]);
+    } finally {
+      unregister();
+      editor.destroy();
+    }
+  });
+
+  // protects=a second Redo pressed while a Note's core-backed Redo is still in flight waits for the core Redo to settle before redoing the Note's own Yjs step; fails_when=the rapid second Redo runs editor.redo ahead of the in-flight core Redo
+  test("rapid Redo waits for an in-flight core-backed Redo before redoing the Note's Yjs step", async () => {
+    const order: string[] = [];
+    const deferred = Promise.withResolvers<void>();
+    const editor = noteWith("Seed");
+    const unregister = registerMindEditor("mind-1", editor);
+    try {
+      useUndo.getState().push(
+        forNote("mind-1", {
+          said: (t) => t("aiText.markedAsMine"),
+          undo: async () => {
+            order.push("core-undo");
+          },
+          redo: async () => {
+            order.push("core-redo-start");
+            await deferred.promise;
+            order.push("core-redo-end");
+          },
+        }),
+      );
+
+      expect(press(editor, "z")).toBe(true);
+      expect(editor.getText()).toBe("");
+      expect(press(editor, "z")).toBe(true);
+      await vi.waitFor(() => expect(order).toEqual(["core-undo"]));
+
+      // Press Redo twice rapidly while core redo is still pending.
+      expect(press(editor, "Z", true)).toBe(true);
+      await vi.waitFor(() => expect(order).toEqual(["core-undo", "core-redo-start"]));
+      expect(press(editor, "Z", true)).toBe(true);
+      // Yjs step must NOT have redone yet while core redo is in flight.
+      expect(editor.getText()).toBe("");
+
+      deferred.resolve();
+      await vi.waitFor(() => expect(editor.getText().trim()).toBe("Seed"));
+      expect(order).toEqual(["core-undo", "core-redo-start", "core-redo-end"]);
+    } finally {
+      unregister();
+      editor.destroy();
+    }
+  });
+
+  // protects=three rapid Redo presses across two core-backed changes and one Yjs text step select each core change once (never queuing the same core change twice) and restore all three steps in LIFO order; fails_when=the third press queues the second core change again and drops the Yjs redo
+  test("rapid Redo across two core changes and one Yjs step restores all three without duplicate queuing", async () => {
+    const order: string[] = [];
+    const first = Promise.withResolvers<void>();
+    const editor = noteWith("Seed");
+    const unregister = registerMindEditor("mind-1", editor);
+    try {
+      useUndo.getState().push(
+        forNote("mind-1", {
+          said: (t) => t("aiText.markedAsMine"),
+          undo: async () => {
+            order.push("undo-B");
+          },
+          redo: async () => {
+            order.push("redo-B");
+          },
+        }),
+      );
+      useUndo.getState().push(
+        forNote("mind-1", {
+          said: (t) => t("aiText.markedAsMine"),
+          undo: async () => {
+            order.push("undo-A");
+          },
+          redo: async () => {
+            order.push("redo-A-start");
+            await first.promise;
+            order.push("redo-A-end");
+          },
+        }),
+      );
+
+      // Undo Yjs step, then core A, then core B.
+      expect(press(editor, "z")).toBe(true);
+      expect(editor.getText()).toBe("");
+      expect(press(editor, "z")).toBe(true);
+      expect(press(editor, "z")).toBe(true);
+      await vi.waitFor(() => expect(order).toEqual(["undo-A", "undo-B"]));
+
+      // Three rapid Redo presses while redo-B/redo-A are queued: must redo B, then A, then Yjs "Seed".
+      expect(press(editor, "Z", true)).toBe(true);
+      expect(press(editor, "Z", true)).toBe(true);
+      expect(press(editor, "Z", true)).toBe(true);
+      await vi.waitFor(() => expect(order).toEqual(["undo-A", "undo-B", "redo-B", "redo-A-start"]));
+      expect(editor.getText()).toBe("");
+
+      first.resolve();
+      await vi.waitFor(() => expect(editor.getText().trim()).toBe("Seed"));
+      expect(order).toEqual(["undo-A", "undo-B", "redo-B", "redo-A-start", "redo-A-end"]);
     } finally {
       unregister();
       editor.destroy();

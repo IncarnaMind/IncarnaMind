@@ -245,7 +245,7 @@ jobs:
     name: OS sandbox and bundled Python (Linux)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -298,6 +298,7 @@ jobs:
           STOP_DAYS: "24"
           STOP_CASES: "12"
           STOP_TOGETHER: "4"
+          STOP_TIME_SEEDS: "8"
 
   # Real-binary ACP isolation checks for Qwen Code 0.29.1 against localhost
   # model stubs under macOS Seatbelt: no API keys, no external provider calls (#4049, ADR-0037).

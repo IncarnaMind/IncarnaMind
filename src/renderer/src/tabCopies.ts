@@ -15,6 +15,7 @@ import { core } from "./core";
 import { takeAgentOwnChanges } from "./editor/agentOwnUndo";
 import { historyEditor, keepHistory } from "./editor/keptHistories";
 import { keepOthersWords } from "./editor/othersWords";
+import { relinkRedoneBlocks } from "./editor/relinkRedoneBlocks";
 import { type OpenedCopy, openMindCopy } from "./mindCopies";
 import { showMindSaveNotice } from "./mindSaveRetry";
 import { useAppStore } from "./store";
@@ -159,10 +160,12 @@ function open(tabId: string, mindId: string): Kept {
       if (history && copy.doc) {
         const end = keepHistory(history, tabId, mindId);
         const unguard = keepOthersWords(copy.doc, history);
+        const stopRelink = relinkRedoneBlocks(copy.doc, history);
         const stopAgentOwn = takeAgentOwnChanges(mindId, copy.doc, history);
         endAppRedoOnNewStep(history);
         entry.endHistory = () => {
           stopAgentOwn();
+          stopRelink();
           unguard();
           end();
           history.destroy();

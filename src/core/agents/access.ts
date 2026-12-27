@@ -4401,9 +4401,14 @@ export function createAgentAccess(
             .map((canvas) => ({ ...canvas, title: clipLabel(canvas.title) }));
           return canvases.length > 0 ? { canvases } : {};
         };
-        // No Note it wrote is older than the pairing, which spares reading the others' records.
+        // No Note it wrote is older than the pairing, and a single byte scan filters the rest.
+        const maybeYours = deps.mindsHolding?.(pairing.id);
         const yours = (mind: Mind) =>
-          mind.createdAt >= pairing.createdAt && wrote(pairing, mind.id);
+          mind.createdAt >= pairing.createdAt &&
+          (maybeYours === undefined ||
+            maybeYours.has(mind.id) ||
+            deps.handedPairing?.(mind.id) === pairing.id) &&
+          wrote(pairing, mind.id);
         const row = (mind: Mind, own: boolean, inFolder: ReadonlySet<string>) => {
           const call = held.find(
             (each) => each.mindId === mind.id && inFolder.has(each.documentId),
