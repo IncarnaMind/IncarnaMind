@@ -568,6 +568,171 @@ describe("CSV", () => {
     expect(workbook.truncated).toBe(true);
     expect(workbook.sheets[0]?.rowCount).toBe(MAX_ROWS);
   });
+
+  test("keeps semicolon, pipe, tab, and comma delimiters across European decimals, titles, and cell lists", () => {
+    const cases: [string, number, number, string, string][] = [
+      // 12 European semicolon CSV shapes (titles, headers, labels, decimal commas)
+      [
+        "Harbour accounts, March 2026\r\nItem;Plan;Actual (GBP, net)\r\nFreight, inland 1;(54678);(35041)\r\n",
+        1,
+        3,
+        "Item",
+        "seed 17001449",
+      ],
+      [
+        "Preisliste, März 2026\r\nArtikel;Preis (EUR, brutto)\r\nApfel;1,50\r\nBirne;2,30\r\nKirsche;4,10\r\n",
+        1,
+        2,
+        "Artikel",
+        "2-col German price list (3 rows)",
+      ],
+      [
+        [
+          "Export, 2026-03-01",
+          "Artikel;Preis (EUR, brutto)",
+          ...Array.from({ length: 20 }, (_, i) => `Artikel ${i + 1};${10 + i},50`),
+        ].join("\r\n"),
+        1,
+        2,
+        "Artikel",
+        "2-col German price list (20 rows)",
+      ],
+      [
+        "Muster GmbH, Berlin\r\nStand, 2026-03-01\r\nArtikel;Betrag\r\nMiete;1.200,00\r\nStrom;350,50\r\n",
+        2,
+        2,
+        "Artikel",
+        "2-col German export with 2 metadata lines",
+      ],
+      [
+        "Budget, Paris, T1 2026\r\nPoste;Net (EUR, HT);TTC (EUR, TVAC)\r\nLoyer;1.200,00;1.440,00\r\nFret;450,50;540,60\r\n",
+        1,
+        3,
+        "Poste",
+        "3-col French budget",
+      ],
+      [
+        "Factura, marzo 2026\r\nConcepto;Unidades;Importe (EUR, neto)\r\nTransporte, interior;10;1.250,00\r\nAlmacenaje, puerto;5;480,50\r\n",
+        1,
+        3,
+        "Concepto",
+        "3-col Spanish invoice",
+      ],
+      [
+        "Estratto conto, marzo 2026\r\nDescrizione;Dare (EUR, netto);Avere\r\nBonifico, Rossi;1200;0\r\n",
+        1,
+        3,
+        "Descrizione",
+        "3-col Italian bank statement",
+      ],
+      [
+        "Produkt;Preis (EUR, netto)\r\nApfel;1,50\r\nBirne;2,30\r\n",
+        0,
+        2,
+        "Produkt",
+        "2-col European decimal CSV without title",
+      ],
+      [
+        "Sales, Q1 2026\r\nClient;Units;Revenue (EUR, k)\r\nAcme, GmbH;120;4800\r\nBeta, AG;95;3200\r\n",
+        1,
+        3,
+        "Client",
+        "3-col European CSV with comma labels and integers",
+      ],
+      [
+        "港口账目,2026年3月\r\n项目;计划;实际(万元,净额)\r\n货运,内河 1;(54678);(35041)\r\n",
+        1,
+        3,
+        "项目",
+        "3-col Chinese semicolon CSV",
+      ],
+      [
+        "Summary, March 2026\r\nItem;Amount\r\nTotal;12,50\r\n",
+        1,
+        2,
+        "Item",
+        "2-col European CSV with 1 data row",
+      ],
+      [
+        "Accounts, 2026\r\nItem;Plan;Actual;Note\r\nFreight, road;100;120;checked, ok\r\n",
+        1,
+        4,
+        "Item",
+        "4-col European CSV with commas in col 0 and 3",
+      ],
+      // Comma CSVs with semicolon/pipe lists in cells (surveys, tags, sessions)
+      [
+        "respondent,choices,score\n1,1;3,4\n2,2;3,5\n3,1;2,4\n",
+        0,
+        3,
+        "respondent",
+        "survey export with fixed semicolon lists",
+      ],
+      [
+        "respondent,choices,score\n1,1;3;5,4\n2,2;3,5\n3,1,4\n",
+        0,
+        3,
+        "respondent",
+        "survey export with varying semicolon lists",
+      ],
+      ["id,tags,count\n1,3|4,10\n2,5|6,12\n", 0, 3, "id", "comma CSV with pipe-separated numbers"],
+      [
+        "id,sessions,n\nA,10;12,2\nB,9;14,2\n",
+        0,
+        3,
+        "id",
+        "comma CSV with semicolon numeric pairs",
+      ],
+      // 6 non-semicolon regression cases
+      [
+        "Item,Tags\nNorth,red;blue;green\nSouth,cat;dog;bird\nEast,one;two;three\n",
+        0,
+        2,
+        "Item",
+        "comma CSV with unquoted semicolon tags",
+      ],
+      [
+        'Item,Note,Amount\nBerth,"open; daily\nshut; Sunday",120\nQuay,none,180\n',
+        0,
+        3,
+        "Item",
+        "comma CSV with quoted semicolons",
+      ],
+      [
+        "Item, Plan, Actual\nNorth, 100, 120\nSouth, 200, 180\n",
+        0,
+        3,
+        "Item",
+        "hand-typed comma CSV with spaces",
+      ],
+      [
+        "Harbour report; Q1 2026\nItem,Plan,Actual\nNorth,100,120\nSouth,200,180\n",
+        1,
+        3,
+        "Item",
+        "comma CSV with semicolon title line",
+      ],
+      [
+        "Report, March 2026\nItem\tPlan\tActual (GBP, net)\nFreight, inland\t1,200\t1,450\n",
+        1,
+        3,
+        "Item",
+        "tab-separated file with commas",
+      ],
+      [
+        "Report, March 2026\nItem|Plan|Actual (GBP, net)\nFreight, inland|100|120\n",
+        1,
+        3,
+        "Item",
+        "pipe-separated file with commas",
+      ],
+    ];
+    for (const [text, headerRow, cols, firstCell, label] of cases) {
+      const rows = parseCsv(text).rows;
+      expect(rows[headerRow]?.length, `${label} width`).toBe(cols);
+      expect(rows[headerRow]?.[0], `${label} header[0]`).toBe(firstCell);
+    }
+  });
 });
 
 /**

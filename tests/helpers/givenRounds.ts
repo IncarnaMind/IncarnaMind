@@ -246,13 +246,14 @@ const PRINTED: Record<
   (
     rng: ReturnType<typeof random>,
     layout: WordLayout,
-  ) => { name: string; bytes: Buffer; given: GivenPrinted[] }
+  ) => { name: string; bytes: Buffer; given: GivenPrinted[]; hasWords: boolean }
 > = {
   "printed Word": (rng, layout) => {
     const { bytes, lines } = givenWord(rng, layout);
     return {
       name: "given.docx",
       bytes,
+      hasWords: lines.some((line) => line.text.trim() !== ""),
       given: lines.flatMap(({ text, how }) =>
         (text.match(/(?<![\d,])\d{2},\d{3}(?!,|\.\d)/g) ?? []).map((figure) => ({
           figure,
@@ -273,6 +274,7 @@ const PRINTED: Record<
     return {
       name: "given.xlsx",
       bytes,
+      hasWords: shown.some((cell) => cell.shown.trim() !== ""),
       given: shown
         .filter((cell) => cell.columnHeads && /\d{4}|\d,\d{3}/.test(cell.shown))
         .map((cell) => ({
@@ -299,14 +301,14 @@ export const printedRound = (
     "pdf",
     async (seed) => {
       const { pick } = random(seed + 1_000_000);
-      const { name, bytes, given } = (PRINTED[kind] as (typeof PRINTED)[string])(
+      const { name, bytes, given, hasWords } = (PRINTED[kind] as (typeof PRINTED)[string])(
         random(seed),
         pick(["plain", "plain", "two columns", "landscape"] as const),
       );
       const pdf = await printed(office, name, bytes);
-      return { given, bytes: pick([0, 0, 0, 1]) ? storedTurned(pdf) : pdf };
+      return { given, hasWords, bytes: pick([0, 0, 0, 1]) ? storedTurned(pdf) : pdf };
     },
-    (file) => file.given.length > 0,
+    (file) => file.hasWords,
     async ({ core, document, seed, file: { given, bytes } }) => {
       const { pages } = await core.readDocumentText(document.id);
       const { findings, seen, printed: figures } = await printFindings(bytes, given, pages);

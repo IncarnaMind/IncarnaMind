@@ -1,6 +1,6 @@
 /** What must hold of any Office file that leaves, whatever was done to it before. */
 import { homedir, tmpdir } from "node:os";
-import { descendants, parseXml, walk } from "../../src/core/documents/formats/xml";
+import { descendants, elements, parseXml, walk } from "../../src/core/documents/formats/xml";
 import { resolvePart } from "../../src/core/documents/formats/zip";
 import { unzip } from "./docx";
 
@@ -64,6 +64,20 @@ export function packageFaults(parts: Parts): string[] {
         if (value === undefined) continue;
         if (seen.has(value)) faults.push(`${name}: ${each.name} ${attribute}="${value}" twice`);
         seen.add(value);
+      }
+    }
+    // ECMA-376 §17.4.67: w:cellIns, w:cellDel and w:cellMerge are a choice of at most one per w:tcPr.
+    if (/^word\/.*\.xml$/i.test(name)) {
+      for (const tcPr of descendants(root, "w:tcPr")) {
+        if (copies.has(tcPr)) continue;
+        const marks = elements(tcPr)
+          .filter(
+            (each) =>
+              each.name === "w:cellIns" || each.name === "w:cellDel" || each.name === "w:cellMerge",
+          )
+          .map((each) => each.name);
+        if (marks.length > 1)
+          faults.push(`${name}: w:tcPr has multiple cell changes (${marks.join(", ")})`);
       }
     }
     if (!name.endsWith(".rels")) continue;
