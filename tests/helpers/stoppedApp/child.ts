@@ -21,12 +21,13 @@ import {
 } from "./faults";
 import { goOn } from "./goOn";
 import { planOf } from "./plan";
+import { type TimedAction, type TimedView, timedWork } from "./timed";
 import { catchingUp, openedChecks, rowsIn, settled, type View, viewOf, wrongIn } from "./view";
 import { workIn } from "./work";
 import { placesIn, setUpWorld, startWorld } from "./world";
 
 export interface Job {
-  mode: "work" | "look" | "update";
+  mode: "work" | "look" | "update" | "timed";
   folder: string;
   shim: string;
   /** The migration thread's own file. */
@@ -46,6 +47,9 @@ export interface Job {
   retries?: boolean;
   /** Opens the check of each file, once nothing is at work. */
   opensChecks?: boolean;
+  clockAt?: number;
+  timeZone?: string;
+  timed?: TimedAction;
   notes: string;
 }
 
@@ -69,6 +73,7 @@ export type Said =
     }
   /** What is there after Retry. */
   | { said: "retried"; view: View }
+  | { said: "timed"; view: TimedView }
   | { said: "over"; writes: number; reads: number };
 
 const job = JSON.parse(process.argv[2] ?? "") as Job;
@@ -191,8 +196,21 @@ async function work(): Promise<void> {
   tell({ said: "over", writes: writesSoFar(), reads: readsSoFar() });
 }
 
+async function timed(): Promise<void> {
+  if (job.clockAt === undefined || !job.timed) throw new Error("The timed step is missing.");
+  armFault(job.fault ?? null, met);
+  const world = await startWorld(places, job.shim, job.run, job.clockAt);
+  const view = await timedWork(world, job.timed);
+  const working = await settled(world.core, places);
+  if (working.length > 0) tell({ said: "stuck", what: working });
+  await world.core.close();
+  liftFault();
+  tell({ said: "timed", view });
+  tell({ said: "over", writes: writesSoFar(), reads: readsSoFar() });
+}
+
 // Not awaited here: the core's parts loaded on demand wait for this file to have run to its end.
-({ look, work, update })[job.mode]().then(
+({ look, work, update, timed })[job.mode]().then(
   () => process.exit(0),
   (error: unknown) => {
     tell({ said: "stuck", what: [error instanceof Error ? `${error.stack}` : String(error)] });
