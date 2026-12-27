@@ -14,6 +14,7 @@ import type { ClaimCheckAttributes } from "../../api";
 import { alikeKeyOf, framedAsBefore, readBefore } from "./alikeLines";
 import { carryRows, rowsReadWith } from "./changedRows";
 import { askedIn } from "./checkingMark";
+import { carriedBesideNow } from "./contextStanding";
 import { recutsIn } from "./earlierCuts";
 import type { CheckContent } from "./fileChecks";
 import { questionGiven } from "./formLines";
@@ -36,7 +37,7 @@ import {
   workbookTablesFromBlocks,
 } from "./standing";
 import { asLeft } from "./uncheckedText";
-import { carryUnitsOf, unitsCacheFor, unitsNow, withUnitsKey } from "./unitLinesAbove";
+import { carryUnitsOf, withUnitsKey } from "./unitLinesAbove";
 import { createTableCache } from "./verifyTables";
 
 /** The states of a result a check landed. */
@@ -208,7 +209,7 @@ export function carryChecks(
             judgedWith: {
               ...judgedWith,
               ...fileNow(sentence, judgedWith, to, NONE, undefined, tableCache),
-              ...unitsNow(judgedWith, sentence, unitsCacheFor(tableCache)),
+              ...carriedBesideNow(judgedWith, sentence, to, tableCache),
             },
           }),
       };

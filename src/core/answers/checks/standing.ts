@@ -543,7 +543,7 @@ export function* judgedEach(
   if (marks.length === 0) return;
   const framing = framingPartsReader(title);
   let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
-  const besideNowFor = besideNowReader(blocks, verificationIn(blocks));
+  const besideNowFor = besideNowReader(blocks, verificationIn(blocks), title);
   const fileReader = () => {
     const verification = verificationIn(blocks);
     const skipped = skippedOverride ?? skippedIn(blocks);
@@ -646,7 +646,7 @@ export function readingOf(
     return judged.get(check.id) ?? null;
   };
   const framing = framingPartsReader(reader.title);
-  const besideNowFor = besideNowReader(blocks, verification);
+  const besideNowFor = besideNowReader(blocks, verification, reader.title);
   const now = {
     footing: reader.footing ?? NO_FOOTING,
     versions: reader.versions,

@@ -17,6 +17,7 @@ import {
   MIND_SETTINGS_FIELD,
 } from "../../src/core";
 import type { AgentCheckFrame, AgentCheckSentence } from "../../src/core/agents/access/checkTypes";
+import { markedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import { chartLines } from "../../src/core/documents/formats/officeChartText";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { mindScopeOf } from "../../src/shared/mindScope";
@@ -551,11 +552,16 @@ describe("outside check context frames (M-G, M-D, M-B, W-A, M-A)", () => {
       ]);
       mindClient.doc.transact(() => {
         if (!deckVerification) return;
+        const origSlide1 = deckVerification.slides?.["1"] ?? "";
+        const withTableBox = origSlide1.replace(
+          "\n[speaker notes]",
+          "\n[middle left] Private fee | 2\n[speaker notes]",
+        );
         writeVerification(mindClient.doc.getMap(MIND_SETTINGS_FIELD), {
           ...deckVerification,
           slides: {
             ...deckVerification.slides,
-            "1": `${deckVerification.slides?.["1"] ?? ""}\n[middle left] Private fee | 2`,
+            "1": withTableBox,
           },
           pages: {
             [blockIds.title]: 1,
@@ -693,8 +699,9 @@ describe("outside check context frames (M-G, M-D, M-B, W-A, M-A)", () => {
       );
       expect(fileClaims.every((c) => c.shown.state !== "needs-recheck")).toBe(true);
 
-      // Converting to a Note and editing the under-table note does NOT turn pre-existing
-      // stored results stale because legacy digests stay unchanged.
+      // Converting to a Note and editing the under-table note invalidates the newly recorded
+      // Rotterdam verdict (which recorded `judgedWith.context`), while an older verdict without
+      // `judgedWith.context` stays supported.
       const made = await core.editFileAsNote({ kind: "file", documentId: fileDoc.id });
       if (made.kind !== "opened") throw new Error(JSON.stringify(made));
       const madeClient = await connectToMind(core, made.mind.id);
@@ -716,8 +723,10 @@ describe("outside check context frames (M-G, M-D, M-B, W-A, M-A)", () => {
         judgedNow: new Map(Object.entries(madeLinesAfter)),
       }).claims;
       const rotterdamAfter = madeClaimsAfter.find((c) => c.check.text.includes("Rotterdam"));
-      expect(rotterdamAfter?.shown.state).toBe("supported");
+      expect(rotterdamAfter?.shown.state).toBe("needs-recheck");
 
+      // On the narrow Note check (which delivered `sectionOpening` and `notes`):
+      // editing the `*` note invalidates the new verdict.
       const { lines: noteLines } = await core.judgedWithNow(mind.id);
       const noteClaims = claimsOf(readMind(client), {
         footing: "not-yet-known",
@@ -728,6 +737,47 @@ describe("outside check context frames (M-G, M-D, M-B, W-A, M-A)", () => {
       }).claims;
       expect(noteClaims.length).toBe(1);
       expect(noteClaims[0]?.shown.state).toBe("supported");
+      expect(noteClaims[0]?.check.judgedWith?.context).toBeDefined();
+      expect(noteClaims[0]?.check.judgedWith?.sectionOpening).toBeDefined();
+
+      client.doc.transact(() => {
+        for (const node of client.blocks.toArray()) {
+          if (node instanceof Y.XmlElement && node.getAttribute("id") === bodyId) {
+            const text = node.get(0);
+            if (text instanceof Y.XmlText) text.insert(text.length, " Revised.");
+          }
+        }
+      });
+      await client.settled();
+      const { lines: noteLinesAfterEdit } = await core.judgedWithNow(mind.id);
+      const noteClaimsAfterEdit = claimsOf(readMind(client), {
+        footing: "not-yet-known",
+        versions,
+        folderId,
+        scope: mindScopeOf(client.doc),
+        judgedNow: new Map(Object.entries(noteLinesAfterEdit)),
+      }).claims;
+      expect(noteClaimsAfterEdit[0]?.shown.state).toBe("needs-recheck");
+
+      // Remove the new keys from the stored mark (simulating a verdict recorded before this PR):
+      // it stays supported across the same `*` note edit.
+      client.doc.transact(() => {
+        for (const found of markedSentences(client.blocks)) {
+          if (!found.check.judgedWith) continue;
+          const { context: _c, sectionOpening: _s, ...older } = found.check.judgedWith;
+          markSentence(found.element, found.from, found.to, { ...found.check, judgedWith: older });
+        }
+      });
+      await client.settled();
+      const { lines: legacyNoteLines } = await core.judgedWithNow(mind.id);
+      const legacyNoteClaims = claimsOf(readMind(client), {
+        footing: "not-yet-known",
+        versions,
+        folderId,
+        scope: mindScopeOf(client.doc),
+        judgedNow: new Map(Object.entries(legacyNoteLines)),
+      }).claims;
+      expect(legacyNoteClaims[0]?.shown.state).toBe("supported");
     } finally {
       core.close();
     }

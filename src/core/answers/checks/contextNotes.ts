@@ -60,16 +60,8 @@ export function isHiddenBlock(
   omit?: OutsideWallOmit,
   gate?: OutsideWallGate | null,
 ): boolean {
-  if (isLeftOut(element) || omit?.elements.has(element) || omit?.wholeElements.has(element)) {
-    return true;
-  }
-  const activeGate = gate ?? omit?.gate ?? null;
-  if (!activeGate || activeGate.seesAllDocuments) return false;
-  const end = textOf(element).length;
-  return (
-    walledDetailOfSpan(element, 0, end, activeGate) !== null ||
-    hasWalledCitation(element, 0, end, activeGate)
-  );
+  if (omit?.elements.has(element)) return true;
+  return isHiddenSpan(element, 0, textOf(element).length, omit, gate);
 }
 
 export function isHiddenSpan(
@@ -149,7 +141,7 @@ export function tableNoteUnder(
   return result;
 }
 
-function markersIn(text: string): string[] {
+export function markersIn(text: string): string[] {
   const found: string[] = [];
   if (DOUBLE_STAR_REF.test(text)) found.push("**");
   if (SINGLE_STAR_REF.test(text)) found.push("*");
