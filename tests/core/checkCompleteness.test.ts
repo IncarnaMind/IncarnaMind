@@ -282,6 +282,37 @@ test.each([
 );
 
 test.each([
+  ["Budget.docx", "Annual report", "Budget.docx", false],
+  ["Budget.docx", "Annual report", "Budget.docx | Page 2", false],
+  ["Budget.docx", "Research — Findings", "Research — Findings | Page 2", false],
+  ["Budget.docx", "Research — Findings", "Research — Findings — Page 2", false],
+  ["Budget.docx", "Research — Findings", "Research — Findings | 2026-12-27", false],
+  ["Budget.docx", "Research — Findings", "Research — Findings | Confidential | Page 2", true],
+])(
+  "a Word footer is classified against its whole title and file name: %s, %s, %s",
+  async (name, title, footer, unread) => {
+    const { writeFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const word = await import("../helpers/word");
+    const core = startCore(await createTempDataFolder());
+    const sources = await createTempDataFolder();
+    const path = join(sources, name);
+    await writeFile(
+      path,
+      word.wordFile({
+        body: word.paragraph(title, { style: "Title" }) + word.paragraph("The harbour is open."),
+        footers: { rIdF1: word.paragraph(footer) },
+        sectPr: '<w:footerReference w:type="default" r:id="rIdF1"/>',
+      }),
+    );
+    const [file] = await addAndProcess(core, [path]);
+    expect(Boolean(file?.unreadParts?.footers)).toBe(unread);
+    await core.close();
+  },
+  120_000,
+);
+
+test.each([
   ["en", "The contract expires in June."],
   ["zh-CN", "合同将在六月到期。"],
 ])(
@@ -393,6 +424,7 @@ test.each([
   ["file name", "Harbour review"],
   ["document title", "Maritime bulletin"],
   ["inferred statement", "Revenue fell in 2025"],
+  ["different signed title", "12%"],
 ])(
   "a PDF running header is checked appropriately for %s",
   async (_kind, title) => {
@@ -429,7 +461,9 @@ test.each([
               }
             : { lines: [`${title} | Page ${n}`, `The harbour had ${40 + n} vessels.`] },
         ),
-        _kind === "document title" ? { info: { Title: title } } : {},
+        _kind === "document title" || _kind === "different signed title"
+          ? { info: { Title: _kind === "different signed title" ? "-12%" : title } }
+          : {},
       ),
     );
     const [, file] = await addAndProcess(core, [
@@ -440,7 +474,9 @@ test.each([
     await core.checkItem({
       item: { kind: "file", documentId: file.id, contentHash: file.contentHash },
     });
-    expect(asked.some((x) => x.includes(title))).toBe(_kind === "inferred statement");
+    expect(asked.some((x) => x.includes(title))).toBe(
+      _kind === "inferred statement" || _kind === "different signed title",
+    );
   },
   120_000,
 );

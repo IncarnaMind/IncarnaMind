@@ -99,8 +99,8 @@ function firstStanding(
   titles: readonly string[],
 ): "first" | "again" {
   const rest = page ? withoutPageMark(line, page).rest : line;
-  const key = squeezed(rest);
-  return key === "" || titles.some((title) => squeezed(title) === key) ? "again" : "first";
+  const key = signed(rest);
+  return key === "" || titles.some((title) => signed(title) === key) ? "again" : "first";
 }
 
 /**

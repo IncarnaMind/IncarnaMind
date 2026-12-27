@@ -41,6 +41,8 @@ const matchesTitle = (title: string, key: string): boolean => {
   return title.startsWith(`${key} `) || title.endsWith(` ${key}`) || title.includes(` ${key} `);
 };
 
+const SEPARATORS = /\s*(?:\||[–—·•]|\s-\s)\s*/u;
+
 function isTrivialPart(part: string, titleKeys: readonly string[], exactTitle: boolean): boolean {
   const trimmed = part.trim();
   if (!trimmed || !SAYS.test(trimmed)) return true;
@@ -64,8 +66,17 @@ export function hasSubstantiveHeaders(
     for (const line of header.split(/[\r\n\t]+/)) {
       const trimmed = line.trim();
       if (!trimmed || isTrivialPart(trimmed, titleKeys, exactTitle)) continue;
+      const normalized = normaliseText(trimmed).trim().toLowerCase();
+      const titleWithTrivialSuffix = titles.some((title) => {
+        const prefix = normaliseText(title).trim().toLowerCase();
+        if (!prefix || !normalized.startsWith(prefix)) return false;
+        const rest = normalized.slice(prefix.length);
+        if (!/^\s*(?:\||[–—·•]|\s-\s)/u.test(rest)) return false;
+        return rest.split(SEPARATORS).every((piece) => isTrivialPart(piece, [], exactTitle));
+      });
+      if (titleWithTrivialSuffix) continue;
       // Split composite running headers such as "Annual Report | Page 3" or "Title — 2026-01-15".
-      const pieces = trimmed.split(/\s*(?:\||[–—·•]|\s-\s)\s*/);
+      const pieces = trimmed.split(SEPARATORS);
       if (pieces.some((piece) => !isTrivialPart(piece, titleKeys, exactTitle))) return true;
     }
   }

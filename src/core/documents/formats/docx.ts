@@ -568,7 +568,7 @@ export async function extractDocx(bytes: Uint8Array, fileName?: string): Promise
     }
   }
   const unreadHeaders = hasSubstantiveHeaders(running.headers, titleCandidates);
-  if (fileName) titleCandidates.push(fileName.replace(/\.[^.]+$/u, ""));
+  if (fileName) titleCandidates.push(fileName, fileName.replace(/\.[^.]+$/u, ""));
   const unreadFooters = hasSubstantiveHeaders(running.footers, titleCandidates, true);
   return {
     units,

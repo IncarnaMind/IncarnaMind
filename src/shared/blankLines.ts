@@ -14,7 +14,15 @@ const SIGNERS = new RegExp(
   "iu",
 );
 const FORM_LABELS =
-  /^(?:签订日期|签署日期|签字日期|签约日期|日期|签字|签名|盖章|签章|公章|法定代表人|授权代表|法定代表人或授权代表|联系电话|signature|signed|signed by|by|name|title|date|date signed|witness|seal|tenant|purchase order number)$/iu;
+  /^(?:签订日期|签署日期|签字日期|签约日期|日期|签字|签名|姓名|名称|盖章|签章|公章|法定代表人|授权代表|法定代表人或授权代表|联系电话|signature|signed|signed by|by|name|title|date|date signed|witness|seal|tenant|purchase order number)$/iu;
+const SIGNATURE_LABEL_ZH =
+  /^(?:(?:甲方|乙方|丙方|丁方)(?:代表)?|法定代表人|授权代表|签署人|签字人|签名人|(?:项目)?负责人|经办人|申请人|委托人|承租人)(?:的)?(?:签字|签名|签章|盖章|姓名|名称|日期|签署日期|签订日期)$/u;
+const ROLE =
+  "(?:tenant|supplier|applicant|witness|landlord|representative|company|signatory|manager|director|customer|client|employee|employer|buyer|seller|owner|contractor|officer)";
+const SIGNATURE_LABEL_EN = new RegExp(
+  `^(?:(?:(?:${ROLE}|authorised|authorized|project|full|first|last|printed)(?:['’]s)?\\s+){1,3}(?:signature|signatory|name|date|seal)|(?:name|signature|date|seal)\\s+of\\s+(?:the\\s+)?(?:authorised\\s+|authorized\\s+)?${ROLE})$`,
+  "iu",
+);
 
 const NO_TEXT =
   /^[（([【]? ?(?:以下无正文|本页无正文|此页无正文|(?:this page (?:is )?)?intentionally (?:left )?blank)[ .。]*[）)\]】]?$/iu;
@@ -26,7 +34,12 @@ function onlyLabels(piece: string): boolean {
     const rest = part.replace(SIGNERS, "").trimEnd();
     const signs = rest === "" && /[)）]/u.test(part);
     if (index === parts.length - 1) return rest === "";
-    return signs || FORM_LABELS.test(rest);
+    return (
+      signs ||
+      FORM_LABELS.test(rest) ||
+      SIGNATURE_LABEL_ZH.test(rest) ||
+      SIGNATURE_LABEL_EN.test(rest)
+    );
   });
 }
 
