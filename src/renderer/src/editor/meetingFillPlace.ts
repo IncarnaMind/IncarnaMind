@@ -21,21 +21,26 @@ function lastBlockId(doc: ProseMirrorNode): string | null {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
+function firstAddedPos(doc: ProseMirrorNode, addedBlockIds: readonly string[]): number | null {
+  if (addedBlockIds.length === 0) return null;
+  let at: number | null = null;
+  const ids = new Set(addedBlockIds);
+  doc.descendants((node, pos) => {
+    if (at !== null) return false;
+    if (node.isBlock && ids.has(node.attrs[BLOCK_ID_ATTRIBUTE])) at = pos;
+    return node.isBlock && at === null;
+  });
+  return at;
+}
+
 function decorations(
   doc: ProseMirrorNode,
   addedBlockIds: readonly string[],
   afterBlockId: string | null,
   getSlot: () => HTMLElement,
 ): DecorationSet {
-  let at: number | null = null;
-  if (addedBlockIds.length > 0) {
-    const ids = new Set(addedBlockIds);
-    doc.descendants((node, pos) => {
-      if (at !== null) return false;
-      if (node.isBlock && ids.has(node.attrs[BLOCK_ID_ATTRIBUTE])) at = pos;
-      return node.isBlock && at === null;
-    });
-  } else if (afterBlockId !== null) {
+  let at = firstAddedPos(doc, addedBlockIds);
+  if (at === null && afterBlockId !== null) {
     doc.forEach((node, pos) => {
       if (at === null && node.attrs[BLOCK_ID_ATTRIBUTE] === afterBlockId) at = pos + node.nodeSize;
     });
@@ -76,12 +81,12 @@ export const MeetingFillPlace = Extension.create({
             if (addedBlockIds === null) {
               return { addedBlockIds: null, afterBlockId: null, marks: DecorationSet.empty };
             }
-            const afterBlockId =
-              addedBlockIds.length > 0
-                ? null
-                : meta !== undefined && value.addedBlockIds === null
-                  ? lastBlockId(state.doc)
-                  : value.afterBlockId;
+            const hasAdded = firstAddedPos(state.doc, addedBlockIds) !== null;
+            const afterBlockId = hasAdded
+              ? null
+              : meta !== undefined && value.addedBlockIds === null
+                ? lastBlockId(state.doc)
+                : value.afterBlockId;
             return {
               addedBlockIds,
               afterBlockId,

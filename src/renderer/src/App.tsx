@@ -3,6 +3,7 @@ import { showAppearance } from "./appearance";
 import { AppShell } from "./components/AppShell";
 import { FocusAfterSetup } from "./components/firstRun/FocusAfterSetup";
 import { ProblemMark } from "./components/ProblemLine";
+import { registerWorkspacePreloader } from "./firstRunReady";
 import { useLanguage, useT } from "./i18n";
 import { setMotionPreference } from "./motion";
 import { useAppStore } from "./store";
@@ -20,6 +21,7 @@ const SetupPage = lazy(async () => {
   ]);
   return { default: setupPage.SetupPage };
 });
+registerWorkspacePreloader(preloadWorkspace);
 const Workspace = lazy(loadWorkspace);
 
 export function App() {

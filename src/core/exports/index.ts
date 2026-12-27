@@ -76,15 +76,10 @@ import {
   type SharePagePreview,
   WORD_CHANGE_ID,
 } from "../api";
+import { analysisRunWalledFolder, withheldAnalysisTableText } from "../checkRecord/analysisWall";
 import { checkedByLine } from "../checkRecord/labels";
-import {
-  canShowPassage,
-  createWallGate,
-  gateCitation,
-  isWallBlocked,
-  type WallGate,
-} from "../checkRecord/wallGate";
-import { wallWording } from "../checkRecord/wallWording";
+import { createWallGate, gateCitation, type WallGate } from "../checkRecord/wallGate";
+import { wallWording, withheldComparisonRowName } from "../checkRecord/wallWording";
 import {
   keptInsideLabel,
   unnamedSourcesOf,
@@ -110,6 +105,7 @@ import {
 } from "../mindText";
 import { withTabSections } from "../noteTabs";
 import { withTheirChangesAccepted } from "../shownChanges";
+import { replaceWalledCharts } from "./chartWall";
 import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
 import { checksCounted, eachWithoutSources, nameTold, sourcesTold } from "./commentsTell";
@@ -345,10 +341,7 @@ export function createExports(deps: ExportsDependencies) {
       (style.form === "numbered" && !listed) || (format === "share-page" && parsed.citationCards);
 
     const t: Translate = (key, params) => translate(language, key, params);
-    const wallFigureWriting = {
-      gate,
-      ...wallWording(t),
-    };
+    const wallFigureWriting = { gate, ...wallWording(t) };
     const live = new Set(documents.map((document) => document.id));
     let name = mindName(mind);
     let resolvedTitle = mindName(mind);
@@ -371,29 +364,16 @@ export function createExports(deps: ExportsDependencies) {
       },
       ...(!gate.seesAllDocuments && {
         withheldFootnote: (element) => withheldFootnoteText(element, wallFigureWriting),
+        withheldAnalysisTable: (table) => withheldAnalysisTableText(table, gate, wallFigureWriting),
       }),
       trimBeforeCitation,
       trimBeforeFootnote: true,
       comparisonText: (key, params) => translate(language, key, params),
-      comparisonRowName: (documentId) => {
-        if (documentId === "") return undefined;
-        const outcome = gate.checkId(documentId);
-        return isWallBlocked(outcome) ? withheldDocumentLabel(t) : undefined;
-      },
+      comparisonRowName: (id) =>
+        withheldComparisonRowName(id, gate, { withheldLabel: wallFigureWriting.withheldLabel }),
       // A table whose cells the User changed is no longer all the Analysis's: no note says it is.
       tableNote: (run, table) => {
-        if (
-          !gate.seesAllDocuments &&
-          run.inputs.some((each) =>
-            each.kind === "figure"
-              ? !canShowPassage(each.input.citation, gate) ||
-                (each.input.unitStatement !== null &&
-                  !canShowPassage(each.input.unitStatement.citation, gate))
-              : !canShowPassage(each.citation, gate),
-          )
-        ) {
-          return null;
-        }
+        if (!gate.seesAllDocuments && analysisRunWalledFolder(run, gate) !== null) return null;
         return table.doc &&
           tableShownIn(table.doc, nodeOf(table), language, null).state.kind === "differs"
           ? null
@@ -467,7 +447,13 @@ export function createExports(deps: ExportsDependencies) {
       const { review } = readOptions;
       const waiting = pendingProposals(fragment);
       return {
-        read: readBlocks(fragment, readOptions),
+        read: replaceWalledCharts(
+          readBlocks(fragment, readOptions),
+          gate,
+          withheldDocumentLabel(t),
+          doc,
+          fragment,
+        ),
         questions: countQuestions(fragment),
         hiddenColumns: fragment.toArray().reduce((count, child) => {
           if (!(child instanceof Y.XmlElement) || child.nodeName !== COMPARISON_TABLE_NODE)

@@ -109,6 +109,8 @@ export function deferEmpty(
 export interface DirectRefs {
   references?: ReferenceQuestions;
   doneIds?: ReadonlySet<string>;
+  /** When set, settles walled chart/figure/chip sentences as kept-inside before reading tasks. */
+  settleAgent?: string;
 }
 
 /**

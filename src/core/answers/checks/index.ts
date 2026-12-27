@@ -95,7 +95,6 @@ import {
   InvalidInputError,
   isRecord,
   LocalModeError,
-  NotFoundError,
 } from "../../errors";
 import type { Language } from "../../language";
 import type { MindContent } from "../../mindContent";
@@ -138,6 +137,7 @@ import { createNamedClauses, withClausesRead } from "./namedClauses";
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import { recordOutsideCheckUse } from "./outsideMark";
+import { type ChecksWallDeps, createTargetScopeRouter, outsideWallGateFor } from "./outsideWall";
 import { heldWhileRead, SEARCHED_BEFORE_START, scannedPagesLanded } from "./pagesReading";
 import { type ParsedCheck, parseCheck } from "./parseCheck";
 import { createPictureNotRead, type PictureNotReadOptions } from "./pictureNotRead";
@@ -241,6 +241,7 @@ export const READ_WAIT_MS = 120_000;
 
 export interface ChecksOptions
   extends FileShapes,
+    Pick<ChecksWallDeps, "hasWallOutside" | "mayRecheckIn">,
     Pick<PictureNotReadOptions, "passagesByWords" | "units">,
     Pick<
       VerifyOptions,
@@ -690,7 +691,9 @@ export function createChecks(given: ChecksOptions) {
   /** A Note's own title; an Answer's sentences have none. */
   const titleOf = (targetId: string) =>
     replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
-  const textEnds = createTextEnds(content, titleOf);
+  const { scopeMindOf, withScopeMind } = createTargetScopeRouter(options.replyTarget);
+  const wallGateFor = (targetId: string) => outsideWallGateFor(scopeMindOf(targetId), options);
+  const textEnds = createTextEnds(content, titleOf, wallGateFor);
   const clauses = createNamedClauses(content);
 
   const landings = scannedPagesLanded(options.now);
@@ -1638,25 +1641,6 @@ export function createChecks(given: ChecksOptions) {
     track,
   });
 
-  const activeScopes = new Map<string, string>();
-  const scopeMindOf = (targetId: string): string => {
-    const cached = activeScopes.get(targetId);
-    if (cached !== undefined) return cached;
-    const turnId = replyTurnIdOf(targetId);
-    if (turnId === null) return targetId;
-    const scopeMindId = options.replyTarget?.scopeMindId(turnId) ?? null;
-    if (!scopeMindId) throw new NotFoundError({ key: "error.mind.notFound" });
-    return scopeMindId;
-  };
-  const withScopeMind = <T>(targetId: string, run: () => T): T => {
-    if (replyTurnIdOf(targetId) === null) return run();
-    activeScopes.set(targetId, scopeMindOf(targetId));
-    try {
-      return run();
-    } finally {
-      activeScopes.delete(targetId);
-    }
-  };
   const leftOutOfLibrary = (targetId: string) => {
     const id = scopeMindOf(targetId);
     return options.evidence.scope(id, null, leftOutOf(id)).excluded;
@@ -1703,6 +1687,7 @@ export function createChecks(given: ChecksOptions) {
         error: error instanceof Error ? error.name : "unknown",
       });
     },
+    wallGateFor,
     now: options.now,
   });
 

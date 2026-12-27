@@ -9,6 +9,8 @@ interface AnswersState {
   phases: Readonly<Record<string, AnswerPhase>>;
   /** The models a Question's picker offers; null until first asked for. */
   models: ChatModelGroup[] | null;
+  /** Whether the current `loadModels()` request has answered (even with an empty list). */
+  modelsLoaded: boolean;
 
   /** Loads the picker's models, unless they are loaded already. */
   loadModels(): void;
@@ -19,13 +21,14 @@ export const useAnswers = create<AnswersState>()((set, get) => ({
   writing: new Set(),
   phases: {},
   models: null,
+  modelsLoaded: false,
 
   loadModels() {
     if (get().models) return;
     set({ models: [] });
     core.listChatModels().then(
-      (models) => set({ models }),
-      () => set({ models: null }),
+      (models) => set({ models, modelsLoaded: true }),
+      () => set({ models: null, modelsLoaded: true }),
     );
   },
 }));
@@ -49,4 +52,4 @@ core.on("answer.finished", ({ answerId }) => setWriting(answerId, false));
 core.on("answer.failed", ({ answerId }) => setWriting(answerId, false));
 
 // Saving or removing a provider changes what the picker can offer: list them again next time.
-core.on("chatReadiness.changed", () => useAnswers.setState({ models: null }));
+core.on("chatReadiness.changed", () => useAnswers.setState({ models: null, modelsLoaded: false }));

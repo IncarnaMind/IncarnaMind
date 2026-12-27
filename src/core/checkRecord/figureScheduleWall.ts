@@ -1,6 +1,15 @@
+import * as Y from "yjs";
+import { readChart } from "../../shared/charts";
 import type { Translate } from "../../shared/locations";
-import type { CitationAttributes, FigureScheduleRow } from "../api";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  CHART_NODE,
+  type CitationAttributes,
+  type FigureScheduleRow,
+} from "../api";
+import { analysisTableWalledFolder } from "./analysisWall";
 import { evaluateWall, type WallGate } from "./wallGate";
+import { isChartBehindWall } from "./wallWording";
 import { withheldDocumentLabel } from "./withheldLabel";
 
 export type RecordFigureRow = FigureScheduleRow & {
@@ -10,7 +19,61 @@ export type RecordFigureRow = FigureScheduleRow & {
    * `reach` restricts the reader or the Document is gone under a wall).
    */
   withheldDocument?: string | null;
+  /** Set when this Figure schedule row comes from a chart behind a wall: replaces figure & place. */
+  withheldChart?: string;
 };
+
+export interface WalledScheduleBlocks {
+  readonly charts: ReadonlySet<string>;
+  readonly analysisTables: ReadonlySet<string>;
+}
+
+/** Block ids of charts and Analysis tables in `fragment` behind `gate`. */
+export function walledScheduleBlocksIn(
+  fragment: Y.XmlFragment,
+  gate: WallGate,
+): WalledScheduleBlocks {
+  const charts = new Set<string>();
+  const analysisTables = new Set<string>();
+  if (gate.seesAllDocuments) return { charts, analysisTables };
+  const visit = (node: Y.XmlElement) => {
+    if (node.nodeName === CHART_NODE) {
+      const id = node.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (
+        typeof id === "string" &&
+        id !== "" &&
+        isChartBehindWall(readChart(node.getAttributes()), gate, fragment.doc, fragment)
+      ) {
+        charts.add(id);
+      }
+      return;
+    }
+    if (node.nodeName === "table") {
+      const id = node.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (typeof id === "string" && id !== "" && analysisTableWalledFolder(node, gate) !== null) {
+        analysisTables.add(id);
+      }
+    }
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlElement) visit(child);
+    }
+  };
+  for (const child of fragment.toArray()) {
+    if (child instanceof Y.XmlElement) visit(child);
+  }
+  return { charts, analysisTables };
+}
+
+function analysisTableIdOf(rowId: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(rowId);
+    return Array.isArray(parsed) && parsed[0] === "analysis-table" && typeof parsed[1] === "string"
+      ? parsed[1]
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Runs a Figure schedule row's source citations through the same `WallGate` used for check record
@@ -22,6 +85,7 @@ export function gateFigureScheduleRow(
   gate: WallGate,
   reach: ReadonlySet<string> | null | undefined,
   t: Translate,
+  walled?: WalledScheduleBlocks,
 ): RecordFigureRow {
   const candidates: { citation: Partial<CitationAttributes> }[] = [];
   const push = (citation: Partial<CitationAttributes> | null | undefined) => {
@@ -48,8 +112,13 @@ export function gateFigureScheduleRow(
   }
   for (const citation of row.analysisRecord?.citations ?? []) push(citation);
 
+  const analysisTableId = row.analysisTable ? analysisTableIdOf(row.id) : null;
+  const blockBlocked =
+    (row.locator.kind === "chart" && (walled?.charts.has(row.locator.blockId) ?? false)) ||
+    (analysisTableId !== null && (walled?.analysisTables.has(analysisTableId) ?? false));
   const wall = evaluateWall(candidates, gate);
   const blocked =
+    blockBlocked ||
     wall.candidatesBlocked ||
     wall.walledFolders.size > 0 ||
     wall.hasOutsideReach ||
@@ -57,10 +126,13 @@ export function gateFigureScheduleRow(
   if (!blocked) return row;
 
   const withheldDocument =
-    reach == null && wall.walledFolders.size > 0 ? withheldDocumentLabel(t) : null;
+    reach == null && (blockBlocked || wall.walledFolders.size > 0)
+      ? withheldDocumentLabel(t)
+      : null;
 
   return {
     ...row,
+    ...(blockBlocked && { label: "", context: "", withheldChart: withheldDocumentLabel(t) }),
     source: null,
     sourceInput: null,
     sourceValue: null,

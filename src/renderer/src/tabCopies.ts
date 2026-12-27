@@ -63,6 +63,27 @@ export function onTabCopyEnd(listener: (tabId: string, mindId: string) => void):
 export const tabCopyNow = (tabId: string, mindId: string): TabCopy | null =>
   kept.get(keyOf(tabId, mindId))?.ready ?? null;
 
+/**
+ * Opens the tab's copy ahead of its first mount so the editor and its footer slots render on the
+ * first frame instead of popping in once the Yjs read resolves (#5269).
+ */
+export function preloadTabCopy(tabId: string, mindId: string, timeoutMs = 1500): Promise<void> {
+  if (tabCopyNow(tabId, mindId)) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    let stop: (() => void) | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      stop?.();
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    stop = holdTabCopy(tabId, mindId, finish, finish);
+  });
+}
+
 /** An open tab's editable copy and kept Undo history for `mindId`, preferring `preferredTabId`. */
 export function keptTabCopy(
   mindId: string,

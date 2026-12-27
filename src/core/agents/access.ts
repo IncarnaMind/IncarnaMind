@@ -2356,6 +2356,7 @@ export function createAgentAccess(
       ...(party !== undefined && { party }),
       ...(narrow && { narrow }),
       ...(allDocuments && { allDocuments: true }),
+      ...(!conversation?.offer && !deps.mindReadOnly?.(mindId) && { settleAgent: pairing.name }),
     };
     if (conversation) {
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
@@ -2997,6 +2998,7 @@ export function createAgentAccess(
       {
         references: existing?.references,
         ...(every && existing?.again && { doneIds: existing.again.ids }),
+        ...(way === "call" && !deps.mindReadOnly?.(mind.id) && { settleAgent: pairing.name }),
       },
     );
     if (!found.ok) throw notJudged(found.reason, mind, pairing);

@@ -70,6 +70,16 @@ export const givenStructureOf = perBlockText((table) => {
     : tableStructureOf(table);
 });
 
+/** `givenStructureOf` with every Block in `omit` also blanked for outside checks. */
+export function givenStructureWithout(
+  table: Y.XmlElement,
+  omit: ReadonlySet<Y.XmlElement>,
+): TableStructure {
+  if (omit.size === 0) return givenStructureOf(table);
+  const isOut = isLeftOut(table) || omit.has(table);
+  return structureOf(table, (node) => withoutOmitted(table, node, isOut, omit));
+}
+
 const GRID = new Set(["table", "tableRow", "tableCell", "tableHeader"]);
 
 /** What is left out holds no words; the rows and cells it is in stay, so each other keeps its place. */
@@ -81,6 +91,28 @@ function withoutLeftOut(node: NodeJSON, isWithin: boolean): NodeJSON {
       isOut && !GRID.has(node.type)
         ? []
         : node.content?.map((child) => withoutLeftOut(child, isOut)),
+  };
+}
+
+function withoutOmitted(
+  element: Y.XmlElement,
+  node: NodeJSON,
+  isWithin: boolean,
+  omit: ReadonlySet<Y.XmlElement>,
+): NodeJSON {
+  const isOut =
+    isWithin || omit.has(element) || node.attrs?.[INCLUDE_IN_CONTEXT_ATTRIBUTE] === false;
+  if (isOut && !GRID.has(node.type)) return { ...node, content: [] };
+  if (!node.content) return node;
+  const children = element.toArray().filter((c): c is Y.XmlElement => c instanceof Y.XmlElement);
+  let childAt = 0;
+  return {
+    ...node,
+    content: node.content.map((child) => {
+      if (child.type === "text") return child;
+      const yChild = children[childAt++];
+      return yChild ? withoutOmitted(yChild, child, isOut, omit) : withoutLeftOut(child, isOut);
+    }),
   };
 }
 
