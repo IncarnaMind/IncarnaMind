@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { createNoteQuoteGate } from "../../src/core/agents/noteQuoteGate";
 import { namedNote } from "../../src/core/agents/proposals";
 import {
   CHART_NODE,
@@ -1456,6 +1457,191 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
     await expect.poll(() => results.length, { timeout: 20_000, interval: 50 }).toBe(1);
     const first = results[0] as { isError?: boolean };
     expect(first.isError).not.toBe(true);
+  });
+
+  it("matches a sentence with a withheld chip identically in noteQuoteGate request words and Update-the-sentence replaces", async () => {
+    const results: unknown[] = [];
+    let gatedRequestSentence = "";
+    let ready = (): void => undefined;
+    const written = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const { adapter } = makeRunner(async (agent, request: RunRequest) => {
+      await written;
+      const prompt = resolveOwnAiPrompt(
+        request.deliverPrompt ? request.deliverPrompt() : request.prompt,
+      );
+      const mindId = prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const read = structured<{ markdown: string; version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      const line = read.markdown.split("\n").find((each) => each.includes("Treasury")) ?? "";
+      const [paragraph = "", ...rest] = line.split(" ");
+      const words = rest.join(" ").replace(/^\([^)]*\) /, "");
+      expect(words).not.toContain("Secret Merger Ledger");
+      expect(words).toContain("Kept inside Vault");
+      // The named read's words (with citation handles stripped) match the gated request sentence verbatim.
+      expect(words.replace(/\[kept:[^\]]*\]/g, "")).toBe(gatedRequestSentence);
+      const kept = words.match(/\[kept:[^\]]*\]/)?.[0] ?? "";
+      results.push(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [
+              {
+                paragraph,
+                text: `In Kept inside Vault the U.K. Treasury sets the rate at 5%${kept}.`,
+                replaces: gatedRequestSentence,
+              },
+            ],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Updated." };
+    });
+
+    const { core } = await startAgentsCore(checkingModel({}), await conversationFilesOn(adapter), {
+      modelSetUp: false,
+    });
+    cleanups.push(async () => core.close());
+    const sources = await createSourceFolder();
+    const [rates, secret] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Rates.md",
+        "# Rates\n\nThe U.K. Treasury set the rate at 4%.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "Secret Merger Ledger.md",
+        "# Secret Merger Ledger\n\nConfidential terms.\n",
+      ),
+    ]);
+    if (!rates?.contentHash || !secret?.contentHash) throw new Error("Documents did not process");
+    const vault = await core.createLibraryGroup({
+      name: "Vault",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(secret.id, vault.id);
+    const openFolder = await core.createLibraryGroup({ name: "Treasury", description: "" });
+    await core.assignDocumentGroup(rates.id, openFolder.id);
+    await core.setOwnAiProgram("antigravity", true);
+
+    const mind = await core.createMind({ title: "Outside Rate Notes", folderId: openFolder.id });
+    const client = await connectToMind(core, mind.id);
+    const blockId = randomUUID();
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: blockId },
+        content: [
+          text("In "),
+          chip(secret.id, secret.name),
+          text(" the U.K. Treasury set the rate at 4%"),
+          {
+            type: CITATION_NODE,
+            attrs: {
+              id: "c-old",
+              passageId: "",
+              documentId: rates.id,
+              documentName: rates.name,
+              contentHash: rates.contentHash,
+              quote: "The U.K. Treasury set the rate at 4%.",
+              pageFrom: null,
+              pageTo: null,
+              check: "found",
+            },
+          },
+          text("."),
+        ],
+      },
+      para(text("Extra paragraph one to keep rewrite below half the note.")),
+      para(text("Extra paragraph two to keep rewrite below half the note.")),
+    ]);
+    await client.settled();
+
+    const walledChipBefore = (client.blocks.get(0) as Y.XmlElement)
+      .toArray()
+      .find(
+        (n): n is Y.XmlElement => n instanceof Y.XmlElement && n.nodeName === DOCUMENT_CHIP_NODE,
+      );
+    expect(walledChipBefore).toBeDefined();
+
+    // 1. Verify noteQuoteGate gates both the chip-included and chip-omitted forms identically.
+    const gate = createNoteQuoteGate({
+      liveDocuments: () => [
+        { id: rates.id, name: rates.name, contentHash: rates.contentHash ?? "" },
+        { id: secret.id, name: secret.name, contentHash: secret.contentHash ?? "" },
+      ],
+      readableDocumentIds: () => [rates.id],
+      mayRecheckIn: (_, id) => id === rates.id,
+      walledFolderName: (id) => (id === secret.id ? "Vault" : null),
+      hasWallOutside: () => true,
+      peekMind: (_, f) => f(client.blocks),
+    });
+    const [gatedWithChip, gatedWithoutChip] = gate.sentenceGateFor("pair", mind.id, [
+      {
+        sentence: "In Secret Merger Ledger the U.K. Treasury set the rate at 4%.",
+        verdict: "contradicted",
+      },
+      { sentence: "In  the U.K. Treasury set the rate at 4%.", verdict: "contradicted" },
+    ]);
+    expect(gatedWithChip?.sentence).toBe(
+      "In Kept inside Vault the U.K. Treasury set the rate at 4%.",
+    );
+    expect(gatedWithoutChip?.sentence).toBe(gatedWithChip?.sentence);
+    expect(gatedWithChip?.sentence).not.toContain("Secret Merger Ledger");
+    gatedRequestSentence = gatedWithChip?.sentence ?? "";
+
+    // 2. Update Rates to v2 and run Update-the-sentence using that exact gated sentence in replaces.
+    await writeSourceFile(
+      sources,
+      "Rates.md",
+      "# Rates\n\nThe U.K. Treasury sets the rate at 5%.\n",
+    );
+    await core.reconcileDocuments();
+    let newHash = "";
+    await waitForDocuments(core, (documents) => {
+      const now = documents.find((each) => each.id === rates.id);
+      expect(now?.status).toBe("ready");
+      expect(now?.contentHash).not.toBe(rates.contentHash);
+      newHash = now?.contentHash ?? "";
+    });
+    const start = await core.askInNote({
+      mindId: mind.id,
+      words: `The Document cited by this sentence in my note changed. Update only this sentence:\n\n“${gatedRequestSentence}”`,
+      clientId: "named-words-withheld-chip-test",
+      fixAsk: true,
+      purpose: {
+        kind: "update-citation",
+        target: {
+          blockId,
+          before: "In  the U.K. ",
+          sentence: "Treasury set the rate at 4%.",
+          after: "",
+          documentId: rates.id,
+          newContentHash: newHash,
+          citationId: "c-old",
+        },
+      },
+    });
+    if (start.kind !== "started") throw new Error(`The request did not start: ${start.kind}`);
+    ready();
+    await expect.poll(() => results.length, { timeout: 20_000, interval: 50 }).toBe(1);
+    const first = results[0] as { isError?: boolean };
+    expect(first.isError).not.toBe(true);
+    await client.settled();
+    // The walled Document chip stayed the exact same node and the withheld label never entered the Note.
+    const chipsAfter = (client.blocks.get(0) as Y.XmlElement)
+      .toArray()
+      .filter(
+        (n): n is Y.XmlElement => n instanceof Y.XmlElement && n.nodeName === DOCUMENT_CHIP_NODE,
+      );
+    expect(chipsAfter).toEqual([walledChipBefore]);
+    expect(client.blocks.get(0)?.toString() ?? "").not.toContain("Kept inside Vault");
   });
 
   it("measures named read size on a 500-sentence Note", () => {
