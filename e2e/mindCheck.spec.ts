@@ -127,7 +127,7 @@ async function harbourNotes(window: Page) {
   await mindWrittenBefore(window, "Harbour notes", [
     { heading: "The harbour" },
     { note: `${CLAIMS.slice(0, 5).join(" ")} ${QUESTIONS[0]} ${ASIDES[0]}` },
-    { heading: "Ships and boats" },
+    { heading: "Boats" },
     { note: `${CLAIMS.slice(5, 10).join(" ")} ${QUESTIONS[1]}` },
     { note: `${CLAIMS.slice(10).join(" ")} ${QUESTIONS[2]} ${ASIDES[1]}` },
   ]);
@@ -321,7 +321,7 @@ const modelRequests = (window: Page) =>
     return providers.reduce((sum, each) => sum + each.requests, 0);
   });
 
-test("The Note's one Check: the question with the price first on a cloud model under a cap, then one press checks, every claim marked, the headings, questions and remarks about the note not; an edited claim is checked again alone", async () => {
+test("The Note's one Check: the question with the price first on a cloud model under a cap, then one press checks, every claim marked, plain headings, questions and remarks about the note set aside; an edited claim is checked again alone", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
@@ -331,12 +331,12 @@ test("The Note's one Check: the question with the price first on a cloud model u
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await harbourNotes(window);
 
-  // Of the 20 sentences, all make a claim, so the one count says 20; the model names the 15
-  // claims among them. The price is not said before the press (#3794).
+  // The count includes 20 body sentences and two headings; the model sets the plain headings
+  // aside and names the 15 claims. The price is not said before the press (#3794).
   const button = noteCheck(window);
   await expect(button).toHaveAttribute("data-state", "check");
   await expect(button.locator(".note-check-count")).toHaveCount(0);
-  await expect(button).toHaveAttribute("title", "20 sentences not checked yet");
+  await expect(button).toHaveAttribute("title", "22 sentences not checked yet");
   // A spending cap is set: the one press asks first, with the price, in the card it opens (#2313).
   await checkNote(window);
   const health = window.getByTestId("check-card");
@@ -1161,7 +1161,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await setWindowSize(app, window, 1440, 900);
       await addDocuments(window, [join(sources, "Tides.pdf")]);
       await newMind(window);
-      // A heading alone: no sentence a check reads.
+      // A plain heading reaches the sort and is set aside as making no claim.
       await window.keyboard.type("# Harbour notes");
       const editor = window.getByTestId("mind-editor");
       await expect(editor.getByRole("heading", { name: "Harbour notes" })).toBeVisible();

@@ -442,13 +442,12 @@ const statesNothing = (
 const notSentences = (element: Y.XmlElement) =>
   inTableHeader(element) || inAnalysisTable(element) || isTableCaption(element);
 
-const isText = (el: Y.XmlElement, h: boolean) =>
-  (el.nodeName === "paragraph" || isFootnote(el) || (h && el.nodeName === "heading")) &&
-  !notSentences(el);
+const isText = (el: Y.XmlElement) =>
+  (el.nodeName === "paragraph" || isFootnote(el) || el.nodeName === "heading") && !notSentences(el);
 
 /**
  * The sentences each stretch touches, each whole and once: a sentence a
- * stretch only touches is checked all the same. Headings aren't checked.
+ * stretch only touches is checked all the same.
  */
 export function selectedSentences(
   blocks: Y.XmlFragment,
@@ -480,7 +479,7 @@ export function selectedSentences(
         } else sentences.push(sentence);
         continue;
       }
-      if (!isText(element, Boolean(blocks.doc && verificationOf(blocks.doc)))) continue;
+      if (!isText(element)) continue;
       const { text, spans } = claimFrame(element, tables.perCellWorkbook);
       const start = index === 0 ? from.offset : 0;
       const end = index === last - first ? to.offset : Infinity;
@@ -565,10 +564,9 @@ export function topLevelBlockId(sentence: Pick<SelectedSentence, "element" | "bl
 }
 
 /**
- * Every sentence of the Mind's paragraphs, in order, but those holding a change still waiting.
- * With `headings`, its headings' too: in someone else's file a heading, such as a slide's title,
- * may state a claim, and whether it does is the model's to decide (#3412). `figures: false` leaves
- * out the figures in them, slow to read on a large sheet.
+ * Every sentence of the Mind's text Blocks, in order, but those holding a change still waiting.
+ * `headings` selects a file's table reading. `figures: false` leaves out the figures in them,
+ * slow to read on a large sheet.
  */
 export function everySentence(
   blocks: Y.XmlFragment,
@@ -584,7 +582,7 @@ export function everySentence(
       const sentence = chartSentence(element, figures?.get(blockId) ?? []);
       return sentence && waitingChangesIn(element, 0, 1).length === 0 ? [sentence] : [];
     }
-    if (!isText(element, Boolean(options.headings))) return [];
+    if (!isText(element)) return [];
     const frame = claimFrame(element, tables.perCellWorkbook);
     const blockFigures = figures?.get(blockId) ?? [];
     return checkableSentenceSpans(frame)
@@ -609,7 +607,7 @@ export function everySentence(
 export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   const tables = tableReading(blocks.doc);
   return textBlocks(blocks, { notes: true }).flatMap(({ element, busy }) => {
-    if (busy || !isText(element, false)) return [];
+    if (busy || !isText(element)) return [];
     return checkableSentenceSpans(claimFrame(element, tables.perCellWorkbook)).flatMap((span) =>
       statesNothing(element, span, tables) ? [{ element, from: span.from, to: span.extent }] : [],
     );

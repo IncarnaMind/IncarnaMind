@@ -230,7 +230,7 @@ describe("A Mind's health", () => {
       found: 1,
       unsupported: 1,
       contradicted: 1,
-      toCheck: 3,
+      toCheck: 5,
       noCitation: 1,
     });
   });
@@ -310,7 +310,7 @@ describe("A Mind's health", () => {
     });
   });
 
-  test("leaves out changes still waiting, Questions and headings, and offers short lines", () => {
+  test("leaves out changes still waiting and Questions, and offers short lines and headings", () => {
     const change = { id: "c1", request: "r1", target: "x" };
     const doc = docOf(
       paragraph(text("The tides are strong at full moon."), {
@@ -327,7 +327,7 @@ describe("A Mind's health", () => {
       paragraph(text("Thanks!")),
     );
 
-    expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 2 });
+    expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 3 });
   });
 
   test("a new Note of plain notes stays quiet, while a short amount counts", () => {
@@ -489,8 +489,8 @@ describe("A Mind's health", () => {
       heading("A heading that claims a lot about tides"),
     );
 
-    expect(healthOf(doc).toCheck).toHaveLength(4);
-    expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(3);
+    expect(healthOf(doc).toCheck).toHaveLength(5);
+    expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(4);
   });
 
   // protects=a line a check left out with its Block is left out there alone, and only while that Block is an entry of a reference list; a sentence still names the top-level Block it sits in, a table's for a cell (#4244); fails_when=the same words in another Block are left out too, a Block that is no entry stays left out by its key, or a cell's sentence names its cell, so a reply's table counts nothing left to check
@@ -524,12 +524,12 @@ describe("A Mind's health", () => {
       ...new Set(sentencesToCheck(state, new Set(skipped)).map(({ blockId }) => blockId)),
     ];
 
-    expect(places()).toEqual(["body", "t1", "e1", "e2"]);
-    expect(places(...keys("e1"))).toEqual(["body", "t1", "e2"]);
-    expect(places(...keys("cell"))).toEqual(["body", "t1", "e1", "e2"]);
-    expect(places(...keys("body"))).toEqual(["body", "t1", "e1", "e2"]);
+    expect(places()).toEqual(["body", "t1", "references", "e1", "e2"]);
+    expect(places(...keys("e1"))).toEqual(["body", "t1", "references", "e2"]);
+    expect(places(...keys("cell"))).toEqual(["body", "t1", "references", "e1", "e2"]);
+    expect(places(...keys("body"))).toEqual(["body", "t1", "references", "e1", "e2"]);
     // By its words alone a line is left out everywhere, but for a cell's figure.
-    expect(places(...keys(null))).toEqual(["t1", "e2"]);
+    expect(places(...keys(null))).toEqual(["t1", "references", "e2"]);
   });
 
   test("a sentence the last whole-Mind check didn't examine is still to check, and counted as not examined until a check marks it (#1682)", () => {

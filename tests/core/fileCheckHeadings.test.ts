@@ -565,8 +565,8 @@ describe("headings in file Checks vs Notes (#4374)", () => {
       expect(atEnd.button.short).toBe("1");
     }, 60_000);
 
-    // protects=a Note with the exact same title and claim-stating headings stays unchanged under both own-AI and built-in Check: headings stay out of lines, counts, and marks (#4374); fails_when=a Note counts or marks a heading
-    test(`Note with headings stays unchanged under own-AI and built-in Check (${locale.lang})`, async () => {
+    // protects=Note headings are checked by both routes and a plain heading is set aside
+    test(`Note headings are checked under own-AI and built-in Check (${locale.lang})`, async () => {
       let noteId = "";
       let noteSourceDocId = "";
       let drawnSentences: string[] = [];
@@ -586,7 +586,13 @@ describe("headings in file Checks vs Notes (#4374)", () => {
                 arguments: { mindId: noteId },
               }),
             );
-            drawnSentences = drawn.sentences.map((s) => s.text);
+            drawnSentences = [];
+            const citeHeading = await citeIn(
+              agent,
+              noteSourceDocId,
+              locale.claimHeading,
+              locale.quoteHeading,
+            );
             const citeSupported = await citeIn(
               agent,
               noteSourceDocId,
@@ -599,22 +605,38 @@ describe("headings in file Checks vs Notes (#4374)", () => {
               locale.quoteContradicted,
               locale.quoteContradicted,
             );
-            await agent.callTool({
-              name: "report_check",
-              arguments: {
-                mindId: noteId,
-                task: drawn.task,
-                results: [
-                  { n: 1, verdict: "supported", cites: [citeSupported] },
-                  {
-                    n: 2,
-                    verdict: "contradicted",
-                    cites: [citeContradicted],
-                    explanation: locale.saysContradicted,
-                  },
-                ],
-              },
-            });
+            let batch = drawn;
+            for (;;) {
+              if (batch.sentences.length === 0) break;
+              drawnSentences.push(...batch.sentences.map((sentence) => sentence.text));
+              await agent.callTool({
+                name: "report_check",
+                arguments: {
+                  mindId: noteId,
+                  task: batch.task,
+                  results: batch.sentences.map((sentence) => ({
+                    n: sentence.n,
+                    ...(sentence.text === locale.titleHeading
+                      ? { verdict: "nothing to check" }
+                      : sentence.text === locale.claimHeading
+                        ? { verdict: "supported", cites: [citeHeading] }
+                        : sentence.text === locale.supportedBody
+                          ? { verdict: "supported", cites: [citeSupported] }
+                          : {
+                              verdict: "contradicted",
+                              cites: [citeContradicted],
+                              explanation: locale.saysContradicted,
+                            }),
+                  })),
+                },
+              });
+              batch = structured<CheckTask>(
+                await agent.callTool({
+                  name: "check_mind_yourself",
+                  arguments: { mindId: noteId },
+                }),
+              );
+            }
             return { kind: "finished", reply: "Done." };
           } finally {
             await agent.close();
@@ -623,6 +645,8 @@ describe("headings in file Checks vs Notes (#4374)", () => {
       };
 
       const plans: Record<string, Plan> = {
+        [locale.titleHeading]: { sort: "no" },
+        [locale.claimHeading]: { verdict: "supported", quote: locale.quoteHeading },
         [locale.supportedBody]: { verdict: "supported", quote: locale.quoteSupported },
         [locale.contradictedBody]: {
           verdict: "contradicted",
@@ -666,7 +690,7 @@ describe("headings in file Checks vs Notes (#4374)", () => {
       await clientOwn.settled();
 
       const docs = await core.listDocuments();
-      // Before check: Note counts only the 2 paragraphs, omitting both headings.
+      // The heading and body lines are all counted before the check.
       const beforeOwn = readNoteState({
         doc: clientOwn.doc,
         cellFigures: [],
@@ -675,7 +699,7 @@ describe("headings in file Checks vs Notes (#4374)", () => {
         keptCitationTexts: [],
         folderId: folder.id,
       });
-      expect(beforeOwn.health.toCheck).toHaveLength(2);
+      expect(beforeOwn.health.toCheck).toHaveLength(4);
 
       const ended = new Promise<void>((resolve) => {
         const off = core.on("agents.ownCheck", (ev) => {
@@ -689,8 +713,13 @@ describe("headings in file Checks vs Notes (#4374)", () => {
       await ended;
       await clientOwn.settled();
 
-      // Own AI on a Note omits both headings completely.
-      expect(drawnSentences).toEqual([locale.supportedBody, locale.contradictedBody]);
+      // The own AI receives both headings and both paragraphs.
+      expect(drawnSentences).toEqual([
+        locale.titleHeading,
+        locale.claimHeading,
+        locale.supportedBody,
+        locale.contradictedBody,
+      ]);
       const afterOwn = readNoteState({
         doc: clientOwn.doc,
         cellFigures: [],
@@ -699,11 +728,11 @@ describe("headings in file Checks vs Notes (#4374)", () => {
         keptCitationTexts: [],
         folderId: folder.id,
       });
-      expect(afterOwn.health.supported).toBe(1);
+      expect(afterOwn.health.supported).toBe(2);
       expect(afterOwn.health.contradicted).toHaveLength(1);
       expect(afterOwn.health.toCheck).toHaveLength(0);
 
-      // Built-in check on a second Note with the exact same headings omits both headings completely.
+      // The built-in check reaches the same headings.
       const mindBuiltIn = await core.createMind({
         title: `BuiltIn ${locale.lang}`,
         folderId: folder.id,
@@ -721,7 +750,7 @@ describe("headings in file Checks vs Notes (#4374)", () => {
         requestId: "req-note",
         mode: "all",
       });
-      expect(builtInResult).toMatchObject({ kind: "checked", sentences: 2 });
+      expect(builtInResult).toMatchObject({ kind: "checked", sentences: 3 });
       await clientBuiltIn.settled();
       const afterBuiltIn = readNoteState({
         doc: clientBuiltIn.doc,
@@ -731,7 +760,7 @@ describe("headings in file Checks vs Notes (#4374)", () => {
         keptCitationTexts: [],
         folderId: folder.id,
       });
-      expect(afterBuiltIn.health.supported).toBe(1);
+      expect(afterBuiltIn.health.supported).toBe(2);
       expect(afterBuiltIn.health.contradicted).toHaveLength(1);
       expect(afterBuiltIn.health.toCheck).toHaveLength(0);
     }, 60_000);

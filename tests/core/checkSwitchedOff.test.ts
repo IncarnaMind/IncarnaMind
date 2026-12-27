@@ -4,6 +4,7 @@ import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
+import { mindCheckOf } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
 import { createTempDataFolder } from "../helpers/core";
@@ -64,7 +65,14 @@ async function ferry({ on, off, item }: (typeof WORDS)[number]) {
       folderId: folder.id,
       scope: null,
     });
-    const health = noteHealth(doc, { claims, kept, citationCheck: () => "found" });
+    const run = mindCheckOf(client.doc);
+    const health = noteHealth(doc, {
+      claims,
+      kept,
+      skipped: new Set(run?.skipped ?? []),
+      checkReads: run?.reads,
+      citationCheck: () => "found",
+    });
     return {
       marked: claimSpans(doc, null).map(({ sentence }) => sentence.text),
       supported: health.supported,
@@ -194,8 +202,11 @@ describe.each(WORDS)("a Block switched out of what an AI reads ($language)", (wo
     await client.settled();
 
     const { task, sentences } = await call("check_mind_yourself", { mindId });
-    expect(sentences.map(({ text }) => text)).toEqual([on]);
-    const results = [{ n: 1, verdict: "not found", explanation: says }];
+    expect(sentences.map(({ text }) => text)).toEqual(["Ferry", on]);
+    const results = [
+      { n: 1, verdict: "nothing to check" },
+      { n: 2, verdict: "not found", explanation: says },
+    ];
     const { counts } = await call("report_check", { mindId, task, results });
     expect(counts).toEqual({ needLook: 1, notChecked: 2 });
     expect(await page(client)).toMatchObject({ marked: [on], checkable: 1, toCheck: [] });

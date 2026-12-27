@@ -13,7 +13,6 @@ export const APP_RECORD_LINES_KEY = "appRecordLines";
 
 const SKIP_BLOCKS: ReadonlySet<string> = new Set([
   "question",
-  "heading",
   "codeBlock",
   "blockMath",
   "tableHeader",
@@ -21,7 +20,7 @@ const SKIP_BLOCKS: ReadonlySet<string> = new Set([
 
 function collectKeys(element: Y.XmlElement, keys: Set<string>): void {
   if (SKIP_BLOCKS.has(element.nodeName)) return;
-  if (element.nodeName === "paragraph") {
+  if (element.nodeName === "paragraph" || element.nodeName === "heading") {
     const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof id !== "string" || id === "") return;
     let text = "";

@@ -3,7 +3,7 @@
  * checked in one run, as Verify checks someone else's PDF (#97).
  *
  * 1. The Mind's sentences are read, as for note health: those in paragraphs,
- *    lists, quotes and Answers, not headings or Questions, nor those the User
+ *    lists, quotes, headings and Answers, not Questions, nor those the User
  *    keeps as their own view (#1111).
  * 2. The model names the claims among them, leaving out questions and the
  *    User's own opinions (./findClaims), before the run is asked for, so its
