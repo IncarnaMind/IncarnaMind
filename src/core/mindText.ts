@@ -1375,9 +1375,10 @@ function readInline(
             ...(added === "waiting" && {
               inserted: pendingIn(insertion, options),
             }),
-            ...(removed === "waiting" && {
-              deleted: pendingIn(removal, options),
-            }),
+            ...(removed === "waiting" &&
+              added !== "waiting" && {
+                deleted: pendingIn(removal, options),
+              }),
           });
         }
       }

@@ -71,13 +71,17 @@ export function resolveProposalText(
     const length = typeof run.insert === "string" ? run.insert.length : 1;
     const cleared: Record<string, null> = {};
     const isAi = hasGeneratedMark(run.attributes);
+    const hasInsert = Object.entries(run.attributes ?? {}).some(
+      ([key, value]) => value != null && keyedMarkOf(key) === PROPOSAL_INSERT_MARK,
+    );
     let gone = false;
     for (const [key, value] of Object.entries(run.attributes ?? {})) {
       const mark = keyedMarkOf(key);
       if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK) continue;
       const ref = readRef(value);
       if (!ref || !wanted(ref)) continue;
-      const keep = (mark === PROPOSAL_INSERT_MARK) === (outcome === "accept");
+      const leakedDelete = mark === PROPOSAL_DELETE_MARK && hasInsert;
+      const keep = leakedDelete || (mark === PROPOSAL_INSERT_MARK) === (outcome === "accept");
       const usersWords =
         mark === PROPOSAL_INSERT_MARK && !isAi && !ref.id.startsWith(WORD_CHANGE_ID);
       if (keep || usersWords) cleared[key] = null;

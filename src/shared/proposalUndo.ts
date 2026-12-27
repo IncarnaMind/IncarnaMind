@@ -1,5 +1,11 @@
 import * as Y from "yjs";
-import { PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
+import {
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+  type ProposalAttribute,
+} from "../core/api";
+import { keyedMarkOf } from "./markKeys";
 import { gridOf } from "./proposals";
 import { layoutGrid } from "./tableRows";
 
@@ -139,6 +145,94 @@ function shouldRestoreProposal(step: StackItem | undefined, manager: Y.UndoManag
   return proposalConflict && !otherConflict;
 }
 
+interface Span {
+  from: number;
+  to: number;
+}
+
+interface TextRun {
+  insert: unknown;
+  attributes?: Record<string, unknown>;
+}
+
+function restoredSpansOf(text: Y.XmlText, beforeState: ReadonlyMap<number, number>): Span[] {
+  const spans: Span[] = [];
+  let pos = 0;
+  for (let item = text._start; item !== null; item = item.right) {
+    if (item.deleted || !item.countable) continue;
+    const end = pos + item.length;
+    if (item.id.clock >= (beforeState.get(item.id.client) ?? 0)) {
+      const last = spans.at(-1);
+      if (last && last.to === pos) last.to = end;
+      else spans.push({ from: pos, to: end });
+    }
+    pos = end;
+  }
+  return spans;
+}
+
+const overlapsAny = (from: number, to: number, spans: readonly Span[]) =>
+  spans.some((span) => from < span.to && to > span.from);
+
+/**
+ * Strips any Proposal mark that leaked onto text restored by Undo/Redo when an outside Proposal
+ * formatted across the deleted gap, so a run never carries both `proposalInsert` and
+ * `proposalDelete`.
+ */
+function separateConflictingProposalMarks(
+  doc: Y.Doc,
+  touched: ReadonlyMap<Y.XmlText, readonly Span[]>,
+): void {
+  const pending: { text: Y.XmlText; at: number; length: number; cleared: Record<string, null> }[] =
+    [];
+  for (const [text, restored] of touched) {
+    if (text.doc !== doc || text._item?.deleted) continue;
+    const runs = text.toDelta() as TextRun[];
+    const parsed: {
+      at: number;
+      length: number;
+      ins: string[];
+      del: string[];
+    }[] = [];
+    let at = 0;
+    let anyConflict = false;
+    for (const run of runs) {
+      const length = typeof run.insert === "string" ? run.insert.length : 1;
+      const ins: string[] = [];
+      const del: string[] = [];
+      for (const [key, value] of Object.entries(run.attributes ?? {})) {
+        if (value == null) continue;
+        const mark = keyedMarkOf(key);
+        if (mark === PROPOSAL_INSERT_MARK) ins.push(key);
+        else if (mark === PROPOSAL_DELETE_MARK) del.push(key);
+      }
+      if (ins.length > 0 && del.length > 0) anyConflict = true;
+      parsed.push({ at, length, ins, del });
+      at += length;
+    }
+    if (!anyConflict) continue;
+    const preexisting = new Set<string>();
+    for (const run of parsed) {
+      if (overlapsAny(run.at, run.at + run.length, restored)) continue;
+      for (const key of run.ins) preexisting.add(key);
+      for (const key of run.del) preexisting.add(key);
+    }
+    for (const run of parsed) {
+      if (run.ins.length === 0 || run.del.length === 0) continue;
+      const insPre = run.ins.some((key) => preexisting.has(key));
+      const delPre = run.del.some((key) => preexisting.has(key));
+      const drop = insPre && !delPre ? run.ins : run.del;
+      const cleared: Record<string, null> = {};
+      for (const key of drop) cleared[key] = null;
+      pending.push({ text, at: run.at, length: run.length, cleared });
+    }
+  }
+  if (pending.length === 0) return;
+  doc.transact(() => {
+    for (const edit of pending) edit.text.format(edit.at, edit.length, edit.cleared);
+  }, "agent");
+}
+
 /** Lets a Note's Undo and Redo restore a Block or row's Proposal across a later agent Proposal. */
 export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
   const undo = manager.undo.bind(manager);
@@ -149,8 +243,15 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       manager.ignoreRemoteMapChanges = true;
     }
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
+    const touchedTexts = new Map<Y.XmlText, Span[]>();
     const onAfter = (tr: Y.Transaction) => {
       for (const target of tr.changed.keys()) {
+        if (target instanceof Y.XmlText) {
+          const spans = restoredSpansOf(target, tr.beforeState);
+          const prev = touchedTexts.get(target);
+          touchedTexts.set(target, prev ? [...prev, ...spans] : spans);
+          continue;
+        }
         if (!(target instanceof Y.XmlElement) || target.nodeName !== "table") continue;
         const rows = touched.get(target) ?? new Set<Y.XmlElement>();
         for (const child of target.toArray()) {
@@ -169,6 +270,7 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
+      if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };
   manager.undo = () => run(manager.undoStack, undo);
