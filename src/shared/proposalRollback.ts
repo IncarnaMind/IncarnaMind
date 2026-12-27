@@ -136,7 +136,6 @@ export function keepTypedColumns(
   readAttribute: (value: unknown) => ProposalAttribute | null,
   kept: Set<Y.XmlElement>,
   addOnly: ReadonlySet<string>,
-  ownMerged?: ReadonlySet<Y.XmlElement>,
 ): (ref: ProposalRef) => boolean {
   if (outcome !== "reject") return wanted;
   const added = (part: Y.XmlElement) => {
@@ -158,7 +157,7 @@ export function keepTypedColumns(
       .filter((cell): cell is Y.XmlElement => cell instanceof Y.XmlElement);
     for (const cell of newRow ? [] : cells) {
       const ref = added(cell);
-      if (!ref || ownMerged?.has(cell)) continue;
+      if (!ref) continue;
       const writing = writings.get(ref.request) ?? { rows: [], columns: [] };
       writing.columns.push(cell);
       refOf.set(cell, ref);

@@ -1,37 +1,12 @@
 import type * as Y from "yjs";
-import type { NodeJSON } from "../../shared/blockJson";
-import {
-  type CellSpanChange,
-  type TableColumnState,
-  tableColumnState,
-} from "../../shared/omittedColumns";
+import { type TableColumnState, tableColumnState } from "../../shared/omittedColumns";
 import { spanOf } from "../../shared/tableRows";
 import { PROPOSAL_ATTRIBUTE } from "../api";
 import { type Pendings, pendingOf, type ReviewReading } from "../mindText";
 import type { WordIds } from "./wordml";
-import { changedBy, type Review, type Tracking } from "./wordReview";
+import { changedBy, type Review } from "./wordReview";
 
-/** Merged cells spanning a shown suggested column, for `<w:tcPrChange>` in `document.ts` (#5192). */
-export const tableSpanChanges = new WeakMap<NodeJSON, CellSpanChange>();
-
-/** Synthetic placeholder cell nodes for staying rows beneath an omitted vertically-merged row. */
-export function placeholderCellNodes(
-  row: Y.XmlElement,
-  state: TableColumnState | undefined,
-): { col: number; node: NodeJSON }[] | null {
-  const list = state?.rowPlaceholders.get(row);
-  if (!list) return null;
-  return list.map((ph) => ({
-    col: ph.column,
-    node: {
-      type: ph.header ? "tableHeader" : "tableCell",
-      attrs: { colspan: ph.colspan, rowspan: ph.rowspan },
-      content: [{ type: "paragraph", attrs: {}, content: [] }],
-    },
-  }));
-}
-
-/** Table column/row state for `mindJson` when entering a `table` or `tableRow`. */
+/** Table column suggestion state for `mindJson` when entering a `table` or `tableRow`. */
 export function childTableState(
   element: Y.XmlElement,
   review: ReviewReading | undefined,
@@ -47,26 +22,21 @@ export function childTableState(
   return element.nodeName === "tableRow" ? state : undefined;
 }
 
-/** Finalizes a `mindJson` node's attributes for table column/row suggestion state. */
+/** Finalizes a `mindJson` node's attributes for table column suggestion state. */
 export function tableNodeAttrs(
   element: Y.XmlElement,
-  node: NodeJSON,
   hasOwnAttribute: boolean,
   rowChange: unknown,
   state: TableColumnState | undefined,
 ): Record<string, unknown> {
-  const spanChange = state?.spanChanges.get(element);
-  if (spanChange) tableSpanChanges.set(node, spanChange);
-  const kept = state?.keptMerged.has(element) === true;
+  const kept = state?.keptUserCells.has(element) === true;
   const inherited = state?.inherited.get(element);
   const attrs: Record<string, unknown> = { ...element.getAttributes() };
   if (kept) delete attrs[PROPOSAL_ATTRIBUTE];
   const cut = state?.narrowed.get(element);
-  const adjRowspan = state?.adjustedRowspan.get(element);
   return {
     ...attrs,
     ...(cut ? { colspan: spanOf(attrs.colspan) - cut } : {}),
-    ...(adjRowspan ? { rowspan: adjRowspan } : {}),
     ...(inherited
       ? { [PROPOSAL_ATTRIBUTE]: inherited }
       : !hasOwnAttribute && !kept && rowChange
@@ -96,16 +66,4 @@ export function cellChangeXml(review: Review, ids: WordIds, pending: Pendings | 
     xml += `<w:cellDel w:id="${ids.take("annotation")}"${changedBy(tracking)}/>`;
   }
   return xml;
-}
-
-/** `<w:tcPrChange>` recording a cell's earlier width and `gridSpan` before a merge or split. */
-export function cellPrChangeXml(
-  tracking: Tracking,
-  ids: WordIds,
-  oldWidth: number,
-  oldColspan: number,
-  extraTcPr = "",
-): string {
-  const span = oldColspan > 1 ? `<w:gridSpan w:val="${oldColspan}"/>` : "";
-  return `<w:tcPrChange w:id="${ids.take("annotation")}"${changedBy(tracking)}><w:tcPr><w:tcW w:w="${Math.max(1, oldWidth)}" w:type="dxa"/>${span}${extraTcPr}</w:tcPr></w:tcPrChange>`;
 }

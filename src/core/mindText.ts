@@ -395,8 +395,6 @@ export interface TableCell extends Pendings {
   content: Block[];
   /** Cell-level tracked change when different from its row's (column insertion/deletion, #5192). */
   cellChange?: Pendings;
-  /** Merged cell spanning a shown suggested column: its `gridSpan` change before `cut` (#5192). */
-  spanChange?: { pending: Pending; cut: number; direction: "insert" | "delete" };
 }
 
 /**
@@ -552,6 +550,8 @@ export interface ReadOptions {
   tableNote?(run: RetainedFigureAnalysis, table: Y.XmlElement): string | null;
   /** Set by the reader in an Answer from before AI text was marked, which is the AI's as a whole. */
   wholeAnswerAi?: boolean;
+  /** Omits `GENERATED_MARK` runs when keeping User words from an older mixed-merged suggested cell. */
+  omitGenerated?: boolean;
   /**
    * The words the mark where a figure couldn't be calculated reads as, in the language the figure
    * footnotes use (#2577). Absent: it is read as nothing.
@@ -929,7 +929,7 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
           options.wordLook,
           (part) =>
             !state.dropped.has(part) &&
-            (state.keptMerged.has(part) || changeOf(part, options) !== null),
+            (state.keptUserCells.has(part) || changeOf(part, options) !== null),
         ),
       ];
     }
@@ -981,7 +981,8 @@ function readTable(
   return readTableRows(table, state, {
     changeOf: (el) => changeOf(el, options),
     pendingOf: (value) => pendingOf(value, options.review),
-    readChildren: (cell) => readChildren(cell.toArray(), options),
+    readChildren: (cell, omitGenerated) =>
+      readChildren(cell.toArray(), omitGenerated ? { ...options, omitGenerated: true } : options),
     spreadRowCheck: (cells) => spreadRowCheck(cells.flatMap((cell) => textOfBlocks(cell.content))),
   });
 }
@@ -1333,6 +1334,7 @@ function readInline(
         if (insertion !== undefined && added !== "waiting" && added !== "applied") {
           continue;
         }
+        if (options.omitGenerated && GENERATED_MARK in attributes) continue;
         if (typeof run.insert === "string" && run.insert !== "") {
           const removed = changeReading(removal, options.review);
           if (removed === "applied") continue;

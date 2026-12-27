@@ -21,14 +21,17 @@ import {
   parseXml,
   type XmlElement,
 } from "../../src/core/documents/formats/xml";
+import { FORMULA_VERSION } from "../../src/shared/formula";
 import { pendingProposals, resolveProposals } from "../../src/shared/proposals";
 import { withProposalUndo } from "../../src/shared/proposalUndo";
 import { optionsWith } from "../helpers/agentChanges";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, readMind, resolveChanges, writeMind } from "../helpers/minds";
 import { packageFaults } from "../helpers/sentPackage";
+import { WordWalk } from "../helpers/sentWordWalk";
 import { paragraph, wordFile, table as wordTable } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
@@ -544,104 +547,80 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
     },
   );
 
-  test("2b. User merges horizontally across a suggested column in BOTH directions ([normal, suggested] and [suggested, normal])", async () => {
-    // Direction 1: [normal, suggested] -> colspan: 2 on normal cell (no proposal attr)
-    {
-      const ctx = await openNativeNote();
-      try {
-        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_DEPTH }]);
-        await ctx.client.settled();
+  test("2b. An older Note that already holds a merged [suggested, normal] cell keeps User words and omits AI words in every copy and on Reject", async () => {
+    const ctx = await openNativeNote();
+    try {
+      suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_MIDDLE_DEPTH }]);
+      await ctx.client.settled();
 
-        editMind(ctx.client, (blocks) =>
-          blocks.map((block) =>
-            block.type === "table"
-              ? {
-                  ...block,
-                  content: (block.content ?? []).map((row, r) =>
-                    r === 1
-                      ? {
-                          ...row,
-                          content: [
-                            (row.content ?? [])[0] as JSONContent,
-                            makeCell("1,200 9m", { colspan: 2 }),
-                          ],
-                        }
-                      : row,
-                  ),
-                }
-              : block,
-          ),
-        );
-        await ctx.client.settled();
+      // Simulate a Note already saved before mixed merges were refused: merge [suggested "9m", normal "1,200"]
+      // preserving the real GENERATED_MARK on "9m" and the User's plain "1,200".
+      editMind(ctx.client, (blocks) =>
+        blocks.map((block) =>
+          block.type === "table"
+            ? {
+                ...block,
+                content: (block.content ?? []).map((row, r) => {
+                  if (r !== 1) return row;
+                  const [first, suggested, normal] = row.content ?? [];
+                  if (!first || !suggested || !normal) throw new Error("Missing cells");
+                  return {
+                    ...row,
+                    content: [
+                      first,
+                      {
+                        ...suggested,
+                        attrs: { ...suggested.attrs, colspan: 2 },
+                        content: [...(suggested.content ?? []), ...(normal.content ?? [])],
+                      },
+                    ],
+                  };
+                }),
+              }
+            : block,
+        ),
+      );
+      await ctx.client.settled();
 
-        const { cleanXml, trackedXml, sharePage } = await exportAll(ctx.core, ctx.id);
-        expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
-        expect(htmlTableWidths(sharePage)).toEqual([2, 2, 2]);
-        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3]);
-        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
+      const { cleanXml, markdown, html, sharePage } = await exportAll(ctx.core, ctx.id);
+      expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
+      expect(htmlTableWidths(sharePage)).toEqual([2, 2, 2]);
+      expect({
+        cleanWordHasAi: cleanXml.includes("9m"),
+        markdownHasAi: markdown.includes("9m"),
+        shareHasAi: sharePage.includes("9m"),
+      }).toEqual({ cleanWordHasAi: false, markdownHasAi: false, shareHasAi: false });
+      expect({
+        cleanWordHasUser: cleanXml.includes("1,200"),
+        markdownHasUser: markdown.includes("1,200"),
+        htmlHasUser: html.includes("1,200"),
+        shareHasUser: sharePage.includes("1,200"),
+      }).toEqual({
+        cleanWordHasUser: true,
+        markdownHasUser: true,
+        htmlHasUser: true,
+        shareHasUser: true,
+      });
 
-        await resolveChanges(ctx.client, "reject");
-        const table = firstTableOf(ctx.client);
-        expect(noteTableWidths(table)).toEqual([2, 2, 2]);
-      } finally {
-        ctx.core.close();
-      }
-    }
-
-    // Direction 2: [suggested, normal] -> merged cell inherits proposal: insert + colspan: 2
-    {
-      const ctx = await openNativeNote();
-      try {
-        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_MIDDLE_DEPTH }]);
-        await ctx.client.settled();
-
-        editMind(ctx.client, (blocks) =>
-          blocks.map((block) =>
-            block.type === "table"
-              ? {
-                  ...block,
-                  content: (block.content ?? []).map((row, r) => {
-                    if (r !== 1) return row;
-                    const [c0, c1] = row.content ?? [];
-                    const inheritedProposal = c1?.attrs?.[PROPOSAL_ATTRIBUTE];
-                    return {
-                      ...row,
-                      content: [
-                        c0 as JSONContent,
-                        makeCell("9m 1,200", { colspan: 2, proposal: inheritedProposal }),
-                      ],
-                    };
-                  }),
-                }
-              : block,
-          ),
-        );
-        await ctx.client.settled();
-
-        const { cleanXml, trackedXml, sharePage } = await exportAll(ctx.core, ctx.id);
-        expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
-        expect(cleanXml).toContain("1,200");
-        expect(htmlTableWidths(sharePage)).toEqual([2, 2, 2]);
-        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3]);
-        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
-
-        await resolveChanges(ctx.client, "reject");
-        const table = firstTableOf(ctx.client);
-        expect(noteTableWidths(table)).toEqual([2, 2, 2]);
-        expect(JSON.stringify(table)).toContain("1,200");
-      } finally {
-        ctx.core.close();
-      }
+      await resolveChanges(ctx.client, "reject");
+      const table = firstTableOf(ctx.client);
+      const json = JSON.stringify(table);
+      expect(json).not.toContain("9m");
+      expect(json).toContain("1,200");
+      const widths = noteTableWidths(table);
+      expect(widths.every((w) => w === widths[0])).toBe(true);
+    } finally {
+      ctx.core.close();
     }
   });
 
-  test("2b-split. User splits a merged cell across a suggested column (and Undo)", async () => {
+  test("2b-split. User splits an ordinary merged cell beside a suggested column (and Undo)", async () => {
     const ctx = await openNativeNote();
     try {
       suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_DEPTH }]);
       await ctx.client.settled();
 
-      // Merge [Cost, Depth] in row 1 -> colspan: 2, then split back -> two cells (2nd cell has no proposal attr!)
+      // Merge ordinary cells [North, 1,200] -> colspan: 2 beside suggested Depth, then split back.
       editMind(ctx.client, (blocks) =>
         blocks.map((block) =>
           block.type === "table"
@@ -652,8 +631,8 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
                     ? {
                         ...row,
                         content: [
-                          (row.content ?? [])[0] as JSONContent,
-                          makeCell("1,200 9m", { colspan: 2 }),
+                          makeCell("North 1,200", { colspan: 2 }),
+                          (row.content ?? [])[2] as JSONContent,
                         ],
                       }
                     : row,
@@ -663,6 +642,11 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
         ),
       );
       await ctx.client.settled();
+      const mergedOut = await exportAll(ctx.core, ctx.id);
+      expect(wordTableView(mergedOut.cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
+      expect(wordTableView(mergedOut.trackedXml, () => "accept").widths).toEqual([3, 3, 3]);
+      expect(wordTableView(mergedOut.trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
+
       editMind(ctx.client, (blocks) =>
         blocks.map((block) =>
           block.type === "table"
@@ -673,9 +657,9 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
                     ? {
                         ...row,
                         content: [
-                          (row.content ?? [])[0] as JSONContent,
+                          makeCell("North"),
                           makeCell("1,200"),
-                          makeCell("9m"),
+                          (row.content ?? [])[1] as JSONContent,
                         ],
                       }
                     : row,
@@ -692,16 +676,12 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
       expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3]);
       expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
 
-      // Undo split restores the merged cell; second Undo restores the original 3-cell row.
       ctx.undo.undo();
       await ctx.client.settled();
-      const afterSplitUndo = await exportAll(ctx.core, ctx.id);
-      expect(wordTableView(afterSplitUndo.cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
-      expect(wordTableView(afterSplitUndo.trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
+      expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([3, 3, 3]);
       ctx.undo.undo();
       await ctx.client.settled();
-      const afterMergeUndo = firstTableOf(ctx.client);
-      expect(noteTableWidths(afterMergeUndo)).toEqual([3, 3, 3]);
+      expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([3, 3, 3]);
     } finally {
       ctx.core.close();
     }
@@ -751,96 +731,43 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
     }
   });
 
-  test("2d. Vertical merge (rowspan) across a suggested ROW (both [normal above, suggested below] and [suggested above, normal below])", async () => {
-    // [normal above (row 2), suggested below (row 3)]
-    {
-      const ctx = await openNativeNote();
-      try {
-        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_EAST_ROW }]);
-        await ctx.client.settled();
+  test("2d. Ordinary vertical merge (rowspan) in a table with an open suggested row", async () => {
+    const ctx = await openNativeNote();
+    try {
+      suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_EAST_ROW }]);
+      await ctx.client.settled();
 
-        editMind(ctx.client, (blocks) =>
-          blocks.map((block) =>
-            block.type === "table"
-              ? {
-                  ...block,
-                  content: (block.content ?? []).map((row, r) =>
-                    r === 2
-                      ? {
-                          ...row,
-                          content: (row.content ?? []).map((cell, c) =>
-                            c === 0 ? { ...cell, attrs: { ...cell.attrs, rowspan: 2 } } : cell,
-                          ),
-                        }
-                      : r === 3
-                        ? { ...row, content: (row.content ?? []).slice(1) }
-                        : row,
-                  ),
-                }
-              : block,
-          ),
-        );
-        await ctx.client.settled();
+      // Merge ordinary User rows [North (row 1), South (row 2)] col 0 vertically while East (row 3) waits.
+      editMind(ctx.client, (blocks) =>
+        blocks.map((block) =>
+          block.type === "table"
+            ? {
+                ...block,
+                content: (block.content ?? []).map((row, r) =>
+                  r === 1
+                    ? {
+                        ...row,
+                        content: (row.content ?? []).map((cell, c) =>
+                          c === 0 ? { ...cell, attrs: { ...cell.attrs, rowspan: 2 } } : cell,
+                        ),
+                      }
+                    : r === 2
+                      ? { ...row, content: (row.content ?? []).slice(1) }
+                      : row,
+                ),
+              }
+            : block,
+        ),
+      );
+      await ctx.client.settled();
 
-        const { cleanXml, sharePage, trackedXml } = await exportAll(ctx.core, ctx.id);
-        expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
-        expect(htmlTableWidths(sharePage)).toEqual([2, 2, 2]);
-        expect(sharePage).not.toContain('rowspan="2"');
-        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([2, 2, 2, 2]);
-        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
-      } finally {
-        ctx.core.close();
-      }
-    }
-
-    // [suggested above (row 1), normal below (row 2)]
-    {
-      const ctx = await openNativeNote();
-      try {
-        // Insert a suggested row between North and South, then merge col 0 of suggested row down into South.
-        const withMid = markdownOf([
-          ["Quay", "Cost"],
-          ["North", "1,200"],
-          ["Mid", "900"],
-          ["South", "800"],
-        ]);
-        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: withMid }]);
-        await ctx.client.settled();
-
-        editMind(ctx.client, (blocks) =>
-          blocks.map((block) =>
-            block.type === "table"
-              ? {
-                  ...block,
-                  content: (block.content ?? []).map((row, r) =>
-                    r === 2
-                      ? {
-                          ...row,
-                          content: (row.content ?? []).map((cell, c) =>
-                            c === 0 ? { ...cell, attrs: { ...cell.attrs, rowspan: 2 } } : cell,
-                          ),
-                        }
-                      : r === 3
-                        ? { ...row, content: (row.content ?? []).slice(1) }
-                        : row,
-                  ),
-                }
-              : block,
-          ),
-        );
-        await ctx.client.settled();
-
-        const { cleanXml, sharePage, trackedXml } = await exportAll(ctx.core, ctx.id);
-        // Clean copy omits suggested row 2, so South (row 3) must get its col 0 placeholder -> width 2, 800 stays in col 1!
-        const cleanView = wordTableView(cleanXml, () => "accept");
-        expect(cleanView.widths).toEqual([2, 2, 2]);
-        expect(cleanView.rows[2]).toEqual(["", "800"]);
-        expect(htmlTableWidths(sharePage)).toEqual([2, 2, 2]);
-        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([2, 2, 2, 2]);
-        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
-      } finally {
-        ctx.core.close();
-      }
+      const { cleanXml, sharePage, trackedXml } = await exportAll(ctx.core, ctx.id);
+      expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
+      expect(htmlTableWidths(sharePage)).toEqual([2, 2, 2]);
+      expect(wordTableView(trackedXml, () => "accept").widths).toEqual([2, 2, 2, 2]);
+      expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
+    } finally {
+      ctx.core.close();
     }
   });
 
@@ -1111,46 +1038,8 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
     }
   });
 
-  test("2i. Review edge cases: 2x2 merged cell across suggested column, User-added vertical span, merged cell across deleted column, and preserved imported cellDel", async () => {
-    // (i) colspan=2 + rowspan=2 spanning a suggested inserted column -> continuation row also gets tcPrChange
-    for (const kind of ["native", "imported"] as const) {
-      const ctx = kind === "native" ? await openNativeNote() : await openWordNote();
-      try {
-        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_DEPTH }]);
-        await ctx.client.settled();
-        editMind(ctx.client, (blocks) =>
-          blocks.map((block) =>
-            block.type === "table"
-              ? {
-                  ...block,
-                  content: [
-                    (block.content ?? [])[0] as JSONContent,
-                    {
-                      ...(block.content ?? [])[1],
-                      content: [
-                        ((block.content ?? [])[1]?.content ?? [])[0] as JSONContent,
-                        makeCell("1,200 9m", { colspan: 2, rowspan: 2 }),
-                      ],
-                    },
-                    {
-                      ...(block.content ?? [])[2],
-                      content: [((block.content ?? [])[2]?.content ?? [])[0] as JSONContent],
-                    },
-                  ],
-                }
-              : block,
-          ),
-        );
-        await ctx.client.settled();
-        const { trackedXml } = await exportAll(ctx.core, ctx.id);
-        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3]);
-        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
-      } finally {
-        ctx.core.close();
-      }
-    }
-
-    // (ii) Imported table + User adds a column vertically merged across two rows with trackChanges: true
+  test("2i. Review edge cases: User-added vertical span, User-deleted column with trackChanges, and preserved imported cellDel", async () => {
+    // (i) Imported table + User adds a column vertically merged across two rows with trackChanges: true
     {
       const ctx = await openWordNote();
       try {
@@ -1181,47 +1070,33 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
       }
     }
 
-    // (iii) Horizontal merge across an up-to-date suggested DELETED column -> Accept [2,2,2], Reject [3,3,3]
+    // (ii) Imported table + User accepts AI column deletion -> trackChanges: true restores it on Reject All
     {
-      const ctx = await openNativeNote([
+      const ctx = await openWordNote([
         ["Quay", "Cost", "Depth"],
-        ["North", "1,200", ""],
+        ["North", "1,200", "9m"],
         ["South", "800", "7m"],
       ]);
       try {
         suggest(ctx.client, [{ kind: "rewrite", at: 0, text: markdownOf(QUAYS) }]);
         await ctx.client.settled();
-        // Merge [Cost (normal), Depth (empty, deleted)] in row 1 (deletion target stays intact)
-        editMind(ctx.client, (blocks) =>
-          blocks.map((block) =>
-            block.type === "table"
-              ? {
-                  ...block,
-                  content: (block.content ?? []).map((row, r) =>
-                    r === 1
-                      ? {
-                          ...row,
-                          content: [
-                            (row.content ?? [])[0] as JSONContent,
-                            makeCell("1,200", { colspan: 2 }),
-                          ],
-                        }
-                      : row,
-                  ),
-                }
-              : block,
-          ),
-        );
-        await ctx.client.settled();
-        const { trackedXml } = await exportAll(ctx.core, ctx.id);
-        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([2, 2, 2]);
-        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([3, 3, 3]);
+        await resolveChanges(ctx.client, "accept");
+        const { trackedXml } = await exportAll(ctx.core, ctx.id, { trackChanges: true });
+        const accepted = wordTableView(trackedXml, () => "accept");
+        const rejected = wordTableView(trackedXml, () => "reject");
+        expect(accepted.widths).toEqual([2, 2, 2]);
+        expect(rejected.widths).toEqual([3, 3, 3]);
+        expect(rejected.rows).toEqual([
+          ["Quay", "Cost", "Depth"],
+          ["North", "1,200", "9m"],
+          ["South", "800", "7m"],
+        ]);
       } finally {
         ctx.core.close();
       }
     }
 
-    // (iv) Imported table with another person's w:cellDel survives rebuild when User adds a row
+    // (iii) Imported table with another person's w:cellDel survives rebuild when User adds a row
     {
       const core = startCore(await createTempDataFolder());
       await core.updateSettings({ user: { authorName: USER, language: "en" } });
@@ -1261,4 +1136,252 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
       }
     }
   });
+
+  test.each(["native", "imported"] as const)(
+    "3. A suggested row keeps the User's added column as the User's own cells (%s)",
+    async (kind) => {
+      const ctx = kind === "native" ? await openNativeNote() : await openWordNote();
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type !== "table"
+              ? block
+              : {
+                  ...block,
+                  content: (block.content ?? []).map((row, r) => ({
+                    ...row,
+                    content: [
+                      ...(row.content ?? []),
+                      makeCell(["Notes", "84,458", "35,262"][r] ?? "", {
+                        header: kind === "native" && r === 0,
+                      }),
+                    ],
+                  })),
+                },
+          ),
+        );
+        await ctx.client.settled();
+        suggest(ctx.client, [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: markdownOf([
+              ["Quay", "Cost", "Notes"],
+              ["North", "1,200", "84,458"],
+              ["South", "800", "35,262"],
+              ["East", "55", "90"],
+            ]),
+          },
+        ]);
+        await ctx.client.settled();
+
+        // In the Note: the User's rows and cells ("84,458", "35,262") carry no AI proposal mark.
+        const table = firstTableOf(ctx.client);
+        const userRows = (table.content ?? []).slice(0, 3);
+        const userJson = JSON.stringify(userRows);
+        expect(userJson).not.toMatch(/"proposal":\{|"proposalInsert"|"proposalDelete"|"generated"/);
+        expect(userJson).toContain("84,458");
+        expect(userJson).toContain("35,262");
+
+        // In the Word file: no AI <w:ins> or <w:del> wraps "84,458" or "35,262".
+        const { trackedXml } = await exportAll(ctx.core, ctx.id, {
+          trackChanges: kind === "imported",
+        });
+        const aiChanges = [
+          ...trackedXml.matchAll(
+            /<w:(?:ins|del)\b[^>]*w:author="([^"]*)"[^/>]*>(.*?)<\/w:(?:ins|del)>/gs,
+          ),
+        ].filter(([, author, words]) => author !== USER && /84,458|35,262/.test(words ?? ""));
+        expect(aiChanges).toEqual([]);
+      } finally {
+        ctx.core.close();
+      }
+    },
+  );
+
+  test("4. WordWalk.checkSums still reports a wrong SUM(ABOVE) when an unrelated cell holds a pending AI insertion", () => {
+    const sum =
+      "<w:p><w:r><w:instrText> =SUM(ABOVE) </w:instrText></w:r><w:r><w:t>11,111</w:t></w:r></w:p>";
+    const unrelated =
+      '<w:p><w:ins w:id="8" w:author="Codex" w:date="2026-01-02T00:00:00Z"><w:r><w:t>Note</w:t></w:r></w:ins></w:p>';
+    const xmlOf = (note: string) =>
+      unzip(
+        wordFile({
+          body: wordTable([
+            ["Item", "Amount"],
+            [note, "10,000"],
+            ["South", "20,000"],
+            ["Total", sum],
+          ]),
+        }),
+      )
+        .get("word/document.xml")
+        ?.toString("utf8") ?? "";
+    const clean = xmlOf("Note");
+    const withChange = xmlOf(unrelated);
+    const runner = new WordWalk(15400000) as unknown as {
+      original: Map<string, Buffer>;
+      checkSums(
+        parts: Map<string, Buffer>,
+        sent: { word: object },
+        say: (line: string) => void,
+      ): void;
+    };
+    runner.original = new Map([["word/document.xml", Buffer.from(clean)]]);
+    const faults = (xml: string) => {
+      const found: string[] = [];
+      runner.checkSums(new Map([["word/document.xml", Buffer.from(xml)]]), { word: {} }, (line) =>
+        found.push(line),
+      );
+      return found;
+    };
+    expect(faults(clean)).toContain("a sum of 10,000 + 20,000 says 11,111");
+    expect(faults(withChange)).toContain("a sum of 10,000 + 20,000 says 11,111");
+  });
+
+  test.each(["native", "imported"] as const)(
+    "5. Walled workbook figure in an open or pre-existing merged suggested cell stays withheld in every export (%s)",
+    async (kind) => {
+      const ctx = kind === "native" ? await openNativeNote() : await openWordNote();
+      const secret = "Confidential workbook clause 914";
+      try {
+        const source = await createSourceFolder();
+        const [document] = await addAndProcess(ctx.core, [
+          await writeSourceFile(source, "Private.txt", secret),
+        ]);
+        if (!document) throw new Error("Document missing");
+        const folder = await ctx.core.createLibraryGroup({ name: "Private", description: "" });
+        await ctx.core.updateLibraryGroup(folder.id, {
+          name: folder.name,
+          description: folder.description,
+          keepInside: true,
+        });
+        await ctx.core.assignDocumentGroup(document.id, folder.id);
+        const evidence = {
+          passageId: "p-secret",
+          documentId: document.id,
+          documentName: document.name,
+          contentHash: document.contentHash,
+          pageFrom: 1,
+          pageTo: 1,
+          location: { kind: "page", from: 1, to: 1 },
+          quote: secret,
+          check: "found",
+          checkReason: null,
+        };
+        const figure: JSONContent = {
+          type: "calculatedFigure",
+          attrs: {
+            id: "private-figure",
+            figure: {
+              label: "Clause",
+              formula: "",
+              inputs: [],
+              value: secret,
+              unit: { kind: "plain" },
+              approximate: false,
+              shown: secret,
+              show: { language: "en", as: null, decimals: null, scale: null },
+              literals: [],
+              engine: FORMULA_VERSION,
+              written: null,
+              workbook: {
+                cell: {
+                  sheet: "Sheet",
+                  ref: "A1",
+                  label: "Clause",
+                  formula: "",
+                  value: secret,
+                  input: null,
+                },
+                steps: [],
+                formulaCells: 0,
+                moreInputs: 0,
+                saved: secret,
+                savedShown: secret,
+                text: { value: secret, citation: evidence },
+                changes: [],
+                kept: [],
+                engine: 1,
+              },
+            },
+          },
+        };
+        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_MIDDLE_DEPTH }]);
+        await ctx.client.settled();
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type !== "table"
+              ? block
+              : {
+                  ...block,
+                  content: (block.content ?? []).map((row, r) =>
+                    r !== 1
+                      ? row
+                      : {
+                          ...row,
+                          content: (row.content ?? []).map((cell, c) =>
+                            c !== 1
+                              ? cell
+                              : { ...cell, content: [{ type: "paragraph", content: [figure] }] },
+                          ),
+                        },
+                  ),
+                },
+          ),
+        );
+        await ctx.client.settled();
+        const check = async (phase: string) => {
+          const formats: ExportMindOptions[] = [
+            { format: "docx", cleanCopy: true },
+            { format: "docx", trackChanges: true },
+            { format: "html" },
+            { format: "markdown" },
+            { format: "share-page" },
+          ];
+          for (const options of formats) {
+            const result = await ctx.core.exportMind(ctx.id, options);
+            const text =
+              options.format === "docx"
+                ? [...unzip(result.data).entries()]
+                    .filter(([name]) => name.endsWith(".xml") || name.endsWith(".rels"))
+                    .map(([, bytes]) => bytes.toString("utf8"))
+                    .join("\n")
+                : new TextDecoder().decode(result.data);
+            expect(text, `${phase} ${options.format}`).not.toContain(secret);
+          }
+        };
+        await check("unmerged");
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type !== "table"
+              ? block
+              : {
+                  ...block,
+                  content: (block.content ?? []).map((row, r) => {
+                    if (r !== 1) return row;
+                    const [first, suggested, normal] = row.content ?? [];
+                    if (!first || !suggested || !normal) throw new Error("Missing cells");
+                    return {
+                      ...row,
+                      content: [
+                        first,
+                        {
+                          ...suggested,
+                          attrs: { ...suggested.attrs, colspan: 2 },
+                          content: [...(suggested.content ?? []), ...(normal.content ?? [])],
+                        },
+                      ],
+                    };
+                  }),
+                },
+          ),
+        );
+        await ctx.client.settled();
+        await check("merged");
+      } finally {
+        ctx.core.close();
+      }
+    },
+  );
 });

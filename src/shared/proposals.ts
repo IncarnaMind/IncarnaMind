@@ -27,6 +27,7 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
+  type ProposalAttribute,
   type ProposalRef,
   type ProposalRequest,
   type RecordAiUseInput,
@@ -35,18 +36,8 @@ import { originOf, restoreOrigins } from "./blockOrigins";
 import { dropEmptied, LISTS } from "./emptiedLists";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
-import { type ColumnPlace, cellsInColumnsOf, type TableGrid } from "./omittedColumns";
 import { outsideAgentRequestOf } from "./outsideAgentRequest";
-import {
-  decidedWithinBlocks,
-  followsOf,
-  holdsContent,
-  isText,
-  readProposalAttribute,
-  readProposalRef,
-  staleWithinBlocks,
-  TEXT_BLOCKS,
-} from "./proposalChanges";
+import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
 import {
   deepestFirst,
   keepTypedColumns,
@@ -54,19 +45,29 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollback";
-import { spanOf } from "./tableRows";
-import { setTextOrigin } from "./textOrigins";
-
-export {
+import {
   type ColumnPlace,
   cellsInColumnsOf,
-  followsOf,
-  holdsContent,
-  readProposalAttribute,
-  readProposalRef,
+  layoutGrid,
+  spanOf,
   type TableGrid,
-  TEXT_BLOCKS,
-};
+} from "./tableRows";
+
+export { type ColumnPlace, cellsInColumnsOf, layoutGrid, type TableGrid };
+
+import { setTextOrigin } from "./textOrigins";
+
+export { followsOf };
+
+const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+/** The Proposal a mark's attributes name, or null for anything malformed. */
+export function readProposalRef(value: unknown): ProposalRef | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { id, request, target } = value as Record<string, unknown>;
+  if (!isText(id) || !isText(request)) return null;
+  return isText(target) ? { id, request, target } : { id, request };
+}
 
 /**
  * The hash a Proposal records of the text it changes (`ProposalRef.target`):
@@ -370,6 +371,29 @@ export function gridOf(table: Y.XmlElement): TableGrid {
   }));
 }
 
+/**
+ * Whether a Block holds anything the User put there: words, or an inline node, such as a
+ * calculated figure, of which a Proposal's target reads no text (#3958). Empty paragraphs hold
+ * nothing. The editor reads its own nodes the same way (`holdsContentOf`).
+ */
+export function holdsContent(element: Y.XmlElement): boolean {
+  return element
+    .toArray()
+    .some((child) =>
+      child instanceof Y.XmlText
+        ? child.length > 0
+        : child instanceof Y.XmlElement &&
+          (TEXT_BLOCKS.has(element.nodeName) || holdsContent(child)),
+    );
+}
+
+/** A node's `proposal` attribute, or null for none or anything malformed. */
+export function readProposalAttribute(value: unknown): ProposalAttribute | null {
+  const ref = readProposalRef(value);
+  const kind = ref && (value as Record<string, unknown>).kind;
+  return ref && (kind === "insert" || kind === "delete") ? { ...ref, kind } : null;
+}
+
 /** What resolving a Proposal did, for the record of AI use (#292). */
 export interface ResolvedProposal extends ProposalRef {
   /** How much text it added that stays (an inline node counts as one): none once rejected. */
@@ -507,26 +531,8 @@ function resolveExactly(
   const items = new Set<Y.XmlElement>();
   const kept = new Set<Y.XmlElement>();
   const addOnly = addOnlyTargets();
-  const fitted = (table: Y.XmlElement) => {
-    const rows = elementsOf(table);
-    const ownMerged = new Set<Y.XmlElement>();
-    for (const place of cellsInColumnsOf(gridOf(table)).places) {
-      if (!place.ownMerged || !place.keepsNormal) continue;
-      const row = rows[place.row];
-      const cell = row ? elementsOf(row)[place.cell] : undefined;
-      if (cell) ownMerged.add(cell);
-    }
-    return keepTypedColumns(
-      table,
-      staged,
-      outcome,
-      wanted,
-      readProposalAttribute,
-      kept,
-      addOnly,
-      ownMerged,
-    );
-  };
+  const fitted = (table: Y.XmlElement) =>
+    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept, addOnly);
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
     resolveProposalText(
       text,
@@ -692,23 +698,18 @@ function refitRows(
   outcome: "accept" | "reject",
 ): void {
   const rows = elementsOf(table);
-  const out = new Map<number, Map<number, { within: (number | null)[]; ownMerged: boolean }>>();
+  const out = new Map<number, Map<number, (number | null)[]>>();
   for (const place of cellsInColumnsOf(gridOf(table)).places) {
     if (place.on !== outcome || !wanted(place.ref)) continue;
-    const row =
-      out.get(place.row) ?? new Map<number, { within: (number | null)[]; ownMerged: boolean }>();
-    const prev = row.get(place.cell) ?? { within: [], ownMerged: false };
-    row.set(place.cell, {
-      within: [...prev.within, place.within],
-      ownMerged: prev.ownMerged || place.ownMerged === true,
-    });
+    const row = out.get(place.row) ?? new Map<number, (number | null)[]>();
+    row.set(place.cell, [...(row.get(place.cell) ?? []), place.within]);
     out.set(place.row, row);
   }
   for (const [at, places] of out) {
     const row = rows[at];
     if (!row) continue;
     const cells = elementsOf(row);
-    for (const [place, { within, ownMerged }] of [...places].sort(([a], [b]) => b - a)) {
+    for (const [place, within] of [...places].sort(([a], [b]) => b - a)) {
       const cell = cells[place];
       if (!cell) continue;
       const span = spanOf(cell.getAttribute("colspan")) - within.length;
@@ -725,7 +726,6 @@ function refitRows(
       const attributes = cell as unknown as Y.XmlElement<Record<string, number | number[] | null>>;
       attributes.setAttribute("colspan", span);
       attributes.setAttribute("colwidth", kept?.some((width) => width > 0) ? kept : null);
-      if (ownMerged) cell.removeAttribute(PROPOSAL_ATTRIBUTE);
     }
   }
 }
@@ -899,6 +899,8 @@ export function waitingChanges(
 ): number {
   return pendingProposals(blocks).filter(belongs).length;
 }
+
+export const TEXT_BLOCKS: ReadonlySet<string> = new Set(["paragraph", "heading"]);
 
 /** A paragraph or heading with nothing in it: an empty line, which no count takes for a paragraph. */
 export const isEmptyLine = (element: Y.XmlElement): boolean =>

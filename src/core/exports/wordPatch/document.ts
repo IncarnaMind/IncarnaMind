@@ -67,13 +67,14 @@ import { baseBlockMathTokens, MathCatalog } from "./math";
 import { type Counterpart, counterpartsOf, nodePendings } from "./mind";
 import {
   baseCellOrigins,
-  type CellOrigin,
   type CellTrackingContext,
   continuedSlotXml,
+  deletedColumnsAt,
+  gridXmlWithDeleted,
   hasCellLevelTableChanges,
-  mergedCellGroups,
   rebuiltCellProperties,
   rebuiltTableGrid,
+  removedBaseColumns,
   userAddedColumns,
 } from "./tableChanges";
 import { bookmarkParagraph } from "./toc";
@@ -1337,7 +1338,7 @@ export class DocumentPatch {
     const text = this.text;
     const tblPr = child(element, "w:tblPr");
     const rows = counterpart.node.content ?? [];
-    const { layout, nodeOf, columnWidths, gridXml, explicitWidths } = rebuiltTableGrid(
+    const { layout, nodeOf, columnWidths, baseWidths, gridXml, explicitWidths } = rebuiltTableGrid(
       text,
       element,
       rows,
@@ -1394,14 +1395,35 @@ export class DocumentPatch {
       return removed;
     };
     const userInsert = this.input.review.user("insert");
+    const userDelete = this.input.review.user("delete");
     const addedCols = userInsert
       ? userAddedColumns(layout.rows, rowOrigins, nodeOf, (node) => originOf(node) !== null)
       : new Set<number>();
+    const removedCols = userDelete
+      ? removedBaseColumns(
+          baseRows,
+          rows,
+          rowOrigins,
+          originOf,
+          this.input.base.origins,
+          baseWidths,
+          columnWidths[0] ?? 1440,
+          layout.columns,
+        )
+      : [];
+    const removeCell = (tc: XmlElement, node: NodeJSON) =>
+      this.removedCopy(
+        tc,
+        counterpartsOf(node.content ?? [], this.baseKey).flatMap((inner) => this.sourcesIn(inner)),
+        false,
+      );
+    const deletedAt = (tr: XmlElement | null, at: number) =>
+      deletedColumnsAt(removedCols, tr, at, userDelete, this.input.ids, removeCell);
 
     let xml =
       openTag(text, element) +
       rebuiltTableProperties(text, tblPr, columnWidths, explicitWidths) +
-      gridXml;
+      (removedCols.length > 0 ? gridXmlWithDeleted(columnWidths, removedCols) : gridXml);
     xml += this.keptBetween(element);
     layout.rows.forEach((slots, r) => {
       const row = rows[r] as NodeJSON;
@@ -1422,6 +1444,7 @@ export class DocumentPatch {
       let column = 0;
       for (const slot of slots) {
         const col = column;
+        rowXml += deletedAt(tr, col);
         const colspan = slot.cell?.colspan ?? 1;
         const width = columnWidths
           .slice(column, column + colspan)
@@ -1457,9 +1480,9 @@ export class DocumentPatch {
         if (fresh) used.add(fresh.tc);
         if (origin) cellChain = chainOf(origin.tc, origin.tr);
         rowXml +=
-          cellWrappers.to(cellChain) +
-          this.rebuiltCell(node, fresh, slot.cell, width, cellCtx, baseCells, used);
+          cellWrappers.to(cellChain) + this.rebuiltCell(node, fresh, slot.cell, width, cellCtx);
       }
+      rowXml += deletedAt(tr, column);
       const whole = `${rowXml}${cellWrappers.to([])}</w:tr>`;
       const changed = this.input.review.waiting(whole, rowPending);
       xml +=
@@ -1477,8 +1500,6 @@ export class DocumentPatch {
     shape: TableCell,
     width: number,
     tracking: CellTrackingContext,
-    baseCells: ReadonlyMap<string, CellOrigin>,
-    used: Set<XmlElement>,
   ): string {
     const text = this.text;
     const { tcPrXml, wrapUserBody } = rebuiltCellProperties(
@@ -1489,9 +1510,10 @@ export class DocumentPatch {
       width,
       tracking,
     );
-    const patchBody = (source: { tc: XmlElement; node: NodeJSON }, slice: NodeJSON) => {
-      const { tc } = source;
-      const splices = this.cell(tc, source.node, slice);
+    let content: string;
+    if (origin) {
+      const { tc } = origin;
+      const splices = this.cell(tc, origin.node, node);
       const start = startOf(tc);
       const patched = applySplices(
         sliceOf(text, tc),
@@ -1499,20 +1521,7 @@ export class DocumentPatch {
       );
       const own = child(tc, "w:tcPr");
       const from = (own ? endOf(own) : (tc.openEnd ?? start)) - start;
-      return selfClosing(tc) ? "" : patched.slice(from, patched.length - closeTag(tc).length);
-    };
-    let content: string;
-    if (origin) {
-      const groups = mergedCellGroups(
-        node.content ?? [],
-        origin,
-        (item) => this.currentOf([item]).find((each) => each.key)?.key ?? null,
-        baseCells,
-        used,
-      );
-      content = groups
-        .map((group) => patchBody(group.source, { ...node, content: group.items }))
-        .join("");
+      content = selfClosing(tc) ? "" : patched.slice(from, patched.length - closeTag(tc).length);
     } else {
       content = this.currentOf(node.content ?? [])
         .map((counterpart) =>

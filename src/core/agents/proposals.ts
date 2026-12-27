@@ -1311,13 +1311,18 @@ function namedTable(
       const names: string[] = [];
       const parts: string[] = [];
       for (const { element } of textBlocksOf(cell)) {
-        const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-        const paragraph = typeof id === "string" ? byId.get(id) : undefined;
-        if (!paragraph) continue;
-        lines.push(line(paragraph));
-        at.push(placeOf.get(paragraph) ?? -1);
-        names.push(paragraph.name);
-        parts.push(escapeTableCell(paragraph.yours === "removed" ? "" : paragraph.text));
+        const paragraph = byId.get(String(element.getAttribute(BLOCK_ID_ATTRIBUTE) ?? ""));
+        if (paragraph) {
+          lines.push(line(paragraph));
+          at.push(placeOf.get(paragraph) ?? -1);
+          names.push(paragraph.name);
+          parts.push(escapeTableCell(paragraph.yours === "removed" ? "" : paragraph.text));
+          continue;
+        }
+        const added = addingProposal(element);
+        if ((added && !matchesOwnProposal(added, own)) || takenOutBy(element, own)) continue;
+        const escaped = escapeTableCell(escapeOpening(heldWords(element)).trim());
+        if (escaped) for (const target of [lines, parts]) target.push(escaped);
       }
       cells.push(escapeTableCell(lines.join(" ")));
       read.push({ index: cellIndex, shown: readWords(parts), at, names, parts });

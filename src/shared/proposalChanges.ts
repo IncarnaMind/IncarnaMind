@@ -1,41 +1,5 @@
 import * as Y from "yjs";
-import { PROPOSAL_ATTRIBUTE, type ProposalAttribute, type ProposalRef } from "../core/api";
-
-export const isText = (value: unknown): value is string =>
-  typeof value === "string" && value !== "";
-
-/** The Proposal a mark's attributes name, or null for anything malformed. */
-export function readProposalRef(value: unknown): ProposalRef | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { id, request, target } = value as Record<string, unknown>;
-  if (!isText(id) || !isText(request)) return null;
-  return isText(target) ? { id, request, target } : { id, request };
-}
-
-/** A node's `proposal` attribute, or null for none or anything malformed. */
-export function readProposalAttribute(value: unknown): ProposalAttribute | null {
-  const ref = readProposalRef(value);
-  const kind = ref && (value as Record<string, unknown>).kind;
-  return ref && (kind === "insert" || kind === "delete") ? { ...ref, kind } : null;
-}
-
-export const TEXT_BLOCKS: ReadonlySet<string> = new Set(["paragraph", "heading"]);
-
-/**
- * Whether a Block holds anything the User put there: words, or an inline node, such as a
- * calculated figure, of which a Proposal's target reads no text (#3958). Empty paragraphs hold
- * nothing. The editor reads its own nodes the same way (`holdsContentOf`).
- */
-export function holdsContent(element: Y.XmlElement): boolean {
-  return element
-    .toArray()
-    .some((child) =>
-      child instanceof Y.XmlText
-        ? child.length > 0
-        : child instanceof Y.XmlElement &&
-          (TEXT_BLOCKS.has(element.nodeName) || holdsContent(child)),
-    );
-}
+import { PROPOSAL_ATTRIBUTE } from "../core/api";
 
 /** The Proposals a Proposal's attribute says it follows (`ProposalAttribute.follows`). */
 export function followsOf(value: unknown): string[] {

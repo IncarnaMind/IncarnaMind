@@ -15,7 +15,7 @@ import { readTextColor, readTextFont, readTextSize } from "../../../shared/parag
 import { readProposalAttribute, readProposalRef, TABLE_PARTS } from "../../../shared/proposals";
 import { readWordAtom } from "../../../shared/wordFiles";
 import { marksOfRun } from "../../answers/blocks";
-import { childTableState, placeholderCellNodes, tableNodeAttrs } from "../wordTableChanges";
+import { childTableState, tableNodeAttrs } from "../wordTableChanges";
 import { type ListPlace, listPlaceOf } from "./lists";
 
 export type { ListPlace };
@@ -23,6 +23,7 @@ export type { ListPlace };
 import {
   ANSWER_BLOCK,
   COMMENT_MARK,
+  GENERATED_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
@@ -194,17 +195,18 @@ export function mindJson(
   review?: ReviewReading,
   rowChange?: unknown,
   state?: TableColumnState,
+  omitGenerated = false,
 ): NodeJSON | null {
   if (state?.dropped.has(element)) return null;
-  const kept = state?.keptMerged.has(element) === true;
+  const kept = state?.keptUserCells.has(element) === true;
   const own = kept
     ? undefined
     : (state?.inherited.get(element) ?? element.getAttribute(PROPOSAL_ATTRIBUTE));
   const attribute = readProposalAttribute(own);
   if (attribute?.kind === "insert" && !pendingOf(attribute, review)) return null;
   const childState = childTableState(element, review, state);
+  const childOmit = omitGenerated || kept;
   const content: NodeJSON[] = [];
-  const placedCells = element.nodeName === "tableRow" ? placeholderCellNodes(element, state) : null;
   for (const child of element.toArray()) {
     if (child instanceof Y.XmlText) {
       for (const run of child.toDelta() as {
@@ -214,6 +216,7 @@ export function mindJson(
         const attributes = run.attributes ?? {};
         const added = markValueOf(PROPOSAL_INSERT_MARK, attributes);
         if (added !== undefined && !pendingOf(added, review)) continue;
+        if (childOmit && GENERATED_MARK in attributes) continue;
         if (typeof run.insert !== "string" || run.insert === "") continue;
         const marks: MarkJSON[] = marksOfRun(attributes);
         // An outside agent's inert brackets read as written in the file (#352).
@@ -225,18 +228,23 @@ export function mindJson(
       }
     } else if (child instanceof Y.XmlElement) {
       const inRow = TABLE_PARTS.has(element.nodeName);
-      const node = mindJson(child, elements, review, inRow ? (own ?? rowChange) : null, childState);
-      if (node) {
-        if (placedCells)
-          placedCells.push({ col: state?.cellColumn.get(child) ?? placedCells.length, node });
-        else content.push(node);
-      }
+      const node = mindJson(
+        child,
+        elements,
+        review,
+        inRow ? (own ?? rowChange) : null,
+        childState,
+        childOmit,
+      );
+      if (node) content.push(node);
     }
   }
-  if (placedCells)
-    content.push(...placedCells.sort((a, b) => a.col - b.col).map((entry) => entry.node));
-  const node: NodeJSON = { type: element.nodeName, attrs: {}, content };
-  node.attrs = tableNodeAttrs(element, node, attribute !== null, rowChange, state);
+  const finalContent =
+    kept && content.some((child) => child.type !== "paragraph" || (child.content?.length ?? 0) > 0)
+      ? content.filter((child) => child.type !== "paragraph" || (child.content?.length ?? 0) > 0)
+      : content;
+  const node: NodeJSON = { type: element.nodeName, attrs: {}, content: finalContent };
+  node.attrs = tableNodeAttrs(element, attribute !== null, rowChange, state);
   elements.set(node, element);
   return node;
 }

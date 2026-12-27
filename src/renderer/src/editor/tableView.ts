@@ -1,10 +1,13 @@
 import { mergeAttributes } from "@tiptap/core";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { TableMap } from "@tiptap/pm/tables";
+import type { EditorState } from "@tiptap/pm/state";
+import { CellSelection, mergeCells, splitCell, TableMap } from "@tiptap/pm/tables";
 import type { EditorView, NodeView, ViewMutationRecord } from "@tiptap/pm/view";
-import { WORD_LOOK_ATTRIBUTE } from "../../../core/api";
+import { PROPOSAL_ATTRIBUTE, WORD_LOOK_ATTRIBUTE } from "../../../core/api";
+import type { MessageKey } from "../../../shared/i18n";
 import { roundPx } from "../../../shared/lengthUnits";
+import { readProposalAttribute } from "../../../shared/proposals";
 
 function parseFloatColwidth(element: HTMLElement): number[] | null {
   const attr = element.getAttribute("colwidth");
@@ -192,7 +195,56 @@ export class ResizableTableView implements NodeView {
   }
 }
 
+/**
+ * Reason Merge cells is unavailable for the current selection, or null when allowed: every
+ * selected cell must be of one kind (all the User's, or all of the same pending suggestion).
+ */
+const proposalKey = (node: ProseMirrorNode) => {
+  const ref = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
+  return ref ? `${ref.id}:${ref.kind}` : "";
+};
+
+export function mergeCellsReason(state: EditorState): MessageKey | null {
+  const { selection } = state;
+  if (!(selection instanceof CellSelection)) return null;
+  const $cell = selection.$anchorCell;
+  let depth = $cell.depth;
+  while (depth > 0 && $cell.node(depth).type.name !== "table") depth--;
+  const table = depth > 0 ? $cell.node(depth) : null;
+  const map = table ? TableMap.get(table) : null;
+  const start = table ? $cell.start(depth) : 0;
+  const colRef = new Map<number, string>();
+  if (table && map) {
+    for (const pos of new Set(map.map)) {
+      const cell = table.nodeAt(pos);
+      const key = cell && Number(cell.attrs.colspan ?? 1) === 1 ? proposalKey(cell) : "";
+      if (key) colRef.set(map.findCell(pos).left, key);
+    }
+  }
+  const kinds = new Set<string>();
+  selection.forEachCell((cell, pos) => {
+    const colKey =
+      proposalKey(cell) || (map ? (colRef.get(map.findCell(pos - start).left) ?? "") : "");
+    kinds.add(`${colKey}|${proposalKey(state.doc.resolve(pos).parent)}`);
+  });
+  return kinds.size > 1 ? "edit.problem.has-proposals" : null;
+}
+
 export const ResizableTable = Table.extend({
+  addCommands() {
+    return {
+      ...this.parent?.(),
+      mergeCells:
+        () =>
+        ({ state, dispatch }) =>
+          mergeCellsReason(state) === null && mergeCells(state, dispatch),
+      mergeOrSplit:
+        () =>
+        ({ state, dispatch }) =>
+          (mergeCellsReason(state) === null && mergeCells(state, dispatch)) ||
+          splitCell(state, dispatch),
+    };
+  },
   addAttributes() {
     return {
       ...this.parent?.(),

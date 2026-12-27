@@ -230,12 +230,7 @@ export interface WordCase {
   faults: string[];
 }
 
-const EXTRA_TABLE_ACTS = new Set([
-  "a row added",
-  "a column added",
-  "a cell merged",
-  "a column suggested",
-]);
+const EXTRA_TABLE_ACTS = new Set(["a row added", "a column added", "a column suggested"]);
 
 export class WordWalk {
   readonly steps: string[] = [];
@@ -406,7 +401,18 @@ export class WordWalk {
     "a row taken out": () =>
       this.edit((blocks) => {
         const table = blocks.find((each) => each.type === "table");
-        if ((table?.content?.length ?? 0) > 2) table?.content?.pop();
+        const rows = table?.content;
+        if (!rows || rows.length <= 2) return;
+        const removed = rows.length - 1;
+        rows.pop();
+        for (const [r, row] of rows.entries()) {
+          for (const cell of row.content ?? []) {
+            const down = Number(cell.attrs?.rowspan) || 1;
+            if (r + down > removed) {
+              cell.attrs = { ...cell.attrs, rowspan: Math.max(1, removed - r) };
+            }
+          }
+        }
       }),
     "a row added": () =>
       this.edit((blocks) => {
@@ -454,37 +460,6 @@ export class WordWalk {
             },
           ];
         }
-      }),
-    "a cell merged": () =>
-      this.edit((blocks) => {
-        const table = blocks.find((each) => each.type === "table");
-        const candidates = (table?.content ?? []).flatMap((row) => {
-          const cells = row.content ?? [];
-          const pairs: { row: JSONContent; at: number }[] = [];
-          for (let c = 0; c < cells.length - 1; c++) {
-            const a = cells[c];
-            const b = cells[c + 1];
-            if (!a || !b) continue;
-            if ((Number(a.attrs?.rowspan) || 1) !== 1 || (Number(b.attrs?.rowspan) || 1) !== 1)
-              continue;
-            if (JSON.stringify([a, b]).includes('"wordAtom"')) continue;
-            pairs.push({ row, at: c });
-          }
-          return pairs;
-        });
-        const picked = this.rng.pick(candidates);
-        if (!picked?.row.content) return;
-        const a = picked.row.content[picked.at] as JSONContent;
-        const b = picked.row.content[picked.at + 1] as JSONContent;
-        const merged: JSONContent = {
-          ...a,
-          attrs: {
-            ...a.attrs,
-            colspan: (Number(a.attrs?.colspan) || 1) + (Number(b.attrs?.colspan) || 1),
-          },
-          content: [...(a.content ?? []), ...(b.content ?? [])],
-        };
-        picked.row.content.splice(picked.at, 2, merged);
       }),
     "a suggestion": () => this.suggest(this.rng.pick(["rewrite", "add", "remove"])),
     "a row suggested": () => this.suggestRow(),
@@ -898,9 +873,22 @@ export class WordWalk {
       if (!sumEntry || this.askedToUpdate) continue;
       const [sumCol, { text: result }] = sumEntry;
       const above = rowMaps.slice(1, -1).map((byCol) => byCol.get(sumCol)?.text ?? "");
-      const waits = [...descendants(table, "w:ins"), ...descendants(table, "w:del")].some(
-        (each) => each.attrs["w:author"] !== USER,
-      );
+      const hasAiChange = (el: XmlElement, names: readonly string[]) =>
+        names.some((name) => descendants(el, name).some((each) => each.attrs["w:author"] !== USER));
+      const sumCells = [
+        sumEntry[1].tc,
+        ...rowMaps.slice(1, -1).flatMap((byCol) => {
+          const entry = byCol.get(sumCol);
+          return entry ? [entry.tc] : [];
+        }),
+      ];
+      const waits =
+        hasAiChange(table, ["w:cellIns", "w:cellDel", "w:tcPrChange"]) ||
+        trs.slice(1).some((tr) => {
+          const trPr = child(tr, "w:trPr");
+          return trPr !== undefined && hasAiChange(trPr, ["w:ins", "w:del"]);
+        }) ||
+        sumCells.some((tc) => hasAiChange(tc, ["w:ins", "w:del"]));
       if (waits || above.some((each) => Number.isNaN(amountOf(each))) || told.includes(result))
         continue;
       const sum = above.reduce((total, each) => total + amountOf(each), 0);
