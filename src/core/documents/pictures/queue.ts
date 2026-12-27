@@ -23,6 +23,8 @@ export interface PictureQueueOptions {
   stillReading(): string[];
   password(documentId: string): Promise<string | undefined>;
   onlineOnly(path: string): Promise<boolean>;
+  /** A file couldn't be opened right now (held or refused): let the Library watch for its release. */
+  onHeld?: (path: string) => void;
   /** A Document has words of its pictures now, in Passages of their own. */
   added(documentId: string): void;
   log: Logger;
@@ -31,13 +33,16 @@ export interface PictureQueueOptions {
 
 /**
  * `failed`: its pictures couldn't be looked for to the end. `changed`: its file is another version.
- * `gone`: it was removed, or is being read again.
+ * `held`: its file is locked or refused right now. `gone`: it was removed, or is being read again.
  */
-type Outcome = "read" | "failed" | "changed" | "gone" | "no-reader" | "closed";
+type Outcome = "read" | "failed" | "changed" | "held" | "gone" | "no-reader" | "closed";
 
 export function createPictureQueue(options: PictureQueueOptions) {
   const { store, textRecognition, log } = options;
+  /** Documents paused for this session because their file was held, online-only, or changed. */
   const skipped = new Set<string>();
+  /** Documents whose picture worker failed or crashed in this session: wait for next start or reread. */
+  const failedInRun = new Set<string>();
   let running = false;
   let closed = false;
   /** The Document at hand. After a refused write, the one to be left as it was before. */
@@ -93,7 +98,7 @@ export function createPictureQueue(options: PictureQueueOptions) {
         const next = await finder.next();
         if (closed) return "closed";
         if ("looking" in next) continue;
-        if ("end" in next && next.end === "changed") return "changed";
+        if ("end" in next && (next.end === "changed" || next.end === "held")) return next.end;
         if ("error" in next || "end" in next) {
           if ("error" in next) log.warn("documents.picturesNotFound", { documentId: id });
           if (!storeUnit()) return "gone";
@@ -143,7 +148,11 @@ export function createPictureQueue(options: PictureQueueOptions) {
     if (current) store.stop(current);
     current = null;
     while (await quiet()) {
-      const document = store.next(textRecognition.reader, [...skipped, ...options.stillReading()]);
+      const document = store.next(textRecognition.reader, [
+        ...skipped,
+        ...failedInRun,
+        ...options.stillReading(),
+      ]);
       if (!document) return;
       if (await options.onlineOnly(document.path)) {
         skipped.add(document.id);
@@ -162,7 +171,7 @@ export function createPictureQueue(options: PictureQueueOptions) {
         options.reportError(error);
         dropFinder();
         store.lose(document);
-        skipped.add(document.id);
+        failedInRun.add(document.id);
         current = null;
         continue;
       }
@@ -172,7 +181,11 @@ export function createPictureQueue(options: PictureQueueOptions) {
       else store.stop(document);
       current = null;
       rest.written();
-      if (outcome === "changed" || outcome === "failed") skipped.add(document.id);
+      if (outcome === "failed") failedInRun.add(document.id);
+      else if (outcome === "changed" || outcome === "held") {
+        skipped.add(document.id);
+        if (outcome === "held") options.onHeld?.(document.path);
+      }
       if (outcome === "no-reader") return;
     }
   }
@@ -185,7 +198,15 @@ export function createPictureQueue(options: PictureQueueOptions) {
       .catch((error: unknown) => {
         options.reportError(error);
         if (closed || !isRefusedWrite(error)) return;
-        if (current) store.lose(current);
+        const active = current;
+        if (active) {
+          try {
+            store.stop(active);
+            current = null;
+          } catch {
+            store.lose(active);
+          }
+        }
         rest.begin();
       })
       .finally(() => {
@@ -196,9 +217,15 @@ export function createPictureQueue(options: PictureQueueOptions) {
 
   return {
     wake,
-    /** A Document's file was read again, so its pictures can be too. */
+    /** Clears transient skips (held, online-only, changed) and wakes, e.g. on wake or reconcile. */
+    awake(): void {
+      skipped.clear();
+      wake();
+    },
+    /** A Document's file was read again or became available, so its pictures can be read too. */
     again(documentId: string): void {
       skipped.delete(documentId);
+      failedInRun.delete(documentId);
     },
     close(): void {
       closed = true;

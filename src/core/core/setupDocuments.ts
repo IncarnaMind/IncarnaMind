@@ -187,6 +187,8 @@ export function setupDocuments(ctx: Stage3) {
       drawPdf: async (documentId, file, contentHash, pages, signal) =>
         documentCitedPages(file, contentHash, pages, signal, await pdfPasswords.of(documentId)),
       capturePage: adapters.capturePage,
+      onSaved: (saved) => events.emit("citedPage.saved", saved),
+      onFileHeld: (path) => documents.checkFile(path),
       log: adapters.log ?? silentLogger,
     });
     // Old versions' text, the text kept of unlinked Documents, and the cited pages, that no

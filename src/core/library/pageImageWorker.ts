@@ -11,6 +11,17 @@ const { file, contentHash, pages, password } = workerData as {
 };
 void drawPdfPages(file, contentHash, pages, password).then(
   (page) => parentPort?.postMessage({ page }),
-  (error) =>
-    parentPort?.postMessage({ error: error instanceof Error ? error.message : String(error) }),
+  (error: unknown) => {
+    const code =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      typeof error.code === "string"
+        ? error.code
+        : undefined;
+    parentPort?.postMessage({
+      error: error instanceof Error ? error.message : String(error),
+      ...(code && { code }),
+    });
+  },
 );
