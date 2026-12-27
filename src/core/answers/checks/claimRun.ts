@@ -92,7 +92,11 @@ export function wrapClaimCheck(
     result = withoutWalledCitation(result, hidden ? (deps.walledFolderName(hidden) ?? "") : null);
     const mayRestate = () => {
       const note = deps.refreshNote?.(current);
-      return !scopeNarrowed(deps, current) && (!note || !noteRequestChanged(current, note));
+      return (
+        !scopeNarrowed(deps, current) &&
+        hiddenOf(current) === hidden &&
+        (!note || !noteRequestChanged(current, note))
+      );
     };
     const model = guardedCheckModel(request.model.model, () => {
       if (!mayRestate()) throw new Error("A Document is no longer available to this check.");

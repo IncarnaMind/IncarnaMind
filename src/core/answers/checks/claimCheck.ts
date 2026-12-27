@@ -104,6 +104,8 @@ export interface CheckedCitation {
   quote: string;
   documentId?: string;
   passageId?: string;
+  /** Set instead of `documentId` for a deleted Document no wall held when the check began. */
+  goneDocumentId?: string;
 }
 
 export interface ClaimCheckRequest {
@@ -374,6 +376,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     const note = deps.refreshNote?.(request);
     if (
       scopeNarrowed(deps, request) ||
+      request.cited?.some((each) => citedBehindWall(deps, each, request.scope) !== null) ||
       (note !== undefined && noteRequestChanged(request, note)) ||
       readDocumentIds().some((id) => !readableNow(deps, request.mindId, id))
     ) {
