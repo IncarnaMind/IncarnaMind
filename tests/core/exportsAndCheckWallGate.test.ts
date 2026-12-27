@@ -3,11 +3,14 @@
  * pack), check records (CSV and PDF), check_mind_yourself, and list_minds / read_mind titles.
  */
 import { randomUUID } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { getSchema } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
+import { DATABASE_FILE } from "../../src/core";
 import type { Pictures } from "../../src/core/adapters";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
 import {
@@ -22,12 +25,14 @@ import {
   DOCUMENT_CHIP_NODE,
   type Document,
   FOOTNOTE_NODE,
+  MIND_CONTENT_FIELD,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { createWallGate } from "../../src/core/checkRecord/wallGate";
 import { replaceWalledCharts, withholdWalledTextFigures } from "../../src/core/exports/chartWall";
 import { readBlocks } from "../../src/core/mindText";
+import { openDatabase } from "../../src/core/storage";
 import { sanitizeCopiedSlice } from "../../src/renderer/src/editor/copySanitizer";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
@@ -35,18 +40,23 @@ import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
+import { checkGenerate, checkingModel, checkReply } from "../helpers/checks";
 import { type Agent, setupCoreWithFiles, waitTurnEnded } from "../helpers/conversationFiles";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { checkWellFormed, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
+import { type ModelCall, scriptedModel } from "../helpers/models";
 import { fakePrinter } from "../helpers/printer";
 import { paragraph as docxParagraph, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
+const givenSentences = (result: unknown) =>
+  JSON.stringify(
+    (result as { structuredContent?: { sentences?: unknown } }).structuredContent?.sentences ?? [],
+  );
 const text = (words: string, marks?: JSONContent["marks"]): JSONContent => ({
   type: "text",
   text: words,
@@ -195,23 +205,31 @@ function allDocxText(bytes: Uint8Array): string {
   return parts.join("\n");
 }
 
-async function createAgentWorld(language: "en" | "zh-CN") {
+async function createAgentWorld(
+  language: "en" | "zh-CN",
+  withCheckModel = false,
+  calls?: ModelCall[],
+  plans: Parameters<typeof checkingModel>[0] = {},
+) {
   let nextAction: ((agent: Agent) => Promise<void>) | null = null;
   let actionError: unknown = null;
   let actionRan = false;
-  const started = await setupCoreWithFiles(async (agent) => {
-    const run = nextAction;
-    nextAction = null;
-    if (run) {
-      actionRan = true;
-      try {
-        await run(agent);
-      } catch (error) {
-        actionError = error;
+  const started = await setupCoreWithFiles(
+    async (agent) => {
+      const run = nextAction;
+      nextAction = null;
+      if (run) {
+        actionRan = true;
+        try {
+          await run(agent);
+        } catch (error) {
+          actionError = error;
+        }
       }
-    }
-    return { kind: "finished", reply: "Done." };
-  });
+      return { kind: "finished", reply: "Done." };
+    },
+    withCheckModel ? { checkModel: checkingModel(plans, calls) } : {},
+  );
   const { core, pairing, events } = started;
   await core.updateSettings({ user: { language } });
   const sources = await createSourceFolder();
@@ -2235,6 +2253,1274 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
         expect(JSON.stringify(reachRead.sentences)).not.toContain(secretFolderName);
       } finally {
         core.close();
+      }
+    },
+  );
+});
+
+describe("a connected check of Citations kept inside", { timeout: 60_000 }, () => {
+  it.each(["connected", "app"] as const)(
+    "keeps an older Citation behind its Document's wall in the %s check",
+    async (route) => {
+      const calls: ModelCall[] = [];
+      const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld(
+        "en",
+        true,
+        calls,
+      );
+      try {
+        const selected = await core.citeSelection({
+          documentId: secret.id,
+          parts: [{ unit: 1, text: "Figure 987654." }],
+        });
+        const blockId = randomUUID();
+        const sentence = "Public berth holds 12 ships.";
+        const note = await writeNote("Older citation", [
+          {
+            type: "paragraph",
+            attrs: { id: blockId },
+            content: [
+              text(sentence),
+              {
+                type: CITATION_NODE,
+                attrs: {
+                  ...selected,
+                  documentId: secret.id,
+                  documentName: secret.name,
+                  quote: "Figure 987654.",
+                  check: "found",
+                },
+              },
+            ],
+          },
+        ]);
+        await writeFile(secret.path, "Figure 999999.\n");
+        await core.reconcileDocuments();
+        await vi.waitFor(async () => {
+          const current = (await core.listDocuments()).find((doc) => doc.id === secret.id);
+          expect(current?.contentHash).not.toBe(secret.contentHash);
+          expect(current?.status).toBe("ready");
+        });
+        await wallSecret();
+        if (route === "connected") {
+          await runAs(pairing.id, note.mind.id, async (agent) => {
+            const response = await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: note.mind.id },
+            });
+            expect(givenSentences(response)).not.toContain(sentence);
+            expect(JSON.stringify(response)).not.toContain(secret.name);
+            expect(JSON.stringify(response)).not.toContain("Figure 987654.");
+          });
+        } else {
+          await core.checkSentences({
+            requestId: randomUUID(),
+            mindId: note.mind.id,
+            action: "check-against-documents",
+            from: { blockId, offset: 0 },
+            to: { blockId, offset: sentence.length },
+          });
+          expect(JSON.stringify(calls)).not.toContain(secret.name);
+          expect(JSON.stringify(calls)).not.toContain("Figure 987654.");
+        }
+        await note.client.settled();
+        expect(
+          checkedSentences(note.client.blocks).map(({ check }) => [check.state, check.reason]),
+        ).toContainEqual(["not-checked", "kept-inside"]);
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it("keeps a stored mixed-Citation reply not checked by a connected AI when the open source says nothing", async () => {
+    let checkedTask = "";
+    const { core, dataDir, pairing } = await setupCoreWithFiles(async (agent, request) => {
+      const target = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const response = await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: target },
+      });
+      checkedTask = JSON.stringify(response);
+      const task = (
+        response as unknown as { structuredContent: { task: string; sentences: { n: number }[] } }
+      ).structuredContent;
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: target,
+          task: task.task,
+          results: task.sentences.map(({ n }) => ({ n, verdict: "not found" })),
+        },
+      });
+      return { kind: "finished", reply: "Checked." };
+    });
+    try {
+      const dir = await createSourceFolder();
+      const [secret, open] = await addAndProcess(core, [
+        await writeSourceFile(dir, "Secret Ledger.md", "Figure 987654."),
+        await writeSourceFile(dir, "Open Plan.md", "Public berth holds 12 ships."),
+      ]);
+      if (!secret || !open) throw new Error("Documents missing");
+      const mind = await core.createMind({ title: "Reply" });
+      const citations = await Promise.all(
+        [secret, open].map(async (doc, index) => {
+          const quote = index ? "Public berth holds 12 ships." : "Figure 987654.";
+          return {
+            token: `oldtok0${index + 1}`,
+            documentName: doc.name,
+            quote,
+            citation: {
+              ...(await core.citeSelection({
+                documentId: doc.id,
+                parts: [{ unit: 1, text: quote }],
+              })),
+              documentId: doc.id,
+              documentName: doc.name,
+              quote,
+              check: "found",
+              checkReason: null,
+            },
+          };
+        }),
+      );
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      const at = "2026-10-01T00:00:00.000Z";
+      try {
+        db.run(
+          "INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          ["conv-cited", mind.id, pairing.id, "session-cited", "Reply", at, at],
+        );
+        db.run(
+          "INSERT INTO own_ai_turns (id, conversation_id, mind_id, mind_title, request, reply, reply_citations, outcome, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'landed', ?, ?)",
+          [
+            "turn-cited",
+            "conv-cited",
+            mind.id,
+            "Reply",
+            "Summarize",
+            "The figure is 987654. [cite:oldtok01] [cite:oldtok02]",
+            JSON.stringify(citations),
+            at,
+            at,
+          ],
+        );
+      } finally {
+        db.close();
+      }
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      const finished: string[] = [];
+      core.on("agents.replyCheck", (event) => {
+        if (event.turnId === "turn-cited") finished.push(event.outcome);
+      });
+      await core.checkReplyWithOwnAi("turn-cited", pairing.id);
+      await expect.poll(() => finished.length).toBeGreaterThan(0);
+      const checked = (await core.noteTurnsForMind(mind.id)).find(
+        (turn) => turn.id === "turn-cited",
+      );
+      expect(checked?.checkDoc).toBeTruthy();
+      const doc = new Y.Doc();
+      try {
+        Y.applyUpdate(doc, checked?.checkDoc ?? new Uint8Array());
+        expect(
+          checkedSentences(doc.getXmlFragment(MIND_CONTENT_FIELD)).map(({ check }) => [
+            check.state,
+            check.reason,
+            check.detail,
+          ]),
+        ).toContainEqual(["not-checked", "kept-inside", "Vault"]);
+      } finally {
+        doc.destroy();
+      }
+      expect(checkedTask).not.toContain(secret.name);
+      expect(checkedTask).not.toContain("Figure 987654.");
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("does not call a stored Answer unsupported when a cited Document is kept inside", async () => {
+    const calls: ModelCall[] = [];
+    const generated: string[] = [];
+    const model = scriptedModel(
+      (call) => {
+        calls.push(call);
+        return checkReply(call, {});
+      },
+      {
+        generate: (call) => {
+          generated.push(call.prompt);
+          return call.question === "sentence-batch"
+            ? {
+                text: JSON.stringify({
+                  sentences: [...call.prompt.matchAll(/<sentence number="(\d+)">/g)].map((m) => ({
+                    number: Number(m[1]),
+                    kind: "fact",
+                    verdict: "not found",
+                    roles: "same",
+                    time: "same",
+                    quoted: "states",
+                    says: "The open Document says nothing about it.",
+                  })),
+                }),
+              }
+            : checkGenerate({})(call);
+        },
+      },
+    );
+    const { core, dataDir } = await setupCoreWithFiles(
+      async () => ({ kind: "finished", reply: "Done." }),
+      { checkModel: model },
+    );
+    try {
+      const dir = await createSourceFolder();
+      const [secret, open] = await addAndProcess(core, [
+        await writeSourceFile(dir, "Secret Ledger.md", "Figure 987654."),
+        await writeSourceFile(dir, "Open Plan.md", "Public berth holds 12 ships."),
+      ]);
+      if (!secret || !open) throw new Error("Documents missing");
+      const citations = await Promise.all(
+        [secret, open].map(async (doc, index) => ({
+          ...(await core.citeSelection({
+            documentId: doc.id,
+            parts: [{ unit: 1, text: index ? "Public berth holds 12 ships." : "Figure 987654." }],
+          })),
+          documentId: doc.id,
+          documentName: doc.name,
+          marker: index + 1,
+          check: "not-checked",
+          checkReason: null,
+        })),
+      );
+      const provider = (await core.listChatProviders())[0];
+      if (!provider) throw new Error("Scripted model missing");
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      const at = "2026-10-01T00:00:00.000Z";
+      try {
+        db.run(
+          "INSERT INTO conversations (id, auto_title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+          ["c-wall", "Question", at, at],
+        );
+        db.run(
+          "INSERT INTO conversation_messages (id, conversation_id, position, kind, text, folder_asked_in, status, created_at, updated_at) VALUES (?, ?, 0, 'question', ?, '', NULL, ?, ?)",
+          ["q-wall", "c-wall", "Question", at, at],
+        );
+        db.run(
+          "INSERT INTO conversation_messages (id, conversation_id, position, kind, question_id, text, citations, provider_id, model_id, status, created_at, updated_at) VALUES (?, ?, 1, 'answer', ?, ?, ?, ?, ?, 'done', ?, ?)",
+          [
+            "a-wall",
+            "c-wall",
+            "q-wall",
+            "The figure is 987654[^1][^2].",
+            JSON.stringify(citations),
+            provider.id,
+            "local-model",
+            at,
+            at,
+          ],
+        );
+      } finally {
+        db.close();
+      }
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      await core.checkAnswerAgain({ conversationId: "c-wall", answerId: "a-wall" });
+      const answer = (await core.getConversation("c-wall")).messages.find((m) => m.id === "a-wall");
+      expect(answer?.kind).toBe("answer");
+      if (answer?.kind !== "answer") throw new Error("Answer missing");
+      expect(answer.citations.map((c) => [c.check, c.checkReason])).toContainEqual([
+        "not-checked",
+        "kept-inside",
+      ]);
+      expect(generated.length).toBeGreaterThan(0);
+      expect(JSON.stringify(generated)).not.toContain(secret.name);
+      expect(JSON.stringify(generated)).not.toContain("Figure 987654.");
+      expect(JSON.stringify(calls)).not.toContain(secret.name);
+      expect(JSON.stringify(calls)).not.toContain("Figure 987654.");
+    } finally {
+      await core.close();
+    }
+  });
+
+  it.each(["app", "connected"] as const)(
+    "does not say Not found when a Citation was kept inside (%s)",
+    async (route) => {
+      const calls: ModelCall[] = [];
+      const { core, secret, open, writeNote, wallSecret } = await createAgentWorld(
+        "en",
+        true,
+        calls,
+      );
+      try {
+        const cite = async (doc: Document, quote: string) => ({
+          type: CITATION_NODE,
+          attrs: {
+            ...(await core.citeSelection({
+              documentId: doc.id,
+              parts: [{ unit: 1, text: quote }],
+            })),
+            documentId: doc.id,
+            documentName: doc.name,
+            quote,
+            check: "found",
+          },
+        });
+        const blockId = randomUUID();
+        const sentence = "The figure is 987654.";
+        const note = await writeNote("Mixed evidence", [
+          {
+            type: "paragraph",
+            attrs: { id: blockId },
+            content: [
+              text(sentence),
+              await cite(secret, "Figure 987654."),
+              await cite(open, "Public berth holds 12 ships."),
+            ],
+          },
+        ]);
+        await wallSecret();
+        if (route === "app") {
+          await core.checkSentences({
+            requestId: randomUUID(),
+            mindId: note.mind.id,
+            action: "check-against-documents",
+            from: { blockId, offset: 0 },
+            to: { blockId, offset: sentence.length },
+          });
+          expect(JSON.stringify(calls)).not.toContain(secret.name);
+          expect(JSON.stringify(calls)).not.toContain("Figure 987654.");
+        } else {
+          const connected = await core.connectAgent({
+            name: "Checker",
+            folderIds: [ALL_SHARED_ID],
+            propose: true,
+          });
+          const agent = await connectLegacyAgent(connected.launch);
+          try {
+            await core.askAgent({
+              pairingId: connected.pairing.id,
+              mindId: note.mind.id,
+              ask: { kind: "check" },
+            });
+            const given = await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: note.mind.id },
+            });
+            const task = (
+              given as unknown as {
+                structuredContent: { task: string; sentences: { n: number }[] };
+              }
+            ).structuredContent;
+            expect(JSON.stringify(given)).not.toContain(secret.name);
+            const n = task.sentences[0]?.n;
+            expect(n).toBeDefined();
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: note.mind.id,
+                task: task.task,
+                results: [{ n, verdict: "not found" }],
+              },
+            });
+          } finally {
+            await agent.close();
+          }
+        }
+        await note.client.settled();
+        expect(
+          checkedSentences(note.client.blocks).map(({ check }) => [
+            check.state,
+            check.reason,
+            check.detail,
+          ]),
+        ).toContainEqual(["not-checked", "kept-inside", "Vault"]);
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it.each(["supported", "contradicted"] as const)(
+    "keeps an app verdict on an open Citation beside a walled one (%s)",
+    async (verdict) => {
+      const sentence = "The public berth holds 12 ships.";
+      const quote = "Public berth holds 12 ships.";
+      const calls: ModelCall[] = [];
+      const { core, secret, open, writeNote, wallSecret } = await createAgentWorld(
+        "en",
+        true,
+        calls,
+        { [sentence]: { verdict, quote, says: "The open source gives 12 ships." } },
+      );
+      try {
+        const cite = async (doc: Document, text: string) => ({
+          type: CITATION_NODE,
+          attrs: {
+            ...(await core.citeSelection({ documentId: doc.id, parts: [{ unit: 1, text }] })),
+            documentId: doc.id,
+            documentName: doc.name,
+            quote: text,
+            check: "found",
+          },
+        });
+        const blockId = randomUUID();
+        const note = await writeNote("Open evidence", [
+          {
+            type: "paragraph",
+            attrs: { id: blockId },
+            content: [
+              text(sentence),
+              await cite(secret, "Figure 987654."),
+              await cite(open, quote),
+            ],
+          },
+        ]);
+        await wallSecret();
+        await core.checkSentences({
+          requestId: randomUUID(),
+          mindId: note.mind.id,
+          action: "check-against-documents",
+          from: { blockId, offset: 0 },
+          to: { blockId, offset: sentence.length },
+        });
+        await note.client.settled();
+        expect(checkedSentences(note.client.blocks).map(({ check }) => check.state)).toContain(
+          verdict,
+        );
+        expect(JSON.stringify(calls)).not.toContain(secret.name);
+        expect(JSON.stringify(calls)).not.toContain("Figure 987654.");
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it("keeps a plain unit sentence from the same paragraph as a walled figure", async () => {
+    const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld("en");
+    try {
+      const unit = "All amounts are in thousands of euros.";
+      const sentence = "Revenue was 1,200.";
+      const note = await writeNote("Units and figure", [
+        paragraph(
+          text(`${unit} The confidential figure was `),
+          figureFrom(secret, "987,654", 987654),
+          text(`. ${sentence}`),
+        ),
+      ]);
+      await wallSecret();
+      await runAs(pairing.id, note.mind.id, async (agent) => {
+        const response = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.mind.id },
+        });
+        const task = JSON.stringify(response);
+        expect(givenSentences(response)).toContain(sentence);
+        expect(
+          JSON.stringify(
+            (response as { structuredContent: { frames?: unknown[] } }).structuredContent.frames ??
+              [],
+          ),
+        ).toContain(unit);
+        expect(task).not.toContain(secret.name);
+        expect(task).not.toContain("987,654");
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("keeps a walled Citation out of the built-in check prompt when a readable Citation accompanies it", async () => {
+    const calls: ModelCall[] = [];
+    const { core, secret, open, writeNote, wallSecret } = await createAgentWorld("en", true, calls);
+    try {
+      const citation = async (doc: Document, quote: string) => ({
+        type: CITATION_NODE,
+        attrs: {
+          ...(await core.citeSelection({ documentId: doc.id, parts: [{ unit: 1, text: quote }] })),
+          documentId: doc.id,
+          documentName: doc.name,
+          quote,
+          check: "found",
+        },
+      });
+      const blockId = randomUUID();
+      const sentence = "The public berth holds 12 ships.";
+      const note = await writeNote("Mixed prompt", [
+        {
+          type: "paragraph",
+          attrs: { id: blockId },
+          content: [
+            text(sentence),
+            await citation(secret, "Figure 987654."),
+            await citation(open, "Public berth holds 12 ships."),
+          ],
+        },
+      ]);
+      await wallSecret();
+      await core.checkSentences({
+        requestId: randomUUID(),
+        mindId: note.mind.id,
+        action: "check-against-documents",
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: sentence.length },
+      });
+      expect(calls.length).toBeGreaterThan(0);
+      expect(JSON.stringify(calls)).not.toContain(secret.name);
+      expect(JSON.stringify(calls)).not.toContain("Figure 987654.");
+      expect(JSON.stringify(calls)).not.toContain("Vault");
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("judges a Citation from the Note's own wall when checking All Documents", async () => {
+    const calls: ModelCall[] = [];
+    const { core, secret, writeNote, wallSecret } = await createAgentWorld("en", true, calls);
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const vault = await wallSecret();
+      await core.createLibraryGroup({ name: "Other wall", description: "", keepInside: true });
+      const blockId = randomUUID();
+      const sentence = "The figure is 987654.";
+      const note = await writeNote(
+        "Inside",
+        [
+          {
+            type: "paragraph",
+            attrs: { id: blockId },
+            content: [
+              text(sentence),
+              {
+                type: CITATION_NODE,
+                attrs: {
+                  ...selected,
+                  documentId: secret.id,
+                  documentName: secret.name,
+                  quote: "Figure 987654.",
+                  check: "found",
+                },
+              },
+            ],
+          },
+        ],
+        vault.id,
+      );
+      await core.checkSentences({
+        requestId: randomUUID(),
+        mindId: note.mind.id,
+        action: "check-against-documents",
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: sentence.length },
+        allDocuments: true,
+      });
+      expect(calls.length).toBeGreaterThan(0);
+      expect(JSON.stringify(calls)).toContain(secret.name);
+      expect(JSON.stringify(calls)).toContain("Figure 987654.");
+    } finally {
+      await core.close();
+    }
+  });
+
+  it.each([
+    ["connected", false],
+    ["app", false],
+    ["connected", true],
+    ["app", true],
+  ] as const)(
+    "keeps a deleted walled Citation out of the %s check, permanently deleted: %s",
+    async (route, permanently) => {
+      const calls: ModelCall[] = [];
+      const { core, pairing, secret, open, writeNote, runAs, wallSecret } = await createAgentWorld(
+        "en",
+        true,
+        calls,
+      );
+      try {
+        const citation = async (doc: Document, quote: string) => ({
+          type: CITATION_NODE,
+          attrs: {
+            ...(await core.citeSelection({
+              documentId: doc.id,
+              parts: [{ unit: 1, text: quote }],
+            })),
+            documentId: doc.id,
+            documentName: doc.name,
+            quote,
+            check: "found",
+          },
+        });
+        const blockId = randomUUID();
+        const sentence = "The public berth holds 12 ships.";
+        const note = await writeNote("Deleted citation", [
+          {
+            type: "paragraph",
+            attrs: { id: blockId },
+            content: [
+              text(sentence),
+              await citation(secret, "Figure 987654."),
+              await citation(open, "Public berth holds 12 ships."),
+            ],
+          },
+        ]);
+        await wallSecret();
+        await core.deleteDocument(secret.id);
+        if (permanently) await core.deletePermanently([{ kind: "document", id: secret.id }]);
+        if (route === "connected") {
+          await runAs(pairing.id, note.mind.id, async (agent) => {
+            const response = await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: note.mind.id },
+            });
+            expect(givenSentences(response)).toContain(sentence);
+            expect(JSON.stringify(response)).not.toContain(secret.name);
+            expect(JSON.stringify(response)).not.toContain("Figure 987654.");
+          });
+        } else {
+          await core.checkSentences({
+            requestId: randomUUID(),
+            mindId: note.mind.id,
+            action: "check-against-documents",
+            from: { blockId, offset: 0 },
+            to: { blockId, offset: sentence.length },
+          });
+          expect(calls.length).toBeGreaterThan(0);
+          expect(JSON.stringify(calls)).not.toContain(secret.name);
+          expect(JSON.stringify(calls)).not.toContain("Figure 987654.");
+        }
+      } finally {
+        await core.close();
+      }
+    },
+  );
+  it("matches the app check when every Citation is walled, even if an open Document supports the words", async () => {
+    const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld("en");
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const cited = {
+        type: CITATION_NODE,
+        attrs: {
+          ...selected,
+          documentId: secret.id,
+          documentName: secret.name,
+          quote: "Figure 987654.",
+          check: "found",
+        },
+      };
+      const blockId = randomUUID();
+      const sentence = "Public berth holds 12 ships.";
+      const content = [
+        { type: "paragraph", attrs: { id: blockId }, content: [text(sentence), cited] },
+        paragraph(text("An unrelated berth holds 7 ships.")),
+      ];
+      const agentNote = await writeNote("Connected check", content);
+      const vault = await wallSecret();
+      await runAs(pairing.id, agentNote.mind.id, async (agent) => {
+        const result = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: agentNote.mind.id },
+        });
+        expect(givenSentences(result)).not.toContain(sentence);
+      });
+      await agentNote.client.settled();
+      expect(
+        checkedSentences(agentNote.client.blocks).map(({ check }) => [check.state, check.reason]),
+      ).toContainEqual(["not-checked", "kept-inside"]);
+      await core.updateLibraryGroup(vault.id, {
+        name: "Vault",
+        description: "",
+        keepInside: false,
+      });
+      await runAs(pairing.id, agentNote.mind.id, async (agent) => {
+        const result = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: agentNote.mind.id },
+        });
+        expect(JSON.stringify(result)).toContain(sentence);
+      });
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      await core.moveToFolder({ mindIds: [agentNote.mind.id], folderId: vault.id });
+      const inside = await core.connectAgent({
+        name: "Inside",
+        client: "claude-code",
+        folderIds: [vault.id],
+        propose: true,
+      });
+      await runAs(inside.pairing.id, agentNote.mind.id, async (agent) => {
+        const result = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: agentNote.mind.id },
+        });
+        expect(JSON.stringify(result)).toContain(sentence);
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("does not give a walled figure as a unit line for another sentence in its paragraph", async () => {
+    const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld("en");
+    try {
+      const openLine = "The harbour holds 12 ships.";
+      const note = await writeNote("A shared paragraph", [
+        paragraph(
+          text("All amounts from "),
+          figureFrom(secret, "987,654", 987654, "same-block-figure"),
+          text(` are in euros. ${openLine}`),
+        ),
+      ]);
+      await wallSecret();
+      await runAs(pairing.id, note.mind.id, async (agent) => {
+        const response = JSON.stringify(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: note.mind.id },
+          }),
+        );
+        expect(response).toContain(openLine);
+        expect(response).not.toContain("987,654");
+        expect(response).not.toContain(secret.name);
+        expect(response).not.toContain("All amounts from");
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("gives a readable sentence the unit line that cites a kept-inside Document", async () => {
+    const { core, pairing, secret, open, writeNote, runAs, wallSecret } =
+      await createAgentWorld("en");
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const readable = await core.citeSelection({
+        documentId: open.id,
+        parts: [{ unit: 1, text: "Public berth holds 12 ships." }],
+      });
+      const unitLine = "All amounts are in thousands of euros.";
+      const line = "Revenue was 1,200.";
+      const cite = (attrs: typeof selected, doc: Document, quote: string) => ({
+        type: CITATION_NODE,
+        attrs: { ...attrs, documentId: doc.id, documentName: doc.name, quote, check: "found" },
+      });
+      const note = await writeNote("Units", [
+        paragraph(text(unitLine), cite(selected, secret, "Figure 987654.")),
+        paragraph(text(line), cite(readable, open, "Public berth holds 12 ships.")),
+      ]);
+      await wallSecret();
+      await runAs(pairing.id, note.mind.id, async (agent) => {
+        const response = (await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.mind.id },
+        })) as { structuredContent: { sentences: unknown[]; frames?: unknown[] } };
+        const task = JSON.stringify(response.structuredContent);
+        expect(JSON.stringify(response.structuredContent.sentences)).toContain(line);
+        expect(JSON.stringify(response.structuredContent.sentences)).not.toContain(unitLine);
+        expect(JSON.stringify(response.structuredContent.frames ?? [])).toContain(unitLine);
+        expect(task).not.toContain(secret.name);
+        expect(task).not.toContain("Vault");
+        expect(task).not.toContain("Figure 987654.");
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("names the user's sentence and its kept-inside reason in the connected check record", async () => {
+    const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld("en");
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const sentence = "The funding was approved.";
+      const note = await writeNote("Record", [
+        paragraph(text(sentence), {
+          type: CITATION_NODE,
+          attrs: {
+            ...selected,
+            documentId: secret.id,
+            documentName: secret.name,
+            quote: "Figure 987654.",
+            check: "found",
+          },
+        }),
+      ]);
+      await wallSecret();
+      await runAs(pairing.id, note.mind.id, async (agent) => {
+        const response = (await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.mind.id },
+        })) as { structuredContent: { sentences: unknown[]; checked: unknown } };
+        expect(JSON.stringify(response.structuredContent.sentences)).not.toContain(sentence);
+        const record = JSON.stringify(response.structuredContent.checked);
+        expect(record).toContain(sentence);
+        expect(record.toLowerCase()).toContain("kept inside");
+        expect(record).not.toContain(secret.name);
+        expect(record).not.toContain("Figure 987654.");
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("the app check also settles an all-walled Citation before searching an open supporting Document", async () => {
+    const { core, secret, writeNote, wallSecret } = await createAgentWorld("en", true);
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const blockId = randomUUID();
+      const sentence = "Public berth holds 12 ships.";
+      const note = await writeNote("App check", [
+        {
+          type: "paragraph",
+          attrs: { id: blockId },
+          content: [
+            text(sentence),
+            {
+              type: CITATION_NODE,
+              attrs: {
+                ...selected,
+                documentId: secret.id,
+                documentName: secret.name,
+                quote: "Figure 987654.",
+                check: "found",
+              },
+            },
+          ],
+        },
+      ]);
+      await wallSecret();
+      await core.checkSentences({
+        requestId: randomUUID(),
+        mindId: note.mind.id,
+        action: "check-against-documents",
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: sentence.length },
+      });
+      await note.client.settled();
+      expect(
+        checkedSentences(note.client.blocks).map(({ check }) => [check.state, check.reason]),
+      ).toContainEqual(["not-checked", "kept-inside"]);
+    } finally {
+      await core.close();
+    }
+  });
+
+  it.each(["supported", "contradicted"] as const)(
+    "keeps an open verdict with a walled Citation (%s)",
+    async (verdict) => {
+      const { core, secret, open, writeNote, wallSecret } = await createAgentWorld("en");
+      try {
+        const citation = async (doc: Document, quote: string) => {
+          const found = await core.citeSelection({
+            documentId: doc.id,
+            parts: [{ unit: 1, text: quote }],
+          });
+          return {
+            type: CITATION_NODE,
+            attrs: { ...found, documentId: doc.id, documentName: doc.name, quote, check: "found" },
+          };
+        };
+        const note = await writeNote("Mixed citations", [
+          paragraph(
+            text("The berth holds 12 ships."),
+            await citation(secret, "Figure 987654."),
+            await citation(open, "Public berth holds 12 ships."),
+          ),
+        ]);
+        await wallSecret();
+        const connected = await core.connectAgent({
+          name: "Mixed Checker",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const agent = await connectLegacyAgent(connected.launch);
+        try {
+          await core.askAgent({
+            pairingId: connected.pairing.id,
+            mindId: note.mind.id,
+            ask: { kind: "check" },
+          });
+          const result = <T>(value: unknown): T => {
+            const reply = value as {
+              isError?: boolean;
+              structuredContent?: T;
+              content?: { text?: string }[];
+            };
+            expect(reply.isError, reply.content?.[0]?.text).not.toBe(true);
+            return reply.structuredContent ?? JSON.parse(reply.content?.[0]?.text ?? "{}");
+          };
+          const response = result<{ task: string; sentences: { n: number; text: string }[] }>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: note.mind.id },
+            }),
+          );
+          expect(JSON.stringify(response)).toContain("The berth holds 12 ships.");
+          expect(JSON.stringify(response)).not.toContain("Figure 987654.");
+          expect(JSON.stringify(response)).not.toContain(secret.name);
+          const search = result<{ passages: { passageId: string; document: string }[] }>(
+            await agent.callTool({
+              name: "search",
+              arguments: { query: "Public berth holds 12 ships" },
+            }),
+          );
+          const found = search.passages[0];
+          expect(found).toBeDefined();
+          if (!found) throw new Error("The open Document was not found.");
+          const cite = result<{ citations: { cite: string }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: {
+                citations: [{ passageId: found.passageId, quote: "Public berth holds 12 ships." }],
+              },
+            }),
+          );
+          const cited = cite.citations[0]?.cite;
+          const first = response.sentences[0];
+          if (!first || !cited) throw new Error("Missing check sentence or Citation.");
+          result(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: note.mind.id,
+                task: response.task,
+                results: [
+                  {
+                    n: first.n,
+                    verdict,
+                    cites: [cited],
+                    explanation: "The open source says this.",
+                  },
+                ],
+              },
+            }),
+          );
+        } finally {
+          await agent.close?.();
+        }
+        await note.client.settled();
+        expect(
+          checkedSentences(note.client.blocks).map(({ check }) => [
+            check.state,
+            check.evidence?.documentId,
+          ]),
+        ).toContainEqual([verdict, open.id]);
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it("does not hand a walled Citation in a table or footnote to the connected check", async () => {
+    const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld("en");
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const citation = () => ({
+        type: CITATION_NODE,
+        attrs: {
+          ...selected,
+          documentId: secret.id,
+          documentName: secret.name,
+          quote: "Figure 987654.",
+          check: "found",
+        },
+      });
+      const note = await writeNote("Table and note", [
+        {
+          type: "table",
+          attrs: { id: randomUUID() },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [paragraph(text("The inland berth holds 15 ships."), citation())],
+                },
+              ],
+            },
+          ],
+        },
+        paragraph(text("A berth was examined."), {
+          type: "footnote",
+          attrs: { id: randomUUID() },
+          content: [text("The channel holds 27 ships."), citation()],
+        }),
+        paragraph(text("A public berth holds 12 ships.")),
+      ]);
+      await wallSecret();
+      await runAs(pairing.id, note.mind.id, async (agent) => {
+        const result = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.mind.id },
+        });
+        const task = givenSentences(result);
+        expect(JSON.stringify(result)).not.toContain(secret.name);
+        expect(JSON.stringify(result)).not.toContain("Figure 987654.");
+        expect(task).not.toContain("The inland berth holds 15 ships.");
+        expect(task).not.toContain("The channel holds 27 ships.");
+        expect(task).toContain("A public berth holds 12 ships.");
+      });
+      await note.client.settled();
+      const kept = checkedSentences(note.client.blocks).filter(
+        ({ check }) => check.reason === "kept-inside",
+      );
+      expect(kept).toHaveLength(2);
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("keeps a prior result and another check's running mark", async () => {
+    const { core, pairing, secret, writeNote, runAs, wallSecret } = await createAgentWorld("en");
+    try {
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const citation = () => ({
+        type: CITATION_NODE,
+        attrs: {
+          ...selected,
+          documentId: secret.id,
+          documentName: secret.name,
+          quote: "Figure 987654.",
+          check: "found",
+        },
+      });
+      const check = (
+        id: string,
+        state: "supported" | "checking",
+        sentence: string,
+      ): ClaimCheckAttributes => ({
+        id,
+        request: `request-${id}`,
+        action: "check-against-documents",
+        providerId: "scripted",
+        modelId: "scripted",
+        agent: null,
+        text: sentence,
+        state,
+        reason: null,
+        detail: null,
+        evidence: state === "supported" ? citationFor(secret, "Figure 987654.") : null,
+        says: null,
+        unsupported: null,
+        calculation: null,
+        excluded: [],
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        versions: [],
+        scope: { folderId: null, widened: true },
+        checkedAt: "2026-10-12T14:30:00.000Z",
+      });
+      const prior = check("prior-result", "supported", "The total was 15.");
+      const pending = check("other-check", "checking", "The total was 27.");
+      const note = await writeNote("Existing marks", [
+        paragraph(text(prior.text, [{ type: CLAIM_CHECK_MARK, attrs: prior }]), citation()),
+        paragraph(text(pending.text, [{ type: CLAIM_CHECK_MARK, attrs: pending }]), citation()),
+        paragraph(text("Public berth holds 12 ships.")),
+      ]);
+      await wallSecret();
+      await runAs(pairing.id, note.mind.id, async (agent) => {
+        const task = givenSentences(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: note.mind.id, again: true },
+          }),
+        );
+        expect(task).not.toContain(prior.text);
+        expect(task).not.toContain(pending.text);
+      });
+      await note.client.settled();
+      const marks = new Map(
+        checkedSentences(note.client.blocks).map(({ check: mark }) => [mark.id, mark]),
+      );
+      expect(marks.get(prior.id)?.state).toBe("supported");
+      expect(marks.get(pending.id)?.state).toBe("checking");
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("settles only the selected Citation in a single-sentence connected check", async () => {
+    let action: ((agent: Agent) => Promise<void>) | undefined;
+    let error: unknown;
+    const { core } = await setupCoreWithFiles(async (agent) => {
+      try {
+        await action?.(agent);
+      } catch (cause) {
+        error = cause;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    try {
+      const sources = await createSourceFolder();
+      const [secret] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Secret.md", "Figure 987654."),
+        await writeSourceFile(sources, "Open.md", "Public berth holds 12 ships."),
+      ]);
+      if (!secret) throw new Error("missing Document");
+      const selected = await core.citeSelection({
+        documentId: secret.id,
+        parts: [{ unit: 1, text: "Figure 987654." }],
+      });
+      const citation = () => ({
+        type: CITATION_NODE,
+        attrs: {
+          ...selected,
+          documentId: secret.id,
+          documentName: secret.name,
+          quote: "Figure 987654.",
+          check: "found",
+        },
+      });
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      const mind = await core.createMind({ title: "Narrow citation" });
+      const client = await connectToMind(core, mind.id);
+      const first = randomUUID();
+      const second = randomUUID();
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: first },
+          content: [text("The first is 15."), citation()],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: second },
+          content: [text("The second is 27."), citation()],
+        },
+      ]);
+      await client.settled();
+      let pendingId: string | undefined;
+      action = async (agent) => {
+        pendingId = checkedSentences(client.blocks).find(
+          ({ check }) => check.request === "narrow-citation" && check.state === "checking",
+        )?.check.id;
+        const task = givenSentences(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        expect(task).not.toContain("The first is 15.");
+        expect(task).not.toContain("The second is 27.");
+      };
+      await core.checkSentences({
+        requestId: "narrow-citation",
+        mindId: mind.id,
+        action: "check-against-documents",
+        from: { blockId: first, offset: 0 },
+        to: { blockId: first, offset: 15 },
+      });
+      if (error) throw error;
+      await client.settled();
+      const marks = checkedSentences(client.blocks);
+      expect(pendingId).toBeDefined();
+      expect(marks).toHaveLength(1);
+      expect(marks[0]?.check).toMatchObject({
+        id: pendingId,
+        state: "not-checked",
+        reason: "kept-inside",
+        detail: "Vault",
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  const withNoReadableDocument = async (language: "en" | "zh-CN") => {
+    const world = await createAgentWorld(language);
+    const { core, secret, open, writeNote, wallSecret } = world;
+    const selected = await core.citeSelection({
+      documentId: secret.id,
+      parts: [{ unit: 1, text: "Figure 987654." }],
+    });
+    const blockId = randomUUID();
+    const note = await writeNote("Only walled", [
+      {
+        type: "paragraph",
+        attrs: { id: blockId },
+        content: [
+          text("The value is 987654."),
+          {
+            type: CITATION_NODE,
+            attrs: {
+              ...selected,
+              documentId: secret.id,
+              documentName: secret.name,
+              quote: "Figure 987654.",
+              check: "found",
+            },
+          },
+        ],
+      },
+    ]);
+    await wallSecret();
+    await core.deleteDocument(open.id);
+    return { ...world, note, blockId };
+  };
+
+  it.each(["en", "zh-CN"] as const)(
+    "the app check says no Documents and makes no mark when none is readable (%s)",
+    async (language) => {
+      const { core, note, blockId } = await withNoReadableDocument(language);
+      try {
+        const result = await core.checkSentences({
+          requestId: randomUUID(),
+          mindId: note.mind.id,
+          action: "check-against-documents",
+          from: { blockId, offset: 0 },
+          to: { blockId, offset: 20 },
+        });
+        expect(result.kind).toBe("no-documents");
+        await note.client.settled();
+        expect(checkedSentences(note.client.blocks)).toEqual([]);
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it.each(["en", "zh-CN"] as const)(
+    "the connected check says no Documents and makes no mark when none is readable (%s)",
+    async (language) => {
+      const { core, pairing, note, runAs } = await withNoReadableDocument(language);
+      try {
+        await runAs(pairing.id, note.mind.id, async (agent) => {
+          const result = (await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: note.mind.id },
+          })) as { isError?: boolean };
+          expect(result.isError).toBe(true);
+          expect(JSON.stringify(result)).not.toContain("The value is 987654.");
+          expect(JSON.stringify(result)).toContain(
+            language === "en"
+              ? "There are no Documents to check this note against yet. The User can add some in IncarnaMind."
+              : "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",
+          );
+        });
+        await note.client.settled();
+        expect(checkedSentences(note.client.blocks)).toEqual([]);
+      } finally {
+        await core.close();
       }
     },
   );

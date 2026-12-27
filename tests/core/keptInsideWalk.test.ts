@@ -14,8 +14,8 @@ const seeds = Array.from({ length: COUNT }, (_, at) => FIRST + at);
 const TIMEOUT = 30_000 + COUNT * 10_000;
 
 /**
- * Surfaces currently fixed in flight on other branches (#5283 and fix/built-in-check-wall);
- * remove once both merge to main.
+ * Surfaces currently fixed in flight on fix/built-in-check-wall (Leaks 3 and 4);
+ * remove once it merges to main.
  */
 const IN_FLIGHT_SURFACES = (surface: string): boolean =>
   surface === "builtin-check.model" || surface.startsWith("edit-with-ai.");

@@ -168,9 +168,17 @@ export function apiLibrary(
       // The assistant's move judges the walls again here, when it moves (#2250): the one door.
       if (wall !== undefined) {
         const side = typeof wall === "string" ? wall : null;
+        const live = new Set(documents.getMany(documentIds).map((doc) => doc.id));
+        const walls = ctx.wall.walledByDocument();
         const crossing =
-          documentIds.some((id) => !mayFileWithin(side, folderId, walledDocument(id))) ||
-          mindIds.some((id) => !mayFileWithin(side, folderId, walledFolder(id)));
+          documentIds.some(
+            (id) =>
+              !mayFileWithin(
+                side,
+                folderId,
+                live.has(id) ? (walls[id]?.wallId ?? null) : walledDocument(id),
+              ),
+          ) || mindIds.some((id) => !mayFileWithin(side, folderId, walledFolder(id)));
         if (crossing) throw new InvalidInputError({ key: "error.folder.wallMove" });
       }
       const move = db.transaction(() => ({

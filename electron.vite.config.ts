@@ -197,6 +197,11 @@ export default defineConfig({
     },
   },
   renderer: {
+    resolve: {
+      // linkedom/worker is ESM-only (no CommonJS export for the main bundle), so core modules
+      // import "linkedom" and only the renderer build aliases it to the canvas-free worker build.
+      alias: { linkedom: "linkedom/worker" },
+    },
     define: {
       ...SIGN_IN_ROUTES,
       __APP_VERSION__: JSON.stringify(

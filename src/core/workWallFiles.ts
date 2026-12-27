@@ -16,6 +16,7 @@ export interface WorkWallOptions {
     wallsOf(): ReadonlyMap<string, string | null>;
     treeDocumentIds(folderId: string): string[];
     allTreeDocumentIds(folderId: string): string[];
+    folderOfDocument?(documentId: string): string | null;
     assign(documentId: string, folderId: string): unknown;
   };
   documents: {

@@ -98,10 +98,17 @@ export function createWorkWall(options: WorkWallOptions) {
     const inside = [...walls].filter(([, wall]) => wall === folderId).map(([id]) => id);
     return [...library().allTreeDocumentIds(folderId), ...ownFiles.writtenFrom(inside)];
   };
-  const wallOfDocument = (documentId: string) =>
-    library()
-      .folders()
-      .find((folder) => folder.keepInside && behindWall(folder.id).includes(documentId));
+  const wallOfDocument = (documentId: string) => {
+    const folders = library().folders();
+    if (!folders.some((folder) => folder.keepInside)) return undefined;
+    const live = folders.find(
+      (folder) => folder.keepInside && behindWall(folder.id).includes(documentId),
+    );
+    if (live || documents.getMany([documentId]).length > 0) return live;
+    const folderId = library().folderOfDocument?.(documentId);
+    const wallId = folderId ? library().wallOf(folderId) : null;
+    return folders.find((folder) => folder.id === wallId);
+  };
   /** The wall a Document is behind; null for none. */
   const walledDocument = (documentId: string): string | null =>
     wallOfDocument(documentId)?.id ?? null;

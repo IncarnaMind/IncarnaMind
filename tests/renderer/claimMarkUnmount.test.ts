@@ -81,6 +81,7 @@ beforeEach(() => {
   document.documentElement.dataset.motion = "off";
   const window = document.defaultView;
   const lists = new Set([
+    "listConversations",
     "listUserQuestions",
     "listApprovalRequests",
     "listConsentRequests",

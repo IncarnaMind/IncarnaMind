@@ -99,7 +99,6 @@ export function apiCitations(
       const around = parseAround(input.around);
       const documentId = parseDocumentId(input.documentId);
       if (input.mindId !== undefined) {
-        // One in Recently deleted is behind no wall `walledDocument` sees, so none may be cited.
         if (documents.getMany([documentId]).length === 0) {
           throw new NotFoundError({ key: "error.document.gone" });
         }
