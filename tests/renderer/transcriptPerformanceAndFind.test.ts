@@ -207,6 +207,7 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
     });
     await flush();
     expect(container.querySelectorAll('[data-testid="transcript-turn"]')).toHaveLength(600);
+    expect(container.querySelectorAll("[data-turn-group]")).toHaveLength(12);
 
     const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
     const speakerSpy = vi.spyOn(speakersModule, "shownSpeaker");
@@ -460,5 +461,52 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
       latestApi?.barProps.onStep(1);
     });
     expect(onNavigate).toHaveBeenCalledTimes(2);
+  });
+
+  test("scrollTranscriptTo scrolls to an off-screen content-visibility turn whose inner rect starts at zero", async () => {
+    const { scrollTranscriptTo } = await import("../../src/renderer/src/viewer/lineAnchors");
+    const scrollerEl = document.createElement("div") as unknown as HTMLDivElement;
+    const turnEl = document.createElement("li") as unknown as HTMLLIElement;
+    const lineEl = document.createElement("span") as unknown as HTMLSpanElement;
+    turnEl.dataset.turn = "t1";
+    turnEl.append(lineEl);
+    scrollerEl.append(turnEl);
+    scrollerEl.scrollTop = 0;
+
+    // Viewport is y=[100, 400] (height 300). Turn sits at y=2500 relative to viewport when scrollTop=0.
+    Object.defineProperty(scrollerEl, "getBoundingClientRect", {
+      value: () => ({ top: 100, bottom: 400, height: 300, left: 0, right: 400, width: 400 }),
+    });
+    Object.defineProperty(turnEl, "getBoundingClientRect", {
+      value: () => ({
+        top: 2500 - scrollerEl.scrollTop,
+        bottom: 2580 - scrollerEl.scrollTop,
+        height: 80,
+        left: 0,
+        right: 380,
+        width: 380,
+      }),
+    });
+    // Inner range rect is 0x0 while off-screen, then reports exact line rect (+260px inside a tall turn) once visible.
+    const range = {
+      getBoundingClientRect: () => {
+        const turnTop = 2500 - scrollerEl.scrollTop;
+        if (turnTop > 400 || turnTop + 320 < 100) {
+          return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 } as DOMRect;
+        }
+        return {
+          top: turnTop + 260,
+          bottom: turnTop + 280,
+          height: 20,
+          left: 0,
+          right: 300,
+          width: 300,
+        } as DOMRect;
+      },
+    };
+
+    scrollTranscriptTo(scrollerEl, range, lineEl, true);
+    // First pass brings turn (2500) to y=200 (scrollTop=2300); line sits at y=460 (> 352), so second pass places it at y=200 (scrollTop=2560).
+    expect(scrollerEl.scrollTop).toBe(2560);
   });
 });

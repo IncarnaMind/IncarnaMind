@@ -63,8 +63,12 @@ export function createScrollFollow(nearEndPx: number): ScrollFollow {
   };
 }
 
-/** Keeps a followed scroll container pinned to its end when its viewport resizes (#1741). */
-export function observeFollowEnd(container: HTMLElement, follow: ScrollFollow): () => void {
+/** Keeps a followed scroll container pinned to its end when its viewport or content resizes (#1741, #4351). */
+export function observeFollowEnd(
+  container: HTMLElement,
+  follow: ScrollFollow,
+  content?: HTMLElement | null,
+): () => void {
   if (typeof ResizeObserver === "undefined") return () => undefined;
   const observer = new ResizeObserver(() => {
     if (!follow.following) return;
@@ -72,5 +76,6 @@ export function observeFollowEnd(container: HTMLElement, follow: ScrollFollow): 
     follow.sync(container, true);
   });
   observer.observe(container);
+  if (content) observer.observe(content);
   return () => observer.disconnect();
 }
