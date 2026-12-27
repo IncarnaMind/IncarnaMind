@@ -273,7 +273,7 @@ function foundTargets(blocks: Y.XmlFragment): {
           const removed = readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
           const added = readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes));
           const text = typeof run.insert === "string" ? run.insert : NODE_CHARACTER;
-          if (removed) note(removed, { text, before: text }, null);
+          if (removed && !added) note(removed, { text, before: text }, null);
           if (added) note(added, null, null);
           atom++;
         }

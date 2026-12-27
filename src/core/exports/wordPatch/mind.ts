@@ -126,7 +126,7 @@ export function nodePendings(node: NodeJSON, review: ReviewReading | undefined):
 export function textPendings(node: NodeJSON, review: ReviewReading | undefined): Pendings {
   const attrsOf = (type: string) => node.marks?.find((mark) => mark.type === type)?.attrs;
   const inserted = pendingOf(attrsOf(PROPOSAL_INSERT_MARK), review);
-  const deleted = pendingOf(attrsOf(PROPOSAL_DELETE_MARK), review);
+  const deleted = inserted ? undefined : pendingOf(attrsOf(PROPOSAL_DELETE_MARK), review);
   return { ...(inserted && { inserted }), ...(deleted && { deleted }) };
 }
 
