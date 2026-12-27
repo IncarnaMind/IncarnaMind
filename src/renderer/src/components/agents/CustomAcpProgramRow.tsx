@@ -5,7 +5,7 @@
  * conversations (never sealed background Checks).
  */
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
-import type { AgentSettings, CustomAcpProbeResult } from "../../../../core/api";
+import type { AgentSettings, CustomAcpProbeResult, LibraryGroup } from "../../../../core/api";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
@@ -13,6 +13,7 @@ import { SettingsRow, SettingsSwitch } from "../settings/SettingsGroup";
 import { buttonStyle, fieldClass } from "../ui";
 import { AgentMark } from "./AgentMark";
 import { setupProblem } from "./agentWords";
+import { ProgramFoldersControl } from "./PairingFolders";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -37,6 +38,7 @@ function probeProblemText(result: CustomAcpProbeResult, t: Translate): string | 
 
 export interface CustomAcpProgramRowProps {
   settings: AgentSettings;
+  folders: readonly LibraryGroup[];
   canKeepKey?: boolean;
   onSecretStorageError?(): void;
   onSettingsChange(next: AgentSettings): void;
@@ -44,6 +46,7 @@ export interface CustomAcpProgramRowProps {
 
 export function CustomAcpProgramRow({
   settings,
+  folders,
   canKeepKey = true,
   onSecretStorageError,
   onSettingsChange,
@@ -182,6 +185,9 @@ export function CustomAcpProgramRow({
         ) : undefined
       }
     >
+      {configured && ticked && pairing && !editing && (
+        <ProgramFoldersControl pairing={pairing} folders={folders} />
+      )}
       {configured && !editing && (
         <div className="flex flex-wrap items-center gap-3 ps-11">
           <button

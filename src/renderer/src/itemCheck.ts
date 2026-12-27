@@ -27,6 +27,7 @@ import {
   readWaitingCheckDoc,
 } from "./fileCheckStore";
 import { translateNow } from "./i18n";
+import { fileNoneOutcome } from "./itemNoneNotice";
 import { currentHashOf, itemKey, recordOutcome, setOutcome, setRunning } from "./itemOutcomes";
 import { startCheckAsking } from "./mindCheck";
 import { ownAiRefusalOf } from "./ownAiRefusals";
@@ -168,7 +169,7 @@ async function follow(
           item,
           start.conversationOnly
             ? { kind: "not-asked", reason: "conversation-only", ...start.conversationOnly }
-            : { kind: "not-asked", reason: "not-ready" },
+            : await fileNoneOutcome(item),
           startHash,
         );
       }

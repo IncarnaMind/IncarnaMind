@@ -457,6 +457,7 @@ export function YourAiSection({
               <SettingsGroup>
                 <CustomAcpProgramRow
                   settings={settings}
+                  folders={folders}
                   canKeepKey={secretState.canKeepKey}
                   onSecretStorageError={secretState.retry}
                   onSettingsChange={setSettings}

@@ -95,14 +95,13 @@ function financialModel(): Buffer {
 
 const SUPPORTED_FILING_1 =
   "Northport Logistics reported Q4 freight revenue of $48.5 million and fleet utilization of 91%.";
-const SUPPORTED_MODEL = "Operating profit in 2026 reached 17300 after 15000 in 2025.";
+const SUPPORTED_MODEL = "Operating profit reached 17300 from 15000 in the Summary model.";
 const CONTRADICTED_FILING_50 =
   "Harbour Energy recorded annual capital expenditure of $19.8 million across six berths.";
 const UNSUPPORTED_CLAIM = "Arctic drydock leasing rose by 37% in November.";
 
 const DRAFT_REPORT = wordFile({
   body: [
-    paragraph("Q4 Sector Brief", { style: "Heading1" }),
     paragraph(SUPPORTED_FILING_1),
     paragraph(SUPPORTED_MODEL),
     paragraph(CONTRADICTED_FILING_50),

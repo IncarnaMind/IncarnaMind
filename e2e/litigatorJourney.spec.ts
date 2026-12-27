@@ -18,6 +18,7 @@ import {
 } from "./app";
 import {
   addFilesToOpenFolderInUi,
+  closeSettingsInUi,
   connectClaudeCodeInUi,
   createFolderInUi,
   createStepTimer,
@@ -78,7 +79,6 @@ const SUPPORTED_B = "Jordan Patel testified that the shipment arrived at Berth 4
 
 const MOTION_DRAFT = wordFile({
   body: [
-    paragraph("Motion for Summary Judgment", { style: "Heading1" }),
     paragraph(SUPPORTED_A),
     paragraph(CONTRADICTED_A),
     paragraph(BETA_LEAK_PROBE),
@@ -165,8 +165,58 @@ test("Journey 5 — Litigator (English): kept-inside Folder, record check, resta
       await keepOpenFolderInsideInUi(running.window);
     });
 
-    await timer.step("open Motion Draft and check against Matter Alpha record", async () => {
-      await openDocumentFromAll(running.window, "Motion Draft");
+    await timer.step(
+      "check explains Matter Alpha is kept inside; grant Matter Alpha only in Settings AI",
+      async () => {
+        await openDocumentFromAll(running.window, "Motion Draft");
+        const checkBtn = running.window.getByTestId("file-check").getByTestId("note-check");
+        await expect(checkBtn).toHaveAttribute("data-state", "check");
+        await pointAndClick(running.window, checkBtn);
+        const card = running.window.getByTestId("file-check-card");
+        await expect(card).toBeVisible({ timeout: 20_000 });
+        await expect(card).toContainText(
+          "Claude Code can’t read this Document: its Folder keeps its work inside it.",
+        );
+        await expect(card).not.toContainText("Checking needs your AI");
+        await test.info().attach("file-check-walled-notice.png", {
+          body: await running.window.screenshot(),
+          contentType: "image/png",
+        });
+
+        await pointAndClick(running.window, card.getByTestId("file-check-open-settings"));
+        const settings = running.window.getByTestId("settings");
+        await expect(settings).toBeVisible();
+        const program = settings.locator(
+          '[data-testid="agent-program"][data-client="claude-code"]',
+        );
+        await expect(program.getByTestId("agent-pairing-reads")).toHaveText(
+          "Reads all your Documents and notes, and what you add later",
+        );
+        await pointAndClick(running.window, program.getByTestId("agent-folders"));
+        const picker = program.getByTestId("agent-pairing-folders");
+        await expect(picker).toBeVisible();
+        await pointAndClick(running.window, picker.getByTestId("agent-share-folders"));
+        const alphaRow = picker
+          .getByTestId("agent-folder-row")
+          .filter({ has: running.window.getByText("Matter Alpha", { exact: true }) });
+        await expect(alphaRow.getByTestId("agent-folder-wall")).toBeVisible();
+        await pointAndClick(running.window, alphaRow.getByTestId("agent-folder"));
+        await expect(alphaRow.getByTestId("agent-folder")).toBeChecked();
+        const betaRow = picker
+          .getByTestId("agent-folder-row")
+          .filter({ has: running.window.getByText("Matter Beta", { exact: true }) });
+        await expect(betaRow.getByTestId("agent-folder")).not.toBeChecked();
+        await expect(program.getByTestId("agent-pairing-reads")).toContainText("Matter Alpha");
+        await expect(program.getByTestId("agent-pairing-reads")).not.toContainText("Matter Beta");
+        await test.info().attach("settings-ai-program-folders.png", {
+          body: await running.window.screenshot(),
+          contentType: "image/png",
+        });
+        await closeSettingsInUi(running.window);
+      },
+    );
+
+    await timer.step("check Motion Draft against Matter Alpha record", async () => {
       const checkBtn = running.window.getByTestId("file-check").getByTestId("note-check");
       await expect(checkBtn).toHaveAttribute("data-state", "check");
       await pointAndClick(running.window, checkBtn);

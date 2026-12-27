@@ -38,6 +38,7 @@ import { buttonStyle } from "../ui";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
 import { clientName, setupProblem } from "./agentWords";
+import { ProgramFoldersControl } from "./PairingFolders";
 
 function programDisplayName(client: AgentClient, t: ReturnType<typeof useT>): string {
   if (client.id === "codex") return "Codex";
@@ -192,6 +193,13 @@ function FoundProgramRow({
           </ProblemLine>
         </div>
       )}
+      {ticked && pairing && (
+        <ProgramFoldersControl
+          pairing={pairing}
+          folders={folders}
+          showPropose={externallyConfigured}
+        />
+      )}
       {showOptionalStep && (
         <div className="ps-11">
           <button
@@ -228,6 +236,7 @@ function FoundProgramRow({
                     onUndone={onUndone}
                     onInstallReopened={(rotated) => onInstallReopened(pairing.id, rotated)}
                     onDisconnected={onDisconnected}
+                    hideFolders={ticked}
                   />
                 </div>
               ) : (
