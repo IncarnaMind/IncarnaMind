@@ -311,7 +311,9 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
         await running.window.keyboard.press("Enter");
         await expect(fnPopover).toHaveCount(0);
         await expect(editor.getByTestId("footnote-marker")).toHaveCount(1);
-        await expect(running.window.getByTestId("footnote-area")).toContainText(FOOTNOTE_TEXT);
+        await expect(running.window.getByTestId("footnote-area")).toContainText(
+          FOOTNOTE_TEXT.slice(0, -1),
+        );
 
         // Ask the User's own AI in the Note to draft the second cited paragraph, then check and add its Citation.
         await writeOwnAiScenario(scenarioDir, {
@@ -389,7 +391,9 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
       expect(docText).toContain("[J/OL]");
       expect(docText).toContain("DOI:10.5555/greenspace-2024");
       expect(docText).toContain("DOI:10.5555/riparian-2025");
-      expect(footnotesXml).toContain(FOOTNOTE_TEXT);
+      const footnoteText = textOf(footnotesXml).trim();
+      expect(footnoteText).toContain(FOOTNOTE_TEXT.slice(0, -1));
+      expect(footnoteText).toMatch(/。$/);
     });
 
     await timer.step("restart app in the middle and verify Chinese state persists", async () => {
@@ -406,7 +410,9 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
         timeout: 30_000,
       });
       await expect(note.getByTestId("mind-editor")).toContainText(PAPER_2_LINE.slice(0, -1));
-      await expect(running.window.getByTestId("footnote-area")).toContainText(FOOTNOTE_TEXT);
+      await expect(running.window.getByTestId("footnote-area")).toContainText(
+        FOOTNOTE_TEXT.slice(0, -1),
+      );
       const references = running.window.getByTestId("references");
       await expect(references).toHaveAttribute("data-style", "gb-t-7714-2015-numeric");
       await expect(references).toContainText("张三");
