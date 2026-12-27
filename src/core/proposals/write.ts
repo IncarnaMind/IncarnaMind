@@ -104,7 +104,6 @@ import {
   unnameRemovals,
 } from "../edits/prompt";
 import { isLeftOut } from "../leftOut";
-import { plainText } from "../mindText";
 import { cutAtRaised, isRaised, readRaised, verticalIn } from "../raisedDigits";
 import {
   BLOCK_MARKER,
@@ -226,8 +225,9 @@ export interface Selection {
   figures: Y.XmlElement[];
   /** Markers for material withheld from a model and the labels shown for it. */
   withheld?: { marker: string; label: string }[];
+  /** Inline sources to check again if a Folder's wall changes before the request. */
+  inlineSources?: Y.XmlElement[];
   withholdNode?: (node: Y.XmlElement) => string | null;
-  keepInline?: boolean;
   /** The selected text as the editor reads it: an inline node as U+FFFC, a line per paragraph. */
   plain: string;
   /**
@@ -357,7 +357,6 @@ export function readSelection(
   figures = false,
   all = textBlocks(blocks),
   withholdNode?: (node: Y.XmlElement) => string | null,
-  keepInline = false,
 ): ReadResult {
   const first = all.findIndex(
     ({ element }) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === from.blockId,
@@ -375,6 +374,7 @@ export function readSelection(
   const citedElements: Y.XmlElement[] = [];
   const footnotes: Y.XmlElement[] = [];
   const figureNodes: Y.XmlElement[] = [];
+  const inlineSources: Y.XmlElement[] = [];
   const withheld: { marker: string; label: string }[] = [];
   const segments: Segment[] = [];
   const plain: string[] = [];
@@ -403,14 +403,13 @@ export function readSelection(
       };
     }
     const label = withholdNode?.(node);
+    if (name === CALCULATED_FIGURE_NODE || name === DOCUMENT_CHIP_NODE) inlineSources.push(node);
     if (
       (name === CALCULATED_FIGURE_NODE && figures) ||
-      ((name === CALCULATED_FIGURE_NODE || name === DOCUMENT_CHIP_NODE) &&
-        (keepInline || label != null))
+      ((name === CALCULATED_FIGURE_NODE || name === DOCUMENT_CHIP_NODE) && label != null)
     ) {
       figureNodes.push(node);
-      if (keepInline || label != null)
-        withheld.push({ marker: `[=${figureNodes.length}]`, label: label ?? plainText(node) });
+      if (label != null) withheld.push({ marker: `[=${figureNodes.length}]`, label });
       return { key: keyOf.figure(figureNodes.length), shown: `[=${figureNodes.length}]` };
     }
     if (name === MATH) {
@@ -494,8 +493,8 @@ export function readSelection(
       footnotes,
       figures: figureNodes,
       ...(withheld.length > 0 && { withheld }),
+      ...(inlineSources.length > 0 && { inlineSources }),
       ...(withholdNode && { withholdNode }),
-      ...(keepInline && { keepInline }),
       plain: plain.join("\n"),
       text: paragraphs.join("\n\n"),
       named: paragraphs
@@ -584,7 +583,6 @@ export function selectionParts(
       false,
       undefined,
       selection.withholdNode,
-      selection.keepInline,
     );
     return result.ok ? result.selection : null;
   };

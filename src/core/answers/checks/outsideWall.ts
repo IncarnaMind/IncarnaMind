@@ -197,10 +197,10 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
     sourceText?: string,
   ): ClaimCheckAttributes;
   now(): Date;
-}): void {
+}): number {
   const { mindId, agent, gate, scope, reader, narrow, content, readLines, withResult, now } =
     params;
-  if (gate.seesAllDocuments) return;
+  if (gate.seesAllDocuments) return 0;
   const collect = (blocks: Y.XmlFragment) => {
     const { lines, isSkipped } = readLines(blocks);
     const read = readingOf(blocks, reader);
@@ -212,11 +212,12 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
       narrow,
     );
   };
-  if (content.read(mindId, collect).length === 0) return;
+  if (content.read(mindId, collect).length === 0) return 0;
   const at = now().toISOString();
   const request = randomUUID();
-  content.edit(mindId, (blocks) => {
-    for (const { line, detail, pending } of collect(blocks)) {
+  return content.edit(mindId, (blocks) => {
+    const settled = collect(blocks);
+    for (const { line, detail, pending } of settled) {
       const mark =
         pending ??
         (agent === null
@@ -250,6 +251,7 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
         ),
       );
     }
+    return settled.length;
   });
 }
 

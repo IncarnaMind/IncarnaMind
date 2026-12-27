@@ -23,7 +23,10 @@ export function editWallChanged(
   return (
     selection.segments.some(({ element }) => reader(element) !== null) ||
     selection.citedElements.some((node, index) => matches(node, `[${index + 1}]`)) ||
-    selection.figures.some((node, index) => matches(node, `[=${index + 1}]`))
+    selection.inlineSources?.some((node) => {
+      const index = selection.figures.indexOf(node);
+      return matches(node, index < 0 ? "" : `[=${index + 1}]`);
+    }) === true
   );
 }
 

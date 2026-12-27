@@ -20,10 +20,10 @@ export function settleBuiltInWall(
     figureIds?: readonly string[] | null;
     blockIds?: readonly string[] | null;
   },
-): void {
-  if (!gate) return;
+): number {
+  if (!gate) return 0;
   const { empty, check } = options.scopeOf(mindId, allDocuments);
-  if (empty) return;
+  if (empty) return 0;
   const reader = {
     versions: versionsWithLibrary(
       options.documentVersions(),
@@ -34,7 +34,7 @@ export function settleBuiltInWall(
     reach: null,
     title: options.mindTitle?.(mindId) ?? "",
   };
-  settleWalledInNote({
+  return settleWalledInNote({
     mindId,
     agent: null,
     gate,

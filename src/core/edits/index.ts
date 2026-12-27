@@ -1066,7 +1066,6 @@ export function createEdits(options: EditsOptions) {
       false,
       undefined,
       editWallReader(options.wallGateFor(mindId), options.language()),
-      true,
     );
     if (!read.ok) {
       copy.doc.destroy();
@@ -1116,7 +1115,6 @@ export function createEdits(options: EditsOptions) {
         false,
         undefined,
         editWallReader(options.wallGateFor(input.mindId), options.language()),
-        true,
       );
       if (!read.ok) return { kind: read.reason === "has-proposals" ? "has-proposals" : "changed" };
       /** The change goes: there is no change to make now. */

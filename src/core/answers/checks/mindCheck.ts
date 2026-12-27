@@ -691,13 +691,20 @@ export function createMindCheck(options: MindCheckOptions) {
     signal: AbortSignal,
   ): Promise<FindMindClaimsResult> {
     const { mindId, mode } = input;
-    settleBuiltInWall(options, mindId, options.wallGateFor?.(mindId) ?? null, input.allDocuments, {
-      figureIds: input.figureIds,
-      blockIds: input.blockIds,
-    });
+    const settled = settleBuiltInWall(
+      options,
+      mindId,
+      options.wallGateFor?.(mindId) ?? null,
+      input.allDocuments,
+      {
+        figureIds: input.figureIds,
+        blockIds: input.blockIds,
+      },
+    );
     const sent = sending(mindId, mode, input.figureIds, input.blockIds);
     const { fresh, again } = sent;
-    if (fresh.length + again.length === 0) return { kind: "nothing" };
+    if (fresh.length + again.length === 0)
+      return settled > 0 ? { kind: "found", claims: settled } : { kind: "nothing" };
     const { empty } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
     if (empty) return empty;
     const ready = await options.prepare(input.model ?? modelOf(mindId));
@@ -706,7 +713,7 @@ export function createMindCheck(options: MindCheckOptions) {
     const decision = (await options.decision?.(ready.prepared.provider.service)) ?? null;
     const found = await sort(mindId, fresh, ready.prepared, decision, signal);
     if (found.kind !== "found") return found;
-    const claims = found.claims.length + again.length;
+    const claims = found.claims.length + again.length + settled;
     return claims === 0 ? { kind: "nothing" } : { kind: "found", claims };
   }
 
@@ -724,10 +731,16 @@ export function createMindCheck(options: MindCheckOptions) {
     outsideLists?: LibraryLists,
   ): Promise<CheckMindResult> {
     const { mindId, requestId, mode } = input;
-    settleBuiltInWall(options, mindId, options.wallGateFor?.(mindId) ?? null, input.allDocuments, {
-      figureIds: input.figureIds,
-      blockIds: input.blockIds,
-    });
+    const settled = settleBuiltInWall(
+      options,
+      mindId,
+      options.wallGateFor?.(mindId) ?? null,
+      input.allDocuments,
+      {
+        figureIds: input.figureIds,
+        blockIds: input.blockIds,
+      },
+    );
     // An earlier check's mark on a sentence that only names its source goes: none reads it now (#3093).
     if (content.read(mindId, (blocks) => marksASourceName(blocks, sourceNamesIn(blocks))))
       content.edit(mindId, (blocks) => unmarkSourceNames(blocks, sourceNamesIn(blocks)));
@@ -740,7 +753,10 @@ export function createMindCheck(options: MindCheckOptions) {
       outsideLists ?? null,
     );
     const { fresh, again, keys, skipped, widened } = sent;
-    if (fresh.length + again.length === 0) return { kind: "nothing" };
+    if (fresh.length + again.length === 0)
+      return settled > 0
+        ? { kind: "checked", sentences: settled, checked: 0, smallModel: false, stop: null }
+        : { kind: "nothing" };
     await options.evidenceReady(signal, mindId, everywhere(input.allDocuments, sent));
     if (signal.aborted) return { kind: "cancelled" };
     const { empty, check: found } = options.scopeOf(mindId, everywhere(input.allDocuments, sent));
@@ -817,9 +833,17 @@ export function createMindCheck(options: MindCheckOptions) {
     const snapshotOf = (blocks: Y.XmlFragment): PlacementSnapshot => {
       const fingerprint = fingerprintOfBlocks(blocks);
       const gate = options.wallGateFor?.(mindId) ?? null;
-      if (!gate && cachedPlacement?.gate === null && cachedPlacement.fingerprint === fingerprint)
-        return cachedPlacement;
       const omit = outsideWallOmit(blocks, gate);
+      const previous = cachedPlacement?.omit?.elements;
+      const current = omit?.elements;
+      if (
+        cachedPlacement?.fingerprint === fingerprint &&
+        (previous?.size ?? 0) === (current?.size ?? 0) &&
+        (!previous || [...previous].every((element) => current?.has(element)))
+      ) {
+        cachedPlacement = { ...cachedPlacement, gate, omit };
+        return cachedPlacement;
+      }
       const nowByKey = new Map<string, SelectedSentence>();
       for (const sentence of nowOf(blocks)) {
         const key = sentenceLookupKey(sentence);
@@ -1081,7 +1105,7 @@ export function createMindCheck(options: MindCheckOptions) {
       );
     return {
       kind: "checked",
-      sentences: ran.sentences,
+      sentences: ran.sentences + settled,
       checked: ran.checked,
       smallModel: judgesUnreliably(ready.prepared),
       stop: ran.stop,

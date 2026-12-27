@@ -35,13 +35,18 @@ import { writeOpinionSentences } from "../../src/shared/opinions";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkGenerate, checkingModel, checkReply } from "../helpers/checks";
 import { type Agent, setupCoreWithFiles, waitTurnEnded } from "../helpers/conversationFiles";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createTempDataFolder, nextEvent, saveProviderUnasked, startCore } from "../helpers/core";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
 import { checkWellFormed, unzip } from "../helpers/docx";
 import { editingModel, plainOf, wholeMind, wholeParagraph } from "../helpers/editing";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, resolveChanges, writeMind } from "../helpers/minds";
-import { type ModelCall, scriptedModel } from "../helpers/models";
+import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { fakePrinter } from "../helpers/printer";
 import { paragraph as docxParagraph, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
@@ -2417,6 +2422,150 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
     },
   );
 
+  it.each(["whole", "figure", "block", "find", "no-model"] as const)(
+    "reports a completed check when %s contains only a kept-inside sentence",
+    async (route) => {
+      const calls: ModelCall[] = [];
+      const { core, secret, writeNote, wallSecret } = await createAgentWorld(
+        "en",
+        route !== "no-model",
+        calls,
+      );
+      try {
+        const figure = figureFrom(secret, "987654", 987654);
+        const block = paragraph(text("The amount was "), figure, text("."));
+        const note = await writeNote("Only private", [block]);
+        await wallSecret();
+        const input = {
+          requestId: randomUUID(),
+          mindId: note.mind.id,
+          mode: "all" as const,
+          ...(route === "figure" && { figureIds: [String(figure.attrs?.id)] }),
+          ...(route === "block" && { blockIds: [String(block.attrs?.id)] }),
+        };
+        const result =
+          route === "find" ? await core.findMindClaims(input) : await core.checkMind(input);
+        expect(result).toEqual(
+          route === "find"
+            ? { kind: "found", claims: 1 }
+            : {
+                kind: "checked",
+                sentences: 1,
+                checked: 0,
+                smallModel: false,
+                stop: null,
+              },
+        );
+        await note.client.settled();
+        expect(
+          checkedSentences(note.client.blocks).map(({ check }) => [
+            check.state,
+            check.reason,
+            check.detail,
+          ]),
+        ).toContainEqual(["not-checked", "kept-inside", "Vault"]);
+        expect(calls).toEqual([]);
+        const again = { ...input, requestId: randomUUID() };
+        expect(
+          route === "find" ? await core.findMindClaims(again) : await core.checkMind(again),
+        ).toEqual({ kind: "nothing" });
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  it("counts a kept-inside sentence alongside a checked sentence", async () => {
+    const claim = "Public berth holds 12 ships.";
+    const plans = { [claim]: { verdict: "supported" as const, quote: claim } };
+    const { core, secret, writeNote, wallSecret } = await createAgentWorld("en", true, [], plans);
+    try {
+      const note = await writeNote("Mixed", [
+        paragraph(text("The amount was "), figureFrom(secret, "987654", 987654), text(".")),
+        paragraph(text(claim)),
+      ]);
+      await wallSecret();
+      expect(
+        await core.checkMind({ requestId: randomUUID(), mindId: note.mind.id, mode: "all" }),
+      ).toMatchObject({ kind: "checked", sentences: 2, checked: 1 });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("sends the same ordinary edit with an unrelated wall as without one", async () => {
+    const calls: import("../helpers/editing").EditCall[] = [];
+    const model = editingModel(({ passage }) => passage, calls);
+    const { core, open, writeNote } = await createAgentWorld("en", true, [], {}, model);
+    try {
+      const block = paragraph(
+        text("The amount was "),
+        figureFrom(open, "12345", 12345),
+        text(" in "),
+        chip(open.id, open.name),
+        text("."),
+      );
+      const note = await writeNote("Edit", [block]);
+      const edit = () =>
+        core.editWithAi(
+          wholeParagraph(note.client, note.mind.id, String(block.attrs?.id), "improve"),
+        );
+      await edit();
+      await core.createLibraryGroup({ name: "Unrelated", description: "", keepInside: true });
+      await edit();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toEqual(calls[0]);
+      expect(calls[0]?.passage).not.toContain("[=");
+      expect(calls[0]?.system).not.toContain("Keep every [=n] marker");
+    } finally {
+      await core.close();
+    }
+  });
+
+  it.each(["figure", "chip"] as const)(
+    "does not send an open %s if it becomes kept inside while consent waits",
+    async (kind) => {
+      const calls: import("../helpers/editing").EditCall[] = [];
+      const model = editingModel(({ passage }) => passage, calls);
+      const core = startCore(await createTempDataFolder(), {
+        createChatModel: scriptedModels(model).createChatModel,
+      });
+      try {
+        await saveProviderUnasked(core, { kind: "openai", apiKey: "sk-test", modelId: "gpt-test" });
+        const sources = await createSourceFolder();
+        const [doc] = await addAndProcess(core, [
+          await writeSourceFile(sources, "Private.md", "Figure 987654."),
+        ]);
+        if (!doc) throw new Error("missing Document");
+        const block = paragraph(
+          text("The amount was "),
+          kind === "figure" ? figureFrom(doc, "987654", 987654) : chip(doc.id, doc.name),
+          text("."),
+        );
+        const mind = await core.createMind({ title: "Edit" });
+        const client = await connectToMind(core, mind.id);
+        writeMind(client, [block]);
+        await client.settled();
+        const asked = nextEvent(core, "consent.requested");
+        const editing = core.editWithAi(
+          wholeParagraph(client, mind.id, String(block.attrs?.id), "improve"),
+        );
+        const request = await asked;
+        const vault = await core.createLibraryGroup({
+          name: "Vault",
+          description: "",
+          keepInside: true,
+        });
+        await core.assignDocumentGroup(doc.id, vault.id);
+        await core.respondToConsent(request.requestId, true);
+        expect(await editing).toMatchObject({ kind: "kept-inside" });
+        expect(calls).toEqual([]);
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
   it("does not give Edit with AI a Citation kept inside another Folder", async () => {
     const calls: import("../helpers/editing").EditCall[] = [];
     const model = editingModel(({ passage }) => passage, calls);
@@ -2490,7 +2639,7 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
   );
 
   it.each(["figure", "chip"] as const)(
-    "keeps an open %s when editing the surrounding words",
+    "edits an open %s without a withheld marker",
     async (kind) => {
       const calls: import("../helpers/editing").EditCall[] = [];
       const model = editingModel(
@@ -2507,8 +2656,8 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
           wholeParagraph(note.client, note.mind.id, String(block.attrs?.id), "improve"),
         );
         expect(result.kind).toBe("proposed");
-        await resolveChanges(note.client, "accept");
-        expect(JSON.stringify(readMind(note.client).toJSON())).toContain(protectedNode.type);
+        expect(calls[0]?.passage).not.toContain("[=");
+        expect(calls[0]?.system).not.toContain("Keep every [=n] marker");
       } finally {
         await core.close();
       }
@@ -2764,6 +2913,60 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
       }
     },
   );
+
+  it("leaves the walled heading and figure out of a background contradiction watch", async () => {
+    const calls: ModelCall[] = [];
+    const sentence = "The public berth holds 12 ships.";
+    const model = checkingModel(
+      { [sentence]: { verdict: "contradicted", quote: "The public berth holds 10 ships." } },
+      calls,
+    );
+    const { core } = await startAgentsCore(model, { contradictionWatch: { delayMs: 0 } });
+    try {
+      const sources = await createSourceFolder();
+      const [secret, cited, other] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Secret ledger.md", "Figure 987654."),
+        await writeSourceFile(sources, "Berths.md", sentence),
+        await writeSourceFile(sources, "Other.md", "Another report."),
+      ]);
+      if (!secret || !cited || !other) throw new Error("missing Documents");
+      const folder = await core.createLibraryGroup({ name: "Open", description: "" });
+      const vault = await core.createLibraryGroup({
+        name: "Vault",
+        description: "",
+        keepInside: true,
+      });
+      await core.moveToFolder({ documentIds: [cited.id, other.id], folderId: folder.id });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      const mind = await core.createMind({ title: "Watched", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [
+        heading(2, text("Confidential heading cobalt lantern "), chip(secret.id, secret.name)),
+        paragraph(
+          text("The private amount was "),
+          figureFrom(secret, "987654", 987654),
+          text(" "),
+          { type: CITATION_NODE, attrs: citationFor(cited, sentence) },
+          text("."),
+        ),
+        paragraph(text(sentence), { type: CITATION_NODE, attrs: citationFor(cited, sentence) }),
+      ]);
+      await client.settled();
+      calls.length = 0;
+      await writeFile(other.path, "The public berth holds 10 ships.");
+      await core.reconcileDocuments();
+      await waitForProcessing(core, [other.id]);
+      await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0), { timeout: 15_000 });
+      const sent = JSON.stringify(calls);
+      expect(sent).toContain(sentence);
+      expect(sent).not.toContain("987654");
+      expect(sent).not.toContain(secret.name);
+      expect(sent).not.toContain("Confidential heading cobalt lantern");
+      expect(sent).not.toContain("The private amount was");
+    } finally {
+      await core.close();
+    }
+  });
 
   it("watches a mixed-Citation sentence against other open Documents without the walled source", async () => {
     const calls: ModelCall[] = [];
