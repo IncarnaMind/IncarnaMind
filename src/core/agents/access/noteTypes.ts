@@ -1,4 +1,4 @@
-import type { AgentHandedFileInfo, AgentSavedFile, Effect } from "../../api";
+import type { AgentHandedFileInfo, AgentSavedFile, Effect, Mind } from "../../api";
 import type { CheckReportUsage } from "../../ownAiUsage";
 import type { AgentCanvasListed } from "../canvases";
 import type { RulesDeliveryOutcome } from "../checkRulesPaging";
@@ -256,4 +256,11 @@ export interface Done<T> {
 export interface Lent {
   mindIds: ReadonlySet<string>;
   documentIds: readonly string[];
+}
+
+export interface MindIndexDeps {
+  /** The Minds there are. */
+  minds(): Mind[];
+  /** Mind ids whose stored updates contain `text`'s bytes, in one SQL scan. */
+  mindsHolding?(text: string): ReadonlySet<string>;
 }
