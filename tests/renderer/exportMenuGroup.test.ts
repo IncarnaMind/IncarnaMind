@@ -165,4 +165,31 @@ describe("Export… scoped to the group that asked (#3815)", () => {
       groupId: "group-2",
     });
   });
+
+  // protects=#1930: the Export button in the tab strip carries an accessible name for screen readers in English and Simplified Chinese; fails_when=export-mind renders without aria-label or with an empty label
+  test.each([
+    ["en", "Export"],
+    ["zh-CN", "导出"],
+  ] as const)("tab strip Export button has screen-reader name in %s", async (language, label) => {
+    useAppStore.setState({
+      settings: {
+        language,
+        user: { exportOptions: { format: "docx" } },
+        device: {},
+      },
+    } as never);
+    const container = document.createElement("div");
+    page.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(createElement(ExportMenu, { mindId: MIND_ID, groupId: "group-1" }));
+      });
+      const trigger = container.querySelector('button[data-testid="export-mind"]');
+      expect(trigger?.getAttribute("aria-label")).toBe(label);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
 });
