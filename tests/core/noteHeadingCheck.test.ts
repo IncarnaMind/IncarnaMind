@@ -621,3 +621,76 @@ test("a heading the AI set aside never counts as checked or Not checked", async 
   expect(csv).not.toContain("Background");
   await core.close();
 }, 120_000);
+
+test("checkSentences does not return checked when the last Document in scope is deleted while preparing", async () => {
+  let deleteLastDoc: (() => void) | null = null;
+  const models = scriptedModels(
+    scriptedModel(() => ({ text: "" }), { generate: checkGenerate({}) }),
+  );
+  const core = startCore(await createTempDataFolder(), {
+    createChatModel: (provider) => {
+      deleteLastDoc?.();
+      deleteLastDoc = null;
+      return models.createChatModel(provider);
+    },
+  });
+  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+  const sourceDir = await createTempDataFolder();
+  const openFolder = await core.createLibraryGroup({ name: "OpenScope", description: "" });
+  const walledFolder = await core.createLibraryGroup({
+    name: "VaultScope",
+    description: "",
+    keepInside: true,
+  });
+  const [walledDoc] = await addAndProcess(core, [
+    await writeSourceFile(sourceDir, "VaultScope.md", "Private margin was 42%."),
+  ]);
+  const [openDoc] = await addAndProcess(core, [
+    await writeSourceFile(sourceDir, "OpenScope.md", "Open context."),
+  ]);
+  if (!walledDoc || !openDoc) throw new Error("Expected docs");
+  await core.assignDocumentGroup(walledDoc.id, walledFolder.id);
+  await core.assignDocumentGroup(openDoc.id, openFolder.id);
+
+  const mind = await core.createMind({ title: "Scope Deleted", folderId: openFolder.id });
+  const client = await connectToMind(core, mind.id);
+  const blockId = randomUUID();
+  const sentence = "Private margin was 42%.";
+  writeMind(client, [
+    {
+      type: "paragraph",
+      attrs: { id: blockId },
+      content: [
+        { type: "text", text: sentence },
+        {
+          type: CITATION_NODE,
+          attrs: {
+            documentId: walledDoc.id,
+            documentName: walledDoc.name,
+            contentHash: walledDoc.contentHash,
+            quote: sentence,
+            pageFrom: 1,
+            pageTo: 1,
+          },
+        },
+      ],
+    },
+  ]);
+  await client.settled();
+
+  deleteLastDoc = () => {
+    void core.deleteDocument(openDoc.id);
+  };
+  const result = await core.checkSentences({
+    mindId: mind.id,
+    requestId: "deleted-scope-wall",
+    action: "check-against-documents",
+    from: { blockId, offset: 0 },
+    to: { blockId, offset: sentence.length + 1 },
+  });
+  await client.settled();
+
+  expect(markedSentences(client.blocks)).toHaveLength(0);
+  expect(result.kind).not.toBe("checked");
+  await core.close();
+}, 120_000);

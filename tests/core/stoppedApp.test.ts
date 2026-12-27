@@ -298,6 +298,9 @@ test("a waiting Deck suggestion stays across a month and reopening", async () =>
       clockAt: at + 31 * DAY,
     });
     expect(opened.stopped, opened.errors).toBe(false);
+    expect(opened.said.filter((each) => each.said === "refused" || each.said === "stuck")).toEqual(
+      [],
+    );
     const view = opened.said.find((each) => each.said === "looked");
     if (view?.said !== "looked") throw new Error("No view after reopening");
     expect(view.view.decks["Harbour Deck"]?.suggestions).toEqual(waiting);
