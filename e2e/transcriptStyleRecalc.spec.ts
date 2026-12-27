@@ -211,7 +211,9 @@ test("200-line contained Transcript: Select all and copy keeps every line in ord
     await window.keyboard.press("Escape");
 
     // 3. Select all and copy in the 200+ line Transcript gives every line in order.
-    const expected = await lines.evaluateAll((els) => els.map((el) => (el.textContent ?? "").trim()));
+    const expected = await lines.evaluateAll((els) =>
+      els.map((el) => (el.textContent ?? "").trim()),
+    );
     expect(expected).toHaveLength(203);
     await lines.last().focus();
     await window.keyboard.press("ControlOrMeta+a");
@@ -226,7 +228,10 @@ test("200-line contained Transcript: Select all and copy keeps every line in ord
       for (let i = 0; i < expected.length; i++) {
         const needle = expected[i] as string;
         const found = text.indexOf(needle, cursor);
-        expect(found, `${label} missing or out-of-order line ${i + 1}: ${needle}`).toBeGreaterThanOrEqual(cursor);
+        expect(
+          found,
+          `${label} missing or out-of-order line ${i + 1}: ${needle}`,
+        ).toBeGreaterThanOrEqual(cursor);
         cursor = found + needle.length;
       }
     }

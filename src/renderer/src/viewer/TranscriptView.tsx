@@ -61,6 +61,7 @@ import {
   groupHasLine,
   lineId,
   type PartRow,
+  type TranscriptRow,
   useTranscriptRows,
 } from "./transcriptTurnRows";
 import { ViewerFrameContext, ViewerHeader } from "./ViewerHeader";
@@ -80,10 +81,8 @@ export function TranscriptView({ document, target }: { document: Document; targe
   const meeting = useMeetings((state) =>
     state.meetings.find((each) => each.transcript?.documentId === document.id),
   );
-  const { loaded, reload } = useTranscriptFile(
-    document.id,
-    `${document.contentHash}:${meeting?.transcript?.lines ?? 0}:${meeting?.transcript?.state ?? ""}:${meeting?.microphonePausedAtMs ?? ""}`,
-  );
+  const version = `${document.contentHash}:${meeting?.transcript?.lines ?? 0}:${meeting?.transcript?.state ?? ""}:${meeting?.microphonePausedAtMs ?? ""}`;
+  const { loaded, loadedVersion, reload } = useTranscriptFile(document.id, version);
   return (
     <FileStates
       document={document}
@@ -96,6 +95,7 @@ export function TranscriptView({ document, target }: { document: Document; targe
           transcript={transcript}
           target={target}
           meetingId={meeting?.id ?? null}
+          catchingUp={loadedVersion !== version}
         />
       )}
     />
@@ -136,9 +136,10 @@ export function MeetingTranscriptView({
 }) {
   const t = useT();
   const documentId = meeting.transcript?.documentId ?? null;
-  const { loaded, reload } = useTranscriptFile(
+  const version = `${document?.contentHash ?? ""}:${meeting.transcript?.lines ?? 0}:${meeting.transcript?.state ?? ""}:${meeting.microphonePausedAtMs ?? ""}`;
+  const { loaded, loadedVersion, reload } = useTranscriptFile(
     document ? document.id : null,
-    `${document?.contentHash ?? ""}:${meeting.transcript?.lines ?? 0}:${meeting.transcript?.state ?? ""}:${meeting.microphonePausedAtMs ?? ""}`,
+    version,
   );
   const content = (transcript: Transcript) => (
     <TranscriptContent
@@ -146,6 +147,7 @@ export function MeetingTranscriptView({
       transcript={transcript}
       target={target}
       meetingId={meeting.id}
+      catchingUp={document !== null && loadedVersion !== version}
       aside={aside}
       bare={bare}
       onAdded={onAdded}
@@ -185,11 +187,22 @@ export interface SpeakerReviewOpener {
   open(): void;
 }
 
+function groupKeyOf(group: readonly TranscriptRow[]): string {
+  const first = group[0];
+  if (!first) return "partials";
+  return first.kind === "turn"
+    ? `t${first.turn.id}`
+    : first.kind === "gap"
+      ? `g${first.gap.fromMs}-${first.gap.toMs}`
+      : "microphone-paused";
+}
+
 function TranscriptContent({
   document,
   transcript,
   target,
   meetingId,
+  catchingUp = false,
   aside,
   bare = false,
   onAdded,
@@ -201,6 +214,7 @@ function TranscriptContent({
   transcript: Transcript;
   target: ViewerTarget;
   meetingId: string | null;
+  catchingUp?: boolean;
   aside?: ReactNode;
   bare?: boolean;
   onAdded?: (said: MessageKey | null) => void;
@@ -214,11 +228,15 @@ function TranscriptContent({
   const live = meeting?.status === "recording";
   const inProgress = isLive(meeting);
   const state = meeting?.transcript?.state;
-  const partials = (live && state === "live" && meeting?.transcript?.partials) || NOT_SAID;
+  const livePartials = (live && state === "live" && meeting?.transcript?.partials) || NOT_SAID;
+  // Hold the previous partials while a newer VTT reload is in flight so a newly started partial
+  // doesn't paint above incoming final turns and shift downward when the file finishes loading (#5269).
+  const heldPartials = useRef(livePartials);
+  if (!live || !catchingUp) heldPartials.current = livePartials;
+  const partials = live && catchingUp ? heldPartials.current : livePartials;
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const anchors = useLineAnchors(list, inProgress ? "text" : "words");
   const follow = useRef(createScrollFollow(FOLLOW_PX));
   const [atEnd, setAtEnd] = useState(true);
   const [highlighted, setHighlighted] = useState(0);
@@ -254,18 +272,34 @@ function TranscriptContent({
     microphonePausedAtMs,
     rest?.line ?? null,
   );
+  // Track shifts of existing group boundaries (speaker splits, late pre-pause insertions) without
+  // firing on normal live appends, so Citation marks and Find ranges survive a group remount.
+  const groupKeys = groups.map(groupKeyOf);
+  const prevGroupKeys = useRef(groupKeys);
+  const boundaryEpoch = useRef(0);
+  if (
+    prevGroupKeys.current.some((key, index) => index < groupKeys.length && groupKeys[index] !== key)
+  ) {
+    boundaryEpoch.current++;
+  }
+  prevGroupKeys.current = groupKeys;
+  const anchors = useLineAnchors(list, `${inProgress ? "text" : "words"}:${boundaryEpoch.current}`);
   const partsRef = useRef(parts);
   partsRef.current = parts;
-  // Words being said join the last turn when it is their Speaker's and goes on: else they show
-  // as a turn of their own after it.
+  // Words being said join the last turn when only one side is speaking and it goes on: with two
+  // sides speaking at once, keeping both in their own rows prevents the upper turn's wrap from
+  // shifting the other side's partial below it (#5269).
   const lastTurn = rows.at(-1)?.kind === "turn" ? turns.at(-1) : undefined;
   const lastEnd = lastTurn?.paragraphs.at(-1)?.at(-1)?.part.endMs ?? 0;
-  const goesOn = partials.find(
-    (partial) =>
-      lastTurn !== undefined &&
-      partial.speaker === lastTurn.speaker &&
-      partial.startMs - lastEnd < TURN_PAUSE_MS,
-  );
+  const goesOn =
+    partials.length === 1
+      ? partials.find(
+          (partial) =>
+            lastTurn !== undefined &&
+            partial.speaker === lastTurn.speaker &&
+            partial.startMs - lastEnd < TURN_PAUSE_MS,
+        )
+      : undefined;
   const ownTurns = partials.filter((partial) => partial !== goesOn);
   const units = useMemo(() => transcriptUnits(transcript), [transcript]);
   const documents = useAppStore((state) =>
@@ -583,7 +617,14 @@ function TranscriptContent({
     onCopied,
     onSheetActions,
   });
-  useMicPausedVisible(scroller, list, microphonePausedAtMs !== null, onMicPausedVisible);
+  const micRowGroup = groups.findIndex((group) => group.some((row) => row.kind === "microphone"));
+  useMicPausedVisible(
+    scroller,
+    list,
+    microphonePausedAtMs !== null,
+    onMicPausedVisible,
+    micRowGroup,
+  );
   const splitAtRef = useRef(splitAt);
   splitAtRef.current = splitAt;
   const onFocusRow = useCallback((row: PartRow) => {
@@ -925,14 +966,7 @@ function TranscriptContent({
                   (group, index, all) => {
                     const isLast = index === all.length - 1;
                     const focusedLineId = active ?? firstId;
-                    const first = group[0];
-                    const groupKey = !first
-                      ? "partials"
-                      : first.kind === "turn"
-                        ? `t${first.turn.id}`
-                        : first.kind === "gap"
-                          ? `g${first.gap.fromMs}-${first.gap.toMs}`
-                          : "microphone-paused";
+                    const groupKey = groupKeyOf(group);
                     return (
                       <TranscriptRowGroup
                         key={groupKey}
