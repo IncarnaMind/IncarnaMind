@@ -194,8 +194,6 @@ export async function styleWritten(
 
 /** Collects edited imported footnotes into `order` for citation styling and returns note helpers. */
 export function prepareEditedNotes(
-  nodes: readonly NodeJSON[],
-  order: Written[],
   doc: Y.Doc | null,
   yOf: ReadonlyMap<NodeJSON, Y.XmlElement>,
   specialOf: (node: NodeJSON) => Inline[],
@@ -204,6 +202,8 @@ export function prepareEditedNotes(
 ): {
   edited: (footnote: NodeJSON) => boolean;
   tokensOf: (content: readonly NodeJSON[]) => Token[];
+  addTo: (order: Written[], paragraph: Written, include: boolean) => void;
+  finish: () => void;
 } {
   const edited = (footnote: NodeJSON) => {
     const id = footnote.attrs?.id;
@@ -219,18 +219,41 @@ export function prepareEditedNotes(
       reading,
     );
   const styled = new Map<readonly NodeJSON[], Token[]>();
-  const walk = (list: readonly NodeJSON[]) => {
-    for (const node of list) {
+  const joined: { tokens: Token[]; parts: Token[][] }[] = [];
+  const addTo = (order: Written[], paragraph: Written, include: boolean) => {
+    const tokens = paragraph.tokens;
+    if (!tokens) return;
+    const parts: Token[][] = [];
+    let start = 0;
+    for (const [index, token] of tokens.entries()) {
+      const node = token.node;
+      if (!node) continue;
       const id = node.attrs?.id;
       const isImported = typeof id === "string" && doc !== null && wordSourceOf(doc, id) !== null;
       if (node.type === FOOTNOTE_NODE && isImported && edited(node) && node.content) {
-        const tokens = tokenize(node.content);
-        styled.set(node.content, tokens);
-        order.push({ tokens, inNote: true });
+        const part = tokens.slice(start, index + 1);
+        parts.push(part);
+        order.push({ tokens: part });
+        const note = tokenize(node.content);
+        styled.set(node.content, note);
+        order.push({ tokens: note, inNote: true });
+        start = index + 1;
       }
-      if (node.content) walk(node.content);
+    }
+    if (parts.length === 0) {
+      if (include) order.push(paragraph);
+      return;
+    }
+    const rest = tokens.slice(start);
+    parts.push(rest);
+    order.push({ tokens: rest });
+    joined.push({ tokens, parts });
+  };
+  const finish = () => {
+    for (const { tokens, parts } of joined) {
+      tokens.length = 0;
+      for (const part of parts) for (const token of part) tokens.push(token);
     }
   };
-  walk(nodes);
-  return { edited, tokensOf: (content) => styled.get(content) ?? tokenize(content) };
+  return { edited, addTo, finish, tokensOf: (content) => styled.get(content) ?? tokenize(content) };
 }
