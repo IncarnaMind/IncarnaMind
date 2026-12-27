@@ -196,6 +196,17 @@ test("Journey 5 — Litigator (English): kept-inside Folder, record check, resta
         const picker = program.getByTestId("agent-pairing-folders");
         await expect(picker).toBeVisible();
         await pointAndClick(running.window, picker.getByTestId("agent-share-folders"));
+        // A kept-inside Folder cannot share an agent with other Folders, so untick "Not in a Folder" first.
+        const unsortedRow = picker
+          .getByTestId("agent-folder-row")
+          .filter({ has: running.window.getByText("Not in a Folder", { exact: true }) });
+        if ((await unsortedRow.count()) > 0) {
+          const unsortedBox = unsortedRow.getByTestId("agent-folder");
+          if (await unsortedBox.isChecked()) {
+            await pointAndClick(running.window, unsortedBox);
+            await expect(unsortedBox).not.toBeChecked();
+          }
+        }
         const alphaRow = picker
           .getByTestId("agent-folder-row")
           .filter({ has: running.window.getByText("Matter Alpha", { exact: true }) });

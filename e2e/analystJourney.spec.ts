@@ -224,8 +224,16 @@ test("Journey 3 — Analyst (English): 50 filings + workbook, draft checked, fig
       async () => {
         const checkBtn = running.window.getByTestId("file-check").getByTestId("note-check");
         const card = running.window.getByTestId("file-check-card");
-        if (await card.isVisible()) await running.window.keyboard.press("Escape");
-        // Open the supported Operating profit mark (second supported mark) and click its quote to open the cell.
+        if (!(await card.isVisible())) await pointAndClick(running.window, checkBtn);
+        await expect(card).toBeVisible();
+        const showEvery = card.getByTestId("file-every-result");
+        if ((await showEvery.getAttribute("aria-checked")) !== "true") {
+          await pointAndClick(running.window, showEvery);
+          await expect(showEvery).toHaveAttribute("aria-checked", "true");
+        }
+        await running.window.keyboard.press("Escape");
+        await expect(card).toBeHidden();
+        // Open the supported Operating profit mark and click its quote to jump straight to the cell.
         const supportedMarks = running.window
           .getByTestId("file-check-marks")
           .locator('[data-testid="claim-mark"][data-check="supported"]');
