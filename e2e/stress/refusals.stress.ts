@@ -438,6 +438,7 @@ const REFUSED = new RegExp(
     REFUSAL_ERROR_RE.source,
     ...[en, zhCN].flatMap((said) => [
       said["noteAsk.noAi"],
+      said["transcript.addToNote.failed"],
       ...[said["noteAsk.paused.localMode"], said["noteAsk.paused.off"]].map(
         (each) => each.split(/[“「]/)[0],
       ),
@@ -1118,12 +1119,18 @@ class RefusalWalk {
     let afterProblems = await readVisibleProblems(page);
 
     // Give async error notices one more tick if a non-background call was refused and nothing showed yet.
-    // Treat listVersions as user-asked when opening the version list, and background preload otherwise.
+    // Treat listVersions as user-asked when opening the version list, and planMindCheck /
+    // planContradictionCheck as user-asked when pressing a check control; otherwise they are
+    // background preloads (version chip preload, useCheckThisMindPlan idle refresh).
     const openedVersions = /(?:version-chip|tab-menu-versions|document-versions)/.test(
       step.key ?? "",
     );
+    const triggeredCheck =
+      /(?:note-check|check-menu|contradiction|claim-check|checks-added-check)/.test(step.key ?? "");
     const isBgCall = (r: RefusedCall) =>
-      r.background || (r.method === "listVersions" && !openedVersions);
+      r.background ||
+      (r.method === "listVersions" && !openedVersions) ||
+      ((r.method === "planMindCheck" || r.method === "planContradictionCheck") && !triggeredCheck);
     const userRefused = refused.filter((r) => !isBgCall(r));
     const bgRefused = refused.filter(isBgCall);
     const newProblem = (list: VisibleProblem[]) => {
