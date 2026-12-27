@@ -12,6 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CitationAttributes, ClaimCheckAttributes, ClaimCheckPart } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
+import type { NumberedCitation } from "../../src/renderer/src/editor/citationNumbers";
 import { claimWash } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { checkWithParts } from "../../src/shared/claimParts";
@@ -220,6 +221,7 @@ async function card(
   check: ClaimCheckAttributes,
   shown: { state: string },
   decision: unknown = { kind: "none" },
+  cited: readonly NumberedCitation[] = [],
 ) {
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({ settings: { language, user: { personId: "person" } } } as never);
@@ -256,7 +258,7 @@ async function card(
         onSourcePickerChange: noop,
         checking: false,
         verified: null,
-        cited: [],
+        cited,
         fixes: false,
         notFound: false,
         keep: false,
@@ -595,6 +597,25 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
       openWalledReplaced?.click();
     });
     expect(opened).toEqual([{ quote: olderQuote }]);
+
+    // A citation the sentence already has is not the quote its new result rests on.
+    await seedLibrary("replaced-walled");
+    const numbered = (attributes: CitationAttributes, number: number): NumberedCitation => ({
+      pos: number,
+      number,
+      key: String(number),
+      attributes,
+      footnote: false,
+      shownBy: number,
+    });
+    await card(language, sentence, withoutReplaced, { state: "supported" }, { kind: "none" }, [
+      numbered(passage(newerQuote), 1),
+      numbered(olderCitation, 2),
+    ]);
+    expect(texts("claim-cited-kept-inside")).toEqual([olderCitation.documentName]);
+    expect(texts("claim-kept-inside")).toEqual([
+      translate(language, "citation.reason.kept-inside", { folder: "Secret" }),
+    ]);
 
     // 5. Replaced Document deleted, supporting live (#4376 item 5): Supported & explanation stay; Replaced quote stays non-openable with deleted notice.
     await seedLibrary("replaced-deleted");

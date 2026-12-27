@@ -4,14 +4,13 @@ import { perNote } from "../../../shared/memo";
 import { verificationOf } from "../../../shared/verification";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import { type ClaimCheckResult, NOTE_TAB_NODE } from "../../api";
-import type { WallGate } from "../../checkRecord/wallGate";
 import { isLeftOut } from "../../leftOut";
 import type { MindContent } from "../../mindContent";
 import { textBlocks } from "../../proposals/write";
 import { checkedWords, firstOf, lastOf } from "./checkedWords";
 import type { ClaimCheckRequest } from "./claimCheck";
 import { clipLabel } from "./figureOccurrences";
-import { walledElementsIn } from "./outsideWall";
+import { type OutsideWallGate, walledElementsIn } from "./outsideWall";
 
 /** `ends` is absent when `begins` holds the whole text; "…" stands where either is cut. */
 export interface TextEnds {
@@ -60,7 +59,7 @@ const isFileCheck = (blocks: Y.XmlFragment) =>
 export function createTextEnds(
   content: Pick<MindContent, "read">,
   titleOf: (targetId: string) => string,
-  wallGateFor?: (targetId: string) => WallGate | null,
+  wallGateFor?: (targetId: string) => OutsideWallGate | null,
 ) {
   const of = (targetId: string) => content.read(targetId, textEndsIn);
   const ofOutside = (targetId: string) => {

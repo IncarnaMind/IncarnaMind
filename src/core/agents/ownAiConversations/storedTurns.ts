@@ -190,7 +190,11 @@ export function createStoredTurns(ctx: StoredTurnsContext) {
         pairingId: row.pairing_id,
         reply: row.reply,
         citations: tokens.flatMap((token) => {
-          const cited = byToken.get(token);
+          const old = stored.get(token);
+          const id = old?.citation.documentId;
+          const cited =
+            byToken.get(token) ??
+            (id && options.walledCitationForCheck?.(row.mind_id, id) ? old : undefined);
           return cited ? [cited] : [];
         }),
         checkDoc: toCheckDoc(row.check_doc),

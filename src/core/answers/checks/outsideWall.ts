@@ -5,6 +5,7 @@ import { replyTurnIdOf } from "../../agents/askedChecks";
 import {
   CALCULATED_FIGURE_NODE,
   CHART_NODE,
+  type CitedQuote,
   type ClaimCheckAttributes,
   type ClaimCheckResult,
   type ClaimCheckScope,
@@ -26,9 +27,14 @@ import { outsidePendingMark } from "./outsideMark";
 import { type MarkedSentence, marksOfElement, type SelectedSentence } from "./sentences";
 import { type Reader, readingOf } from "./standing";
 
+export interface OutsideWallGate extends WallGate {
+  citationDetail?(line: { cited: readonly CitedQuote[] }): string | null;
+}
+
 export interface OutsideWallOmit {
   readonly elements: ReadonlySet<Y.XmlElement>;
-  readonly gate: WallGate;
+  readonly wholeElements: ReadonlySet<Y.XmlElement>;
+  readonly gate: OutsideWallGate;
 }
 
 export interface ChecksWallDeps {
@@ -66,12 +72,12 @@ export function createTargetScopeRouter(replyTarget?: {
   return { scopeMindOf, withScopeMind };
 }
 
-/** True when `line` holds a walled chart, figure or chip under `gate`. */
+/** True when `line` holds a walled chart, figure, chip or Citation under `gate`. */
 export const isWalledLine = (
-  line: Pick<SelectedSentence, "element" | "from" | "to">,
-  gate: WallGate | null,
+  line: Pick<SelectedSentence, "element" | "from" | "to" | "cited">,
+  gate: OutsideWallGate | null,
 ): boolean => gate !== null && !gate.seesAllDocuments && walledDetailOfLine(line, gate) !== null;
-export function outsideWallGateFor(mindId: string, deps: ChecksWallDeps): WallGate | null {
+export function outsideWallGateFor(mindId: string, deps: ChecksWallDeps): OutsideWallGate | null {
   const docs = deps.documents.names();
   const hasWall = deps.hasWallOutside
     ? deps.hasWallOutside(mindId)
@@ -97,25 +103,34 @@ export function outsideWallGateFor(mindId: string, deps: ChecksWallDeps): WallGa
 
 export { walledDetailOfSpan };
 
-/** Blocked Folder name for a check sentence holding a walled chart, figure or chip; null when open. */
+/** Blocked Folder name for a check sentence holding a walled chart, figure, chip or Citation; null when open. */
 export const walledDetailOfLine = (
-  line: Pick<SelectedSentence, "element" | "from" | "to">,
-  gate: WallGate,
-): string | null => walledDetailOfSpan(line.element, line.from, line.to, gate);
+  line: Pick<SelectedSentence, "element" | "from" | "to" | "cited">,
+  gate: OutsideWallGate,
+): string | null =>
+  walledDetailOfSpan(line.element, line.from, line.to, gate) ?? gate.citationDetail?.(line) ?? null;
 
 /** Every Block element in `blocks` holding a walled chart, calculated figure or Document chip. */
-export function walledElementsIn(blocks: Y.XmlFragment, gate: WallGate): ReadonlySet<Y.XmlElement> {
+export function walledElementsIn(
+  blocks: Y.XmlFragment,
+  gate: OutsideWallGate,
+  wholeElements?: Set<Y.XmlElement>,
+): ReadonlySet<Y.XmlElement> {
   const out = new Set<Y.XmlElement>();
   if (gate.seesAllDocuments) return out;
   const addAll = (node: Y.XmlElement) => {
     out.add(node);
+    wholeElements?.add(node);
     for (const child of node.toArray()) {
       if (child instanceof Y.XmlElement) addAll(child);
     }
   };
   const visit = (node: Y.XmlElement) => {
     if (node.nodeName === CHART_NODE) {
-      if (isChartBehindWall(readChart(node.getAttributes()), gate, node.doc, blocks)) out.add(node);
+      if (isChartBehindWall(readChart(node.getAttributes()), gate, node.doc, blocks)) {
+        out.add(node);
+        wholeElements?.add(node);
+      }
       return;
     }
     if (node.nodeName === "table" && analysisTableWalledFolder(node, gate) !== null) {
@@ -142,11 +157,12 @@ export function walledElementsIn(blocks: Y.XmlFragment, gate: WallGate): Readonl
 /** Wall context-omission handle for an outside check pass; undefined when nothing is walled. */
 export function outsideWallOmit(
   blocks: Y.XmlFragment,
-  gate: WallGate | null,
+  gate: OutsideWallGate | null,
 ): OutsideWallOmit | undefined {
   if (!gate || gate.seesAllDocuments) return undefined;
-  const elements = walledElementsIn(blocks, gate);
-  return elements.size > 0 ? { elements, gate } : undefined;
+  const wholeElements = new Set<Y.XmlElement>();
+  const elements = walledElementsIn(blocks, gate, wholeElements);
+  return elements.size > 0 ? { elements, wholeElements, gate } : undefined;
 }
 
 const hasVerdict = (check: ClaimCheckAttributes): boolean =>
@@ -158,14 +174,14 @@ const hasVerdict = (check: ClaimCheckAttributes): boolean =>
     false);
 
 /**
- * Settles any unskipped walled chart, calculated-figure or Document-chip sentence in `mindId` as
+ * Settles any unskipped walled chart, calculated-figure, Document-chip or Citation sentence in `mindId` as
  * Not checked (`kept-inside`), preserving pre-existing verdicts and updating a narrow check's own
  * pending mark in place.
  */
 export function settleWalledInNote<L extends SelectedSentence & { said: string }>(params: {
   mindId: string;
   agent: string;
-  gate: WallGate;
+  gate: OutsideWallGate;
   scope: ClaimCheckScope;
   reader: Reader;
   narrow?: SingleSentenceCheckScope;
@@ -225,11 +241,11 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
   });
 }
 
-/** Unskipped lines holding a walled chart, figure or chip that may be settled as kept-inside. */
+/** Unskipped lines holding a walled chart, figure, chip or Citation that may be settled as kept-inside. */
 export function walledLinesToSettle<L extends SelectedSentence>(
   lines: readonly L[],
   isSkipped: (line: L) => boolean,
-  gate: WallGate,
+  gate: OutsideWallGate,
   isStanding: (line: L, check: ClaimCheckAttributes) => boolean,
   narrow?: SingleSentenceCheckScope,
 ): { line: L; detail: string | null; pending?: ClaimCheckAttributes }[] {
