@@ -94,7 +94,11 @@ export function apiLifecycle(
   return {
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
-    reconcileDocuments: () => documents.linkedFolders.sync(),
+    reconcileDocuments: async () => {
+      await documents.linkedFolders.sync();
+      documents.awake();
+      citedPages.retryOutOfReach();
+    },
     systemSleeping: () => meetings.sleeping(),
     sessionEnding: () => {
       content.storeWaiting();
@@ -123,8 +127,13 @@ export function apiLifecycle(
       calendars.awake();
       meetingOffers.refresh();
       documents.linkedFolders.checkWatchedFolders();
+      documents.awake();
+      citedPages.awake();
     },
-    checkWatchedFolders: () => documents.linkedFolders.checkWatchedFolders(),
+    checkWatchedFolders: () => {
+      documents.linkedFolders.checkWatchedFolders();
+      documents.awake();
+    },
     windowCalled: (window, method, input) => windows.called(window, method, input),
     windowGone: (window) => windows.gone(window),
     windowReloaded: (window) => windows.reloaded(window),

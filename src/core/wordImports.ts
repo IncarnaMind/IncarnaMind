@@ -218,7 +218,15 @@ export function createWordImports(options: WordImportsOptions) {
       mayRead: (documentId) => options.mayRead(mindId, documentId),
       readsAll: () => options.readsAll(mindId),
       written: () => content.peek(mindId, writtenBlocksOf),
-      recheck: (each) => options.recheckCitation({ ...each, mindId }),
+      recheck: (each) => {
+        const page = each.location?.kind === "page" ? each.location : null;
+        return options.recheckCitation({
+          ...each,
+          pageFrom: each.pageFrom ?? page?.from ?? null,
+          pageTo: each.pageTo ?? page?.to ?? null,
+          mindId,
+        });
+      },
     });
   /** Keeps `run` for the Mind until it ends, unless another took its place meanwhile. */
   const until = (map: Map<string, Promise<boolean>>, mindId: string, run: Promise<boolean>) => {

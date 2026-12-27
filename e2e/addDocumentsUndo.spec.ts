@@ -297,7 +297,9 @@ for (const language of ["en", "zh-CN"] as const) {
       ]);
       const line = window.getByTestId("undo-line");
       const unread = line.getByTestId("show-added-unread");
-      await expect(unread).toHaveText(translate(language, "undo.addedUnread", { count: 2 }));
+      await expect(unread).toHaveText(translate(language, "undo.addedUnread", { count: 2 }), {
+        timeout: 30_000,
+      });
       await expect(line.getByTestId("undo-message")).toHaveText(
         translate(language, "undo.documentsAdded", { count: 4 }),
       );

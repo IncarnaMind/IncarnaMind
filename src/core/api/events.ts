@@ -177,6 +177,8 @@ export interface CoreEvents {
   "documents.removed": string[];
   /** A Document's highlights and notes changed (#327): read `listAnnotations` again. */
   "annotations.changed": { documentId: string };
+  /** A cited page's picture finished saving (#133): read `citedPageImage` again. */
+  "citedPage.saved": { documentId: string; contentHash: string; pageFrom: number; pageTo: number };
   /** A Document renamed, by the User or the assistant (#1110), whole as it is named now. */
   "documents.renamed": Document[];
   /** Who's who in a Transcript changed (#138): the Document whole, as it is now. */

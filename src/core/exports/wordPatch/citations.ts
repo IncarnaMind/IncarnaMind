@@ -11,13 +11,16 @@ import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
 import type { ResolvedCitationStyle } from "../../../shared/citationStyles";
 import type { SourceContext } from "../../../shared/sources";
-import { wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
+import { readWordAtom, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import {
   type CitationFormatRequest,
   FOOTNOTE_NODE,
   type FormattedCitations,
   WORD_ATOM_NODE,
+  WORD_BLOCK_NODE,
 } from "../../api";
+import type { WordDocument } from "../../documents/formats/docxImport";
+import { descendants } from "../../documents/formats/xml";
 import { type Block, type Inline, NO_MARKS as PLAIN, type ReviewReading } from "../../mindText";
 import { addSources, changeKey, listCitations, styleCitations } from "../citations";
 import type { FigureWriting } from "../figures";
@@ -44,7 +47,25 @@ export interface CitationOptions {
   /** The mark after a Location whose quote wasn't found (`ExportLabels.unverified`). */
   unverified: string;
   figures: FigureWriting;
+  otherNotes: boolean;
 }
+
+export const hasOtherWordNotes = (nodes: readonly NodeJSON[], base: WordDocument): boolean =>
+  nodes.some((node) => {
+    if (node.type === FOOTNOTE_NODE) return true;
+    if (node.type === WORD_ATOM_NODE || node.type === WORD_BLOCK_NODE) {
+      const atom = readWordAtom(node.attrs ?? {});
+      if (atom.kind === "footnote" || atom.kind === "endnote") return true;
+      const source = atom.source ? base.places.get(atom.source) : undefined;
+      if (
+        source &&
+        (descendants(source, "w:footnoteReference").length > 0 ||
+          descendants(source, "w:endnoteReference").length > 0)
+      )
+        return true;
+    }
+    return hasOtherWordNotes(node.content ?? [], base);
+  });
 
 const isCitation = (token: Token | undefined) =>
   token?.kind === "special" && token.inline?.kind === "citation";
@@ -145,7 +166,13 @@ export async function styleWritten(
   }
   styled = options.listed
     ? listCitations(blocks, options.sources, options.heading, options.unverified)
-    : await styleCitations(blocks, options.style, options.format, options.figures);
+    : await styleCitations(
+        blocks,
+        options.style,
+        options.format,
+        options.figures,
+        options.otherNotes,
+      );
 
   let at = 0;
   for (const each of written) {

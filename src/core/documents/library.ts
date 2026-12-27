@@ -540,7 +540,7 @@ export function createLibrary(options: LibraryOptions) {
         if (!file.stub || !blocked.get(row.path)?.changed) blocked.clear(row.path);
         else if (blocked.note(row.path, "online-only", true)) changes.announced.add(row.id);
       } else if (file.onlineOnly) cantRead("online-only");
-      else blocked.clear(row.path);
+      else if (blocked.clear(row.path)) changes.announced.add(row.id);
       looking.delete(row.path);
       if (placeChanged && row.file_status === "available" && onlyVaultDiffers(row, place)) {
         changes.vaults.push({ row, vaultRoot: place.vaultRoot });

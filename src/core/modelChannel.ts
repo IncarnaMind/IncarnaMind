@@ -20,7 +20,7 @@ export function createModelChannel<
   C extends Channel<Command, Response>,
 >(options: {
   start(): C;
-  stopped(code: number | null): string;
+  stopped(code: number | null): string | Error;
   closed: string;
   loadCommand(files: Files): Command;
   readLoad(response: Response): Loaded;
@@ -48,7 +48,8 @@ export function createModelChannel<
       for (const listener of listeners) listener(started, answer.id);
     });
     started.onExit((code) => {
-      drop(started, new Error(options.stopped(code)));
+      const stopped = options.stopped(code);
+      drop(started, stopped instanceof Error ? stopped : new Error(stopped));
     });
     return started;
   }

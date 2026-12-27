@@ -34,11 +34,12 @@ export function documentCitedPages(
       reject(new Error("Drawing the cited PDF pages took too long."));
     }, 60_000);
     signal.addEventListener("abort", abort, { once: true });
-    worker.once("message", (result: { page?: DrawnPage; error?: string }) => {
+    worker.once("message", (result: { page?: DrawnPage; error?: string; code?: string }) => {
       stop();
-      if (result.error || !result.page)
-        reject(new Error(result.error ?? "The worker gave nothing back."));
-      else resolve(result.page);
+      if (result.error || !result.page) {
+        const err = new Error(result.error ?? "The worker gave nothing back.");
+        reject(result.code ? Object.assign(err, { code: result.code }) : err);
+      } else resolve(result.page);
     });
     worker.once("error", (error) => {
       stop();
