@@ -568,6 +568,51 @@ describe("CSV", () => {
     expect(workbook.truncated).toBe(true);
     expect(workbook.sheets[0]?.rowCount).toBe(MAX_ROWS);
   });
+
+  test("keeps semicolon and pipe delimiters when titles, headers, labels or European decimals hold commas", () => {
+    expect(
+      parseCsv(
+        "Harbour accounts, March 2026\r\nItem;Plan;Actual (GBP, net)\r\nFreight, inland 1;(54678);(35041)\r\n",
+      ).rows,
+    ).toEqual([
+      ["Harbour accounts, March 2026"],
+      ["Item", "Plan", "Actual (GBP, net)"],
+      ["Freight, inland 1", "(54678)", "(35041)"],
+    ]);
+    expect(
+      parseCsv(
+        "Export, 2026-03-01\r\nArtikel;Preis (EUR, brutto)\r\nApfel;1,50\r\nBirne;2,30\r\nKirsche;4,10\r\n",
+      ).rows,
+    ).toEqual([
+      ["Export, 2026-03-01"],
+      ["Artikel", "Preis (EUR, brutto)"],
+      ["Apfel", "1,50"],
+      ["Birne", "2,30"],
+      ["Kirsche", "4,10"],
+    ]);
+    expect(
+      parseCsv(
+        "Budget, Paris, T1 2026\r\nPoste;Net (EUR, HT);TTC (EUR, TVAC)\r\nLoyer;1.200,00;1.440,00\r\nFret;450,50;540,60\r\n",
+      ).rows,
+    ).toEqual([
+      ["Budget, Paris, T1 2026"],
+      ["Poste", "Net (EUR, HT)", "TTC (EUR, TVAC)"],
+      ["Loyer", "1.200,00", "1.440,00"],
+      ["Fret", "450,50", "540,60"],
+    ]);
+    expect(
+      parseCsv("Report, March 2026\nItem|Plan|Actual (GBP, net)\nFreight, inland|100|120\n").rows,
+    ).toEqual([
+      ["Report, March 2026"],
+      ["Item", "Plan", "Actual (GBP, net)"],
+      ["Freight, inland", "100", "120"],
+    ]);
+    expect(parseCsv("Item,Tags\nNorth,red;blue;green\nSouth,cat;dog;bird\n").rows).toEqual([
+      ["Item", "Tags"],
+      ["North", "red;blue;green"],
+      ["South", "cat;dog;bird"],
+    ]);
+  });
 });
 
 /**

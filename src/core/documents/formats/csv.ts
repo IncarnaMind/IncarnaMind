@@ -17,14 +17,56 @@ const DELIMITERS = ["\t", ";", "|", ","];
 const SAMPLE_ROWS = 20;
 const SAMPLE_CHARACTERS = 65_536;
 
+const DECIMAL_BEFORE = /[;\t|][-+]?(?:\d{1,3}(?:\.\d{3})*|\d+)$/;
+const DECIMAL_AFTER = /^\d+(?:%|[;\t|]|$)/;
+const NUMBER_BEFORE = /(?:^|[;\t|])[-+]?(?:\d{1,3}(?:\.\d{3})*|\d+)$/;
+const DECIMAL_BEFORE_DELIM = /^\d+%?[;\t|]/;
+
+function splitInsideParens(row: readonly string[]): boolean {
+  let round = 0;
+  let full = 0;
+  let crossed = false;
+  for (let at = 0; at < row.length; at++) {
+    for (const ch of row[at] ?? "") {
+      if (ch === "(") round++;
+      else if (ch === ")") round--;
+      else if (ch === "（") full++;
+      else if (ch === "）") full--;
+    }
+    if (at < row.length - 1 && (round > 0 || full > 0)) crossed = true;
+  }
+  return crossed && round === 0 && full === 0;
+}
+
+function splitDecimalComma(row: readonly string[]): boolean {
+  for (let at = 0; at < row.length - 1; at++) {
+    const left = (row[at] ?? "").trim();
+    const right = row[at + 1] ?? "";
+    if (
+      (DECIMAL_BEFORE.test(left) && DECIMAL_AFTER.test(right)) ||
+      (NUMBER_BEFORE.test(left) && DECIMAL_BEFORE_DELIM.test(right))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The delimiter that parts the most of the first rows into the same number of cells, the more cells
  * the better: a title above the header has one, and a cell may hold another's character (#5198).
- * One whose quotes don't open and close at its cells' edges is another's file.
+ * One whose quotes don't open and close at its cells' edges, or that cuts inside balanced
+ * parentheses or European decimal commas, is another's file.
  */
 function delimiterOf(text: string): string {
   const sample = text.slice(0, SAMPLE_CHARACTERS);
-  let best = { delimiter: ",", loose: Number.POSITIVE_INFINITY, rows: 0, cells: 1 };
+  let best = {
+    delimiter: ",",
+    loose: Number.POSITIVE_INFINITY,
+    broken: Number.POSITIVE_INFINITY,
+    rows: 0,
+    cells: 1,
+  };
   for (const delimiter of DELIMITERS) {
     if (!sample.includes(delimiter)) continue;
     const rowsOf = new Map<number, number>();
@@ -35,8 +77,30 @@ function delimiterOf(text: string): string {
     const [cells = 1, rows = 0] =
       [...rowsOf].sort((one, other) => other[1] - one[1] || other[0] - one[0])[0] ?? [];
     if (cells < 2) continue;
-    if ((best.loose - read.loose || rows - best.rows || cells - best.cells) > 0)
-      best = { delimiter, loose: read.loose, rows, cells };
+    const modal = read.rows.filter(
+      (row) => row.length === cells && row.some((cell) => cell !== ""),
+    );
+    const broken = modal.filter(
+      (row) => splitInsideParens(row) || (delimiter === "," && splitDecimalComma(row)),
+    ).length;
+    const proseComma =
+      delimiter === "," && modal.every((row) => row.slice(1).some((cell) => cell.startsWith(" ")));
+    if (
+      proseComma &&
+      best.delimiter !== "," &&
+      best.cells >= 2 &&
+      read.loose === best.loose &&
+      broken === best.broken &&
+      rows * (cells - 1) <= best.rows * (best.cells - 1)
+    ) {
+      continue;
+    }
+    if (
+      (best.loose - read.loose || best.broken - broken || rows - best.rows || cells - best.cells) >
+      0
+    ) {
+      best = { delimiter, loose: read.loose, broken, rows, cells };
+    }
   }
   return best.delimiter;
 }
