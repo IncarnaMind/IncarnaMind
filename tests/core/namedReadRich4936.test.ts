@@ -9,6 +9,7 @@ import * as Y from "yjs";
 import { createNoteQuoteGate } from "../../src/core/agents/noteQuoteGate";
 import { namedNote } from "../../src/core/agents/proposals";
 import {
+  ANALYSIS_TABLE_ATTRIBUTE,
   CHART_NODE,
   CITATION_NODE,
   COMPARISON_CELL_NODE,
@@ -18,11 +19,13 @@ import {
   FOOTNOTE_NODE,
   MIND_CONTENT_FIELD,
   PICTURE_NODE,
+  type RetainedFigureAnalysis,
   WORD_ATOM_NODE,
 } from "../../src/core/api";
 import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../../src/core/exports/markdownPictures";
 import { resolveOwnAiPrompt } from "../../src/core/ownAiPrompt";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
+import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { decideProposals, pendingProposals } from "../../src/shared/proposals";
 import { startAgentsCore } from "../helpers/agents";
@@ -341,13 +344,23 @@ async function createWorld(language: "en" | "zh-CN") {
     mindId: string,
     fn: (agent: FileAgent) => Promise<void>,
   ) => {
-    active = fn;
+    let failed: unknown = null;
+    active = async (agent) => {
+      try {
+        await fn(agent);
+      } catch (error) {
+        failed = error;
+        throw error;
+      }
+    };
     try {
-      await waitTurnEnded(
+      const ended = await waitTurnEnded(
         core,
         await core.askInNote({ mindId, words: "Inspect note", pairingId }),
         events,
       );
+      if (failed !== null) throw failed;
+      expect(ended.state, ended.problem ?? "").toBe("landed");
     } finally {
       active = null;
     }
@@ -516,7 +529,7 @@ describe("named reads match whole-Note reads across rich blocks (#4936)", {
           expect(wholeNamed.markdown).toContain("| Secret Merger Ledger |");
           expect(wholeNamed.markdown).toContain("| Berth Plan |");
           expect(wholeNamed.markdown).toContain("| Region | Private | Public |");
-          expect(wholeNamed.markdown).toContain("| North | $987,654 | $11,111 |");
+          expect(wholeNamed.markdown).toContain("| North | \\$987,654 | \\$11,111 |");
           expect(wholeNamed.markdown).toContain('"title":"Quarterly Output"');
           // Table-backed chart stays just its fence (no duplicate values table).
           expect(wholeNamed.markdown).toContain('"title":"Table Backed Chart"');
@@ -526,7 +539,7 @@ describe("named reads match whole-Note reads across rich blocks (#4936)", {
           expect(wholePlain.markdown).toContain(`![Inline map](${PICTURE_IN_NOTE})`);
           expect(wholePlain.markdown).toContain("Floating chart");
           expect(wholePlain.markdown).toContain(`| ${docHeader} | Revenue | Risks |`);
-          expect(wholePlain.markdown).toContain("| North | $987,654 | $11,111 |");
+          expect(wholePlain.markdown).toContain("| North | \\$987,654 | \\$11,111 |");
 
           // 2. Reading named parts with from/to and joining them equals the whole named read.
           const nums = [...wholeNamed.markdown.matchAll(/(?:^|\|[ \t]*)¶(\d+)/gm)].map((m) =>
@@ -653,8 +666,8 @@ describe("kept-inside Folder withholding in named reads (#4936)", { timeout: 60_
           expect(named.markdown).toContain(`| ${docHeader} | Revenue | Risks |`);
           expect(named.markdown).toContain(`| ${kept} |`);
           expect(named.markdown).toContain("| Berth Plan |");
-          expect(named.markdown).toContain(`| North | ${kept} | $11,111 |`);
-          expect(named.markdown).toContain("| South | $12,345 | $22,222 |");
+          expect(named.markdown).toContain(`| North | ${kept} | \\$11,111 |`);
+          expect(named.markdown).toContain("| South | \\$12,345 | \\$22,222 |");
         });
 
         // Inside the same kept-inside Folder: everything stays visible.
@@ -667,7 +680,7 @@ describe("kept-inside Folder withholding in named reads (#4936)", { timeout: 60_
             }),
           );
           expect(named.markdown).toContain("Secret Merger Ledger");
-          expect(named.markdown).toContain("$987,654");
+          expect(named.markdown).toContain("\\$987,654");
           expect(named.markdown).not.toContain(kept);
         });
       } finally {
@@ -841,7 +854,34 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
           }),
         );
         expect(swapped.isError).toBe(true);
+
+        // Omitting the first picture while echoing the second keeps both once (never duplicates B).
+        const keepSecond = structured<{ status: string }>(
+          await picAgent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: twoPicMind.id,
+              version: picRead.version,
+              changes: [
+                {
+                  paragraph: "¶1",
+                  text: `Rewritten ![Map B](${PICTURE_IN_NOTE}) done.`,
+                },
+              ],
+            },
+          }),
+        );
+        expect(["applied", "waiting"]).toContain(keepSecond.status);
       });
+      const twoPicClient = await connectToMind(world.core, twoPicMind.id);
+      await twoPicClient.settled();
+      twoPicClient.doc.transact(() => decideProposals(twoPicClient.blocks, () => true, "accept"));
+      await twoPicClient.settled();
+      const twoPicAlts = (twoPicClient.blocks.get(0) as Y.XmlElement)
+        .toArray()
+        .filter((n): n is Y.XmlElement => n instanceof Y.XmlElement && n.nodeName === "image")
+        .map((n) => n.getAttribute("alt"));
+      expect(twoPicAlts).toEqual(["Map A", "Map B"]);
 
       // 2. Propose edits: echo the inline picture on ¶1, shorten ¶2 omitting floating alt text.
       const proposed = structured<{ status: string }>(
@@ -1187,64 +1227,103 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
     // values), and attempting to rewrite its ¶N is refused without revealing its title.
     await world.wallSecret();
     const walledTableId = randomUUID();
-    const { mind: walledChartMind } = await world.writeNote("Walled Analysis Chart", [
-      {
-        type: "table",
-        attrs: {
-          id: walledTableId,
-          analysis: {
-            kind: "analysis",
-            documents: [{ id: world.secret.id, name: world.secret.name }],
+    const binding = { id: "run-walled-chart-1", table: { result: "fees" } };
+    const walledRun: RetainedFigureAnalysis = {
+      id: binding.id,
+      language: "python",
+      title: "Merger Fee Analysis",
+      code: "return 999",
+      codeSha256: "a".repeat(64),
+      ranAt: "2026-10-12T14:30:00.000Z",
+      inputs: [
+        {
+          kind: "range",
+          name: "ledger",
+          sha256: "b".repeat(64),
+          range: "A1:B2",
+          rows: 1,
+          columns: 2,
+          rowCount: 1,
+          cut: false,
+          citation: { ...citationFor(world.secret, "Figure 987654."), passageId: "p-secret" },
+        },
+      ],
+      versions: null,
+      values: [],
+      tables: [
+        {
+          key: binding.table,
+          label: "Fees",
+          table: {
+            columns: ["Item", "Amount"],
+            rows: [["Merger fee", 999]],
+            rowCount: 1,
+            columnCount: 2,
+          },
+          columns: [],
+        },
+      ],
+    };
+    const { mind: walledChartMind, client: walledClient } = await world.writeNote(
+      "Walled Analysis Chart",
+      [
+        {
+          type: "table",
+          attrs: {
+            id: walledTableId,
+            [ANALYSIS_TABLE_ATTRIBUTE]: binding,
+          },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [para(text("Item"))] },
+                { type: "tableHeader", content: [para(text("Amount"))] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [para(text("Merger fee"))] },
+                { type: "tableCell", content: [para(text("999"))] },
+              ],
+            },
+          ],
+        },
+        {
+          type: CHART_NODE,
+          attrs: {
+            id: randomUUID(),
+            kind: "bar",
+            title: "Secret Merger Breakdown",
+            drawn: null,
+            source: { kind: "table", blockId: walledTableId },
+            data: {
+              labelHeading: "Item",
+              series: ["Amount"],
+              cutFrom: null,
+              cutRows: [],
+              rows: [
+                {
+                  label: "Merger fee",
+                  values: [
+                    {
+                      shown: "999",
+                      value: 999,
+                      unit: { kind: "plain" },
+                      scale: 1,
+                      from: { kind: "text", line: 1 },
+                    },
+                  ],
+                },
+              ],
+            },
           },
         },
-        content: [
-          {
-            type: "tableRow",
-            content: [
-              { type: "tableHeader", content: [para(text("Item"))] },
-              { type: "tableHeader", content: [para(text("Amount"))] },
-            ],
-          },
-          {
-            type: "tableRow",
-            content: [
-              { type: "tableCell", content: [para(text("Merger fee"))] },
-              { type: "tableCell", content: [para(text("999"))] },
-            ],
-          },
-        ],
-      },
-      {
-        type: CHART_NODE,
-        attrs: {
-          id: randomUUID(),
-          kind: "bar",
-          title: "Secret Merger Breakdown",
-          drawn: null,
-          source: { kind: "table", blockId: walledTableId },
-          data: {
-            labelHeading: "Item",
-            series: ["Amount"],
-            cutFrom: null,
-            cutRows: [],
-            rows: [
-              {
-                label: "Merger fee",
-                values: [
-                  {
-                    shown: "999",
-                    value: 999,
-                    unit: { kind: "plain" },
-                    scale: 1,
-                    from: { kind: "text", line: 1 },
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      },
-    ]);
+      ],
+    );
+    walledClient.doc.transact(() => installFigureRuns(walledClient.doc, [walledRun]));
+    await walledClient.settled();
     await world.runTool(walledChartMind.id, async (agent) => {
       const read = structured<{ markdown: string; version: string }>(
         await agent.callTool({
@@ -1256,21 +1335,26 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
       expect(read.markdown).not.toContain("Merger fee");
       expect(read.markdown).not.toContain("999");
       expect(read.markdown).toContain("Kept inside Vault");
-      const chartMatch = /(¶\d+) Kept inside Vault/.exec(read.markdown);
-      expect(chartMatch?.[1]).toBeDefined();
+      // First withheld line is the walled Analysis table; second is the walled chart itself.
+      const withheldLines = [...read.markdown.matchAll(/(¶\d+) Kept inside Vault/g)].map(
+        (m) => m[1],
+      );
+      expect(withheldLines).toHaveLength(2);
+      const chartParagraph = withheldLines[1];
+      expect(chartParagraph).toBeDefined();
       const refused = asToolResult(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
             mindId: walledChartMind.id,
             version: read.version,
-            changes: [{ paragraph: chartMatch?.[1], text: "Overwrite walled chart." }],
+            changes: [{ paragraph: chartParagraph, text: "Overwrite walled chart." }],
           },
         }),
       );
       expect(refused.isError).toBe(true);
       const walledText = refused.content?.[0]?.text ?? "";
-      expect(walledText).toBe(`${chartMatch?.[1]} can’t be changed here.`);
+      expect(walledText).toBe(`${chartParagraph} can’t be changed here.`);
       expect(walledText).not.toContain("Secret Merger Breakdown");
       expect(walledText).not.toContain("Merger fee");
       expect(walledText).not.toContain("999");

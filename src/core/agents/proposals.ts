@@ -946,20 +946,17 @@ export function namedNote(
   const tabs = words.untitledTab
     ? tabLines(blocks, words.untitledTab, onceIn !== null ? own : undefined)
     : [];
-  const version = targetHash(
-    [
-      ...paragraphs.map(
-        (paragraph) =>
-          `${paragraph.blockId}\u0000${paragraph.yours ?? paragraph.held ?? ""}\u0000${paragraph.users ?? ""}\u0000${paragraph.text}\u0000${paragraph.content ?? ""}${paragraph.leftOut ? "\u0000left" : ""}`,
-      ),
-      ...tabs.map((tab) => `${NOTE_TAB_NODE}\u0000${tab.at}\u0000${tab.text}`),
-    ].join("\u0001"),
-  );
   const labels = [words.waiting, words.busy, ...meetingUsers.labelsOf(options.users)].filter(
     (label): label is string => typeof label === "string" && label !== "",
   );
   const emittedTables = new Set<Y.XmlElement>();
   const emittedComparisons = new Set<Y.XmlElement>();
+  const comparisonShown: { at: number; text: string }[] = [];
+  const comparisonOpts = {
+    wallWriting: words.wallWriting,
+    comparisonText: words.comparisonText,
+    footnote: words.chartFootnote,
+  };
   const shown: { at: number; text: string }[] = [];
   const outlineItems: { at: number; blockId: string; kind: "heading" | "table"; line: string }[] =
     [];
@@ -984,12 +981,8 @@ export function namedNote(
     if (comparison) {
       if (emittedComparisons.has(comparison)) return;
       emittedComparisons.add(comparison);
-      const rendered = namedComparisonTable(comparison, byId, line, {
-        wallWriting: words.wallWriting,
-        comparisonText: words.comparisonText,
-        footnote: words.chartFootnote,
-      });
-      if (rendered !== "") shown.push({ at: places[index] ?? 0, text: rendered });
+      const rendered = namedComparisonTable(comparison, byId, line, comparisonOpts);
+      if (rendered !== "") comparisonShown.push({ at: places[index] ?? 0, text: rendered });
       return;
     }
     const table = paragraph.table
@@ -1043,18 +1036,27 @@ export function namedNote(
       outlineItems.push({ at: place, blockId: head.blockId, kind: "table", line: headLine });
     }
   });
-  shown.push(
+  comparisonShown.push(
     ...unemittedComparisonEntries(tops, emittedComparisons, byId, line, {
-      wallWriting: words.wallWriting,
-      comparisonText: words.comparisonText,
-      footnote: words.chartFootnote,
-      skip: (block) => {
-        if (isLeftOut(block) || takenOutBy(block, own)) return true;
-        const adding = addingProposal(block);
-        return adding !== null && !matchesOwnProposal(adding, own);
-      },
+      ...comparisonOpts,
+      skip: (block) =>
+        isLeftOut(block) ||
+        takenOutBy(block, own) ||
+        (addingProposal(block) !== null && !matchesOwnProposal(addingProposal(block), own)),
     }),
-    ...tabs,
+  );
+  shown.push(...comparisonShown, ...tabs);
+  const version = targetHash(
+    [
+      ...paragraphs.map(
+        (paragraph) =>
+          `${paragraph.blockId}\u0000${paragraph.yours ?? paragraph.held ?? ""}\u0000${paragraph.users ?? ""}\u0000${paragraph.text}\u0000${paragraph.content ?? ""}${paragraph.leftOut ? "\u0000left" : ""}`,
+      ),
+      ...comparisonShown.map(
+        (entry) => `${COMPARISON_TABLE_NODE}\u0000${entry.at}\u0000${entry.text}`,
+      ),
+      ...tabs.map((tab) => `${NOTE_TAB_NODE}\u0000${tab.at}\u0000${tab.text}`),
+    ].join("\u0001"),
   );
   const text = shown
     .sort((a, b) => a.at - b.at)

@@ -254,6 +254,8 @@ export function splitHunksAroundKept(
   if (!oldTokens.some((token) => token.keep || token.inlineShown !== undefined)) return [...hunks];
   const out: DiffHunk[] = [];
   const split = (hunk: DiffHunk) => {
+    // Partition around matched inline-node anchors first so an omitted picture never absorbs a
+    // later echoed picture's token into its preceding sub-hunk.
     for (let k = hunk.oldFrom; k < hunk.oldTo; k++) {
       const token = oldTokens[k];
       if (!token || (!token.keep && token.inlineShown === undefined)) continue;
@@ -265,7 +267,10 @@ export function splitHunksAroundKept(
         split({ oldFrom: k + 1, oldTo: hunk.oldTo, newFrom: newMatch + 1, newTo: hunk.newTo });
         return;
       }
-      if (!token.keep) continue;
+    }
+    for (let k = hunk.oldFrom; k < hunk.oldTo; k++) {
+      const token = oldTokens[k];
+      if (!token?.keep) continue;
       if (k > hunk.oldFrom) {
         split({ oldFrom: hunk.oldFrom, oldTo: k, newFrom: hunk.newFrom, newTo: hunk.newTo });
         split({ oldFrom: k + 1, oldTo: hunk.oldTo, newFrom: hunk.newTo, newTo: hunk.newTo });
