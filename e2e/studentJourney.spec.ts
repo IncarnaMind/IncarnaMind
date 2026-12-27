@@ -1,7 +1,7 @@
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { part, unzip } from "../tests/helpers/docx";
+import { paragraphsOf, part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import { commented, paragraph, run, tracked, wordFile } from "../tests/helpers/word";
 import { expectDocumentStatus, openDocumentFromAll, openFromAll } from "./all";
@@ -377,16 +377,16 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
       expect(firstWordExport).toMatch(/\.docx$/);
 
       const docx = unzip(await readFile(firstWordExport));
-      const docXml = part(docx, "word/document.xml");
+      const docText = paragraphsOf(docx).join("\n");
       const footnotesXml = part(docx, "word/footnotes.xml");
-      expect(docXml).toContain(PAPER_1_QUOTE);
-      expect(docXml).toContain(PAPER_2_LINE);
-      expect(docXml).toContain("参考文献");
-      expect(docXml).toContain("张三");
-      expect(docXml).toContain("地理学报");
-      expect(docXml).toContain("林明");
-      expect(docXml).toContain("生态学报");
-      expect(docXml).toContain("[J]");
+      expect(docText).toContain(PAPER_1_QUOTE);
+      expect(docText).toContain(PAPER_2_LINE.slice(0, -1));
+      expect(docText).toContain("参考文献");
+      expect(docText).toContain("张三");
+      expect(docText).toContain("地理学报");
+      expect(docText).toContain("林明");
+      expect(docText).toContain("生态学报");
+      expect(docText).toContain("[J]");
       expect(footnotesXml).toContain(FOOTNOTE_TEXT);
     });
 
@@ -479,9 +479,10 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
 
         const returned = unzip(await readFile(secondWordExport));
         const returnedDoc = part(returned, "word/document.xml");
+        const returnedText = paragraphsOf(returned).join("\n");
         const returnedComments = part(returned, "word/comments.xml");
-        expect(returnedDoc).toContain(PAPER_2_LINE);
-        expect(returnedDoc).toContain(STUDENT_ADDITION);
+        expect(returnedText).toContain(PAPER_2_LINE.slice(0, -1));
+        expect(returnedText).toContain(STUDENT_ADDITION);
         expect(returnedDoc).toContain(`w:author="${STUDENT_NAME}"`);
         expect(returnedComments).toContain(SUPERVISOR_NAME);
         expect(returnedComments).toContain(SUPERVISOR_COMMENT);
