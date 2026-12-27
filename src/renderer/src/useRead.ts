@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { logCaught } from "./errorLog";
 import { errorMessage } from "./errors";
 import { translateNow } from "./i18n";
 
@@ -41,6 +42,7 @@ export function useRead<T>(
       },
       (error: unknown) => {
         console.error(`${what} couldn't be read.`, error);
+        logCaught(error);
         if (!current) return;
         setResult({ problem: errorMessage(error, translateNow) });
         setReading(false);

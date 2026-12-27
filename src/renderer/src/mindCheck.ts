@@ -395,6 +395,7 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
       retry: () => void start(mindId, planned),
     });
     showCheckCard(mindId);
+    if (!mindEditor(mindId)) useAppStore.getState().reportError(error);
     return { kind: "threw", error };
   } finally {
     // The User's own AI says how its check goes once asked, and a run took the running state over.
@@ -679,8 +680,6 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
       }
     }
     return result;
-  } catch (error) {
-    throw error;
   } finally {
     if (started) setCheckRunning(mindId, null);
     await releaseHold(requestId);

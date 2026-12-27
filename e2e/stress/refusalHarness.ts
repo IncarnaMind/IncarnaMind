@@ -138,6 +138,8 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "isScannersText",
   "readScannedText",
   "readDocumentText",
+  "readMindContents",
+  "formatCitations",
   "readScannedQuote",
   "readableQuote",
   "readVersionText",

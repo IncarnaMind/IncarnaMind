@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import type { ClaudeCodeInstallAvailability, ClaudeCodeInstallState } from "../../core/api";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { useAppStore } from "./store";
 
 interface Store {
@@ -67,7 +68,8 @@ function refreshAvailability(): void {
       if (availability && typeof availability === "object") useStore.setState({ availability });
       else settleUnavailableIfPending();
     },
-    () => {
+    (error: unknown) => {
+      logCaught(error);
       if (request !== availabilityRequest) return;
       settleUnavailableIfPending();
     },

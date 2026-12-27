@@ -272,6 +272,7 @@ describe("refusals audit fixes", () => {
       mocks.cancelCheck.mockRejectedValueOnce(new Error("database or disk is full"));
       await startCheckAsking("mind-palette");
       expect(useChecks.getState().cardOpen["mind-palette"]).toBe(true);
+      expect(useNotices.getState().errors).toHaveLength(1);
       expect(mocks.logError).toHaveBeenCalled();
     } finally {
       openMind.mockRestore();

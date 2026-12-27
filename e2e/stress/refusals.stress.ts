@@ -1164,8 +1164,10 @@ class RefusalWalk {
       );
 
     if (userRefused.length > 0 && newProblem(afterProblems).length === 0) {
-      await page.waitForTimeout(500);
-      afterProblems = await readVisibleProblems(page);
+      for (let wait = 0; wait < 6 && newProblem(afterProblems).length === 0; wait += 1) {
+        await page.waitForTimeout(200);
+        afterProblems = await readVisibleProblems(page);
+      }
       now = await this.look(page);
     }
 
@@ -1201,7 +1203,7 @@ class RefusalWalk {
       // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
       const retriedVisibleProblem =
         afterProblems.length > 0 &&
-        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|checks-added-check)\b/i.test(
+        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|checks-added-check|choice-menu)\b/i.test(
           step.key ?? "",
         ) ||
           /^(?:Try again|重试)$/i.test(step.name ?? "") ||
@@ -1311,7 +1313,15 @@ class RefusalWalk {
             outcome.typedInField.fieldKey,
           );
         if (!still && isInlineRename) {
-          await page.keyboard.press("F2");
+          if (outcome.typedInField.fieldKey.includes("version-bar-rename")) {
+            await page
+              .getByTestId("version-bar-rename")
+              .first()
+              .click({ timeout: 1_500 })
+              .catch(() => undefined);
+          } else {
+            await page.keyboard.press("F2");
+          }
           await page.waitForTimeout(150);
           still = await typedStillPresent(page, outcome.typedInField.words);
           await page.keyboard.press("Escape");
