@@ -395,8 +395,8 @@ export interface TableCell extends Pendings {
   content: Block[];
   /** Cell-level tracked change when different from its row's (column insertion/deletion, #5192). */
   cellChange?: Pendings;
-  /** Merged cell spanning a shown suggested column: its earlier `gridSpan` before `cut` (#5192). */
-  spanChange?: { pending: Pending; cut: number };
+  /** Merged cell spanning a shown suggested column: its `gridSpan` change before `cut` (#5192). */
+  spanChange?: { pending: Pending; cut: number; direction: "insert" | "delete" };
 }
 
 /**
@@ -920,7 +920,7 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
       const state = tableColumnState(
         element,
         (ref) => !pendingOf(ref, options.review),
-        (ref) => pendingOf(ref, options.review) !== undefined,
+        (ref) => changeReading(ref, options.review) === "waiting",
       );
       return [
         tableBlock(

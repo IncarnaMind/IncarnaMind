@@ -73,7 +73,10 @@ export function readTableRows(
           content: readers.readChildren(cell).map((each) => ({ ...change, ...each })),
           ...rowChange,
           ...((cellOnly.inserted || cellOnly.deleted) && { cellChange: cellOnly }),
-          ...(sc && scPending && { spanChange: { pending: scPending, cut: sc.cut } }),
+          ...(sc &&
+            scPending && {
+              spanChange: { pending: scPending, cut: sc.cut, direction: sc.direction },
+            }),
         },
       });
     }

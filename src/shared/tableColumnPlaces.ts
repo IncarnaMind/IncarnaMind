@@ -128,13 +128,22 @@ export function cellsInColumnsOf(grid: TableGrid): {
     const width = widths[r] ?? 0;
     for (const [id, { ref, width: expected, unit, wide }] of columns) {
       if (expected !== width) continue;
-      if (row.ref && row.ref.id === id && row.ref.kind === ref.kind) continue;
       const at = unit.size > 0 ? unit : wide;
       for (const [place, on] of at) {
+        if (
+          row.ref?.id === id &&
+          ((on === "accept" && row.ref.kind === "delete") ||
+            (on === "reject" && row.ref.kind === "insert"))
+        )
+          continue;
         const cellAt = rowStarts.findLastIndex((start) => start <= place);
         const cell = row.cells[cellAt];
         const cellStart = rowStarts[cellAt] ?? 0;
         if (!cell || place >= cellStart + cell.span) continue;
+        const placeRef = {
+          ...ref,
+          kind: on === "accept" ? ("delete" as const) : ("insert" as const),
+        };
         if (cell.ref?.id === id) {
           if (cell.span === 1) continue;
           let allOwned = true;
@@ -147,7 +156,7 @@ export function cellsInColumnsOf(grid: TableGrid): {
           }
           if (allOwned) continue;
           places.push({
-            ref,
+            ref: placeRef,
             row: r,
             cell: cellAt,
             on,
@@ -159,7 +168,7 @@ export function cellsInColumnsOf(grid: TableGrid): {
           continue;
         }
         const within = cell.span > 1 ? place - cellStart : null;
-        places.push({ ref, row: r, cell: cellAt, on, filled: cell.filled, within });
+        places.push({ ref: placeRef, row: r, cell: cellAt, on, filled: cell.filled, within });
         if (on === "accept" && cell.filled && within === null) outOfDate.add(id);
       }
     }

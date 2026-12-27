@@ -60,20 +60,22 @@ import { changedElement, formatChanges } from "../paragraphFormat";
 import type { Authorship, Piece } from "../passages";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
 import { type Review, type Tracking, trackBlocks } from "../wordReview";
-import {
-  baseCellOrigins,
-  type CellTrackingContext,
-  continuedSlotXml,
-  hasCellLevelTableChanges,
-  rebuiltCellProperties,
-  rebuiltTableGrid,
-  userAddedColumns,
-} from "../wordTableChanges";
 import { type AtomPlan, copiedText } from "./atoms";
 import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
 import { baseBlockMathTokens, MathCatalog } from "./math";
 import { type Counterpart, counterpartsOf, nodePendings } from "./mind";
+import {
+  baseCellOrigins,
+  type CellOrigin,
+  type CellTrackingContext,
+  continuedSlotXml,
+  hasCellLevelTableChanges,
+  mergedCellGroups,
+  rebuiltCellProperties,
+  rebuiltTableGrid,
+  userAddedColumns,
+} from "./tableChanges";
 import { bookmarkParagraph } from "./toc";
 
 export { bookmarkParagraph };
@@ -1425,26 +1427,6 @@ export class DocumentPatch {
           .slice(column, column + colspan)
           .reduce((sum, each) => sum + each, 0);
         column += colspan;
-        if (!slot.cell || slot.continued) {
-          rowXml +=
-            cellWrappers.to(cellChain) +
-            continuedSlotXml(
-              slot,
-              nodeOf,
-              width,
-              colspan,
-              this.input.review,
-              this.input.ids,
-              this.input.reading,
-              rowPending,
-            );
-          continue;
-        }
-        const node = nodeOf.get(slot.cell) as NodeJSON;
-        const origin = originOf(node);
-        const fresh = origin && !used.has(origin.tc) ? origin : null;
-        if (fresh) used.add(fresh.tc);
-        if (origin) cellChain = chainOf(origin.tc, origin.tr);
         const cellCtx: CellTrackingContext = {
           review: this.input.review,
           ids: this.input.ids,
@@ -1455,8 +1437,28 @@ export class DocumentPatch {
           isNewRow: tr === null,
           userAddedCol: addedCols.has(col),
         };
+        if (!slot.cell || slot.continued) {
+          const contNode = slot.cell ? nodeOf.get(slot.cell) : undefined;
+          rowXml +=
+            cellWrappers.to(cellChain) +
+            continuedSlotXml(
+              slot,
+              nodeOf,
+              width,
+              colspan,
+              cellCtx,
+              contNode ? originOf(contNode) !== null : false,
+            );
+          continue;
+        }
+        const node = nodeOf.get(slot.cell) as NodeJSON;
+        const origin = originOf(node);
+        const fresh = origin && !used.has(origin.tc) ? origin : null;
+        if (fresh) used.add(fresh.tc);
+        if (origin) cellChain = chainOf(origin.tc, origin.tr);
         rowXml +=
-          cellWrappers.to(cellChain) + this.rebuiltCell(node, fresh, slot.cell, width, cellCtx);
+          cellWrappers.to(cellChain) +
+          this.rebuiltCell(node, fresh, slot.cell, width, cellCtx, baseCells, used);
       }
       const whole = `${rowXml}${cellWrappers.to([])}</w:tr>`;
       const changed = this.input.review.waiting(whole, rowPending);
@@ -1475,6 +1477,8 @@ export class DocumentPatch {
     shape: TableCell,
     width: number,
     tracking: CellTrackingContext,
+    baseCells: ReadonlyMap<string, CellOrigin>,
+    used: Set<XmlElement>,
   ): string {
     const text = this.text;
     const { tcPrXml, wrapUserBody } = rebuiltCellProperties(
@@ -1485,10 +1489,9 @@ export class DocumentPatch {
       width,
       tracking,
     );
-    let content: string;
-    if (origin) {
-      const { tc } = origin;
-      const splices = this.cell(tc, origin.node, node);
+    const patchBody = (source: { tc: XmlElement; node: NodeJSON }, slice: NodeJSON) => {
+      const { tc } = source;
+      const splices = this.cell(tc, source.node, slice);
       const start = startOf(tc);
       const patched = applySplices(
         sliceOf(text, tc),
@@ -1496,7 +1499,20 @@ export class DocumentPatch {
       );
       const own = child(tc, "w:tcPr");
       const from = (own ? endOf(own) : (tc.openEnd ?? start)) - start;
-      content = selfClosing(tc) ? "" : patched.slice(from, patched.length - closeTag(tc).length);
+      return selfClosing(tc) ? "" : patched.slice(from, patched.length - closeTag(tc).length);
+    };
+    let content: string;
+    if (origin) {
+      const groups = mergedCellGroups(
+        node.content ?? [],
+        origin,
+        (item) => this.currentOf([item]).find((each) => each.key)?.key ?? null,
+        baseCells,
+        used,
+      );
+      content = groups
+        .map((group) => patchBody(group.source, { ...node, content: group.items }))
+        .join("");
     } else {
       content = this.currentOf(node.content ?? [])
         .map((counterpart) =>

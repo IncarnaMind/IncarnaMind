@@ -14,6 +14,7 @@ export { type ColumnPlace, cellsInColumnsOf, type TableGrid };
 export interface CellSpanChange {
   ref: ProposalAttribute;
   cut: number;
+  direction: "insert" | "delete";
 }
 
 export interface RowPlaceholder {
@@ -129,14 +130,17 @@ export function tableColumnState(
       continue;
     }
     if (!isShown(place.ref)) continue;
+    const direction = place.on === "reject" ? "insert" : "delete";
     if (place.ownMerged) {
       keptMerged.add(cell);
       const prev = spanChanges.get(cell);
-      spanChanges.set(cell, { ref: place.ref, cut: (prev?.cut ?? 0) + 1 });
+      if (!prev || prev.ref.id === place.ref.id) {
+        spanChanges.set(cell, { ref: place.ref, cut: (prev?.cut ?? 0) + 1, direction });
+      }
     } else if (place.within !== null) {
-      if (place.on === "reject") {
-        const prev = spanChanges.get(cell);
-        spanChanges.set(cell, { ref: place.ref, cut: (prev?.cut ?? 0) + 1 });
+      const prev = spanChanges.get(cell);
+      if (!prev || prev.ref.id === place.ref.id) {
+        spanChanges.set(cell, { ref: place.ref, cut: (prev?.cut ?? 0) + 1, direction });
       }
     } else if (place.on === "reject" || (place.on === "accept" && !place.filled)) {
       if (!refOf(cell) && !inherited.has(cell)) inherited.set(cell, place.ref);

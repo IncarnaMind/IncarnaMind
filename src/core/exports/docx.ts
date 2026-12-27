@@ -1107,12 +1107,16 @@ export class DocxWriter {
         let tracking = this.review
           ? cellChangeXml(this.review, this.target.ids, each.cellChange)
           : "";
-        if (this.review && each.spanChange && !continued) {
-          const oldSpan = Math.max(1, each.colspan - each.spanChange.cut);
+        let writtenSpan = each.colspan;
+        if (this.review && each.spanChange) {
+          const { pending, cut, direction } = each.spanChange;
+          const narrow = Math.max(1, each.colspan - cut);
+          const oldSpan = direction === "insert" ? narrow : each.colspan;
+          if (direction === "delete") writtenSpan = narrow;
           const oldWidth = sizes.slice(at, at + oldSpan).reduce((sum, size) => sum + size, 0);
           const shd = each.header ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>' : "";
           tracking += cellPrChangeXml(
-            this.review.pending("insert", each.spanChange.pending),
+            this.review.pending(direction, pending),
             this.target.ids,
             oldWidth,
             oldSpan,
@@ -1124,7 +1128,7 @@ export class DocxWriter {
           content.endsWith("</w:p>") ? content : `${content}<w:p/>`,
           sizes,
           at,
-          each.colspan,
+          writtenSpan,
           each.header,
           merge,
           tracking,

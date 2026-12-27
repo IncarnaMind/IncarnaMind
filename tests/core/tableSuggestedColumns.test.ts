@@ -1110,4 +1110,155 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
       }
     }
   });
+
+  test("2i. Review edge cases: 2x2 merged cell across suggested column, User-added vertical span, merged cell across deleted column, and preserved imported cellDel", async () => {
+    // (i) colspan=2 + rowspan=2 spanning a suggested inserted column -> continuation row also gets tcPrChange
+    for (const kind of ["native", "imported"] as const) {
+      const ctx = kind === "native" ? await openNativeNote() : await openWordNote();
+      try {
+        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_DEPTH }]);
+        await ctx.client.settled();
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? {
+                  ...block,
+                  content: [
+                    (block.content ?? [])[0] as JSONContent,
+                    {
+                      ...(block.content ?? [])[1],
+                      content: [
+                        ((block.content ?? [])[1]?.content ?? [])[0] as JSONContent,
+                        makeCell("1,200 9m", { colspan: 2, rowspan: 2 }),
+                      ],
+                    },
+                    {
+                      ...(block.content ?? [])[2],
+                      content: [((block.content ?? [])[2]?.content ?? [])[0] as JSONContent],
+                    },
+                  ],
+                }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const { trackedXml } = await exportAll(ctx.core, ctx.id);
+        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3]);
+        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (ii) Imported table + User adds a column vertically merged across two rows with trackChanges: true
+    {
+      const ctx = await openWordNote();
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? {
+                  ...block,
+                  content: (block.content ?? []).map((row, r) => ({
+                    ...row,
+                    content:
+                      r === 0
+                        ? [...(row.content ?? []), makeCell("Notes")]
+                        : r === 1
+                          ? [...(row.content ?? []), makeCell("Merged", { rowspan: 2 })]
+                          : (row.content ?? []),
+                  })),
+                }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const { trackedXml } = await exportAll(ctx.core, ctx.id, { trackChanges: true });
+        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3]);
+        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (iii) Horizontal merge across an up-to-date suggested DELETED column -> Accept [2,2,2], Reject [3,3,3]
+    {
+      const ctx = await openNativeNote([
+        ["Quay", "Cost", "Depth"],
+        ["North", "1,200", ""],
+        ["South", "800", "7m"],
+      ]);
+      try {
+        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: markdownOf(QUAYS) }]);
+        await ctx.client.settled();
+        // Merge [Cost (normal), Depth (empty, deleted)] in row 1 (deletion target stays intact)
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? {
+                  ...block,
+                  content: (block.content ?? []).map((row, r) =>
+                    r === 1
+                      ? {
+                          ...row,
+                          content: [
+                            (row.content ?? [])[0] as JSONContent,
+                            makeCell("1,200", { colspan: 2 }),
+                          ],
+                        }
+                      : row,
+                  ),
+                }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const { trackedXml } = await exportAll(ctx.core, ctx.id);
+        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([2, 2, 2]);
+        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([3, 3, 3]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (iv) Imported table with another person's w:cellDel survives rebuild when User adds a row
+    {
+      const core = startCore(await createTempDataFolder());
+      await core.updateSettings({ user: { authorName: USER, language: "en" } });
+      const withCellDel = wordTable([
+        ["Quay", "Cost"],
+        ["North", "1,200"],
+      ]).replace(
+        "<w:tc>",
+        '<w:tc><w:tcPr><w:cellDel w:id="99" w:author="Alex" w:date="2026-11-01T00:00:00Z"/></w:tcPr>',
+      );
+      const { mindId: id, client } = await importWordBytes(
+        core,
+        await createTempDataFolder(),
+        wordFile({ body: withCellDel + paragraph("After.") }),
+        { name: "ForeignCellDel.docx", origin: "own" },
+      );
+      await client.settled();
+      try {
+        editMind(client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? {
+                  ...block,
+                  content: [
+                    ...(block.content ?? []),
+                    makeRow([makeCell("South"), makeCell("800")]),
+                  ],
+                }
+              : block,
+          ),
+        );
+        await client.settled();
+        const { trackedXml } = await exportAll(core, id);
+        expect(trackedXml).toContain('w:cellDel w:id="99" w:author="Alex"');
+      } finally {
+        core.close();
+      }
+    }
+  });
 });

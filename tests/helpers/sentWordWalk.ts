@@ -877,23 +877,27 @@ export class WordWalk {
       parseXml(parts.get("word/document.xml")?.toString("utf8") ?? "<a/>"),
       "w:tbl",
     )) {
-      const rows = descendants(table, "w:tr").map((row) =>
-        descendants(row, "w:tc").map((cell) => shownText(cell)),
-      );
-      const last = rows.at(-1);
-      const at = descendants(table, "w:tr").at(-1);
-      const sumAt = at
-        ? descendants(at, "w:tc").findIndex((tc) =>
+      const trs = descendants(table, "w:tr");
+      const rowMaps = trs.map((row) => {
+        const byCol = new Map<number, { tc: XmlElement; text: string }>();
+        let col = 0;
+        for (const tc of elements(row).filter((el) => el.name === "w:tc")) {
+          const tcPr = child(tc, "w:tcPr");
+          const span = Math.max(1, Number(tcPr && child(tcPr, "w:gridSpan")?.attrs["w:val"]) || 1);
+          byCol.set(col, { tc, text: shownText(tc) });
+          col += span;
+        }
+        return byCol;
+      });
+      const lastMap = rowMaps.at(-1);
+      const sumEntry = lastMap
+        ? [...lastMap.entries()].find(([, { tc }]) =>
             descendants(tc, "w:instrText").some((each) => each.children.join("").includes("SUM")),
           )
-        : -1;
-      if (!last || !at || sumAt < 0 || this.askedToUpdate) continue;
-      const fromEnd = last.length - 1 - sumAt;
-      const result = last[sumAt] ?? "";
-      const above = rows
-        .slice(0, -1)
-        .map((cells) => cells[cells.length - 1 - fromEnd] ?? "")
-        .slice(1);
+        : undefined;
+      if (!sumEntry || this.askedToUpdate) continue;
+      const [sumCol, { text: result }] = sumEntry;
+      const above = rowMaps.slice(1, -1).map((byCol) => byCol.get(sumCol)?.text ?? "");
       const waits = [...descendants(table, "w:ins"), ...descendants(table, "w:del")].some(
         (each) => each.attrs["w:author"] !== USER,
       );
