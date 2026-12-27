@@ -62,15 +62,21 @@ export function quoteCheckAfterEdit(prior: {
 }): NoteQuoteCheck | undefined {
   if (prior.quoteCheck) return prior.quoteCheck;
   if (prior.fix) {
-    const quoted = prior.fix.sentences.filter((each) => Boolean(each.quote?.trim()));
-    if (quoted.length > 0) return { kind: "fix", sentences: quoted };
+    if (prior.fix.sentences.length > 0) return { kind: "fix", sentences: prior.fix.sentences };
   }
-  if (
-    prior.composed?.kind === "update-citation" &&
-    (prior.composed.newQuote?.trim() ?? "") !== ""
-  ) {
+  if (prior.composed?.kind === "web-search") {
+    return {
+      kind: "fix",
+      sentences: [{ sentence: prior.composed.sentence, verdict: "not-found" }],
+    };
+  }
+  if (prior.composed?.kind === "update-citation") {
     return prior.composed.documentId
-      ? { kind: "document", documentId: prior.composed.documentId }
+      ? {
+          kind: "document",
+          documentId: prior.composed.documentId,
+          sentences: [{ sentence: prior.composed.sentence, verdict: "not-found" }],
+        }
       : { kind: "unverifiable" };
   }
   return undefined;

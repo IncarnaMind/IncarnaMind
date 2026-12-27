@@ -112,12 +112,20 @@ async function askOwnAiToUpdate({
     { sentence, documentName: ownAi.documentName, newQuote },
     language,
   );
+  const composed = {
+    kind: "update-citation" as const,
+    sentence,
+    documentId: ownAi.documentId,
+    documentName: ownAi.documentName,
+    newQuote,
+    language,
+  };
   dismissCard?.();
   try {
     if (!inNote) {
       const went = await askFirstAgent(
         mindId,
-        { kind: "question", text: words },
+        { kind: "question", text: words, composed },
         { documentId: ownAi.documentId, reportNone: true },
       );
       if (went === "asked") openNewVersion?.();
@@ -154,7 +162,7 @@ async function askOwnAiToUpdate({
     if (went === "link") {
       const linked = await askFirstAgent(
         mindId,
-        { kind: "question", text: words },
+        { kind: "question", text: words, composed },
         { documentId: ownAi.documentId, reportNone: true },
       );
       if (linked === "asked") openNewVersion?.();

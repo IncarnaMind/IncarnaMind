@@ -167,6 +167,24 @@ async function askAndLand(core: Core, input: Parameters<Core["askInNote"]>[0]) {
 }
 
 describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
+  it("refuses an update to a Document outside reach even without a new quote", () => {
+    const parsed = parseComposedRequest(
+      {
+        kind: "update-citation",
+        language: "en",
+        sentence: "The result was twelve.",
+        documentId: "private",
+        documentName: "Private source",
+        newQuote: null,
+      },
+      20_000,
+      () => false,
+    );
+    expect(parsed?.quoteBlocked).toBe(true);
+    expect(
+      parseComposedRequest(parsed?.composed, 20_000, () => true)?.quoteBlocked,
+    ).toBeUndefined();
+  });
   // protects=probe #4495: parsing a stored update-citation request without an approving Document-sharing gate never emits the stored Document quote (#822); fails_when=parseComposedRequest includes newQuote without a documentId or live sharing gate
   it("never emits a stored update-citation quote without a live sharing approval (probe #4495)", () => {
     const storedWithoutId = JSON.stringify({

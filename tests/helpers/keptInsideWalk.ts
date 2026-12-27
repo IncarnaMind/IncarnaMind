@@ -471,6 +471,8 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     await runWaysOut(ctx, "initial", initialOutside, { full: true, includeReverse: true });
     const plainOpen = world.notes.get("notePlainOpen") as TrackedNote;
     await runWaysOut(ctx, "initial-plain-open", plainOpen, { full: true, includeReverse: false });
+    const untitled = world.notes.get("noteUntitled") as TrackedNote;
+    await runWaysOut(ctx, "initial-untitled", untitled, { full: false, includeReverse: false });
     const noteB = world.notes.get("noteB") as TrackedNote;
     await runWaysOut(ctx, "initial-wallB", noteB, { full: false, includeReverse: false });
 

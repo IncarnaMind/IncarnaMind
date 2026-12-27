@@ -94,6 +94,28 @@ function selectText(state: EditorState, from: number, to: number): EditorState {
 }
 
 describe("selectedForRequest on nested Blocks (#4921)", () => {
+  test("selection and cursor text omit the displayed words of a figure", () => {
+    const base = stateFrom([
+      {
+        type: "paragraph",
+        attrs: { id: "figure-line" },
+        content: [
+          { type: "text", text: "Before " },
+          {
+            type: "calculatedFigure",
+            attrs: { id: "figure", figure: { shown: "Withheld figure words" } },
+          },
+          { type: "text", text: " after." },
+        ],
+      },
+    ]);
+    const selected = selectText(base, 1, base.doc.content.size - 1);
+    const words = JSON.stringify(selectedForRequest(selected));
+    expect(words).toContain("Before");
+    expect(words).toContain("after");
+    expect(words).not.toContain("Withheld figure words");
+    expect(caretOf(selectText(base, 1, 1))).not.toContain("Withheld figure words");
+  });
   // protects=top-level paragraphs produce the exact same selection shape as before #4921; fails_when=top-level paragraph selection changes
   test("keeps top-level paragraphs identical", () => {
     const base = stateFrom([

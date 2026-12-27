@@ -6,9 +6,10 @@
  * requests made before either is sent each reach the agent once; read, it stays in that agent's
  * activity list. On this device only, as the pairings are.
  */
-import { type AgentRequest, ASK_VERDICTS, type AskedSentence } from "../api";
+import type { AgentRequest, AskedSentence } from "../api";
 import { isRecord } from "../errors";
 import type { Database } from "../storage";
+import { fixQuotesOf } from "./requestFixParse";
 
 /** The requests kept per pairing, as many as its activity list keeps calls; older ones go. */
 const REQUESTS_KEPT = 500;
@@ -44,6 +45,7 @@ export interface RequestPaged {
 export interface RequestFixQuote {
   start: number;
   end: number;
+  kind?: "sentence" | "quote";
   sentence: AskedSentence;
 }
 
@@ -130,49 +132,6 @@ function pagedOf(value: unknown): RequestPaged | undefined {
     ...(scope && { scope }),
     ...(sel && { sel }),
   };
-}
-
-function fixQuotesOf(value: unknown): RequestFixQuote[] | undefined {
-  if (!Array.isArray(value) || value.length === 0) return undefined;
-  const out: RequestFixQuote[] = [];
-  for (const item of value) {
-    if (!isRecord(item) || !isRecord(item.sentence)) continue;
-    const rawSentence = item.sentence;
-    const start = item.start;
-    const end = item.end;
-    if (
-      typeof start !== "number" ||
-      typeof end !== "number" ||
-      !Number.isInteger(start) ||
-      !Number.isInteger(end) ||
-      start < 0 ||
-      end <= start
-    ) {
-      continue;
-    }
-    const verdict = ASK_VERDICTS.find((candidate) => candidate === rawSentence.verdict);
-    const sentence = typeof rawSentence.sentence === "string" ? rawSentence.sentence.trim() : "";
-    if (!verdict || sentence === "") continue;
-    const checkId =
-      typeof rawSentence.checkId === "string" && rawSentence.checkId !== ""
-        ? rawSentence.checkId
-        : undefined;
-    const quote =
-      typeof rawSentence.quote === "string" && rawSentence.quote.trim() !== ""
-        ? rawSentence.quote
-        : undefined;
-    out.push({
-      start,
-      end,
-      sentence: {
-        sentence,
-        verdict,
-        ...(checkId !== undefined && { checkId }),
-        ...(quote !== undefined && { quote }),
-      },
-    });
-  }
-  return out.length > 0 ? out : undefined;
 }
 
 function namedOf(json: string | null): RequestNamed | null {

@@ -77,6 +77,7 @@ import {
   WORD_CHANGE_ID,
 } from "../api";
 import { analysisRunWalledFolder, withheldAnalysisTableText } from "../checkRecord/analysisWall";
+import { walledFirstLineOptions } from "../checkRecord/firstLineWall";
 import { checkedByLine } from "../checkRecord/labels";
 import { createWallGate, gateCitation, type WallGate } from "../checkRecord/wallGate";
 import {
@@ -113,7 +114,7 @@ import { replaceWalledCharts } from "./chartWall";
 import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
 import { checksCounted, eachWithoutSources, nameTold, sourcesTold } from "./commentsTell";
-import { gatedFigureText, withheldFootnoteText } from "./figures";
+import { withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
 import { leftUncheckedComment } from "./leftUnchecked";
 import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
@@ -408,8 +409,7 @@ export function createExports(deps: ExportsDependencies) {
       const gatedFirstLine =
         !gate.seesAllDocuments && mind.title === ""
           ? firstLineOf(fragment, {
-              figureText: (element) => gatedFigureText(element, wallFigureWriting),
-              withheldDocumentChip: (element) => withheldChipText(element, gate, wallFigureWriting),
+              ...walledFirstLineOptions(wallFigureWriting),
             })
           : null;
       resolvedTitle =

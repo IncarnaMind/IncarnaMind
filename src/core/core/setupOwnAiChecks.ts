@@ -14,7 +14,6 @@ import { createHostedConsent } from "../agents/hostedConsent";
 import { createHostedReach } from "../agents/hostedReach";
 import { createItemCheckers } from "../agents/itemCheckers";
 import { createNoteCheckShares } from "../agents/noteCheckShares";
-import { createNoteQuoteGate } from "../agents/noteQuoteGate";
 import { createResolveAskScope } from "../agents/noteScopeReach";
 import { noteTitles } from "../agents/noteTitles";
 import { ownCheckCoreFeedback } from "../agents/ownCheckFeedback";
@@ -28,6 +27,7 @@ import { takeViewsBack } from "../answers/checks/landingKeep";
 import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
 import { meetingRecord } from "../meetings";
 import type { Stage33 } from "./setupMeetingBriefs";
+import { setupNoteRequestGate } from "./setupNoteRequestGate";
 
 export function setupOwnAiChecks(ctx: Stage33) {
   const {
@@ -51,12 +51,10 @@ export function setupOwnAiChecks(ctx: Stage33) {
     filesClosing,
     gatedAutoTitle,
     handedMarks,
-    hasWallOutside,
     keepResults,
     late,
     library,
     lifetime,
-    mayRecheckIn,
     meetings,
     mindExists,
     minds,
@@ -67,7 +65,6 @@ export function setupOwnAiChecks(ctx: Stage33) {
     transcripts,
     usageData,
     wall,
-    walledFolderName,
   } = ctx;
   const hostedConsent = createHostedConsent(consent);
   const { ownAi } = adapters;
@@ -221,16 +218,9 @@ export function setupOwnAiChecks(ctx: Stage33) {
       ),
   });
   bind({ checkItems, checkRunning: () => checkItems.anyRunning() });
-  const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable } = createNoteQuoteGate({
-    liveDocuments: () => documents.names(),
-    readableDocumentIds: (pairingId, mindId, documentIds) =>
-      agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds,
-    mayRecheckIn,
-    walledFolderName,
-    hasWallOutside,
-    peekMind: checkTargets.peek,
-  });
-  bind({ allowFixQuote });
+  const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable, sentenceGateFor } =
+    setupNoteRequestGate(ctx);
+  bind({ allowDocumentQuote, allowFixQuote, sentenceGateFor });
   const resolveAskScope = createResolveAskScope({
     db,
     readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
@@ -286,6 +276,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     ...files,
     everInstalledOwnAi,
     fixQuoteVerifiable,
+    sentenceGateFor,
     hosted,
     hostedConsent,
     hostedNoteStatus,

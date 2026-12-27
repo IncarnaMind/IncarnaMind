@@ -45,10 +45,12 @@ export function modelTranscriptNames(
           const call = documents.callOf?.(documentId) ?? null;
           return call && documentId === id ? { ...call, note: label } : call;
         },
-        documentNamed: (asked) =>
-          asked.trim().toLocaleLowerCase() === label.toLocaleLowerCase()
-            ? id
-            : (documents.documentNamed?.(asked) ?? null),
+        documentNamed: (asked) => {
+          if (asked.trim().toLocaleLowerCase() !== label.toLocaleLowerCase())
+            return documents.documentNamed?.(asked) ?? null;
+          const original = originalName();
+          return original && documents.documentNamed?.(original) === id ? id : null;
+        },
       };
     },
   };

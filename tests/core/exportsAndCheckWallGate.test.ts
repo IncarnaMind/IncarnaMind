@@ -1273,6 +1273,50 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
           });
           await core.assignDocumentGroup(secret.id, vault.id);
 
+          const table = nestedBlocks.find(
+            (block) => block.type === "table" && block.attrs?.id === analysisTableId,
+          );
+          if (!table) throw new Error("Expected the Analysis table");
+          const firstTable = structuredClone(table);
+          const firstCell = firstTable.content?.[0]?.content?.[0];
+          if (!firstCell) throw new Error("Expected its first cell");
+          firstCell.content = [paragraph(text("Private first cell"))];
+          const untitled = await core.createMind({ title: "" });
+          const untitledClient = await connectToMind(core, untitled.id);
+          untitledClient.doc.transact(() => installFigureRuns(untitledClient.doc, [run]));
+          writeMind(untitledClient, [firstTable, paragraph(text("Public following line."))]);
+          await untitledClient.settled();
+          const titleResults = [
+            (await core.exportMind(untitled.id, { format: "markdown" })).fileName,
+            (await core.exportMind(untitled.id, { format: "html" })).fileName,
+            JSON.stringify(await core.getFigureSchedule(untitled.id)),
+            JSON.stringify(await core.getFigureScheduleChange(untitled.id, null)),
+            JSON.stringify(await core.saveFigureScheduleExport(untitled.id)),
+            JSON.stringify(await core.saveCheckRecord(untitled.id)),
+            JSON.stringify(
+              await agent.callTool({ name: "read_mind", arguments: { mindId: untitled.id } }),
+            ),
+          ];
+          for (const result of titleResults) {
+            expect(result).not.toContain("Private first cell");
+            expect(result).toContain("Public following line");
+          }
+          await core.askAgent({
+            pairingId: connected.pairing.id,
+            mindId: openNote.mind.id,
+            ask: {
+              kind: "fix",
+              sentences: [
+                { sentence: "$987,654", checkId: "chk-analysis-cell", verdict: "contradicted" },
+              ],
+            },
+          });
+          const fixedCell = JSON.stringify(
+            await agent.callTool({ name: "read_request", arguments: {} }),
+          );
+          expect(fixedCell).not.toContain("987,654");
+          expect(fixedCell).toContain(label);
+
           drawnCharts = 0;
 
           // Exported files: Word (with failed-check comments), Markdown, HTML, PDF, share-page

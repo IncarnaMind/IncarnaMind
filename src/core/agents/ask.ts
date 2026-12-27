@@ -40,7 +40,9 @@ import { buildDeckEditRequest } from "./askDeckEdit";
 import { type AskLinkOptions, openedInApp, refuseNotInstalled } from "./askLink";
 import { type Say, verdictOf, type WhereOf, whereWords, withNotFound } from "./askWhere";
 import { frontLinkFor, promptLinkFor } from "./clients";
-import type { RequestFixQuote, RequestNamed } from "./requests";
+import { parseComposedRequest } from "./noteAskComposed";
+import { renderFixWithQuotes } from "./requestFixText";
+import type { RequestNamed } from "./requests";
 
 export interface AgentAskOptions extends AskLinkOptions {
   /** The agents the User can ask about this Note now (`createAgents().askable`). */
@@ -73,6 +75,12 @@ export interface AgentAskOptions extends AskLinkOptions {
   handedFile(mindId: string): HandedFileAsked | null;
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
+  allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
+  sentenceGateFor?(
+    pairingId: string,
+    mindId: string,
+    sentences: readonly AskedSentence[],
+  ): AskedSentence[];
   say: Say;
 }
 
@@ -128,46 +136,6 @@ export interface AgentRequestText {
 }
 
 /** What the Documents say instead, for a sentence its check found a quote against (#3383). */
-const quoteOf = (asked: AskedSentence, say: Say) =>
-  asked.quote ? say("agents.ask.request.quote", { quote: quotedName(asked.quote) }) : "";
-
-/** Renders a fix request while recording each embedded quote's exact span in `request` (#4059). */
-function renderFixWithQuotes(
-  askedSentences: readonly AskedSentence[],
-  say: Say,
-  build: (quoteSlot: (each: AskedSentence, index: number) => string) => string,
-): { request: string; named?: RequestNamed } {
-  let tag = "\uE000FQ";
-  while (
-    askedSentences.some(
-      (each) => each.sentence.includes(tag) || (each.quote?.includes(tag) ?? false),
-    )
-  ) {
-    tag += "X";
-  }
-  const slot = (index: number) => `${tag}:${index}\uE001`;
-  let request = build((each, index) => (each.quote ? slot(index) : ""));
-  const fixQuotes: RequestFixQuote[] = [];
-  for (let index = 0; index < askedSentences.length; index += 1) {
-    const each = askedSentences[index];
-    if (!each?.quote) continue;
-    const token = slot(index);
-    const at = request.indexOf(token);
-    if (at === -1) continue;
-    const rendered = quoteOf(each, say);
-    request = `${request.slice(0, at)}${rendered}${request.slice(at + token.length)}`;
-    if (rendered !== "") {
-      fixQuotes.push({ start: at, end: at + rendered.length, sentence: each });
-    }
-  }
-  return {
-    request,
-    ...(fixQuotes.length > 0 && {
-      named: { open: [], folders: [], documents: [], fixQuotes },
-    }),
-  };
-}
-
 /** The line the User sends, and the request that waits: the Note named by its title, and its id in the request. */
 export function agentRequest(
   note: { title: string; mindId: string } | null,
@@ -230,11 +198,11 @@ export function agentRequest(
       const words = ofFile ? "fixMyFile" : "fix";
       const [only] = ask.sentences;
       if (only && ask.sentences.length === 1) {
-        const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
+        const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot, sentenceSlot) =>
           say(`agents.ask.request.${words}`, {
             ...named,
             where: ofFile ? whereWords(whereOf, only, say) : "",
-            sentence: quotedName(only.sentence),
+            sentence: sentenceSlot(0),
             verdict: verdictOf(only, say),
             quote: quoteSlot(only, 0),
           }),
@@ -245,7 +213,7 @@ export function agentRequest(
           sentences,
         };
       }
-      const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
+      const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot, sentenceSlot) =>
         say(`agents.ask.request.${words}All`, {
           ...named,
           count: ask.sentences.length,
@@ -254,7 +222,7 @@ export function agentRequest(
               say(`agents.ask.request.${ofFile ? "fixMyFile" : "fixAll"}.item`, {
                 n: at + 1,
                 where: ofFile ? whereWords(whereOf, each, say) : "",
-                sentence: quotedName(each.sentence),
+                sentence: sentenceSlot(at),
                 verdict: verdictOf(each, say),
                 quote: quoteSlot(each, at),
               }),
@@ -418,11 +386,11 @@ function fileRequest(
   }));
   const [only] = ask.sentences;
   if (only && ask.sentences.length === 1) {
-    const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
+    const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot, sentenceSlot) =>
       say(words.fix, {
         ...named,
         where: whereWords(whereOf, only, say),
-        sentence: quotedName(only.sentence),
+        sentence: sentenceSlot(0),
         verdict: verdictOf(only, say),
         quote: quoteSlot(only, 0),
       }),
@@ -433,7 +401,7 @@ function fileRequest(
       sentences,
     };
   }
-  const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
+  const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot, sentenceSlot) =>
     say(words.fixAll, {
       ...named,
       count: ask.sentences.length,
@@ -442,7 +410,7 @@ function fileRequest(
           say("agents.ask.request.fixFile.item", {
             n: at + 1,
             where: whereWords(whereOf, each, say),
-            sentence: quotedName(each.sentence),
+            sentence: sentenceSlot(at),
             verdict: verdictOf(each, say),
             quote: quoteSlot(each, at),
           }),
@@ -483,11 +451,15 @@ function parseAsk(value: unknown): AgentAsk {
         ...(templateId !== undefined && { templateId }),
       };
     }
-    case "question":
+    case "question": {
       if (typeof value.text !== "string") {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      return { kind: "question", text: value.text.trim() };
+      const composed = parseComposedRequest(value.composed, Number.POSITIVE_INFINITY)?.composed;
+      if (composed && composed.kind !== "web-search" && composed.kind !== "update-citation")
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      return { kind: "question", text: value.text.trim(), ...(composed && { composed }) };
+    }
     case "selection":
       return parseSelection(value);
     case "note":
@@ -801,39 +773,53 @@ export function createAgentAsk(options: AgentAskOptions) {
           : undefined;
       if (documentId !== undefined && mindId !== null)
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      const gatedAsk =
-        ask.kind === "fix" && note !== null && options.allowFixQuote
-          ? {
-              ...ask,
-              sentences: ask.sentences.map((each) =>
-                each.quote && !options.allowFixQuote?.(pairing.id, note.mindId, each)
-                  ? {
-                      sentence: each.sentence,
-                      verdict: each.verdict,
-                      ...(each.checkId && { checkId: each.checkId }),
-                    }
-                  : each,
-              ),
-            }
-          : ask;
-      const { line, request, named, sentences } =
-        gatedAsk.kind === "selection"
-          ? selectionRequest(pairing, note, gatedAsk, looking)
-          : gatedAsk.kind === "deck-edit"
-            ? buildDeckEditRequest(gatedAsk, options.nameOf, options.say)
+      const gatedAsk = ask;
+      const render = (current: AgentAsk): AgentRequestText =>
+        current.kind === "selection"
+          ? selectionRequest(pairing, note, current, looking)
+          : current.kind === "deck-edit"
+            ? buildDeckEditRequest(current, options.nameOf, options.say)
             : agentRequest(
                 note,
-                gatedAsk,
+                current,
                 options.say,
                 transcriptId && meetingPairing
                   ? { transcriptId, propose: meetingPairing.propose, writeup }
                   : undefined,
                 note ? options.handedFile(note.mindId) : null,
                 looking,
-                note && gatedAsk.kind === "fix" ? options.whereIn(note.mindId) : undefined,
+                note && current.kind === "fix" ? options.whereIn(note.mindId) : undefined,
               );
-      const link = openChat ? null : promptLinkFor(pairing.client, line);
+      let rendered = render(gatedAsk);
+      let link = openChat
+        ? null
+        : promptLinkFor(
+            pairing.client,
+            gatedAsk.kind === "question" && gatedAsk.composed ? "" : rendered.line,
+          );
       await refuseNotInstalled(options, pairing, link);
+      if (gatedAsk.kind === "question" && gatedAsk.composed) {
+        if (!note || !options.sentenceGateFor)
+          throw new InvalidInputError({ key: "error.agent.askRequest" });
+        const safe = options.sentenceGateFor(pairing.id, note.mindId, [
+          { sentence: gatedAsk.composed.sentence, verdict: "not-found" },
+        ])[0];
+        if (!safe) throw new InvalidInputError({ key: "error.agent.askRequest" });
+        const composed = parseComposedRequest(
+          { ...gatedAsk.composed, sentence: safe.sentence },
+          Number.POSITIVE_INFINITY,
+          (documentId) =>
+            options.allowDocumentQuote?.(pairing.id, note.mindId, documentId) === true,
+        );
+        if (!composed || composed.quoteBlocked)
+          throw new InvalidInputError({
+            key: "error.noteAsk.documentNotShared",
+            values: { agent: pairing.name },
+          });
+        rendered = render({ ...gatedAsk, text: composed.words });
+        link = openChat ? null : promptLinkFor(pairing.client, rendered.line);
+      }
+      const { line, request, named, sentences } = rendered;
       // Kept before the link opens: the User can send the line the moment the agent's app shows it.
       if (request !== null || named !== undefined) {
         options.keepRequest({
