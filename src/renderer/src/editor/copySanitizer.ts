@@ -260,7 +260,7 @@ function hasKeptInsideCheckReason(raw: unknown): boolean {
   );
 }
 
-/** Drops any `CLAIM_CHECK_MARK` carrying a `kept-inside` reason even when no wall is active today. */
+/** Drops any `CLAIM_CHECK_MARK` or node `claimCheck` carrying a `kept-inside` reason even when no wall is active today. */
 function stripKeptInsideCheckMarks(fragment: Fragment): Fragment {
   let changed = false;
   const out: ProseMirrorNode[] = [];
@@ -270,15 +270,14 @@ function stripKeptInsideCheckMarks(fragment: Fragment): Fragment {
     const marks = child.marks.filter(
       (mark) => !(mark.type.name === CLAIM_CHECK_MARK && hasKeptInsideCheckReason(mark.attrs)),
     );
-    const dropMath =
-      child.type.name === "blockMath" && hasKeptInsideCheckReason(child.attrs.claimCheck);
+    const dropCheck = hasKeptInsideCheckReason(child.attrs.claimCheck);
     const nextContent = child.isLeaf ? child.content : stripKeptInsideCheckMarks(child.content);
-    if (marks.length === child.marks.length && !dropMath && nextContent === child.content) {
+    if (marks.length === child.marks.length && !dropCheck && nextContent === child.content) {
       out.push(child);
       continue;
     }
     changed = true;
-    const attrs = dropMath ? { ...child.attrs, claimCheck: null } : child.attrs;
+    const attrs = dropCheck ? { ...child.attrs, claimCheck: null } : child.attrs;
     out.push(child.isText ? child.mark(marks) : child.type.create(attrs, nextContent, marks));
   }
   return changed ? Fragment.fromArray(out) : fragment;
@@ -921,6 +920,13 @@ function sanitizeFragmentWithRuns(
   const sanitizeMarks = (marks: readonly Mark[]): readonly Mark[] =>
     sanitizeMarksUnderWall(marks, gate, libraryLoaded);
 
+  const withoutWalledClaimCheck = (node: ProseMirrorNode) =>
+    node.attrs.claimCheck !== null &&
+    node.attrs.claimCheck !== undefined &&
+    isClaimCheckWalled(node.attrs.claimCheck, gate, libraryLoaded)
+      ? { ...node.attrs, claimCheck: null }
+      : node.attrs;
+
   type ComparisonRowState = "open" | "walled" | null;
   type EdgePos = { atStart: boolean; atEnd: boolean; depth: number };
 
@@ -962,19 +968,15 @@ function sanitizeFragmentWithRuns(
       if (node.isText) {
         return [marks === node.marks ? node : node.mark(marks)];
       }
-      const dropBlockMathCheck =
-        name === "blockMath" &&
-        node.attrs.claimCheck !== null &&
-        node.attrs.claimCheck !== undefined &&
-        isClaimCheckWalled(node.attrs.claimCheck, gate, libraryLoaded);
-      const attrs = dropBlockMathCheck ? { ...node.attrs, claimCheck: null } : node.attrs;
+      const attrs = withoutWalledClaimCheck(node);
+      const attrsChanged = attrs !== node.attrs;
       if (node.isLeaf) {
         return [
-          !dropBlockMathCheck && marks === node.marks ? node : node.type.create(attrs, null, marks),
+          !attrsChanged && marks === node.marks ? node : node.type.create(attrs, null, marks),
         ];
       }
       const children = sanitizeChildren(node.content, rowState, validQuestionIds, edge);
-      if (!dropBlockMathCheck && children === node.content && marks === node.marks) {
+      if (!attrsChanged && children === node.content && marks === node.marks) {
         return [node];
       }
       return [node.type.create(attrs, children, marks)];
@@ -1127,18 +1129,9 @@ function sanitizeFragmentWithRuns(
         }
         return attrs.figure.shown !== "" ? [schema.text(attrs.figure.shown, marks)] : [];
       }
-      const dropCheck =
-        node.attrs.claimCheck !== null &&
-        node.attrs.claimCheck !== undefined &&
-        isClaimCheckWalled(node.attrs.claimCheck, gate, libraryLoaded);
-      if (!dropCheck && marks === node.marks) return [node];
-      return [
-        node.type.create(
-          dropCheck ? { ...node.attrs, claimCheck: null } : node.attrs,
-          node.content,
-          marks,
-        ),
-      ];
+      const nextAttrs = withoutWalledClaimCheck(node);
+      if (nextAttrs === node.attrs && marks === node.marks) return [node];
+      return [node.type.create(nextAttrs, node.content, marks)];
     }
 
     if (name === CHART_NODE) {
@@ -1160,8 +1153,9 @@ function sanitizeFragmentWithRuns(
         if (!paragraph) return [];
         return [paragraph.create(null, schema.text(withheldDocumentLabel(t)))];
       }
-      if (marks === node.marks) return [node];
-      return [node.type.create(node.attrs, node.content, marks)];
+      const nextAttrs = withoutWalledClaimCheck(node);
+      if (nextAttrs === node.attrs && marks === node.marks) return [node];
+      return [node.type.create(nextAttrs, node.content, marks)];
     }
 
     if (name === "table") {

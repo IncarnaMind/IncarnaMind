@@ -16,11 +16,21 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { formatDate, formatTime } from "../shared/dates";
 import { translate } from "../shared/i18n";
+import type { Translate } from "../shared/locations";
 import type { Document, Mind, MindSourceSaved, MindSourceUpdate } from "./api";
+import { withheldAnalysisTableText } from "./checkRecord/analysisWall";
+import type { WallGate } from "./checkRecord/wallGate";
+import {
+  type WallWording,
+  withheldChipText,
+  withheldComparisonRowName,
+} from "./checkRecord/wallWording";
 import { hashBytes } from "./documents/files";
 import type { SnapshotFile } from "./documents/web";
 import { writeWholeFile } from "./documents/writeWhole";
 import { NotFoundError } from "./errors";
+import { withholdWalledTextFigures } from "./exports/citations";
+import { withheldFootnoteText } from "./exports/figures";
 import { exportLabels } from "./exports/labels";
 import { renderMarkdown } from "./exports/markdown";
 import type { Language } from "./language";
@@ -35,6 +45,8 @@ export interface MindSourcesDependencies {
   minds: { get(mindId: string): Mind };
   /** The Mind's name without a first line the User left out; "" for none. */
   nameOf(mindId: string): string;
+  /** Wall gate and wording (no Folder names) for the Mind's side of the walls; null when open. */
+  wallWritingFor?(mindId: string, t: Translate): (WallWording & { gate: WallGate }) | null;
   content: Pick<MindContent, "read">;
   documents: {
     yourNoteDocument(mindId: string): Document | null;
@@ -100,16 +112,35 @@ export function mindSnapshotMarkdown(input: {
 export function createMindSources(deps: MindSourcesDependencies) {
   const { dataDir, now, documents } = deps;
 
-  const contentOf = (mindId: string) =>
-    deps.content.read(mindId, (fragment) => ({
-      blocks: readBlocks(fragment, {
+  const contentOf = (mindId: string) => {
+    const language = deps.language();
+    const t: Translate = (key, params) => translate(language, key, params);
+    const wallWriting = deps.wallWritingFor?.(mindId, t) ?? null;
+    return deps.content.read(mindId, (fragment) => {
+      const read = readBlocks(fragment, {
         includeQuestions: false,
         footnote: () => ({ source: "", unverified: false }),
         trimBeforeCitation: true,
         leftOutText: () => "",
-      }),
-      leftOut: leftOutCount(fragment),
-    }));
+        ...(wallWriting && {
+          comparisonText: t,
+          withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
+          withheldDocumentChip: (element) =>
+            withheldChipText(element, wallWriting.gate, wallWriting),
+          withheldAnalysisTable: (table) =>
+            withheldAnalysisTableText(table, wallWriting.gate, wallWriting),
+          comparisonRowName: (id) => withheldComparisonRowName(id, wallWriting.gate, wallWriting),
+        }),
+      });
+      const blocks = wallWriting
+        ? withholdWalledTextFigures(read, wallWriting, true, fragment.doc, fragment)
+        : read;
+      return {
+        blocks,
+        leftOut: leftOutCount(fragment),
+      };
+    });
+  };
 
   /** Its title, as a Document's name may be: a Document's name is at most 500 characters. */
   const nameOf = (mind: Mind): string =>

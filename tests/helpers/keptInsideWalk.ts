@@ -11,6 +11,7 @@ import type { Pictures } from "../../src/core/adapters";
 import {
   ALL_SHARED_ID,
   CITATION_NODE,
+  DOCUMENT_CHIP_NODE,
   type NoteTurnEvent,
   type SearchScope,
 } from "../../src/core/api";
@@ -20,6 +21,7 @@ import { setMindScope } from "../../src/shared/mindScope";
 import { NO_SCOPE } from "../../src/shared/searchScope";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "./agents";
 import { isCheckRun, sentenceOf, unsupportedReply } from "./checks";
+import { shownPassages, transcriptCitations } from "./citations";
 import { type Agent, makeRunner } from "./conversationFiles";
 import { createTempDataFolder, manualClock } from "./core";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "./documents";
@@ -70,15 +72,30 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
 
   const modelPayloads: string[] = [];
   let probeTerms: string[] = [];
+  let onCheckCall: (() => void) | null = null;
+  let activeMemoHeading = "";
+  let activeMemoQuote = "";
   const model = scriptedModel(
     (call: ModelCall) => {
       modelPayloads.push(JSON.stringify({ system: call.system, prompt: call.options.prompt }));
       if (isCheckRun(call)) {
+        if (onCheckCall) {
+          const hook = onCheckCall;
+          onCheckCall = null;
+          hook();
+        }
         if (call.results.length === 0) {
           const query = probeTerms.join(" ") || sentenceOf(call);
           return { calls: [{ tool: "search_documents", input: { query } }] };
         }
         return { text: unsupportedReply(call) };
+      }
+      if (call.prompt.includes("voice memo the User just recorded") && activeMemoHeading) {
+        const blockMatch = /<live-transcript>\n([\s\S]*?)\n<\/live-transcript>/.exec(call.prompt);
+        const shown = shownPassages(blockMatch?.[1] ?? "");
+        const cited = transcriptCitations(call, shown, { 1: activeMemoQuote });
+        if (cited) return cited;
+        return { text: `# ${activeMemoHeading}\n\n${activeMemoQuote} [^1]` };
       }
       const nums = [...call.prompt.matchAll(/^(\d+)\.\s/gm)].map((m) => `${m[1]}: check`);
       if (nums.length > 0) return { text: nums.join("\n") };
@@ -87,6 +104,9 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     {
       generate: (call) => {
         modelPayloads.push(JSON.stringify({ system: call.system, prompt: call.options.prompt }));
+        if (call.question === undefined) {
+          return { text: JSON.stringify({ text: "", passage: "", quote: "" }) };
+        }
         return judgesNothing(call);
       },
     },
@@ -145,7 +165,10 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     const outDir = await createTempDataFolder();
     await mkdir(outDir, { recursive: true });
     await core.setOutputLocation(outDir);
-    await core.updateSettings({ device: { meetingNoticeAccepted: true } });
+    await core.updateSettings({
+      device: { meetingNoticeAccepted: true },
+      user: { suggestWhileWriting: true },
+    });
     await core.setAgentsEnabled(true);
 
     const events: NoteTurnEvent[] = [];
@@ -207,6 +230,122 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
     await recordMeetingIn("meetingA", "wallA", "Wall A Sync", meetingSecretA);
     await recordMeetingIn("meetingOpen", "openFolder", "Open Sync", meetingOpenText);
 
+    // Record one voice memo inside wallA and one in openFolder (checking memo heading & tidying).
+    const memoSecretA = `ZQXVMEMO1S${seed}SPEECH`;
+    const memoHeadingA = `ZQXVMEMOHDR${seed}`;
+    const memoOpenText = `OPENMEMO1S${seed}SPEECH`;
+    const waitMemoFill = async (meetingId: string) => {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const fill = (await core.listMeetings()).find((each) => each.id === meetingId)?.fill;
+        if (fill && fill.state !== "waiting" && fill.state !== "filling") return fill;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return undefined;
+    };
+    const recordMemoIn = async (
+      key: string,
+      folderKey: "wallA" | "openFolder",
+      speechSecret: string,
+      headingSecret: string,
+    ) => {
+      const line = `Private memo ${headingSecret} ${speechSecret}.`;
+      micLines[0] = line;
+      theirLines[0] = line;
+      activeMemoHeading = headingSecret;
+      activeMemoQuote = line;
+      const folderId = world.folders.get(folderKey)?.id ?? null;
+      modelPayloads.length = 0;
+      const memo = await core.recordMemo({ folderId });
+      hear(2000, "microphone");
+      hear(1000, null);
+      await until(core, memo.id, (t) => t.lines >= 1);
+      await core.stopMeeting(memo.id);
+      const saved = await until(core, memo.id, (t) => t.state === "saved");
+      const doc = await transcriptRead(core, dataDir, memo.id, saved.documentId as string);
+      await waitMemoFill(memo.id);
+      activeMemoHeading = "";
+      activeMemoQuote = "";
+      if (folderKey === "wallA") {
+        const mind = (await core.listMinds()).find((m) => m.id === memo.mindId);
+        if (!mind?.autoTitle.includes(headingSecret)) {
+          reverseFaults.push(
+            `voiceMemoA did not get tidied heading (${mind?.autoTitle ?? "none"})`,
+          );
+        }
+      }
+      if (folderKey === "openFolder") {
+        const noteOpen = world.notes.get("noteOpen") as TrackedNote;
+        const forbidden = world.forbiddenFor(noteOpen);
+        for (const f of forbidden) {
+          const joined = modelPayloads.join("\n---\n");
+          if (joined.includes(f.token)) {
+            leaks.push({
+              seed,
+              step: "voice-memo-open",
+              note: "noteOpen",
+              surface: "voice-memo.tidy-model",
+              token: f.token,
+              kind: f.kind,
+              source: f.source,
+              excerpt: joined.slice(
+                Math.max(0, joined.indexOf(f.token) - 60),
+                joined.indexOf(f.token) + f.token.length + 60,
+              ),
+            });
+          }
+        }
+        // Also put a walled Document chip on the first line of the untitled open voice memo
+        // to test whether its heading / Transcript rename (`givenMindName`) withholds the chip!
+        const a1 = world.docs.get("a1") as TrackedDoc;
+        const memoClient = await connectToMind(core, memo.mindId);
+        const existing = (readMind(memoClient).toJSON().content ?? []) as JSONContent[];
+        writeMind(memoClient, [
+          {
+            type: "heading",
+            attrs: { id: randomUUID(), level: 1 },
+            content: [
+              { type: "text", text: "Memo ref " },
+              { type: DOCUMENT_CHIP_NODE, attrs: { documentId: a1.id, name: a1.name } },
+            ],
+          },
+          ...existing.slice(1),
+        ]);
+        await memoClient.settled();
+        const openTranscript = (await core.listDocuments()).find((d) => d.id === doc.id);
+        if (openTranscript) {
+          const forbidden2 = world.forbiddenFor(noteOpen);
+          for (const f of forbidden2) {
+            if (openTranscript.name.includes(f.token)) {
+              leaks.push({
+                seed,
+                step: "voice-memo-open-heading",
+                note: "noteOpen",
+                surface: "voice-memo.transcript-name",
+                token: f.token,
+                kind: f.kind,
+                source: f.source,
+                excerpt: openTranscript.name,
+              });
+            }
+          }
+        }
+        // Restore clean heading on open memo so it does not pollute later probes.
+        writeMind(memoClient, existing);
+        await memoClient.settled();
+      }
+      world.meetings.set(key, {
+        id: memo.id,
+        mindId: memo.mindId,
+        transcriptId: doc.id,
+        folderKey,
+        speechSecret,
+        headingSecret,
+      });
+    };
+    await recordMemoIn("voiceMemoA", "wallA", memoSecretA, memoHeadingA);
+    await recordMemoIn("voiceMemoOpen", "openFolder", memoOpenText, `OPENMEMOHDR${seed}`);
+
     const ctx: WaysOutContext = {
       seed,
       core,
@@ -220,10 +359,14 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
       setProbeTerms: (terms) => {
         probeTerms = terms;
       },
+      setOnCheckCall: (hook) => {
+        onCheckCall = hook;
+      },
       setConversationAction: (action) => {
         conversationAction = action;
       },
       seenInConversation: new Map(),
+      savedAsSource: new Set(),
       leaks,
       reverseFaults,
     };
