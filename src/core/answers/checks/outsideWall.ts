@@ -33,6 +33,7 @@ export interface OutsideWallGate extends WallGate {
 
 export interface OutsideWallOmit {
   readonly elements: ReadonlySet<Y.XmlElement>;
+  readonly wholeElements: ReadonlySet<Y.XmlElement>;
   readonly gate: OutsideWallGate;
 }
 
@@ -113,18 +114,23 @@ export const walledDetailOfLine = (
 export function walledElementsIn(
   blocks: Y.XmlFragment,
   gate: OutsideWallGate,
+  wholeElements?: Set<Y.XmlElement>,
 ): ReadonlySet<Y.XmlElement> {
   const out = new Set<Y.XmlElement>();
   if (gate.seesAllDocuments) return out;
   const addAll = (node: Y.XmlElement) => {
     out.add(node);
+    wholeElements?.add(node);
     for (const child of node.toArray()) {
       if (child instanceof Y.XmlElement) addAll(child);
     }
   };
   const visit = (node: Y.XmlElement) => {
     if (node.nodeName === CHART_NODE) {
-      if (isChartBehindWall(readChart(node.getAttributes()), gate, node.doc, blocks)) out.add(node);
+      if (isChartBehindWall(readChart(node.getAttributes()), gate, node.doc, blocks)) {
+        out.add(node);
+        wholeElements?.add(node);
+      }
       return;
     }
     if (node.nodeName === "table" && analysisTableWalledFolder(node, gate) !== null) {
@@ -154,8 +160,9 @@ export function outsideWallOmit(
   gate: OutsideWallGate | null,
 ): OutsideWallOmit | undefined {
   if (!gate || gate.seesAllDocuments) return undefined;
-  const elements = walledElementsIn(blocks, gate);
-  return elements.size > 0 ? { elements, gate } : undefined;
+  const wholeElements = new Set<Y.XmlElement>();
+  const elements = walledElementsIn(blocks, gate, wholeElements);
+  return elements.size > 0 ? { elements, wholeElements, gate } : undefined;
 }
 
 const hasVerdict = (check: ClaimCheckAttributes): boolean =>

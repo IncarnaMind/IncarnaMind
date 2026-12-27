@@ -459,7 +459,7 @@ export function createFirstReading(deps: Dependencies) {
     const { signal } = request;
     const results = createCheckResults();
     const found = await deps.evidence.best(request.claim, request.scope, PASSAGES_READ, signal);
-    const cited = citedSources(request.cited ?? [], request.scope, deps.documents).map(asPassage);
+    const cited = citedSources(request.cited ?? [], request.scope, deps).map(asPassage);
     const passages = [
       ...new Map([...cited, ...found.passages].map((each) => [each.passageId, each])).values(),
     ];

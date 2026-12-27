@@ -212,7 +212,7 @@ export interface AnswerCheckOptions {
   scope(mindId: string | null, documentIds: readonly string[] | null): EvidenceScope;
   searchableCount(documentIds: readonly string[] | null): number;
   /** What the Citations quote, each Document named as it is now. */
-  citedNow(cited: readonly CitedQuote[]): CheckedCitation[];
+  citedNow(cited: readonly CitedQuote[], scope: EvidenceScope): CheckedCitation[];
   /** These Passages, by id, as a batch shows them: those within the scope. */
   passages(
     passageIds: readonly string[],
@@ -355,7 +355,7 @@ export function createAnswerCheck(options: AnswerCheckOptions) {
     const scope = options.scope(input.mindId, input.documentIds);
     const callIn = input.callIn ?? null;
     const cited = sentencesToCheck(input).map((sentence) => {
-      const quotes = options.citedNow(sentence.found);
+      const quotes = options.citedNow(sentence.found, scope);
       const ids = quotes.flatMap((each) => (each.passageId ? [each.passageId] : []));
       return {
         ...sentence,

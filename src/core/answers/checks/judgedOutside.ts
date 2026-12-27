@@ -1579,7 +1579,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(sheetFraming.length > 0 && { sheetFraming }),
             ...(draw && {
               drawn: {
-                cited: sentences.map((sentence) => sentence.cited),
+                cited: sentences.map((sentence) =>
+                  sentence.cited.filter((citation) =>
+                    !citation.documentId || !gate
+                      ? true
+                      : gate.keptInside(citation.documentId) === null,
+                  ),
+                ),
                 rowNames: rowNamesOf(sentences, verification),
                 documentIds: [...scope.documentIds],
                 ...linked.drawn,

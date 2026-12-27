@@ -113,7 +113,7 @@ import { lookResult } from "./answerLook";
 import { createAskedAgain } from "./askedAgain";
 import { inCheck } from "./checkedText";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
-import { asPassage, checkSession, keptInside, NO_DATE } from "./checkSetup";
+import { asPassage, checkSession, citedBehindWall, NO_DATE } from "./checkSetup";
 import { chosenMark, emptyInReach } from "./chosenScopeReach";
 import { citedNumbers, withNumbersRead } from "./citedNumbers";
 import {
@@ -696,13 +696,13 @@ export function createChecks(given: ChecksOptions) {
     const mindId = scopeMindOf(targetId);
     const gate = outsideWallGateFor(mindId, options);
     if (!gate) return null;
-    let scope: EvidenceScope | undefined;
     return Object.assign(gate, {
       citationDetail: (line: { cited: readonly CitedQuote[] }) => {
         if (line.cited.length === 0) return null;
-        scope ??= scopeOf(mindId, false).check.scope;
-        const result = keptInside(options, { cited: citedNow(line.cited), scope });
-        return result?.verdict === "not-checked" ? (result.detail ?? "") : null;
+        const walls = line.cited.map((citation) =>
+          citation.documentId ? gate.keptInside(citation.documentId) : null,
+        );
+        return walls.every((wall) => wall !== null) ? (walls[0] ?? null) : null;
       },
     });
   };
@@ -1081,7 +1081,9 @@ export function createChecks(given: ChecksOptions) {
       return {
         documentName: withShownName(each, live).documentName,
         quote: each.quote,
-        ...(current && { documentId: current.id }),
+        ...((current || (each.documentId && options.walledDocument(each.documentId) !== null)) && {
+          documentId: each.documentId,
+        }),
         // A Passage of an older version isn't what the Document says now.
         ...(each.passageId &&
           current?.contentHash === each.contentHash && { passageId: each.passageId }),
@@ -1745,7 +1747,7 @@ export function createChecks(given: ChecksOptions) {
     prepare: answeringModel,
     scope: (mindId, documentIds) => options.evidence.scope(mindId, documentIds),
     searchableCount: (documentIds) => options.documents.searchableCount(documentIds),
-    citedNow,
+    citedNow: (cited, scope) => citedNow(cited).filter((c) => !citedBehindWall(options, c, scope)),
     passages: (passageIds, scope, callIn) =>
       [...new Set(passageIds)].flatMap((passageId) => {
         const source = options.documents.citationSource(passageId);
