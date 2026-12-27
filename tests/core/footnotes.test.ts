@@ -135,8 +135,8 @@ describe("exporting the User's footnotes", () => {
       "1": "At the quarter moons.",
       "2": "Tides, p. 2",
       "3": "每月两次。",
-      // The Citation in it is written into its text, as its source.
-      "4": "Compare Tides, p. 2.",
+      // The Citation in it is written into its text, separated in parentheses.
+      "4": "Compare (Tides, p. 2).",
       "5": "Published yearly by the port",
     });
     // Its formatting, and its link, which is the footnotes part's own relationship.

@@ -73,7 +73,7 @@ function release(mindId: string): void {
 }
 
 const belongsTo = (requests: readonly string[]) => (proposal: ProposalRef) =>
-  requests.includes(proposal.request);
+  requests.length === 0 || requests.includes(proposal.request);
 
 /** Changes in a Note: those of `requests`. */
 interface WaitingIn {

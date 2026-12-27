@@ -151,8 +151,8 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         await running.window.keyboard.type("## 1.1 Design Limits and Field Readings");
         await running.window.keyboard.press("Enter");
 
-        // Table heading + hand-typed table of settlement readings, charted underneath.
-        await running.window.keyboard.type("### Table 1 — Pier Settlement Readings");
+        // Plain-paragraph table caption + hand-typed table of settlement readings, charted underneath.
+        await running.window.keyboard.type("Table 1 — Pier Settlement Readings");
         await running.window.keyboard.press("Enter");
         const settlementTable = await insertTableInUi(running.window, editor, [
           "Location",
@@ -294,6 +294,7 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         await expect(editor).toContainText("Wind load factor under Clause 8.2.3 is 1.40.");
         await expect(editor).not.toContainText(REJECTED_DRAFT);
         await expect(editor.locator('table:not([data-testid="chart-table"])')).toHaveCount(2);
+        await expect(running.window.getByTestId("note-ask-pill")).toHaveCount(0);
       },
     );
 
@@ -355,9 +356,10 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
 
         const checkBtn = noteCheck(running.window);
         await checkChanged(running.window);
-        // The workbook has a hidden sheet, so the button settles to "said" ("1 file couldn't be read")
-        // once all checked sentences pass with zero contradicted or unsupported marks.
-        await expect(checkBtn).toHaveAttribute("data-state", "said", { timeout: 90_000 });
+        // The workbook's hidden sheet never puts a warning on the Check button; once all
+        // checked sentences pass with zero contradicted or unsupported marks, the button settles
+        // to "checked" (neutral while citations wait, green once Add all inserts them).
+        await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 90_000 });
         await expect(
           note.locator('[data-testid="claim-mark"][data-check="contradicted"]'),
         ).toHaveCount(0);
@@ -365,12 +367,12 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
           note.locator('[data-testid="claim-mark"][data-check="unsupported"]'),
         ).toHaveCount(0);
         const panel = await checkCard(running.window);
-        await expect(panel).toContainText(/1 file couldn.?t be read/i);
         const addAll = panel.getByTestId("found-passages-add");
         await expect(addAll).toBeVisible({ timeout: 20_000 });
         await pointAndClick(running.window, addAll);
         await expect(panel.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
         await running.window.keyboard.press("Escape");
+        await expect(checkBtn).toHaveAttribute("data-tone", "success", { timeout: 15_000 });
 
         // Confirm the calculated total 24.0 appears as Supported in the Figure schedule.
         const schedule = await openFigureScheduleInUi(running.window);
@@ -464,9 +466,9 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         expect(docText).toContain("24.0 mm");
         expect(docXml).toContain('<w:pStyle w:val="Caption"/>');
         expect(docText).toContain("Table 1 — Pier Settlement Readings");
-        // Footnote and Citations in word/footnotes.xml (Add all inserts the footnote's Citation before its period).
+        // Footnote and Citations in word/footnotes.xml (Add all inserts the footnote's Citation before its period, cleanly separated in parentheses).
         const footnotesText = footnotesXml.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&");
-        expect(footnotesText).toContain(FOOTNOTE_TEXT.replace(/\.$/, ""));
+        expect(footnotesText).toContain(`${FOOTNOTE_TEXT.replace(/\.$/, "")} (${NOTES_NAME}`);
         expect(footnotesText).toContain(SPEC_NAME);
         expect(footnotesText).toContain(STANDARD_NAME);
         expect(footnotesText).toContain(READINGS_NAME);

@@ -65,6 +65,12 @@ import {
   type StyleRole,
   stylesPart,
 } from "./docxStyles";
+import {
+  citationClusterInNote,
+  footnoteCitationFrame,
+  inlineCiteLeadingSpace,
+  stripNoteEndPeriod,
+} from "./footnoteCitations";
 
 export {
   NEW_DOCUMENT_STYLE_IDS,
@@ -1200,10 +1206,16 @@ export class DocxWriter {
           break;
         case "citation":
           if (context.note) {
-            // A word of the footnote's text, apart from the one before it.
-            const before = content[index - 1];
-            const apart = before?.kind === "text" && /\S$/.test(before.text);
-            xml += this.source(item.footnote, apart ? " " : "");
+            const cluster = citationClusterInNote(content, index, to);
+            const frame = footnoteCitationFrame(content, index, cluster.end, this.labels.language);
+            const parts = cluster.items
+              .map((each, i) => this.source(each.footnote, i === 0 ? "" : frame.separator))
+              .join("");
+            xml +=
+              (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
+              parts +
+              (frame.close ? run(frame.close) : "");
+            index = cluster.end - 1;
           } else {
             // In a run of Citations side by side, the first of a note's marks stands for all (#3654).
             const citationRun = markRun(context.pending === true);
@@ -1250,7 +1262,22 @@ export class DocxWriter {
           xml += context.note ? run(item.image.alt) : this.image(item.image, context);
           break;
         case "cite": {
-          const cited = this.cite(item, context);
+          let cited: string;
+          if (context.note && item.note) {
+            const frame = footnoteCitationFrame(content, index, index + 1, this.labels.language);
+            const shown =
+              frame.open !== "" ? { ...item, runs: stripNoteEndPeriod(item.runs) } : item;
+            cited =
+              (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
+              this.cite(shown, context) +
+              (frame.close ? run(frame.close) : "");
+          } else {
+            cited = this.cite(item, context);
+            if (context.note) {
+              const space = inlineCiteLeadingSpace(content, index, item.runs);
+              if (space) cited = run(space) + cited;
+            }
+          }
           xml +=
             this.review && !context.note ? this.review.failed(cited, item.failed ?? []) : cited;
           break;

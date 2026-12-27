@@ -19,6 +19,8 @@ import {
   CHART_NODE,
   type CitationAttributes,
   type CitationCheck,
+  IMAGE_NODE,
+  PICTURE_NODE,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
 import { isAppRecordLine } from "../../../shared/appRecordLines";
@@ -33,10 +35,11 @@ import { isDash } from "../../../shared/dashCells";
 import { emptyHealth } from "../../../shared/emptyHealth";
 import { readTableBinding } from "../../../shared/figureRuns";
 import { isLeftOut } from "../../../shared/mailThread";
+import { hasAdjacentMedia, isCaptionLabel } from "../../../shared/mediaCaptions";
 import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
 import { countSentence, countTable, type NoteHealth } from "../../../shared/noteHealth";
 import { isLabelAlone } from "../../../shared/rowResults";
-import { onlyNamesItsTable } from "../../../shared/sentences";
+import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { withRecuts } from "../../../shared/skippedRecuts";
 import { leavesCheckShort } from "../../../shared/unreadKinds";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
@@ -169,6 +172,25 @@ const inBlocks = (
   return false;
 };
 
+const isMediaNode = (node: ProseMirrorNode): boolean => {
+  const { name } = node.type;
+  if (name === "table" || name === CHART_NODE || name === PICTURE_NODE) return true;
+  if (name !== "paragraph") return false;
+  let hasImage = false;
+  node.forEach((child) => {
+    if (child.type.name === IMAGE_NODE) hasImage = true;
+  });
+  return hasImage && lineText(node).replaceAll(INLINE_NODE, "").trim() === "";
+};
+
+const childrenOf = (parent: ProseMirrorNode): ProseMirrorNode[] => {
+  const list: ProseMirrorNode[] = [];
+  parent.forEach((child) => {
+    list.push(child);
+  });
+  return list;
+};
+
 const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   let holds = false;
   paragraph.forEach((child) => {
@@ -252,14 +274,17 @@ function eachSentence(
     blockId: unknown,
     table: boolean,
     cellPos: number | null,
+    siblings: readonly ProseMirrorNode[] = [],
+    siblingIndex = -1,
   ): void => {
     const descend = () => {
       const nextTable = table || node.type.name === "table";
       const nextCellPos = node.type.name === "tableCell" ? pos : cellPos;
       const outer = tableAt;
       if (node.type.name === "table") tableAt = { node, pos };
-      node.forEach((child, offset) => {
-        walk(child, pos + 1 + offset, blockId, nextTable, nextCellPos);
+      const children = childrenOf(node);
+      node.forEach((child, offset, index) => {
+        walk(child, pos + 1 + offset, blockId, nextTable, nextCellPos, children, index);
       });
       tableAt = outer;
     };
@@ -408,8 +433,15 @@ function eachSentence(
     }
     if (
       node.type.name === "paragraph" &&
-      holdsTableMarker(node) &&
-      onlyNamesItsTable(lineText(node))
+      ((holdsTableMarker(node) && onlyNamesItsTable(lineText(node))) ||
+        (siblingIndex >= 0 &&
+          isCaptionLabel(lineText(node)) &&
+          hasAdjacentMedia(
+            siblings,
+            siblingIndex,
+            isMediaNode,
+            (each) => changeOf(each) === "removed",
+          )))
     )
       return;
     if (node.type.name === CHART_NODE) {
@@ -528,8 +560,9 @@ function eachSentence(
       });
     }
   };
-  doc.forEach((child, offset) => {
-    walk(child, offset, child.attrs[BLOCK_ID_ATTRIBUTE], false, null);
+  const top = childrenOf(doc);
+  doc.forEach((child, offset, index) => {
+    walk(child, offset, child.attrs[BLOCK_ID_ATTRIBUTE], false, null, top, index);
   });
   const noted = given.claims.filter((claim) => claim.footnote);
   footnotePlaces(doc, input, noted, skipped, (pos, node) =>

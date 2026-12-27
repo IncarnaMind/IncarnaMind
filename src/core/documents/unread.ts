@@ -93,7 +93,9 @@ export function findUnreadDocuments(
     if (reason === null) continue;
     const pages = reason === "pages" ? (document.failure?.pages ?? []) : [];
     const forms = document.failure?.reason === "forms-unread";
-    const partial = reason === "pages" && (withPassages?.has(document.id) ?? false);
+    const partial =
+      (reason === "pages" && (withPassages?.has(document.id) ?? false)) ||
+      (reason === "parts" && document.status === "ready");
     found.push({
       id: document.id,
       name: nameAt(document.path) || document.name,

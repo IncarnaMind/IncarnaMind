@@ -24,16 +24,21 @@ const SAVED_SINCE: ReadonlySet<UnreadReason> = new Set([
   "changed-online",
 ]);
 
+/** A file that was read cleanly with only parts (e.g. a hidden sheet) left out never turns the Check button amber. */
+const isReadableParts = (file: UnreadFile): boolean =>
+  file.reason === "parts" && file.partial === true;
+
 /**
- * The files that keep a Note amber: those a narrower check couldn't read, and in any scope one that
- * was saved since its text was read, where a result rests on that older text.
+ * The files that keep a Note amber: those a narrower check couldn't read (excluding files that were
+ * read cleanly with only unread parts left out), and in any scope one that was saved since its
+ * text was read, where a result rests on that older text.
  */
 export const keepAmber = (
   all: readonly UnreadFile[],
   narrow: readonly UnreadFile[],
   sources: ReadonlySet<string>,
 ): UnreadFile[] => {
-  const ids = new Set(narrow.map(({ id }) => id));
+  const ids = new Set(narrow.filter((file) => !isReadableParts(file)).map(({ id }) => id));
   const isOlder = ({ reason, documentId }: UnreadFile) =>
     SAVED_SINCE.has(reason) && documentId !== null && sources.has(documentId);
   return all.filter((file) => ids.has(file.id) || isOlder(file));

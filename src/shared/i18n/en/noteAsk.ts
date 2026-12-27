@@ -147,6 +147,8 @@ export const messages = {
   "noteAsk.done.nothing": "{agent} changed nothing.",
   "noteAsk.done.waiting.one": "1 change waits for you in “{title}”.",
   "noteAsk.done.waiting.other": "{count} changes wait for you in “{title}”.",
+  "noteAsk.done.waitingHere.one": "1 change waits for you in this note.",
+  "noteAsk.done.waitingHere.other": "{count} changes wait for you in this note.",
   "noteAsk.done.wrote": "Wrote “{title}”.",
   "noteAsk.laterOnly": "{agent} has only the later messages of this conversation.",
   "noteAsk.hideConversation": "Hide conversation",

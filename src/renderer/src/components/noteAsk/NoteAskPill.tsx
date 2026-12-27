@@ -1,13 +1,12 @@
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { NoteTurn, NoteTurnProblem, NoteUnseenTurn } from "../../../../core/api";
 
 type Translate = ReturnType<typeof useT>;
 
 import { mindName } from "../../../../shared/naming";
 import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
-import { dismissAgentNote } from "../../agentNotes";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { pendingIn } from "../../editor/proposalReview";
@@ -15,7 +14,6 @@ import { useFixFirst } from "../../fixFirst";
 import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
 import { showWaitingChanges } from "../../mindChanges";
-import { useNamedChanges } from "../../namedChanges";
 import {
   allowAndAskAgain,
   askedAgain,
@@ -32,6 +30,8 @@ import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { setLineAside } from "./lineBackOnRedo";
+import { type LiveTurnWaiting, useLiveTurnWaiting } from "./liveWaiting";
+import { elsewhereOf, Facts, liveMindTitle, openNote } from "./NoteAskFacts";
 import { failureProblemText, landedLineWords } from "./noteAskProblemText";
 import { retryFailedAsk } from "./noteAskStop";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
@@ -51,101 +51,6 @@ export function useWaitingInNote(editor: Editor): number {
     selector: ({ editor: current }) =>
       pendingIn(current.state).filter((each) => !each.theirs).length,
   });
-}
-
-/** The other Notes it wrote, or left changes waiting in: the one in front has them before the User. */
-const elsewhereOf = (ask: NoteAsk, mindId: string) => ({
-  made: ask.made.filter((each) => each.mindId !== mindId),
-  waiting: ask.waiting.filter((each) => each.mindId !== mindId),
-});
-
-const openNote = (mindId: string) => {
-  dismissAgentNote(mindId);
-  useAppStore.getState().openMind(mindId);
-};
-
-/** A sentence of the line, with the Note it names as a button that opens it. */
-function Naming({
-  said,
-  title,
-  onOpen,
-}: {
-  said: (title: string) => string;
-  title: string;
-  onOpen(): void;
-}) {
-  const [before = "", after = ""] = said("\u0000").split("\u0000");
-  return (
-    <span>
-      {before}
-      <button
-        type="button"
-        data-testid="note-ask-open-note"
-        onClick={onOpen}
-        className="note-ask-pill-name"
-      >
-        {title}
-      </button>
-      {after}
-    </span>
-  );
-}
-
-const liveMindTitle = (
-  minds: readonly { id: string; title: string; autoTitle: string }[],
-  mindId: string,
-  fallback: string,
-  t: Translate,
-) => {
-  const live = minds.find((each) => each.id === mindId);
-  return (live && mindName(live)) || fallback || t("mind.untitled");
-};
-
-/** What the AI did, in IncarnaMind's words, for a reply that says nothing of it. */
-function Facts({ ask, mindId }: { ask: NoteAsk; mindId: string }) {
-  const t = useT();
-  const minds = useAppStore((state) => state.minds);
-  const { made, waiting } = elsewhereOf(ask, mindId);
-  const named = useNamedChanges((state) => (ask.turnId ? state.byTurn[ask.turnId] : undefined));
-  const changed =
-    ask.changed === 1 && named
-      ? t(named.added ? "noteAsk.done.added.named" : "noteAsk.done.changed.named", {
-          start: named.start,
-        })
-      : t(ask.changed === 1 ? "noteAsk.done.changed.one" : "noteAsk.done.changed.other", {
-          count: ask.changed,
-        });
-  const did: ReactNode[] = [
-    ...(ask.changed > 0 ? [changed] : []),
-    ...waiting.map((each) => (
-      <Naming
-        key={`waiting-${each.mindId}`}
-        said={(title) =>
-          t(each.count === 1 ? "noteAsk.done.waiting.one" : "noteAsk.done.waiting.other", {
-            count: each.count,
-            title,
-          })
-        }
-        title={liveMindTitle(minds, each.mindId, each.title, t)}
-        onOpen={() => showWaitingChanges(each.mindId)}
-      />
-    )),
-    ...made.map((each) => (
-      <Naming
-        key={`made-${each.mindId}`}
-        said={(title) => t("noteAsk.done.wrote", { title })}
-        title={liveMindTitle(minds, each.mindId, each.title, t)}
-        onOpen={() => openNote(each.mindId)}
-      />
-    )),
-  ];
-  return (
-    <span data-testid="note-ask-facts" className="note-ask-pill-text note-ask-pill-reply">
-      {did.length > 0
-        ? did.flatMap((each, at) => (at === 0 ? [each] : [" ", each]))
-        : t("noteAsk.done.nothing", { agent: ask.agent })}
-    </span>
-  );
 }
 
 /** Seconds since `startedAt`, counting each second while `counting`. */
@@ -171,6 +76,7 @@ export function NoteAskPill({
   editor,
   onOpen,
   turn,
+  liveWaiting: givenWaiting,
 }: {
   ask: NoteAsk;
   mindId: string;
@@ -178,8 +84,11 @@ export function NoteAskPill({
   onOpen(): void;
   /** The record of its request, for Try again when this window didn't send it. */
   turn?: NoteTurn | StoredTurnAsk | undefined;
+  liveWaiting?: LiveTurnWaiting;
 }) {
   const t = useT();
+  const computedWaiting = useLiveTurnWaiting(givenWaiting ? undefined : ask, mindId, editor, turn);
+  const liveWaiting = givenWaiting ?? computedWaiting;
   const working = ask.state === "working";
   const seconds = useSeconds(ask.startedAt, working);
   const [question] = ask.questions;
@@ -251,19 +160,20 @@ export function NoteAskPill({
       </div>
     );
   }
+  if (liveWaiting.allDecided) return null;
   // Its last words say what it would do, which it didn't: the line says that.
   const words = landedLineWords(t, ask, keptLine(t, ask.problem, ask.agent), firstWordsOf);
   const unreadNoteWrite =
     hasUnreadDocuments(ask.reading) &&
     ask.reading &&
     ask.reading.total !== null &&
-    (ask.changed > 0 || ask.made.length > 0 || ask.waiting.length > 0)
+    (ask.changed > 0 || ask.made.length > 0 || liveWaiting.totalOpen > 0)
       ? { read: ask.reading.read, total: ask.reading.total }
       : null;
   return (
     <div data-testid="note-ask-pill" data-state="landed" className="note-ask-pill note-ask-end">
       {words === "" ? (
-        <Facts ask={ask} mindId={mindId} />
+        <Facts ask={ask} mindId={mindId} liveWaiting={liveWaiting} />
       ) : (
         <button
           type="button"
@@ -276,6 +186,16 @@ export function NoteAskPill({
           {words}
         </button>
       )}
+      {words !== "" && liveWaiting.totalOpen > 0 && (
+        <span data-testid="note-ask-waiting" className="note-ask-pill-time">
+          {t(
+            liveWaiting.totalOpen === 1
+              ? "noteColumn.made.waiting.one"
+              : "noteColumn.made.waiting.other",
+            { count: liveWaiting.totalOpen },
+          )}
+        </span>
+      )}
       {unreadNoteWrite && (
         <button
           type="button"
@@ -287,7 +207,13 @@ export function NoteAskPill({
           {t("noteAsk.unreadFoot", unreadNoteWrite)}
         </button>
       )}
-      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} />
+      <EndAction
+        ask={ask}
+        mindId={mindId}
+        editor={editor}
+        named={words === ""}
+        liveWaiting={liveWaiting}
+      />
     </div>
   );
 }
@@ -321,6 +247,7 @@ export function OtherNoteActivityLine({
   const t = useT();
   const minds = useAppStore((state) => state.minds);
   const ask = askFromUnseenTurn(notice);
+  const liveWaiting = useLiveTurnWaiting(ask, mindId, editor);
   const noteTitle = liveMindTitle(minds, notice.mindId, notice.mindTitle, t);
   const words = landedLineWords(t, ask, keptLine(t, ask.problem, ask.agent), firstWordsOf);
   const openTarget = () => openOtherNoteNotice(notice);
@@ -345,7 +272,7 @@ export function OtherNoteActivityLine({
       ) : (
         <>
           {words === "" ? (
-            <Facts ask={ask} mindId={mindId} />
+            <Facts ask={ask} mindId={mindId} liveWaiting={liveWaiting} />
           ) : (
             <button
               type="button"
@@ -362,6 +289,7 @@ export function OtherNoteActivityLine({
             mindId={mindId}
             editor={editor}
             named={words === ""}
+            liveWaiting={liveWaiting}
             onActed={() => dismissOtherNoteNotice(notice)}
           />
         </>
@@ -463,12 +391,14 @@ export function EndAction({
   mindId,
   editor,
   named,
+  liveWaiting,
   onActed,
 }: {
   ask: NoteAsk;
   mindId: string;
   editor: Editor;
   named: boolean;
+  liveWaiting?: LiveTurnWaiting;
   onActed?: () => void;
 }) {
   const t = useT();
@@ -478,11 +408,16 @@ export function EndAction({
   const undoable = useAskedState(ask.turnId ?? "", mindId) === "can-undo";
   const tabId = useTabPlace()?.tabId;
   const inMyNotes = useMeetingNoteView(tabId, mindId) === "mine";
+  const liveElsewhere = liveWaiting
+    ? liveWaiting.open.filter((each) => !each.here)
+    : elsewhereOf(ask, mindId).waiting;
   // A reply about a Note that is not in front offers a way to open that Note, never Undo or
   // Accept all: a press never accepts or undoes changes in a Note out of sight (#3731).
   if (!sameNote) {
     const targetMind = minds.find((each) => each.id === ask.mindId);
-    const waitingTarget = ask.waiting.find((each) => each.mindId === ask.mindId);
+    const waitingTarget = liveWaiting
+      ? liveWaiting.open.find((each) => each.mindId === ask.mindId)
+      : ask.waiting.find((each) => each.mindId === ask.mindId);
     if (targetMind && (ask.changed > 0 || waitingTarget)) {
       const targetTitle = mindName(targetMind) || t("mind.untitled");
       return (
@@ -500,9 +435,9 @@ export function EndAction({
         </button>
       );
     }
-    const { made, waiting: elsewhere } = elsewhereOf(ask, mindId);
+    const { made } = elsewhereOf(ask, mindId);
     const [wrote] = made;
-    const [left] = elsewhere;
+    const [left] = liveElsewhere;
     const other = named
       ? undefined
       : wrote
@@ -525,9 +460,9 @@ export function EndAction({
     );
   }
   if (waiting > 0) return null;
-  const { made, waiting: elsewhere } = elsewhereOf(ask, mindId);
+  const { made } = elsewhereOf(ask, mindId);
   const [wrote] = made;
-  const [left] = elsewhere;
+  const [left] = liveElsewhere;
   const other = named
     ? undefined
     : wrote

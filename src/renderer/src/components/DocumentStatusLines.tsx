@@ -1,4 +1,5 @@
 import type { Document } from "../../../core/api";
+import { unreadOfParts, unreadPartsText } from "../../../shared/unreadFiles";
 import { readWithHiddenSheets } from "../documentFacts";
 import { useT } from "../i18n";
 import { fileStatusLabel } from "../linkedFolders";
@@ -7,6 +8,10 @@ import { fileStatusLabel } from "../linkedFolders";
 export function DocumentStatusLines({ document, status }: { document: Document; status: string }) {
   const t = useT();
   const fileState = fileStatusLabel(document);
+  const unreadParts =
+    document.unreadParts && unreadOfParts(document.unreadParts)
+      ? unreadPartsText(document.unreadParts, t, { linked: document.linkedFolderId !== null })
+      : null;
   return (
     <>
       {status}
@@ -14,6 +19,11 @@ export function DocumentStatusLines({ document, status }: { document: Document; 
       {readWithHiddenSheets(document) && (
         <span data-testid="info-hidden-sheets" className="block text-ink-meta">
           {t("info.hiddenSheetsRead")}
+        </span>
+      )}
+      {unreadParts && (
+        <span data-testid="info-unread-parts" className="block text-ink-meta">
+          {unreadParts}
         </span>
       )}
       {document.failure?.message && document.status === "failed" && (

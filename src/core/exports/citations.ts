@@ -194,7 +194,7 @@ export async function styleCitations(
           hangingIndent: false,
         };
   let next = 0;
-  const styled = walk(blocks, (content) => {
+  const styled = walk(blocks, (content, _inChart, inNote) => {
     const clusters = citedIn(content, figures);
     if (clusters.length === 0) return content;
     const out: Inline[] = [];
@@ -213,8 +213,9 @@ export async function styleCitations(
         at = cluster.end;
         continue;
       }
-      // A note's number, or a raised number, goes right after the word, as in print.
-      if (note || runs[0]?.script === "sup") trimTrailingSpace(out);
+      // A note's number, or a raised number, goes right after the word, as in print; inside a
+      // footnote, a note-style citation renders inline in parentheses so keep its preceding space.
+      if ((note && !inNote) || runs[0]?.script === "sup") trimTrailingSpace(out);
       const [first] = cluster.citations;
       const failed = cluster.citations.flatMap((citation) =>
         citation.footnote.failed ? [citation.footnote] : [],

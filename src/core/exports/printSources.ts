@@ -1,9 +1,10 @@
 /** A Citation's source and a citation style's text as the print page and the shared page write them. */
 import type { StyledRun } from "../api";
-import type { Block, Footnote } from "../mindText";
+import type { Block, Footnote, HeadingEntry } from "../mindText";
 import { chartSourcesCaption } from "./chartCaption";
 import { escapeHtml } from "./escapeHtml";
 import type { ExportLabels } from "./labels";
+import { latexToMathMl } from "./math";
 
 export type LinkTest = (href: string | null | undefined) => href is string;
 
@@ -82,4 +83,33 @@ export function chartSourcesLine(
   const { rows, cutFrom } = block.chart.data;
   if (cutFrom !== null) said.push(escapeHtml(labels.chartCut(rows.length, cutFrom)));
   return said.join(" ");
+}
+
+/** A table of contents as the page draws it: its heading, then the Note's headings indented. */
+export function tocHtml(entries: readonly HeadingEntry[], labels: ExportLabels): string {
+  if (entries.length === 0) return "";
+  const lowest = Math.min(...entries.map((entry) => entry.level));
+  const items = entries
+    .map(
+      (entry) =>
+        `<li class="toc-entry toc-level-${entry.level}" style="padding-left:${(entry.level - lowest) * 16}px">${escapeHtml(entry.text)}</li>`,
+    )
+    .join("");
+  return `<nav class="toc"><p class="toc-title">${escapeHtml(labels.contents)}</p><ul>${items}</ul></nav>`;
+}
+
+export function imageHtml(src: string, alt: string): string {
+  // Only pictures held in the Mind: the print page fetches nothing.
+  if (src.startsWith("data:image/"))
+    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`;
+  return alt ? `<span class="image-missing">[${escapeHtml(alt)}]</span>` : "";
+}
+
+export function mathHtml(latex: string, display: boolean): string {
+  const mathml = latexToMathMl(latex, display);
+  if (mathml) return display ? `<div class="math-display">${mathml}</div>` : mathml;
+  const source = display ? latex : `$${latex}$`;
+  return display
+    ? `<pre class="math-source">${escapeHtml(source)}</pre>`
+    : `<code class="math-source">${escapeHtml(source)}</code>`;
 }

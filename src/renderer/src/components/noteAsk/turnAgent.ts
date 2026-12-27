@@ -1,4 +1,4 @@
-import type { AgentPairing, NoteTurn } from "../../../../core/api";
+import type { AgentPairing, NoteTurn, NoteTurnChange } from "../../../../core/api";
 import { hasListName } from "../agents/agentWords";
 
 /** Short runner name for a pairing in a Note's conversation (e.g. "Codex" rather than "ChatGPT app and Codex"). */
@@ -16,3 +16,9 @@ export const turnAgentName = (
         client: turn.client ?? null,
       })
     : fallback;
+
+/** Waiting-change entries carried by a stored turn's persisted Note change cards. */
+export const waitingNotesOf = (changes: readonly NoteTurnChange[] | undefined) =>
+  (changes ?? []).flatMap((each) =>
+    each.waiting > 0 ? [{ mindId: each.mindId, title: each.title, count: each.waiting }] : [],
+  );

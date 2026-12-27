@@ -28,6 +28,7 @@ import {
   sliceInlineText,
 } from "../../../shared/inlineText";
 import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../shared/markKeys";
+import { hasAdjacentMedia, isCaptionLabel } from "../../../shared/mediaCaptions";
 import { perBlockText, perElement, perNote } from "../../../shared/memo";
 import { askedWords } from "../../../shared/raisedWords";
 import { sentencesAt } from "../../../shared/sentenceCuts";
@@ -56,6 +57,8 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
   GENERATED_MARK,
+  IMAGE_NODE,
+  PICTURE_NODE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type TextStretch,
@@ -83,6 +86,7 @@ import { isFootnote, notedWords } from "./footnotes";
 import {
   inlinePieces,
   isInText,
+  isRemoved,
   type Run,
   waitingChangesIn,
   waitingProposalRanges,
@@ -402,12 +406,42 @@ export function inAnalysisTable(element: Y.XmlElement): boolean {
   return false;
 }
 
-/** An Analysis table's caption line that only names its table (`onlyNamesItsTable`). */
+const isMediaElement = (node: unknown): boolean => {
+  if (!(node instanceof Y.XmlElement)) return false;
+  if (node.nodeName === "table" || node.nodeName === CHART_NODE || node.nodeName === PICTURE_NODE)
+    return true;
+  if (node.nodeName !== "paragraph") return false;
+  return (
+    node
+      .toArray()
+      .some((child) => child instanceof Y.XmlElement && child.nodeName === IMAGE_NODE) &&
+    readTextOf(node).text.replaceAll("\uFFFC", "").trim() === ""
+  );
+};
+
+const besideMedia = (element: Y.XmlElement): boolean => {
+  const parent = element.parent;
+  if (!(parent instanceof Y.XmlFragment) && !(parent instanceof Y.XmlElement)) return false;
+  const siblings = parent.toArray();
+  const index = siblings.indexOf(element);
+  if (index < 0) return false;
+  return hasAdjacentMedia(
+    siblings,
+    index,
+    isMediaElement,
+    (node) => node instanceof Y.XmlElement && isRemoved(node),
+  );
+};
+
+/** An Analysis table's caption line, or a typed label directly above/below a table, chart, or picture. */
 export const isTableCaption = (element: Y.XmlElement): boolean =>
-  element
+  (element
     .toArray()
     .some((node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE) &&
-  onlyNamesItsTable(textOf(element));
+    onlyNamesItsTable(textOf(element))) ||
+  (element.nodeName === "paragraph" &&
+    isCaptionLabel(readTextOf(element).text) &&
+    besideMedia(element));
 
 /**
  * A sentence that only names the Document it cites says where, not what (#3093), and a line left to

@@ -200,6 +200,7 @@ function keptFiles(value: unknown): Omit<UnreadFile, "id">[] {
           ? each.pages.filter((page): page is number => Number.isInteger(page) && page >= 1)
           : [],
         ...(parts ? { parts } : {}),
+        ...(each.partial === true && { partial: true as const }),
         ...(each.linked === true && { linked: true as const }),
       },
     ];
@@ -226,13 +227,14 @@ export function recordCheckUnread(
     // Without a file's path, which is this computer's, not the Mind's.
     unread.set(
       request,
-      files.map(({ name, reason, extension, documentId, pages, parts, linked }) => ({
+      files.map(({ name, reason, extension, documentId, pages, parts, partial, linked }) => ({
         name,
         reason,
         extension,
         documentId,
         pages: [...pages],
         ...(parts && { parts: cloneUnreadParts(parts) }),
+        ...(partial && { partial: true }),
         ...(linked && { linked: true }),
       })),
     );
