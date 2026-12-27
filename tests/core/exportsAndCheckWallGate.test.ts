@@ -5249,6 +5249,69 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
 });
 
 describe("a Folder wall switched on during a Check", { timeout: 60_000 }, () => {
+  it("does not send the quote of a deleted Document once its Folder's wall closes", async () => {
+    const claim = "Public berth holds 12 ships.";
+    const plans = { [claim]: { verdict: "supported" as const, quote: claim } };
+    const calls: ModelCall[] = [];
+    const held = Promise.withResolvers<void>();
+    const requested = Promise.withResolvers<void>();
+    let paused = false;
+    const model = scriptedModel(
+      (call) => {
+        calls.push(call);
+        const reply = checkReply(call, plans);
+        if (!paused && isCheckRun(call) && !("error" in reply)) {
+          paused = true;
+          return { ...reply, pause: { after: 0, until: held.promise, reached: requested.resolve } };
+        }
+        return reply;
+      },
+      { generate: checkGenerate(plans) },
+    );
+    const { core, secret, open, writeNote } = await createAgentWorld(
+      "en",
+      true,
+      calls,
+      plans,
+      model,
+    );
+    try {
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      await core.assignDocumentGroup(secret.id, vault.id);
+      const note = await writeNote("Current", [
+        {
+          type: "paragraph",
+          attrs: { id: randomUUID() },
+          content: [
+            text(claim),
+            { type: CITATION_NODE, attrs: citationFor(open, claim) },
+            { type: CITATION_NODE, attrs: citationFor(secret, "Figure 987654.") },
+          ],
+        },
+      ]);
+      await core.deleteDocument(secret.id);
+      calls.length = 0;
+      const run = core.checkMind({ requestId: randomUUID(), mindId: note.mind.id, mode: "all" });
+      await requested.promise;
+      expect(JSON.stringify(calls)).toContain("987654");
+      await core.updateLibraryGroup(vault.id, {
+        name: "Vault",
+        description: "",
+        keepInside: true,
+      });
+      const after = calls.length;
+      held.resolve();
+      await run;
+      const sent = JSON.stringify(calls.slice(after));
+      expect(calls.length).toBeGreaterThan(after);
+      expect(sent).toContain(claim);
+      expect(sent).not.toContain("Secret Merger Ledger");
+      expect(sent).not.toContain("987654");
+    } finally {
+      held.resolve();
+      await core.close();
+    }
+  });
   it.each(["whole", "selected", "watch"] as const)(
     "does not send a moved Document after the wall closes during a %s check",
     async (route) => {

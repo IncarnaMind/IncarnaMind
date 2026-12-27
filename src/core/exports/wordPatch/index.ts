@@ -88,9 +88,9 @@ import {
   watermarkHeader,
 } from "../wordFurniture";
 import { Review, type ReviewChoices, trackInline } from "../wordReview";
-import { AtomPlan, copiedText } from "./atoms";
+import { AtomPlan } from "./atoms";
 import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRoundTrip";
-import { styleWritten, type Written } from "./citations";
+import { prepareEditedNotes, styleWritten, type Written } from "./citations";
 import { mendPairs, unmarkedComments } from "./cutPairs";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
@@ -169,6 +169,7 @@ export interface WordPatchResult {
   /** The footnotes the finished document refers to, the ones the file already had included (#2193). */
   footnotes: number;
   aiTextMarked: boolean;
+  hasAiText: boolean;
   /** How many of `takeOut` were taken out. */
   takenOut: number;
 }
@@ -399,6 +400,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     }
   };
   visit(counterpartsOf(current, currentKey, reading));
+  const editedNotes = prepareEditedNotes(current, order, doc, yOf, specialOf, textOf, reading);
   const bibliography = await styleWritten(order, {
     style: input.style,
     bibliography: input.bibliography,
@@ -497,24 +499,13 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     base,
     current,
     plan,
-    edited: (footnote) => {
-      const id = footnote.attrs?.id;
-      const source = typeof id === "string" ? wordSourceOf(doc, id) : null;
-      const element = yOf.get(footnote);
-      return !source || !element || wordFingerprint(element) !== source.f;
-    },
+    edited: editedNotes.edited,
     withheld: (footnote) => {
       const element = yOf.get(footnote);
       return element ? (options.withheldFootnote?.(element) ?? null) : null;
     },
     // A note kept as is can't be a note inside a note: its text goes in.
-    tokensOf: (content) =>
-      currentTokens(
-        content,
-        (node) => (node.type === WORD_ATOM_NODE ? [] : specialOf(node)),
-        (node) => (node.type === WORD_ATOM_NODE ? copiedText(node) : textOf(node)),
-        reading,
-      ),
+    tokensOf: editedNotes.tokensOf,
     special: (inline, around) => docxWriter.inlineXml([inline], { note: true, around }),
     link: (kind, href) =>
       kind === "footnote" || !endnoteLinks
@@ -627,6 +618,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     checkComments: review.checkComments(),
     footnotes: docxWriter.footnoteCount + addedFootnotes,
     aiTextMarked: review.hasAiTextMarks(),
+    hasAiText: review.hasAiText(),
     takenOut,
   };
 }

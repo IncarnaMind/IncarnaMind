@@ -33,6 +33,7 @@ export function citedBehindWall(
 ): string | null {
   const id =
     citation.documentId ??
+    citation.goneDocumentId ??
     (citation.passageId ? deps.documents.citationSource(citation.passageId)?.documentId : null);
   if (!id || deps.walledDocument(id) === null) return null;
   return scope.documentIds === null || !scope.documentIds.includes(id) || scope.excluded.has(id)

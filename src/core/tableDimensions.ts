@@ -312,11 +312,12 @@ export function docxTableCellXml(
   colspan: number,
   header: boolean,
   merge: string,
+  tracking = "",
 ): string {
   const widthTwips = sizes.slice(at, at + colspan).reduce((sum, size) => sum + size, 0);
   const span = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : "";
   const shd = header ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>' : "";
-  return `<w:tc><w:tcPr><w:tcW w:w="${widthTwips}" w:type="dxa"/>${span}${merge}${shd}</w:tcPr>${content}</w:tc>`;
+  return `<w:tc><w:tcPr><w:tcW w:w="${widthTwips}" w:type="dxa"/>${span}${merge}${shd}${tracking}</w:tcPr>${content}</w:tc>`;
 }
 
 /** Builds a new column's cell look from its closest existing neighbours in `columns`. */

@@ -47,7 +47,7 @@ export const ROW_ORDER = [
 ];
 
 /** CT_TcPr's children, in OOXML schema order (ECMA-376 §17.4.67). */
-const CELL_ORDER = [
+export const CELL_ORDER = [
   "w:cnfStyle",
   "w:tcW",
   "w:gridSpan",

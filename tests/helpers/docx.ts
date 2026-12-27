@@ -311,6 +311,11 @@ function paragraphsIn(documentXml: string, view: View): string[] {
       const trPr = named(node, "w:trPr");
       if (trPr && named(trPr, goneMark)) continue;
     }
+    if (node.nodeName === "w:tc") {
+      const tcPr = named(node, "w:tcPr");
+      const cellGone = view === "accepted" ? "w:cellDel" : "w:cellIns";
+      if (tcPr && named(tcPr, cellGone)) continue;
+    }
     if (["w:tbl", "w:tr", "w:tc", "w:sdt", "w:sdtContent", "w:customXml"].includes(node.nodeName)) {
       if (node.nodeName === "w:tbl") flush();
       stack.push(...childElements(node).reverse());

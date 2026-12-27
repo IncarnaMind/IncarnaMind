@@ -7,7 +7,7 @@ import { checkUnreadOf, observeCheckUnread, unreadAskKey } from "../../shared/un
 import { core } from "./core";
 import { claimChecksToken, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { useAppStore } from "./store";
-import { keepAmber, keepsCheckAmber, requestsOf, restOn } from "./unreadInChecks";
+import { isStaleSource, keepAmber, keepsCheckAmber, requestsOf, restOn } from "./unreadInChecks";
 
 const EMPTY_UNREAD: UnreadFile[] = [];
 
@@ -94,11 +94,14 @@ export function useCheckUnread(
     selector: ({ editor: current }) =>
       checkedWith(claimChecksToken(current.state), shownClaims(current.state)),
   });
+  const sourceSet = useMemo(() => new Set(sources ? sources.split(" ") : []), [sources]);
+  const staleFilter = useMemo(() => isStaleSource(sourceSet), [sourceSet]);
   const unread = useUnreadOf(doc, requests);
   const inNarrow = useUnreadOf(doc, narrow, keeps);
+  const stale = useUnreadOf(doc, requests, staleFilter);
   const narrowUnread = useMemo(
-    () => keepAmber(unread, inNarrow, new Set(sources.split(" ")), documents),
-    [unread, inNarrow, sources, documents],
+    () => keepAmber(unread, inNarrow, sourceSet, documents, stale),
+    [unread, inNarrow, sourceSet, documents, stale],
   );
   return { unread, narrowUnread };
 }
