@@ -9,6 +9,7 @@ import { iCloudStubTarget, isLegacyCopy, isPathHere, kindOf, relativePath } from
 import { insideRange } from "./libraryHelpers";
 import { createSoonLooks } from "./soonLooks";
 import type { FolderFailureKind, FolderWatcher, WatchFolder } from "./watcher";
+import type { TreeSnapshot, UnreadableDir } from "./watchSweep";
 
 export interface WatchedLinkedFolder {
   id: string;
@@ -55,7 +56,7 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
       .map((row) => row.path);
   };
 
-  const start = (id: string): void => {
+  const start = (id: string, willWalkWhole = false): void => {
     const row = opts.folderRow(id);
     if (opts.isClosed() || !row || row.paused || watchers.has(row.id)) return;
     const ignore = opts.ignoreOf(row);
@@ -93,6 +94,7 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
           (ignore(rel) || (skipApps && opts.inAppsFolder(join(row.path, rel)))),
         onUnreadable: (code, kind) => opts.onUnreadable(row.id, code, kind),
         onReadable: () => opts.onReadable(row.id),
+        ...(willWalkWhole && { deferBaseline: true }),
       },
     );
     watchers.set(row.id, watcher);
@@ -195,6 +197,15 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
       (watcher) => watcher.waitingPaths?.() ?? [],
     );
 
+  const seedSnapshot = (
+    id: string,
+    snapshot: TreeSnapshot | null,
+    unreadableDirs?: readonly UnreadableDir[],
+    skippedPaths?: ReadonlySet<string>,
+  ): void => {
+    watchers.get(id)?.seedSnapshot?.(snapshot, unreadableDirs, skippedPaths);
+  };
+
   return {
     start,
     stop,
@@ -204,6 +215,7 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
     closeAll,
     settling,
     settlingPaths,
+    seedSnapshot,
     lookSoon: soonLooks.start,
   };
 }

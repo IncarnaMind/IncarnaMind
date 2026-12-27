@@ -7,7 +7,8 @@
 
 import { earliestRestorable } from "../earliestRestorable";
 import type { Database } from "../storage";
-import { isInside, pathIn, relativePath, statFile } from "./files";
+import { identityKey, rowIdentityKey } from "./caseAlias";
+import { type FileIdentity, isInside, pathIn, relativePath, statFile } from "./files";
 import { FILE_COLUMNS, type FileRow } from "./libraryTypes";
 
 /** `file_status` of a deleted Document waiting for its file, its Linked folder linked again. */
@@ -163,17 +164,32 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
       );
     },
 
-    /** The waiting Document this file is. */
-    async documentOf(
-      owner: Owner,
-      file: { path: string; kind: string },
-      contentHash: string,
-    ): Promise<FileRow | undefined> {
-      const inPlace = waiting(owner, "relative_path", relativePath(owner.path, file.path)).find(
+    /** The waiting Document at this exact path in a folder linked again. */
+    inPlace(owner: Owner, file: { path: string; kind: string }): FileRow | undefined {
+      return waiting(owner, "relative_path", relativePath(owner.path, file.path)).find(
         (row) => row.kind === file.kind,
       );
-      if (inPlace) return inPlace;
-      for (const row of waiting(owner, "content_hash", contentHash)) {
+    },
+
+    /** A waiting Document whose file moved under another name while its folder was unlinked. */
+    async byContent(
+      owner: Owner,
+      contentHash: string,
+      identity?: FileIdentity | null,
+      reserved?: ReadonlySet<string>,
+    ): Promise<FileRow | undefined> {
+      const myKey = identityKey(identity);
+      const candidates = waiting(owner, "content_hash", contentHash).filter((row) => {
+        const key = rowIdentityKey(row);
+        return key === null || key === myKey || !reserved?.has(key);
+      });
+      const ordered =
+        myKey === null
+          ? candidates
+          : [...candidates].sort(
+              (a, b) => Number(rowIdentityKey(b) === myKey) - Number(rowIdentityKey(a) === myKey),
+            );
+      for (const row of ordered) {
         const its = row.relative_path === null ? row.path : pathIn(owner.path, row.relative_path);
         if (!(await statFile(its).catch(() => true))) return row;
       }
