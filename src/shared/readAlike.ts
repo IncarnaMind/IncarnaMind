@@ -6,7 +6,7 @@
  */
 import type { TranscriptLinePlace, TranscriptVersions } from "../core/api";
 import { parseLocation } from "./locations";
-import { type RestatedQuote, rewordedEntries } from "./restated";
+import { type RestatedQuote, rewordedEntries, rewordedSince } from "./restated";
 import { type SavedFromPage, savedPageEntries } from "./savedPages";
 
 export type Versioned = SavedFromPage & {
@@ -113,9 +113,11 @@ function linesStand(
 export const quotedReadsOtherwise = (
   versions: ReadonlyMap<string, string> | null | undefined,
   quoted: Quoted,
+  since?: string,
 ): boolean => {
   const { documentId, contentHash } = quoted;
   if (versions == null || !documentId || contentHash == null) return false;
+  if (since !== undefined && rewordedSince(versions, quoted, since)) return true;
   return citesProperty(quoted)
     ? (versions.get(documentId) ?? contentHash) !== contentHash
     : readsOtherwise(versions, documentId, contentHash) &&

@@ -123,6 +123,8 @@ export interface AnalysisTableMatch {
   citations: Citation[];
   /** What IncarnaMind made of each column of numbers when the Analysis ran. */
   columns: AnalysisColumnCheck[];
+  /** When the Analysis ran, to tell whether a source table read otherwise since. */
+  ranAt?: string;
   /** What the Analysis gave at a data row (0 the first below the headings) and a column; null: no number. */
   value(row: number, column: number): number | null;
 }
@@ -134,6 +136,7 @@ export function analysisTableMatch(
   table: AnalysisTable,
   citations: Citation[],
   columns: AnalysisColumnCheck[],
+  ranAt?: string,
 ): AnalysisTableMatch {
   return {
     binding,
@@ -143,6 +146,7 @@ export function analysisTableMatch(
     numeric: numericColumns(table),
     citations,
     columns,
+    ...(ranAt !== undefined && { ranAt }),
     value: (row, column) => {
       const given = table.rows[row]?.[column];
       return typeof given === "number" && Number.isFinite(given) ? given : null;
@@ -159,9 +163,17 @@ export function analysisTablesOf(runs: readonly AnalysisTableRun[]): AnalysisTab
     const columnsOf = (key: AnalysisTableKey) =>
       analysis.tableChecks?.find((each) => sameTableKey(each.table, key))?.columns ?? [];
     const made: AnalysisTableMatch[] = [];
-    const add = (key: AnalysisTableKey, label: string, table: AnalysisTable) => {
-      made.push(analysisTableMatch({ id, table: key }, label, table, citations, columnsOf(key)));
-    };
+    const add = (key: AnalysisTableKey, label: string, table: AnalysisTable) =>
+      made.push(
+        analysisTableMatch(
+          { id, table: key },
+          label,
+          table,
+          citations,
+          columnsOf(key),
+          analysis.ranAt,
+        ),
+      );
     for (const result of analysis.output.results)
       if (result.kind === "table") add({ result: result.name }, result.label, result.table);
     for (const [index, chart] of analysis.output.charts.entries())
@@ -174,13 +186,14 @@ export function analysisTablesOf(runs: readonly AnalysisTableRun[]): AnalysisTab
 export function keptAnalysisTables(runs: readonly RetainedFigureAnalysis[]): AnalysisTableMatch[] {
   return runs.flatMap((run) => {
     const citations = analysisInputCitations(run.inputs);
-    return (run.tables ?? []).map((table) =>
+    return (run.tables ?? []).map((t) =>
       analysisTableMatch(
-        { id: run.id, table: table.key },
-        table.label,
-        table.table,
+        { id: run.id, table: t.key },
+        t.label,
+        t.table,
         citations,
-        table.columns,
+        t.columns,
+        run.ranAt,
       ),
     );
   });
@@ -450,7 +463,7 @@ export function analysisTableShown(
     const current = versions?.get(citation.documentId);
     if (versions && current === undefined)
       return { state: { kind: "needs-recheck", why: "document-removed" }, columns, missing };
-    if (quotedReadsOtherwise(versions, citation))
+    if (quotedReadsOtherwise(versions, citation, kept.ranAt ?? ""))
       return { state: { kind: "needs-recheck", why: "new-version" }, columns, missing };
   }
   const held = [...headings, ...rows.map((row) => row[0] ?? "")].join(" ");
@@ -610,31 +623,4 @@ export const liveVersions = (
   documents: readonly { id: string; contentHash: string }[] | null,
 ): ReadonlyMap<string, string> | null => (documents === null ? null : versionsNow(documents));
 
-/**
- * An Analysis table's footnote in Word, PDF and Markdown (#2378): the Analysis, and the rows of
- * each file it read, "from 40 rows of Orders.csv and 4 rows of Regions.csv".
- */
-export function analysisTableNote(
-  run: Pick<RetainedFigureAnalysis, "title" | "inputs">,
-  language: Language,
-): string {
-  const ranges = run.inputs.flatMap((input) =>
-    input.kind === "range" ? [{ rows: input.rows, file: input.citation.documentName }] : [],
-  );
-  const named = ranges.map(({ rows, file }) =>
-    translate(language, rows === 1 ? "export.table.source.one" : "export.table.source.other", {
-      count: figureText(language, rows),
-      file,
-    }),
-  );
-  const last = named.at(-1) ?? "";
-  const sources =
-    named.length < 2
-      ? last
-      : `${named.slice(0, -1).join(translate(language, "export.table.comma"))}${translate(language, "export.table.and")}${last}`;
-  return translate(language, "export.table.analysis", { title: run.title, sources });
-}
-
-/** A footed total under its column: "The rows above add to 35,550", in footing's own words. */
-export const footedLine = (footed: AnalysisTableColumn["footed"][number], language: Language) =>
-  translate(language, "figures.foot.rows", { value: footed.sum });
+export { analysisTableNote, footedLine } from "./analysisCaption";

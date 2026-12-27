@@ -10,7 +10,8 @@ import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { claimCheckShown } from "../../src/shared/claimChecks";
+import { analysisTableMatch, analysisTableShown } from "../../src/shared/analysisTables";
+import { analysisFigureShown, claimCheckShown } from "../../src/shared/claimChecks";
 import { versionsNow } from "../../src/shared/readAlike";
 import { startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -934,5 +935,391 @@ describe("a Library read again", () => {
       quote: "14:03",
       note: "Check departure.",
     });
+  });
+
+  test("version 47 to 48: a Word file whose tables do not change keeps Passages, embeddings, Citations and earlier checks", async () => {
+    const dataDir = await createTempDataFolder();
+    const embedder = createControlledEmbedder();
+    const td = (t: string) => `<w:tc><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`;
+    const tr = (cells: string[]) => `<w:tr>${cells.map(td).join("")}</w:tr>`;
+    const path = await writeSourceFile(
+      await createSourceFolder(),
+      "Steady.docx",
+      wordFile({
+        body:
+          paragraph("Steady annual figures.") +
+          `<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>` +
+          tr(["Region", "Sales"]) +
+          tr(["North", "1,200"]) +
+          tr(["South", "800"]) +
+          `</w:tbl>`,
+      }),
+    );
+    const sentence = "North sales were 1,200.";
+    const own = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const { given } = await called(agent, "check_mind_yourself", { mindId });
+      const results = (given.sentences ?? []).map(({ n, passages }) => ({
+        n,
+        verdict: "supported",
+        cites: (given.passages ?? [])
+          .filter(({ ref }) => passages?.includes(ref))
+          .flatMap((passage) => citeOf(passage.text, "North\t1,200") ?? [])
+          .slice(0, 1),
+      }));
+      const reported = await called(agent, "report_check", { mindId, task: given.task, results });
+      if (reported.refused) throw new Error(reported.text);
+      return { kind: "finished", reply: "" };
+    });
+    const started = await startAgentsCore(
+      checkingModel({}, []),
+      { embedder, ownAi: own.adapter },
+      { modelSetUp: false, dataDir },
+    );
+    const first = opened(started.core);
+    await turnOnEmbeddings(first);
+    const [document] = (await addAndProcess(first, [path])) as [Document];
+    const harbour = await first.createLibraryGroup({ name: "Harbour", description: "The port." });
+    await first.assignDocumentGroup(document.id, harbour.id);
+    await first.setAgentsEnabled(true);
+    await first.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [harbour.id],
+      propose: false,
+    });
+    const mind = await first.createMind({ title: "Steady", folderId: harbour.id });
+    const client = await connectToMind(first, mind.id);
+    writeMind(client, [note(sentence)]);
+    await client.settled();
+    const ended = new Promise((resolve) => first.on("agents.ownCheck", resolve));
+    await first.checkItem({ item: { kind: "note", mindId: mind.id } });
+    await ended;
+    await client.settled();
+    const passagesBefore = queryDatabase<{ id: string }>(
+      dataDir,
+      "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+      [document.id],
+    );
+    const embedsBefore = embedder.texts.length;
+    const citedBefore = claimSpans(readMind(client), null)[0]?.check.evidence;
+    expect(citedBefore).not.toBeNull();
+    first.close();
+
+    readAgainFrom(dataDir, document, PROCESSING_VERSION - 1);
+    const second = opened(startCore(dataDir, { embedder }));
+    await waitForProcessing(second, [document.id]);
+
+    expect(versionOf(dataDir, document)).toBe(PROCESSING_VERSION);
+    expect(embedder.texts.length).toBe(embedsBefore);
+    expect(
+      queryDatabase<{ id: string }>(
+        dataDir,
+        "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+        [document.id],
+      ),
+    ).toEqual(passagesBefore);
+
+    const client2 = await connectToMind(second, mind.id);
+    const versions = versionsNow(await second.listDocuments());
+    const spans = claimSpans(readMind(client2), null);
+    expect(
+      spans.map(({ sentence: s, check }) => {
+        const shown = claimCheckShown(check, {
+          footing: "not-yet-known",
+          text: s.text,
+          versions,
+          folderId: harbour.id,
+          scope: null,
+        });
+        return [s.text, shown.state, "why" in shown ? shown.why : null];
+      }),
+    ).toEqual([[sentence, "supported", null]]);
+
+    const rechecked = checkedResult(
+      await second.recheckCitation({
+        documentId: document.id,
+        quote: citedBefore?.quote ?? "",
+        pageFrom: citedBefore?.pageFrom ?? null,
+        pageTo: citedBefore?.pageTo ?? null,
+        location: citedBefore?.location ?? null,
+        mindId: mind.id,
+      }),
+    );
+    expect(rechecked.check).toBe("found");
+  });
+
+  test("version 47 to 48: a Word file whose table labels change keeps Citations in place and offers table checks for rechecking", async () => {
+    const dataDir = await createTempDataFolder();
+    const embedder = createControlledEmbedder();
+    const td = (t: string) => `<w:tc><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:tc>`;
+    const tr = (cells: string[]) => `<w:tr>${cells.map(td).join("")}</w:tr>`;
+    const path = await writeSourceFile(
+      await createSourceFolder(),
+      "Annual.docx",
+      wordFile({
+        body:
+          paragraph("Revenue grew steadily across all regions.") +
+          `<w:tbl><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>` +
+          tr(["Region", "Item", "2022", "Actual 2"]) +
+          tr(["North", "Steel", "59.68", "100.00"]) +
+          tr(["South", "Grain", "82021.21 t", "200.00"]) +
+          tr(["East", "Fuel", "91771元²", "300.00"]) +
+          tr(["West", "Delta", "+50.9% 59,470", "400.00"]) +
+          `</w:tbl>`,
+      }),
+    );
+    const proseSentence = "Revenue grew steadily across all regions.";
+    const tableSentence = "North steel in 2022 was 59.68.";
+    const quotesBySentence: Record<string, string> = {
+      [proseSentence]: proseSentence,
+      [tableSentence]: "North\tSteel\t59.68\t100.00",
+    };
+    const own = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const { given } = await called(agent, "check_mind_yourself", { mindId });
+      const results = (given.sentences ?? []).map(({ n, text, passages }) => ({
+        n,
+        verdict: "supported",
+        cites: (given.passages ?? [])
+          .filter(({ ref }) => passages?.includes(ref))
+          .flatMap((passage) => citeOf(passage.text, quotesBySentence[text] ?? "") ?? [])
+          .slice(0, 1),
+      }));
+      const reported = await called(agent, "report_check", { mindId, task: given.task, results });
+      if (reported.refused) throw new Error(reported.text);
+      return { kind: "finished", reply: "" };
+    });
+    const first = opened(startCore(dataDir, { embedder }));
+    await turnOnEmbeddings(first);
+    const [document] = (await addAndProcess(first, [path])) as [Document];
+    const harbour = await first.createLibraryGroup({ name: "Harbour", description: "The port." });
+    await first.assignDocumentGroup(document.id, harbour.id);
+    await first.setAgentsEnabled(true);
+    await first.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [harbour.id],
+      propose: false,
+    });
+    const mind = await first.createMind({ title: "Annual", folderId: harbour.id });
+    first.close();
+
+    // Simulate version 47's stored label: blank headings and row 0 pushed into rows.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const stored = db.all<{ page: number; label: string | null }>(
+        "SELECT page, label FROM document_pages WHERE document_id = ? AND deleted_at IS NULL",
+        [document.id],
+      );
+      for (const row of stored) {
+        const label = row.label
+          ? (JSON.parse(row.label) as { tables?: { headings: string[]; rows: string[][] }[] })
+          : {};
+        if (label.tables?.[0]) {
+          const t = label.tables[0];
+          label.tables = [{ headings: t.headings.map(() => ""), rows: [t.headings, ...t.rows] }];
+          db.run("UPDATE document_pages SET label = ? WHERE document_id = ? AND page = ?", [
+            JSON.stringify(label),
+            document.id,
+            BigInt(row.page),
+          ]);
+        }
+      }
+    } finally {
+      db.close();
+    }
+
+    const second = opened(
+      (
+        await startAgentsCore(
+          checkingModel({}, []),
+          { embedder, ownAi: own.adapter },
+          { modelSetUp: false, dataDir },
+        )
+      ).core,
+    );
+    const client = await connectToMind(second, mind.id);
+    writeMind(client, [note(proseSentence), note(tableSentence)]);
+    await client.settled();
+    const ended = new Promise((resolve) => second.on("agents.ownCheck", resolve));
+    await second.checkItem({ item: { kind: "note", mindId: mind.id } });
+    await ended;
+    await client.settled();
+
+    const spansBefore = claimSpans(readMind(client), null);
+    const tableSource = spansBefore[1]?.check.evidence;
+    expect(tableSource).not.toBeNull();
+    const passagesBefore = queryDatabase<{ id: string }>(
+      dataDir,
+      "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+      [document.id],
+    );
+    const embedsBefore = embedder.texts.length;
+    second.close();
+
+    // Upgrade from 47 -> 48 re-reads the Word file and restores the table's headings.
+    readAgainFrom(dataDir, document, PROCESSING_VERSION - 1);
+    const third = opened(startCore(dataDir, { embedder }));
+    await waitForProcessing(third, [document.id]);
+
+    expect(versionOf(dataDir, document)).toBe(PROCESSING_VERSION);
+    expect(embedder.texts.length).toBe(embedsBefore);
+    expect(
+      queryDatabase<{ id: string }>(
+        dataDir,
+        "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+        [document.id],
+      ),
+    ).toEqual(passagesBefore);
+
+    const updatedLabel = JSON.parse(
+      queryDatabase<{ label: string }>(
+        dataDir,
+        "SELECT label FROM document_pages WHERE document_id = ? AND deleted_at IS NULL",
+        [document.id],
+      )[0]?.label ?? "{}",
+    ) as { tables?: { headings: string[] }[] };
+    expect(updatedLabel.tables?.[0]?.headings).toEqual(["Region", "Item", "2022", "Actual 2"]);
+
+    // Citations still open at the exact same place (not called wrong).
+    const rechecked = checkedResult(
+      await third.recheckCitation({
+        documentId: document.id,
+        quote: tableSource?.quote ?? "",
+        pageFrom: tableSource?.pageFrom ?? null,
+        pageTo: tableSource?.pageTo ?? null,
+        location: tableSource?.location ?? null,
+        mindId: mind.id,
+      }),
+    );
+    expect(rechecked.check).toBe("found");
+    expect(rechecked.pageFrom).toBe(tableSource?.pageFrom);
+
+    // The check resting on the changed table is offered for checking again; unrelated prose stays supported.
+    const client3 = await connectToMind(third, mind.id);
+    const versions = versionsNow(await third.listDocuments());
+    expect(
+      claimSpans(readMind(client3), null).map(({ sentence, check }) => {
+        const shown = claimCheckShown(check, {
+          footing: "not-yet-known",
+          text: sentence.text,
+          versions,
+          folderId: harbour.id,
+          scope: null,
+        });
+        return [sentence.text, shown.state, "why" in shown ? shown.why : null];
+      }),
+    ).toEqual([
+      [proseSentence, "supported", null],
+      [tableSentence, "needs-recheck", "new-version"],
+    ]);
+
+    // Calculated figures and Analysis tables resting on that table are also offered for rechecking.
+    const tableCitation = {
+      passageId: "p1",
+      documentId: document.id,
+      documentName: document.name,
+      contentHash: document.contentHash,
+      pageFrom: tableSource?.pageFrom ?? 1,
+      pageTo: tableSource?.pageTo ?? 1,
+      location: tableSource?.location ?? null,
+      quote: tableSource?.quote ?? "",
+      check: "found" as const,
+      checkReason: null,
+    };
+    const figShown = analysisFigureShown(
+      { state: "supported" },
+      {
+        run: {
+          id: "run-1",
+          title: "Sum",
+          language: "python",
+          code: "x = 59.68",
+          codeSha256: "abc",
+          ranAt: "2020-01-01T00:00:00.000Z",
+          versions: {
+            language: "python",
+            languageVersion: "3.14.2",
+            runtime: "Pyodide",
+            packages: {},
+            helper: "h",
+            app: "0.1.0",
+          },
+          inputs: [
+            {
+              kind: "range",
+              name: "t",
+              citation: tableCitation,
+              range: "A1:D5",
+              rows: 4,
+              columns: 4,
+              rowCount: 4,
+              cut: false,
+              sha256: "s1",
+            },
+          ],
+          values: [
+            {
+              kind: "figure",
+              name: "total",
+              label: "Total",
+              unit: null,
+              value: 59.68,
+              check: { kind: "same", value: 59.68 },
+            },
+          ],
+        },
+        result: "total",
+        versions,
+      },
+    );
+    expect(figShown).toEqual({ state: "needs-recheck", why: "new-version" });
+
+    const match = analysisTableMatch(
+      { id: "run-1", table: { result: "summary" } },
+      "Summary",
+      { columns: ["Region", "2022"], rows: [["North", 59.68]], rowCount: 1, columnCount: 2 },
+      [tableCitation],
+      [],
+      "2020-01-01T00:00:00.000Z",
+    );
+    const tblShown = analysisTableShown(
+      {
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableHeader",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Region" }] }],
+              },
+              {
+                type: "tableHeader",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "2022" }] }],
+              },
+            ],
+          },
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "North" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "59.68" }] }],
+              },
+            ],
+          },
+        ],
+      },
+      match,
+      "en",
+      versions,
+    );
+    expect(tblShown.state).toEqual({ kind: "needs-recheck", why: "new-version" });
   });
 });

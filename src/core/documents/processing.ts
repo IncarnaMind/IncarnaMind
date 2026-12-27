@@ -140,8 +140,10 @@ import type { PictureProblem } from "./web/pictures";
  * Excel cell notes, sheet text boxes and readable chartsheets, PDF FreeText comments, Word
  * embedded charts and PowerPoint slide comments read; unread chartsheets, uncomputable formula
  * results, non-trivial Word headers and slide footers recorded in `unread_parts`).
+ * 48: tables with a year or date heading over cells carrying units, footnote marks after units or
+ * two figures keep their column headings (`tableCells.ts`).
  */
-export const PROCESSING_VERSION = 47;
+export const PROCESSING_VERSION = 48;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -235,13 +237,17 @@ export const PROCESSING_VERSION = 47;
  * are recorded in `unread_parts`. What reads as it did keeps its Passages, ids and vectors, and
  * worked formula values are indexed into `passages_fts` / `passages_own_fts` without changing
  * stored Unit or Passage text.
+ * Version 48 PDFs', Word files' and PowerPoint decks': tables whose first row has a year or date
+ * heading over cells with units, footnote marks after units or two figures keep their column
+ * labels; Passages and embeddings stay untouched where unit text did not change, and checks
+ * resting on a table whose labels changed are offered for checking again.
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 47,
+  pdf: 48,
   text: 34,
   markdown: 44,
-  docx: 47,
-  pptx: 47,
+  docx: 48,
+  pptx: 48,
   xlsx: 47,
   csv: 44,
   image: 22,

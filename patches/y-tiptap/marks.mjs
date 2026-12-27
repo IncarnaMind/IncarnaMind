@@ -68,7 +68,15 @@ export const attributesToMarks = (attrs, schema) => {
     const chosen = entries[entries.length === 1 ? 0 : schema.marks[name].spec.yPick(entries)];
     if (chosen) marks.push(markOf(name, chosen.attrs));
   });
-  return marks
+  if (marks.length <= 1) return marks;
+  marks.sort((a, b) => a.type.rank - b.type.rank);
+  const kept = [];
+  for (const mark of marks) {
+    if (!kept.some((each) => each.type.excludes(mark.type) || mark.type.excludes(each.type))) {
+      kept.push(mark);
+    }
+  }
+  return kept
 };
 
 export const marksToAttributes = (marks, meta) => {

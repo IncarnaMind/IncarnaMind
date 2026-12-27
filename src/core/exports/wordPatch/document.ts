@@ -85,12 +85,7 @@ import {
 } from "./paragraph";
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
-import {
-  patchSameShapeTableSizes,
-  rebuiltRowProperties,
-  rebuiltTableProperties,
-  sameTableShape,
-} from "./tableSize";
+import { rebuiltRowProperties, rebuiltTableProperties } from "./tableSize";
 import { waitingWordChangesOf, withWordChanges } from "./wholeChanges";
 
 export interface DocumentPatchInput {
@@ -1245,36 +1240,23 @@ export class DocumentPatch {
     const { element } = based;
     const baseRows = based.counterpart.node.content ?? [];
     const rows = counterpart.node.content ?? [];
-    const sameShape = sameTableShape(baseRows, rows);
     const { origins } = this.input.base;
-    const sizes = sameShape
-      ? patchSameShapeTableSizes(
-          this.text,
-          element,
-          baseRows,
-          rows,
-          (node) => origins.get(node),
-          isHeaderRow,
-        )
-      : [];
-    const pendings = rows.map((row) => nodePendings(row, this.input.reading));
-    const taken = baseRows.flatMap((row, r) =>
-      this.input.review.rowTakenOut(origins.get(row), pendings[r] ?? {}),
+    const same = tableChanges.sameShapeTableSplices(
+      this.text,
+      element,
+      baseRows,
+      rows,
+      origins,
+      this.input.reading,
+      this.input.review,
+      isHeaderRow,
     );
-    // A row both resized and waiting to go has its properties written once, not patched twice.
-    const clash = taken.some(({ from }) =>
-      sizes.some((size) => from >= size.from && from <= size.to),
-    );
-    if (
-      !sameShape ||
-      clash ||
-      pendings.some((each) => each.inserted) ||
-      tableChanges.hasCellLevelTableChanges(rows, this.input.reading)
-    ) {
-      const text = this.rebuiltTable(counterpart, based);
-      return [{ from: startOf(element), to: endOf(element), text }];
+    if (!same) {
+      return [
+        { from: startOf(element), to: endOf(element), text: this.rebuiltTable(counterpart, based) },
+      ];
     }
-    const splices: Splice[] = [...sizes, ...taken];
+    const splices: Splice[] = [...same];
     rows.forEach((row, r) => {
       const baseRow = baseRows[r] as NodeJSON;
       (row.content ?? []).forEach((cell, c) => {
@@ -1382,9 +1364,15 @@ export class DocumentPatch {
     };
     const userInsert = this.input.review.user("insert");
     const userDelete = this.input.review.user("delete");
-    const { added: addedCols, base: baseCols } = tableChanges.baseColumnTracking(
+    const {
+      added: addedCols,
+      base: baseCols,
+      resolved,
+    } = tableChanges.rebuiltColumnTracking(
       layout.rows,
       rowOrigins,
+      baseRows,
+      rows,
       nodeOf,
       originOf,
     );
@@ -1429,7 +1417,14 @@ export class DocumentPatch {
       const tblPrEx = tr ? child(tr, "w:tblPrEx") : undefined;
       if (tblPrEx) rowXml += sliceOf(text, tblPrEx);
       const baseRow = tr ? baseRows.find((each) => each.tr === tr)?.node : undefined;
-      rowXml += rebuiltRowProperties(text, tr, row, baseRow, header);
+      rowXml += rebuiltRowProperties(
+        text,
+        tr,
+        row,
+        baseRow,
+        header,
+        tr ? resolved.rows.get(tr) : undefined,
+      );
       const cellWrappers = new Wrapping(text);
       let cellChain: XmlElement[] = [];
       let column = 0;
@@ -1451,6 +1446,7 @@ export class DocumentPatch {
           isNewRow: tr === null,
           userAddedCol: userInsert !== null && addedCols.has(col),
           baseCol: baseCols.get(col),
+          resolvedCells: resolved.cells,
         };
         if (!slot.cell || slot.continued) {
           const contNode = slot.cell ? nodeOf.get(slot.cell) : undefined;

@@ -8,9 +8,15 @@ import { changedBy, type Review, type Tracking } from "../wordReview";
 import { cellChangeXml, cellOnlyPending } from "../wordTableChanges";
 import { counterpartsOf, nodePendings } from "./mind";
 import { Properties } from "./properties";
+import {
+  type CellTrackTag,
+  type ResolvedTableMarks,
+  rebuiltResolvedMarks,
+} from "./tableResolvedMarks";
 import { CELL_ORDER, extractNodeColumnWidths } from "./tableSize";
 
 export { deletedColumnsAt, gridXmlWithDeleted, removedBaseColumns } from "./tableDeletedColumns";
+export { sameShapeTableSplices } from "./tableResolvedMarks";
 
 export interface CellOrigin {
   tc: XmlElement;
@@ -33,6 +39,7 @@ export interface CellTrackingContext {
   isNewRow: boolean;
   userAddedCol: boolean;
   baseCol: BaseColumnTrack | undefined;
+  resolvedCells?: ReadonlyMap<XmlElement, ReadonlySet<CellTrackTag>>;
 }
 
 /** Whether any cell in `rows` has a cell-level tracked change needing table rebuild. */
@@ -95,10 +102,10 @@ export function rebuiltTableGrid(text: string, element: XmlElement, rows: readon
   };
 }
 
-function tcBaseTrack(tc: XmlElement): BaseColumnTrack | null {
+function tcBaseTrack(tc: XmlElement, stripped?: ReadonlySet<CellTrackTag>): BaseColumnTrack | null {
   const tcPr = child(tc, "w:tcPr");
-  const ins = tcPr ? child(tcPr, "w:cellIns") : undefined;
-  const del = tcPr ? child(tcPr, "w:cellDel") : undefined;
+  const ins = tcPr && !stripped?.has("w:cellIns") ? child(tcPr, "w:cellIns") : undefined;
+  const del = tcPr && !stripped?.has("w:cellDel") ? child(tcPr, "w:cellDel") : undefined;
   const mark = ins ?? del;
   if (!mark) return null;
   const tag = ins ? "w:cellIns" : "w:cellDel";
@@ -123,6 +130,7 @@ export function baseColumnTracking(
   rowOrigins: readonly { tr: XmlElement | null }[],
   nodeOf: ReadonlyMap<TableCell, NodeJSON>,
   originOf: (node: NodeJSON) => CellOrigin | null,
+  resolved?: ResolvedTableMarks,
 ): { added: Set<number>; base: Map<number, BaseColumnTrack> } {
   const originCols = new Set<number>();
   const newCols = new Set<number>();
@@ -132,7 +140,7 @@ export function baseColumnTracking(
     const tr = rowOrigins[r]?.tr;
     if (!tr) return;
     const trPr = child(tr, "w:trPr");
-    if (trPr && child(trPr, "w:del")) return;
+    if (trPr && child(trPr, "w:del") && !resolved?.rows.get(tr)?.has("w:del")) return;
     liveBaseRows++;
     let col = 0;
     for (const slot of slots) {
@@ -142,7 +150,8 @@ export function baseColumnTracking(
         const origin = node ? originOf(node) : null;
         const target = origin ? originCols : newCols;
         for (let c = col; c < col + span; c++) target.add(c);
-        const track = origin && span === 1 ? tcBaseTrack(origin.tc) : null;
+        const track =
+          origin && span === 1 ? tcBaseTrack(origin.tc, resolved?.cells.get(origin.tc)) : null;
         for (let c = col; c < col + span; c++) {
           const prev = base.get(c);
           if (prev === undefined) base.set(c, track);
@@ -161,6 +170,21 @@ export function baseColumnTracking(
   const kept = new Map<number, BaseColumnTrack>();
   for (const [col, track] of base) if (track !== null) kept.set(col, track);
   return { added: newCols, base: kept };
+}
+
+export function rebuiltColumnTracking(
+  layoutRows: readonly (readonly { cell: TableCell | null; continued: boolean }[])[],
+  rowOrigins: readonly { tr: XmlElement | null }[],
+  baseRows: readonly { tr: XmlElement; node: NodeJSON }[],
+  rows: readonly NodeJSON[],
+  nodeOf: ReadonlyMap<TableCell, NodeJSON>,
+  originOf: (node: NodeJSON) => CellOrigin | null,
+) {
+  const resolved = rebuiltResolvedMarks(layoutRows, rowOrigins, baseRows, rows, nodeOf, originOf);
+  return {
+    resolved,
+    ...baseColumnTracking(layoutRows, rowOrigins, nodeOf, originOf, resolved),
+  };
 }
 
 /** Maps each paragraph key in `baseRows` back to its originating `<w:tc>`, `<w:tr>`, and cell node. */
@@ -222,6 +246,12 @@ export function rebuiltCellProperties(
   const properties = Properties.ofOrder("w:tcPr", tcPr ? sliceOf(text, tcPr) : "", CELL_ORDER);
   properties.set("w:tcW", `<w:tcW w:w="${width}" w:type="dxa"/>`);
   properties.remove("w:hMerge", "w:vMerge", "w:gridSpan");
+  if (origin) {
+    const stripped = ctx.resolvedCells?.get(origin.tc);
+    if (stripped && stripped.size > 0) properties.remove(...stripped);
+    const baseRowspan = Math.max(Math.trunc(Number(origin.node.attrs?.rowspan)) || 1, 1);
+    if (shape.rowspan !== baseRowspan) properties.remove("w:cellMerge");
+  }
   if (shape.colspan > 1) properties.set("w:gridSpan", `<w:gridSpan w:val="${shape.colspan}"/>`);
   if (shape.rowspan > 1) properties.set("w:vMerge", '<w:vMerge w:val="restart"/>');
   const cellPending = cellOnlyPending(nodePendings(node, ctx.reading), ctx.rowPending);

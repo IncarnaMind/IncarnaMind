@@ -8,8 +8,8 @@ import type { UnitTable } from "../../shared/units";
 
 export const MAX_HEADING_ROWS = 3;
 
-const FIGURE =
-  /^[<>≈~≤≥]?\s?[-+−–(（]?[$€£¥]?\s?\d[\d,.\s]*(?:%|\s?(?:[kmb]n?|bn|pp|x|×|万|亿|元))?[)）]?$/iu;
+const SINGLE_FIGURE =
+  /^[<>≈~≤≥▲▼]?\s?[$€£¥]?\s?[-+−–(（]?[$€£¥]?\s?\d[\d,.\s]*(?:\s?%|\s?(?:[$€£¥]|(?:[kmb]n?|bn|pp|bps?|x|×|kt|mt|gt|kg|mg|km|cm|mm|ml|kw|mw|gw|kwh|mwh|gwh|ha|t|g|l|usd|eur|gbp|cny|rmb|jpy|hkd|chf|aud|cad|万元|亿元|千元|万|亿|千|元|吨)))?[)）]?$/iu;
 export const CJK_EDGE = /[\u2e80-\u2fdf\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/u;
 
 const RAISED_DIGITS = "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079";
@@ -22,27 +22,58 @@ const LOWERED_DIGITS = "\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u
 export const shiftedDigits = (text: string, raised: boolean) =>
   text.replace(/\d/g, (digit) => (raised ? RAISED_DIGITS : LOWERED_DIGITS)[Number(digit)] ?? digit);
 
-/** A footnote's mark set after a figure: "17,347.75²", "4,812*", "(55.8)†". */
-const FOOTNOTE_MARK =
-  /(?<=[\p{Nd})）%])(?:[\u00b9\u00b2\u00b3\u2070\u2074-\u2079]+|[*†‡§¶]{1,3})$/u;
+/** A footnote's mark set after a figure: "17,347.75²", "91771元²", "4,812*", "(55.8)†". */
+const TRAILING_FOOTNOTE = /(?:[\u00b9\u00b2\u00b3\u2070\u2074-\u2079]+|[*†‡§¶]{1,3})$/u;
+const FOOTNOTE_BASE = /[\p{Nd})）%$€£¥万亿元吨]$/u;
+const AREA_OR_VOLUME_UNIT = /(?:[ckm]?m|ft|in)$/iu;
 
 /** A cell's text without the footnote mark after its figure, and the mark ("" when it has none). */
 export function withoutFootnoteMark(text: string): { text: string; mark: string } {
   const trimmed = text.trim();
-  const mark = FOOTNOTE_MARK.exec(trimmed)?.[0] ?? "";
-  return { text: mark ? trimmed.slice(0, -mark.length) : trimmed, mark };
+  const mark = TRAILING_FOOTNOTE.exec(trimmed)?.[0] ?? "";
+  if (!mark) return { text: trimmed, mark: "" };
+  const base = trimmed.slice(0, -mark.length);
+  if (FOOTNOTE_BASE.test(base)) return { text: base, mark };
+  if (
+    SINGLE_FIGURE.test(base.normalize("NFKC").trim()) &&
+    !((mark === "\u00b2" || mark === "\u00b3") && AREA_OR_VOLUME_UNIT.test(base))
+  ) {
+    return { text: base, mark };
+  }
+  return { text: trimmed, mark: "" };
+}
+
+const isSingleFigure = (text: string) =>
+  SINGLE_FIGURE.test(withoutFootnoteMark(text).text.normalize("NFKC").trim());
+
+/** Two figures in one cell ("+50.9% 59,470", "59,470 (+50.9%)", "1,200 / 1,500"). */
+function figurePair(text: string): [string, string] | null {
+  const cleaned = withoutFootnoteMark(text).text.normalize("NFKC").trim();
+  const pattern = /\s*\/\s*|\s+/g;
+  for (let match = pattern.exec(cleaned); match !== null; match = pattern.exec(cleaned)) {
+    const left = cleaned.slice(0, match.index).trim();
+    const right = cleaned.slice(match.index + match[0].length).trim();
+    if (left !== "" && right !== "" && isSingleFigure(left) && isSingleFigure(right)) {
+      return [left, right];
+    }
+  }
+  return null;
 }
 
 // Full-width digits are a figure's in a Chinese table; a footnote mark after one doesn't make it words.
-export const isFigure = (text: string) =>
-  FIGURE.test(withoutFootnoteMark(text).text.normalize("NFKC").trim());
+export const isFigure = (text: string) => isSingleFigure(text) || figurePair(text) !== null;
 const YEAR = /^(?:FY\s?)?(?:19|20)\d{2}$/i;
 const isYear = (text: string) => YEAR.test(text.normalize("NFKC").trim());
 const DATE = /^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}(?:[ T].*)?$/;
 /** A date names a column or fills one; it isn't a figure a table's body is found by. */
 export const isDate = (text: string) => DATE.test(text.normalize("NFKC").trim());
 /** A figure in the body of a table: a year or a date names a column more often than it fills one. */
-export const isDatum = (text: string) => isFigure(text) && !isYear(text) && !isDate(text);
+export const isDatum = (text: string) => {
+  if (isYear(text) || isDate(text)) return false;
+  if (isSingleFigure(text)) return true;
+  const pair = figurePair(text);
+  return pair?.some((part) => !isYear(part) && !isDate(part)) ?? false;
+};
 
 export const join = (a: string, b: string) =>
   !a
