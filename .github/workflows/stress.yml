@@ -33,18 +33,28 @@ on:
           - meetings
           - meetings-duration
           - walk
+          - refusals
           - calls
           - call-window
+      os:
+        description: "walk, refusals: runner OS (auto = even Linux / odd Windows)"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - linux
+          - windows
+          - macos
       seed:
-        description: "walk, calls, call-window: the first seed"
+        description: "walk, refusals, calls, call-window: the first seed"
         type: string
         default: "1"
       seeds:
-        description: "walk, calls, call-window: how many seeds, from that one on"
+        description: "walk, refusals, calls, call-window: how many seeds, from that one on"
         type: string
         default: "1"
       steps:
-        description: "walk: the steps of each seed, 300 if empty; calls (11), call-window (1): the calls of each"
+        description: "walk (300), refusals (120): steps per seed; calls (11), call-window (1): calls"
         type: string
         default: ""
       minutes:
@@ -215,7 +225,7 @@ jobs:
   # same language: even seeds on Linux, odd ones on Windows (e2e/stress/walk.stress.ts).
   seeds:
     name: "Stress: seeds"
-    if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["walk", "calls", "call-window"]'), inputs.suite) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["walk", "refusals", "calls", "call-window"]'), inputs.suite) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -225,14 +235,19 @@ jobs:
         env:
           SEED: ${{ inputs.seed }}
           SEEDS: ${{ inputs.seeds }}
+          OS_CHOICE: ${{ inputs.os }}
           # Linux records the microphone only (ADR-0015).
           EVEN: ${{ inputs.suite == 'call-window' && 'macos-latest' || 'ubuntu-latest' }}
         run: |
-          jobs="$(jq -nc --arg even "$EVEN" --argjson from "$SEED" --argjson count "$SEEDS" '
+          jobs="$(jq -nc --arg even "$EVEN" --arg osChoice "$OS_CHOICE" --argjson from "$SEED" --argjson count "$SEEDS" '
             [range($from; $from + $count)] | group_by(. % 8) | map({
               name: (map(tostring) | join("-")),
               seeds: (map(tostring) | join(",")),
-              os: (if .[0] % 2 == 0 then $even else "windows-latest" end)
+              os: (if $osChoice == "linux" then "ubuntu-latest"
+                   elif $osChoice == "windows" then "windows-latest"
+                   elif $osChoice == "macos" then "macos-latest"
+                   elif .[0] % 2 == 0 then $even
+                   else "windows-latest" end)
             })')"
           echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
@@ -261,6 +276,34 @@ jobs:
         with:
           name: stress-walk-${{ matrix.job.name }}
           path: test-results/walk/
+          retention-days: 7
+
+  stress-refusals:
+    name: "Stress: refusals ${{ matrix.job.name }}"
+    if: ${{ inputs.suite == 'refusals' }}
+    needs: seeds
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        job: ${{ fromJSON(needs.seeds.outputs.jobs) }}
+    runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 240
+    env:
+      REFUSAL_SEEDS: ${{ matrix.job.seeds }}
+      REFUSAL_STEPS: ${{ inputs.steps }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/stress-suite
+        with:
+          suite: refusals-${{ matrix.job.name }}
+          script: stress:refusals
+      - name: Upload what was walked
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: stress-refusals-${{ matrix.job.name }}
+          path: test-results/refusals/
           retention-days: 7
 
   # Made calls whose every word is known (tests/core/keptCalls.test.ts, #5203): each seed is a
