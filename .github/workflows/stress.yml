@@ -69,7 +69,7 @@ env:
   ONNXRUNTIME_NODE_INSTALL: skip
 
 concurrency:
-  group: stress-${{ github.ref }}
+  group: stress-${{ github.ref }}-${{ inputs.os || 'schedule' }}
   cancel-in-progress: false
 
 jobs:
