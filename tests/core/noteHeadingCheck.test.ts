@@ -566,3 +566,58 @@ test("built-in checkSentences on a selected walled sentence settles kept-inside 
   expect(result).toMatchObject({ kind: "checked", sentences: 1, checked: 0, smallModel: false });
   await core.close();
 }, 120_000);
+
+test("a heading the AI set aside never counts as checked or Not checked", async () => {
+  const bodyClaim = "Revenue rose 5% in Q2.";
+  const plans: Record<string, Plan> = {
+    [bodyClaim]: { verdict: "supported", quote: bodyClaim },
+  };
+  const model = scriptedModel((call) => checkReply(call, plans), {
+    generate: (call) =>
+      call.question === "find-claims"
+        ? { text: sortReply(call.prompt, (line) => (line === "Background" ? "no" : "claim")) }
+        : checkGenerate(plans)(call),
+  });
+  const { core } = await startAgentsCore(model);
+  const output = await createTempDataFolder();
+  await core.setOutputLocation(output);
+  const sourceDir = await createTempDataFolder();
+  await addAndProcess(core, [await writeSourceFile(sourceDir, "Doc.md", bodyClaim)]);
+
+  const mind = await core.createMind({ title: "Set Aside Heading" });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [heading(1, "Background"), note(bodyClaim)]);
+  await client.settled();
+
+  const beforeDocs = await core.listDocuments();
+  const read = () =>
+    readNoteState({
+      doc: client.doc,
+      cellFigures: [],
+      footing: [],
+      documents: beforeDocs,
+      keptCitationTexts: [],
+      folderId: null,
+    });
+  expect(read().health.toCheck).toHaveLength(1);
+  expect(read().state?.cantCheck ?? 0).toBe(0);
+
+  await core.checkMind({ mindId: mind.id, requestId: "set-aside-heading", mode: "all" });
+  await client.settled();
+
+  // No mark is written on the set-aside heading; counts stay Supported 1, Not checked 0.
+  expect(markedSentences(client.blocks).map((line) => line.check.text)).toEqual([bodyClaim]);
+  expect(read().health.supported).toBe(1);
+  expect(read().health.toCheck).toHaveLength(0);
+  expect(read().state?.cantCheck ?? 0).toBe(0);
+  expect(read().state?.tone).toBe("success");
+
+  expect((await core.saveCheckRecord(mind.id)).status).toBe("saved");
+  const csvName = (await readdir(output)).find((file) => file.endsWith(".csv"));
+  if (!csvName) throw new Error("Missing CSV check record");
+  const csv = await readFile(join(output, csvName), "utf8");
+  expect(csv).toContain("Sentences,Supported 1");
+  expect(csv).not.toContain("Not checked");
+  expect(csv).not.toContain("Background");
+  await core.close();
+}, 120_000);

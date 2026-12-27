@@ -4618,10 +4618,11 @@ describe("comparison table cell copy under a wall", () => {
       title: string,
       value: number,
       shown: string,
+      fromAnalysis = true,
     ): JSONContent => ({
       type: CHART_NODE,
       attrs: {
-        id: `chart-${blockId}`,
+        id: `chart-${blockId}-${title}`,
         kind: "bar",
         title,
         drawn: null,
@@ -4641,7 +4642,7 @@ describe("comparison table cell copy under a wall", () => {
                   unit: null,
                   scale: null,
                   citation: null,
-                  fromAnalysis: true,
+                  ...(fromAnalysis && { fromAnalysis: true as const }),
                   from: { kind: "cell", row: 1, column: 1 },
                 },
               ],
@@ -4686,7 +4687,8 @@ describe("comparison table cell copy under a wall", () => {
           ],
         },
         chartOf(tableBlockId, "SECRET_ANALYSIS_CHART", 888777, "888777"),
-        chartOf("tbl-deleted-gone", "DELETED_TABLE_CHART", 555444, "555444"),
+        chartOf("tbl-deleted-gone", "DELETED_TABLE_CHART", 555444, "555444", true),
+        chartOf("tbl-deleted-typed", "DELETED_TYPED_CHART", 333222, "333222", false),
         {
           type: "table",
           attrs: { id: openTableId },
@@ -4735,12 +4737,15 @@ describe("comparison table cell copy under a wall", () => {
     // Copy & cut (serializeForClipboard) of ONLY the walled Analysis chart withholds it.
     let chartPos = 0;
     let deletedChartPos = 0;
+    let deletedTypedPos = 0;
     let openChartPos = 0;
     editor.state.doc.forEach((child, offset) => {
       if (child.type.name === CHART_NODE && child.attrs.title === "SECRET_ANALYSIS_CHART")
         chartPos = offset;
       if (child.type.name === CHART_NODE && child.attrs.title === "DELETED_TABLE_CHART")
         deletedChartPos = offset;
+      if (child.type.name === CHART_NODE && child.attrs.title === "DELETED_TYPED_CHART")
+        deletedTypedPos = offset;
       if (child.type.name === CHART_NODE && child.attrs.title === "OPEN_TABLE_CHART")
         openChartPos = offset;
     });
@@ -4783,18 +4788,24 @@ describe("comparison table cell copy under a wall", () => {
     expect(Object.values(dragged).join("\n")).not.toContain("SECRET_ANALYSIS_CHART");
     expect(Object.values(dragged).join("\n")).not.toContain("888777");
 
-    // Chart whose source table is no longer in the Note stays closed under a wall.
+    // Chart with fromAnalysis values whose source table is gone stays closed under a wall.
     selectNode(deletedChartPos);
     const copiedDeleted = editor.view.serializeForClipboard(editor.state.selection.content());
     expect(copiedDeleted.dom.innerHTML).not.toContain("DELETED_TABLE_CHART");
     expect(copiedDeleted.dom.innerHTML).not.toContain("555444");
+
+    // Chart of typed numbers (no fromAnalysis value) whose table was deleted stays open.
+    selectNode(deletedTypedPos);
+    const copiedTyped = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copiedTyped.dom.innerHTML).toContain("DELETED_TYPED_CHART");
+    expect(copiedTyped.dom.innerHTML).toContain("333222");
 
     // Chart whose plain (non-Analysis) table IS still in the Note remains open.
     selectNode(openChartPos);
     const copiedOpen = editor.view.serializeForClipboard(editor.state.selection.content());
     expect(copiedOpen.dom.innerHTML).toContain("OPEN_TABLE_CHART");
 
-    // Core sourceTableWalledFolder also stays closed when the referenced table is missing from fragment.
+    // Core sourceTableWalledFolder withholds missing tables only when a value is fromAnalysis.
     const gate = rendererWallGate(storeState.library, [secretDoc, openDoc], null);
     const yDoc = new Y.Doc();
     const emptyFrag = yDoc.getXmlFragment("content");
@@ -4802,15 +4813,69 @@ describe("comparison table cell copy under a wall", () => {
       sourceTableWalledFolder(
         {
           kind: "bar",
-          title: "Missing",
+          title: "Missing Analysis",
           drawn: null,
           source: { kind: "table", blockId: "tbl-deleted-gone" },
-          data: { labelHeading: "", series: [], rows: [], cutFrom: null, cutRows: [] },
+          data: {
+            labelHeading: "Metric",
+            series: ["Value"],
+            rows: [
+              {
+                label: "Row",
+                values: [
+                  {
+                    value: 555444,
+                    shown: "555444",
+                    unit: null,
+                    scale: null,
+                    citation: null,
+                    fromAnalysis: true,
+                    from: { kind: "cell", row: 1, column: 1 },
+                  },
+                ],
+              },
+            ],
+            cutFrom: null,
+            cutRows: [],
+          },
         },
         gate,
         emptyFrag,
       ),
     ).toBe("");
+    expect(
+      sourceTableWalledFolder(
+        {
+          kind: "bar",
+          title: "Missing Typed",
+          drawn: null,
+          source: { kind: "table", blockId: "tbl-deleted-typed" },
+          data: {
+            labelHeading: "Metric",
+            series: ["Value"],
+            rows: [
+              {
+                label: "Row",
+                values: [
+                  {
+                    value: 333222,
+                    shown: "333222",
+                    unit: null,
+                    scale: null,
+                    citation: null,
+                    from: { kind: "cell", row: 1, column: 1 },
+                  },
+                ],
+              },
+            ],
+            cutFrom: null,
+            cutRows: [],
+          },
+        },
+        gate,
+        emptyFrag,
+      ),
+    ).toBeNull();
 
     // Direct sanitizeCopiedSlice on standalone chart fragment uses sourceDoc.
     const chartNode = editor.state.doc.nodeAt(chartPos);

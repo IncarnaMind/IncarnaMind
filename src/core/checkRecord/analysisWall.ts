@@ -4,6 +4,7 @@ import {
   readCalculatedFigureAttributes,
 } from "../../shared/calculatedFigures";
 import { type ChartAttributes, readChart } from "../../shared/charts";
+import { hasAnalysisValue } from "../../shared/chartWall";
 import { figureRunsFor, readTableBinding } from "../../shared/figureRuns";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
@@ -84,7 +85,8 @@ export function sourceTableWalledFolder(
   fragment: Y.XmlFragment | null,
 ): string | null {
   if (gate.seesAllDocuments || chart.source.kind !== "table") return null;
-  if (chart.source.blockId === null || !fragment) return "";
+  const missing = hasAnalysisValue(chart) ? "" : null;
+  if (chart.source.blockId === null || !fragment) return missing;
   const { blockId } = chart.source;
   const walker = fragment.createTreeWalker(
     (each) =>
@@ -93,7 +95,7 @@ export function sourceTableWalledFolder(
       each.getAttribute(BLOCK_ID_ATTRIBUTE) === blockId,
   );
   const found = walker.next().value;
-  return found instanceof Y.XmlElement ? analysisTableWalledFolder(found, gate) : "";
+  return found instanceof Y.XmlElement ? analysisTableWalledFolder(found, gate) : missing;
 }
 
 /** Whether `element` sits inside a walled Analysis table. */

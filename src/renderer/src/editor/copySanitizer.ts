@@ -84,7 +84,7 @@ import {
   readCalculatedFigureAttributes,
 } from "../../../shared/calculatedFigures";
 import { type ChartAttributes, listedRows, readChart } from "../../../shared/charts";
-import { chartHasBlockedValue } from "../../../shared/chartWall";
+import { chartHasBlockedValue, hasAnalysisValue } from "../../../shared/chartWall";
 import { liveDocumentOf } from "../../../shared/citations";
 import { boundTablesIn, calculatedFiguresIn, readTableBinding } from "../../../shared/figureRuns";
 import { translate } from "../../../shared/i18n";
@@ -1177,9 +1177,10 @@ function sanitizeFragmentWithRuns(
       const blocked = isChartWallBlocked(node.attrs.data, chart, runsById, gate, libraryLoaded);
       const sourceTableBlocked =
         chart.source.kind === "table" &&
-        (chart.source.blockId === null ||
-          !sourceTableBlockIds.has(chart.source.blockId) ||
-          blockedTableBlockIds.has(chart.source.blockId));
+        (chart.source.blockId !== null && blockedTableBlockIds.has(chart.source.blockId)
+          ? true
+          : (chart.source.blockId === null || !sourceTableBlockIds.has(chart.source.blockId)) &&
+            hasAnalysisValue(chart));
       if (blocked || sourceTableBlocked) {
         if (
           chart.source.kind === "table" &&

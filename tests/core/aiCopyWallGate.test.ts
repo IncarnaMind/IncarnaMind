@@ -4,7 +4,8 @@
  * wall stands between the Note and those Documents.
  */
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -911,6 +912,111 @@ describe("AI copy withholds kept-inside comparison names, chart values and named
         );
         expect(plain).toContain(secretFigure);
       });
+    } finally {
+      core.close();
+    }
+  });
+
+  it("withholds a deleted-table chart only when it holds a fromAnalysis value, leaving typed charts open across sent files, AI reads, and check records", async () => {
+    const world = await createWorld("en");
+    const { core, writeNote, ask, wallSecret } = world;
+    try {
+      await wallSecret();
+      const chartOf = (title: string, shown: string, value: number, fromAnalysis: boolean) => ({
+        type: CHART_NODE,
+        attrs: {
+          id: randomUUID(),
+          kind: "bar",
+          title,
+          drawn: null,
+          source: { kind: "table", blockId: `deleted-table-${title}` },
+          claimCheck: {
+            id: randomUUID(),
+            request: `req-${title}`,
+            action: "check-against-documents",
+            state: "supported",
+            reason: null,
+            detail: null,
+            text: `${title}: Q1 ${shown}`,
+            evidence: null,
+            says: null,
+            calculation: null,
+            scope: { folderId: null, widened: false },
+            versions: [],
+            excluded: [],
+            checkedAt: "2026-10-12T14:30:00.000Z",
+          },
+          data: {
+            labelHeading: "Metric",
+            series: ["Value"],
+            cutFrom: null,
+            cutRows: [],
+            rows: [
+              {
+                label: "Q1",
+                values: [
+                  {
+                    shown,
+                    value,
+                    unit: null,
+                    scale: null,
+                    citation: null,
+                    ...(fromAnalysis && { fromAnalysis: true as const }),
+                    from: { kind: "cell", row: 1, column: 1 },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+      const target = await writeNote("Deleted Table Charts", [
+        chartOf("Typed Deleted Chart", "333222", 333222, false),
+        chartOf("Analysis Deleted Chart", "777666", 777666, true),
+      ]);
+
+      // Sent files (markdown, html): typed chart stays, Analysis chart is withheld.
+      for (const format of ["markdown", "html"] as const) {
+        const out = new TextDecoder().decode(
+          (await core.exportMind(target.mind.id, { format })).data,
+        );
+        expect(out).toContain("Typed Deleted Chart");
+        expect(out).toContain("333222");
+        expect(out).not.toContain("Analysis Deleted Chart");
+        expect(out).not.toContain("777666");
+      }
+
+      // What an AI reads (read_mind plain & named): typed chart stays, Analysis chart is withheld.
+      let readPlain = "";
+      let readNamed = "";
+      await ask(target.mind.id, "Read deleted-table charts", async (agent) => {
+        readPlain = resultText(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: target.mind.id } }),
+        );
+        readNamed = resultText(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: target.mind.id, named: true },
+          }),
+        );
+      });
+      for (const read of [readPlain, readNamed]) {
+        expect(read).toContain("Typed Deleted Chart");
+        expect(read).toContain("333222");
+        expect(read).not.toContain("Analysis Deleted Chart");
+        expect(read).not.toContain("777666");
+      }
+
+      // Check record (CSV): typed chart stays checkable/listed, Analysis chart is withheld.
+      const outDir = await createTempDataFolder();
+      await core.setOutputLocation(outDir);
+      expect((await core.saveCheckRecord(target.mind.id)).status).toBe("saved");
+      const csvName = (await readdir(outDir)).find((f) => f.endsWith(".csv"));
+      if (!csvName) throw new Error("Missing CSV check record");
+      const csv = await readFile(join(outDir, csvName), "utf8");
+      expect(csv).toContain("Typed Deleted Chart");
+      expect(csv).not.toContain("Analysis Deleted Chart");
+      expect(csv).not.toContain("777666");
     } finally {
       core.close();
     }

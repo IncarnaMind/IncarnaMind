@@ -1,6 +1,10 @@
 import type { CalculatedFigureAttributes, CitationAttributes } from "../core/api";
 import { type ChartAttributes, listedRows, valueCitations } from "./charts";
 
+/** Whether any value in `chart` (drawn or cut) came from an Analysis table. */
+export const hasAnalysisValue = (chart: Pick<ChartAttributes, "data">): boolean =>
+  listedRows(chart.data).some((row) => row.values.some((value) => value?.fromAnalysis === true));
+
 /**
  * True when any value in `chart` (drawn or cut) cites or calculates from a blocked Document.
  * Evaluates every value rather than short-circuiting so stateful wall gates record every source.
