@@ -70,7 +70,7 @@ import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
-import { settleBuiltInWall } from "./builtInWall";
+import { settleBuiltInWall, settledByWall } from "./builtInWall";
 import { parseBlockIds, parseCheckMind, parseFigureIds, parseMode } from "./mindCheckParse";
 
 export { parseFigureIds } from "./mindCheckParse";
@@ -92,7 +92,6 @@ import type { Searched } from "./judgedOutside";
 import { withoutMailThread } from "./mailThread";
 import { recordOpinions, type SortedSentence } from "./opinions";
 import {
-  isWalledLine,
   type OutsideWallGate,
   type OutsideWallOmit,
   outsideWallOmit,
@@ -316,7 +315,7 @@ export function createMindCheck(options: MindCheckOptions) {
     | Exclude<ClaimsFound, { kind: "found" }>
   > {
     const gate = options.wallGateFor?.(mindId) ?? null;
-    const fresh = gate ? proposedFresh.filter((line) => !isWalledLine(line, gate)) : proposedFresh;
+    const fresh = gate ? proposedFresh.filter((line) => !settledByWall(line, gate)) : proposedFresh;
     const known = sorted.get(mindId) ?? new Map<string, readonly ClaimPartPlan[]>();
     sorted.set(mindId, known);
     for (const sentence of fresh) {
@@ -524,7 +523,7 @@ export function createMindCheck(options: MindCheckOptions) {
         ? inReach
         : inReach.filter(({ element }) => !isLeftOut(element));
       const sentences = gate
-        ? inConsideration.filter((line) => !isWalledLine(line, gate))
+        ? inConsideration.filter((line) => !settledByWall(line, gate))
         : inConsideration;
       const opinions = blocks.doc ? resolveOpinions(every, readOpinionSentences(blocks.doc)) : [];
       // A run keeps what makes no claim by its words, which a value cell can share with another
@@ -546,7 +545,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const blocked = gate
         ? walledLinesToSettle(
             wallCandidates,
-            leftOut,
+            (line) => !settledByWall(line, gate) || leftOut(line),
             gate,
             (line, check) => theUsers.ofSentence(line, check).state !== "needs-recheck",
           ).length
@@ -898,7 +897,7 @@ export function createMindCheck(options: MindCheckOptions) {
       unmarked: boolean;
     } | null => {
       const sentence = placement.nowByKey.get(sentenceLookupKey(claim));
-      if (!sentence || isWalledLine(sentence, placement.gate)) return null;
+      if (!sentence || settledByWall(sentence, placement.gate)) return null;
       const owners = (placement.marksByElement.get(sentence.element) ?? []).filter(
         (each) => each.from < sentence.to && each.to > sentence.from,
       );

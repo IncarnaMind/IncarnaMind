@@ -204,9 +204,9 @@ export function apiExports(
       };
     },
     saveFigureScheduleExport: async (mindId) => {
+      const providers = await chat.list();
       const schedule = readFigureSchedule(mindId);
       if (schedule.progress) throw new InvalidInputError({ key: "error.figure.checking" });
-      const providers = await chat.list();
       const liveDocs = documents.names();
       const gate = createWallGate({
         documents: liveDocs,

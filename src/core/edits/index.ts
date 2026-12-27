@@ -97,6 +97,7 @@ import {
   withBlocksAround,
 } from "../proposals/write";
 import type { PreparedChatModel } from "../providers/chat";
+import { outputTokens } from "../providers/outputLimits";
 import { classifyProviderError } from "../providers/providerErrors";
 import { gateStop } from "../sendGate";
 import { inFlow } from "../timing/flows";
@@ -409,7 +410,7 @@ async function streamEdit(
         model: prepared.model,
         instructions: call.instructions,
         prompt: call.prompt,
-        maxOutputTokens: call.maxOutputTokens,
+        maxOutputTokens: Math.min(outputTokens("edit"), call.maxOutputTokens),
         maxRetries: 1,
         abortSignal: AbortSignal.any([signal, timeout]),
         onError: () => undefined,

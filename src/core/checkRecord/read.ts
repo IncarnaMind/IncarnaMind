@@ -1091,8 +1091,9 @@ function citationsIn(
     signOff: SignOffNow | null;
   }[] = [];
   const add = (text: string, ai: boolean, walled = false) => {
-    for (const character of text) {
-      plain += character;
+    plain += text;
+    // One entry per UTF-16 unit, as the sentence spans count: an emoji takes two.
+    for (let unit = 0; unit < text.length; unit++) {
       aiAt.push(ai);
       walledAt.push(walled);
     }

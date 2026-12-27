@@ -5,10 +5,32 @@ import { mindScopeIn } from "../../../shared/mindScope";
 import type { TextStretch } from "../../api";
 import { isLeftOut } from "../../leftOut";
 import { libraryVersion } from "../../library/lists";
+import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn } from "../../referenceChecks/list";
 import type { MindCheckOptions } from "./mindCheck";
-import { type OutsideWallGate, settleWalledInNote } from "./outsideWall";
-import { everySentence, selectedSentences, topLevelBlockId } from "./sentences";
+import {
+  isWalledLine,
+  type OutsideWallGate,
+  settleWalledInNote,
+  walledDetailOfSpan,
+} from "./outsideWall";
+import {
+  everySentence,
+  noteTextOf,
+  type SelectedSentence,
+  selectedSentences,
+  topLevelBlockId,
+} from "./sentences";
+
+/**
+ * Whether the wall settles `line` before a run. One that only cites a Document kept inside goes
+ * on to the run when it holds record cites: each of those is judged on its own.
+ */
+export const settledByWall = (line: SelectedSentence, gate: OutsideWallGate | null): boolean =>
+  gate !== null &&
+  isWalledLine(line, gate) &&
+  (walledDetailOfSpan(line.element, line.from, line.to, gate) !== null ||
+    recordCiteSpans(noteTextOf(line)).length === 0);
 
 export function settleBuiltInWall(
   options: MindCheckOptions,
@@ -55,9 +77,10 @@ export function settleBuiltInWall(
           )
           .map((line) => ({ ...line, said: line.text })),
         isSkipped: (line) =>
-          !select?.stretches &&
-          (isLeftOut(line.element) ||
-            lineKeys(line.blockId, line.text).some((key) => skipped.has(key))),
+          !settledByWall(line, gate) ||
+          (!select?.stretches &&
+            (isLeftOut(line.element) ||
+              lineKeys(line.blockId, line.text).some((key) => skipped.has(key)))),
       };
     },
     withResult: options.withResult,
