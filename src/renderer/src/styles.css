@@ -3929,6 +3929,9 @@
         flex: 0 1 auto;
         min-width: var(--note-ask-note-min, 0px);
       }
+      &[data-fit-r1-trim="quote"] .note-ask-input-quote:not(.note-ask-scope-chip) {
+        min-width: 0;
+      }
       .note-ask-scope-chip {
         flex: none;
       }
@@ -3941,6 +3944,21 @@
       .note-ask-scope-chip:not([data-scope-fixed]) {
         flex: 0 1 auto;
         min-width: var(--note-ask-scope-min, 0px);
+      }
+      &[data-fit-r1-trim="scope"] {
+        .note-ask-scope-chip:not([data-scope-fixed]) {
+          min-width: 0;
+        }
+        .note-ask-scope-name {
+          flex-shrink: 1000;
+          min-width: min(4em, 100%);
+        }
+        .note-ask-scope-tail {
+          flex: 0 1 auto;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
       }
     }
     &[data-fit-r1="note-icon"],

@@ -716,6 +716,7 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
       modelButton?: boolean;
       mode: number;
       working?: boolean;
+      quote?: boolean;
     }) {
       const setRect = (el: HTMLElement, width: number, scrollWidth = width) => {
         Object.defineProperty(el, "getBoundingClientRect", {
@@ -733,7 +734,11 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
         ? "note-ask-input-about note-ask-input-about--working"
         : "note-ask-input-about";
       const note = document.createElement(opts.working ? "button" : "span");
-      note.dataset.testid = opts.working ? "note-ask-working-note" : "note-ask-note-chip";
+      note.dataset.testid = opts.working
+        ? "note-ask-working-note"
+        : opts.quote
+          ? "note-ask-quote"
+          : "note-ask-note-chip";
       const noteText = document.createElement("span");
       noteText.className = "truncate";
       noteText.textContent = opts.noteText;
@@ -1031,6 +1036,32 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     );
     expect(tightRow2Only.rows).toBe(2);
     expect(tightRow2Only.r2).toBe("cut-model");
+
+    // Narrow split pane with a selection quote (cannot collapse to icon) and a single Document
+    // scope whose floor exceeds the remaining width: cut-scope trims the scope instead of pinning
+    // its floor past the box's right edge (#5175, seed 860).
+    const narrowQuoteScope = computeNoteAskUnderFit(
+      mockRow({
+        avail: 215,
+        quote: true,
+        noteText: "Aldermoor renewal",
+        noteWidth: 160,
+        scopeText: "转写稿 · Aldermoor ",
+        scopeTail: "or renewal",
+        scopeWidth: 230,
+        scopeNameWidth: 110,
+        agentName: 80,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modelButton: true,
+        mode: 82,
+      }),
+    );
+    expect(narrowQuoteScope).toMatchObject({
+      rows: 2,
+      r1: "cut-scope",
+      r1Trim: "scope",
+    });
 
     // Exhaustive width sweep from 320 px to 900 px in steps of 1 px across EN and zh-CN with
     // realistic fractional pixel widths (subpixel text, chrome, noun, and mode widths): gives
