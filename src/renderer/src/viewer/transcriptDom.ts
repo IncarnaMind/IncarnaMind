@@ -181,7 +181,7 @@ export function useSheetTranscriptActions({
 /** Tracks whether the inline mic-paused gap row is currently visible in the Transcript scroller. */
 export function useMicPausedVisible(
   scroller: RefObject<HTMLDivElement | null>,
-  list: RefObject<HTMLOListElement | null>,
+  list: RefObject<HTMLElement | null>,
   active: boolean,
   onVisible?: (visible: boolean) => void,
 ): void {
