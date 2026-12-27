@@ -43,6 +43,8 @@ export interface CoreLate {
   agentsMindsChanged: () => void;
   agentsModelChanged: (ready: boolean) => void;
   allowFixQuote: ReturnType<typeof createNoteQuoteGate>["allowFixQuote"];
+  allowDocumentQuote: ReturnType<typeof createNoteQuoteGate>["allowDocumentQuote"];
+  sentenceGateFor: ReturnType<typeof createNoteQuoteGate>["sentenceGateFor"];
   announceTagged: (documentIds: readonly string[]) => void;
   answers: ReturnType<typeof createAnswers>;
   api: Core | null;

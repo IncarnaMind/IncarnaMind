@@ -243,7 +243,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     ...checks.referenceQuestions,
     checkRecord: (mindId, reach, libVersion) =>
       checkRecord.build(mindId, reach, libVersion ?? null),
-    allowFixQuote: (pairingId, mindId, sentence) => late.allowFixQuote(pairingId, mindId, sentence),
+    sentenceGateFor: (...args) => late.sentenceGateFor(...args),
     show: (place) => events.emit("agents.citationShown", place),
     opened: (opened) => events.emit("agents.opened", opened),
     canvases,

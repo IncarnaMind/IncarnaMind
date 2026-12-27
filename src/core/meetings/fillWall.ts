@@ -39,12 +39,14 @@ export function createFillWall<L extends { text: string }>(
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(options.language(), key, params);
     return content.read(mindId, (blocks) => {
-      if (!outsideWallOmit(blocks, gate)) return undefined;
+      const omit = outsideWallOmit(blocks, gate);
+      if (!omit) return undefined;
       const writing = { gate, ...wallWording(t) };
       const title = firstLineOf(blocks, {
         forAi: true,
         figureText: (node) => gatedFigureText(node, writing, true),
         withheldDocumentChip: (node) => withheldChipText(node, gate, writing),
+        withheldWhole: (node) => omit.wholeElements.has(node),
       });
       return title ? t("meetings.transcript.name", { meeting: title }) : withheldDocumentLabel(t);
     });

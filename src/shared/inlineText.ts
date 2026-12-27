@@ -1,4 +1,9 @@
-import { CALCULATED_FIGURE_NODE, CITATION_NODE, WORD_ATOM_NODE } from "../core/api";
+import {
+  CALCULATED_FIGURE_NODE,
+  CITATION_NODE,
+  DOCUMENT_CHIP_NODE,
+  WORD_ATOM_NODE,
+} from "../core/api";
 import type { NodeJSON } from "./blockJson";
 import { readCalculatedFigureEvidence } from "./calculatedFigures";
 import { INLINE_NODE } from "./sentences";
@@ -52,9 +57,16 @@ export function nodePiece(
   name: string,
   attributes: Record<string, unknown>,
   place: { from: number; to: number },
+  options: { documentChipWords?: boolean } = {},
 ): InlineTextPiece {
   if (name === CITATION_NODE) return { kind: "citation", ...place };
   if (name === "hardBreak") return { kind: "break", ...place };
+  if (
+    name === DOCUMENT_CHIP_NODE &&
+    options.documentChipWords &&
+    typeof attributes.name === "string"
+  )
+    return { kind: "atom", ...place, shown: attributes.name };
   return atomPiece(name, attributes, place);
 }
 

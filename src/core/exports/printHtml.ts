@@ -32,16 +32,19 @@ import { tabHeading } from "../noteTabs";
 import { changedContent, changeEnding, changeSpans } from "../shownChanges";
 import { markRun } from "./citations";
 import { escapeHtml } from "./escapeHtml";
+import { noteCitationHtml, noteCiteHtml } from "./footnoteCitations";
 import type { ExportLabels } from "./labels";
-import { latexToMathMl } from "./math";
 import { noteChecks } from "./noteChecks";
 import {
   chartSourcesLine,
   checkedHtml,
+  imageHtml,
   type LinkTest,
+  mathHtml,
   runsHtml,
   safeLink,
   sourceHtml,
+  tocHtml,
   unverifiedHtml,
 } from "./printSources";
 import { citationSubjectOf, StyledNoteNumbers } from "./styledNoteNumbers";
@@ -89,35 +92,6 @@ export function renderPrintHtml(
   );
   const body = writer.finish(writer.blocks(blocks) + writer.endnotesHtml());
   return { body, notes, footnotes: notes.length };
-}
-
-/** A table of contents as the page draws it: its heading, then the Note's headings indented. */
-function tocHtml(entries: readonly HeadingEntry[], labels: PrintLabels): string {
-  if (entries.length === 0) return "";
-  const lowest = Math.min(...entries.map((entry) => entry.level));
-  const items = entries
-    .map(
-      (entry) =>
-        `<li class="toc-entry toc-level-${entry.level}" style="padding-left:${(entry.level - lowest) * 16}px">${escapeHtml(entry.text)}</li>`,
-    )
-    .join("");
-  return `<nav class="toc"><p class="toc-title">${escapeHtml(labels.contents)}</p><ul>${items}</ul></nav>`;
-}
-
-function mathHtml(latex: string, display: boolean): string {
-  const mathml = latexToMathMl(latex, display);
-  if (mathml) return display ? `<div class="math-display">${mathml}</div>` : mathml;
-  const source = display ? latex : `$${latex}$`;
-  return display
-    ? `<pre class="math-source">${escapeHtml(source)}</pre>`
-    : `<code class="math-source">${escapeHtml(source)}</code>`;
-}
-
-function imageHtml(src: string, alt: string): string {
-  // Only pictures held in the Mind: the print page fetches nothing.
-  if (src.startsWith("data:image/"))
-    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`;
-  return alt ? `<span class="image-missing">[${escapeHtml(alt)}]</span>` : "";
 }
 
 /** A point in proportion to the page's text, which is 11 pt in the Mind as in Word export. */
@@ -425,7 +399,8 @@ class PrintWriter {
     state: { lastWasNote: boolean },
   ): string {
     let html = "";
-    for (const [index, item] of content.entries()) {
+    for (let index = 0; index < content.length; index++) {
+      const item = content[index] as Inline;
       const before = html.length;
       let lastWasNote = false;
       switch (item.kind) {
@@ -445,10 +420,17 @@ class PrintWriter {
           html += imageHtml(item.image.src, item.image.alt);
           break;
         case "citation":
-          // In the User's footnote, a Citation is its source, a word of the note's text.
+          // In the User's footnote, Citations stay separated from the sentence in parentheses.
           if (inNote) {
-            if (/\S$/.test(html)) html += " ";
-            html += sourceHtml(item.footnote, this.labels, this.isLink);
+            const rendered = noteCitationHtml(
+              content,
+              index,
+              this.labels.language,
+              (footnote) => sourceHtml(footnote, this.labels, this.isLink),
+              escapeHtml,
+            );
+            html += rendered.html;
+            index = rendered.nextIndex;
           } else if (this.citations) {
             const number = this.numbering.footnote();
             this.notes.push(this.citations.note(item.footnote));
@@ -468,9 +450,21 @@ class PrintWriter {
           break;
         }
         case "cite": {
+          if (inNote) {
+            html += noteCiteHtml(
+              content,
+              index,
+              item,
+              this.labels.language,
+              (runs) => runsHtml(runs, this.isLink),
+              unverifiedHtml(this.labels),
+              escapeHtml,
+            );
+            break;
+          }
           const text =
             runsHtml(item.runs, this.isLink) + (item.unverified ? unverifiedHtml(this.labels) : "");
-          if (item.note && !inNote) {
+          if (item.note) {
             const number = this.styledNotes.append(
               this.numbering,
               this.notes,

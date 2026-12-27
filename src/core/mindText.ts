@@ -696,6 +696,8 @@ export interface PlainTextOptions {
   figureText?(element: Y.XmlElement): string;
   /** Wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s name; null shows the name (#4936). */
   withheldDocumentChip?(element: Y.XmlElement): string | null;
+  withheldWhole?(element: Y.XmlElement): boolean;
+  withheldWholeLabel?: string;
 }
 
 const hasTextChild = (children: readonly unknown[]): boolean =>
@@ -707,6 +709,7 @@ const hasTextChild = (children: readonly unknown[]): boolean =>
 
 /** The first stretch of text in an element: a list's first item, not all its items run together. */
 function firstText(element: Y.XmlElement, options?: PlainTextOptions): string {
+  if (options?.withheldWhole?.(element)) return "";
   const children = element.toArray();
   if (hasTextChild(children)) return plainText(element, false, options);
   for (const child of children) {
@@ -724,6 +727,17 @@ function firstText(element: Y.XmlElement, options?: PlainTextOptions): string {
  * An Answer's text, or a comparison table's, is not the User's, so it isn't read.
  */
 export function firstLineOf(blocks: Y.XmlFragment, options?: PlainTextOptions): string {
+  let withheld = false;
+  const reading = options?.withheldWhole
+    ? {
+        ...options,
+        withheldWhole: (element: Y.XmlElement) => {
+          const omitted = options.withheldWhole?.(element) ?? false;
+          withheld ||= omitted;
+          return omitted;
+        },
+      }
+    : options;
   for (const block of blocks.toArray()) {
     if (
       !(block instanceof Y.XmlElement) ||
@@ -733,10 +747,10 @@ export function firstLineOf(blocks: Y.XmlFragment, options?: PlainTextOptions): 
     ) {
       continue;
     }
-    const written = cutTitle(firstText(block, options));
+    const written = cutTitle(firstText(block, reading));
     if (written !== "" && !/^\/[^\s/]*$/u.test(written)) return written;
   }
-  return "";
+  return withheld ? (options?.withheldWholeLabel ?? "") : "";
 }
 
 export { footnotesIn, type HeadingEntry, headingEntries } from "./mindBlockWalk";

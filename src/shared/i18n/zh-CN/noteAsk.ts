@@ -145,6 +145,8 @@ export const messages = {
   "noteAsk.done.nothing": "{agent} 没有做任何修改。",
   "noteAsk.done.waiting.one": "“{title}”中有 1 处修改等你确认。",
   "noteAsk.done.waiting.other": "“{title}”中有 {count} 处修改等你确认。",
+  "noteAsk.done.waitingHere.one": "这篇笔记中有 1 处修改等你确认。",
+  "noteAsk.done.waitingHere.other": "这篇笔记中有 {count} 处修改等你确认。",
   "noteAsk.done.wrote": "写了“{title}”。",
   "noteAsk.laterOnly": "{agent} 只有这个对话较近的消息。",
   "noteAsk.hideConversation": "隐藏对话",

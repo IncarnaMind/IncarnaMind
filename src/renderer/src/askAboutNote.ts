@@ -298,10 +298,18 @@ export async function searchWebWithOwnAi(mindId: string, sentence: string): Prom
         composed: { kind: "web-search", sentence, language },
       },
       async () =>
-        (await askFirstAgent(mindId, { kind: "question", text }, { reportNone: true })) === "asked",
+        (await askFirstAgent(
+          mindId,
+          { kind: "question", text, composed: { kind: "web-search", sentence, language } },
+          { reportNone: true },
+        )) === "asked",
     );
     if (went) setColumnOpen(true);
     return;
   }
-  await askFirstAgent(mindId, { kind: "question", text }, { reportNone: true });
+  await askFirstAgent(
+    mindId,
+    { kind: "question", text, composed: { kind: "web-search", sentence, language } },
+    { reportNone: true },
+  );
 }

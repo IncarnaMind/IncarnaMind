@@ -65,6 +65,13 @@ import {
   type StyleRole,
   stylesPart,
 } from "./docxStyles";
+import {
+  citationClusterInNote,
+  footnoteCitationFrame,
+  inlineCiteLeadingSpace,
+  type SurroundingText,
+  stripNoteEndPeriod,
+} from "./footnoteCitations";
 import { cellChangeXml } from "./wordTableChanges";
 
 export {
@@ -541,6 +548,8 @@ interface Context {
   todo?: number;
   /** In a footnote's text, whose links are the footnotes part's. */
   note?: boolean;
+  /** Surrounding text when patching a single inline inside an imported footnote. */
+  around?: SurroundingText;
   /** In a Block a change still waiting gives or takes away, whose Citations share no note. */
   pending?: boolean;
   /** In one a change gives that isn't all its own: the words the User typed stay theirs (#5192). */
@@ -643,7 +652,10 @@ export class DocxWriter {
   }
 
   /** Inline content in a paragraph of the text: runs, and a footnote's reference for each Citation. */
-  inlineXml(content: readonly Inline[], { note = false } = {}): string {
+  inlineXml(
+    content: readonly Inline[],
+    { note = false, around }: { note?: boolean; around?: SurroundingText } = {},
+  ): string {
     return this.inline(content, {
       indent: 0,
       style: null,
@@ -652,6 +664,7 @@ export class DocxWriter {
       width: this.textWidth,
       align: null,
       ...(note && { note: true }),
+      ...(around && { around }),
     });
   }
 
@@ -1205,10 +1218,22 @@ export class DocxWriter {
           break;
         case "citation":
           if (context.note) {
-            // A word of the footnote's text, apart from the one before it.
-            const before = content[index - 1];
-            const apart = before?.kind === "text" && /\S$/.test(before.text);
-            xml += this.source(item.footnote, apart ? " " : "");
+            const cluster = citationClusterInNote(content, index, to);
+            const frame = footnoteCitationFrame(
+              content,
+              index,
+              cluster.end,
+              this.labels.language,
+              context.around,
+            );
+            const parts = cluster.items
+              .map((each, i) => this.source(each.footnote, i === 0 ? "" : frame.separator))
+              .join("");
+            xml +=
+              (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
+              parts +
+              (frame.close ? run(frame.close) : "");
+            index = cluster.end - 1;
           } else {
             // In a run of Citations side by side, the first of a note's marks stands for all (#3654).
             const citationRun = markRun(context.pending === true);
@@ -1255,7 +1280,28 @@ export class DocxWriter {
           xml += context.note ? run(item.image.alt) : this.image(item.image, context);
           break;
         case "cite": {
-          const cited = this.cite(item, context);
+          let cited: string;
+          if (context.note && item.note) {
+            const frame = footnoteCitationFrame(
+              content,
+              index,
+              index + 1,
+              this.labels.language,
+              context.around,
+            );
+            const shown =
+              frame.open !== "" ? { ...item, runs: stripNoteEndPeriod(item.runs) } : item;
+            cited =
+              (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
+              this.cite(shown, context) +
+              (frame.close ? run(frame.close) : "");
+          } else {
+            cited = this.cite(item, context);
+            if (context.note) {
+              const space = inlineCiteLeadingSpace(content, index, item.runs, context.around);
+              if (space) cited = run(space) + cited;
+            }
+          }
           xml +=
             this.review && !context.note ? this.review.failed(cited, item.failed ?? []) : cited;
           break;
