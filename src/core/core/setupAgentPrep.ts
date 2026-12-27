@@ -19,6 +19,8 @@ import { BLOCK_ID_ATTRIBUTE } from "../api";
 import { markReadSet } from "../checkRecord/markReadSet";
 import { NO_READING_REASONS } from "../checkRecord/wallGate";
 import { kindOf } from "../documents/files";
+import { isKnownKind } from "../mindAccess";
+import { mindUpdatesHolding } from "../storage/yjsUpdates";
 import type { Stage29 } from "./setupDeckProposals";
 
 export function setupAgentPrep(ctx: Stage29) {
@@ -27,15 +29,20 @@ export function setupAgentPrep(ctx: Stage29) {
     bind,
     checkTargets,
     citing,
+    db,
     documentVersions,
     documents,
     folderOfNote,
+    gatedAutoTitle,
     handedFiles,
     home,
     lifetime,
+    listedMinds,
+    mayLeaveOut,
     now,
     settings,
     versionsFor,
+    wall,
   } = ctx;
   /** The words of a Block, as its text reads without marks. */
   const textOfBlock = (element: Y.XmlElement): string =>
@@ -212,7 +219,16 @@ export function setupAgentPrep(ctx: Stage29) {
     say: (key, params) => translate(settings.get().language, key, params),
   });
   adapters.ownAi?.setCustomAcpCommand?.(readCustomAcpCommand(settings));
-  return { fileCiting, handedMarks, skillFiles };
+  const agentMinds = () => {
+    const walled = wall.hasAnyWall();
+    return listedMinds().flatMap((mind) => {
+      if (!isKnownKind(mind.kind)) return [];
+      const gated = mind.title === "" && mind.autoTitle !== "" && (walled || mayLeaveOut(mind.id));
+      return [gated ? { ...mind, autoTitle: gatedAutoTitle(mind) } : mind];
+    });
+  };
+  const mindsHolding = (text: string) => mindUpdatesHolding(db, text);
+  return { agentMinds, fileCiting, handedMarks, mindsHolding, skillFiles };
 }
 
 export type Stage30 = Stage29 & ReturnType<typeof setupAgentPrep>;

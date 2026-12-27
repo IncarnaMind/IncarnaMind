@@ -15,7 +15,6 @@ import { CONTENT_SCHEMA_VERSION } from "../api";
 import { createPlacedDocuments } from "../documents/placed";
 import { NotFoundError } from "../errors";
 import { noteTranscripts } from "../meetings/oneItem";
-import { isKnownKind } from "../mindAccess";
 import { parseCreateMindInput } from "../minds";
 import { inFlow } from "../timing/flows";
 import { withAgentVersion } from "../versions/wire";
@@ -27,6 +26,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     agentChanges,
     agentLibraryLists,
     agentMarkdown,
+    agentMinds,
     agentWordFiles,
     canvases,
     checkRecord,
@@ -45,14 +45,12 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     fileCiting,
     folderIdsInScope,
     folderOfNote,
-    gatedAutoTitle,
     handOver,
     handedFiles,
     late,
     library,
-    listedMinds,
     makeMind,
-    mayLeaveOut,
+    mindsHolding,
     meetingFill,
     minds,
     newestHandedNote,
@@ -174,15 +172,8 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     recheck: (input) => recheckCitation(documents, input),
     keptCitationTexts: () => documents.keptCitationTexts(),
     citationsMade: (citations) => citedPages.citationsMade(citations),
-    minds: () => {
-      const walled = wall.hasAnyWall();
-      return listedMinds().flatMap((mind) => {
-        if (!isKnownKind(mind.kind)) return [];
-        const gated =
-          mind.title === "" && mind.autoTitle !== "" && (walled || mayLeaveOut(mind.id));
-        return [gated ? { ...mind, autoTitle: gatedAutoTitle(mind) } : mind];
-      });
-    },
+    minds: agentMinds,
+    mindsHolding,
     fileCheckTarget: checkTargets.mind,
     savedAgain: (check, stop) => late.checkedFileNow.outside(check, stop),
     checkedDocumentOf: (targetId) => checkTargets.documentOf(targetId)?.id ?? null,

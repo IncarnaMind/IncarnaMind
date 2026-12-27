@@ -24,6 +24,19 @@ export interface YjsUpdateStoreOptions {
 
 export type YjsUpdateStore = ReturnType<typeof createYjsUpdateStore>;
 
+/** Distinct Mind ids whose live stored updates contain `text`'s UTF-8 bytes (single SQL scan). */
+export function mindUpdatesHolding(db: Database, text: string): Set<string> {
+  const needle = new TextEncoder().encode(text);
+  return new Set(
+    db
+      .all<{ owner_id: string }>(
+        "SELECT DISTINCT mind_id AS owner_id FROM mind_updates WHERE deleted_at IS NULL AND instr(data, ?) > 0",
+        [needle],
+      )
+      .map((row) => row.owner_id),
+  );
+}
+
 /** Builds a `Y.Doc` from an optional baseline update followed by ordered stored update rows. */
 export function docFromUpdates(
   rows: readonly { data: Uint8Array }[],

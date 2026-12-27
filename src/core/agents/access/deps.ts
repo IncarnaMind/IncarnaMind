@@ -60,7 +60,7 @@ import type { ResultBound } from "../resultBound";
 import type * as revise from "../reviseProposal";
 import type { AgentReach, AgentWorkings, WorkOutDeps } from "../workings";
 import type { AgentCheckRecord, CheckAsideDeps, CheckRuns, CheckSheets } from "./checkTypes";
-import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
+import type { AdmittedPairing, Lent, MindIndexDeps, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 import type { UnkeptDeps } from "./unkeptDeps";
 
@@ -70,6 +70,7 @@ export interface AgentAccessDeps
     OwnChangesAccess,
     NoteRequestGates,
     UnkeptDeps,
+    MindIndexDeps,
     revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
@@ -181,8 +182,6 @@ export interface AgentAccessDeps
   show(place: AgentCitationShown): void;
   /** Opens what the agent made, in front where the User asked it from IncarnaMind (#3534). */
   opened(opened: AgentOpened): void;
-  /** The Minds there are. */
-  minds(): Mind[];
   /**
    * A file version's check (`file:<id>`, #4170) as a check reaches it: the file's Folder and name;
    * undefined for any other id. Never a Note: no Tool but a check's reads or writes it.

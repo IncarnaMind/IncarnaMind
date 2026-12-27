@@ -22,6 +22,7 @@ import { leavesOut } from "../leftOut";
 import { createLibraryListsCache } from "../library/listsCache";
 import type { NewMind } from "../minds";
 import { insertBlocks } from "../noteAdding";
+import { mindUpdatesHolding } from "../storage/yjsUpdates";
 import type { Stage9 } from "./setupMindActions";
 
 export function setupEdits(ctx: Stage9) {
@@ -243,15 +244,17 @@ export function setupEdits(ctx: Stage9) {
     pageTexts: (documentId: string, contentHash: string, from: number | null, to: number | null) =>
       documents.pageTexts(documentId, contentHash, from, to),
   };
-  // Read from what is stored, without decoding every untitled Note each time their names are listed.
-  const nothingLeftOut = new Set<string>();
-  events.on("mind.update", ({ mindId }) => nothingLeftOut.delete(mindId));
+  // Read stored flags in one SQL statement rather than one query per untitled Note when listing.
+  let storedLeftOut: Set<string> | null = null;
+  const clearStoredLeftOut = () => {
+    storedLeftOut = null;
+  };
+  events.on("mind.update", clearStoredLeftOut);
+  events.on("minds.changed", clearStoredLeftOut);
   const mayLeaveOut = (mindId: string) => {
-    if (nothingLeftOut.has(mindId)) return false;
     if (content.isLoaded(mindId)) return content.read(mindId, leavesOut);
-    const may = content.storedHolds(mindId, INCLUDE_IN_CONTEXT_ATTRIBUTE);
-    if (!may) nothingLeftOut.add(mindId);
-    return may;
+    storedLeftOut ??= mindUpdatesHolding(db, INCLUDE_IN_CONTEXT_ATTRIBUTE);
+    return storedLeftOut.has(mindId);
   };
   const { gatedAutoTitle, givenFirstLine, readFigureSchedule } = createFigureScheduleReader({
     mayLeaveOut,

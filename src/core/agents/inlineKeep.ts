@@ -18,6 +18,7 @@ export interface InlineOldToken {
   key: string;
   inlineShown?: string;
   keep?: true;
+  anchor?: true;
   attributes?: Record<string, unknown>;
   node?: { name: string; attributes: Record<string, unknown>; source?: Y.XmlElement };
 }
@@ -43,19 +44,12 @@ const legacyPictureOf = (raw: string): string | null =>
     ? `${raw.slice(0, -(PICTURE_IN_NOTE.length + 1))}${LEGACY_PICTURE_IN_NOTE})`
     : null;
 
-const hasSubsequence = (haystack: readonly string[], needle: readonly string[]): boolean => {
-  if (needle.length === 0 || needle.length > haystack.length) return false;
-  for (let i = 0; i <= haystack.length - needle.length; i++) {
-    let ok = true;
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return true;
+const matchesAt = (haystack: readonly string[], at: number, needle: readonly string[]): boolean => {
+  if (needle.length === 0 || at + needle.length > haystack.length) return false;
+  for (let j = 0; j < needle.length; j++) {
+    if (haystack[at + j] !== needle[j]) return false;
   }
-  return false;
+  return true;
 };
 
 /** Builds a `NodeKey` for an inline chip/picture node if `inlineText` renders it; else empty fallback. */
@@ -127,44 +121,66 @@ export function alignInlineNodes<T extends InlineNewToken>(
 ): T[] {
   if (!oldTokens.some((token) => token.inlineShown !== undefined)) return [...written];
 
+  const wordsOf = (raw: string) =>
+    tokenize(emphasisOf(raw)?.plain ?? withoutEmphasisEscapes(raw)).map(plainSpaces);
+  const patterns: { words: string[]; canon: string }[] = [];
+  const seenPattern = new Set<string>();
+  const addPattern = (raw: string, canon: string) => {
+    const words = wordsOf(raw);
+    if (words.length === 0) return;
+    const id = `${canon}\u0000${words.join("\u0001")}`;
+    if (seenPattern.has(id)) return;
+    seenPattern.add(id);
+    patterns.push({ words, canon });
+  };
+
+  const oldKeys: string[] = [];
+  for (const token of oldTokens) {
+    if (token.inlineShown === undefined) {
+      oldKeys.push(token.key);
+      continue;
+    }
+    const canon = `\u0000inline:${token.inlineShown}`;
+    addPattern(token.inlineShown, canon);
+    const legacy = legacyPictureOf(token.inlineShown);
+    if (legacy !== null) addPattern(legacy, canon);
+    oldKeys.push(wordsOf(token.inlineShown).length > 0 ? canon : token.key);
+  }
+  if (patterns.length === 0) return [...written];
+  patterns.sort((a, b) => b.words.length - a.words.length);
+
   const newKeys = written.map((token) =>
     token.text !== undefined ? plainSpaces(stripJoiner(token.text)) : token.key,
   );
-  const expandedKeys: string[] = [];
-  const spans: { oldIndex: number; start: number; end: number }[] = [];
-  for (let i = 0; i < oldTokens.length; i++) {
-    const token = oldTokens[i];
-    if (!token) continue;
-    if (token.inlineShown === undefined) {
-      expandedKeys.push(token.key);
-      continue;
+  const collapsedKeys: string[] = [];
+  const collapsedRanges: { start: number; end: number; isInline: boolean }[] = [];
+  for (let i = 0; i < newKeys.length; ) {
+    const hit = patterns.find((p) => matchesAt(newKeys, i, p.words));
+    if (hit) {
+      collapsedKeys.push(hit.canon);
+      collapsedRanges.push({ start: i, end: i + hit.words.length, isInline: true });
+      i += hit.words.length;
+    } else {
+      collapsedKeys.push(newKeys[i] ?? "");
+      collapsedRanges.push({ start: i, end: i + 1, isInline: false });
+      i += 1;
     }
-    const legacy = legacyPictureOf(token.inlineShown);
-    const shown =
-      legacy !== null && hasSubsequence(newKeys, tokenize(legacy).map(plainSpaces))
-        ? legacy
-        : token.inlineShown;
-    const plain = emphasisOf(shown)?.plain ?? withoutEmphasisEscapes(shown);
-    const words = tokenize(plain);
-    if (words.length === 0) {
-      expandedKeys.push(token.key);
-      continue;
-    }
-    const start = expandedKeys.length;
-    for (const word of words) expandedKeys.push(plainSpaces(word));
-    spans.push({ oldIndex: i, start, end: expandedKeys.length });
   }
-  if (spans.length === 0) return [...written];
 
-  const steps = diffSteps(expandedKeys, newKeys);
-
-  // Map each matched expandedOld index to its matched written index.
-  const matchOf = new Map<number, number>();
+  const steps = diffSteps(oldKeys, collapsedKeys);
+  const replaceAt = new Map<number, { end: number; token: T }>();
   let oldAt = 0;
   let newAt = 0;
   for (const step of steps) {
     if (step === "equal") {
-      matchOf.set(oldAt, newAt);
+      const range = collapsedRanges[newAt];
+      const oldToken = oldTokens[oldAt];
+      if (range?.isInline && oldToken?.inlineShown !== undefined) {
+        replaceAt.set(range.start, {
+          end: range.end,
+          token: { key: oldToken.key, ...(oldToken.node && { node: oldToken.node }) } as T,
+        });
+      }
       oldAt += 1;
       newAt += 1;
     } else if (step === "delete") {
@@ -172,27 +188,6 @@ export function alignInlineNodes<T extends InlineNewToken>(
     } else {
       newAt += 1;
     }
-  }
-
-  // Collapse each fully-and-contiguously matched inline-node span into its original OldToken.
-  const replaceAt = new Map<number, { end: number; token: T }>();
-  for (const span of spans) {
-    const first = matchOf.get(span.start);
-    if (first === undefined) continue;
-    let contiguous = true;
-    for (let k = span.start; k < span.end; k++) {
-      if (matchOf.get(k) !== first + (k - span.start)) {
-        contiguous = false;
-        break;
-      }
-    }
-    if (!contiguous) continue;
-    const oldToken = oldTokens[span.oldIndex];
-    if (!oldToken) continue;
-    replaceAt.set(first, {
-      end: first + (span.end - span.start),
-      token: { key: oldToken.key, ...(oldToken.node && { node: oldToken.node }) } as T,
-    });
   }
   if (replaceAt.size === 0) return [...written];
 
@@ -251,14 +246,15 @@ export function splitHunksAroundKept(
   oldTokens: readonly InlineOldToken[],
   newTokens: readonly InlineNewToken[],
 ): DiffHunk[] {
-  if (!oldTokens.some((token) => token.keep || token.inlineShown !== undefined)) return [...hunks];
+  if (!oldTokens.some((token) => token.keep || token.anchor || token.inlineShown !== undefined))
+    return [...hunks];
   const out: DiffHunk[] = [];
   const split = (hunk: DiffHunk) => {
     // Partition around matched inline-node anchors first so an omitted picture never absorbs a
     // later echoed picture's token into its preceding sub-hunk.
     for (let k = hunk.oldFrom; k < hunk.oldTo; k++) {
       const token = oldTokens[k];
-      if (!token || (!token.keep && token.inlineShown === undefined)) continue;
+      if (!token || (!token.keep && !token.anchor && token.inlineShown === undefined)) continue;
       const newMatch = newTokens.findIndex(
         (each, idx) => idx >= hunk.newFrom && idx < hunk.newTo && each.key === token.key,
       );

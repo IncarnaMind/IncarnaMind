@@ -81,6 +81,7 @@ import {
   type Unplaced,
   unplacedSince,
 } from "../proposals/placed";
+import { movedWithheldCitations } from "../proposals/withheldOrder";
 import {
   addNotes,
   createRewriteStream,
@@ -870,8 +871,10 @@ export function createEdits(options: EditsOptions) {
     const missingWithheld = (): boolean => {
       if (!stream || !selection.withheld?.length || finalReply === "") return false;
       const omitted = stream.omittedMarkers();
-      return selection.withheld.some(
-        ({ marker }) => finalReply.split(marker).length !== (omitted.has(marker) ? 1 : 2),
+      return (
+        selection.withheld.some(
+          ({ marker }) => finalReply.split(marker).length !== (omitted.has(marker) ? 1 : 2),
+        ) || movedWithheldCitations(selection, omitted)
       );
     };
     /** What the copy holds of the reply, as the one check reads it. */

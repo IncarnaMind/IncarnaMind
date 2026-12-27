@@ -118,6 +118,7 @@ import {
   tally,
   tallyCiting,
 } from "../proposals/placed";
+import { movedKeptWithheld, wallCitationFor } from "../proposals/withheldOrder";
 import {
   blockProposal,
   layout,
@@ -176,6 +177,13 @@ import {
 } from "./namedReadRich";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
+import {
+  alignOfCell,
+  applySentAlign,
+  delimiterRow,
+  pipeRow,
+  withAddedColumnAlign,
+} from "./tableAlign";
 import {
   cellPieces,
   cellText,
@@ -1308,7 +1316,6 @@ function namedTable(
   const rowLines: string[] = [];
   const rows: ReadRow[] = [];
   let merged = false;
-  let columns = 0;
   // A table, row or column this run takes out reads as gone, as the User sees it: its cells'
   // emptied names read as one left behind, and runs took it out again and again (#3958).
   if (takenOutBy(table, own)) return { text: "", rows, merged };
@@ -1318,6 +1325,7 @@ function namedTable(
     if ((adding !== null && !matchesOwnProposal(adding, own)) || takenOutBy(row, own)) continue;
     const cells: string[] = [];
     const read: ReadCell[] = [];
+    const rowAlign: TableAlign[] = [];
     for (const [cellIndex, cell] of row.toArray().entries()) {
       if (
         !(cell instanceof Y.XmlElement) ||
@@ -1326,6 +1334,7 @@ function namedTable(
       ) {
         continue;
       }
+      rowAlign.push(alignOfCell(cell));
       merged ||= Number(cell.getAttribute("colspan") ?? 1) > 1;
       merged ||= Number(cell.getAttribute("rowspan") ?? 1) > 1;
       const lines: string[] = [];
@@ -1354,9 +1363,8 @@ function namedTable(
       read.push({ index: cellIndex, shown: readWords(parts), at, names, parts });
     }
     if (cells.length === 0) continue;
-    if (rowLines.length === 0) columns = cells.length;
     rowLines.push(`| ${cells.join(" | ")} |`);
-    if (rowLines.length === 1) rowLines.push(`| ${Array(columns).fill("---").join(" | ")} |`);
+    if (rowLines.length === 1) rowLines.push(delimiterRow(rowAlign));
     rows.push({ index: rowIndex, cells: read });
   }
   return { text: rowLines.join("\n"), rows, merged };
@@ -2543,7 +2551,7 @@ function writeChanges(
       null,
       true,
       undefined,
-      undefined,
+      wallCitationFor(options.wallWriting),
       inlineReaderFor(options.wallWriting, inAnyTable),
     );
     if (!read.ok) throw new HeldParagraph(paragraph, read.reason === "busy" ? "busy" : "waiting");
@@ -2604,11 +2612,12 @@ function writeChanges(
     value: { waiting: 0, uncited: [], refused: [] },
     ...report,
   });
-  for (const { selection, name, text, fresh } of rewrites) {
+  for (const { selection, name, text, fresh, kept } of rewrites) {
     const written = proposeRewrite(selection, text, options.request, options.newId, fresh, {
       oneForOne: true,
     });
     if (refusalOf(written)) return refused({ ...written, at: name });
+    if (movedKeptWithheld(selection, kept)) return refused({ notPlaced: true, at: name });
     for (const attributes of written.droppedRepeats ?? []) {
       tally(placed, citationKey(attributes), -1);
     }
@@ -3453,13 +3462,6 @@ function cellWork(
   };
 }
 
-const delimiterOf = (align: TableAlign) =>
-  align === "center" ? ":---:" : align === "right" ? "---:" : align === "left" ? ":---" : "---";
-
-/** One row of cells as a pipe table's heading row, to make its cells' Blocks from. */
-const pipeRow = (texts: readonly string[], align: readonly TableAlign[] | null) =>
-  `| ${texts.join(" | ")} |\n| ${texts.map((_, at) => delimiterOf(align?.[at] ?? null)).join(" | ")} |`;
-
 /**
  * A cell moved to a new place as one change with its old place's removal: its words and all they
  * hold as they were, its paragraphs with ids of their own. With `own`, the run's requests, it is
@@ -3748,9 +3750,10 @@ function writeTableRows(
         ...cells.map((text, column) => {
           const base = cellOf(like, column);
           const last = base ? null : cellOf(like, oldWidth - 1);
-          const look = base
-            ? lookOf(base, true)
-            : withNeighbourColwidth(lookOf(last, false), last, null);
+          const look = applySentAlign(
+            base ? lookOf(base, true) : withNeighbourColwidth(lookOf(last, false), last, null),
+            work.align?.[column],
+          );
           return makers.together([cellText(text, read.labels)], at === 0, look, name);
         }),
         ...Array.from({ length: Math.max(0, oldWidth - cells.length) }, () =>
@@ -3830,10 +3833,14 @@ function writeTableRows(
   // A new cell looks like its column's cells in the row nearest it, or, in a new column, like the
   // cell before it in its row.
   const lookAt = (row: number | null, place: number): CellLook => {
-    if (row === null) return lookOf(null, true);
     const column = plan.columns[place];
-    if (column?.old != null) return lookOf(cellAt(row, column.old), true);
-    return addedColumnLook(plan.columns, place, (col) => cellAt(row, col), lookOf);
+    const base =
+      row === null
+        ? lookOf(null, true)
+        : column?.old != null
+          ? lookOf(cellAt(row, column.old), true)
+          : addedColumnLook(plan.columns, place, (col) => cellAt(row, col), lookOf);
+    return withAddedColumnAlign(base, column, work.align);
   };
   const madeCell = (next: number, place: number, header: boolean, like: number | null) =>
     make(
