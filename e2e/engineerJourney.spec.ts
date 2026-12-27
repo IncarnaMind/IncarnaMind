@@ -461,10 +461,13 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         expect(docText).toContain("24.0 mm");
         expect(docXml).toContain('<w:pStyle w:val="Caption"/>');
         expect(docText).toContain("Table 1 — Pier Settlement Readings");
-        // Footnote and Citations in word/footnotes.xml.
-        expect(footnotesXml).toContain(FOOTNOTE_TEXT);
-        expect(footnotesXml).toContain(SPEC_NAME);
-        expect(footnotesXml).toContain(READINGS_NAME);
+        // Footnote and Citations in word/footnotes.xml (Add all inserts the footnote's Citation before its period).
+        const footnotesText = footnotesXml.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&");
+        expect(footnotesText).toContain(FOOTNOTE_TEXT.replace(/\.$/, ""));
+        expect(footnotesText).toContain(SPEC_NAME);
+        expect(footnotesText).toContain(STANDARD_NAME);
+        expect(footnotesText).toContain(READINGS_NAME);
+        expect(footnotesText).toContain(NOTES_NAME);
         // Comment on its words in word/comments.xml and anchored in word/document.xml.
         expect(docXml).toContain("<w:commentRangeStart");
         expect(commentsXml).toContain(COMMENT_TEXT);
