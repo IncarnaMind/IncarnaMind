@@ -35,6 +35,7 @@ export interface Manifest {
   }[];
   tags: string[];
   folders: string[];
+  folderItems: { id: string; name: string; parentId: string | null; keepInside: boolean }[];
   deleted: { kind: string; id: string; name: string }[];
   linkedFolders: { id: string; path: string; status: string }[];
   settings: Record<string, unknown>;
@@ -43,6 +44,7 @@ export interface Manifest {
     mindId: string;
     transcriptLines: number;
     transcriptState: string | null;
+    transcriptText: string | null;
     audioKept: boolean;
     recordedMs: number;
     speakers: Record<string, string>;
@@ -56,7 +58,7 @@ export interface Manifest {
   }[];
   skills: string[];
   canvases: string[];
-  annotations: { documentId: string; quote: string; note: string | null }[];
+  annotations: { documentId: string; colour: string; quote: string; note: string | null }[];
   fileChecks: {
     documentId: string;
     contentHash: string;
@@ -145,15 +147,36 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         });
       }
       const canvases = (await core.listCanvases()).map((canvas) => canvas.title);
-      const annotations: { documentId: string; quote: string; note: string | null }[] = [];
+      const annotations: {
+        documentId: string;
+        colour: string;
+        quote: string;
+        note: string | null;
+      }[] = [];
       for (const document of documents) {
         for (const annotation of await core.listAnnotations(document.id)) {
           annotations.push({
             documentId: document.id,
+            colour: annotation.colour,
             quote: annotation.quote,
             note: annotation.note ?? null,
           });
         }
+      }
+      const meetingTexts: Record<string, string | null> = {};
+      for (const meeting of meetings) {
+        const transcriptId = meeting.transcript?.documentId;
+        if (!transcriptId) {
+          meetingTexts[meeting.id] = null;
+          continue;
+        }
+        const read = await core.readDocumentText(transcriptId).catch(() => null);
+        meetingTexts[meeting.id] = read
+          ? read.pages
+              .map((page) => page.text)
+              .join("\n")
+              .trim()
+          : null;
       }
       const states = await core.checkStates(
         documents.map((document) => ({ kind: "file" as const, documentId: document.id })),
@@ -184,6 +207,7 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         settings,
         groups: library.groups,
         meetings,
+        meetingTexts,
         conversations: turns,
         canvases,
         annotations,
@@ -224,6 +248,21 @@ export async function takeManifest(window: Page): Promise<Manifest> {
       .sort((a, b) => a.id.localeCompare(b.id)),
     tags: raw.tags.map((tag) => tag.name).sort(),
     folders: (raw.groups as { name: string }[]).map((group) => group.name).sort(),
+    folderItems: (
+      raw.groups as {
+        id: string;
+        name: string;
+        parentId?: string | null;
+        keepInside?: boolean;
+      }[]
+    )
+      .map((group) => ({
+        id: group.id,
+        name: group.name,
+        parentId: group.parentId ?? null,
+        keepInside: Boolean(group.keepInside),
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
     deleted: raw.deleted
       .map((item) => ({ kind: item.kind, id: item.id, name: item.name }))
       .sort((a, b) => a.id.localeCompare(b.id)),
@@ -245,18 +284,21 @@ export async function takeManifest(window: Page): Promise<Manifest> {
           mindId: meeting.mindId,
           transcriptLines: meeting.transcript?.lines ?? 0,
           transcriptState: meeting.transcript?.state ?? null,
+          transcriptText: raw.meetingTexts[meeting.id] ?? null,
           audioKept: meeting.audio.kept,
           recordedMs: meeting.recordedMs,
           speakers,
         };
       })
       .sort((a, b) => a.id.localeCompare(b.id)),
-    conversations: raw.conversations.sort((a, b) => a.mindId.localeCompare(b.mindId)),
+    conversations: raw.conversations.sort((a, b) =>
+      `${a.mindId}:${a.conversationId}`.localeCompare(`${b.mindId}:${b.conversationId}`),
+    ),
     skills: [],
     canvases: raw.canvases.sort(),
     annotations: raw.annotations.sort((a, b) =>
-      `${a.documentId}:${a.quote}:${a.note ?? ""}`.localeCompare(
-        `${b.documentId}:${b.quote}:${b.note ?? ""}`,
+      `${a.documentId}:${a.colour}:${a.quote}:${a.note ?? ""}`.localeCompare(
+        `${b.documentId}:${b.colour}:${b.quote}:${b.note ?? ""}`,
       ),
     ),
     fileChecks: raw.fileChecks
