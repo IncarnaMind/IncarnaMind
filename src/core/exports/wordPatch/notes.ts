@@ -58,7 +58,7 @@ export interface NotesPatchInput {
   /** A note's text now. */
   tokensOf(content: readonly NodeJSON[]): Token[];
   /** What the native writer writes inside a note: a Citation as its source. */
-  special(inline: Inline): string;
+  special(inline: Inline, around?: { before: string; after: string }): string;
   /** A new hyperlink's relationship, in the notes part. */
   link(kind: NoteKind, href: string): string;
   linkStyle: string | null;
@@ -263,7 +263,8 @@ function noteXml(
       text: part.text,
       parents,
       places: part.places,
-      special: (inline) => rescoped(input.special(inline), WRITER_NAMESPACES, scope),
+      special: (inline, around) =>
+        rescoped(input.special(inline, around), WRITER_NAMESPACES, scope),
       hrefOf: part.hrefOf,
       newLink: (href) =>
         href.startsWith("#")

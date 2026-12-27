@@ -63,6 +63,7 @@ import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
 import { useLineBackOnRedo } from "./lineBackOnRedo";
+import { useLiveTurnWaiting } from "./liveWaiting";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
 import { NoteAskStarters } from "./NoteAskStarters";
@@ -503,20 +504,24 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     pairingId,
   });
   useRestorePreflightDraft(mindId, storedPreflightTurn, conversationId);
-  const line = lineAsk ? (
-    <NoteAskPill
-      ask={lineAsk}
-      mindId={mindId}
-      editor={editor}
-      turn={cachedTurns?.find((each) => each.id === lineAsk.turnId)}
-      onOpen={() => {
-        // The pressed line goes as the conversation opens: the keyboard goes to the input.
-        focusNoteAsk(mindId);
-        if (upward) toggle();
-        else openColumnAt(lineAsk.turnId);
-      }}
-    />
-  ) : null;
+  const lineTurn = cachedTurns?.find((each) => each.id === lineAsk?.turnId);
+  const liveWaiting = useLiveTurnWaiting(lineAsk, mindId, editor, lineTurn);
+  const line =
+    lineAsk && !liveWaiting.allDecided ? (
+      <NoteAskPill
+        ask={lineAsk}
+        mindId={mindId}
+        editor={editor}
+        turn={lineTurn}
+        liveWaiting={liveWaiting}
+        onOpen={() => {
+          // The pressed line goes as the conversation opens: the keyboard goes to the input.
+          focusNoteAsk(mindId);
+          if (upward) toggle();
+          else openColumnAt(lineAsk.turnId);
+        }}
+      />
+    ) : null;
   const shownLine =
     shownOpen &&
     !isPreflightFailure &&

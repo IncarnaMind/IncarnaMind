@@ -269,7 +269,9 @@ export function resolveNoteAskLine({
     (lastRanTurn.outcome === "failed" ||
       (lastRanTurn.outcome === "stopped" &&
         lastRanTurn.problem === "app-closed" &&
-        lastRanTurn.changedCount === 0))
+        lastRanTurn.changedCount === 0) ||
+      (lastRanTurn.outcome === "landed" &&
+        (lastRanTurn.noteChanges ?? []).some((each) => each.waiting > 0)))
       ? lastRanTurn
       : undefined;
   const storedFoldedFailure = storedFoldedTurn

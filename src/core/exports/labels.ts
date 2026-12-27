@@ -52,6 +52,8 @@ export interface ExportLabels {
   figureCluster(note: boolean): [before: string, after: string];
   /** A table of contents' heading: "Contents", "目录". */
   contents: string;
+  /** The export's language, for inline footnote citation punctuation. */
+  language?: Language;
 }
 
 /** How a calculated figure was worked out: its formula in words, or the saved Analysis it came from. */
@@ -89,6 +91,7 @@ export function exportLabels(language: Language): ExportLabels {
       : t("export.comment.sentence.quoted", { ...words, quote });
   };
   return {
+    language,
     question: t("export.question"),
     contents: t("export.contents"),
     notes: t("export.html.notes"),
