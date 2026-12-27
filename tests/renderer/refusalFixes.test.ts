@@ -32,10 +32,17 @@ const mocks = vi.hoisted(() => ({
   planMindCheck: vi.fn(),
   planContradictionCheck: vi.fn(),
   getSettings: vi.fn(),
+  getLayout: vi.fn(),
+  listeners: new Map<string, Set<(payload: unknown) => void>>(),
 }));
 
 const bridge = {
-  on: () => () => undefined,
+  on: (event: string, listener: (payload: unknown) => void) => {
+    const set = mocks.listeners.get(event) ?? new Set();
+    set.add(listener);
+    mocks.listeners.set(event, set);
+    return () => set.delete(listener);
+  },
   selectNoteConversation: (...args: unknown[]) => mocks.selectNoteConversation(...args),
   cancelCheck: (...args: unknown[]) => mocks.cancelCheck(...args),
   getCheckDecision: (...args: unknown[]) => mocks.getCheckDecision(...args),
@@ -60,6 +67,7 @@ const bridge = {
   planMindCheck: (...args: unknown[]) => mocks.planMindCheck(...args),
   planContradictionCheck: (...args: unknown[]) => mocks.planContradictionCheck(...args),
   getSettings: (...args: unknown[]) => mocks.getSettings(...args),
+  getLayout: (...args: unknown[]) => mocks.getLayout(...args),
 };
 
 const filesBridge = {
@@ -98,6 +106,7 @@ const { stopInNote } = await import("../../src/renderer/src/ownAiInNote");
 const { useCalendars } = await import("../../src/renderer/src/calendars");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
+const { followLayout } = await import("../../src/renderer/src/layoutSlice");
 
 function makeSnapshot(names: string[]): LibrarySnapshot {
   return {
@@ -277,5 +286,39 @@ describe("refusals audit fixes", () => {
     } finally {
       openMind.mockRestore();
     }
+  });
+
+  test("followLayout retries a failed getLayout on layout.changed and applies it when core recovers", async () => {
+    vi.useFakeTimers();
+    const applied: unknown[] = [];
+    const reported: unknown[] = [];
+    const recovered = {
+      groups: [{ id: "g1", tabs: [], activeTabId: null }],
+      focusedGroupId: "g1",
+      sidebarHidden: false,
+      sidebarWidth: 260,
+      assistant: { open: false, width: 320, height: 240, side: "right" },
+    };
+    mocks.getLayout
+      .mockRejectedValueOnce(new Error("SQLITE_FULL: database or disk is full"))
+      .mockResolvedValueOnce(recovered);
+
+    const before = new Set(mocks.listeners.get("layout.changed") ?? []);
+    followLayout(
+      (patch) => applied.push(patch),
+      (err) => reported.push(err),
+    );
+    const added = [...(mocks.listeners.get("layout.changed") ?? [])].filter(
+      (listener) => !before.has(listener),
+    );
+    expect(added).toHaveLength(1);
+    added[0]?.({ windowId: "main" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reported).toHaveLength(1);
+    expect(applied).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mocks.getLayout).toHaveBeenCalledTimes(2);
+    expect(applied).toEqual([{ layout: recovered, optimisticSourceBeside: null }]);
   });
 });

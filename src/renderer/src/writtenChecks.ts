@@ -2,6 +2,7 @@ import { hydrateOwnAiChecks, installAskedAgent, ownAiHydrationWatermark } from "
 import { heardCheckRunning, hydrateRunningChecks } from "./checks";
 import { core } from "./core";
 import { installEarlyChecks } from "./earlyChecks";
+import { logCaught } from "./errorLog";
 import { installFilesClearNotice } from "./filesClearNotice";
 import { installKeptPlanLimits } from "./keptPlanLimits";
 
@@ -22,5 +23,5 @@ export function installWrittenChecks(): void {
       hydrateRunningChecks(builtIn);
       hydrateOwnAiChecks(ownAi, since);
     })
-    .catch(() => undefined);
+    .catch(logCaught);
 }

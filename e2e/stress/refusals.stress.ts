@@ -721,6 +721,7 @@ class RefusalWalk {
   private currentRefused: RefusedCall[] = [];
   private lastSavedNotes: Record<string, string> | null = null;
   private restartCount = 0;
+  private hadSaveRefusal = false;
 
   constructor(
     private readonly places: Places,
@@ -1204,7 +1205,7 @@ class RefusalWalk {
       // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
       const retriedVisibleProblem =
         afterProblems.length > 0 &&
-        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|version-row|checks-added-check|choice-menu|notes-export-start)\b/i.test(
+        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|version-row|checks-added-check|choice-menu|notes-export-start|meeting-sheet-screen|agent-disconnect)\b/i.test(
           step.key ?? "",
         ) ||
           /^(?:Try again|重试)$/i.test(step.name ?? "") ||
@@ -1219,6 +1220,20 @@ class RefusalWalk {
           ([id, shown]) => savedNow[id] === undefined || savedNow[id] === shown,
         );
       }
+      // A background backoff retry of `applyMindUpdate` from an earlier edit deliberately does not
+      // re-pop a notice the User (or harness) already dismissed until a new edit fails.
+      const backgroundSaveRetry =
+        added.length === 0 &&
+        userRefused.every((r) => r.method === "applyMindUpdate") &&
+        this.hadSaveRefusal &&
+        outcome.typedInNote === undefined &&
+        step.kind !== "erase" &&
+        step.kind !== "undo" &&
+        step.kind !== "key" &&
+        !/(?:undo|redo|put-in-note|apply|accept|reject|claim|toolbar|editor|format|insert)/i.test(
+          step.key ?? "",
+        );
+      if (userRefused.some((r) => r.method === "applyMindUpdate")) this.hadSaveRefusal = true;
       // An "after" refusal on connectCalendar or resumeMeeting ran the real action and switched the UI to connected/live.
       const afterTransitioned =
         userRefused.every(
@@ -1232,6 +1247,7 @@ class RefusalWalk {
         added.length > 0 ||
         retriedVisibleProblem ||
         mindAlreadySynced ||
+        backgroundSaveRetry ||
         afterTransitioned ||
         (hasUnsaved && userRefused.some((r) => r.method === "applyMindUpdate")) ||
         (questionCameBack(now) && afterProblems.length > 0);
@@ -1310,7 +1326,7 @@ class RefusalWalk {
         // InlineName closes on Enter and keeps the refused draft so reopening rename (F2) restores it.
         const isInlineRename =
           step.enter &&
-          /(?:sidebar-conversation|sidebar-folder|tab-rename|version-rename|rename)/.test(
+          /(?:sidebar-conversation|sidebar-folder|home-folder-card|tab-rename|version-rename|rename)/.test(
             outcome.typedInField.fieldKey,
           );
         if (!still && isInlineRename) {

@@ -184,6 +184,7 @@ function open(tabId: string, mindId: string): Kept {
         return;
       }
       // Once open, save failures show one notice until a later send lands (`onRecovered`).
+      clearSaveNotice();
       clearNotice = showMindSaveNotice(error);
     },
     { onRecovered: clearSaveNotice },

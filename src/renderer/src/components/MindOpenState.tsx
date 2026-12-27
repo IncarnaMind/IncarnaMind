@@ -45,6 +45,7 @@ export function useMindDocument(
         setOpenError(error);
         return;
       }
+      clearSaveNotice();
       clearNotice = showMindSaveNotice(error);
     };
     if (tabId) return holdTabCopy(tabId, mindId, onOpened, failed);

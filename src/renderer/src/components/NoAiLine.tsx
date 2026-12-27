@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AgentSettings } from "../../../core/api";
 import { decideNoneNotice, type NoneNoticeDecision } from "../askNoneNotice";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { ProblemLine } from "./ProblemLine";
@@ -44,7 +45,8 @@ export function useNoAiDecision(active: boolean): NoneNoticeDecision | null {
         .then((next) => {
           if (current) setAgents(next);
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          logCaught(error);
           if (current) setAgents(null);
         });
     };

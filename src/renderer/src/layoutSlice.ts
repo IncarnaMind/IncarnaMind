@@ -11,6 +11,7 @@ import { revealExistingTab } from "../../shared/layoutReveal";
 import { isSourceBeside, predictSourceBeside } from "../../shared/sidebarFold";
 import { core } from "./core";
 import { groupsMergedAt } from "./groupWidths";
+import { createLibraryRefresh } from "./libraryRefresh";
 import { mergedWhenFolded } from "./stripEnds";
 
 /*
@@ -260,23 +261,26 @@ export function createLayoutSlice(
 
 /** Follows the core's word on this window's layout, e.g. when a deleted Mind's tab closes. */
 export function followLayout(set: Set, report: (error: unknown) => void): void {
+  let asked = { placings, sidebarChanges, layoutChanges };
+  const sync = createLibraryRefresh(
+    () => core.getLayout(WINDOW_ID),
+    (layout) => {
+      if (
+        placings === asked.placings &&
+        sidebarChanges === asked.sidebarChanges &&
+        layoutChanges === asked.layoutChanges &&
+        latestDocumentOpen.size === 0
+      )
+        set({ layout, optimisticSourceBeside: null });
+    },
+  );
   core.on("layout.changed", ({ windowId }) => {
     if (windowId !== WINDOW_ID) return;
     // The event can reach the window after the answers to placings already shown, so the layout
     // is read afresh. It is applied only if no placing of the assistant started after the event:
     // that placing is shown already, and its own answer brings the core's word.
-    const asked = placings;
-    const askedSidebar = sidebarChanges;
-    const seenChange = layoutChanges;
-    core.getLayout(WINDOW_ID).then((layout) => {
-      if (
-        placings === asked &&
-        sidebarChanges === askedSidebar &&
-        layoutChanges === seenChange &&
-        latestDocumentOpen.size === 0
-      )
-        set({ layout, optimisticSourceBeside: null });
-    }, report);
+    asked = { placings, sidebarChanges, layoutChanges };
+    void sync.refresh().catch(report);
   });
 }
 
@@ -358,31 +362,19 @@ export function frontTabOfMind(
   accepts?: (tab: LayoutTab) => boolean,
 ): LayoutTab | null {
   if (!layout) return null;
-  const focused = focusedGroupOf(layout);
-  const shown = [focused, ...visibleGroupsOf(layout, merged).filter((group) => group !== focused)];
   return (
-    shown
-      .map((group) => activeTabOf(group))
-      .find(
-        (tab) =>
-          tab?.item.kind === "mind" && tab.item.mindId === mindId && (accepts?.(tab) ?? true),
-      ) ?? null
+    tabsOnScreenOf(layout, merged).find(
+      (tab) => tab?.item.kind === "mind" && tab.item.mindId === mindId && (accepts?.(tab) ?? true),
+    ) ?? null
   );
 }
 
 /** Whether a group shows this, in its front tab. */
 export function isShown(layout: WindowLayout | null, item: TabItem, merged = false): boolean {
   if (!layout) return false;
-  return visibleGroupsOf(layout, merged).some((group) => {
-    const tab = activeTabOf(group)?.item;
-    if (!tab || tab.kind !== item.kind) return false;
-    if (tab.kind === "mind") return item.kind === "mind" && tab.mindId === item.mindId;
-    if (tab.kind === "document") {
-      return item.kind === "document" && tab.documentId === item.documentId;
-    }
-    if (tab.kind === "canvas") return item.kind === "canvas" && tab.canvasId === item.canvasId;
-    return true;
-  });
+  return visibleGroupsOf(layout, merged).some((group) =>
+    sameTabItem(activeTabOf(group)?.item ?? null, item),
+  );
 }
 
 /** Where a tab is: its group, and that group's place from the left. */

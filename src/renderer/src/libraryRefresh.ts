@@ -21,9 +21,9 @@ export function librarySnapshotState(
  * for any superseding read, `invalidate()` drops a stale in-flight read and reports whether one
  * was dropped, and a failed read is retried after a growing rest until a read lands.
  */
-export function createLibraryRefresh(
-  read: () => Promise<LibrarySnapshot>,
-  apply: (library: LibrarySnapshot) => void,
+export function createLibraryRefresh<T = LibrarySnapshot>(
+  read: () => Promise<T>,
+  apply: (value: T) => void,
 ) {
   let ticket = 0;
   let active: { ticket: number; done: Promise<void> } | null = null;
