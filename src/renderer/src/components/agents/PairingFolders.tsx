@@ -6,7 +6,7 @@ import {
   NOT_IN_A_FOLDER_ID,
 } from "../../../../core/api";
 import { unitsOf } from "../../../../shared/i18n/join";
-import { choiceOfAll, sharedInside } from "../../agentFolders";
+import { choiceOfAll, leftOutOfAll, sharedInside } from "../../agentFolders";
 import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
@@ -57,6 +57,7 @@ export function usePairingFolders(
     ...(chosen.includes(NOT_IN_A_FOLDER_ID) ? [t("library.unsorted")] : []),
   ];
   const inside = all ? [] : sharedInside(folders, chosen);
+  const leftOut = leftOutOfAll(folders);
   const insideNames = folders
     .filter((folder) => inside.includes(folder.id))
     .map((folder) => folder.name);
@@ -75,6 +76,7 @@ export function usePairingFolders(
   return {
     chosen,
     all,
+    leftOut,
     rows,
     names,
     insideNames,
@@ -85,13 +87,20 @@ export function usePairingFolders(
   };
 }
 
+const READS_ALL = {
+  none: "agents.pairing.readsAll",
+  walled: "agents.pairing.readsAll.walled",
+} as const;
+
 /** What this pairing or switched-on program reads, plus any Folders shared inside them (#3394). */
 export function PairingReadsLines({
   all,
+  leftOut = "none",
   names,
   insideNames,
 }: {
   all: boolean;
+  leftOut?: "none" | "walled";
   names: readonly string[];
   insideNames: readonly string[];
 }) {
@@ -100,7 +109,7 @@ export function PairingReadsLines({
   return (
     <>
       <span data-testid="agent-pairing-reads" className="block">
-        {all ? t("agents.pairing.readsAll") : readsLine(names, t, language)}
+        {all ? t(READS_ALL[leftOut]) : readsLine(names, t, language)}
       </span>
       {insideNames.length > 0 && (
         <span data-testid="agent-pairing-inside" className="block">
@@ -174,7 +183,12 @@ export function ProgramFoldersControl({
     <div className="ps-11">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1 text-small leading-[18px] text-ink-meta">
-          <PairingReadsLines all={state.all} names={state.names} insideNames={state.insideNames} />
+          <PairingReadsLines
+            all={state.all}
+            leftOut={state.leftOut}
+            names={state.names}
+            insideNames={state.insideNames}
+          />
         </div>
         <PairingFoldersButton open={open} onToggle={() => setOpen((was) => !was)} />
       </div>
