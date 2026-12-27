@@ -13,6 +13,7 @@ import { translateNow } from "./i18n";
 import { currentMindIdOf, currentTabOf } from "./layoutSlice";
 import { fillHeldInEditor, undoFillInEditor } from "./meetingFillSteps";
 import { createMicSwitchTracker } from "./meetingMicSwitch";
+import { openWherePressed, placeOf } from "./openWherePressed";
 import { useRequests } from "./requests";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
@@ -156,23 +157,6 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
       meetings: [meeting, ...state.meetings.filter((each) => each.id !== meeting.id)],
       ...(meeting.status !== "ready" ? stopStarting(meeting.id)(state) : {}),
     }));
-  const placeOf = (layout: AppState["layout"]) =>
-    layout ? { groupId: layout.focusedGroupId, tabId: currentTabOf(layout)?.id ?? null } : null;
-  const openInGroup = (id: string, place: ReturnType<typeof placeOf>) => {
-    const { layout, changeLayout } = useAppStore.getState();
-    const group = layout?.groups.find((each) => each.id === place?.groupId);
-    const moved =
-      place !== null &&
-      (layout?.focusedGroupId !== place.groupId || group?.activeTabId !== place.tabId);
-    if (moved && useAppStore.getState().bodyToFocus === id) {
-      useAppStore.setState({ bodyToFocus: null });
-    }
-    return changeLayout({
-      type: "open",
-      item: { kind: "mind", mindId: id },
-      where: group ? { in: "group", groupId: group.id } : { in: "group" },
-    });
-  };
 
   // Asked for twice quickly, a memo is made once.
   let makingMemo = false;
@@ -200,7 +184,7 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
       useAppStore.setState({ bodyToFocus: memo.mindId });
       if (!emptyInFront) {
         await preloadAgentsToAsk(memo.mindId, undefined, AGENT_WAIT_MS);
-        await openInGroup(memo.mindId, place);
+        await openWherePressed(memo.mindId, place);
       }
     } catch (error) {
       useAppStore.getState().reportError(error);
@@ -246,7 +230,10 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
         );
         created = meeting.id;
         putMeeting(meeting);
-        await startMade(meeting, mindId ? undefined : () => openInGroup(meeting.mindId, place));
+        await startMade(
+          meeting,
+          mindId ? undefined : () => openWherePressed(meeting.mindId, place),
+        );
       } catch (error) {
         useAppStore.getState().reportError(error);
         if (created) set({ ...stopStarting(created)(get()), startToFocus: null });
