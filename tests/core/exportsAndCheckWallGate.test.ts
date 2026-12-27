@@ -1949,6 +1949,13 @@ describe("walled charts inside table cells, quotes and lists, and walled Analysi
               type: CITATION_NODE,
               attrs: openCite,
             }),
+            // The same after emoji, which take two UTF-16 units each
+            paragraph(
+              text(`${"🎉".repeat(60)} Done. The clause `),
+              wbTextNode(secret, secretText),
+              text(" is confirmed."),
+              { type: CITATION_NODE, attrs: openCite },
+            ),
             // Table cell (checked and unchecked) holding a walled workbook text figure
             {
               type: "table",
