@@ -39,7 +39,8 @@ export function InlineName({
   onCommit(name: string): unknown;
   onCancel(): void;
 }) {
-  const [draft, setDraft] = useState(() => (draftKey && refusedDraft(draftKey)) ?? value);
+  const [opened] = useState(() => (draftKey ? refusedDraft(draftKey, value) : undefined));
+  const [draft, setDraft] = useState(() => opened ?? value);
   const field = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   const edited = useRef(false);
@@ -54,12 +55,14 @@ export function InlineName({
     finished.current = true;
     const name = draft.trim();
     if (!save || (name === "" && !clearable) || name === value) {
-      if (draftKey) clearRefusedDraft(draftKey);
+      // A refusal that came after the field opened was never seen here.
+      if (draftKey && (!save || refusedDraft(draftKey, value) === opened))
+        clearRefusedDraft(draftKey);
       onCancel();
       return;
     }
     const work = Promise.resolve(onCommit(name));
-    void (draftKey ? keepRefusedDraft(draftKey, draft, work) : work).catch(
+    void (draftKey ? keepRefusedDraft(draftKey, draft, value, work) : work).catch(
       useAppStore.getState().reportError,
     );
   };

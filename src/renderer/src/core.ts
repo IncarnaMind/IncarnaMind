@@ -62,7 +62,7 @@ export const core: CoreBridge = original
         const existing = wrappedMethods.get(value);
         if (existing) return existing;
         const wrapped = (...args: unknown[]) => {
-          const event = window.event;
+          const event = globalThis.event;
           const asked = event?.isTrusted === true && userEvents.has(event.type);
           const result: unknown = Reflect.apply(value, target, args);
           if (!asked || !(result instanceof Promise)) return result;

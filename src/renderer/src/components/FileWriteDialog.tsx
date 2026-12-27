@@ -32,7 +32,8 @@ import { useModal } from "./useModal";
 export function FileWriteDialog() {
   const t = useT();
   const [queue, setQueue] = useState<FileWriteRequest[]>([]);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ requestId: string; words: string } | null>(null);
+  const resolved = useRef(new Set<string>());
 
   useEffect(() => {
     const add = (requests: readonly FileWriteRequest[]) =>
@@ -44,8 +45,9 @@ export function FileWriteDialog() {
       ]);
     const stopRequested = core.on("fileWrite.requested", (request) => add([request]));
     const stopResolved = core.on("fileWrite.resolved", ({ requestId }) => {
+      resolved.current.add(requestId);
       setQueue((current) => current.filter((request) => request.requestId !== requestId));
-      setProblem(null);
+      setFailed((current) => (current?.requestId === requestId ? null : current));
     });
     // Questions raised before this window was listening.
     core.listFileWriteRequests().then(add, () => undefined);
@@ -56,6 +58,7 @@ export function FileWriteDialog() {
   }, []);
 
   const request = queue[0];
+  const problem = failed && failed.requestId === request?.requestId ? failed.words : null;
   const decline = useRef<HTMLButtonElement>(null);
   const dialog = useModal(request !== undefined, { initialFocus: decline });
   // As in ConsentDialog: a second press never allows the next question unread (#5175).
@@ -67,13 +70,13 @@ export function FileWriteDialog() {
   // Closes at once, before the save goes on, so the focus is back where the save was asked from.
   const respond = async (accept: boolean) => {
     if (!request) return;
-    setProblem(null);
+    setFailed(null);
     setQueue((current) => current.filter((queued) => queued.requestId !== request.requestId));
     try {
       await core.respondToFileWrite(request.requestId, accept);
     } catch (failure) {
-      // The core ends the request on a No, kept or not.
-      if (!accept) {
+      // The core ends the request on a No, kept or not, and on a Yes it could keep.
+      if (!accept || resolved.current.has(request.requestId)) {
         useAppStore.getState().reportError(failure);
         return;
       }
@@ -81,19 +84,19 @@ export function FileWriteDialog() {
         request,
         ...current.filter((queued) => queued.requestId !== request.requestId),
       ]);
-      setProblem(errorMessage(failure, t));
+      setFailed({ requestId: request.requestId, words: errorMessage(failure, t) });
     }
   };
 
   const chooseAnother = async () => {
     if (!request) return;
-    setProblem(null);
+    setFailed(null);
     try {
       if (await chooseOutputLocation()) {
         setQueue((current) => current.filter((queued) => queued.requestId !== request.requestId));
       }
     } catch (failure) {
-      setProblem(errorMessage(failure, t));
+      setFailed({ requestId: request.requestId, words: errorMessage(failure, t) });
     }
   };
 
