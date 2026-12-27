@@ -217,6 +217,64 @@ function blockPageOf(element: Y.XmlElement, verification: Verification | null): 
   return null;
 }
 
+const ANY_MARKER_START = /^(?:\*\*|\*|†|‡|※)/u;
+
+export interface SectionMarkerIndex {
+  readonly order: ReadonlyMap<Y.XmlElement, number>;
+  readonly notes: readonly {
+    readonly order: number;
+    readonly page: number | null;
+    readonly slide: number | null;
+    readonly raw: string;
+    readonly shown: string;
+  }[];
+}
+
+function sectionMarkerIndexOf(
+  anchor: Y.XmlElement,
+  heading: Y.XmlElement | null,
+  verification: Verification | null,
+  cache: Map<Y.XmlElement | null, SectionMarkerIndex> | undefined,
+  omit?: OutsideWallOmit,
+  gate?: OutsideWallGate | null,
+): SectionMarkerIndex {
+  const hit = cache?.get(heading);
+  if (hit !== undefined) return hit;
+  let first: Y.XmlElement | null =
+    heading?.nextSibling instanceof Y.XmlElement ? heading.nextSibling : null;
+  if (!heading) {
+    let at: Y.XmlElement = anchor;
+    while (at.prevSibling instanceof Y.XmlElement) at = at.prevSibling;
+    first = at;
+  }
+  const order = new Map<Y.XmlElement, number>();
+  const notes: SectionMarkerIndex["notes"][number][] = [];
+  for (
+    let at: unknown = first, index = 0;
+    at instanceof Y.XmlElement;
+    at = at.nextSibling, index++
+  ) {
+    if (at.nodeName === "heading") break;
+    order.set(at, index);
+    if (at.nodeName !== "paragraph") continue;
+    const raw = plainWords(at, false).trim();
+    if (!raw || !ANY_MARKER_START.test(raw) || isHiddenBlock(at, omit, gate)) continue;
+    const shown = plainWords(at, true).trim();
+    if (shown) {
+      notes.push({
+        order: index,
+        page: blockPageOf(at, verification),
+        slide: slideNumberOf(at, verification),
+        raw,
+        shown,
+      });
+    }
+  }
+  const built: SectionMarkerIndex = { order, notes };
+  cache?.set(heading, built);
+  return built;
+}
+
 /** Inline footnote text and matching same-section/page asterisk or dagger notes for `line`. */
 export function notesForLine(
   line: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
@@ -224,6 +282,7 @@ export function notesForLine(
   tableNote: string | undefined,
   verification: Verification | null,
   headings?: Map<Y.XmlElement, Y.XmlElement | null>,
+  markerNotes?: Map<Y.XmlElement | null, SectionMarkerIndex>,
   omit?: OutsideWallOmit,
   gate?: OutsideWallGate | null,
 ): string | undefined {
@@ -247,22 +306,17 @@ export function notesForLine(
     const block = outsideTable(line.element);
     const anchor = outerListOf(block) ?? block;
     const heading = enclosingHeadingOf(anchor, headings);
-    const anchorPage = heading === null ? blockPageOf(anchor, verification) : null;
+    const anchorPage = blockPageOf(anchor, verification);
     const anchorSlide = slideNumberOf(anchor, verification);
-    for (let next = anchor.nextSibling; next instanceof Y.XmlElement; next = next.nextSibling) {
-      if (next.nodeName === "heading") break;
-      if (anchorSlide !== null && slideNumberOf(next, verification) !== anchorSlide) break;
-      if (anchorPage !== null) {
-        const nextPage = blockPageOf(next, verification);
-        if (nextPage !== null && nextPage !== anchorPage) break;
-      }
-      if (next.nodeName !== "paragraph") continue;
-      const raw = plainWords(next, false).trim();
-      if (!raw || !markers.some((marker) => startsWithMarker(raw, marker))) continue;
-      if (isHiddenBlock(next, omit, gate)) continue;
-      const shown = plainWords(next, true).trim();
-      if (shown && !tableNote?.includes(shown) && !collected.includes(shown)) {
-        collected.push(shown);
+    const index = sectionMarkerIndexOf(anchor, heading, verification, markerNotes, omit, gate);
+    const anchorOrder = index.order.get(anchor) ?? -1;
+    for (const note of index.notes) {
+      if (note.order <= anchorOrder) continue;
+      if (anchorSlide !== null && note.slide !== anchorSlide) continue;
+      if (anchorPage !== null && note.page !== null && note.page !== anchorPage) continue;
+      if (!markers.some((marker) => startsWithMarker(note.raw, marker))) continue;
+      if (!tableNote?.includes(note.shown) && !collected.includes(note.shown)) {
+        collected.push(note.shown);
       }
     }
   }

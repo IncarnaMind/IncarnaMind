@@ -84,11 +84,17 @@ function lastNonEmptyParagraph(node: Y.XmlElement): Y.XmlElement | null {
   for (let i = children.length - 1; i >= 0; i--) {
     const child = children[i];
     if (!(child instanceof Y.XmlElement)) continue;
-    if (child.nodeName === "paragraph" && plainWords(child, false).trim() !== "") return child;
-    if (LIST_ITEMS.has(child.nodeName)) {
+    if (child.nodeName === PAGE_BREAK_NODE) continue;
+    if (child.nodeName === "paragraph") {
+      if (plainWords(child, false).trim() !== "") return child;
+      continue;
+    }
+    if (LIST_ITEMS.has(child.nodeName) || LIST_NODES.has(child.nodeName)) {
       const nested = lastNonEmptyParagraph(child);
       if (nested) return nested;
+      return null;
     }
+    return null;
   }
   return null;
 }
@@ -142,7 +148,10 @@ export function previousSentenceOf(
       const rawFrom = read.at(earlier.from);
       const rawTo = read.at(earlier.to);
       if (isHiddenSpan(line.element, rawFrom, rawTo, omit, gate)) return undefined;
-      const text = clipLabel(read.text.slice(earlier.from, earlier.to), MAX_BEFORE);
+      const text = clipLabel(
+        read.text.slice(earlier.from, earlier.to).replaceAll("\uFFFC", ""),
+        MAX_BEFORE,
+      );
       return text || undefined;
     }
   }
@@ -157,7 +166,10 @@ export function previousSentenceOf(
     const rawFrom = read.at(last.from);
     const rawTo = read.at(last.to);
     if (isHiddenSpan(prev, rawFrom, rawTo, omit, gate)) return undefined;
-    const text = clipLabel(read.text.slice(last.from, last.to), MAX_BEFORE);
+    const text = clipLabel(
+      read.text.slice(last.from, last.to).replaceAll("\uFFFC", ""),
+      MAX_BEFORE,
+    );
     return text || undefined;
   }
   if (isHiddenBlock(prev, omit, gate)) return undefined;

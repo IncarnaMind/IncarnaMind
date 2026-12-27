@@ -80,6 +80,7 @@
         {
           "n": 4,
           "text": "A ticket costs twelve dollars.",
+          "before": "The last ferry leaves at half past two.",
           "passages": [
             "P1",
             "P2"
@@ -619,6 +620,7 @@
         {
           "n": 14,
           "text": "潮位站建于1953年。",
+          "before": "小潮的潮差约为一米。",
           "passages": [
             "P1",
             "P2",

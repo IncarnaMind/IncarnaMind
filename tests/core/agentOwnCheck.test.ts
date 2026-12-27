@@ -457,7 +457,7 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     });
 
     const again = await task(agent, mindId);
-    expect(again.sentences).toEqual([{ n: 1, text: SPRING_RANGE }]);
+    expect(again.sentences).toEqual([{ n: 1, text: SPRING_RANGE, before: SPRING }]);
     structured<Reported>(
       await report(agent, mindId, again.task, [{ n: 1, verdict: "supported", cites: [largest] }]),
     );

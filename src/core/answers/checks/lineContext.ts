@@ -3,7 +3,7 @@ import { takesOnlyAt } from "../../../shared/cellLists";
 import type { Verification } from "../../../shared/verification";
 import { numbersOfBlock } from "./citedNumbers";
 import { type SectionOpening, sectionOpeningOf } from "./contextFlow";
-import { notesForLine, tableNoteUnder } from "./contextNotes";
+import { notesForLine, type SectionMarkerIndex, tableNoteUnder } from "./contextNotes";
 import {
   givenLayouts,
   outsideTable,
@@ -49,12 +49,14 @@ interface ExtrasCache {
   tableNotes: Map<Y.XmlElement, string>;
   sectionOpenings: Map<Y.XmlElement | null, SectionOpening | null>;
   headings: Map<Y.XmlElement, Y.XmlElement | null>;
+  markerNotes: Map<Y.XmlElement | null, SectionMarkerIndex>;
 }
 
 const newExtrasCache = (): ExtrasCache => ({
   tableNotes: new Map(),
   sectionOpenings: new Map(),
   headings: new Map(),
+  markerNotes: new Map(),
 });
 
 const figuresByTable = new WeakMap<TableCache, Map<string, boolean>>();
@@ -125,7 +127,16 @@ export function contextReader(
         : undefined;
     const notes =
       !perCellWorkbook && !verification?.sheets
-        ? notesForLine(line, row || null, tableNote, verification, extras.headings, omit, gate)
+        ? notesForLine(
+            line,
+            row || null,
+            tableNote,
+            verification,
+            extras.headings,
+            extras.markerNotes,
+            omit,
+            gate,
+          )
         : undefined;
     const sectionOpening =
       !perCellWorkbook && !verification?.sheets

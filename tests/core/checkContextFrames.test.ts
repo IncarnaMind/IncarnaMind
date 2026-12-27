@@ -497,6 +497,7 @@ describe("outside check context frames (M-G, M-D, M-B, W-A, M-A)", () => {
         title: randomUUID(),
         open: randomUUID(),
         leftOut: randomUUID(),
+        leftOutTable: randomUUID(),
         walled: randomUUID(),
       };
       writeMind(mindClient, [
@@ -516,6 +517,27 @@ describe("outside check context frames (M-G, M-D, M-B, W-A, M-A)", () => {
           content: [{ type: "text", text: "Confidential partner rebate stood at 3.5." }],
         },
         {
+          type: "table",
+          attrs: { id: blockIds.leftOutTable, [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    { type: "paragraph", content: [{ type: "text", text: "Private fee" }] },
+                  ],
+                },
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "2" }] }],
+                },
+              ],
+            },
+          ],
+        },
+        {
           type: "paragraph",
           attrs: { id: blockIds.walled },
           content: [
@@ -531,10 +553,15 @@ describe("outside check context frames (M-G, M-D, M-B, W-A, M-A)", () => {
         if (!deckVerification) return;
         writeVerification(mindClient.doc.getMap(MIND_SETTINGS_FIELD), {
           ...deckVerification,
+          slides: {
+            ...deckVerification.slides,
+            "1": `${deckVerification.slides?.["1"] ?? ""}\n[middle left] Private fee | 2`,
+          },
           pages: {
             [blockIds.title]: 1,
             [blockIds.open]: 1,
             [blockIds.leftOut]: 1,
+            [blockIds.leftOutTable]: 1,
             [blockIds.walled]: 1,
           },
         });
@@ -555,6 +582,7 @@ describe("outside check context frames (M-G, M-D, M-B, W-A, M-A)", () => {
       expect(filteredS1).toContain("Enterprise bookings reached 24.0.");
       expect(filteredS1).toContain("Excludes renewals signed before October.");
       expect(filteredS1).not.toContain("Confidential partner rebate");
+      expect(filteredS1).not.toContain("Private fee");
       expect(filteredS1).not.toContain("Secret internal forecast");
     } finally {
       core.close();

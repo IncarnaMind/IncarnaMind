@@ -106,6 +106,7 @@ const structured = <T>(result: unknown): T => {
 interface DrawnSentence {
   n: number;
   text: string;
+  before?: string;
   passages?: string[];
 }
 
@@ -679,7 +680,9 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         );
         expect(reported1.marked).toBe(partialCount);
         expect(reported1.unreported).toEqual(skipped.map(({ n }) => n));
-        expect(reported1.sentences?.slice(0, skipped.length)).toEqual(skipped);
+        expect(
+          reported1.sentences?.slice(0, skipped.length).map(({ before: _before, ...rest }) => rest),
+        ).toEqual(skipped);
         expect(reported1.next).toContain(
           `IncarnaMind holds ${DEFAULT_CHECK_FIRST_DRAW + partialCount} results of this check`,
         );

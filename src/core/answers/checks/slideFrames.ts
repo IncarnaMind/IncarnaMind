@@ -76,42 +76,38 @@ export function slideLineContext(
 
 const normLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-function collectExcludedTableLines(table: Y.XmlElement, out: Set<string>): void {
-  for (const row of table.toArray()) {
-    if (!(row instanceof Y.XmlElement) || row.nodeName !== "tableRow") continue;
-    const cells: string[] = [];
-    for (const cell of row.toArray()) {
-      if (!(cell instanceof Y.XmlElement)) continue;
-      const text = normLine(plainWords(cell, false));
-      cells.push(text);
-      if (text) out.add(text);
-    }
-    const joined = normLine(cells.join(" | "));
-    if (joined) out.add(joined);
-  }
+interface SlideExclusions {
+  readonly lines: Set<string>;
+  readonly sentences: Set<string>;
 }
 
-function addBlockExcludedLines(block: Y.XmlElement, out: Set<string>): void {
+function tableRowLine(row: Y.XmlElement): string {
+  const cells: string[] = [];
+  for (const cell of row.toArray()) {
+    if (!(cell instanceof Y.XmlElement)) continue;
+    cells.push(normLine(plainWords(cell, false)));
+  }
+  return normLine(cells.join(" | "));
+}
+
+function addBlockExcludedLines(block: Y.XmlElement, out: SlideExclusions): void {
   if (block.nodeName === "table") {
-    collectExcludedTableLines(block, out);
+    for (const row of block.toArray()) {
+      if (!(row instanceof Y.XmlElement) || row.nodeName !== "tableRow") continue;
+      const joined = tableRowLine(row);
+      if (joined) out.lines.add(joined);
+    }
     return;
   }
   if (block.nodeName === "tableRow") {
-    const cells: string[] = [];
-    for (const cell of block.toArray()) {
-      if (!(cell instanceof Y.XmlElement)) continue;
-      const text = normLine(plainWords(cell, false));
-      cells.push(text);
-      if (text) out.add(text);
-    }
-    const joined = normLine(cells.join(" | "));
-    if (joined) out.add(joined);
+    const joined = tableRowLine(block);
+    if (joined) out.lines.add(joined);
     return;
   }
   const full = plainWords(block, false);
   for (const part of full.split("\n")) {
     const trimmed = normLine(part);
-    if (trimmed) out.add(trimmed);
+    if (trimmed) out.lines.add(trimmed);
   }
 }
 
@@ -121,15 +117,15 @@ function excludedLinesOnSlides(
   wanted: ReadonlySet<number>,
   omit?: OutsideWallOmit,
   gate?: OutsideWallGate | null,
-): Map<number, Set<string>> {
-  const bySlide = new Map<number, Set<string>>();
-  const add = (page: number): Set<string> => {
-    let set = bySlide.get(page);
-    if (!set) {
-      set = new Set<string>();
-      bySlide.set(page, set);
+): Map<number, SlideExclusions> {
+  const bySlide = new Map<number, SlideExclusions>();
+  const add = (page: number): SlideExclusions => {
+    let entry = bySlide.get(page);
+    if (!entry) {
+      entry = { lines: new Set(), sentences: new Set() };
+      bySlide.set(page, entry);
     }
-    return set;
+    return entry;
   };
   const visit = (node: Y.XmlElement) => {
     const page = slideNumberOf(node, verification);
@@ -164,21 +160,26 @@ function excludedLinesOnSlides(
       const page = slideNumberOf(sentence.element, verification);
       if (page === null || !wanted.has(page)) continue;
       if (walledDetailOfLine(sentence, activeGate) !== null) {
+        const target = add(page);
         const text = normLine(sentence.text);
-        if (text) add(page).add(text);
+        if (text) {
+          target.lines.add(text);
+          if (outsideTable(sentence.element).nodeName !== "table") target.sentences.add(text);
+        }
         const full = normLine(plainWords(sentence.element, false));
-        if (full && full === text) add(page).add(full);
+        if (full && full === text) target.lines.add(full);
       }
     }
   }
   return bySlide;
 }
 
-function stripLine(line: string, excluded: ReadonlySet<string>): string {
+function stripLine(line: string, excluded: SlideExclusions): string {
   const trimmed = normLine(line);
-  if (!trimmed || excluded.has(trimmed)) return "";
+  if (!trimmed || excluded.lines.has(trimmed)) return "";
+  if (excluded.sentences.size === 0) return trimmed;
   let rest = trimmed;
-  for (const each of excluded) {
+  for (const each of excluded.sentences) {
     if (each.length > 0 && rest.includes(each)) {
       rest = normLine(rest.replaceAll(each, " "));
       if (!rest) return "";
@@ -187,8 +188,8 @@ function stripLine(line: string, excluded: ReadonlySet<string>): string {
   return rest;
 }
 
-function filterSlideText(raw: string, excluded: ReadonlySet<string>): string {
-  if (excluded.size === 0) return raw;
+function filterSlideText(raw: string, excluded: SlideExclusions): string {
+  if (excluded.lines.size === 0 && excluded.sentences.size === 0) return raw;
   const rows = raw.split("\n");
   const out: string[] = [];
   let inNotes = false;
@@ -258,7 +259,10 @@ export function slidesForTask(
     const raw = verification.slides[String(page)];
     if (raw === undefined) continue;
     const excluded = excludedBySlide.get(page);
-    const text = excluded && excluded.size > 0 ? filterSlideText(raw, excluded) : raw;
+    const text =
+      excluded && (excluded.lines.size > 0 || excluded.sentences.size > 0)
+        ? filterSlideText(raw, excluded)
+        : raw;
     if (text) out[String(page)] = text;
   }
   return Object.keys(out).length > 0 ? out : undefined;

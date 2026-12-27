@@ -114,6 +114,7 @@
         {
           "n": 4,
           "text": "Buoy 7 went quiet.",
+          "before": "The longest day had calm seas.",
           "passages": [
             "P1",
             "P2",
@@ -468,6 +469,7 @@
         {
           "n": 7,
           "text": "The survey found a wreck.",
+          "before": "The survey closed with the last buoy.",
           "passages": [
             "P1",
             "P2",

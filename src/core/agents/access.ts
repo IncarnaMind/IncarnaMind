@@ -112,13 +112,22 @@ import { createCheckEntry } from "./access/checkEntry";
 import { createCheckedItem } from "./access/checkedItem";
 import { createCheckedNote } from "./access/checkedNote";
 import { createCheckFacts } from "./access/checkFacts";
-import { fitOptionalContext, frameParts, framesOf } from "./access/checkFrames";
+import {
+  aloneDrawnPart,
+  fitOptionalContext,
+  fitPendingOptional,
+  frameParts,
+  framesOf,
+  trimClaimedOptional,
+  trimEntriesOptional,
+} from "./access/checkFrames";
 import { createCheckRunState } from "./access/checkRunState";
 import { createCheckShare } from "./access/checkShare";
 import { createCheckSheets } from "./access/checkSheets";
 import { createCheckTargets } from "./access/checkTargets";
 import type {
   AgentCheckedNote,
+  AgentCheckFrame,
   AgentCheckPassage,
   AgentCheckSentence,
   AgentCheckTask,
@@ -2400,7 +2409,7 @@ export function createAgentAccess(
               }
             : peeked;
         }
-        const allPending = peeked.value.sentences;
+        const allPending = [...peeked.value.sentences];
         assertEditableMind(mindId);
         const { pageCap, isWorkbookPage } = pageCapFor(allPending);
         const { sheets, framingSheets, sheetFraming, frames, slides } = peeked.value;
@@ -2433,23 +2442,18 @@ export function createAgentAccess(
         const pagedSheets: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes"> = sentSheets
           ? { sheets: [], sheetsNext: Number.MAX_SAFE_INTEGER, sheetNotes }
           : {};
-        const tooLongIds: string[] = [];
-        for (const candidate of allPending.slice(0, pageCap)) {
-          const { id: _id, ...own } = candidate;
-          const ownFrames = framesOf([own], frameById);
-          const ok = resultFitsBound(
-            page({
-              task: provisionalTask,
-              ...frameParts(ownFrames, slides),
-              sentences: [own],
-              left: Number.MAX_SAFE_INTEGER,
-              how: RULES_GIVEN,
-              ...pagedSheets,
-            }),
+        const fitsConvAlone = (
+          candidate: AgentCheckSentence,
+          ownFrames: AgentCheckFrame[],
+          taskId: string,
+        ) =>
+          resultFitsBound(
+            page(aloneDrawnPart(taskId, candidate, ownFrames, slides, pagedSheets)),
             drawBound,
           );
-          if (!ok) tooLongIds.push(sentenceIdOf(candidate));
-        }
+        const tooLongIds = fitPendingOptional(allPending, pageCap, frameById, (item, ownFrames) =>
+          fitsConvAlone(item, ownFrames, provisionalTask),
+        ).flatMap((at) => (allPending[at] ? [sentenceIdOf(allPending[at])] : []));
         if (tooLongIds.length > 0) {
           if (conversation?.offer) {
             return { ok: true, value: { task: provisionalTask, sentences: [] } };
@@ -2593,12 +2597,13 @@ export function createAgentAccess(
         if (!conversation?.offer && (!sheets || sheets.length === 0)) {
           fallbackNonWorkbookTasks.add(claimedTask);
         }
-        const finalSentences: AgentCheckSentence[] = claimed.value.sentences.map((each) => {
-          const { id: _id, ...pub } = each;
-          return pub;
-        });
+        const { sentences: finalSentences, frameParts: finalFrameParts } = trimClaimedOptional(
+          claimed.value.sentences,
+          claimed.value.frames,
+          claimed.value.slides,
+          (item, ownFrames) => fitsConvAlone(item, ownFrames, claimedTask),
+        );
         const finalIds = claimed.value.sentences.map(sentenceIdOf);
-        const finalFrameParts = frameParts(claimed.value.frames, claimed.value.slides);
         if (!conversation?.offer) {
           heldTasks.set(mindId, claimedTask);
           tasksGiven.push(claimedTask);
@@ -2782,9 +2787,13 @@ export function createAgentAccess(
         alonePart: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes">,
         entries: typeof read = read,
         allowDropRequired = true,
-      ) =>
-        fitted(
-          entries,
+      ) => {
+        const fitsAlone = (sentence: AgentCheckSentence, ownFrames: AgentCheckFrame[]) =>
+          resultFits(
+            page(aloneDrawnPart(task, sentence, ownFrames, slides, { passages: [], ...alonePart })),
+          );
+        return fitted(
+          trimEntriesOptional(entries, frameById, fitsAlone),
           (sentences, passages, sentFrames, evidenceOmitted) =>
             build({
               task,
@@ -2796,22 +2805,11 @@ export function createAgentAccess(
               ...sheetsPart,
             }),
           frameById,
-          // The longest count left, so a sentence's own page is the same size in every draw.
-          (sentence, ownFrames) =>
-            resultFits(
-              page({
-                task,
-                ...frameParts(ownFrames, slides),
-                sentences: [sentence],
-                passages: [],
-                left: Number.MAX_SAFE_INTEGER,
-                how: RULES_GIVEN,
-                ...alonePart,
-              }),
-            ),
+          fitsAlone,
           (value) => resultFitsBound(value, within),
           allowDropRequired,
         );
+      };
       const sheetNotes = sentSheets
         ? omittedSheetLines(
             sentSheetFraming && sentSheetFraming.length > 0

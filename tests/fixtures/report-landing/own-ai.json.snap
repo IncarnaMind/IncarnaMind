@@ -64,6 +64,7 @@
         {
           "n": 4,
           "text": "Station 4 logged 14 high tides in March.",
+          "before": "Station 3 logged 99 high tides in March.",
           "passages": [
             "P1"
           ]
@@ -866,6 +867,7 @@
         {
           "n": 7,
           "text": "Station 3 logged 99 high tides in March.",
+          "before": "Station 2 logged 12 high tides in March.",
           "passages": [
             "P1"
           ]

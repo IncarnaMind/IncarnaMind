@@ -217,7 +217,6 @@ export const contextKeyOf = (ctx: LineContext): string => {
   const structuralKey = hasStructural
     ? JSON.stringify([
         structural,
-        ctx.sectionOpening?.text ?? "",
         ctx.cell ?? "",
         ctx.row ?? "",
         ctx.column ?? "",
@@ -226,6 +225,7 @@ export const contextKeyOf = (ctx: LineContext): string => {
         ...(ctx.clauses ?? []),
         ...(ctx.numbers ?? []),
         ...(ctx.links ?? []).map(({ on, documentId }) => `${on}\n${documentId}`),
+        ...(ctx.sectionOpening ? [ctx.sectionOpening.text] : []),
       ])
     : "";
   return JSON.stringify([structuralKey, opening]);
