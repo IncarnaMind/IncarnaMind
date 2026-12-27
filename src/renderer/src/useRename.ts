@@ -168,7 +168,8 @@ export function useRename<E extends HTMLElement>(what: string, settleClick?: () 
       },
     },
     /** For `InlineName`: leaves the field, and saves a name by `commit`. */
-    field: (commit: (name: string) => void | Promise<void>) => ({
+    field: (commit: (name: string) => unknown) => ({
+      draftKey: what,
       onCommit(name: string) {
         stop();
         // Again once the new name has settled in the list.

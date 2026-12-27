@@ -48,8 +48,3 @@ export function modelInUseOf(doc: Y.Doc | null): ChatModelChoice | null {
     isSaved(useSavedProviders.getState().ids),
   );
 }
-
-/** Makes `choice` the main default model, which new Notes start on (Settings › AI). */
-export function setAnswersModel(choice: ChatModelChoice): Promise<void> {
-  return useAppStore.getState().updateSettings({ user: { chatModel: choice } });
-}

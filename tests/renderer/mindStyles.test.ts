@@ -119,7 +119,7 @@ describe("making a style the default for new Minds", () => {
         settings: { user: { newMindStyle: patch.user.newMindStyle } } as never,
       });
     });
-    app.useAppStore.setState({ updateSettings } as never);
+    app.useAppStore.setState({ updateSettings, saveSettings: updateSettings } as never);
     const style: MindStyle = { font: "serif", size: "large" };
     await styles.makeDefaultForNewMinds(style);
     expect(updates).toEqual([style]);

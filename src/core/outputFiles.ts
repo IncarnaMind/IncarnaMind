@@ -246,12 +246,7 @@ export function createOutputFiles(options: OutputFilesOptions) {
   /** Raises a question, or joins the one already waiting for the same answer. */
   const ask = (key: string, question: Question): Promise<void> => {
     for (const entry of pending.values()) if (entry.key === key) return entry.promise;
-    let settle!: () => void;
-    let fail!: (error: Error) => void;
-    const promise = new Promise<void>((resolve, reject) => {
-      settle = resolve;
-      fail = reject;
-    });
+    const { promise, resolve: settle, reject: fail } = Promise.withResolvers<void>();
     const request: FileWriteRequest = { ...question, requestId: randomUUID() };
     pending.set(request.requestId, { key, request, promise, settle, fail });
     events.emit("fileWrite.requested", request);
@@ -445,7 +440,15 @@ export function createOutputFiles(options: OutputFilesOptions) {
       if (!entry) return; // Already answered, e.g. in another window.
       const { request } = entry;
       if (request.kind === "linked-folder") {
-        setLinkedFolderWriting(request.linkedFolderId, accept);
+        const { linkedFolderId, linkedFolderPath } = request;
+        // A No that can't be kept, as on a full disk, still ends the saves waiting on it.
+        if (!accept)
+          entry.fail(new LinkedFolderWritesDeclinedError(linkedFolderId, linkedFolderPath));
+        try {
+          setLinkedFolderWriting(linkedFolderId, accept);
+        } finally {
+          if (!accept) finish(entry.key);
+        }
       } else if (accept) {
         await setLocation(request.suggested);
       } else {

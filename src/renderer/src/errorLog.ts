@@ -1,7 +1,8 @@
 import type { RendererErrorReport } from "../../shared/bridge";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type { PanelName } from "../../shared/panels";
-import { files } from "./core";
+import { files, wasAskedError } from "./core";
+import { describeError } from "./errors";
 import { type ErrorNotice, useNotices } from "./notices";
 
 /** Chromium's notice that layout took two passes: harmless, and frequent. */
@@ -62,7 +63,18 @@ function isExpectedUserRefusal(notice: ErrorNotice): boolean {
  */
 export function installErrorLog(): void {
   window.addEventListener("error", (event) => report("error", event.error ?? event.message));
-  window.addEventListener("unhandledrejection", (event) => report("rejection", event.reason));
+  window.addEventListener("unhandledrejection", (event) => {
+    const { className } = describeError(event.reason);
+    if (
+      wasAskedError(event.reason) &&
+      className !== "AbortError" &&
+      className !== "FileWriteCancelledError"
+    ) {
+      useNotices.getState().showError(event.reason);
+      return;
+    }
+    report("rejection", event.reason);
+  });
   // A notice's Details are plain words, so the technical text of what it says goes to the log.
   useNotices.subscribe((state, before) => {
     for (const notice of state.errors) {

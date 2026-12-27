@@ -934,3 +934,18 @@ describe("Data flows on the Privacy page", () => {
     expect(await core.getChatReadiness()).toMatchObject({ consent: "needed" });
   });
 });
+
+test("a No that can't be kept still ends the request, and what waited on it", async () => {
+  const dataDir = await createTempDataFolder();
+  const { core } = await startWithModel(dataDir);
+  await saveProviderUnasked(core, OPENAI);
+  const { result, request } = await askAndWaitForConsent(core);
+  queryDatabase(
+    dataDir,
+    `CREATE TRIGGER full BEFORE INSERT ON data_flow_consents
+     BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`,
+  );
+  await expect(core.respondToConsent(request.requestId, false)).rejects.toThrow();
+  await expect(result).rejects.toBeInstanceOf(ConsentDeclinedError);
+  expect(await core.listConsentRequests()).toEqual([]);
+});
