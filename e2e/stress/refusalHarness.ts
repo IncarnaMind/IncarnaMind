@@ -132,6 +132,7 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "settleUnfinished",
   "closeMind",
   "isScannersText",
+  "readScannedText",
   "readScannedQuote",
   "readableQuote",
   "readVersionText",
@@ -273,8 +274,9 @@ export async function installRefusalInterceptor(
             record(entry);
             throw err;
           }
-          // "after": let the save land first, then lose the IPC response.
-          await original(event, ...args);
+          // "after": let the save land first, then lose the IPC response (only if still armed).
+          const result = await original(event, ...args);
+          if (!state.armed) return result;
           record(entry);
           throw err;
         });

@@ -294,7 +294,7 @@ export function useScannedText(documentId: string | null): ScannedText | null {
         if (current) setScanned(text);
       },
       // A card that can't read the pages shows the quote alone.
-      (error: unknown) => console.error(error),
+      logCaught,
     );
     return () => {
       current = false;
