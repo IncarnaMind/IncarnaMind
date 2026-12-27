@@ -252,11 +252,15 @@ export const TranscriptTurn = memo(function TranscriptTurn({
               );
             })}
             {saying && index === turn.paragraphs.length - 1 && (
-              <span data-testid="transcript-partial" data-quote-skip="" aria-live="polite">
-                <span key={saying.text} className="transcript-sentence--partial">
-                  {joinsUnspaced((paragraph.at(-1) as PartRow).part.text, saying.text) ? "" : " "}
-                  {saying.text}
-                </span>
+              <span
+                data-testid="transcript-partial"
+                data-quote-skip=""
+                aria-live="polite"
+                className="transcript-sentence--partial"
+              >
+                {joinsUnspaced((paragraph.at(-1) as PartRow).part.text, saying.text) ? "" : " "}
+                {saying.text}
+                <span key={saying.text} aria-hidden="true" className="transcript-ellipsis" />
               </span>
             )}
           </p>

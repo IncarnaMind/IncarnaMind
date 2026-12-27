@@ -416,8 +416,7 @@
   .transcript-turn--partial .transcript-text {
     @apply italic text-ink-meta;
   }
-  .transcript-sentence--partial::after,
-  .transcript-turn--partial .transcript-text::after {
+  .transcript-ellipsis::after {
     content: " …";
     font-style: normal;
     opacity: 0.7;
