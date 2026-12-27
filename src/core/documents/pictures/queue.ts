@@ -198,13 +198,14 @@ export function createPictureQueue(options: PictureQueueOptions) {
       .catch((error: unknown) => {
         options.reportError(error);
         if (closed || !isRefusedWrite(error)) return;
-        if (current) {
+        const active = current;
+        if (active) {
           try {
-            store.stop(current);
+            store.stop(active);
+            current = null;
           } catch {
-            store.lose(current);
+            store.lose(active);
           }
-          current = null;
         }
         rest.begin();
       })

@@ -202,62 +202,89 @@ test("killing the text recognition process mid-picture still indexes the picture
   if (!dataDir || !home || !sources) throw new Error("no dirs");
   const script = join(home, "scans.json");
   const lines = tableLines(FEES);
-  await writeFile(
-    script,
-    JSON.stringify({ delayMs: 800, pages: { "1": { lines }, "2": { lines } } }),
-  );
-  const file = join(sources, "Harbour fees.pptx");
-  await writeFile(
-    file,
-    picturedFile(
-      "pptx",
-      ["The harbour office publishes its fees.", "The fees are in the table below."],
-      { drawn: (type) => tablePicture(FEES, type) },
-    ),
+  await writeFile(script, JSON.stringify({ pages: { "1": { lines }, "2": { lines } } }));
+  const files = await Promise.all(
+    [1, 2, 3].map(async (n) => {
+      const file = join(sources, `Harbour fees ${n}.pptx`);
+      await writeFile(
+        file,
+        picturedFile(
+          "pptx",
+          [`Harbour office schedule ${n}.`, `The fees for part ${n} are in the table below.`],
+          { drawn: (type) => tablePicture(FEES, type) },
+        ),
+      );
+      return file;
+    }),
   );
 
   const { app, window } = await launchApp(dataDir, { home, scans: script });
   try {
     await dismissChatSetup(window);
-    await addDocuments(window, [file]);
-    await expectDocumentStatus(window, "Harbour fees", "ready", { timeout: 30_000 });
-    const docId = await documentIdOf(window, "Harbour fees");
+    await addDocuments(window, files);
 
-    // Wait for the text recognition utility process to spawn, then kill it mid-read.
+    // Wait for the text recognition utility process to spawn, let load() finish, then kill it mid-picture.
     let killedPid: number | null = null;
     await expect
       .poll(
         async () => {
-          killedPid = await app.evaluate(({ app: electronApp }) => {
+          const pid = await app.evaluate(({ app: electronApp }) => {
             const proc = electronApp
               .getAppMetrics()
-              .find((each) => each.serviceName === "IncarnaMind text recognition");
-            if (!proc) return null;
-            try {
-              process.kill(proc.pid, "SIGKILL");
-              return proc.pid;
-            } catch {
-              return null;
-            }
+              .find(
+                (each) =>
+                  each.name === "IncarnaMind text recognition" ||
+                  each.serviceName === "IncarnaMind text recognition",
+              );
+            return proc?.pid ?? null;
           });
+          if (pid === null) return null;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          const killed = await app.evaluate((_, targetPid) => {
+            try {
+              process.kill(targetPid, "SIGKILL");
+              return true;
+            } catch {
+              return false;
+            }
+          }, pid);
+          if (!killed) return null;
+          killedPid = pid;
           return killedPid;
         },
-        { timeout: 30_000, intervals: [50, 100, 150] },
+        { timeout: 30_000, intervals: [25, 50, 100] },
       )
       .not.toBeNull();
 
-    // Without restarting the app, the engine must restart and index the picture's words.
-    await expect
-      .poll(
-        () =>
-          window.evaluate(async (id) => {
-            const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-            const read = await core.readScannedText(id);
-            return read.pages.map(({ text }) => text).join("\n");
-          }, docId),
-        { timeout: 30_000 },
-      )
-      .toContain("Quarterly storage");
+    // Without restarting the app, the engine must restart on a new PID and index every file's picture words.
+    for (const n of [1, 2, 3]) {
+      await expectDocumentStatus(window, `Harbour fees ${n}`, "ready", { timeout: 30_000 });
+      const docId = await documentIdOf(window, `Harbour fees ${n}`);
+      await expect
+        .poll(
+          () =>
+            window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              const read = await core.readScannedText(id);
+              return read.pages.map(({ text }) => text).join("\n");
+            }, docId),
+          { timeout: 30_000 },
+        )
+        .toContain("Quarterly storage");
+    }
+
+    const restartedPid = await app.evaluate(({ app: electronApp }) => {
+      const proc = electronApp
+        .getAppMetrics()
+        .find(
+          (each) =>
+            each.name === "IncarnaMind text recognition" ||
+            each.serviceName === "IncarnaMind text recognition",
+        );
+      return proc?.pid ?? null;
+    });
+    expect(restartedPid).not.toBeNull();
+    expect(restartedPid).not.toBe(killedPid);
   } finally {
     await app.close();
   }

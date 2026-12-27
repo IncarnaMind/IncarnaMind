@@ -423,13 +423,16 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
       { capturePage: viewer.capturePage },
     );
     onTestFinished(() => core.close());
-    await askInCall(core, meeting.id, "When are spring tides?");
+    const { citations } = await askInCall(core, meeting.id, "When are spring tides?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
     await vi.waitFor(() =>
       expect(liveRows(dataDir)).toMatchObject([{ tries: 1, image_type: null }]),
     );
 
     core.systemAwake();
     await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ image_type: "image/png" }]));
+    expect(await core.citedPageImage(cited)).not.toBeNull();
   });
 
   // protects=a cited page whose file was briefly gone when drawn is drawn once the file comes back, without a restart; fails_when=documentChanged only clears outOfReach and leaves resting pages behind
@@ -467,12 +470,15 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
     await core.reconcileDocuments();
 
     await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ image_type: "image/png" }]));
+    expect(await core.citedPageImage(cited)).not.toBeNull();
   });
 
   // protects=a cited page whose file is held by another program (EBUSY) does not burn its tries and draws once the file is released; fails_when=EBUSY counts as a draw failure and rests until restart
   test("a page whose source file is held by another program (EBUSY) draws without counting a failure once released", async () => {
     let held = true;
+    let attempts = 0;
     const capturePage: CapturePage = async () => {
+      attempts += 1;
       if (held) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
       return {
         data: PNG,
@@ -495,11 +501,11 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
       { capturePage },
     );
     onTestFinished(() => core.close());
-    await askInCall(core, meeting.id, "When are spring tides?");
-    await vi.waitFor(() =>
-      expect(liveRows(dataDir)).toMatchObject([{ tries: 0, image_type: null }]),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    const { citations } = await askInCall(core, meeting.id, "When are spring tides?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
+    await vi.waitFor(() => expect(attempts).toBeGreaterThanOrEqual(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(liveRows(dataDir)).toMatchObject([{ tries: 0, image_type: null }]);
 
     held = false;
@@ -507,6 +513,7 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
     await vi.waitFor(() =>
       expect(liveRows(dataDir)).toMatchObject([{ tries: 0, image_type: "image/png" }]),
     );
+    expect(await core.citedPageImage(cited)).not.toBeNull();
   });
 
   // protects=a cited page that failed three times can still be drawn when opened after the obstacle clears, and emits citedPage.saved; fails_when=tries >= MAX_TRIES locks the page out of image() forever

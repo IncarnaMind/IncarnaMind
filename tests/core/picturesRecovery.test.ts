@@ -241,28 +241,31 @@ describe("picture reading recovers without a restart", { timeout: 60_000 }, () =
   });
 
   // protects=a file that cannot be opened by the picture worker (unreadable/held) is not stuck in skipped once permissions/lock clear; fails_when=filePicturesWorker treats unreadable files as changed and never retries without a restart
-  test("a file unreadable while pictures are read recovers once readable again without a restart", async () => {
-    const dataDir = await createTempDataFolder();
-    const sources = await createSourceFolder();
-    await mkdir(sources, { recursive: true });
-    const file = await writeSourceFile(sources, "Fees.pptx", picturedFile("pptx", OWN));
-    const first = startCore(dataDir);
-    const [doc] = await addAndProcess(first, [file]);
-    if (!doc) throw new Error("not added");
-    first.close();
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a file unreadable while pictures are read recovers once readable again without a restart",
+    async () => {
+      const dataDir = await createTempDataFolder();
+      const sources = await createSourceFolder();
+      await mkdir(sources, { recursive: true });
+      const file = await writeSourceFile(sources, "Fees.pptx", picturedFile("pptx", OWN));
+      const first = startCore(dataDir);
+      const [doc] = await addAndProcess(first, [file]);
+      if (!doc) throw new Error("not added");
+      first.close();
 
-    await chmod(file, 0o000);
-    const core = startCore(dataDir, pictureReader(FEES).adapters);
-    onTestFinished(async () => {
-      await chmod(file, 0o644).catch(() => {});
-      core.close();
-    });
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(picturesRead(dataDir, doc)).toBeNull();
+      await chmod(file, 0o000);
+      const core = startCore(dataDir, pictureReader(FEES).adapters);
+      onTestFinished(async () => {
+        await chmod(file, 0o644).catch(() => {});
+        core.close();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(picturesRead(dataDir, doc)).toBeNull();
 
-    await chmod(file, 0o644);
-    await core.reconcileDocuments();
-    await vi.waitFor(() => expect(picturesRead(dataDir, doc)).toContain("PP-OCR"), 15_000);
-    expect(await core.searchPassages("quarterly storage", { mode: "keyword" })).toHaveLength(1);
-  });
+      await chmod(file, 0o644);
+      await core.reconcileDocuments();
+      await vi.waitFor(() => expect(picturesRead(dataDir, doc)).toContain("PP-OCR"), 15_000);
+      expect(await core.searchPassages("quarterly storage", { mode: "keyword" })).toHaveLength(1);
+    },
+  );
 });

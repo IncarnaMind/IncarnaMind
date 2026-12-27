@@ -3,7 +3,7 @@
  * from a scan, and marks the words of the quote the reading wasn't sure of,
  * so the User looks at the page before trusting them.
  */
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import type { CitationAttributes, ScannedQuote, ScannedText } from "../../../core/api";
 import type { DrawnPage } from "../../../shared/citedPage";
 import { quoteInUnits } from "../../../shared/locations";
@@ -12,7 +12,7 @@ import { normaliseText } from "../../../shared/text";
 import { core } from "../core";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
-import { useOnCitedPageSaved } from "../viewer/citedPageSaved";
+import { useCitedPage } from "../viewer/citedPageSaved";
 import { lineBox, type PageBox } from "../viewer/scannedText";
 
 /** What the core says of the Citation's quote: null until it answers, or when it isn't a scan's. */
@@ -168,29 +168,16 @@ const dataUrlOf = (page: DrawnPage): string => {
  */
 function useScanPicture(attributes: CitationAttributes, scanned: ScannedText | null) {
   const { documentId, contentHash, pageFrom, pageTo, location, quote } = attributes;
-  const [drawn, setDrawn] = useState<DrawnPage | null>(null);
   // What is saved of a slide or a Word section is drawn with more than the page its lines are placed on.
   const placed = location?.kind !== "slide" && location?.kind !== "section";
   const one = placed && pageFrom !== null && pageTo !== null && pageFrom === pageTo;
   const version = scanned ? (contentHash ?? scanned.contentHash) : null;
   const active =
     Boolean(documentId && one && quote && scanned && version) && scanned?.contentHash === version;
-  const loadPage = useCallback(() => {
-    if (!active || !documentId || !version || pageFrom === null || pageTo === null) return;
-    core.readCitedPage({ documentId, contentHash: version, pageFrom, pageTo, location }).then(
-      (page) => page && setDrawn(page),
-      (error: unknown) => console.error(error),
-    );
-  }, [active, documentId, version, pageFrom, pageTo, location]);
-  useEffect(() => {
-    setDrawn(null);
-    loadPage();
-  }, [loadPage]);
-  useOnCitedPageSaved(
+  const drawn = useCitedPage(
     active && documentId && version && pageFrom !== null && pageTo !== null
-      ? { documentId, contentHash: version, pageFrom, pageTo }
+      ? { documentId, contentHash: version, pageFrom, pageTo, location }
       : null,
-    loadPage,
   );
   return useMemo((): ScanPicture | null => {
     if (!drawn || !scanned || pageFrom === null) return null;
