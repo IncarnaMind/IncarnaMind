@@ -6,7 +6,6 @@ import { citationLocation } from "../../../shared/locations";
 import { unsureQuotesOf, withPageChecked } from "../../../shared/scanConfirmed";
 import { core } from "../core";
 import { useT } from "../i18n";
-import { useAppStore } from "../store";
 import { UndoRefused, useUndo } from "../undo";
 import { ClaimScanEvidence } from "./ClaimScanEvidence";
 import { claimByKey, type ShownClaim } from "./claimChecks";
@@ -76,14 +75,14 @@ export function matchesPage(
   mindId: string,
   markKey: string,
   readOnly: boolean,
-): ((quote: CitationAttributes) => void) | null {
+): ((quote: CitationAttributes) => Promise<void> | void) | null {
   if (!readOnly)
     return (quote) => confirmScanQuote(editor, claimByKey(editor.state, markKey), quote);
   if (!isFileCheckTarget(mindId)) return null;
-  return (quote) => {
+  return async (quote) => {
     const now = claimByKey(editor.state, markKey);
     if (!now) return;
-    void confirmFileQuote(mindId, now.check.id, quote).catch(useAppStore.getState().reportError);
+    await confirmFileQuote(mindId, now.check.id, quote);
   };
 }
 

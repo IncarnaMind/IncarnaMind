@@ -92,11 +92,12 @@ import {
 } from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
 import { useObjectMenu } from "../components/ObjectMenu";
-import { LineAction } from "../components/ProblemLine";
+import { LineAction, ProblemLine } from "../components/ProblemLine";
 import { applyCorrection, correctionsFor, type PartCorrection } from "../correctionFixes";
 import { reasonText, sentenceReasonText } from "../cost";
 import { offersCut, offersCutSentence } from "../cutPart";
 import { useEdits } from "../editWithAi";
+import { errorMessage } from "../errors";
 import { openFigureSchedule } from "../figures";
 import { useFindSources } from "../findSources";
 import { fixSentence, offersFixSentence } from "../fixSentence";
@@ -821,13 +822,12 @@ function OpenClaimPopoverBody({
                 done();
               })
             }
-            onSearchWeb={() =>
-              withCurrent((now) => {
-                const sentence = sentenceOf(editor, now);
-                void searchWebWithOwnAi(mindId, sentence).catch(useAppStore.getState().reportError);
-                done();
-              })
-            }
+            onSearchWeb={async () => {
+              const now = claimNow(editor.state, markKey);
+              if (!now) return;
+              await searchWebWithOwnAi(mindId, sentenceOf(editor, now));
+              done();
+            }}
             onRemove={() => decided((now) => removeClaimMark(editor, now))}
             onMatchesPage={matchesPage(editor, mindId, markKey, readOnly)}
             onCut={() =>
@@ -1535,10 +1535,10 @@ export function ClaimCard({
   fixable: boolean;
   onFix(): void;
   onFindSources(): void;
-  onSearchWeb(): void;
+  onSearchWeb(): Promise<void> | void;
   onRemove(): void;
   /** Matches the page on `quote`, a scan's quote the mark's kept verdict waits on (#4346). */
-  onMatchesPage: ((quote: CitationAttributes) => void) | null;
+  onMatchesPage: ((quote: CitationAttributes) => Promise<void> | void) | null;
   onCut(): void;
   onCutSentence(): void;
   onKeep(): void;
@@ -1962,6 +1962,16 @@ export function ClaimCard({
   // Its Answer's judgement read only its Citations: a check in the Note searches for the rest
   // first, before its words are changed to what a Citation says (#2809).
   const searchFirst = canEdit && state === "unsupported" && check.citedOnly === true && fixes;
+  const [failedAction, setFailedAction] = useState<{ checkId: string; error: unknown } | null>(
+    null,
+  );
+  const actionProblem = failedAction?.checkId === claim.check.id ? failedAction.error : null;
+  const runCardAction = (action: () => Promise<void> | void) => {
+    setFailedAction(null);
+    void Promise.resolve()
+      .then(action)
+      .catch((error: unknown) => setFailedAction({ checkId: claim.check.id, error }));
+  };
   const actions = (
     [
       canEdit &&
@@ -2099,7 +2109,7 @@ export function ClaimCard({
           testId: "claim-search-web",
           icon: FindSourcesLineIcon,
           label: t("claim.searchWeb"),
-          onClick: onSearchWeb,
+          onClick: () => runCardAction(onSearchWeb),
         },
       canEdit &&
         state === "unsupported" &&
@@ -2118,7 +2128,7 @@ export function ClaimCard({
           icon: CheckLineIcon,
           label: t("citation.pageChecked"),
           primary: true,
-          onClick: () => onMatchesPage(toConfirm),
+          onClick: () => runCardAction(() => onMatchesPage(toConfirm)),
         },
       // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
       canEdit &&
@@ -2938,6 +2948,11 @@ export function ClaimCard({
           </p>
         )}
         {!fileCard && actionRow}
+        {actionProblem !== null && (
+          <ProblemLine testId="claim-action-problem" className="citation-card-note">
+            {errorMessage(actionProblem, t)}
+          </ProblemLine>
+        )}
       </div>
       {walkRow && <div className="claim-card-walk">{walkRow}</div>}
       <div className="claim-card-end">

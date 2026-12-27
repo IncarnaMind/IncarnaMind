@@ -434,7 +434,10 @@ describe("Settings save failures show in place (#2008)", () => {
       user: { chatModel: { providerId: "p1", modelId: "m2" } },
     });
     expect(props()?.value).toBe("p1\nm1");
-    expect(useNotices.getState().errors).toHaveLength(1);
+    expect(useNotices.getState().errors).toHaveLength(0);
+    expect(
+      container.querySelector('[data-testid="model-default-chatModel-problem"]')?.textContent,
+    ).toContain("Checks, edits and meetings");
   });
 
   test("BackgroundSettings and MeetingOfferSettings do not fire closeTip when save fails on a fresh profile (B3)", async () => {

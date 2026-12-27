@@ -16,7 +16,7 @@ import type { NoteAction, NoteAnswer, NoteQuestion } from "../../../../core/api"
 import type { MessageKey } from "../../../../shared/i18n";
 import { logCaught } from "../../errorLog";
 import { useLanguage, useT } from "../../i18n";
-import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
+import { focusNoteAsk } from "../../ownAiInNote";
 import { visible, visibleExactly } from "../../visibleText";
 import { TipPopover } from "../TipPopover";
 import { useTip } from "../useTip";
@@ -32,6 +32,7 @@ import {
 } from "./OfferedAskButtons";
 import { useMeasured, useWide, Whole } from "./OwnAskWhole";
 import { useLiveOurToolAction } from "./OwnStepText";
+import { AnswerProblem, useAnswerQuestion } from "./ownAskAnswer";
 import {
   allLinesOf,
   BODY_FADE,
@@ -1469,6 +1470,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
   const waiting = useAnswersWait(question.id, card, toolbar, read, showRest.ever);
   // As on the fitted card: a press, or a key held, that began while the answers took none never
   // answers when it ends after, nor does a key that brought an answer into view.
+  const reply = useAnswerQuestion(conversationId, question.id);
   const early = useRef({ pointer: false, key: false });
   const liveAction = useLiveOurToolAction(action);
   const unmatchedRepeat = useFirstPress();
@@ -1587,10 +1589,11 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
                 return;
               }
               focusNoteAsk(mindId, card.current);
-              if (conversationId) void answerInNote(conversationId, question.id, chosen);
+              reply.send(chosen);
             }}
           />
         </div>
+        <AnswerProblem error={reply.error} />
       </div>
     </fieldset>
   );
@@ -1806,6 +1809,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   };
   // A press, or a key held, that began while the answers took none never answers when it ends
   // after: it was on its way before the card could be read.
+  const reply = useAnswerQuestion(conversationId, question.id);
   const early = useRef({ pointer: false, key: false });
   const [spot] = useState(sameSpot);
   const unmatchedRepeat = useFirstPress();
@@ -1820,7 +1824,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     }
     if (unmatchedRepeat(event)) return;
     focusNoteAsk(mindId, card.current);
-    if (conversationId) void answerInNote(conversationId, question.id, chosen);
+    reply.send(chosen);
   };
   // A focused Details link or lasting button keeps focus across layout/zoom changes, or hands
   // focus safely to Deny when zoom drops lasting controls rather than falling to document.body.
@@ -2374,6 +2378,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
             })
           )}
         </div>
+        <AnswerProblem error={reply.error} />
         {!opensUp && grantsBlocks}
       </div>
       <div aria-hidden="true" className="own-ask-fade-foot" />

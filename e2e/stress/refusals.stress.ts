@@ -1203,14 +1203,47 @@ class RefusalWalk {
       const added = newProblem(afterProblems);
       const hasUnsaved = afterProblems.some((p) => p.where === "unsaved-notice");
       // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
+      const inPlacePress =
+        /(?:note-column-edit-save|note-column-edit|note-column-discard|note-column-send-now|claim-matches-page|claim-search-web|meeting-line-keep-recording|make-new-version|copilot-copy-code|connect-many-copy|model-default-chatModel|mind-style-font|mind-style-size|mind-style-line|own-ask-answers)\b/i.test(
+          step.key ?? "",
+        );
       const retriedVisibleProblem =
         afterProblems.length > 0 &&
         (/(?:retry|problem|switch|refresh|change-location|output-location-change|export-save-to-change|version-bar-compare|version-row|checks-added-check|choice-menu|notes-export-start|meeting-sheet-screen|meeting-start-record|agent-disconnect)\b/i.test(
           step.key ?? "",
         ) ||
+          inPlacePress ||
           /^(?:Try again|重试)$/i.test(step.name ?? "") ||
           step.key?.includes("settings-nav-") ||
           step.key?.includes("meetings-route-change"));
+      const inPlaceMethods = new Set([
+        "answerInNote",
+        "editHeldInNote",
+        "discardInNote",
+        "sendNowInNote",
+        "confirmCheckQuote",
+        "askInNote",
+        "keepRecordingAfterCall",
+        "makeNewVersion",
+        "updateSettings",
+        "getMindStyle",
+        "setMindStyle",
+      ]);
+      if (
+        inPlacePress &&
+        userRefused.every((r) => inPlaceMethods.has(r.method)) &&
+        afterProblems.length > 0 &&
+        afterProblems.every((p) => p.where === "error-notice")
+      ) {
+        this.found(
+          {
+            kind: "in-place press fell back to global error-notice",
+            where: step.key ?? "",
+            text: `step: ${this.said.at(-1) ?? ""}; refused: ${userRefused.map((r) => r.method).join(",")}`,
+          },
+          refused,
+        );
+      }
       // If only applyMindUpdate was refused and every open Note already caught up in core,
       // `onRecovered` rightly cleared the save notice once the edit landed.
       let mindAlreadySynced = false;
