@@ -1,11 +1,10 @@
-import * as Y from "yjs";
+import type * as Y from "yjs";
 import { translate } from "../../shared/i18n";
-import { type InlineTextPiece, projectInlineText } from "../../shared/inlineText";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
+import { comparableSentence } from "../../shared/sentences";
 import type { SourceDocument } from "../../shared/sources";
-import { inlinePieces } from "../answers/checks/inlinePieces";
 import { checkedSentences, everySentence } from "../answers/checks/sentences";
-import { type AskedSentence, CHART_NODE, CITATION_NODE } from "../api";
+import type { AskedSentence } from "../api";
 import { enclosingWalledAnalysisTable, walledDetailOfSpan } from "../checkRecord/analysisWall";
 import {
   candidatesOfPart,
@@ -16,7 +15,8 @@ import {
   soleCandidates,
   type WallGate,
 } from "../checkRecord/wallGate";
-import { keptInsideLabel, withheldDocumentLabel } from "../checkRecord/withheldLabel";
+import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
+import { gatedFileRow, gatedSentenceText } from "./noteQuoteText";
 
 /**
  * A mark's quote is its cited Document's own words, and that Document is checked against the wall
@@ -97,9 +97,10 @@ export function createNoteQuoteGate(deps: {
       const byWords = new Map<string, typeof marked>();
       for (const each of marked) {
         for (const words of new Set([each.sentence, each.said, each.check.text])) {
-          const matches = byWords.get(words) ?? [];
+          const key = comparableSentence(words);
+          const matches = byWords.get(key) ?? [];
           matches.push(each);
-          byWords.set(words, matches);
+          byWords.set(key, matches);
         }
       }
       let all: ReturnType<typeof everySentence> | undefined;
@@ -111,11 +112,14 @@ export function createNoteQuoteGate(deps: {
           | undefined = found;
         if (!found) {
           if (!all) all = everySentence(fragment);
-          const markedMatches = byWords.get(asked.sentence) ?? [];
-          const matches = all.filter((each) => each.text === asked.sentence);
+          const markedMatches = byWords.get(comparableSentence(asked.sentence)) ?? [];
+          const matches = all.filter(
+            (each) => comparableSentence(each.text) === comparableSentence(asked.sentence),
+          );
           const withheldIn = (each: NonNullable<typeof current>) => {
             const span = "sentences" in each ? each.sentences : each;
             return (
+              ("check" in each && gatedFileRow(each, gate, t)?.withheld === true) ||
               enclosingWalledAnalysisTable(each.element, gate) ||
               walledDetailOfSpan(each.element, span.from, span.to, gate) !== null ||
               each.citations.some((cite) => !canShowPassage(cite, gate))
@@ -130,92 +134,20 @@ export function createNoteQuoteGate(deps: {
           const { quote: _quote, ...rest } = asked;
           return { ...rest, sentence: withheldDocumentLabel(t) };
         }
-        const span = "sentences" in current ? current.sentences : current;
-        const { element } = current;
-        if (enclosingWalledAnalysisTable(element, gate)) {
-          const { quote: _quote, ...rest } = asked;
-          return { ...rest, sentence: withheldDocumentLabel(t) };
-        }
-        if (element.nodeName === CHART_NODE) {
-          const detail = walledDetailOfSpan(element, span.from, span.to, gate);
-          if (detail !== null) {
-            const { quote: _quote, ...rest } = asked;
-            return { ...rest, sentence: keptInsideLabel(detail, t) };
-          }
-        }
-        const nodes = new Map<number, Y.XmlElement>();
-        let at = 0;
-        for (const child of element.toArray()) {
-          if (child instanceof Y.XmlText) at += child.length;
-          else if (child instanceof Y.XmlElement) {
-            nodes.set(at, child);
-            at += 1;
-          }
-        }
-        let withheld = false;
-        let withheldCitation = false;
-        const parts = inlinePieces(element).flatMap((piece): InlineTextPiece[] => {
-          if (piece.from >= span.to || piece.to <= span.from || piece.kind === "removed") return [];
-          const node = nodes.get(piece.from);
-          if (node) {
-            const detail =
-              node.nodeName === CITATION_NODE
-                ? gate.checkCitation(node.getAttributes()).walledFolder
-                : walledDetailOfSpan(element, piece.from, piece.to, gate);
-            const outside =
-              node.nodeName === CITATION_NODE && !canShowPassage(node.getAttributes(), gate);
-            if (detail !== null || outside) {
-              withheld = true;
-              if (node.nodeName === CITATION_NODE) withheldCitation = true;
-              return [
-                {
-                  kind: "text",
-                  text: keptInsideLabel(detail ?? "", t),
-                  from: piece.from,
-                  to: piece.to,
-                },
-              ];
-            }
-          }
-          if (piece.kind === "text") {
-            const start = Math.max(0, span.from - piece.from);
-            const end = Math.min(piece.text.length, span.to - piece.from);
-            return [
-              {
-                ...piece,
-                text: piece.text.slice(start, end),
-                ...(piece.said && { said: piece.said.slice(start, end) }),
-              },
-            ];
-          }
-          return [piece];
-        });
-        if (!withheldCitation) {
-          const citation = current.citations.find((each) => !canShowPassage(each, gate));
-          if (citation) {
-            withheld = true;
-            parts.push({
-              kind: "text",
-              text: keptInsideLabel(gate.checkCitation(citation).walledFolder ?? "", t),
-              from: span.to,
-              to: span.to + 1,
-            });
-          }
-        }
-        const rendered = projectInlineText(parts).said.trim();
-        if (
-          !withheld &&
-          found &&
-          found.sentence !== asked.sentence &&
-          rendered !== asked.sentence &&
-          !gate.seesAllDocuments
-        ) {
-          const { quote: _quote, ...rest } = asked;
-          return { ...rest, sentence: withheldDocumentLabel(t) };
-        }
-        if (!withheld && (!asked.quote || quoteAllowed(fragment, gate, asked, found))) return asked;
+        const rendered =
+          (found && gatedFileRow(found, gate, t)) ?? gatedSentenceText(current, gate, t);
+        const same =
+          comparableSentence(rendered.text) === comparableSentence(asked.sentence) ||
+          (found && comparableSentence(found.sentence) === comparableSentence(asked.sentence));
+        const sentence = rendered.withheld
+          ? rendered.text || withheldDocumentLabel(t)
+          : same
+            ? asked.sentence
+            : comparableSentence(rendered.text);
+        if (!rendered.withheld && (!asked.quote || quoteAllowed(fragment, gate, asked, found)))
+          return { ...asked, sentence };
         const { quote: _quote, ...rest } = asked;
-        return withheld ? { ...rest, sentence: rendered || withheldDocumentLabel(t) } : rest;
+        return { ...rest, sentence };
       });
     });
   };

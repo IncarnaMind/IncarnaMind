@@ -135,7 +135,6 @@ export interface AgentRequestText {
   sentences: AgentRequest["sentences"];
 }
 
-/** What the Documents say instead, for a sentence its check found a quote against (#3383). */
 /** The line the User sends, and the request that waits: the Note named by its title, and its id in the request. */
 export function agentRequest(
   note: { title: string; mindId: string } | null,
@@ -799,17 +798,25 @@ export function createAgentAsk(options: AgentAskOptions) {
           );
       await refuseNotInstalled(options, pairing, link);
       if (gatedAsk.kind === "question" && gatedAsk.composed) {
-        if (!note || !options.sentenceGateFor)
+        if (note && !options.sentenceGateFor)
           throw new InvalidInputError({ key: "error.agent.askRequest" });
-        const safe = options.sentenceGateFor(pairing.id, note.mindId, [
-          { sentence: gatedAsk.composed.sentence, verdict: "not-found" },
-        ])[0];
+        const safe = note
+          ? options.sentenceGateFor?.(pairing.id, note.mindId, [
+              { sentence: gatedAsk.composed.sentence, verdict: "not-found" },
+            ])[0]
+          : { sentence: gatedAsk.composed.sentence };
         if (!safe) throw new InvalidInputError({ key: "error.agent.askRequest" });
         const composed = parseComposedRequest(
           { ...gatedAsk.composed, sentence: safe.sentence },
           Number.POSITIVE_INFINITY,
           (documentId) =>
-            options.allowDocumentQuote?.(pairing.id, note.mindId, documentId) === true,
+            !documentId
+              ? false
+              : note
+                ? options.allowDocumentQuote?.(pairing.id, note.mindId, documentId) === true
+                : options
+                    .reads(pairing.id, { folderIds: [], documentIds: [documentId] }, null)
+                    .documentIds.includes(documentId),
         );
         if (!composed || composed.quoteBlocked)
           throw new InvalidInputError({
