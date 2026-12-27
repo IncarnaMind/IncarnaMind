@@ -87,6 +87,8 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "getAgents",
   "getClaudeCodeInstallAvailability",
   "getFigureScheduleChange",
+  "getMeetingBriefHistory",
+  "getMeetingBriefPreparation",
   "getNoteEvent",
   "getJevSettings",
   "getOlderKeys",

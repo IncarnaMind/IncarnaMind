@@ -139,15 +139,15 @@ export interface OpenedCopy {
   doc: Y.Doc | null;
 }
 
-/**
- * Opens a copy of the Mind: `opened` hears it once its state has arrived,
- * `failed` why it couldn't be opened. Returns what closes it.
- */
 export interface OpenMindCopyOptions {
   /** Called once a failed save later lands, so any shown save problem can clear. */
   onRecovered?(): void;
 }
 
+/**
+ * Opens a copy of the Mind: `opened` hears it once its state has arrived,
+ * `failed` why it couldn't be opened. Returns what closes it.
+ */
 export function openMindCopy(
   mindId: string,
   opened: (copy: OpenedCopy) => void,

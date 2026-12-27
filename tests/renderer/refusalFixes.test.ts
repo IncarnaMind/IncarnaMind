@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   getSettings: vi.fn(),
   getLayout: vi.fn(),
   changeLayout: vi.fn(),
+  resumeMeeting: vi.fn(),
   listeners: new Map<string, Set<(payload: unknown) => void>>(),
 }));
 
@@ -70,6 +71,7 @@ const bridge = {
   getSettings: (...args: unknown[]) => mocks.getSettings(...args),
   getLayout: (...args: unknown[]) => mocks.getLayout(...args),
   changeLayout: (...args: unknown[]) => mocks.changeLayout(...args),
+  resumeMeeting: (...args: unknown[]) => mocks.resumeMeeting(...args),
 };
 
 const filesBridge = {
@@ -110,6 +112,7 @@ const { useAppStore } = await import("../../src/renderer/src/store");
 const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
 const { registerMindEditor } = await import("../../src/renderer/src/editor/openEditors");
 const { createLayoutSlice, followLayout } = await import("../../src/renderer/src/layoutSlice");
+const { useMeetings } = await import("../../src/renderer/src/meetings");
 
 function makeSnapshot(names: string[]): LibrarySnapshot {
   return {
@@ -420,6 +423,45 @@ describe("refusals audit fixes", () => {
       useVersionView.setState({ byTab: {} });
       openMind.mockRestore();
       unregister();
+    }
+  });
+
+  test("meeting resume problem re-translates dynamically across language switches", async () => {
+    useMeetings.setState({
+      meetings: [
+        {
+          id: "meet-1",
+          kind: "meeting",
+          mindId: "mind-1",
+          status: "stopped",
+          startedAt: "2026-01-01T00:00:00.000Z",
+          endedAt: "2026-01-01T00:01:00.000Z",
+          recordedMs: 60_000,
+          recordingSince: null,
+          pausedBy: null,
+          systemAudio: false,
+          microphonePausedAtMs: null,
+          sources: { microphone: "off", systemAudio: "off" },
+          audio: { kept: false, expiresAt: null },
+          transcript: null,
+          fill: null,
+          gaps: [],
+          saveError: null,
+          screen: null,
+          helpTemplate: "default",
+        } as never,
+      ],
+      resumeProblems: {},
+    });
+    mocks.resumeMeeting.mockRejectedValueOnce(new Error("SQLITE_FULL: database or disk is full"));
+    await useMeetings.getState().resume("meet-1");
+    const problem = useMeetings.getState().resumeProblems["meet-1"];
+    expect(typeof problem).toBe("function");
+    if (typeof problem === "function") {
+      expect(problem((k, p) => translate("en", k, p))).toBe(translate("en", "error.system.full"));
+      expect(problem((k, p) => translate("zh-CN", k, p))).toBe(
+        translate("zh-CN", "error.system.full"),
+      );
     }
   });
 });

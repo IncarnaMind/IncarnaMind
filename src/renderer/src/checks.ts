@@ -421,6 +421,10 @@ export async function checkSentences(
           }),
       ),
     );
+    if (result.kind === "failed") {
+      setCheckCardOpen(followPlace ?? mindId, true);
+      if (editor.isDestroyed) useNotices.getState().showError(result.error);
+    }
   } else stopFollowing(false);
   if (result.kind === "checked") setFor("smallModel", mindId, result.smallModel ? true : null);
 }

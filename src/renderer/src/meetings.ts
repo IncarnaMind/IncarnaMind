@@ -9,8 +9,8 @@ import { preloadAgentsToAsk } from "./askYourAi";
 import { core, files } from "./core";
 import { errorMessage } from "./errors";
 import { placedIn } from "./folders";
-import { translateNow } from "./i18n";
 import { currentMindIdOf, currentTabOf } from "./layoutSlice";
+import type { Words } from "./lineNames";
 import { fillHeldInEditor, undoFillInEditor } from "./meetingFillSteps";
 import { createMicSwitchTracker } from "./meetingMicSwitch";
 import { openWherePressed, placeOf } from "./openWherePressed";
@@ -39,11 +39,11 @@ function folderInView(layout: AppState["layout"], minds: AppState["minds"]): str
 interface MeetingsState {
   meetings: Meeting[];
   /** What went wrong with the last thing done to a Meeting, by its id, until the next try. */
-  problems: Readonly<Record<string, string>>;
+  problems: Readonly<Record<string, Words>>;
   /** What went wrong deleting or keeping a Meeting's audio, said on its audio line (#687). */
-  audioProblems: Readonly<Record<string, string>>;
+  audioProblems: Readonly<Record<string, Words>>;
   /** Why Resume after Stop couldn't record, said in the stopped call's sheet, until the next try (#3762). */
-  resumeProblems: Readonly<Record<string, string>>;
+  resumeProblems: Readonly<Record<string, Words>>;
   starting: Readonly<Record<string, true>>;
   /** The Meeting whose start block Record just made: its Start recording takes the focus once it shows. */
   startToFocus: string | null;
@@ -124,7 +124,7 @@ const micSwitch = createMicSwitchTracker();
 
 /** Meetings (#135), as the core lists them, and what the UI does with them. */
 export const useMeetings = create<MeetingsState>()((set, get, store) => {
-  type Failures = Readonly<Record<string, string>>;
+  type Failures = Readonly<Record<string, Words>>;
   /** Runs one action on a Meeting, keeping its failure, until the next try, where `read` finds it. */
   const keeping =
     (
@@ -136,7 +136,7 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
       try {
         await action();
       } catch (error) {
-        set((state) => write({ ...read(state), [meetingId]: errorMessage(error, translateNow) }));
+        set((state) => write({ ...read(state), [meetingId]: (t) => errorMessage(error, t) }));
       }
     };
   const attempt = keeping(

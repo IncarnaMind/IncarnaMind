@@ -67,11 +67,35 @@ export interface WaysOutContext {
 
 const decode = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
-const excerptAround = (haystack: string, token: string): string => {
-  const at = haystack.indexOf(token);
-  if (at < 0) return "";
-  return haystack.slice(Math.max(0, at - 60), at + token.length + 60).replace(/\s+/g, " ");
-};
+const NUMBER_SECRET_KINDS: ReadonlySet<ForbiddenSecret["kind"]> = new Set([
+  "quote-num",
+  "chart-num",
+  "analysis-num",
+  "calc-num",
+]);
+const ASCII_ALNUM = /[A-Za-z0-9]/;
+
+export function findSecretHit(
+  haystack: string,
+  secret: Pick<ForbiddenSecret, "token" | "kind">,
+): number {
+  const { token, kind } = secret;
+  if (!token) return -1;
+  if (!NUMBER_SECRET_KINDS.has(kind)) return haystack.indexOf(token);
+  let from = 0;
+  while (from <= haystack.length - token.length) {
+    const at = haystack.indexOf(token, from);
+    if (at < 0) return -1;
+    const before = at > 0 ? (haystack[at - 1] ?? "") : "";
+    const after = at + token.length < haystack.length ? (haystack[at + token.length] ?? "") : "";
+    if (!ASCII_ALNUM.test(before) && !ASCII_ALNUM.test(after)) return at;
+    from = at + 1;
+  }
+  return -1;
+}
+
+const excerptAround = (haystack: string, at: number, length: number): string =>
+  haystack.slice(Math.max(0, at - 60), at + length + 60).replace(/\s+/g, " ");
 
 const scan = (
   haystack: string,
@@ -80,13 +104,14 @@ const scan = (
 ): LeakFinding[] => {
   const found: LeakFinding[] = [];
   for (const secret of forbidden) {
-    if (haystack.includes(secret.token)) {
+    const at = findSecretHit(haystack, secret);
+    if (at >= 0) {
       found.push({
         ...meta,
         token: secret.token,
         kind: secret.kind,
         source: secret.source,
-        excerpt: excerptAround(haystack, secret.token),
+        excerpt: excerptAround(haystack, at, secret.token.length),
       });
     }
   }

@@ -27,7 +27,12 @@ import { shownPassages, transcriptCitations } from "./citations";
 import { type Agent, makeRunner } from "./conversationFiles";
 import { createTempDataFolder, manualClock } from "./core";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "./documents";
-import { type LeakFinding, runWaysOut, type WaysOutContext } from "./keptInsideWaysOut";
+import {
+  findSecretHit,
+  type LeakFinding,
+  runWaysOut,
+  type WaysOutContext,
+} from "./keptInsideWaysOut";
 import {
   citationAttrs,
   type DocKey,
@@ -332,7 +337,8 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
         ];
         for (const f of forbidden) {
           const joined = modelPayloads.join("\n---\n");
-          if (joined.includes(f.token)) {
+          const at = findSecretHit(joined, f);
+          if (at >= 0) {
             leaks.push({
               seed,
               step: "voice-memo-open",
@@ -341,10 +347,7 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
               token: f.token,
               kind: f.kind,
               source: f.source,
-              excerpt: joined.slice(
-                Math.max(0, joined.indexOf(f.token) - 60),
-                joined.indexOf(f.token) + f.token.length + 60,
-              ),
+              excerpt: joined.slice(Math.max(0, at - 60), at + f.token.length + 60),
             });
           }
         }
@@ -369,7 +372,7 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
         if (openTranscript) {
           const forbidden2 = world.forbiddenFor(noteOpen);
           for (const f of forbidden2) {
-            if (openTranscript.name.includes(f.token)) {
+            if (findSecretHit(openTranscript.name, f) >= 0) {
               leaks.push({
                 seed,
                 step: "voice-memo-open-heading",
