@@ -18,7 +18,7 @@ import type { AnalysisJob } from "../../src/shared/analysis";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 
 interface Company {
@@ -169,6 +169,7 @@ async function checking(
     title: "Clients",
     markdown: sentences.join("\n\n"),
   });
+  await removeCreatedTitle(core, mindId, "Clients");
   const given = await call<{ task: string; how: string; sentences: { n: number; text: string }[] }>(
     "check_mind_yourself",
     { mindId },

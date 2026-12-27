@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ALL_SHARED_ID } from "../../src/core/api";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { removeCreatedTitle } from "../helpers/mindClient";
 import { scriptedModel } from "../helpers/models";
 
 interface ToolReply {
@@ -52,6 +53,7 @@ describe("check_mind_yourself on a Note in an empty Folder (#1359, #4256)", () =
         expect(created.isError).not.toBe(true);
         const mindId = String(created.structuredContent?.mindId ?? "");
         expect(mindId).not.toBe("");
+        await removeCreatedTitle(core, mindId, "Deal memo");
 
         const taskReply = (await wideClient.callTool({
           name: "check_mind_yourself",

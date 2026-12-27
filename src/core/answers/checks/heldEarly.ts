@@ -32,7 +32,10 @@ export function heldEarlySentences(
   if (activeLines.length === 0) return [];
   if (blocks.doc && verificationOf(blocks.doc) !== null) return [];
   const byId = new Map<string, SelectedSentence>();
-  for (const sentence of everySentence(blocks, { onlyBlockIds: heldBlockIds })) {
+  for (const sentence of everySentence(blocks, {
+    onlyBlockIds: heldBlockIds,
+    noteHeadings: true,
+  })) {
     const id = lineIdOf({
       blockId: sentence.blockId,
       occurrence: sentence.occurrence,

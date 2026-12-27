@@ -159,7 +159,7 @@ it("checks the report as a Note and as a Word file", async () => {
     );
     const report = JSON.parse(await readFile(join(temp, "report.json"), "utf8")) as CheckLongReport;
     expect(report.runs.map((run) => [run.of, run.given, run.errors])).toEqual([
-      ["note", 62, []],
+      ["note", 66, []],
       ["file", 55, []],
     ]);
     for (const run of report.runs) {

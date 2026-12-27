@@ -79,7 +79,14 @@ import {
   newCheckNumbering,
   newCheckShare,
 } from "./checkShare";
-import type { CheckFrame, CheckTask } from "./checkTask";
+import {
+  type CheckFrame,
+  type CheckTask,
+  countsNoteLine,
+  isSettled,
+  marksCarried,
+  uncountedNoteHeadings,
+} from "./checkTask";
 import { admitReachDocuments } from "./chosenScopeReach";
 import { type CantCheckCites, SETTLED_NOT_CHECKED } from "./claimFailureTypes";
 import { perNoteAsCut } from "./earlierCuts";
@@ -245,6 +252,7 @@ export interface JudgedSentence extends WorkbookRowsApplying, TranscriptSearched
   worksOut?: readonly number[];
 }
 
+export { releaseUnlanded } from "./releaseUnlanded";
 export type { CheckFrame, CheckTask };
 export { type CheckDraw, type CheckNumbering, type CheckShare, newCheckNumbering, newCheckShare };
 
@@ -286,23 +294,6 @@ export const hasUnlanded = (share: CheckShare, tasks: ReadonlySet<string>): bool
   [...share.held].some(
     ([line, task]) => tasks.has(task) && !share.landed.has(line) && !share.refused.has(line),
   );
-
-/**
- * Gives back every sentence a task holds with no result yet, as when every run has ended: true when
- * any is left to draw. Sentences already refused repeatedly stay out so recovery never loops (#3961).
- */
-export function releaseUnlanded(share: CheckShare, onlyTasks?: ReadonlySet<string>): boolean {
-  for (const [line, task] of share.held) {
-    if (onlyTasks && !onlyTasks.has(task)) continue;
-    if (share.landed.has(line) || share.refused.has(line)) continue;
-    share.held.delete(line);
-    share.left += 1;
-    forgetAsked(share.references, task);
-    const entry = share.tasks.get(task);
-    if (entry) entry.givenBack = true;
-  }
-  return share.left > 0;
-}
 
 export type NotJudgedReason =
   /** The Note is checked against Documents the agent may not read. */
@@ -505,16 +496,6 @@ export interface JudgedOutsideOptions {
   wallGateFor?(mindId: string): OutsideWallGate | null;
   now(): Date;
 }
-
-const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
-  "supported",
-  "unsupported",
-  "contradicted",
-]);
-
-const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
-  SETTLED.has(check.state) ||
-  (check.state === "not-checked" && check.reason !== null && SETTLED_NOT_CHECKED.has(check.reason));
 
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
@@ -745,6 +726,7 @@ interface GivenSentence {
   occurrence: number;
   text: string;
   said: string;
+  heading?: true;
   /** Serialized framing context handed out with the sentence, so edits to headings/captions/labels invalidate landing (#3973). */
   contextKey?: string;
 }
@@ -948,30 +930,6 @@ export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): Sh
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
-  const EMPTY_MARKS: readonly ReturnType<typeof markedSentences>[number][] = [];
-
-  /** The marks each line carries on its words as they are now, the Note read once. */
-  const marksCarried = (blocks: Y.XmlFragment) => {
-    const byElement = new Map<Y.XmlElement, ReturnType<typeof markedSentences>>();
-    for (const mark of markedSentences(blocks)) {
-      const list = byElement.get(mark.element);
-      if (list) list.push(mark);
-      else byElement.set(mark.element, [mark]);
-    }
-    return (line: Pick<Line, "element" | "from" | "to" | "text" | "projection">) => {
-      const list = byElement.get(line.element);
-      if (!list) return EMPTY_MARKS;
-      if (list.length === 1) {
-        const only = list[0];
-        return only && only.from < line.to && only.to > line.from && askedOf(only.check, line)
-          ? list
-          : EMPTY_MARKS;
-      }
-      return list.filter(
-        ({ from, to, check }) => from < line.to && to > line.from && askedOf(check, line),
-      );
-    };
-  };
   /**
    * Whether a sentence holds no result that stands for the agent now: the Note counts it as not
    * checked yet, as the Note's own Check reads it, or its result no longer stands for `reader`
@@ -1174,17 +1132,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const workbook = rawWorkbook
       ? workbookSnapshots.acquire(rawWorkbook.tables, rawWorkbook.activeSkippedItems)
       : undefined;
+    const doc = sentences[0]?.element.doc;
+    const file = doc ? verificationOf(doc) !== null : false;
     workbookSnapshots.release(previous?.workbook);
     given.delete(task);
     given.set(task, {
       mindId,
-      sentences: sentences.map(({ blockId, occurrence, text, said }, index) => {
+      sentences: sentences.map(({ blockId, occurrence, text, said, element }, index) => {
         const contextKey = contextKeys[index] ?? "";
         return {
           blockId,
           occurrence,
           text,
           said,
+          ...(!file && element.nodeName === "heading" && { heading: true as const }),
           ...(contextKey && { contextKey }),
         };
       }),
@@ -1253,7 +1214,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const n = kept.numbers[index] ?? index + 1;
       const sentence = byId.get(id);
       if (sentence) matches.push({ sentence, n, contextKey: each.contextKey ?? "" });
-      else if (keepUnchanged) missing.push({ id, n });
+      else if (keepUnchanged || each.heading) missing.push({ id, n });
       else return "changed";
     }
     return { matches, missing };
@@ -1373,6 +1334,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // Read for the results the sentences hold: each is read in full only when given (#1741).
         if (peek && !draw) {
           const carried = marksCarried(blocks);
+          const uncountedHeadingIds =
+            verification === null && lines.some((line) => line.element.nodeName === "heading")
+              ? uncountedNoteHeadings(lines, markedSentences(blocks), isSettled).map(lineId)
+              : [];
           return {
             ok: true,
             value: {
@@ -1389,6 +1354,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               skippedIds: lines
                 .filter((line) => isLineSkipped(line, skipped, resolvedBasis))
                 .map(lineId),
+              ...(uncountedHeadingIds.length > 0 && { uncountedHeadingIds }),
             },
           };
         }
@@ -1552,6 +1518,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           };
         });
         const readFrames = draw !== undefined && !perCellWorkbook && !verification?.sheets;
+        const uncountedHeadings =
+          !draw &&
+          !peek &&
+          !direct &&
+          verification === null &&
+          sentences.some((sentence) => sentence.element.nodeName === "heading")
+            ? uncountedNoteHeadings(sentences, markedSentences(blocks), isSettled).length
+            : 0;
         const framed =
           frames.length > 0 ||
           (readFrames && open.some((sentence) => contextOf(sentence).frame !== undefined));
@@ -1563,6 +1537,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ok: true,
           value: {
             task,
+            ...(uncountedHeadings > 0 && { uncountedHeadings }),
             ...(frames.length > 0 && { frames }),
             sentences: givenSentences,
             ...(peek && {
@@ -1870,12 +1845,19 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const { lines } = note;
         const resolvedBasis = resolvedIn(note, skipped);
         unlandMoved(share, blocks, note, skipped, null, resolvedBasis);
+        const returned = new Set(
+          [...share.tasks.values()].filter((task) => task.givenBack).flatMap((task) => task.lines),
+        );
         for (const line of countedLines(note.references(), share, lines, lineId)) {
           const id = lineId(line);
           total += 1;
           // Where the same words had nothing to check elsewhere, no page gives this copy any more.
           if (
             share.landed.has(id) ||
+            (note.verification === null &&
+              line.element.nodeName === "heading" &&
+              returned.has(id) &&
+              !share.held.has(id)) ||
             isLineSkipped(line, skipped, resolvedBasis) ||
             isWalledLine(line, gate)
           )
@@ -2613,7 +2595,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const id = lineId(sentence);
             if (landedResult.has(n)) {
               share.landed.add(id);
-              if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
+              const skippedHeading =
+                verification === null &&
+                sentence.element.nodeName === "heading" &&
+                isLineSkipped(sentence, skipped, liveResolved);
+              if (skippedHeading) share.landedResults.delete(id);
+              else if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
             } else if (
               framingChanged.has(n) &&
               share.held.get(id) === task &&
@@ -2747,6 +2734,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               verifiedAfter,
             )) {
               if (!needsCheck(sentence, sentence.always) || outsideNotChecked(sentence)) continue;
+              if (!countsNoteLine(sentence, marksByEl.get(sentence.element) ?? [], isSettled))
+                continue;
               pendingKeys.add(sentence.key);
               const blockIds = blockIdsOf(sentence.element);
               for (const id of blockIds) remainingIds.add(id);

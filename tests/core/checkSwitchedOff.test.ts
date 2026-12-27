@@ -194,8 +194,11 @@ describe.each(WORDS)("a Block switched out of what an AI reads ($language)", (wo
     await client.settled();
 
     const { task, sentences } = await call("check_mind_yourself", { mindId });
-    expect(sentences.map(({ text }) => text)).toEqual([on]);
-    const results = [{ n: 1, verdict: "not found", explanation: says }];
+    expect(sentences.map(({ text }) => text)).toEqual(["Ferry", on]);
+    const results = [
+      { n: 1, verdict: "nothing to check" },
+      { n: 2, verdict: "not found", explanation: says },
+    ];
     const { counts } = await call("report_check", { mindId, task, results });
     expect(counts).toEqual({ needLook: 1, notChecked: 2 });
     expect(await page(client)).toMatchObject({ marked: [on], checkable: 1, toCheck: [] });

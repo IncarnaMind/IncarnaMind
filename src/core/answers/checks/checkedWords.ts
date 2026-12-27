@@ -26,7 +26,7 @@ export const sentencesToRead = (
 /** The Note's own sentences a contradiction watch reads: none the User keeps as their view. */
 export function sentencesToWatch(blocks: Y.XmlFragment): readonly SelectedSentence[] {
   const marks = markedSentences(blocks);
-  return sentencesToRead(blocks, everySentence(blocks)).filter(
+  return sentencesToRead(blocks, everySentence(blocks, { noteHeadings: true })).filter(
     (sentence) => !keptAsView(marks, sentence),
   );
 }

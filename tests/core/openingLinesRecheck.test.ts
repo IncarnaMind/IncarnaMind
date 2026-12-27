@@ -16,7 +16,12 @@ import {
 } from "../../src/core/api";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { writeVerification } from "../../src/shared/verification";
-import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import {
+  buildAgentShim,
+  connectLegacyAgent,
+  setAsideHeading,
+  startAgentsCore,
+} from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -244,6 +249,13 @@ async function setupEnv(
   };
   const citeEn = await citeOf(QUOTE_EN);
   const citeZh = await citeOf(QUOTE_ZH);
+
+  for (const line of markdown.split("\n")) {
+    const heading = /^#{1,6}\s+(.+)$/.exec(line)?.[1];
+    if (heading && (heading !== "Harbour report" || markdown.startsWith("# Harbour report"))) {
+      await setAsideHeading(agent, mindId, heading);
+    }
+  }
 
   const endedTurns: { state: string }[] = [];
   const offTurn = core.on("agents.noteTurn", (ev) => {

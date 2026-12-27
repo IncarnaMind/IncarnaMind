@@ -1861,11 +1861,11 @@ describe("Check integrity after marks (#3961)", () => {
         arguments: {
           mindId,
           task: given2.task,
-          results: given2.sentences.map((s) => ({
-            n: s.n,
-            verdict: "supported",
-            cites: [citations[0]?.cite ?? ""],
-          })),
+          results: given2.sentences.map((s) =>
+            s.text === "Persistent"
+              ? { n: s.n, verdict: "nothing to check" }
+              : { n: s.n, verdict: "supported", cites: [citations[0]?.cite ?? ""] },
+          ),
         },
       }),
     );
@@ -3660,7 +3660,7 @@ describe("Check integrity after marks (#3961)", () => {
               arguments: {
                 mindId,
                 task,
-                results: [{ n: 1, verdict: "supported", cites: [badToken] }],
+                results: [{ n: 2, verdict: "supported", cites: [badToken] }],
               },
             }),
           );
@@ -3668,12 +3668,12 @@ describe("Check integrity after marks (#3961)", () => {
         const givenA = structured<{ task: string }>(
           await runA.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
-        expect((await reportBad(givenA.task)).unconfirmed).toEqual([1]);
+        expect((await reportBad(givenA.task)).unconfirmed).toEqual([2]);
 
         const givenB = structured<{ task: string; sentences: { n: number; text: string }[] }>(
           await runB.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
-        expect(givenB.sentences.map(({ text }) => text)).toEqual([GOOD_TEXT]);
+        expect(givenB.sentences.map(({ text }) => text)).toEqual(["Repaired", GOOD_TEXT]);
         const goodToken = await citeWith(runB, "Revenue $100", GOOD_TEXT);
         const landedB = structured<{ marked: number }>(
           await runB.callTool({
@@ -3681,7 +3681,10 @@ describe("Check integrity after marks (#3961)", () => {
             arguments: {
               mindId,
               task: givenB.task,
-              results: [{ n: 1, verdict: "supported", cites: [goodToken] }],
+              results: [
+                { n: 1, verdict: "nothing to check" },
+                { n: 2, verdict: "supported", cites: [goodToken] },
+              ],
             },
           }),
         );
@@ -3691,7 +3694,7 @@ describe("Check integrity after marks (#3961)", () => {
         const repaired = markedSentences(client.blocks)[0]?.check;
         expect(repaired?.state).toBe("supported");
 
-        expect((await reportBad(givenA.task)).unconfirmed).toEqual([1]);
+        expect((await reportBad(givenA.task)).unconfirmed).toEqual([2]);
         await client.settled();
         const kept = markedSentences(client.blocks)[0]?.check;
         expect(kept?.state).toBe("supported");

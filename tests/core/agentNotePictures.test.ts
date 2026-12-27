@@ -20,7 +20,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 
@@ -962,6 +962,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const { core, agent, files } = await paired();
     const { apples, pears } = await tokens(agent);
     const made = structured<Written>(await create(agent, written(files, apples, pears)));
+    await removeCreatedTitle(core, made.mindId, "Harvest report");
     const task = async () =>
       structured<CheckTask>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
@@ -1029,6 +1030,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const { core, agent, files } = await paired();
     const { apples, pears } = await tokens(agent);
     const made = structured<Written>(await create(agent, written(files, apples, pears)));
+    await removeCreatedTitle(core, made.mindId, "Harvest report");
     const given = structured<CheckTask>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
     );
@@ -1059,6 +1061,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const { apples, pears } = await tokens(agent);
     const counted = async (cites: string[]) => {
       const made = structured<Written>(await create(agent, written(files, apples, pears)));
+      await removeCreatedTitle(core, made.mindId, "Harvest report");
       const given = structured<CheckTask>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
       );
