@@ -1228,8 +1228,8 @@ class RefusalWalk {
         this.hadSaveRefusal &&
         outcome.typedInNote === undefined &&
         step.kind !== "erase" &&
-        step.kind !== "undo" &&
-        step.kind !== "key" &&
+        step.kind !== "keys" &&
+        step.kind !== "type" &&
         !/(?:undo|redo|put-in-note|apply|accept|reject|claim|toolbar|editor|format|insert)/i.test(
           step.key ?? "",
         );
