@@ -1,10 +1,11 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../../src/core/api";
 import { listParts, meetingFolder } from "../../../src/core/meetings/audioFiles";
 import {
   acceptPlainTextKeys,
+  checkCard,
   dismissChatSetup,
   noteCheck,
   openMeetingSheet,
@@ -200,6 +201,15 @@ async function pushTurnsPacedLive(
 
 test.describe.configure({ mode: "serial" });
 
+/** Presses Add all in the check card, which cites every sentence the Transcript backs, and counts the Citations. */
+async function addFoundCitations(window: Page): Promise<number> {
+  const card = await checkCard(window);
+  await pointAndClick(window, card.getByTestId("found-passages-add"));
+  await expect(card.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 60_000 });
+  await window.keyboard.press("Escape");
+  return window.getByTestId("mind-editor").getByTestId("citation").count();
+}
+
 test("M2: real-time 5-minute meeting (both sides, en), memory/disk over time, live lag, script comparison", async () => {
   test.setTimeout(12 * 60_000);
   const dataDir = await createStressFolder("m2-5min-en");
@@ -377,7 +387,7 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
 
     const editor = window.getByTestId("mind-editor");
     const editorChars = ((await editor.textContent()) ?? "").length;
-    const citationCount = await editor.getByTestId("citation").count();
+    const citationCount = await addFoundCitations(window);
     const postFillMem = await sampleAppMetrics(app, window, dataDir, meetingId, 3600);
 
     await recordMetrics("m3-m6-60min-and-large-fill", {
@@ -416,7 +426,7 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
     expect(comparison.doubledCues).toEqual([]);
     expect(comparison.nonMonotonicCount).toBe(0);
     expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.8);
-    // Grounded runMeetingFill emits exactly targetCitations (100) cited bullets with no ungrounded follow-up line.
+    // The scripted AI writes 100 bullets, each in the words of a line of the Transcript.
     expect(citationCount).toBe(100);
     expect(editorChars).toBeGreaterThanOrEqual(5000);
   } finally {
@@ -491,7 +501,7 @@ test("M6-short: short Transcript Write notes & Check on User's own AI (en & zh-C
       await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 120_000 });
       const fillMs = Date.now() - t0;
       const editor = window.getByTestId("mind-editor");
-      const citationCount = await editor.getByTestId("citation").count();
+      const citationCount = await addFoundCitations(window);
       const editorChars = ((await editor.textContent()) ?? "").length;
       results[lang] = {
         fillMs,
@@ -499,7 +509,7 @@ test("M6-short: short Transcript Write notes & Check on User's own AI (en & zh-C
         editorChars,
         checkState: await checkBtn.getAttribute("data-state"),
       };
-      // Grounded runMeetingFill emits exactly targetCitations (40) cited bullets with no ungrounded follow-up line.
+      // The scripted AI writes 40 bullets, each in the words of a line of the Transcript.
       expect(citationCount).toBe(40);
     } finally {
       await closeMeetingApp(app, dataDir);

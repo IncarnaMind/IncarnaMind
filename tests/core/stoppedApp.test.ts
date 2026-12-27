@@ -4,13 +4,16 @@
  * finds is compared with what the first one said was kept. STOP_SEED=7 follows another day, and
  * STOP_DAYS=24 STOP_CASES=12 more of them, as the Nightly does.
  */
+import { rmSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
   type Built,
   buildStoppedApp,
   inTurns,
+  newFolder,
   referenceOf,
   removeStoppedApp,
+  start,
   stoppedOnce,
 } from "../helpers/stoppedApp/run";
 
@@ -41,3 +44,27 @@ test.each(Array.from({ length: DAYS }, (_, day) => SEED * 1_000 + day))(
   // Each case starts the app two or three times, and one that finds something waits for it.
   120_000 + CASES * 30_000,
 );
+
+test("day 1495015 checkFile ends promptly when the database is held for good", async () => {
+  const folder = newFolder();
+  try {
+    const from = Date.now();
+    const worked = await start(
+      built,
+      {
+        mode: "work",
+        folder,
+        run: 0,
+        seed: 1495015,
+        steps: 20,
+        fault: { kind: "held", at: 104, writes: Number.MAX_SAFE_INTEGER },
+      },
+      30_000,
+    );
+    expect(worked.said.some((each) => each.said === "stuck")).toBe(false);
+    expect(worked.said.some((each) => each.said === "over")).toBe(true);
+    expect(Date.now() - from).toBeLessThan(20_000);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}, 60_000);

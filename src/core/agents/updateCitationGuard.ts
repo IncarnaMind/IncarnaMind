@@ -18,7 +18,7 @@ import {
 import {
   citationBelongsToSpan,
   hasAffixes,
-  namedWordsAffixes,
+  namedWordsCandidates,
   sentenceAffixes,
 } from "./updateCitationSpan";
 
@@ -184,11 +184,14 @@ function judgeUpdateCitation(
     checkSpan(beforeState, afterState, guard, affixes, cannotCite);
   const ownRefusal = own ? judge(own) : "agents.propose.updateCitationTargetGone";
   if (own && ownRefusal === null) return { refusal: null, affixes: own, byNamedWords: false };
-  const named = namedWordsAffixes(beforeState, guard);
-  if (named) {
+  let firstNamedRefusal: UpdateCitationRefusal | null = null;
+  for (const named of namedWordsCandidates(beforeState, guard)) {
     const namedRefusal = judge(named);
     if (namedRefusal === null) return { refusal: null, affixes: named, byNamedWords: true };
-    if (ownRefusal === "agents.propose.updateCitationOutside") return refused(namedRefusal);
+    firstNamedRefusal ??= namedRefusal;
+  }
+  if (firstNamedRefusal && ownRefusal === "agents.propose.updateCitationOutside") {
+    return refused(firstNamedRefusal);
   }
   return refused(ownRefusal);
 }

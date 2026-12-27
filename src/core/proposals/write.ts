@@ -140,6 +140,7 @@ import {
   unplacedSince,
 } from "./placed";
 import { graphemesOf, partsWords, type Reading, readChars } from "./readChars";
+import { takenOut } from "./withheldOrder";
 
 /** The Blocks whose text can be edited: Notes' and Answers' paragraphs and headings. */
 const TEXT_BLOCKS: ReadonlySet<string> = new Set(["paragraph", "heading"]);
@@ -174,6 +175,8 @@ interface OldToken {
   inlineShown?: string;
   /** True for pictures and withheld chips kept untouched when a rewrite omits them (#4936). */
   keep?: true;
+  /** True for withheld Citations kept as untouched anchors when matched in a whole-paragraph rewrite. */
+  anchor?: true;
   attributes?: Attributes;
   node?: InlineNode;
 }
@@ -398,7 +401,11 @@ export function readSelection(
       citedElements.push(node);
       const label = withholdNode?.(node);
       if (label != null) withheld.push({ marker: `[${citations.length}]`, label });
-      return { key: keyOf.citation(citations.length), shown: `[${citations.length}]` };
+      return {
+        key: keyOf.citation(citations.length),
+        shown: `[${citations.length}]`,
+        ...(label != null && { anchor: true as const }),
+      };
     }
     if (name === FOOTNOTE_NODE) {
       footnotes.push(node);
@@ -750,6 +757,7 @@ interface NodeKey {
   shown?: string;
   inlineShown?: string;
   keep?: true;
+  anchor?: true;
   source?: Y.XmlElement;
 }
 
@@ -794,7 +802,7 @@ function tokensIn(
     if (child.start < start || child.start >= end) continue;
     const attributes = child.node.getAttributes() as Attributes;
     if (PROPOSAL_ATTRIBUTE in attributes) return null;
-    const { key, shown, inlineShown, keep, source } = keyNode(
+    const { key, shown, inlineShown, keep, anchor, source } = keyNode(
       child.node,
       attributes,
       tokens.length,
@@ -807,6 +815,7 @@ function tokensIn(
       ...(shown !== undefined && { shown }),
       ...(inlineShown !== undefined && { inlineShown }),
       ...(keep && { keep }),
+      ...(anchor && { anchor }),
       node: { name: child.node.nodeName, attributes, ...(source && { source }) },
     });
   }
@@ -1753,15 +1762,6 @@ function elementOf(node: InlineNode, newId: () => string): Y.XmlElement {
 
 /** The selection's Citation each Citation a rewrite wrote stands for, by its id (#1933). */
 const citing = new WeakMap<Y.XmlElement, string>();
-
-/** Whether the rewrite takes the element out: it, or a Block it is in, is a change that removes it. */
-function takenOut(element: Y.XmlElement): boolean {
-  if (element._item?.deleted) return true;
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    if (readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "delete") return true;
-  }
-  return false;
-}
 
 /**
  * Each of the selection's Citations goes by its id in one place only (#1933): where it was, while
