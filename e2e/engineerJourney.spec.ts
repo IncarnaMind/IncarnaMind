@@ -355,8 +355,17 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
 
         const checkBtn = noteCheck(running.window);
         await checkChanged(running.window);
-        await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 90_000 });
+        // The workbook has a hidden sheet, so the button settles to "said" ("1 file couldn't be read")
+        // once all checked sentences pass with zero contradicted or unsupported marks.
+        await expect(checkBtn).toHaveAttribute("data-state", "said", { timeout: 90_000 });
+        await expect(
+          note.locator('[data-testid="claim-mark"][data-check="contradicted"]'),
+        ).toHaveCount(0);
+        await expect(
+          note.locator('[data-testid="claim-mark"][data-check="unsupported"]'),
+        ).toHaveCount(0);
         const panel = await checkCard(running.window);
+        await expect(panel).toContainText(/1 file couldn.?t be read/i);
         const addAll = panel.getByTestId("found-passages-add");
         await expect(addAll).toBeVisible({ timeout: 20_000 });
         await pointAndClick(running.window, addAll);
@@ -420,7 +429,7 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
     await timer.step(
       "export to Word and verify headings, tables, figure, caption, footnote, Citations, and comment on disk",
       async () => {
-        await exportFromMenu(running.window);
+        await exportFromMenu(running.window, "docx");
         await expect(running.window.getByTestId("export-result")).toHaveAttribute(
           "data-state",
           "saved",
