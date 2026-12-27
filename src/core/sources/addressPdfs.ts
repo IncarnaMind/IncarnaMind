@@ -2,12 +2,11 @@
  * PDFs at an address the User added (#5152): kept as Find sources keeps a copy, in the same folder
  * and with the same record of where it came from and when, so one deleted permanently goes with them.
  */
-import { rm } from "node:fs/promises";
 import type { Document } from "../api";
 import { WebPageError } from "../documents/web/errors";
 import type { FetchedPdf } from "../documents/web/fetch";
 import type { Database } from "../storage";
-import { writeSourceFile } from "./sourceFiles";
+import { addSourceFile, writeSourceFile } from "./sourceFiles";
 import { documentFoundAt, recordFoundSource } from "./store";
 
 export interface AddressPdfsOptions {
@@ -67,9 +66,8 @@ export function createAddressPdfs({ db, now, folder, addFile, document }: Addres
           at,
         );
       };
-      const added = await addFile(path, folderId, record);
+      const added = await addSourceFile(db, path, folderId, addFile, record);
       if (!added) {
-        await rm(path, { force: true });
         throw new WebPageError("not-a-page", "The PDF at the address couldn't be added.");
       }
       if (!recorded) record(added.id);

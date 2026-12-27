@@ -538,7 +538,9 @@ for (const scenario of [
         globalState.stopMeetingFootWatch = () => {
           active = false;
         };
-        const tick = () => {
+        // Read after the frame's layout and its ResizeObservers, which run after requestAnimationFrame.
+        const drawn = new MessageChannel();
+        drawn.port1.onmessage = () => {
           const foot = document.querySelector('[data-testid="meeting-foot"]');
           if (foot) {
             const rect = foot.getBoundingClientRect();
@@ -554,6 +556,7 @@ for (const scenario of [
           }
           if (active) requestAnimationFrame(tick);
         };
+        const tick = () => drawn.port2.postMessage(null);
         requestAnimationFrame(tick);
       });
 
