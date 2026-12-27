@@ -244,17 +244,25 @@ export function setupEdits(ctx: Stage9) {
     pageTexts: (documentId: string, contentHash: string, from: number | null, to: number | null) =>
       documents.pageTexts(documentId, contentHash, from, to),
   };
-  // Read stored flags in one SQL statement rather than one query per untitled Note when listing.
-  let storedLeftOut: Set<string> | null = null;
-  const clearStoredLeftOut = () => {
-    storedLeftOut = null;
+  // Seed Notes known to hold nothing left out in one SQL scan on first unloaded lookup,
+  // skipping loaded Notes (which may hold unsaved changes) and invalidating per Note on edit.
+  const nothingLeftOut = new Set<string>();
+  let seededLeftOut = false;
+  events.on("mind.update", ({ mindId }) => nothingLeftOut.delete(mindId));
+  const seedNothingLeftOut = () => {
+    seededLeftOut = true;
+    const holding = mindUpdatesHolding(db, INCLUDE_IN_CONTEXT_ATTRIBUTE);
+    for (const mind of minds.list()) {
+      if (!content.isLoaded(mind.id) && !holding.has(mind.id)) nothingLeftOut.add(mind.id);
+    }
   };
-  events.on("mind.update", clearStoredLeftOut);
-  events.on("minds.changed", clearStoredLeftOut);
   const mayLeaveOut = (mindId: string) => {
     if (content.isLoaded(mindId)) return content.read(mindId, leavesOut);
-    storedLeftOut ??= mindUpdatesHolding(db, INCLUDE_IN_CONTEXT_ATTRIBUTE);
-    return storedLeftOut.has(mindId);
+    if (!seededLeftOut) seedNothingLeftOut();
+    if (nothingLeftOut.has(mindId)) return false;
+    const may = content.storedHolds(mindId, INCLUDE_IN_CONTEXT_ATTRIBUTE);
+    if (!may) nothingLeftOut.add(mindId);
+    return may;
   };
   const { gatedAutoTitle, givenFirstLine, readFigureSchedule } = createFigureScheduleReader({
     mayLeaveOut,

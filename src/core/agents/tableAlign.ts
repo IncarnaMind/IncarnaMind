@@ -28,13 +28,39 @@ export function applySentAlign<T extends { cell: Record<string, unknown> }>(
   return { ...inherited, cell };
 }
 
+/**
+ * Alignment for a row in a whole-table takeover (`work.taken`): explicit markers always apply;
+ * `---` strips inherited alignment on newly added columns, or when another column sent a marker,
+ * and otherwise preserves the alignment that stood in that column.
+ */
+export function takenCellLook<T extends { cell: Record<string, unknown> }>(
+  base: Y.XmlElement | null,
+  last: Y.XmlElement | null,
+  lookOf: (cell: Y.XmlElement | null, sameColumn: boolean) => T,
+  withNeighbour: (look: T, like: Y.XmlElement | null, width: null) => T,
+  align: readonly TableAlign[] | null | undefined,
+  column: number,
+): T {
+  const inherited = base ? lookOf(base, true) : withNeighbour(lookOf(last, false), last, null);
+  if (!align) return inherited;
+  const sent = align[column];
+  if (sent === undefined) return inherited;
+  if (sent !== null) return applySentAlign(inherited, sent);
+  const hasAnyMarker = align.some((each) => each !== null);
+  return !base || hasAnyMarker ? applySentAlign(inherited, null) : inherited;
+}
+
+/**
+ * Alignment for an added column: takes whatever the sent table wrote, `---` (none) included, so a
+ * new plain column beside a right-aligned column does not inherit its neighbour's alignment.
+ */
 export function withAddedColumnAlign<T extends { cell: Record<string, unknown> }>(
   base: T,
   column: { old: number | null; next: number | null } | undefined,
   align: readonly TableAlign[] | null | undefined,
 ): T {
-  if (column?.old == null && column?.next != null && align?.[column.next]) {
-    return applySentAlign(base, align[column.next]);
+  if (column?.old == null && column?.next != null && align) {
+    return applySentAlign(base, align[column.next] ?? null);
   }
   return base;
 }

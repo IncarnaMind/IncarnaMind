@@ -177,13 +177,7 @@ import {
 } from "./namedReadRich";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
-import {
-  alignOfCell,
-  applySentAlign,
-  delimiterRow,
-  pipeRow,
-  withAddedColumnAlign,
-} from "./tableAlign";
+import * as tableAlign from "./tableAlign";
 import {
   cellPieces,
   cellText,
@@ -1334,7 +1328,7 @@ function namedTable(
       ) {
         continue;
       }
-      rowAlign.push(alignOfCell(cell));
+      rowAlign.push(tableAlign.alignOfCell(cell));
       merged ||= Number(cell.getAttribute("colspan") ?? 1) > 1;
       merged ||= Number(cell.getAttribute("rowspan") ?? 1) > 1;
       const lines: string[] = [];
@@ -1364,7 +1358,7 @@ function namedTable(
     }
     if (cells.length === 0) continue;
     rowLines.push(`| ${cells.join(" | ")} |`);
-    if (rowLines.length === 1) rowLines.push(delimiterRow(rowAlign));
+    if (rowLines.length === 1) rowLines.push(tableAlign.delimiterRow(rowAlign));
     rows.push({ index: rowIndex, cells: read });
   }
   return { text: rowLines.join("\n"), rows, merged };
@@ -1463,6 +1457,7 @@ export class ChangeRefused extends Error {
       | "agents.propose.figureHandle"
       | "agents.propose.figureWords"
       | "agents.propose.figureShown"
+      | "agents.propose.keptMoved"
       | "agents.propose.tableAlign"
       | (typeof REFUSAL_WORDS)[keyof typeof REFUSAL_WORDS]["agent"],
     readonly paragraph: string,
@@ -2617,7 +2612,8 @@ function writeChanges(
       oneForOne: true,
     });
     if (refusalOf(written)) return refused({ ...written, at: name });
-    if (movedKeptWithheld(selection, kept)) return refused({ notPlaced: true, at: name });
+    const moved = movedKeptWithheld(selection, kept);
+    if (moved) throw new ChangeRefused("agents.propose.keptMoved", name, null, { handle: moved });
     for (const attributes of written.droppedRepeats ?? []) {
       tally(placed, citationKey(attributes), -1);
     }
@@ -2693,7 +2689,7 @@ function writeChanges(
     (keeps: Keeps): CellMaker =>
     (texts, header, look, name) => {
       const content = texts.flatMap((text) => {
-        const made = newBlocks(pipeRow([text], [null]), name, options, null, keeps);
+        const made = newBlocks(tableAlign.pipeRow([text], [null]), name, options, null, keeps);
         citedAnew.push(...made.cited);
         leftOut.push(...made.refused);
         tallyBack(placed, made.kept, options.request);
@@ -3749,10 +3745,13 @@ function writeTableRows(
       const content = [
         ...cells.map((text, column) => {
           const base = cellOf(like, column);
-          const last = base ? null : cellOf(like, oldWidth - 1);
-          const look = applySentAlign(
-            base ? lookOf(base, true) : withNeighbourColwidth(lookOf(last, false), last, null),
-            work.align?.[column],
+          const look = tableAlign.takenCellLook(
+            base,
+            base ? null : cellOf(like, oldWidth - 1),
+            lookOf,
+            withNeighbourColwidth,
+            work.align,
+            column,
           );
           return makers.together([cellText(text, read.labels)], at === 0, look, name);
         }),
@@ -3840,7 +3839,7 @@ function writeTableRows(
         : column?.old != null
           ? lookOf(cellAt(row, column.old), true)
           : addedColumnLook(plan.columns, place, (col) => cellAt(row, col), lookOf);
-    return withAddedColumnAlign(base, column, work.align);
+    return tableAlign.withAddedColumnAlign(base, column, work.align);
   };
   const madeCell = (next: number, place: number, header: boolean, like: number | null) =>
     make(
