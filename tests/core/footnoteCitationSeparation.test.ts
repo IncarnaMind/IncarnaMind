@@ -324,4 +324,106 @@ describe("Citation separation inside exported footnotes (Word, PDF, web page)", 
     expect(notes).toContain("See (prospect, p. 270).");
     expect(notes.join("\n")).not.toContain("((");
   });
+
+  test("Chicago notes inside User parentheses drops the trailing period across Word, PDF, HTML, and Word patch (en & zh-CN), while a bare body Chicago note keeps its period", async () => {
+    // English: body Chicago note (no parens -> keeps ".") + footnote with User parens ("See (" cite ")." -> no ".).").
+    const en = await setUp("en");
+    await en.core.setMindCitationStyle(en.mind.id, "chicago-notes");
+    writeMind(en.client, [
+      paragraph(
+        text("Losses loom larger "),
+        citation(en.prospect, { kind: "page", from: 265, to: 265 }),
+        text(". Settlement totaled 24.0 mm"),
+        footnote(
+          text("See ("),
+          citation(en.prospect, { kind: "page", from: 270, to: 270 }),
+          text(")."),
+        ),
+        text("."),
+      ),
+    ]);
+    await en.client.settled();
+    const enOut = await exportAll(en.core, en.mind.id, en.printed);
+    // Body Chicago note (no parens) keeps its trailing period.
+    expect(enOut.docxNotes[0]).toMatch(/265\.$/);
+    expect(enOut.pdfNotes[0]).toMatch(/265\.$/);
+    // Footnote Citation inside User's own parens has no double period ")." / ".)".
+    const enFootExpected =
+      "See (Kahneman and Tversky, “Prospect Theory: An Analysis of Decision under Risk,” 270).";
+    expect(enOut.docxNotes[1]).toBe(enFootExpected);
+    expect(enOut.pdfNotes[1]).toBe(enFootExpected);
+    expect(enOut.html).toContain(enFootExpected);
+    expect(enOut.docxNotes[1]).not.toContain(".).");
+
+    // Chinese: body Chicago note (no parens -> keeps ".") + footnote with full-width User parens ("参见（" cite "）。").
+    const zh = await setUp("zh-CN");
+    await zh.core.setMindCitationStyle(zh.mind.id, "chicago-notes");
+    writeMind(zh.client, [
+      paragraph(
+        text("系统是开放的"),
+        citation(zh.qian, { kind: "page", from: 3, to: 3 }),
+        text("。沉降合计 24.0 毫米"),
+        footnote(text("参见（"), citation(zh.qian, { kind: "page", from: 5, to: 5 }), text("）。")),
+        text("。"),
+      ),
+    ]);
+    await zh.client.settled();
+    const zhOut = await exportAll(zh.core, zh.mind.id, zh.printed);
+    expect(zhOut.docxNotes[0]).toMatch(/3\.$/);
+    expect(zhOut.docxNotes[1]).toMatch(/^参见（钱学森.*5）。$/);
+    expect(zhOut.docxNotes[1]).not.toMatch(/[.。]）。$/);
+    expect(zhOut.pdfNotes[1]).toMatch(/^参见（钱学森.*5）。$/);
+    expect(zhOut.html).toMatch(/参见（钱学森.*5）。/);
+
+    // Word patch path: imported Word footnote "See ()." with Chicago-notes Citation added inside parens.
+    const folder = await createTempDataFolder();
+    const docxPath = join(folder, "ChicagoImported.docx");
+    await writeFile(
+      docxPath,
+      wordFile({
+        body: docxParagraph(
+          `${docxRun("Settlement totaled 24.0 mm")}<w:r><w:footnoteReference w:id="1"/></w:r>${docxRun(".")}`,
+        ),
+        footnotes: `<w:footnote w:id="1">${docxParagraph(docxRun("See ()."))}</w:footnote>`,
+      }),
+    );
+    const imported = await en.core.importWordFile({
+      path: docxPath,
+      origin: "own",
+      addOriginal: false,
+    });
+    if (!imported.ok) throw new Error(`Word import failed: ${imported.refusal}`);
+    await en.core.setMindCitationStyle(imported.mind.id, "chicago-notes");
+    const patchClient = await connectToMind(en.core, imported.mind.id);
+    const patchBlocks = patchClient.doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const waitStart = Date.now();
+    while (patchBlocks.length === 0 && Date.now() - waitStart < 10_000) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    editMind(patchClient, (nodes) =>
+      nodes.map((node) => ({
+        ...node,
+        content: node.content?.map((child) =>
+          child.type === FOOTNOTE_NODE
+            ? {
+                ...child,
+                content: [
+                  text("See ("),
+                  citation(en.prospect, { kind: "page", from: 270, to: 270 }),
+                  text(")."),
+                ],
+              }
+            : child,
+        ),
+      })),
+    );
+    await patchClient.settled();
+    const patched = unzip((await en.core.exportMind(imported.mind.id, { format: "docx" })).data);
+    const patchedNotes = Object.values(footnotesOf(part(patched, "word/footnotes.xml")));
+    expect(patchedNotes[0]).toMatch(
+      /^See \(Daniel Kahneman and Amos Tversky, “Prospect Theory.*: 270\)\.$/,
+    );
+    expect(patchedNotes[0]).not.toContain(".).");
+    expect(patchedNotes[0]).not.toContain("((");
+  });
 });

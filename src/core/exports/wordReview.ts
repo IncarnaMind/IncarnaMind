@@ -338,6 +338,7 @@ export class Review {
   private passages: Passages = { starts: new Set(), ends: new Set() };
   private open: number | null = null;
   private aiTextMarks = 0;
+  private aiTextFound = false;
   private sentences: SentencePassages = { starts: new Map(), ends: new Map() };
   private readonly openSentences = new Map<string, number>();
   private readonly commented = new Map<string, FailedSentence>();
@@ -467,7 +468,9 @@ export class Review {
   /** Where AI text's passages and the sentences to comment on are, as far as each is asked for. */
   mark(pieces: Iterable<Piece>): void {
     const all = [...pieces];
-    if (this.choices.markAiText) this.passages = passagesOf(all);
+    const aiPassages = passagesOf(all);
+    this.aiTextFound = aiPassages.starts.size > 0;
+    if (this.choices.markAiText) this.passages = aiPassages;
     if (this.choices.commentFailedChecks) this.sentences = sentencePassagesOf(all);
     for (const piece of all) {
       for (const id of piece.comments ?? []) {
@@ -587,6 +590,11 @@ export class Review {
   /** Whether the written file actually holds at least one AI-text passage comment. */
   hasAiTextMarks(): boolean {
     return this.aiTextMarks > 0;
+  }
+
+  /** Whether the exported content holds any AI-text passage (marked or left unmarked). */
+  hasAiText(): boolean {
+    return this.aiTextFound;
   }
 
   private add(text: string): number {

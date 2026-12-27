@@ -246,6 +246,7 @@ export function renderDocx(
   checkComments: number;
   footnotes: number;
   aiTextMarked: boolean;
+  hasAiText: boolean;
   /** Comments whose words were all deleted: a new .docx has no range to keep them on (#328). */
   lostComments: MindComment[];
 } {
@@ -370,6 +371,7 @@ export function renderDocx(
     checkComments: review?.checkComments() ?? 0,
     footnotes: writer.footnoteCount,
     aiTextMarked: review?.hasAiTextMarks() ?? false,
+    hasAiText: review?.hasAiText() ?? false,
     lostComments: review?.lostComments ?? [],
   };
 }
@@ -1284,8 +1286,7 @@ export class DocxWriter {
               this.labels.language,
               context.around,
             );
-            const shown =
-              frame.open !== "" ? { ...item, runs: stripNoteEndPeriod(item.runs) } : item;
+            const shown = frame.enclosed ? { ...item, runs: stripNoteEndPeriod(item.runs) } : item;
             cited =
               (frame.before || frame.open ? run(`${frame.before}${frame.open}`) : "") +
               this.cite(shown, context) +

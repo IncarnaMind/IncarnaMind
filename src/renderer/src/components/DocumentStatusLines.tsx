@@ -11,7 +11,9 @@ export function DocumentStatusLines({ document, status }: { document: Document; 
   const unreadParts =
     document.unreadParts && unreadOfParts(document.unreadParts)
       ? unreadPartsText(document.unreadParts, t, { linked: document.linkedFolderId !== null })
-      : null;
+      : document.unreadPartsUnknown
+        ? t("unread.reason.parts")
+        : null;
   return (
     <>
       {status}
