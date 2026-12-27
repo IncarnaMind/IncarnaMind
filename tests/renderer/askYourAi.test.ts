@@ -126,6 +126,7 @@ const bridge = {
   listConversations: async () => [],
   listNoteConversations: async () => [],
   noteConversation: async () => [],
+  noteUnseenTurns: async () => [],
   listChatProviders: async () => [],
   askAgent: async (input: AskAgentInput) => {
     bridge.asked.push(input);

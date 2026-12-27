@@ -44,14 +44,12 @@ import { useChangeCardsLayout } from "./changeCardsLayout";
 import { textBlocksChanged } from "./changedBlocks";
 import { useCardPlace } from "./checkPlace";
 import {
-  claimNow,
   everyResultShown,
   firstReadingShown,
   foundElsewhere,
   markKeyOf,
   markOf,
   markShown,
-  readsTheSame,
   type ShownClaim,
   setClaimEveryResult,
   setClaimRooms,
@@ -60,6 +58,7 @@ import {
 import { resolveEarlySentence } from "./earlySentencePlace";
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
+import { claimAtLivePlace } from "./liveClaim";
 import type { LiveBoxRead } from "./marginHeightShift";
 import {
   endOfSentence,
@@ -1477,12 +1476,8 @@ export function MarginChecks({
     editor.view.focus();
   }, [editor]);
 
-  const liveClaimFor = (mark: Mark): ShownClaim | null => {
-    if (!mark.claim) return null;
-    const id = mark.key.slice("claim:".length);
-    const now = claimNow(editor.state, id, mark.claim);
-    return readsTheSame(now, mark.claim) ? now : mark.claim;
-  };
+  const liveClaimFor = (mark: Mark): ShownClaim | null =>
+    mark.claim ? claimAtLivePlace(editor.state, mark.key.slice("claim:".length), mark.claim) : null;
 
   const buttonTarget = (target: EventTarget | null): HTMLButtonElement | null =>
     target instanceof Element ? target.closest<HTMLButtonElement>("button[data-mark-key]") : null;
@@ -1494,12 +1489,14 @@ export function MarginChecks({
       asks: ReturnType<typeof markDisplayInfo>["quotedAsks"];
     }[] = [];
     for (const mark of marks) {
-      if (!mark.claim || mark.claim.kind === "chart") continue;
-      const state = mark.claim.shown.state;
-      if (state !== "supported" && !foundElsewhere(mark.claim)) continue;
+      if (!mark.claim) continue;
       const id = mark.key.slice("claim:".length);
       if (id === activeMarkId) continue;
-      const info = markDisplayInfo(editor, mark.claim, readOnly, quotedByKey.get(id));
+      const live = claimAtLivePlace(editor.state, id, mark.claim);
+      if (!live || live.kind === "chart") continue;
+      const state = live.shown.state;
+      if (state !== "supported" && !foundElsewhere(live)) continue;
+      const info = markDisplayInfo(editor, live, readOnly, quotedByKey.get(id));
       if (info.quotedAsks.length > 0) found.push({ id, asks: info.quotedAsks });
     }
     return found;
