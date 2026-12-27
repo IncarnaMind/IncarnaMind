@@ -17,7 +17,7 @@ const NOTE_ABBREV_END = /(?:^|[\s(])(?:Id|Ibid|al|ed|eds|vol|no|p|pp|ch|sec|op|c
 export function stripNoteEndPeriod(runs: readonly StyledRun[]): StyledRun[] {
   const lastIndex = runs.length - 1;
   const last = runs[lastIndex];
-  if (!last?.text.endsWith(".") || NOTE_ABBREV_END.test(last.text)) return [...runs];
+  if (!last || !/[.。]$/u.test(last.text) || NOTE_ABBREV_END.test(last.text)) return [...runs];
   return [...runs.slice(0, lastIndex), { ...last, text: last.text.slice(0, -1) }];
 }
 
@@ -154,16 +154,22 @@ export function footnoteCitationFrame(
   end: number,
   language: Language | undefined,
   around?: SurroundingText,
-): { before: string; open: string; close: string; separator: string } {
+): { before: string; open: string; close: string; separator: string; enclosed: boolean } {
   const parens = footnoteParens(language);
   const prev = inlineTextBefore(content, start, around);
   const next = inlineTextAfter(content, end - 1, around);
   if (alreadyEnclosedInParens(prev, next)) {
-    return { before: "", open: "", close: "", separator: parens.separator };
+    return { before: "", open: "", close: "", separator: parens.separator, enclosed: true };
   }
   const space =
     parens.spaceBefore && needsSpaceBeforeInlineCite(prev, parens.open, false) ? " " : "";
-  return { before: space, open: parens.open, close: parens.close, separator: parens.separator };
+  return {
+    before: space,
+    open: parens.open,
+    close: parens.close,
+    separator: parens.separator,
+    enclosed: true,
+  };
 }
 
 /** Renders a cluster of Numbered Citations inline inside an HTML footnote. */
@@ -197,7 +203,7 @@ export function noteCiteHtml(
 ): string {
   if (item.note) {
     const frame = footnoteCitationFrame(content, index, index + 1, language);
-    const runs = frame.open !== "" ? stripNoteEndPeriod(item.runs) : item.runs;
+    const runs = frame.enclosed ? stripNoteEndPeriod(item.runs) : item.runs;
     const text = renderRuns(runs) + (item.unverified ? unverified : "");
     return `${frame.before}${escapeText(frame.open)}${text}${escapeText(frame.close)}`;
   }

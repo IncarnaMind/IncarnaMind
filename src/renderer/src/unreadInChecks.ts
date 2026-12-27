@@ -62,6 +62,12 @@ export function keepsCheckAmber(
     !isHiddenSheetsOnly(file) || (file.documentId !== null && noTextIds.has(file.documentId));
 }
 
+/** Whether an unread record says a source a result rests on was saved since it was read. */
+export const isStaleSource =
+  (sources: ReadonlySet<string>) =>
+  (file: Pick<UnreadFile, "reason" | "documentId">): boolean =>
+    SAVED_SINCE.has(file.reason) && file.documentId !== null && sources.has(file.documentId);
+
 /**
  * The files that keep a Note amber: those a narrower check couldn't read (excluding readable
  * workbooks whose only unread part is hidden sheets), and in any scope one that was saved since
@@ -72,16 +78,21 @@ export const keepAmber = (
   narrow: readonly UnreadFile[],
   sources: ReadonlySet<string>,
   documents?: readonly DocumentLike[] | null,
+  stale: readonly UnreadFile[] = [],
 ): UnreadFile[] => {
   const keeps = keepsCheckAmber(documents);
-  const amberNarrow = narrow.filter(keeps);
-  const byId = new Map(amberNarrow.map((file) => [file.id, file]));
-  const isOlder = ({ reason, documentId }: UnreadFile) =>
-    SAVED_SINCE.has(reason) && documentId !== null && sources.has(documentId);
+  const older = isStaleSource(sources);
+  const byId = new Map<string, UnreadFile>();
+  for (const file of stale) {
+    if (older(file)) byId.set(file.id, file);
+  }
+  for (const file of narrow.filter(keeps)) {
+    if (!byId.has(file.id)) byId.set(file.id, file);
+  }
   return all.flatMap((file) => {
     const matched = byId.get(file.id);
     if (matched) return [matched];
-    return isOlder(file) ? [file] : [];
+    return older(file) ? [file] : [];
   });
 };
 
@@ -91,11 +102,13 @@ export function unreadInChecks(
   claims: readonly ShownClaim[],
   documents?: readonly DocumentLike[] | null,
 ) {
-  const unread = checkUnreadOf(doc, requestsOf(claims));
+  const allRequests = requestsOf(claims);
+  const unread = checkUnreadOf(doc, allRequests);
   if (unread.length === 0) return { unread, narrowUnread: unread };
-  const keeps = keepsCheckAmber(documents);
-  const narrow = checkUnreadOf(doc, requestsOf(claims, true), keeps);
-  return { unread, narrowUnread: keepAmber(unread, narrow, new Set(restOn(claims)), documents) };
+  const sources = new Set(restOn(claims));
+  const narrow = checkUnreadOf(doc, requestsOf(claims, true), keepsCheckAmber(documents));
+  const stale = checkUnreadOf(doc, allRequests, isStaleSource(sources));
+  return { unread, narrowUnread: keepAmber(unread, narrow, sources, documents, stale) };
 }
 
 /**
