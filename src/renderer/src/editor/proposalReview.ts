@@ -404,15 +404,15 @@ function columnPlacesIn(
   const cellsAt: number[][] = [];
   const grid: TableGrid[number][] = [];
   table.forEach((row, rowOffset) => {
-    const rowPos = tablePos + 1 + rowOffset;
     const at: number[] = [];
     const cells: TableGrid[number]["cells"][number][] = [];
     row.forEach((cell, cellOffset) => {
-      at.push(rowPos + 1 + cellOffset);
+      at.push(tablePos + 2 + rowOffset + cellOffset);
       cells.push({
         ref: readProposalAttribute(cell.attrs[PROPOSAL_ATTRIBUTE]),
         filled: holdsContentOf(cell),
         span: spanOf(cell.attrs.colspan),
+        rowspan: spanOf(cell.attrs.rowspan),
       });
     });
     cellsAt.push(at);
@@ -424,14 +424,8 @@ function columnPlacesIn(
     const from = cellsAt[place.row]?.[place.cell];
     const cell = from === undefined ? null : doc.nodeAt(from);
     // A merged cell there is narrowed, not taken out: it stays with its words.
-    if (
-      !proposal ||
-      from === undefined ||
-      !cell ||
-      place.within !== null ||
-      (place.on === "accept" && place.filled)
-    )
-      continue;
+    const skip = place.within !== null || (place.on === "accept" && place.filled);
+    if (!proposal || from === undefined || !cell || skip) continue;
     const range = {
       from,
       to: from + cell.nodeSize,

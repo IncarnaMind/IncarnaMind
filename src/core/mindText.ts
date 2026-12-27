@@ -73,7 +73,7 @@ import {
 } from "../shared/markKeys";
 import { cutTitle } from "../shared/naming";
 import { type NumberingScheme, nextNumbers } from "../shared/numbering";
-import { type OmittedColumnCells, omittedColumnCells } from "../shared/omittedColumns";
+import { type TableColumnState, tableColumnState } from "../shared/omittedColumns";
 import {
   readParagraphFormat,
   readTextColor,
@@ -148,6 +148,7 @@ import {
 import { detectOwnLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
 import { isRecord } from "./errors";
 import { leftOut } from "./leftOut";
+import { readTableRows } from "./mindTableRead";
 import { type TableDimensions, tableBlock, withWordLook } from "./tableDimensions";
 
 const endnoteNumbering = (element: Y.XmlElement): WordNoteNumbering["endnote"] =>
@@ -392,6 +393,10 @@ export interface TableCell extends Pendings {
   /** How its text is aligned; null: as the text flows. */
   align: TableAlign;
   content: Block[];
+  /** Cell-level tracked change when different from its row's (column insertion/deletion, #5192). */
+  cellChange?: Pendings;
+  /** Merged cell spanning a shown suggested column: its earlier `gridSpan` before `cut` (#5192). */
+  spanChange?: { pending: Pending; cut: number };
 }
 
 /**
@@ -912,13 +917,19 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
           { kind: "paragraph", content: [{ kind: "text", text: withheld, marks: NO_MARKS }] },
         ];
       }
-      const omitted = omittedColumnCells(element, (ref) => !pendingOf(ref, options.review));
+      const state = tableColumnState(
+        element,
+        (ref) => !pendingOf(ref, options.review),
+        (ref) => pendingOf(ref, options.review) !== undefined,
+      );
       return [
         tableBlock(
           element,
-          readTable(element, options, omitted),
+          readTable(element, options, state),
           options.wordLook,
-          (part) => !omitted.dropped.has(part) && changeOf(part, options) !== null,
+          (part) =>
+            !state.dropped.has(part) &&
+            (state.keptMerged.has(part) || changeOf(part, options) !== null),
         ),
       ];
     }
@@ -965,35 +976,14 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
 function readTable(
   table: Y.XmlElement,
   options: ReadOptions,
-  omitted: OmittedColumnCells,
+  state: TableColumnState,
 ): TableCell[][] {
-  const rows: TableCell[][] = [];
-  const span = (cell: Y.XmlElement, name: string) =>
-    Math.max(Math.trunc(Number(cell.getAttribute(name))) || 1, 1);
-  for (const row of table.toArray()) {
-    if (!(row instanceof Y.XmlElement)) continue;
-    const rowChange = changeOf(row, options);
-    if (!rowChange) continue;
-    const cells: TableCell[] = [];
-    for (const cell of row.toArray()) {
-      if (!(cell instanceof Y.XmlElement) || omitted.dropped.has(cell)) continue;
-      const cellChange = changeOf(cell, options);
-      if (!cellChange) continue;
-      const change = { ...rowChange, ...cellChange };
-      const align = cell.getAttribute("align");
-      cells.push({
-        header: cell.nodeName === "tableHeader",
-        colspan: span(cell, "colspan") - (omitted.narrowed.get(cell) ?? 0),
-        rowspan: span(cell, "rowspan"),
-        align: align === "left" || align === "center" || align === "right" ? align : null,
-        content: readChildren(cell.toArray(), options).map((each) => ({ ...change, ...each })),
-        ...change,
-      });
-    }
-    spreadRowCheck(cells.flatMap((cell) => textOfBlocks(cell.content)));
-    if (cells.length > 0) rows.push(cells);
-  }
-  return rows;
+  return readTableRows(table, state, {
+    changeOf: (el) => changeOf(el, options),
+    pendingOf: (value) => pendingOf(value, options.review),
+    readChildren: (cell) => readChildren(cell.toArray(), options),
+    spreadRowCheck: (cells) => spreadRowCheck(cells.flatMap((cell) => textOfBlocks(cell.content))),
+  });
 }
 
 type TextInline = Extract<Inline, { kind: "text" }>;

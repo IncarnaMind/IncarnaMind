@@ -65,6 +65,7 @@ import {
   type StyleRole,
   stylesPart,
 } from "./docxStyles";
+import { cellChangeXml, cellPrChangeXml } from "./wordTableChanges";
 
 export {
   NEW_DOCUMENT_STYLE_IDS,
@@ -1103,6 +1104,21 @@ export class DocxWriter {
               pending: context.pending,
               typed: context.typed,
             });
+        let tracking = this.review
+          ? cellChangeXml(this.review, this.target.ids, each.cellChange)
+          : "";
+        if (this.review && each.spanChange && !continued) {
+          const oldSpan = Math.max(1, each.colspan - each.spanChange.cut);
+          const oldWidth = sizes.slice(at, at + oldSpan).reduce((sum, size) => sum + size, 0);
+          const shd = each.header ? '<w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/>' : "";
+          tracking += cellPrChangeXml(
+            this.review.pending("insert", each.spanChange.pending),
+            this.target.ids,
+            oldWidth,
+            oldSpan,
+            merge + shd,
+          );
+        }
         // A cell ends with a paragraph.
         rowXml += tableXml.docxTableCellXml(
           content.endsWith("</w:p>") ? content : `${content}<w:p/>`,
@@ -1111,6 +1127,7 @@ export class DocxWriter {
           each.colspan,
           each.header,
           merge,
+          tracking,
         );
         at += each.colspan;
       }

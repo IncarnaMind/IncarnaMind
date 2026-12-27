@@ -16,7 +16,6 @@
  * (#108); one the User accepted or rejected leaves no trace.
  */
 import type { NodeJSON } from "../../../shared/blockJson";
-import { pxToTwips } from "../../../shared/lengthUnits";
 import { readParagraphFormat } from "../../../shared/paragraphFormat";
 import { readWordAtom, wordAtomText } from "../../../shared/wordFiles";
 import {
@@ -38,7 +37,6 @@ import {
   type ReviewReading,
   samePendings,
   type TableCell,
-  tableLayout,
 } from "../../mindText";
 import { diffSteps } from "../../proposals/diff";
 import { type DocxWriter, INDENT, piecesOf, WRITER_NAMESPACES } from "../docx";
@@ -62,6 +60,15 @@ import { changedElement, formatChanges } from "../paragraphFormat";
 import type { Authorship, Piece } from "../passages";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
 import { type Review, type Tracking, trackBlocks } from "../wordReview";
+import {
+  baseCellOrigins,
+  type CellTrackingContext,
+  continuedSlotXml,
+  hasCellLevelTableChanges,
+  rebuiltCellProperties,
+  rebuiltTableGrid,
+  userAddedColumns,
+} from "../wordTableChanges";
 import { type AtomPlan, copiedText } from "./atoms";
 import { placeAfter, withoutEmptyControls } from "./controls";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
@@ -87,7 +94,6 @@ import {
 import type { DocumentStyles, PatchTarget } from "./parts";
 import { Properties, withoutFormatChange } from "./properties";
 import {
-  extractNodeColumnWidths,
   patchSameShapeTableSizes,
   rebuiltRowProperties,
   rebuiltTableProperties,
@@ -163,28 +169,6 @@ function writeFormat(properties: Properties, now: ParagraphFormat, before: Parag
   if (changes.jc === null) properties.remove("w:jc");
   else if (changes.jc) properties.set("w:jc", `<w:jc w:val="${changes.jc}"/>`);
 }
-
-/** CT_TcPr's children, in order. */
-const CELL_ORDER = [
-  "w:cnfStyle",
-  "w:tcW",
-  "w:gridSpan",
-  "w:hMerge",
-  "w:vMerge",
-  "w:tcBorders",
-  "w:shd",
-  "w:noWrap",
-  "w:tcMar",
-  "w:textDirection",
-  "w:tcFitText",
-  "w:vAlign",
-  "w:hideMark",
-  "w:headers",
-  "w:cellIns",
-  "w:cellDel",
-  "w:cellMerge",
-  "w:tcPrChange",
-];
 
 const isTable = (element: XmlElement | null | undefined) => element?.name === "w:tbl";
 
@@ -1289,7 +1273,12 @@ export class DocumentPatch {
     const clash = taken.some(({ from }) =>
       sizes.some((size) => from >= size.from && from <= size.to),
     );
-    if (!sameShape || clash || pendings.some((each) => each.inserted)) {
+    if (
+      !sameShape ||
+      clash ||
+      pendings.some((each) => each.inserted) ||
+      hasCellLevelTableChanges(rows, this.input.reading)
+    ) {
       const text = this.rebuiltTable(counterpart, based);
       return [{ from: startOf(element), to: endOf(element), text }];
     }
@@ -1345,54 +1334,19 @@ export class DocumentPatch {
     const { element } = based;
     const text = this.text;
     const tblPr = child(element, "w:tblPr");
-    const grid = child(element, "w:tblGrid");
-    const widths = grid
-      ? elements(grid)
-          .filter((each) => each.name === "w:gridCol")
-          .map((each) => Number(each.attrs["w:w"]) || 0)
-      : [];
-
     const rows = counterpart.node.content ?? [];
-    const shapes: TableCell[][] = rows.map((row) =>
-      (row.content ?? []).map((cell) => ({
-        header: cell.type === "tableHeader",
-        colspan: Math.max(Math.trunc(Number(cell.attrs?.colspan)) || 1, 1),
-        rowspan: Math.max(Math.trunc(Number(cell.attrs?.rowspan)) || 1, 1),
-        align: null,
-        content: [],
-      })),
+    const { layout, nodeOf, columnWidths, gridXml, explicitWidths } = rebuiltTableGrid(
+      text,
+      element,
+      rows,
     );
-    const nodeOf = new Map<TableCell, NodeJSON>();
-    for (const [r, cells] of shapes.entries()) {
-      for (const [c, cell] of cells.entries())
-        nodeOf.set(cell, (rows[r]?.content ?? [])[c] as NodeJSON);
-    }
-    const layout = tableLayout(shapes);
-    const explicitWidths = extractNodeColumnWidths(rows);
-    const total = widths.reduce((sum, width) => sum + width, 0) || 9000;
-    const columnWidths =
-      explicitWidths && explicitWidths.length === layout.columns
-        ? explicitWidths.map((w) => Math.max(1, pxToTwips(w)))
-        : widths.length === layout.columns && widths.every((width) => width > 0)
-          ? widths
-          : Array.from({ length: layout.columns }, () => Math.floor(total / layout.columns));
-    const gridXml =
-      !explicitWidths && grid && widths.length === layout.columns
-        ? sliceOf(text, grid)
-        : `<w:tblGrid>${columnWidths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>`;
 
     // Where each of the Mind's cells came from: the cell whose paragraphs it holds.
-    const baseCells = new Map<string, { tc: XmlElement; tr: XmlElement; node: NodeJSON }>();
-    for (const baseRow of based.counterpart.node.content ?? []) {
-      const tr = this.input.base.origins.get(baseRow);
-      for (const baseCell of baseRow.content ?? []) {
-        const tc = this.input.base.origins.get(baseCell);
-        if (!tr || !tc) continue;
-        for (const inner of counterpartsOf(baseCell.content ?? [], this.baseKey)) {
-          if (inner.key) baseCells.set(inner.key, { tc, tr, node: baseCell });
-        }
-      }
-    }
+    const baseCells = baseCellOrigins(
+      based.counterpart.node.content ?? [],
+      this.input.base.origins,
+      this.baseKey,
+    );
     const originOf = (cell: NodeJSON) => {
       for (const inner of this.currentOf(cell.content ?? [])) {
         const found = inner.key ? baseCells.get(inner.key) : undefined;
@@ -1438,14 +1392,18 @@ export class DocumentPatch {
       return removed;
     };
     const userInsert = this.input.review.user("insert");
+    const addedCols = userInsert
+      ? userAddedColumns(layout.rows, rowOrigins, nodeOf, (node) => originOf(node) !== null)
+      : new Set<number>();
 
     let xml =
       openTag(text, element) +
-      rebuiltTableProperties(text, tblPr, columnWidths, explicitWidths !== null) +
+      rebuiltTableProperties(text, tblPr, columnWidths, explicitWidths) +
       gridXml;
     xml += this.keptBetween(element);
     layout.rows.forEach((slots, r) => {
       const row = rows[r] as NodeJSON;
+      const rowPending = nodePendings(row, this.input.reading);
       const { found, tr } = rowOrigins[r] as { found: XmlElement | null; tr: XmlElement | null };
       if (tr) xml += removedRows(baseRows.findIndex((each) => each.tr === tr));
       // A new row goes where the row before it is: inside a repeating section, say.
@@ -1461,13 +1419,25 @@ export class DocumentPatch {
       let cellChain: XmlElement[] = [];
       let column = 0;
       for (const slot of slots) {
+        const col = column;
         const colspan = slot.cell?.colspan ?? 1;
         const width = columnWidths
           .slice(column, column + colspan)
           .reduce((sum, each) => sum + each, 0);
         column += colspan;
         if (!slot.cell || slot.continued) {
-          rowXml += `${cellWrappers.to(cellChain)}<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : ""}${slot.continued ? "<w:vMerge/>" : ""}</w:tcPr><w:p/></w:tc>`;
+          rowXml +=
+            cellWrappers.to(cellChain) +
+            continuedSlotXml(
+              slot,
+              nodeOf,
+              width,
+              colspan,
+              this.input.review,
+              this.input.ids,
+              this.input.reading,
+              rowPending,
+            );
           continue;
         }
         const node = nodeOf.get(slot.cell) as NodeJSON;
@@ -1475,11 +1445,25 @@ export class DocumentPatch {
         const fresh = origin && !used.has(origin.tc) ? origin : null;
         if (fresh) used.add(fresh.tc);
         if (origin) cellChain = chainOf(origin.tc, origin.tr);
-        rowXml += cellWrappers.to(cellChain) + this.rebuiltCell(node, fresh, slot.cell, width);
+        const cellCtx: CellTrackingContext = {
+          review: this.input.review,
+          ids: this.input.ids,
+          reading: this.input.reading,
+          rowPending,
+          col,
+          columnWidths,
+          isNewRow: tr === null,
+          userAddedCol: addedCols.has(col),
+        };
+        rowXml +=
+          cellWrappers.to(cellChain) + this.rebuiltCell(node, fresh, slot.cell, width, cellCtx);
       }
       const whole = `${rowXml}${cellWrappers.to([])}</w:tr>`;
-      const changed = this.input.review.waiting(whole, nodePendings(row, this.input.reading));
-      xml += !tr && userInsert ? trackBlocks(changed, userInsert, this.input.ids) : changed;
+      const changed = this.input.review.waiting(whole, rowPending);
+      xml +=
+        !tr && userInsert && !rowPending.inserted
+          ? trackBlocks(changed, userInsert, this.input.ids)
+          : changed;
     });
     xml += removedRows(baseRows.length);
     return `${xml}${rowWrappers.to([])}${closeTag(element)}`;
@@ -1490,14 +1474,17 @@ export class DocumentPatch {
     origin: { tc: XmlElement; node: NodeJSON } | null,
     shape: TableCell,
     width: number,
+    tracking: CellTrackingContext,
   ): string {
     const text = this.text;
-    const tcPr = origin ? child(origin.tc, "w:tcPr") : undefined;
-    const properties = new CellProperties(tcPr ? sliceOf(text, tcPr) : "");
-    properties.set("w:tcW", `<w:tcW w:w="${width}" w:type="dxa"/>`);
-    properties.remove("w:hMerge", "w:vMerge", "w:gridSpan");
-    if (shape.colspan > 1) properties.set("w:gridSpan", `<w:gridSpan w:val="${shape.colspan}"/>`);
-    if (shape.rowspan > 1) properties.set("w:vMerge", '<w:vMerge w:val="restart"/>');
+    const { tcPrXml, wrapUserBody } = rebuiltCellProperties(
+      text,
+      node,
+      origin,
+      shape,
+      width,
+      tracking,
+    );
     let content: string;
     if (origin) {
       const { tc } = origin;
@@ -1519,8 +1506,10 @@ export class DocumentPatch {
     }
     if (!content.trimEnd().endsWith("</w:p>") && !content.trimEnd().endsWith("<w:p/>"))
       content += "<w:p/>";
+    const userInsert = wrapUserBody ? this.input.review.user("insert") : null;
+    if (userInsert) content = trackBlocks(content, userInsert, this.input.ids);
     const open = origin ? openTag(text, origin.tc) : "<w:tc>";
-    return `${open}${properties.toXml()}${content}</w:tc>`;
+    return `${open}${tcPrXml}${content}</w:tc>`;
   }
 
   /** Marks between a table's rows and cells (a bookmark) that are still written, kept at its start. */
@@ -1605,23 +1594,6 @@ class Wrapping {
     }
     this.open = wanted;
     return xml;
-  }
-}
-
-/** A cell's properties, changed in place. */
-class CellProperties {
-  private readonly properties: Properties;
-  constructor(xml: string) {
-    this.properties = Properties.ofOrder("w:tcPr", xml, CELL_ORDER);
-  }
-  set(name: string, xml: string): void {
-    this.properties.set(name, xml);
-  }
-  remove(...names: string[]): void {
-    this.properties.remove(...names);
-  }
-  toXml(): string {
-    return this.properties.toXml() || "<w:tcPr/>";
   }
 }
 
