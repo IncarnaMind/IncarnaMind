@@ -9,7 +9,6 @@ import { linksIn, useWebPages } from "../webPages";
 import { ActionProblemLine } from "./ActionProblemLine";
 import { CopiedLine } from "./CopiedLine";
 import { SettingsLineIcon } from "./icons";
-import { LinkFolderDialog } from "./LinkFolderDialog";
 import { NewMenu } from "./NewMenu";
 import { NudgeSlot } from "./NudgeSlot";
 import { SidebarAll } from "./SidebarAll";
@@ -70,7 +69,6 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
         <SidebarConversations navRef={conversationsNav} />
       </div>
       <AddFilesInput />
-      <LinkFolderDialog />
       <SidebarMoveTo />
 
       <NudgeSlot />

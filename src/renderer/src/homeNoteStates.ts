@@ -1,6 +1,5 @@
 import type { Mind, MindContentSnapshot } from "../../core/api";
 import { noteWriterOf } from "../../shared/noteWriter";
-import { logCaught } from "./errorLog";
 import {
   type DecodedHomeSnapshot,
   decodeHomeSnapshot,
@@ -48,6 +47,7 @@ export interface HomeNoteStateReaderOptions {
   readMindContents: (mindIds: readonly string[]) => Promise<HomeSnapshot[]>;
   onChange: (states: ReadonlyMap<string, HomeNoteReading>) => void;
   onError: (error: unknown) => void;
+  onDisposedError?: (error: unknown) => void;
   decode?: typeof decodeHomeSnapshot;
 }
 
@@ -60,6 +60,7 @@ export function createHomeNoteStateReader({
   readMindContents,
   onChange,
   onError,
+  onDisposedError,
   decode = decodeHomeSnapshot,
 }: HomeNoteStateReaderOptions) {
   let minds: readonly HomeNoteTarget[] = [];
@@ -229,7 +230,7 @@ export function createHomeNoteStateReader({
       })
       .catch((error: unknown) => {
         if (disposed) {
-          logCaught(error);
+          onDisposedError?.(error);
           return;
         }
         for (const id of ids) {
