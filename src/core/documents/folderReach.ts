@@ -85,6 +85,7 @@ async function holdsMost(folder: string, documents: readonly Placed[]): Promise<
  */
 export function createFolderReach({ db, now }: { db: Database; now(): string }) {
   const emptied = new Set<string>();
+  const confirmed = new Map<string, number>();
 
   const hadFiles = ({ id }: Row): boolean => {
     const had = db.get<{ files: number }>(
@@ -93,6 +94,18 @@ export function createFolderReach({ db, now }: { db: Database; now(): string }) 
       [id],
     );
     return (had?.files ?? 0) >= FILES_THAT_GO_TOGETHER;
+  };
+
+  /** True when the folder has live Documents and every one of them is currently `missing`. */
+  const allMissing = (id: string): boolean => {
+    const counts = db.get<{ total: number; present: number }>(
+      `SELECT count(*) AS total,
+              sum(CASE WHEN file_status <> 'missing' THEN 1 ELSE 0 END) AS present
+       FROM documents
+       WHERE linked_folder_id = ? AND deleted_at IS NULL`,
+      [id],
+    );
+    return (counts?.total ?? 0) > 0 && (counts?.present ?? 0) === 0;
   };
 
   /** Gives the Documents of a Linked folder in the statuses `from` the status `to`. Returns their ids. */
@@ -113,14 +126,23 @@ export function createFolderReach({ db, now }: { db: Database; now(): string }) 
     async probe(row: Row): Promise<Awaited<ReturnType<typeof probeFolder>> | "emptied"> {
       // Read before anything is waited for: the core may close meanwhile.
       const had = hadFiles(row);
+      const stamp = confirmed.get(row.id) ?? 0;
       const probed = await probeFolder(row.path);
-      if (probed !== "ok" || !had || !(await isEmptyFolder(row.path))) {
+      if (
+        probed !== "ok" ||
+        !had ||
+        (confirmed.get(row.id) ?? 0) !== stamp ||
+        !(await isEmptyFolder(row.path)) ||
+        (confirmed.get(row.id) ?? 0) !== stamp
+      ) {
         emptied.delete(row.id);
         return probed;
       }
       emptied.add(row.id);
       return "emptied";
     },
+
+    allMissing,
 
     /** Whether it went without an event, as a drive unplugged does. */
     async wentAway(row: Row): Promise<boolean> {
@@ -137,6 +159,7 @@ export function createFolderReach({ db, now }: { db: Database; now(): string }) 
 
     /** The User says it is really empty: its files are missing. Returns their Documents. */
     reallyEmpty(id: string): string[] {
+      confirmed.set(id, (confirmed.get(id) ?? 0) + 1);
       return emptied.delete(id) ? setFiles(id, ["available", "unavailable"], "missing") : [];
     },
 

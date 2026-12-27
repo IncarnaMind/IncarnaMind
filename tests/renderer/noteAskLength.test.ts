@@ -138,9 +138,8 @@ const { installErrorLog } = await import("../../src/renderer/src/errorLog");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { searchWebWithOwnAi, sendInNote } = await import("../../src/renderer/src/askAboutNote");
-const { askFromSelection, selectedForRequest, useNoteAsks, useNoteColumns } = await import(
-  "../../src/renderer/src/ownAiInNote"
-);
+const { askAgainInNote, askFromSelection, selectedForRequest, useNoteAsks, useNoteColumns } =
+  await import("../../src/renderer/src/ownAiInNote");
 const { explainSelection } = await import("../../src/renderer/src/editor/explainSelection");
 const { requestEdit } = await import("../../src/renderer/src/editWithAi");
 const { useHandedFile } = await import("../../src/renderer/src/handedFiles");
@@ -1877,6 +1876,73 @@ describe("Selection over 20,000 characters is never sliced across all five entry
       ).toBe("Try again");
     } finally {
       await noteMount.unmount();
+    }
+  });
+
+  test("HomeAsk shows its inline refusal when a runsInNote agent falls back to link and no external AI can read the Note", async () => {
+    const previousAgents = bridge.getAgents;
+    const previousToAsk = bridge.listAgentsToAsk;
+    const previousAsk = bridge.askInNote;
+    const previousList = bridge.listNoteAgents;
+    const deleted: string[] = [];
+    bridge.getAgents = vi.fn(async () => ({ enabled: true, pairings: [] }));
+    bridge.listAgentsToAsk = vi.fn(async (mindId?: string | null) => (mindId ? [] : [claude]));
+    bridge.listNoteAgents = vi.fn(async () => [claude]);
+    bridge.askInNote = vi.fn(async () => ({ kind: "link" as const }));
+    bridge.deleteMind.mockImplementation(async () => {
+      deleted.push("deleted");
+      return undefined;
+    });
+    await preloadAgentsToAsk(null);
+    useHomeView.setState({ askWords: "", askScope: null, askSending: false });
+    useNotices.setState({ errors: [], confirmation: null });
+
+    const homeMount = await mount(createElement(HomeAsk, { starting: false, empty: false }));
+    try {
+      const homeInput = homeMount.container.querySelector('[data-testid="home-ask-input"]');
+      expect(homeInput).not.toBeNull();
+      if (!homeInput) return;
+      await act(async () => {
+        setControlValue(homeInput, "What is in the filing?");
+      });
+      await act(async () => {
+        pressEnter(homeInput);
+      });
+      expect(deleted).toHaveLength(1);
+      expect(
+        homeMount.container.querySelectorAll('[data-testid="home-ask-cant-read"]'),
+      ).toHaveLength(1);
+      expect(useNotices.getState().errors).toHaveLength(0);
+    } finally {
+      await homeMount.unmount();
+      bridge.getAgents = previousAgents;
+      bridge.listAgentsToAsk = previousToAsk;
+      bridge.askInNote = previousAsk;
+      bridge.listNoteAgents = previousList;
+      bridge.deleteMind.mockReset();
+    }
+  });
+
+  test("askAgainInNote shows a notice when link fallback finds no askable AI", async () => {
+    const previousAgents = bridge.getAgents;
+    const previousToAsk = bridge.listAgentsToAsk;
+    const previousAsk = bridge.askInNote;
+    bridge.getAgents = vi.fn(async () => ({ enabled: true, pairings: [] }));
+    bridge.listAgentsToAsk = vi.fn(async () => []);
+    bridge.askInNote = vi.fn(async () => ({ kind: "link" as const }));
+    useNotices.setState({ errors: [], confirmation: null });
+    try {
+      const ok = await askAgainInNote("mind-1", {
+        words: "Check the numbers again.",
+        quote: "",
+        selection: null,
+      });
+      expect(ok).toBe(false);
+      expect(useNotices.getState().errors.length).toBeGreaterThan(0);
+    } finally {
+      bridge.getAgents = previousAgents;
+      bridge.listAgentsToAsk = previousToAsk;
+      bridge.askInNote = previousAsk;
     }
   });
 });

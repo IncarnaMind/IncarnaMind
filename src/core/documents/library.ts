@@ -841,6 +841,10 @@ export function createLibrary(options: LibraryOptions) {
       if (claimed.restored) announceBack(changes);
       return claimed.id;
     }
+    if (!explicit && file.owner) {
+      if (await linkedAgain.keepsOutAlias(file.owner, file.path, hashed.contentHash, identity))
+        return undefined;
+    }
     // Checked just before writing, with nothing awaited in between: another task may have added it.
     const there = documentAt(file.path);
     if (there) return there.id;
@@ -1050,8 +1054,8 @@ export function createLibrary(options: LibraryOptions) {
       if (whole) {
         statuses.set(row.id, "scanning");
         announceFolders();
-      } else if (statuses.get(row.id) === "unavailable") {
-        // Back after being out of reach: look at all of it.
+      } else if (statuses.get(row.id) === "unavailable" || reach.allMissing(row.id)) {
+        // Back after being out of reach or confirmed empty: look at all of it.
         request.folders.add(row.id);
         parts.splice(0, parts.length, row.path);
         statuses.set(row.id, "scanning");
@@ -1180,6 +1184,7 @@ export function createLibrary(options: LibraryOptions) {
     if (closed) return;
     announceFolders();
     const batchHashStartMs = new Map<string, number>();
+    const isKeptOutAlias = linkedAgain.keptOutChecker();
     try {
       await processFreshInBatches(fresh, {
         write: (insert) => changes.write(() => db.transaction(insert)),
@@ -1209,6 +1214,11 @@ export function createLibrary(options: LibraryOptions) {
             hashedAtMs.set(claimed.id, batchHashStartMs.get(file.path) ?? Date.now());
             return "relocated";
           }
+          if (
+            file.owner &&
+            (await isKeptOutAlias(file.owner, file.path, hashed.contentHash, identity))
+          )
+            return "skip";
           return "insert";
         },
         insertInTransaction: (file, hashed, identity) => {
@@ -1630,6 +1640,8 @@ export function createLibrary(options: LibraryOptions) {
     reallyEmpty(idInput: unknown): LinkedFolder {
       const row = getRow(idInput);
       for (const id of reach.reallyEmpty(row.id)) hooks.announce(id);
+      statuses.set(row.id, "scanning");
+      announceFolders();
       request({ folders: [row.id] });
       return toLinkedFolder(row);
     },

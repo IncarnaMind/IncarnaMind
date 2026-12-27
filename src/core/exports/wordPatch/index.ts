@@ -202,7 +202,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     return fits ? source.n : null;
   };
   const importedByPlace = nodesByPlace(base.structure);
-  const otherNotes = hasOtherWordNotes(current, base);
+  const otherNotes = hasOtherWordNotes(current, base, doc);
   const annotation = await annotateKeptCitations(
     doc,
     base,

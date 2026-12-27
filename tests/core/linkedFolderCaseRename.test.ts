@@ -3,7 +3,7 @@
  * plus case-sensitive Linux preservation, pre-existing duplicate flip-flop prevention, and zero
  * extra stats on unchanged folders).
  */
-import { mkdir, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
@@ -420,4 +420,149 @@ describe("case-only and Unicode-form renames in Linked folders", { timeout: 60_0
     await core.reconcileDocuments();
     expect(statCalls).toBe(0);
   }, 120_000);
+
+  test("unlink, case-only or accented rename, and link again restores the original Document", async () => {
+    const root = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+    const asciiPath = await writeSourceFile(root, "Harbour.md", `# Harbour\n\n${STABLE}\n`);
+    const accentedPath = await writeSourceFile(root, "Café.md", `# Café\n\n${VOLATILE}\n`);
+    const core = startCore(dataDir, {
+      linkedFolders: { watch: () => ({ close: () => undefined }) },
+    });
+    const docs = await linkAndProcess(core, root);
+    const asciiDoc = docs.find((d) => d.name === "Harbour");
+    const accentedDoc = docs.find((d) => d.name === "Café");
+    if (!asciiDoc || !accentedDoc) throw new Error("Missing initial docs");
+    await core.setNotCited(asciiDoc.id, true);
+    await core.setNotCited(accentedDoc.id, true);
+
+    const [folder] = await core.listLinkedFolders();
+    if (!folder) throw new Error("Missing linked folder");
+    await core.removeLinkedFolder(folder.id);
+
+    await rename(asciiPath, join(root, "harbour.md"));
+    await rename(accentedPath, join(root, "café.md"));
+
+    await core.addLinkedFolder(root);
+    await core.reconcileDocuments();
+    const after = await core.listDocuments();
+    expect(after).toHaveLength(2);
+    expect(after.find((d) => d.id === asciiDoc.id)?.notCited).toBe(true);
+    expect(after.find((d) => d.id === accentedDoc.id)?.notCited).toBe(true);
+    await core.close();
+  });
+
+  test("case-only rename of a User-deleted file keeps the same file out, while a different file under another case comes in", async () => {
+    const root = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+    const originalPath = await writeSourceFile(root, "Harbour.md", `# Harbour\n\n${STABLE}\n`);
+    const core = startCore(dataDir, {
+      linkedFolders: { watch: () => ({ close: () => undefined }) },
+    });
+    const [initial] = await linkAndProcess(core, root);
+    if (!initial) throw new Error("Missing initial doc");
+
+    await core.deleteDocument(initial.id);
+    expect(await core.listDocuments()).toHaveLength(0);
+
+    // Same file renamed only in case stays out.
+    const lowerPath = join(root, "harbour.md");
+    await rename(originalPath, lowerPath);
+    await core.reconcileDocuments();
+    expect(await core.listDocuments()).toHaveLength(0);
+
+    // Removing it and creating a brand-new different file in another case brings the new file in.
+    await unlink(lowerPath);
+    const freshPath = join(root, "HARBOUR.md");
+    await writeFile(freshPath, `# Fresh Harbour\n\n${UPDATED}\n`, "utf8");
+    await core.reconcileDocuments();
+    const afterFresh = await core.listDocuments();
+    expect(afterFresh).toHaveLength(1);
+    expect(afterFresh[0]?.id).not.toBe(initial.id);
+    await core.close();
+  });
+
+  test("on a case-sensitive filesystem, deleting A.md still allows a.md beside it to come in", async (ctx) => {
+    const root = await createSourceFolder();
+    if (await isCaseInsensitive(root)) {
+      ctx.skip("requires a case-sensitive filesystem");
+      return;
+    }
+    const dataDir = await createTempDataFolder();
+    await writeSourceFile(root, "Harbour.md", `# Harbour\n\n${STABLE}\n`);
+    const core = startCore(dataDir, {
+      linkedFolders: { watch: () => ({ close: () => undefined }) },
+    });
+    const [initial] = await linkAndProcess(core, root);
+    if (!initial) throw new Error("Missing initial doc");
+    await core.deleteDocument(initial.id);
+    expect(await core.listDocuments()).toHaveLength(0);
+
+    await writeSourceFile(root, "harbour.md", `# Harbour\n\n${STABLE}\n`);
+    await core.reconcileDocuments();
+    const after = await core.listDocuments();
+    expect(after).toHaveLength(1);
+    expect(after[0]?.name).toBe("harbour");
+    await core.close();
+  });
+
+  test("deleting, adding back by hand, then renaming only in case keeps the live Document available", async () => {
+    const root = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+    const at = await writeSourceFile(root, "Harbour.md", `# Harbour\n\n${STABLE}\n`);
+    const core = startCore(dataDir, {
+      linkedFolders: { watch: () => ({ close: () => undefined }) },
+    });
+    const [doc] = await linkAndProcess(core, root);
+    if (!doc) throw new Error("Missing doc");
+    await core.deleteDocument(doc.id);
+    await core.reconcileDocuments();
+    await core.addDocuments([at]);
+    await core.reconcileDocuments();
+    const afterReadd = await core.listDocuments();
+    expect(afterReadd).toHaveLength(1);
+    expect(afterReadd[0]?.fileStatus).toBe("available");
+
+    const renamed = join(root, "harbour.md");
+    await rename(at, renamed);
+    await core.reconcileDocuments();
+    const afterRename = await core.listDocuments();
+    expect(afterRename).toHaveLength(1);
+    expect(afterRename[0]?.fileStatus).toBe("available");
+    expect(afterRename[0]?.path).toBe(renamed);
+    await core.close();
+  });
+
+  test("deleting, adding back by hand, then renaming in accent form (with restarts) keeps the live Document available", async () => {
+    const root = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+    const nfcName = "Café.md".normalize("NFC");
+    const nfdName = "Café.md".normalize("NFD");
+    const at = await writeSourceFile(root, nfcName, `# Café\n\n${STABLE}\n`);
+    const opts = { linkedFolders: { watch: () => ({ close: () => undefined }) } };
+
+    const first = startCore(dataDir, opts);
+    const [doc] = await linkAndProcess(first, root);
+    if (!doc) throw new Error("Missing doc");
+    await first.deleteDocument(doc.id);
+    await first.reconcileDocuments();
+    await first.close();
+
+    const second = startCore(dataDir, opts);
+    await second.addDocuments([at]);
+    await second.reconcileDocuments();
+    const afterReadd = await second.listDocuments();
+    expect(afterReadd).toHaveLength(1);
+    expect(afterReadd[0]?.fileStatus).toBe("available");
+    await second.close();
+
+    const renamed = join(root, nfdName);
+    await rename(at, renamed);
+    const third = startCore(dataDir, opts);
+    await third.reconcileDocuments();
+    const afterRename = await third.listDocuments();
+    expect(afterRename).toHaveLength(1);
+    expect(afterRename[0]?.fileStatus).toBe("available");
+    await third.close();
+  });
 });

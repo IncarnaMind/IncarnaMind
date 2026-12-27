@@ -369,6 +369,8 @@
   }
   .transcript-row-group {
     @apply m-0 list-none p-0;
+  }
+  .transcript-row-group:not(:only-child) {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 3800px;
   }
