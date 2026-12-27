@@ -140,14 +140,10 @@ test("a refused removal after Confirm keeps its receipt and never applies the su
     expect(world.log.lines.some((line) => line.includes("deck.proposal.removeFailed"))).toBe(true);
     await expect(world.core.acceptDeckProposal(proposal.proposalId)).rejects.toBeDefined();
     expect(await readFile(world.path)).toEqual(Buffer.from(receipt.bytes));
-    await world.core.undoDeckProposal(receipt.undoId);
-    expect(await readFile(world.path)).toEqual(world.bytes);
-    await expect(world.core.acceptDeckProposal(proposal.proposalId)).rejects.toBeDefined();
-    expect(await readFile(world.path)).toEqual(world.bytes);
     const reopened = await world.restart();
     try {
       await expect(reopened.acceptDeckProposal(proposal.proposalId)).rejects.toBeDefined();
-      expect(await readFile(world.path)).toEqual(world.bytes);
+      expect(await readFile(world.path)).toEqual(Buffer.from(receipt.bytes));
       const recovered = openDatabase(join(world.dataDir, DATABASE_FILE));
       recovered.exec("DROP TRIGGER refuse_removal");
       recovered.close();

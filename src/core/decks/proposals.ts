@@ -348,15 +348,6 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         if (!proposal) {
           throw new NotFoundError({ key: "error.deck.proposalGone" });
         }
-        if (deps.store.confirming(proposal.id)) {
-          try {
-            remove(proposal.id);
-            notify(proposal.documentId);
-          } catch (error) {
-            deps.onStoreError("deck.proposal.removeFailed", error);
-          }
-          throw new TranslatableError({ key: "error.deck.proposalStale" });
-        }
         if (deps.hasWaitingEdit?.(proposal.documentId)) {
           throw new InvalidInputError({ key: "error.deck.waiting" });
         }
@@ -414,27 +405,17 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         await storeUndo(undoRecord, currentBytes);
 
         let result: { documentId: string; saved: DeckSaved };
-        let marked = false;
         try {
-          // Removal can fail after the Deck is written; a restart must not apply it twice.
-          deps.store.setConfirming(proposal.id, true, deps.now());
-          marked = true;
           result = await deps.writeDeck(proposal.documentId, currentBytes, applied.bytes, {
             keepOriginal: true,
           });
         } catch (error) {
-          if (marked) {
-            try {
-              deps.store.setConfirming(proposal.id, false, deps.now());
-            } catch (storeError) {
-              deps.onStoreError("deck.proposal.resetFailed", storeError);
-            }
-          }
           await removeUndo(undoId);
           throw error;
         }
         undoRecord.documentId = result.documentId;
 
+        // The Deck is written: a refused removal must not cost the User the receipt and its Undo.
         try {
           remove(proposal.id);
           notify(proposal.documentId);
