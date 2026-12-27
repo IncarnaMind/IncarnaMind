@@ -1,4 +1,12 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Document, DocumentVersionText } from "../../../core/api";
 import type { DrawnPage } from "../../../shared/citedPage";
 import { formatDate } from "../../../shared/dates";
@@ -13,6 +21,7 @@ import { useLanguage, useT } from "../i18n";
 import { openCurrentVersionOf } from "../openCited";
 import { useAppStore, type ViewerTarget } from "../store";
 import { CitedPagePicture } from "./CitedPagePicture";
+import { useOnCitedPageSaved } from "./citedPageSaved";
 import { quotesOf } from "./citedPlace";
 import { DocumentView } from "./DocumentView";
 import { HighlightedText } from "./highlightedText";
@@ -107,6 +116,22 @@ export function CitedVersionView({
       current = false;
     };
   }, [document.id, version, pageFrom, pageTo, location, attempt]);
+
+  const reloadPage = useCallback(() => {
+    if (!version || pageFrom === null) return;
+    void core
+      .readCitedPage({ documentId: document.id, contentHash: version, pageFrom, pageTo, location })
+      .then(
+        (page) => page && setLoaded((prev) => (prev.kind === "ready" ? { ...prev, page } : prev)),
+        (error: unknown) => console.error(error),
+      );
+  }, [document.id, version, pageFrom, pageTo, location]);
+  useOnCitedPageSaved(
+    version && pageFrom !== null
+      ? { documentId: document.id, contentHash: version, pageFrom, pageTo: pageTo ?? pageFrom }
+      : null,
+    reloadPage,
+  );
 
   useEffect(() => {
     if (loaded.kind === "none") return;

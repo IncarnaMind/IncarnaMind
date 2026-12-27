@@ -5,7 +5,7 @@
  * files.
  */
 import { cpSync, readdirSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
@@ -404,5 +404,170 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
     expect(viewer.asked).toHaveLength(2);
     third.close();
     viewer.release();
+  });
+
+  // protects=a cited page that failed during sleep is drawn when the computer wakes, without a restart; fails_when=resting keeps it waiting until restart
+  test("a page that timed out during sleep is drawn on systemAwake without a restart", async () => {
+    const viewer = fakeViewer();
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    viewer.fail(1);
+    const { core, dataDir, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage: viewer.capturePage },
+    );
+    onTestFinished(() => core.close());
+    await askInCall(core, meeting.id, "When are spring tides?");
+    await vi.waitFor(() =>
+      expect(liveRows(dataDir)).toMatchObject([{ tries: 1, image_type: null }]),
+    );
+
+    core.systemAwake();
+    await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ image_type: "image/png" }]));
+  });
+
+  // protects=a cited page whose file was briefly gone when drawn is drawn once the file comes back, without a restart; fails_when=documentChanged only clears outOfReach and leaves resting pages behind
+  test("a page whose file went away and came back is drawn when the file returns", async () => {
+    const viewer = fakeViewer();
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    viewer.fail(1);
+    const { core, dataDir, documents, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage: viewer.capturePage },
+    );
+    onTestFinished(() => core.close());
+    const [document] = documents;
+    if (!document?.path) throw new Error("Missing document.");
+    const { citations } = await askInCall(core, meeting.id, "When are spring tides?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
+    await vi.waitFor(() =>
+      expect(liveRows(dataDir)).toMatchObject([{ tries: 1, image_type: null }]),
+    );
+
+    // File moves away before the retry, lands in resting via NotTheVersionCited, then returns.
+    const moved = `${document.path}.moved`;
+    await rename(document.path, moved);
+    expect(await core.citedPageImage(cited)).toBeNull();
+    await core.reconcileDocuments();
+    await rename(moved, document.path);
+    await core.reconcileDocuments();
+
+    await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ image_type: "image/png" }]));
+  });
+
+  // protects=a cited page whose file is held by another program (EBUSY) does not burn its tries and draws once the file is released; fails_when=EBUSY counts as a draw failure and rests until restart
+  test("a page whose source file is held by another program (EBUSY) draws without counting a failure once released", async () => {
+    let held = true;
+    const capturePage: CapturePage = async () => {
+      if (held) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      return {
+        data: PNG,
+        type: "image/png",
+        width: 1,
+        height: 1,
+        text: [{ text: "Notes", box: { x: 0, y: 0, width: 1, height: 1 } }],
+      };
+    };
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    const { core, dataDir, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage },
+    );
+    onTestFinished(() => core.close());
+    await askInCall(core, meeting.id, "When are spring tides?");
+    await vi.waitFor(() =>
+      expect(liveRows(dataDir)).toMatchObject([{ tries: 0, image_type: null }]),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(liveRows(dataDir)).toMatchObject([{ tries: 0, image_type: null }]);
+
+    held = false;
+    await core.reconcileDocuments();
+    await vi.waitFor(() =>
+      expect(liveRows(dataDir)).toMatchObject([{ tries: 0, image_type: "image/png" }]),
+    );
+  });
+
+  // protects=a cited page that failed three times can still be drawn when opened after the obstacle clears, and emits citedPage.saved; fails_when=tries >= MAX_TRIES locks the page out of image() forever
+  test("opening a Citation after three draw failures retries it once the obstacle is gone", async () => {
+    const viewer = fakeViewer();
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    viewer.fail(3);
+    const { core, dataDir, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage: viewer.capturePage },
+    );
+    onTestFinished(() => core.close());
+    const { citations } = await askInCall(core, meeting.id, "When are spring tides?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
+    await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ tries: 1 }]));
+    await core.citedPageImage(cited);
+    await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ tries: 2 }]));
+    await core.citedPageImage(cited);
+    await vi.waitFor(() =>
+      expect(liveRows(dataDir)).toMatchObject([{ tries: 3, image_type: null }]),
+    );
+
+    // All 3 failures are now behind us; opening the Citation must retry and save the picture.
+    expect(await core.citedPageImage(cited)).toBeNull();
+    await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ image_type: "image/png" }]));
+    expect(await core.citedPageImage(cited)).not.toBeNull();
+  });
+
+  // protects=a cited page whose PNG file disappeared from disk redraws when opened while the Document still holds that version; fails_when=image() logs citedPage.missing and returns null forever
+  test("a saved page whose file is missing from disk redraws when opened", async () => {
+    const viewer = fakeViewer();
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    const { core, dataDir, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage: viewer.capturePage },
+    );
+    onTestFinished(() => core.close());
+    const { citations } = await askInCall(core, meeting.id, "When are spring tides?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
+    await savedPage(core, cited);
+    const [row] = liveRows(dataDir);
+    if (!row) throw new Error("Missing row.");
+    await rm(join(dataDir, CITED_PAGES_FOLDER, `${row.id}.png`));
+
+    expect(await core.citedPageImage(cited)).toBeNull();
+    await vi.waitFor(async () => expect(await core.citedPageImage(cited)).not.toBeNull());
   });
 });

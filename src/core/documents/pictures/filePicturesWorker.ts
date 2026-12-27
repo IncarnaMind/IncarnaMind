@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { parentPort } from "node:worker_threads";
+import { isHeldToReplace } from "../../heldFile";
 import type { NextPicture, PicturedKind } from "./found";
 import { officePictures } from "./officePictures";
 import { pdfPictures } from "./pdfPictures";
@@ -24,8 +25,11 @@ export type PicturesRequest =
   | { next: true }
   | { close: true };
 
-/** Answers `next`. `changed`: the file isn't the version asked about any more. */
-export type PicturesResponse = NextPicture | { end: "done" | "changed" } | { error: string };
+/** Answers `next`. `changed`: the file isn't the version asked about any more. `held`: unreadable right now. */
+export type PicturesResponse =
+  | NextPicture
+  | { end: "done" | "changed" | "held" }
+  | { error: string };
 
 const port = parentPort;
 if (!port) throw new Error("The picture worker must run as a worker thread.");
@@ -33,8 +37,14 @@ if (!port) throw new Error("The picture worker must run as a worker thread.");
 async function* picturesOf({
   open: { file, kind, contentHash, ...pages },
 }: Extract<PicturesRequest, { open: unknown }>): AsyncGenerator<PicturesResponse> {
-  const bytes = await readFile(file).catch(() => null);
-  if (!bytes || createHash("sha256").update(bytes).digest("hex") !== contentHash) {
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(file);
+  } catch (error) {
+    yield { end: isHeldToReplace(error) ? "held" : "changed" };
+    return;
+  }
+  if (createHash("sha256").update(bytes).digest("hex") !== contentHash) {
     yield { end: "changed" };
     return;
   }

@@ -21,23 +21,38 @@
  *   first start after the last one goes, it goes. Nothing here is searched.
  */
 import { randomUUID } from "node:crypto";
-import { readdirSync, rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type DrawnPage, pageAreaOf, parsePageArea } from "../shared/citedPage";
-import { parseLocation } from "../shared/locations";
-import { parseColumnSpan } from "../shared/rowsCited";
+import type { DrawnPage } from "../shared/citedPage";
 import type { CapturePage, Logger } from "./adapters";
 import type { CitationFields, CitedUnits } from "./answers/citedVersions";
-import { type CitationAttributes, type Document, RECENTLY_DELETED_DAYS } from "./api";
+import type { CitationAttributes, Document } from "./api";
 import type { BackgroundCall, BackgroundJob, BackgroundQueue } from "./backgroundQueue";
-import { checkedPicture, fileName, imageType, parseText } from "./citedPagePictures";
+import {
+  checkedPicture,
+  citedPageKey,
+  FileHeld,
+  fileAccessError,
+  fileName,
+  forgetGoneCitedPages,
+  imageType,
+  NotTheVersionCited,
+  type Place,
+  parseArea,
+  parseText,
+  placeOf,
+  reasonOf,
+  sweepCitedPageFiles,
+} from "./citedPagePictures";
 import { hashFile, isGone } from "./documents/files";
 import type { Openings } from "./documents/openings";
 import type { createVersionRetention } from "./documents/retention";
-import { InvalidInputError, isRecord, NotFoundError } from "./errors";
+import { InvalidInputError, isRecord } from "./errors";
+import { isHeldToReplace } from "./heldFile";
 import { createWriteRest, isRefusedWrite } from "./refusedWrites";
 import type { Database } from "./storage";
+
+export { citedPageKey };
 
 /** The data folder's folder of cited pages' pictures, each `<id>.png` or `<id>.jpg`. */
 export const CITED_PAGES_FOLDER = "Cited pages";
@@ -52,52 +67,6 @@ export type CitedPlace = Pick<
   CitationAttributes,
   "documentId" | "contentHash" | "pageFrom" | "pageTo" | "location"
 >;
-
-/** A Citation's place, as saved pages are kept by. */
-interface Place {
-  documentId: string;
-  /** Null for a Citation that doesn't say which version it quotes: every version. */
-  contentHash: string | null;
-  pageFrom: number;
-  pageTo: number;
-  /** `areaOf` its Location, as stored; null for a Citation made before Locations. */
-  area: string | null;
-  /** True when `area` carries column bounds and lives in `cited_page_slices` (#3963). */
-  sliced: boolean;
-}
-
-const isUnit = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 1;
-
-function placeOf(citation: CitationFields): Place | null {
-  const { documentId, contentHash, pageFrom, pageTo } = citation;
-  if (typeof documentId !== "string" || documentId === "" || !isUnit(pageFrom)) return null;
-  const to = isUnit(pageTo) ? pageTo : pageFrom;
-  const location = parseLocation(citation.location);
-  // A shared screen's picture is deleted with its Meeting (ADR-0031): there is no page to keep.
-  if (location?.kind === "screen") return null;
-  // A file's properties are on no page of it (#2458), and the Library's facts on no page (#2525).
-  if (location?.kind === "properties" || location?.kind === "library") return null;
-  const area = location ? pageAreaOf(location) : null;
-  return {
-    documentId,
-    contentHash: typeof contentHash === "string" && contentHash !== "" ? contentHash : null,
-    pageFrom: Math.min(pageFrom, to),
-    pageTo: Math.max(pageFrom, to),
-    area: area ? JSON.stringify(area) : null,
-    sliced: area?.kind === "rows" && area.columns !== undefined,
-  };
-}
-
-/** What one saved page is for: Citations with the same key share it. Null if a Citation can't have one. */
-export function citedPageKey(citation: CitationFields): string | null {
-  const place = placeOf(citation);
-  if (!place?.contentHash || place.area === null) return null;
-  const { documentId, contentHash, pageFrom, pageTo, area } = place;
-  return JSON.stringify({ documentId, contentHash, pageFrom, pageTo, area });
-}
-
-const parseArea = (stored: string) => parsePageArea(stored, parseColumnSpan);
 
 type PageTable = "cited_pages" | "cited_page_slices";
 
@@ -118,29 +87,6 @@ interface Row {
 
 const COLUMNS =
   "id, document_id, content_hash, page_from, page_to, area, image_type, width, height, text, tries";
-
-/**
- * Why something failed, for the log: a file system error's code, as its message names the
- * User's file; else the message, which is ours (the Document changed, the page couldn't be drawn).
- */
-function reasonOf(error: unknown): string {
-  if (isRecord(error) && typeof error.code === "string") return error.code;
-  return error instanceof Error ? error.message : "unknown";
-}
-
-/**
- * The file doesn't have the version cited, isn't there, or didn't keep the version while its
- * page was drawn: the page waits for that version, and no drawing failed.
- */
-class NotTheVersionCited extends Error {}
-
-/** A file found not there is one without the version cited (#2161): the Library may not know yet. */
-function fileGone(error: unknown): never {
-  if (error instanceof NotFoundError || isGone(error)) {
-    throw new NotTheVersionCited("The Document's file isn't there.", { cause: error });
-  }
-  throw error;
-}
 
 export interface CitedPagesOptions {
   db: Database;
@@ -163,6 +109,15 @@ export interface CitedPagesOptions {
     signal: AbortSignal,
   ): Promise<DrawnPage>;
   capturePage: CapturePage | undefined;
+  /** Told once a page's picture is saved, so open views can show it without reopening. */
+  onSaved?: (saved: {
+    documentId: string;
+    contentHash: string;
+    pageFrom: number;
+    pageTo: number;
+  }) => void;
+  /** Told when a source file is held by another program, so the Library watches for its release. */
+  onFileHeld?: (path: string) => void;
   log: Logger;
 }
 
@@ -187,12 +142,21 @@ export function createCitedPages(options: CitedPagesOptions) {
   /** The page being drawn, and whether a Citation of its Location was made meanwhile. */
   let drawing: { id: string; citedAgain: boolean } | null = null;
   /**
-   * Pages not drawn again in this run, as their file lacks the version cited or their drawing
-   * failed: each waits for a later chance.
+   * Pages not drawn again in this run, mapped to their Document id, as their file lacks the
+   * version cited or their drawing failed: each waits for a later chance.
    */
-  const resting = new Set<string>();
+  const resting = new Map<string, string>();
   /** The Documents whose file couldn't be drawn as their page's turn came: until they change. */
   const outOfReach = new Set<string>();
+  const clearResting = (documentId: string): boolean => {
+    let cleared = false;
+    for (const [id, owner] of resting) {
+      if (owner !== documentId) continue;
+      resting.delete(id);
+      cleared = true;
+    }
+    return cleared;
+  };
   const refusal = createWriteRest(
     () => schedule(),
     (error) => log.error("citedPage.failed", { reason: reasonOf(error) }),
@@ -228,27 +192,30 @@ export function createCitedPages(options: CitedPagesOptions) {
     if (document.contentHash !== row.content_hash) {
       throw new NotTheVersionCited("The Document changed since it was cited.");
     }
-    const path = await options.filePath(row.document_id).catch(fileGone);
+    const path = await options
+      .filePath(row.document_id)
+      .catch((error) => fileAccessError("", error));
+    const onError = (error: unknown): never => fileAccessError(path, error);
     if (document.kind === "pdf") {
       const pages = Array.from(
         { length: row.page_to - row.page_from + 1 },
         (_, index) => row.page_from + index,
       );
-      return options.drawPdf(row.document_id, path, row.content_hash, pages, signal);
+      return options.drawPdf(row.document_id, path, row.content_hash, pages, signal).catch(onError);
     }
     const capture = options.capturePage;
     if (!capture) throw new Error("This copy of IncarnaMind can't draw cited pages.");
     // The viewer reads the file as it is on disk, so it must be the version cited throughout.
-    const before = await stat(path).catch(fileGone);
-    if ((await hashFile(path).catch(fileGone)).contentHash !== row.content_hash) {
+    const before = await stat(path).catch(onError);
+    if ((await hashFile(path).catch(onError)).contentHash !== row.content_hash) {
       throw new NotTheVersionCited("The Document changed since it was cited.");
     }
     const area = parseArea(row.area);
     const page = await capture(
       { document, pageFrom: row.page_from, pageTo: row.page_to, area },
       signal,
-    );
-    const after = await stat(path).catch(fileGone);
+    ).catch(onError);
+    const after = await stat(path).catch(onError);
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
       throw new NotTheVersionCited("The Document changed while its page was drawn.");
     }
@@ -265,12 +232,13 @@ export function createCitedPages(options: CitedPagesOptions) {
       await writeFile(writing, page.data, { flush: true });
       await rename(writing, join(store.folder, name));
     } catch (error) {
-      await rm(writing, { force: true });
+      await rm(writing, { force: true }).catch(() => {});
       throw error;
     }
     // Closed meanwhile: the picture goes at the next start, which draws it again.
     if (lifetime.signal.aborted) return;
     const at = now();
+    let saved = false;
     const record = () => {
       if (!db.get(`SELECT 1 FROM ${store.table} WHERE id = ? AND deleted_at IS NULL`, [row.id])) {
         return;
@@ -289,8 +257,17 @@ export function createCitedPages(options: CitedPagesOptions) {
           pageTo: row.page_to,
         },
       ]);
+      saved = true;
     };
     db.background(() => db.transaction(record));
+    if (saved) {
+      options.onSaved?.({
+        documentId: row.document_id,
+        contentHash: row.content_hash,
+        pageFrom: row.page_from,
+        pageTo: row.page_to,
+      });
+    }
   }
 
   /**
@@ -317,7 +294,7 @@ export function createCitedPages(options: CitedPagesOptions) {
       tries,
       lasting: tries >= MAX_TRIES,
     });
-    if (!drawing?.citedAgain) resting.add(row.id);
+    if (!drawing?.citedAgain) resting.set(row.id, row.document_id);
   }
 
   /** Draws and saves the page that has waited longest: one turn in the background queue. */
@@ -326,7 +303,7 @@ export function createCitedPages(options: CitedPagesOptions) {
     if (!row) return;
     const document = options.document(row.document_id);
     if (document && document.contentHash !== row.content_hash) {
-      resting.add(row.id);
+      resting.set(row.id, row.document_id);
       return;
     }
     if (!drawable(document, row.content_hash) || !options.openings.mayOpen(row.document_id)) {
@@ -347,8 +324,13 @@ export function createCitedPages(options: CitedPagesOptions) {
       refusal.written();
     } catch (error) {
       if (lifetime.signal.aborted || call.gaveWay) return;
+      if (error instanceof FileHeld) {
+        outOfReach.add(row.document_id);
+        if (error.path) options.onFileHeld?.(error.path);
+        return;
+      }
       // No drawing failed: it is tried again as it is.
-      if (isRefusedWrite(error)) throw error;
+      if (isRefusedWrite(error) || isHeldToReplace(error)) throw error;
       notSaved(row, error);
     } finally {
       drawing = null;
@@ -445,7 +427,23 @@ export function createCitedPages(options: CitedPagesOptions) {
 
     /** A Document isn't as it was: its file may be there again. */
     documentChanged(documentId: string): void {
-      if (outOfReach.delete(documentId)) schedule();
+      const reached = outOfReach.delete(documentId);
+      if (clearResting(documentId) || reached) schedule();
+    },
+
+    /** The computer woke from sleep: pages that timed out or waited can be drawn now. */
+    awake(): void {
+      resting.clear();
+      outOfReach.clear();
+      refusal.end();
+      schedule();
+    },
+
+    /** Re-tries pages whose Document was previously out of reach or held. */
+    retryOutOfReach(): void {
+      if (outOfReach.size === 0) return;
+      outOfReach.clear();
+      schedule();
     },
 
     /**
@@ -463,9 +461,25 @@ export function createCitedPages(options: CitedPagesOptions) {
            AND area = ? AND deleted_at IS NULL`,
         [place.documentId, place.contentHash, place.pageFrom, place.pageTo, place.area],
       );
+      const canDraw = (target: Row) =>
+        drawable(options.document(target.document_id), target.content_hash) &&
+        options.openings.mayOpen(target.document_id);
       if (row?.image_type === null) {
+        let reset = false;
+        if (row.tries >= MAX_TRIES && canDraw(row)) {
+          db.background(() =>
+            db.run(`UPDATE ${store.table} SET tries = 0, updated_at = ? WHERE id = ?`, [
+              now(),
+              row.id,
+            ]),
+          );
+          reset = true;
+        }
         const rested = resting.delete(row.id);
-        if (outOfReach.delete(row.document_id) || rested) schedule();
+        const reached = outOfReach.delete(row.document_id);
+        const paused = refusal.resting();
+        if (paused) refusal.end();
+        if (reset || rested || reached || paused) schedule();
       }
       const type = imageType(row?.image_type ?? null);
       if (!row || !type || !row.width || !row.height) return null;
@@ -475,6 +489,21 @@ export function createCitedPages(options: CitedPagesOptions) {
       } catch (error) {
         if (!isGone(error)) throw error;
         log.warn("citedPage.missing", { documentId: row.document_id });
+        if (canDraw(row)) {
+          db.background(() =>
+            db.run(
+              `UPDATE ${store.table}
+               SET image_type = NULL, width = NULL, height = NULL, text = NULL, saved_at = NULL,
+                   tries = 0, updated_at = ?
+               WHERE id = ?`,
+              [now(), row.id],
+            ),
+          );
+          resting.delete(row.id);
+          outOfReach.delete(row.document_id);
+          refusal.end();
+          schedule();
+        }
         return null;
       }
       return {
@@ -550,44 +579,10 @@ export function createCitedPages(options: CitedPagesOptions) {
      * Removes the files no saved page names: those of pages gone, and what a
      * quit left half written. At start-up, before any page is drawn.
      */
-    sweep(): void {
-      for (const store of stores) {
-        let names: string[];
-        try {
-          names = readdirSync(store.folder);
-        } catch (error) {
-          if (!isGone(error)) log.warn("citedPage.sweep", { reason: reasonOf(error) });
-          continue;
-        }
-        const named = new Set<string>();
-        for (const row of db.all<{ id: string; image_type: string | null }>(
-          `SELECT id, image_type FROM ${store.table} WHERE deleted_at IS NULL AND image_type IS NOT NULL`,
-        )) {
-          const type = imageType(row.image_type);
-          if (type) named.add(fileName(row.id, type));
-        }
-        for (const name of names) {
-          if (named.has(name)) continue;
-          try {
-            rmSync(join(store.folder, name), { force: true });
-          } catch (error) {
-            log.warn("citedPage.sweep", { reason: reasonOf(error) });
-          }
-        }
-      }
-    },
+    sweep: (): void => sweepCitedPageFiles(db, stores, log),
 
     /** Forgets pages gone longer than `RECENTLY_DELETED_DAYS`: a later sync has had that long. */
-    forgetGone(): void {
-      const before = new Date(
-        Date.parse(now()) - RECENTLY_DELETED_DAYS * 24 * 60 * 60 * 1000,
-      ).toISOString();
-      for (const store of stores) {
-        db.run(`DELETE FROM ${store.table} WHERE deleted_at IS NOT NULL AND deleted_at < ?`, [
-          before,
-        ]);
-      }
-    },
+    forgetGone: (): void => forgetGoneCitedPages(db, stores, now),
 
     /** Stops: a drawing under way is dropped, to be drawn again at the next start. */
     close(): void {

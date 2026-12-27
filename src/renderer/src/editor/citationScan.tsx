@@ -3,7 +3,7 @@
  * from a scan, and marks the words of the quote the reading wasn't sure of,
  * so the User looks at the page before trusting them.
  */
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import type { CitationAttributes, ScannedQuote, ScannedText } from "../../../core/api";
 import type { DrawnPage } from "../../../shared/citedPage";
 import { quoteInUnits } from "../../../shared/locations";
@@ -12,6 +12,7 @@ import { normaliseText } from "../../../shared/text";
 import { core } from "../core";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { useOnCitedPageSaved } from "../viewer/citedPageSaved";
 import { lineBox, type PageBox } from "../viewer/scannedText";
 
 /** What the core says of the Citation's quote: null until it answers, or when it isn't a scan's. */
@@ -171,38 +172,26 @@ function useScanPicture(attributes: CitationAttributes, scanned: ScannedText | n
   // What is saved of a slide or a Word section is drawn with more than the page its lines are placed on.
   const placed = location?.kind !== "slide" && location?.kind !== "section";
   const one = placed && pageFrom !== null && pageTo !== null && pageFrom === pageTo;
+  const version = scanned ? (contentHash ?? scanned.contentHash) : null;
+  const active =
+    Boolean(documentId && one && quote && scanned && version) && scanned?.contentHash === version;
+  const loadPage = useCallback(() => {
+    if (!active || !documentId || !version || pageFrom === null || pageTo === null) return;
+    core.readCitedPage({ documentId, contentHash: version, pageFrom, pageTo, location }).then(
+      (page) => page && setDrawn(page),
+      (error: unknown) => console.error(error),
+    );
+  }, [active, documentId, version, pageFrom, pageTo, location]);
   useEffect(() => {
-    if (!documentId || !one || !quote || !scanned) return;
-    if (scanned.contentHash !== (contentHash ?? scanned.contentHash)) return;
-    let current = true;
-    let timer: number | undefined;
-    let tries = 0;
-    const stop = () => {
-      window.clearTimeout(timer);
-      current = false;
-    };
-    // The page is drawn in the background once its Citation is made: ask again for a while.
-    const ask = () => {
-      core
-        .readCitedPage({
-          documentId,
-          contentHash: contentHash ?? scanned.contentHash,
-          pageFrom,
-          pageTo,
-          location,
-        })
-        .then(
-          (page) => {
-            if (!current) return;
-            if (page) setDrawn(page);
-            else if (tries++ < 20) timer = window.setTimeout(ask, 600);
-          },
-          (error: unknown) => console.error(error),
-        );
-    };
-    ask();
-    return stop;
-  }, [documentId, contentHash, pageFrom, pageTo, location, quote, one, scanned]);
+    setDrawn(null);
+    loadPage();
+  }, [loadPage]);
+  useOnCitedPageSaved(
+    active && documentId && version && pageFrom !== null && pageTo !== null
+      ? { documentId, contentHash: version, pageFrom, pageTo }
+      : null,
+    loadPage,
+  );
   return useMemo((): ScanPicture | null => {
     if (!drawn || !scanned || pageFrom === null) return null;
     const page = scanned.pages.find((each) => each.page === pageFrom);
