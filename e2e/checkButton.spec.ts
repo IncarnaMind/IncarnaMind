@@ -68,8 +68,9 @@ const WORDS = {
   en: {
     check: "Check",
     running: /^Checking… \d of 2$/,
-    checking: "Checking… 0 of 6",
+    checking: "Checking… 0 of 9",
     look: "2 need a look",
+    lookWithHeadings: "4 need a look",
     checked: "Checked",
     stop: "Stop",
     needsAi: "Checking needs your AI",
@@ -82,8 +83,9 @@ const WORDS = {
   "zh-CN": {
     check: "核对",
     running: /^正在核对 \d\/2…$/,
-    checking: "正在核对 0/6…",
+    checking: "正在核对 0/9…",
     look: "需要留意 2 处",
+    lookWithHeadings: "需要留意 4 处",
     checked: "已核对",
     stop: "停止",
     needsAi: "核对需要连接你的 AI",
@@ -631,7 +633,7 @@ test.describe("with the User's own AI", () => {
         await nextRun("check");
         await pointAndClick(window, inStrip);
         await expect(inStrip).toHaveAttribute("data-state", "look", { timeout: 30_000 });
-        await expect(inStrip.locator(".note-check-words")).toHaveText(words.look);
+        await expect(inStrip.locator(".note-check-words")).toHaveText(words.lookWithHeadings);
         await expect(undo).toBeVisible();
         await pointAndClick(window, inStrip);
         const card = window.getByTestId("check-card");
