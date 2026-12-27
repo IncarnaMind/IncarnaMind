@@ -5,16 +5,20 @@ import {
   relativePositionToAbsolutePosition,
   ySyncPluginKey,
 } from "@tiptap/y-tiptap";
-import { type Undoable, useUndo } from "../undo";
+import { type Undoable, undoSettled, useUndo } from "../undo";
 import { compositionEnded, compositionEnds, compositionStarted } from "./compositionSteps";
 import { type UndoStack, undoStackOf } from "./editorUndo";
 import { keptHistory } from "./keptHistories";
 import { noteOwnerOf } from "./noteUndoOwners";
 import { mindIdOf } from "./openEditors";
 
-function noteAppChange(editor: Editor, step: "undo" | "redo"): Undoable | undefined {
+function noteMindId(editor: Editor): string | undefined {
   const stack = undoStackOf(editor);
-  const mindId = mindIdOf(editor) ?? (stack ? keptHistory(stack)?.mindId : undefined);
+  return mindIdOf(editor) ?? (stack ? keptHistory(stack)?.mindId : undefined);
+}
+
+function noteAppChange(editor: Editor, step: "undo" | "redo"): Undoable | undefined {
+  const mindId = noteMindId(editor);
   if (!mindId) return undefined;
   const state = useUndo.getState();
   const pending =
@@ -30,24 +34,44 @@ function noteAppChange(editor: Editor, step: "undo" | "redo"): Undoable | undefi
   return list.findLast((change) => noteOwnerOf(change) === mindId && !state.aside.includes(change));
 }
 
+function noteAppRunning(editor: Editor, step: "undo" | "redo"): boolean {
+  const mindId = noteMindId(editor);
+  const { running } = useUndo.getState();
+  return mindId !== undefined && running?.step === step && noteOwnerOf(running.change) === mindId;
+}
+
+const undoEpochs = new WeakMap<Editor, number>();
+
 /**
  * Undo in a Note's text, by its keys or the Edit menu (#3115, #4166): the Note's own last step,
  * or a core-applied change belonging to this Note. Never falls through to Library or other-Note
  * changes.
  */
 export function undoInNote(editor: Editor): Promise<void> | undefined {
+  undoEpochs.set(editor, (undoEpochs.get(editor) ?? 0) + 1);
   compositionEnds.get(editor)?.();
   if (editor.commands.undo()) return undefined;
   const change = noteAppChange(editor, "undo");
   return change ? useUndo.getState().undo(change) : undefined;
 }
 
-/** Redo in a Note's text, the same way round: the Note's own first, then this Note's core changes. */
+/**
+ * Redo in a Note's text, in reverse order of Undo (LIFO): a core change undone after the Note's
+ * own history emptied runs first, then the Note's own Redo steps. A rapid Redo while that core
+ * Redo is still in flight waits for it to settle so edits inside a restored Block aren't lost.
+ */
 export function redoInNote(editor: Editor): Promise<void> | undefined {
   compositionEnds.get(editor)?.();
-  if (editor.commands.redo()) return undefined;
   const change = noteAppChange(editor, "redo");
-  return change ? useUndo.getState().redo(change) : undefined;
+  if (change) return useUndo.getState().redo(change);
+  if (noteAppRunning(editor, "redo")) {
+    const epoch = undoEpochs.get(editor) ?? 0;
+    return undoSettled().then(() => {
+      if (!editor.isDestroyed && (undoEpochs.get(editor) ?? 0) === epoch) editor.commands.redo();
+    });
+  }
+  editor.commands.redo();
+  return undefined;
 }
 
 type Selected = ReturnType<typeof getRelativeSelection>;

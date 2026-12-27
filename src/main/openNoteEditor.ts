@@ -66,7 +66,13 @@ export function createOpenNoteEditor({
   };
 
   const orderedWindows = (): BrowserWindow[] => {
-    const live = windows().filter((each) => !each.isDestroyed() && !each.webContents.isDestroyed());
+    // A window still loading its page can't hold an open editor or answer IPC yet.
+    const live = windows().filter(
+      (each) =>
+        !each.isDestroyed() &&
+        !each.webContents.isDestroyed() &&
+        !each.webContents.isLoadingMainFrame(),
+    );
     const focused = BrowserWindow.getFocusedWindow();
     if (!focused) return live;
     return [...live.filter((each) => each === focused), ...live.filter((each) => each !== focused)];

@@ -1270,8 +1270,8 @@ class Walk {
         !now.aiWorks &&
         !this.last?.aiWorks &&
         !this.last?.working.length &&
-        // A recording's name and first line go into its Note a while after it is stopped.
-        !(this.lately(/^meeting-stop/) && onlyAdds(kept, said)) &&
+        // A recording's name and first line, or meeting notes written from its transcript, go into its Note asynchronously.
+        !(this.lately(/^meeting-(?:stop|write-notes)/) && onlyAdds(kept, said)) &&
         !this.steps.at(-2)?.hurries
       )
         this.found({
@@ -1618,7 +1618,7 @@ class Walk {
       this.found({
         kind: "Redo does not give the words back",
         where: "note",
-        text: difference(after, again.end),
+        text: `${difference(after, again.end)} [${back.presses}/${again.presses}]`,
       });
   }
 
