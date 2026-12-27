@@ -90,6 +90,17 @@ function tableRowLine(row: Y.XmlElement): string {
   return normLine(cells.join(" | "));
 }
 
+function enclosingTableRowOf(element: Y.XmlElement): Y.XmlElement | null {
+  for (
+    let at: Y.XmlElement | null = element;
+    at;
+    at = at.parent instanceof Y.XmlElement ? at.parent : null
+  ) {
+    if (at.nodeName === "tableRow") return at;
+  }
+  return null;
+}
+
 function addBlockExcludedLines(block: Y.XmlElement, out: SlideExclusions): void {
   if (block.nodeName === "table") {
     for (const row of block.toArray()) {
@@ -99,8 +110,9 @@ function addBlockExcludedLines(block: Y.XmlElement, out: SlideExclusions): void 
     }
     return;
   }
-  if (block.nodeName === "tableRow") {
-    const joined = tableRowLine(block);
+  const row = enclosingTableRowOf(block);
+  if (row) {
+    const joined = tableRowLine(row);
     if (joined) out.lines.add(joined);
     return;
   }
@@ -161,10 +173,16 @@ function excludedLinesOnSlides(
       if (page === null || !wanted.has(page)) continue;
       if (walledDetailOfLine(sentence, activeGate) !== null) {
         const target = add(page);
+        const row = enclosingTableRowOf(sentence.element);
+        if (row) {
+          const joined = tableRowLine(row);
+          if (joined) target.lines.add(joined);
+          continue;
+        }
         const text = normLine(sentence.text);
         if (text) {
           target.lines.add(text);
-          if (outsideTable(sentence.element).nodeName !== "table") target.sentences.add(text);
+          target.sentences.add(text);
         }
         const full = normLine(plainWords(sentence.element, false));
         if (full && full === text) target.lines.add(full);

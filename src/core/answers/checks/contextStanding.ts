@@ -16,7 +16,6 @@ import { type OutsideWallGate, outsideWallOmit } from "./outsideWall";
 import type { SentenceFrame } from "./sentenceFraming";
 import type { SelectedSentence } from "./sentences";
 import { slideNumberOf, slidesForTask } from "./slideFrames";
-import { unitsCacheFor, unitsNow } from "./unitLinesAbove";
 import { type TableCache, wholeRowOf } from "./verifyTables";
 
 export interface DeliveredContext {
@@ -59,14 +58,16 @@ function coreContextDigest(
   verification: Verification | null,
   tableCache: TableCache,
   requireTrigger: boolean,
+  isFileResult = false,
 ): string | undefined {
   if (verification?.sheets || isFootnote(place.element)) return undefined;
   const cache = standingCacheOf(tableCache);
   const outer = outsideTable(place.element);
   const inTable = outer.nodeName === "table";
-  const row = verification
-    ? wholeRowOf({ element: place.element, text: place.text }, verification, tableCache)
-    : "";
+  const row =
+    verification !== null || isFileResult
+      ? wholeRowOf({ element: place.element, text: place.text }, verification, tableCache)
+      : "";
   const tableNote = inTable ? tableNoteUnder(outer, verification, cache.tableNotes) : "";
   const notes =
     notesForLine(
@@ -121,7 +122,9 @@ export function contextNow(
   const cache = standingCacheOf(tableCache);
   const out: JudgedWith = {};
   if (recorded.context !== undefined) {
-    out.context = coreContextDigest(place, verification, tableCache, false) ?? digest("");
+    out.context =
+      coreContextDigest(place, verification, tableCache, false, recorded.file !== undefined) ??
+      digest("");
   }
   if (recorded.sectionOpening !== undefined) {
     const opening = sectionOpeningOf(
@@ -234,14 +237,3 @@ export function createDeliveredContext() {
     },
   };
 }
-
-/** Updates unit-line and surrounding-context `judgedWith` digests when carrying across a re-read. */
-export const carriedBesideNow = (
-  recorded: JudgedWith | undefined,
-  place: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
-  verification: Verification | null,
-  tableCache: TableCache,
-): JudgedWith => ({
-  ...unitsNow(recorded, place, unitsCacheFor(tableCache)),
-  ...contextNow(recorded, place, verification, "", tableCache),
-});

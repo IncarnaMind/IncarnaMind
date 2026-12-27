@@ -181,7 +181,9 @@ function collectFootnotesInElement(
   for (const child of holder.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
     if (child.nodeName !== FOOTNOTE_NODE) {
-      if (range === null) collectFootnotesInElement(child, null, omit, gate, out);
+      if (range === null && !isHiddenBlock(child, omit, gate)) {
+        collectFootnotesInElement(child, null, omit, gate, out);
+      }
       continue;
     }
     if (range !== null) {
