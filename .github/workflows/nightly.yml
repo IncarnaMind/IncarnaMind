@@ -359,10 +359,11 @@ jobs:
               echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
               exit 1
             fi
-            START=$((INPUT_FIRST_SEED + (SHARD - 1) * COUNT))
+            BASE="$INPUT_FIRST_SEED"
           else
-            START=$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000))
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 1000))
           fi
+          START=$((BASE + (SHARD - 1) * COUNT))
           echo "Running SENT_FILES=${START}:${COUNT}"
           SENT_FILES="${START}:${COUNT}" npx vitest run tests/core/sentFiles.test.ts
         env:
@@ -404,10 +405,11 @@ jobs:
               echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
               exit 1
             fi
-            START=$((INPUT_FIRST_SEED + (SHARD - 1) * COUNT))
+            BASE="$INPUT_FIRST_SEED"
           else
-            START=$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000))
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 1000))
           fi
+          START=$((BASE + (SHARD - 1) * COUNT))
           echo "Running GIVEN_FILES=${START}:${COUNT}"
           GIVEN_FILES="${START}:${COUNT}" npx vitest run tests/core/givenFiles.test.ts
         env:
@@ -447,10 +449,11 @@ jobs:
               echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
               exit 1
             fi
-            START=$((INPUT_FIRST_SEED + (SHARD - 1) * COUNT))
+            BASE="$INPUT_FIRST_SEED"
           else
-            START=$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000))
+            BASE=$((GITHUB_RUN_NUMBER * 10000 + 1000))
           fi
+          START=$((BASE + (SHARD - 1) * COUNT))
           echo "Running KEPT_INSIDE=${START}:${COUNT}"
           KEPT_INSIDE="${START}:${COUNT}" npx vitest run tests/core/keptInsideWalk.test.ts
         env:
@@ -467,7 +470,7 @@ jobs:
     with:
       os: linux
       batch: -journeys
-      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts e2e/studentJourney.spec.ts
 
   journeys-windows:
     name: Whole-task journeys (Windows)
@@ -476,7 +479,7 @@ jobs:
     with:
       os: windows
       batch: -journeys
-      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts e2e/studentJourney.spec.ts
 
   journeys-macos:
     name: Whole-task journeys (macOS)
@@ -485,7 +488,7 @@ jobs:
     with:
       os: macos
       batch: -journeys
-      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts e2e/researcherJourney.spec.ts e2e/clientMeetingJourney.spec.ts e2e/studentJourney.spec.ts
 
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.

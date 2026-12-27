@@ -1,12 +1,13 @@
 import type * as Y from "yjs";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { lineKeys } from "../../../shared/mindCheck";
+import { lineKeys, recordMindCheck } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
-import type { TextStretch } from "../../api";
+import type { CheckMindMode, RunStop, TextStretch } from "../../api";
 import { isLeftOut } from "../../leftOut";
 import { libraryVersion } from "../../library/lists";
 import { recordCiteSpans } from "../../recordCites/parser";
 import { skippedIn } from "../../referenceChecks/list";
+import { withoutMailThread } from "./mailThread";
 import type { MindCheckOptions } from "./mindCheck";
 import type { parseCheckMind } from "./mindCheckParse";
 import {
@@ -17,6 +18,7 @@ import {
 } from "./outsideWall";
 import {
   everySentence,
+  markedSentences,
   noteTextOf,
   type SelectedSentence,
   selectedSentences,
@@ -68,7 +70,13 @@ export function settleBuiltInWall(
     readLines: (blocks: Y.XmlFragment) => {
       const skipped = skippedIn(blocks);
       const chosen = select?.stretches ? selectedSentences(blocks, select.stretches) : null;
-      const lines = chosen ? (chosen.ok ? chosen.sentences : []) : everySentence(blocks);
+      const lines = chosen
+        ? chosen.ok
+          ? chosen.sentences
+          : []
+        : select?.blockIds
+          ? everySentence(blocks)
+          : withoutMailThread(blocks, everySentence(blocks));
       return {
         lines: lines
           .filter(
@@ -81,6 +89,7 @@ export function settleBuiltInWall(
         isSkipped: (line) =>
           !settledByWall(line, gate) ||
           (!select?.stretches &&
+            !select?.figureIds &&
             (isLeftOut(line.element) ||
               lineKeys(line.blockId, line.text).some((key) => skipped.has(key)))),
       };
@@ -88,6 +97,32 @@ export function settleBuiltInWall(
     withResult: options.withResult,
     now: options.now,
   });
+}
+
+export function recordFinishedMindCheck(
+  options: Pick<MindCheckOptions, "content" | "now">,
+  mindId: string,
+  input: {
+    mode: CheckMindMode;
+    figureIds: readonly string[] | null;
+    blockIds: readonly string[] | null;
+  },
+  keys: ReadonlySet<string>,
+  skipped: ReadonlySet<string>,
+  unexamined: ReadonlySet<string>,
+  stop: RunStop | null,
+): void {
+  if (input.figureIds !== null || input.blockIds !== null) return;
+  const sentences = options.content.read(mindId, (blocks) => markedSentences(blocks).length);
+  options.content.editSettings(mindId, (settings) =>
+    recordMindCheck(settings, input.mode !== "added", {
+      at: options.now().toISOString(),
+      sentences,
+      stop,
+      skipped: [...skipped].filter((key) => keys.has(key)),
+      unexamined: [...unexamined].filter((key) => keys.has(key)),
+    }),
+  );
 }
 
 export function settleBuiltInSelection(
