@@ -143,7 +143,9 @@ export async function opSaveFile(
       : `~$${basename(file.relPath)}`;
     const lockFull = join(root.path, ...lockRel.split("/"));
     const tmpFull = join(dirname(full), `.~WRL${model.nextVerNum}.tmp`);
-    const hadLock = root.lockFiles.has(lockRel);
+    const hadLock = [...root.lockFiles.keys()].some(
+      (each) => fsPathKey(each) === fsPathKey(lockRel),
+    );
     if (!hadLock) await writeFile(lockFull, Buffer.from("lock"));
     await writeFile(tmpFull, next.bytes);
     await rename(tmpFull, full);

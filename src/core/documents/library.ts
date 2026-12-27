@@ -706,11 +706,11 @@ export function createLibrary(options: LibraryOptions) {
       reserved,
       {
         handedCopy: () => (file.owner ? handedCopyAt(file.path) : undefined),
-        waiting: async () =>
+        inPlace: () => (file.owner ? linkedAgain.inPlace(file.owner, file) : undefined),
+        byContent: () =>
           file.owner
-            ? (linkedAgain.inPlace(file.owner, file) ??
-              (await linkedAgain.byContent(file.owner, hashed.contentHash, identity, reserved)))
-            : undefined,
+            ? linkedAgain.byContent(file.owner, hashed.contentHash, identity, reserved)
+            : Promise.resolve(undefined),
       },
     );
     if (!target) return undefined;
@@ -889,7 +889,6 @@ export function createLibrary(options: LibraryOptions) {
     changes: Changes,
     twins: ReadonlySet<string>,
     reserved: ReadonlySet<string> = EMPTY_IDENTITIES,
-    preIdentified?: ReadonlyMap<string, FileIdentity | null>,
   ): Promise<void> {
     // Read only if a file added on its own, of this size, can have its content.
     const sameSize = (row: Pick<FileRow, "size" | "linked_folder_id">) =>
@@ -910,9 +909,7 @@ export function createLibrary(options: LibraryOptions) {
         return; // gone again, or not readable: not one to follow now
       }
     }
-    const identity = preIdentified?.has(file.path)
-      ? (preIdentified.get(file.path) ?? null)
-      : await identify(file.path);
+    const identity = await identify(file.path);
     if (closed || documentAt(file.path)) return;
     const moved =
       (hashed &&
@@ -1170,7 +1167,7 @@ export function createLibrary(options: LibraryOptions) {
       if (file.owner) pendingNew.set(file.owner.id, (pendingNew.get(file.owner.id) ?? 0) + 1);
     }
     const twins = repeatedNames([...fresh, ...arrivals].map((file) => file.path));
-    const { preIdentified, scanIdentities } = await reserveScanIdentities(
+    const scanIdentities = await reserveScanIdentities(
       db,
       [
         ...fresh.filter((file) => !file.owner || !removedByUser(file.path, file.owner)),
@@ -1192,10 +1189,7 @@ export function createLibrary(options: LibraryOptions) {
           batchHashStartMs.set(path, Date.now());
           return hashFile(path);
         },
-        identify: (path) =>
-          preIdentified.has(path)
-            ? Promise.resolve(preIdentified.get(path) ?? null)
-            : identify(path),
+        identify,
         markUnreadable: notRead,
         clearUnreadable: nowRead,
         tryRelocate: async (file, hashed, identity) => {
@@ -1249,7 +1243,7 @@ export function createLibrary(options: LibraryOptions) {
     // A file added on its own, moved or renamed, perhaps.
     for (const file of arrivals) {
       if (closed) return;
-      await arrived(file, removed, changes, twins, scanIdentities, preIdentified);
+      await arrived(file, removed, changes, twins, scanIdentities);
     }
 
     // What is still unmatched has gone.

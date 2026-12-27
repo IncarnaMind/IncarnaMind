@@ -181,6 +181,14 @@ export interface MatchContext {
   ownerPathOf: (row: FileRow) => string | null;
 }
 
+const byNameAndAge = (path: string) => {
+  const name = basename(path);
+  return (a: FileRow, b: FileRow) =>
+    Number(nameAt(b.path) === name) - Number(nameAt(a.path) === name) ||
+    a.created_at.localeCompare(b.created_at) ||
+    a.id.localeCompare(b.id);
+};
+
 /**
  * The Document a newly appeared file is, moved: one with the same content whose file went, in
  * this pass (`removed`) or earlier (missing or a legacy copy). When several gone Documents share
@@ -202,21 +210,17 @@ export async function findMovedDocument(
     const key = rowIdentityKey(row);
     return key !== null && key !== myKey && reservedIdentities.has(key);
   };
-  const name = basename(path);
-  const byNameAndAge = (a: FileRow, b: FileRow) =>
-    Number(nameAt(b.path) === name) - Number(nameAt(a.path) === name) ||
-    a.created_at.localeCompare(b.created_at) ||
-    a.id.localeCompare(b.id);
+  const compare = byNameAndAge(path);
 
   const inPass = removed.filter(
     (row) =>
       row.content_hash === contentHash && (!single || !row.linked_folder_id) && !isReserved(row),
   );
   if (myKey !== null) {
-    const exactInPass = inPass.find((row) => rowIdentityKey(row) === myKey);
-    if (exactInPass) return exactInPass;
+    const exactInPass = inPass.filter((row) => rowIdentityKey(row) === myKey).sort(compare);
+    if (exactInPass[0]) return exactInPass[0];
   } else if (inPass.length > 0) {
-    return [...inPass].sort(byNameAndAge)[0];
+    return [...inPass].sort(compare)[0];
   }
 
   const inPassIds = new Set(inPass.map((row) => row.id));
@@ -236,7 +240,7 @@ export async function findMovedDocument(
     if (idDiff !== 0) return idDiff;
     const passDiff = Number(inPassIds.has(b.id)) - Number(inPassIds.has(a.id));
     if (passDiff !== 0) return passDiff;
-    return byNameAndAge(a, b);
+    return compare(a, b);
   });
 
   for (const row of combined) {
@@ -292,11 +296,7 @@ export async function reserveScanIdentities(
   hasRemoved: boolean,
   identify: (path: string) => Promise<FileIdentity | null>,
   isClosed: () => boolean,
-): Promise<{
-  preIdentified: Map<string, FileIdentity | null>;
-  scanIdentities: Set<string>;
-}> {
-  const preIdentified = new Map<string, FileIdentity | null>();
+): Promise<Set<string>> {
   const scanIdentities = new Set<string>();
   if (
     candidates.length > 1 &&
@@ -304,13 +304,11 @@ export async function reserveScanIdentities(
   ) {
     await mapWithConcurrency(candidates, 8, async (file) => {
       if (isClosed()) return;
-      const id = await identify(file.path);
-      preIdentified.set(file.path, id);
-      const key = identityKey(id);
+      const key = identityKey(await identify(file.path));
       if (key) scanIdentities.add(key);
     });
   }
-  return { preIdentified, scanIdentities };
+  return scanIdentities;
 }
 
 export interface ClaimTarget {
@@ -320,9 +318,10 @@ export interface ClaimTarget {
 
 /**
  * Picks which existing Document a newly appeared file belongs to, in order of certainty:
- * handed copy at path, live case/form alias, live Document with this file's disk identity,
- * waiting Document from an unlinked folder (at path, by disk identity, then by content),
- * and finally a moved or edited live/missing Document.
+ * handed copy at path, live case/form alias, unchanged waiting file at this path with matching
+ * disk identity, live Document with this file's disk identity, waiting Document from an unlinked
+ * folder (at path, by disk identity, then by content), and finally a moved or edited live/missing
+ * Document.
  */
 export async function findClaimTarget(
   ctx: MatchContext,
@@ -337,23 +336,31 @@ export async function findClaimTarget(
   reserved: ReadonlySet<string>,
   helpers: {
     handedCopy: () => FileRow | undefined;
-    waiting: () => Promise<FileRow | undefined>;
+    inPlace: () => FileRow | undefined;
+    byContent: () => Promise<FileRow | undefined>;
   },
 ): Promise<ClaimTarget | undefined> {
   const copy = helpers.handedCopy();
   if (copy) return { row: copy, kind: "copy" };
   const alias = await findCaseAliasRow(ctx.db, file, hashed, identity, removed);
   if (alias) return { row: alias, kind: "live" };
+  const inPlace = helpers.inPlace();
+  const myKey = identityKey(identity);
+  if (inPlace && myKey !== null && rowIdentityKey(inPlace) === myKey) {
+    return { row: inPlace, kind: "waiting" };
+  }
   const sameFiles = identity
     ? await findSameFileGone(ctx.db, file.path, identity, removed, ctx.maybeGone, ctx.ownerPathOf)
     : [];
-  const sameContent = sameFiles.find((row) => row.content_hash === hashed.contentHash);
+  const sameContent = sameFiles
+    .filter((row) => row.content_hash === hashed.contentHash)
+    .sort(byNameAndAge(file.path))[0];
   if (sameContent) return { row: sameContent, kind: "live" };
   const sameEdited = sameFiles.filter(
     (row) => row.kind === file.kind && !isLegacyCopy(ctx.dataDir, row.path),
   );
   if (sameEdited.length === 1 && sameEdited[0]) return { row: sameEdited[0], kind: "live" };
-  const waiting = await helpers.waiting();
+  const waiting = inPlace ?? (await helpers.byContent());
   if (waiting) return { row: waiting, kind: "waiting" };
   const moved =
     (await findMovedDocument(ctx, hashed.contentHash, file.path, identity, removed, reserved)) ??

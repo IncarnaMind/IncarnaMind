@@ -22,6 +22,7 @@
  */
 import { join } from "node:path";
 import { isInside, type OnlineOnlyCheck } from "./files";
+import { mergeSeededSnapshot } from "./folderWalk";
 import { createResilientOsWatch } from "./osWatchRetry";
 import { createSettler, lookAt } from "./settle";
 import { type ScheduledSweepTask, type SweepMode, sharedSweepScheduler } from "./sweepScheduler";
@@ -113,6 +114,7 @@ export function fsWatchFolder(
     let sweeping = false;
     let sawActivity = false;
     const touchedDuringSweep = new Set<string>();
+    const settledAt = new Map<string, number>();
     const unreadableDirPaths = new Set<string>();
     const recursive = options.recursive ?? true;
 
@@ -120,6 +122,7 @@ export function fsWatchFolder(
       settleMs,
       (path, signature) => {
         if (sweeping) touchedDuringSweep.add(path);
+        settledAt.set(path, performance.now());
         if (snapshot) {
           if (signature === "gone") snapshot.files.delete(path);
           else if (signature.startsWith("f:")) snapshot.files.set(path, signature);
@@ -310,26 +313,18 @@ export function fsWatchFolder(
       wasGone = false;
       rootUnreadable = false;
       const skipDirs = incomingUnreadable.map((dir) => dir.path);
-      const insideSkipped = (path: string) => skipDirs.some((dir) => isInside(dir, path));
+      const walkStartedAt = incoming.startedAt ?? Number.POSITIVE_INFINITY;
       const holdPrior = (path: string) =>
-        Boolean(skippedPaths?.has(path) || settler.waiting(path) || touchedDuringSweep.has(path));
-      const nextFiles = new Map<string, string>();
-      const nextDirs = new Map<string, number>();
-      if (snapshot) {
-        for (const [path, sig] of snapshot.files) {
-          if (insideSkipped(path) || holdPrior(path)) nextFiles.set(path, sig);
-        }
-        for (const [dir, mtime] of snapshot.dirs) {
-          if (insideSkipped(dir)) nextDirs.set(dir, mtime);
-        }
+        Boolean(
+          skippedPaths?.has(path) ||
+            settler.waiting(path) ||
+            touchedDuringSweep.has(path) ||
+            (settledAt.get(path) ?? -1) >= walkStartedAt,
+        );
+      snapshot = mergeSeededSnapshot(snapshot, incoming, skipDirs, holdPrior);
+      for (const [path, at] of settledAt) {
+        if (at < walkStartedAt) settledAt.delete(path);
       }
-      for (const [path, sig] of incoming.files) {
-        if (!insideSkipped(path) && !holdPrior(path)) nextFiles.set(path, sig);
-      }
-      for (const [dir, mtime] of incoming.dirs) {
-        if (!insideSkipped(dir)) nextDirs.set(dir, mtime);
-      }
-      snapshot = { rootId: incoming.rootId, files: nextFiles, dirs: nextDirs };
       unreadableDirPaths.clear();
       for (const dir of skipDirs) unreadableDirPaths.add(dir);
       if (skipDirs.length > 0) osWatch.clearRetry();
@@ -339,6 +334,7 @@ export function fsWatchFolder(
 
     const stop = () => {
       closed = true;
+      settledAt.clear();
       sharedSweepScheduler.remove(sweepTask);
       clearTimeout(startLook);
       osWatch.close();

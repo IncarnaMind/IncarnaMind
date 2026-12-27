@@ -5,7 +5,17 @@
  * 2. The watcher's first look (`startLook`) must leave its own snapshot in step with what the
  *    Library indexed so a file deleted right after the first look is caught by the next sweep.
  */
-import { chmod, copyFile, mkdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  link,
+  mkdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Core } from "../../src/core";
@@ -472,6 +482,42 @@ describe("first look leaves the watcher snapshot in step with the Library", {
     }
   });
 
+  // protects=an older whole-folder walk cannot drop a file whose creation already settled in the watcher; fails_when=seedSnapshot removes the newly settled entry so a later deletion without an OS event goes unseen
+  test("seeding an older walk preserves a file already settled by the watcher", async () => {
+    const root = await createSourceFolder();
+    await writeSourceFile(root, "initial.md", SAME_BODY);
+    const walkStartedAt = performance.now();
+    const staleWalk = await scanTreeSnapshot(root, { recursive: true, isCancelled: () => false });
+    if (staleWalk.kind !== "ok") throw new Error(`Expected ok baseline, got ${staleWalk.kind}`);
+    staleWalk.snapshot.startedAt = walkStartedAt;
+
+    const seen: string[] = [];
+    const watcher = fsWatchFolder(30, { lookMs: 60_000 })(
+      root,
+      {
+        onChange: (paths) => seen.push(...paths),
+        onError: () => undefined,
+      },
+      { deferBaseline: true },
+    );
+    try {
+      watcher.seedSnapshot?.({ ...staleWalk.snapshot, files: new Map(staleWalk.snapshot.files) });
+      // File created and settled AFTER walkStartedAt, omitted from staleWalk.
+      const newer = await writeSourceFile(root, "settled-during-walk.md", "# Newer\n\nArrived.\n");
+      watcher.checkNow?.();
+      await expect.poll(() => seen.includes(newer), { timeout: 5_000 }).toBe(true);
+
+      // Now the older walk finishes and seeds without `newer`; `newer` must remain in the snapshot.
+      watcher.seedSnapshot?.(staleWalk.snapshot);
+      seen.length = 0;
+      await rm(newer);
+      watcher.checkNow?.();
+      await expect.poll(() => seen.includes(newer), { timeout: 5_000 }).toBe(true);
+    } finally {
+      watcher.close();
+    }
+  });
+
   // protects=when a whole-folder walk sees a root that is not a directory (file or symlink), onSnapshot(null) still runs so a watcher started with deferBaseline schedules its sweep; fails_when=onSnapshot is skipped and the watcher never starts sweeping
   test("whole-folder walk calls onSnapshot(null) when the root is not a folder so deferBaseline still sweeps", async () => {
     const parent = await createSourceFolder();
@@ -720,4 +766,37 @@ describe("live renames beat waiting Documents from an earlier unlink", {
       );
     });
   }
+
+  // protects=relinking a folder with an unchanged file restores its own waiting Document in place even when a hard-linked sibling in another folder was deleted; fails_when=findSameFileGone steals the unchanged file for the other folder's missing Document
+  test("relinking an unchanged file restores it in place even if a hard-linked sibling went missing", async () => {
+    const one = await createSourceFolder();
+    const two = await createSourceFolder();
+    const core = noWatchCore(await createTempDataFolder());
+    const a = await writeSourceFile(one, "shared.md", SAME_BODY);
+    const b = join(two, "sibling.md");
+    await link(a, b);
+    await linkAndProcess(core, one);
+    await linkAndProcess(core, two);
+    const docA = await docByRel(core, one, "shared.md");
+    const docB = await docByRel(core, two, "sibling.md");
+    if (!docA || !docB) throw new Error("Missing initial documents.");
+    await core.createAnnotation({
+      documentId: docA.id,
+      parts: [{ unit: null, text: "Forty-two deepwater moorings" }],
+      colour: "yellow",
+      note: "keep on A",
+    });
+
+    const linkedOne = (await core.listLinkedFolders()).find((f) => f.path === one);
+    if (!linkedOne) throw new Error("Folder one not linked.");
+    await core.removeLinkedFolder(linkedOne.id);
+    await rm(b);
+    await core.reconcileDocuments();
+
+    await linkAndProcess(core, one);
+    const restored = await docByRel(core, one, "shared.md");
+    expect(restored?.id).toBe(docA.id);
+    expect(await core.listAnnotations(docA.id)).toMatchObject([{ note: "keep on A" }]);
+    expect((await core.listDocuments()).find((d) => d.id === docB.id)?.fileStatus).toBe("missing");
+  });
 });

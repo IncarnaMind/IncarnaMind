@@ -25,6 +25,8 @@ export interface TreeSnapshot {
   files: Map<string, string>;
   /** Absolute directory path -> `mtimeMs` from `lstat`. */
   dirs: Map<string, number>;
+  /** Monotonic `performance.now()` timestamp captured when the walk began. */
+  startedAt?: number;
 }
 
 export interface UnreadableDir {

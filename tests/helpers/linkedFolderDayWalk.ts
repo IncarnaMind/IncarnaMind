@@ -570,22 +570,30 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
     await closedRun.core.close();
 
     // Apply the exact same disk mutations to both folders.
-    // 1. Atomic edit of Harbour report.md (volatile changed, stable kept)
+    // 1. Edit Harbour report.md in place (volatile changed, stable kept) and move it into a subfolder.
     const edited = buildFileBytes(
       "md",
       "Harbour report",
       firstFile.stable,
       `OpenClosed ${seed} fee is 999.`,
     );
-    for (const root of [openDir, closedDir]) {
-      const tmp = join(root, ".~parity.tmp");
-      await writeFile(tmp, edited);
-      await rename(tmp, join(root, "Harbour report.md"));
-    }
-    // 2. Move Harbour report.md into a subfolder
+    await writeBoth("Harbour report.md", edited);
     for (const root of [openDir, closedDir]) {
       await mkdir(join(root, "moved"), { recursive: true });
       await rename(join(root, "Harbour report.md"), join(root, "moved", "Harbour report.md"));
+    }
+    // 2. Atomic edit (Word-style temp + rename) of Café résumé.md in place.
+    const editedCafe = buildFileBytes(
+      "md",
+      "Café résumé",
+      `OpenClosed ${seed} cafe ledger.`,
+      `OpenClosed ${seed} updated cups 24.`,
+    );
+    const editedCafeHash = bytesHash(editedCafe);
+    for (const root of [openDir, closedDir]) {
+      const tmp = join(root, ".~parity.tmp");
+      await writeFile(tmp, editedCafe);
+      await rename(tmp, join(root, "Café résumé.md"));
     }
     // 3. Delete 档案/港口记录.txt (50% chance) or edit it
     const deletedSecond = rng.next() < 0.5;
@@ -625,6 +633,9 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
     );
 
     // Wait for open app's watcher to settle, then reconcile.
+    const movedTarget = fsPathKey("moved/Harbour report.md");
+    const cafeTarget = fsPathKey("Café résumé.md");
+    const secondTarget = fsPathKey("档案/港口记录.txt");
     const deadline = Date.now() + 8_000;
     let nudged = false;
     const waitStarted = Date.now();
@@ -633,14 +644,20 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
       const movedDoc = d.find(
         (each) =>
           each.path &&
-          fsPathKey(each.path).endsWith("moved/harbour report.md") &&
+          fsPathKey(each.path).endsWith(movedTarget) &&
           each.fileStatus === "available" &&
           each.status === "ready" &&
           each.contentHash === bytesHash(edited),
       );
-      const secondDoc = d.find(
-        (each) => each.path && fsPathKey(each.path).endsWith("档案/港口记录.txt"),
+      const cafeDoc = d.find(
+        (each) =>
+          each.path &&
+          fsPathKey(each.path).endsWith(cafeTarget) &&
+          each.fileStatus === "available" &&
+          each.status === "ready" &&
+          each.contentHash === editedCafeHash,
       );
+      const secondDoc = d.find((each) => each.path && fsPathKey(each.path).endsWith(secondTarget));
       const secondReady = deletedSecond
         ? secondDoc?.fileStatus === "missing"
         : secondDoc?.fileStatus === "available" &&
@@ -649,6 +666,7 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
       const addedDoc = d.find((each) => each.name === "🚢 Cargo parity" && each.status === "ready");
       if (
         movedDoc &&
+        cafeDoc &&
         secondReady &&
         addedDoc &&
         !d.some((x) => x.status === "queued" || x.status === "extracting")
@@ -673,12 +691,16 @@ async function verifyOpenVsClosedParity(seed: number): Promise<string[]> {
 
     // Compare highlight state on the moved Harbour report.md.
     const openMoved = (await openRun.core.listDocuments()).find(
-      (d) => d.path && fsPathKey(d.path).endsWith("moved/harbour report.md"),
+      (d) => d.path && fsPathKey(d.path).endsWith(movedTarget),
     );
     const closedMoved = (await closedReopened.listDocuments()).find(
-      (d) => d.path && fsPathKey(d.path).endsWith("moved/harbour report.md"),
+      (d) => d.path && fsPathKey(d.path).endsWith(movedTarget),
     );
-    if (openMoved && closedMoved) {
+    if (!openMoved || !closedMoved) {
+      faults.push(
+        `R5-open-vs-closed-moved-missing: open=${Boolean(openMoved)} closed=${Boolean(closedMoved)}`,
+      );
+    } else {
       const oa = (await openRun.core.listAnnotations(openMoved.id)).map((a) => ({
         quote: a.quote,
         note: a.note,
@@ -809,18 +831,20 @@ export async function walkLinkedFolderDay(
     await verifyInvariants(model, core, "init");
 
     // Guarantee highlights, citation, and check happen early so subsequent disk mutations stress them.
-    const warmup = [
-      () => opHighlightAndComment(model, rt),
-      () => opCiteInNote(model, rt),
-      () => opCheckFile(model, rt),
+    const warmup: readonly [string, () => Promise<string | null>][] = [
+      ["highlight", () => opHighlightAndComment(model, rt)],
+      ["cite", () => opCiteInNote(model, rt)],
+      ["checkFile", () => opCheckFile(model, rt)],
     ];
-    for (const fn of warmup) {
+    for (const [name, fn] of warmup) {
       const label = await fn();
-      if (label) {
-        model.steps.push(label);
-        await waitUntilQuiet(core, model);
-        await verifyInvariants(model, core, label);
+      if (!label) {
+        model.faults.push(`warmup-failed:${name}`);
+        break;
       }
+      model.steps.push(label);
+      await waitUntilQuiet(core, model);
+      await verifyInvariants(model, core, label);
     }
 
     const diskOps: (() => Promise<string | null>)[] = [

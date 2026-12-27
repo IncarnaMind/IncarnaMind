@@ -195,10 +195,11 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
   };
   const dataless: [FoundFile, BigIntStats][] = [];
   const result = nothingFound();
+  const startedAt = performance.now();
   const stats = await lstat(start, { bigint: true });
   const snapshot: TreeSnapshot | undefined =
     start === options.root && stats.isDirectory()
-      ? { rootId: `${stats.dev}:${stats.ino}`, files: new Map(), dirs: new Map() }
+      ? { rootId: `${stats.dev}:${stats.ino}`, files: new Map(), dirs: new Map(), startedAt }
       : undefined;
   const target =
     !stats.isSymbolicLink() && start !== options.root
@@ -215,4 +216,21 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
   );
   if (snapshot) result.snapshot = snapshot;
   return result;
+}
+
+/** Merges a full-walk snapshot into a prior watcher snapshot without dropping skipped or newer paths. */
+export function mergeSeededSnapshot(
+  prior: TreeSnapshot | null,
+  incoming: TreeSnapshot,
+  skipDirs: readonly string[],
+  holdPrior: (path: string) => boolean,
+): TreeSnapshot {
+  const skipped = (p: string) => skipDirs.some((dir) => isInside(dir, p));
+  const files = new Map<string, string>();
+  const dirs = new Map<string, number>();
+  for (const [p, sig] of prior?.files ?? []) if (skipped(p) || holdPrior(p)) files.set(p, sig);
+  for (const [d, mtime] of prior?.dirs ?? []) if (skipped(d)) dirs.set(d, mtime);
+  for (const [p, sig] of incoming.files) if (!skipped(p) && !holdPrior(p)) files.set(p, sig);
+  for (const [d, mtime] of incoming.dirs) if (!skipped(d)) dirs.set(d, mtime);
+  return { rootId: incoming.rootId, files, dirs };
 }
