@@ -4,7 +4,7 @@ import type { OutsideWallGate } from "../answers/checks/outsideWall";
 import { CALCULATED_FIGURE_NODE, CITATION_NODE, DOCUMENT_CHIP_NODE } from "../api";
 import { analysisTableWalledFolder } from "../checkRecord/analysisWall";
 import { withheldChipText, withheldFigureElement } from "../checkRecord/wallWording";
-import { keptInsideLabel } from "../checkRecord/withheldLabel";
+import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import type { Language } from "../language";
 import type { Selection } from "../proposals/write";
 
@@ -32,18 +32,17 @@ export function editWallChanged(
 
 export function editWallReader(gate: OutsideWallGate | null, language: Language) {
   if (!gate) return undefined;
-  const label = (folder: string) =>
-    keptInsideLabel(folder, (key, params) => translate(language, key, params));
+  const label = () => withheldDocumentLabel((key, params) => translate(language, key, params));
   return (node: Y.XmlElement): string | null => {
     for (let at: unknown = node; at instanceof Y.XmlElement; at = at.parent) {
       if (at.nodeName !== "table") continue;
       const folder = analysisTableWalledFolder(at, gate);
-      if (folder !== null) return label(folder);
+      if (folder !== null) return label();
     }
     if (node.nodeName === CITATION_NODE) {
       const id = node.getAttribute("documentId");
       const folder = typeof id === "string" ? gate.keptInside(id) : null;
-      return folder === null ? null : label(folder);
+      return folder === null ? null : label();
     }
     if (node.nodeName === CALCULATED_FIGURE_NODE)
       return withheldFigureElement(node, gate, { withheldLabel: label });

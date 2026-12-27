@@ -31,6 +31,7 @@ import { randomUUID } from "node:crypto";
 import { streamText } from "ai";
 import type * as Y from "yjs";
 import { waitsForUser as waitsForUserIn } from "../../shared/askedChanges";
+import { translate } from "../../shared/i18n";
 import {
   outOfDateProposals,
   pendingProposals,
@@ -52,6 +53,7 @@ import {
   type TextPlace,
   type WritingPlace,
 } from "../api";
+import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import type { Consent } from "../consent";
 import {
   ChatNotReadyError,
@@ -481,7 +483,7 @@ export function createEdits(options: EditsOptions) {
             detail,
             label:
               draft.selection.withheld?.find((entry) => entry.marker === `[${index + 1}]`)?.label ??
-              "Kept inside its Folder",
+              withheldDocumentLabel((key, params) => translate(options.language(), key, params)),
           });
       }
       if (

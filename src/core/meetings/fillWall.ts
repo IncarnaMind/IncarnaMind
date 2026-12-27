@@ -1,9 +1,8 @@
 import * as Y from "yjs";
 import { translate } from "../../shared/i18n";
-import { outsideWallOmit, walledDetailOfSpan } from "../answers/checks/outsideWall";
+import { outsideWallOmit } from "../answers/checks/outsideWall";
 import { GENERATED_MARK } from "../api";
-import { analysisTableWalledFolder } from "../checkRecord/analysisWall";
-import { keptInsideLabel } from "../checkRecord/withheldLabel";
+import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import type { MeetingFillOptions } from "./fill";
 
 export function readLine(element: Y.XmlElement): { text: string; generated: boolean } {
@@ -39,20 +38,9 @@ export function createFillWall<L extends { text: string }>(
       return lines.map((line) => {
         const element = findLine(blocks, line);
         if (element && !omit?.elements.has(element)) return line;
-        let detail = element
-          ? walledDetailOfSpan(element, 0, Number.POSITIVE_INFINITY, gate)
-          : null;
-        for (
-          let at: unknown = element;
-          detail === null && at instanceof Y.XmlElement;
-          at = at.parent
-        )
-          if (at.nodeName === "table") detail = analysisTableWalledFolder(at, gate);
         return {
           ...line,
-          text: keptInsideLabel(detail ?? "", (key, params) =>
-            translate(options.language(), key, params),
-          ),
+          text: withheldDocumentLabel((key, params) => translate(options.language(), key, params)),
         };
       });
     });

@@ -6,6 +6,7 @@ import { exportCheckCommentsOf } from "../answers/checks/fileCheckTargets";
 import type { CheckRecordFailure, CheckRecordFormat, SavedFile } from "../api";
 import { formatScheduleModel } from "../chatModelNames";
 import { fileCorrections } from "../checkRecord/corrections";
+import { walledScheduleBlocksIn } from "../checkRecord/figureScheduleWall";
 import { createWallGate } from "../checkRecord/wallGate";
 import { unnamedSourcesOf } from "../checkRecord/withheldLabel";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
@@ -213,12 +214,16 @@ export function apiExports(
           mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
         hasWall: hasWallOutside(mindId),
       });
+      const walled = gate.seesAllDocuments
+        ? undefined
+        : content.read(mindId, (blocks) => walledScheduleBlocksIn(blocks, gate));
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: liveDocs,
         userName: settings.get().user.authorName,
         modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
         gate,
+        walled,
       });
       const bytes = writeXlsx(book, deflateRawSync, { author: "IncarnaMind", created: now() });
       const name = translate(settings.get().language, "figures.exportName", {
