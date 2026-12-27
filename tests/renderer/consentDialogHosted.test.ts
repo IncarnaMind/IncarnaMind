@@ -364,7 +364,7 @@ describe("unified connect wording across first run and Settings > AI (#4850)", (
 
 describe("a refused answer", () => {
   it.each(["en", "zh-CN"] as const)(
-    "keeps the question on a failed answer in %s",
+    "keeps the question on a failed Yes in %s",
     async (language) => {
       rejectConsent = true;
       const request: ConsentRequest = {
@@ -373,7 +373,7 @@ describe("a refused answer", () => {
         newKinds: ["queries"],
       };
       const el = await renderConsent(request, language);
-      await clickOn(el, "consent-decline", 1);
+      await clickOn(el, "consent-allow", 1);
       expect(el.querySelector('[data-testid="consent-decline"]')).not.toBeNull();
       expect(el.querySelector('[data-testid="consent-problem"]')?.textContent).toBeTruthy();
       expect(responded).toEqual([]);

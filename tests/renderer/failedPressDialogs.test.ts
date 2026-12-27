@@ -68,7 +68,7 @@ const { useNotices } = await import("../../src/renderer/src/notices");
 test.each([
   ["file-write-allow", true],
   ["file-write-deny", false],
-])("a failed file write response keeps the question: %s", async (testId, accept) => {
+])("a failed answer brings the question back only when it was Yes: %s", async (testId, accept) => {
   useAppStore.setState({ settings: { user: { language: "en" } } } as never);
   useNotices.setState({ errors: [], confirmation: null });
   const container = document.createElement("div");
@@ -80,9 +80,9 @@ test.each([
   expect(button).not.toBeNull();
   await act(async () => button?.dispatchEvent(new window.Event("click", { bubbles: true })));
   expect(refused).toHaveBeenCalledWith("question", accept);
-  expect(container.querySelector('[data-testid="file-write-problem"]')).not.toBeNull();
-  expect(container.querySelector('[data-testid="file-write-allow"]')).not.toBeNull();
-  expect(await bridge.listFileWriteRequests()).toEqual([question]);
+  expect(container.querySelector('[data-testid="file-write-problem"]') !== null).toBe(accept);
+  expect(container.querySelector('[data-testid="file-write-allow"]') !== null).toBe(accept);
+  expect(useNotices.getState().errors).toHaveLength(accept ? 0 : 1);
   await act(async () => root.unmount());
   container.remove();
 });

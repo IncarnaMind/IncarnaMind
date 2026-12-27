@@ -8,6 +8,7 @@ import { errorMessage } from "../errors";
 import { useGap, useT } from "../i18n";
 import { consentPurposeKey } from "../opencodeHosted";
 import { repeatedClick } from "../repeatedClick";
+import { useAppStore } from "../store";
 import { ProblemLine } from "./ProblemLine";
 import { ProviderDataUseNotice } from "./providers/ProviderDataUseNotice";
 import {
@@ -44,9 +45,10 @@ export function ConsentDialog() {
         ),
       ]);
     const stopRequested = core.on("consent.requested", (request) => add([request]));
-    const stopResolved = core.on("consent.resolved", ({ requestId }) =>
-      setQueue((current) => current.filter((request) => request.requestId !== requestId)),
-    );
+    const stopResolved = core.on("consent.resolved", ({ requestId }) => {
+      setQueue((current) => current.filter((request) => request.requestId !== requestId));
+      setProblem(null);
+    });
     // Requests raised before this window was listening.
     core.listConsentRequests().then(add, () => undefined);
     return () => {
@@ -72,6 +74,11 @@ export function ConsentDialog() {
     try {
       await core.respondToConsent(request.requestId, accept);
     } catch (failure) {
+      // The core ends the request on a No, kept or not.
+      if (!accept) {
+        useAppStore.getState().reportError(failure);
+        return;
+      }
       setQueue((current) => [
         request,
         ...current.filter((queued) => queued.requestId !== request.requestId),

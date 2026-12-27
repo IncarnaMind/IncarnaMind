@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import { folderName } from "../linkedFolders";
 import { chooseOutputLocation, defaultFolderLabel } from "../outputFiles";
 import { repeatedClick } from "../repeatedClick";
+import { useAppStore } from "../store";
 import { PathText } from "./PathText";
 import { ProblemLine } from "./ProblemLine";
 import {
@@ -42,9 +43,10 @@ export function FileWriteDialog() {
         ),
       ]);
     const stopRequested = core.on("fileWrite.requested", (request) => add([request]));
-    const stopResolved = core.on("fileWrite.resolved", ({ requestId }) =>
-      setQueue((current) => current.filter((request) => request.requestId !== requestId)),
-    );
+    const stopResolved = core.on("fileWrite.resolved", ({ requestId }) => {
+      setQueue((current) => current.filter((request) => request.requestId !== requestId));
+      setProblem(null);
+    });
     // Questions raised before this window was listening.
     core.listFileWriteRequests().then(add, () => undefined);
     return () => {
@@ -70,6 +72,11 @@ export function FileWriteDialog() {
     try {
       await core.respondToFileWrite(request.requestId, accept);
     } catch (failure) {
+      // The core ends the request on a No, kept or not.
+      if (!accept) {
+        useAppStore.getState().reportError(failure);
+        return;
+      }
       setQueue((current) => [
         request,
         ...current.filter((queued) => queued.requestId !== request.requestId),
