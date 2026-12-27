@@ -160,7 +160,15 @@ export function NoteAskPill({
       ? { read: ask.reading.read, total: ask.reading.total }
       : null;
   return (
-    <div data-testid="note-ask-pill" data-state="landed" className="note-ask-pill note-ask-end">
+    <div
+      data-testid="note-ask-pill"
+      data-state="landed"
+      className={
+        unreadNoteWrite
+          ? "note-ask-pill note-ask-end note-ask-pill-has-unread"
+          : "note-ask-pill note-ask-end"
+      }
+    >
       {words === "" ? (
         <Facts ask={ask} mindId={mindId} liveWaiting={liveWaiting} />
       ) : (

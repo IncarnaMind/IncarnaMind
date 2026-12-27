@@ -476,20 +476,23 @@ export async function askFirstAgent(
     }
     return (await askAgent(agent, mindId, ask, scope, { onScreen })) ? "asked" : "failed";
   } catch (error) {
-    useAppStore.getState().reportError(error);
-    return "failed";
+    return reportAskError(error);
   }
 }
 
-export async function askNoteByLink(
-  mindId: string,
-  text: string,
-): Promise<"asked" | "failed" | "none"> {
-  const result = await askFirstAgent(mindId, { kind: "question", text });
-  if (result === "none" && (await core.listNoteAgents(mindId)).length === 0)
-    await showNoAskableAgentNotice(undefined, {});
-  return result;
-}
+const reportAskError = (error: unknown): "failed" => {
+  useAppStore.getState().reportError(error);
+  return "failed";
+};
+
+export const askNoteByLink = (mindId: string, text: string): Promise<"asked" | "failed" | "none"> =>
+  askFirstAgent(mindId, { kind: "question", text })
+    .then(async (result) => {
+      if (result === "none" && (await core.listNoteAgents(mindId)).length === 0)
+        await showNoAskableAgentNotice(undefined, {});
+      return result;
+    })
+    .catch(reportAskError);
 
 /**
  * What the Ask pill and ⌘J hand over (#3612): the Note the User is in, or else the Document in
@@ -511,15 +514,15 @@ export const askOnPill = (
  * Ask about these Documents or this Folder, for a User with only their own AI (#3612): the line
  * names them, one Document as the one in front, and the User types their question there.
  */
-export async function askOwnAiAbout(scope: SearchScope): Promise<void> {
-  if (await openHomeIfHostedReaches(scope)) return;
-  const [only, ...more] = scope.documentIds;
-  const one = only !== undefined && more.length === 0 && scope.folderIds.length === 0;
-  await askFirstAgent(
-    null,
-    { kind: "question", text: "" },
-    one
-      ? { documentId: only, onScreen: [only], reportNone: true }
-      : { scope, onScreen: [], reportNone: true },
-  );
-}
+export const askOwnAiAbout = (scope: SearchScope): Promise<void> =>
+  openHomeIfHostedReaches(scope)
+    .then(async (opened) => {
+      if (opened) return;
+      const only =
+        scope.documentIds.length === 1 && scope.folderIds.length === 0 ? scope.documentIds[0] : "";
+      const target = only
+        ? { documentId: only, onScreen: [only], reportNone: true }
+        : { scope, onScreen: [], reportNone: true };
+      await askFirstAgent(null, { kind: "question", text: "" }, target);
+    })
+    .catch((error: unknown) => void reportAskError(error));

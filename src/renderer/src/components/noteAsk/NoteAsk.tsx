@@ -708,9 +708,13 @@ function ConversationHandle({
           type="button"
           onMouseDown={(event) => event.preventDefault()}
           onClick={onOpen}
-          className="note-ask-pill note-ask-pill-text"
+          className={
+            unread ? "note-ask-pill note-ask-pill-has-unread" : "note-ask-pill note-ask-pill-text"
+          }
         >
-          <span>{t("noteAsk.showConversation")}</span>
+          <span className={unread ? "note-ask-pill-text" : undefined}>
+            {t("noteAsk.showConversation")}
+          </span>
           {unread && (
             <span data-testid="note-ask-unread-foot" className="note-ask-unread">
               {t("noteAsk.unreadFoot", unread)}

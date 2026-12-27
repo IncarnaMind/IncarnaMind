@@ -5080,6 +5080,30 @@
       flex: 1;
     }
   }
+  .note-ask-pill.note-ask-pill-has-unread {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 24px;
+    padding-block: 2px;
+    row-gap: 2px;
+    column-gap: 8px;
+    justify-content: flex-start;
+    > .note-ask-pill-reply {
+      flex: 1 1 auto;
+      max-width: 100%;
+    }
+    > .note-ask-pill-time {
+      margin-left: 0;
+    }
+    > .note-ask-unread {
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: 100%;
+      margin-left: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
   /* The top row as the handle that opens the conversation upward: the line, then its controls. */
   .note-ask-handle {
     display: flex;

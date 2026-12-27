@@ -1,6 +1,7 @@
 import type { RendererErrorReport } from "../../shared/bridge";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type { PanelName } from "../../shared/panels";
+import { isNoAskableAgentKey } from "./askNoneNotice";
 import { files, wasAskedError } from "./core";
 import { describeError } from "./errors";
 import { type ErrorNotice, useNotices } from "./notices";
@@ -47,7 +48,11 @@ const PROGRAM_OR_SELECTION_REFUSAL_KEYS: ReadonlySet<string> = new Set([
 const FORMATTED_MAX_NOTE_ASK_CHARS = new Intl.NumberFormat("en").format(MAX_NOTE_ASK_CHARS);
 
 function isExpectedUserRefusal(notice: ErrorNotice): boolean {
-  if (!notice.directInvalidInput || !notice.wording) return false;
+  if (!notice.wording) return false;
+  if (notice.call === null && !notice.programError && isNoAskableAgentKey(notice.wording.key)) {
+    return true;
+  }
+  if (!notice.directInvalidInput) return false;
   if (notice.wording.key === "error.noteAsk.tooLong") {
     return (
       notice.wording.values?.max === MAX_NOTE_ASK_CHARS ||
