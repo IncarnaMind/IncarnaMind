@@ -24,13 +24,12 @@ import { type AnswerDocuments, createCitationSession, documentNamedAmong } from 
 import type { AnswerTools } from "../engine";
 import { createPlainCalculator } from "../plainCalculator";
 import { citedBehindWall, citedSources } from "./checkCitations";
-
-export { citedBehindWall, citedSources } from "./checkCitations";
-
 import type { CheckResults } from "./checkResults";
 import type { CheckedCitation, ClaimCheckDependencies, ClaimCheckRequest } from "./claimCheck";
 import { documentStart } from "./documentStart";
 import { CHECK_TAGS, citeReply, WHOLE_CLAIM_RULE } from "./prompt";
+
+export { citedBehindWall, citedSources, visibleCitations } from "./checkCitations";
 
 /**
  * A check reads only what a Document's words say: no date beside its Passages. The one Answers see

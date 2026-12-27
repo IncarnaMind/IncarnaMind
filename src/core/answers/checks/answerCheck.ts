@@ -9,7 +9,7 @@
  * stops the judgement stops it at a batch, so the sentences it leaves are the last ones.
  */
 import { answerSentences, paragraphsOf, withoutMarkerRuns } from "../../../shared/answerSentences";
-import { type CitedSentence, citedSentences } from "../../../shared/citedSentences";
+import type { CitedSentence } from "../../../shared/citedSentences";
 import { FIGURE_MARKER } from "../../../shared/figureMarkers";
 import { isClaim } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
@@ -44,6 +44,7 @@ import { answerTemperature } from "../engine";
 import { judge, lines } from "../judge";
 import { insertionPoint } from "../markerPlacement";
 import { type FoundPassage, LOOKS_AN_ANSWER, type LookResult } from "./answerLook";
+import { type AnswerCheckJudged as Judged, sentencesToCheck } from "./checkCitations";
 import type { CheckedCitation } from "./claimCheck";
 import { heldTime } from "./heldTime";
 import { repliesFirst } from "./repliesFirst";
@@ -99,7 +100,7 @@ export interface AnswerLookInput {
  * Why a judgement stopped before a sentence: the Answer's own limit, the monthly cap, or a model
  * on this computer too small to judge the sentence at all.
  */
-export type JudgementStop = "answer-limit" | "monthly-limit" | "small-model";
+export type JudgementStop = "answer-limit" | "monthly-limit" | "small-model" | "kept-inside";
 
 /**
  * Why a sentence's batch was cut short where a limit had kept its room below the room for
@@ -212,7 +213,10 @@ export interface AnswerCheckOptions {
   scope(mindId: string | null, documentIds: readonly string[] | null): EvidenceScope;
   searchableCount(documentIds: readonly string[] | null): number;
   /** What the Citations quote, each Document named as it is now. */
-  citedNow(cited: readonly CitedQuote[], scope: EvidenceScope): CheckedCitation[];
+  citedNow(
+    cited: readonly CitedQuote[],
+    scope: EvidenceScope,
+  ): { quotes: CheckedCitation[]; hidden: string | null };
   /** These Passages, by id, as a batch shows them: those within the scope. */
   passages(
     passageIds: readonly string[],
@@ -243,24 +247,6 @@ export interface AnswerCheckOptions {
    * when it gave no verdict. Its requests count toward the judgement's limit as the batches' do.
    */
   look?(input: AnswerLookInput): Promise<LookResult | null>;
-}
-
-/** The sentences that hold a waiting Citation, each with its Citations whose quotes were found. */
-function sentencesToCheck(
-  input: Pick<AnswerCheckInput, "text" | "citations" | "figures" | "waiting">,
-): (CitedSentence & { found: MarkedCitation[] })[] {
-  return citedSentences(input.text, input.figures, input.citations)
-    .filter((each) => !each.calculated)
-    .filter((each) => each.markers.some((marker) => input.waiting.has(marker)))
-    .map((each) => ({
-      ...each,
-      found: each.markers.flatMap((marker) => {
-        const citation = input.citations.find((cited) => cited.marker === marker);
-        return citation && (citation.check === "found" || input.waiting.has(marker))
-          ? [citation]
-          : [];
-      }),
-    }));
 }
 
 const WORSE: Record<SupportResult["check"], number> = {
@@ -337,15 +323,6 @@ const LIKELY_OUTPUT_TOKENS = 120;
 /** The cache mark a provider's request may carry on its text (../../providers/promptCache). */
 const CACHED = { anthropic: { cacheControl: { type: "ephemeral" } } };
 
-/** A sentence the judgement reads: one with Citations, or one its model cited nothing in (`place`). */
-type Judged = CitedSentence & {
-  found: MarkedCitation[];
-  quotes: CheckedCitation[];
-  passages: BatchPassage[];
-  uncited?: true;
-  place?: UncitedSentence;
-};
-
 export function createAnswerCheck(options: AnswerCheckOptions) {
   /**
    * The sentences to judge, each with what it cites and the Passages those quotes are on; then
@@ -355,13 +332,14 @@ export function createAnswerCheck(options: AnswerCheckOptions) {
     const scope = options.scope(input.mindId, input.documentIds);
     const callIn = input.callIn ?? null;
     const cited = sentencesToCheck(input).map((sentence) => {
-      const quotes = options.citedNow(sentence.found, scope);
+      const { quotes, hidden } = options.citedNow(sentence.found, scope);
       const ids = quotes.flatMap((each) => (each.passageId ? [each.passageId] : []));
       return {
         ...sentence,
         quotes,
+        hidden,
         passages: options.passages([...new Set(ids)], scope, callIn),
-      } satisfies BatchSentence;
+      } satisfies Judged;
     });
     const places = input.uncited ?? [];
     const read = places.length > 0 ? options.passages(input.read ?? [], scope, callIn) : [];
@@ -377,6 +355,7 @@ export function createAnswerCheck(options: AnswerCheckOptions) {
         cells: [],
         found: [],
         quotes: [],
+        hidden: null,
         passages: read,
         uncited: true,
         place,
@@ -471,6 +450,10 @@ export function createAnswerCheck(options: AnswerCheckOptions) {
       read = false,
     ) => {
       if (sentence.place) return;
+      if (support?.check === "unsupported" && sentence.hidden !== null) {
+        support = null;
+        stop = "kept-inside";
+      }
       input.onSentence?.(sentence, support, read);
       for (const { marker } of waitingIn(sentence)) {
         const before = worst.get(marker);

@@ -48,7 +48,7 @@ import type { matchingOf } from "../citations";
 import type { AnswerEngine } from "../engine";
 import type { TurnCheck } from "../turnChecks";
 import { endedAs, rowsOf, workingOf } from "./analysisWorking";
-import { citedBehindWall } from "./checkCitations";
+import { citedBehindWall, withoutWalledCitation } from "./checkCitations";
 import { createCheckResults, uniqueCitations } from "./checkResults";
 import {
   citedOutsideScope,
@@ -216,6 +216,10 @@ export function createClaimCheck(deps: ClaimCheckDependencies) {
     if (result.retryRefusal && !request.signal.aborted) {
       result = await judged(deps, request);
     }
+    const hidden = request.cited
+      ?.map((c) => citedBehindWall(deps, c, request.scope))
+      .find((id) => id !== null);
+    result = withoutWalledCitation(result, hidden ? (deps.walledFolderName(hidden) ?? "") : null);
     const explained = await explainedIn(result, {
       language: deps.language(),
       model: request.model,

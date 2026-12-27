@@ -62,6 +62,7 @@ const gone = () => new NotFoundError({ key: "error.folder.notFound" });
 function wallOver(
   folders: FolderRow[] = FOLDERS,
   unscoped: (mindId: string | null) => string[] | null = () => null,
+  onLookup: () => void = () => {},
 ) {
   const filed = new Map(Object.entries(FILED));
   const wallOf = (folderId: string): string | null => {
@@ -96,7 +97,10 @@ function wallOver(
     documents: {
       ids: (filter) =>
         [...filed.keys()].filter((id) => filter.ids === undefined || filter.ids.includes(id)),
-      getMany: (ids) => ids.map(() => ({ status: "ready", fileStatus: "available" })),
+      getMany: (ids) => {
+        onLookup();
+        return ids.map(() => ({ status: "ready", fileStatus: "available" }));
+      },
     },
     linkedFolders: { subtree: () => [] },
     ownFiles: { writtenFrom: (folderIds) => (folderIds.includes("drafts") ? ["written"] : []) },
@@ -123,6 +127,19 @@ const scope = (parts: Partial<SearchScope>): SearchScope => ({
   ...parts,
 });
 const sorted = (ids: readonly string[] | null) => (ids === null ? null : [...ids].sort());
+
+test("looking up a Document without any wall does not read the Document", () => {
+  let lookups = 0;
+  const { wall } = wallOver(
+    FOLDERS.map((folder) => ({ ...folder, keepInside: false })),
+    () => null,
+    () => {
+      lookups += 1;
+    },
+  );
+  expect(wall.walledDocument("o1")).toBeNull();
+  expect(lookups).toBe(0);
+});
 
 describe("what a place reads", () => {
   test.each<[string, string | null, SearchScope | null, string[]]>([

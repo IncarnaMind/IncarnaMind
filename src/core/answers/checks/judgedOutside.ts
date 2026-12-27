@@ -2306,6 +2306,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               scopeAllDocumentIds: scope.scopeAllDocumentIds,
               citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
               citedOutside: options.citedOutside,
+              wall: options.wallGateFor?.(mindId),
               length: sentence.said.length,
               sentence: sentence.asked ?? sentence.said,
               values,
@@ -2318,7 +2319,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
                   )
                 : undefined;
-            const workbookBasisHash = workbookItem?.basisHash;
             const readBy = rows.recordOf(each.rowsApply, workbookItem, handoutEval);
             const mark = outsidePendingMark({
               sums,
@@ -2334,7 +2334,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 ...(verification
                   ? {
                       file:
-                        workbookBasisHash ??
+                        workbookItem?.basisHash ??
                         judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
                       ...(!verification.sheets && rowGivenWith(sentence.element, tableCache)),
                       ...(readBy !== undefined && { rows: readBy }),

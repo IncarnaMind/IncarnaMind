@@ -113,7 +113,7 @@ import { lookResult } from "./answerLook";
 import { createAskedAgain } from "./askedAgain";
 import { inCheck } from "./checkedText";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
-import { asPassage, checkSession, citedBehindWall, NO_DATE } from "./checkSetup";
+import { asPassage, checkSession, NO_DATE, visibleCitations } from "./checkSetup";
 import { chosenMark, emptyInReach } from "./chosenScopeReach";
 import { citedNumbers, withNumbersRead } from "./citedNumbers";
 import {
@@ -1747,7 +1747,7 @@ export function createChecks(given: ChecksOptions) {
     prepare: answeringModel,
     scope: (mindId, documentIds) => options.evidence.scope(mindId, documentIds),
     searchableCount: (documentIds) => options.documents.searchableCount(documentIds),
-    citedNow: (cited, scope) => citedNow(cited).filter((c) => !citedBehindWall(options, c, scope)),
+    citedNow: (cited, scope) => visibleCitations(options, citedNow(cited), scope),
     passages: (passageIds, scope, callIn) =>
       [...new Set(passageIds)].flatMap((passageId) => {
         const source = options.documents.citationSource(passageId);

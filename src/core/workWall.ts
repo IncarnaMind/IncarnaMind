@@ -100,6 +100,7 @@ export function createWorkWall(options: WorkWallOptions) {
   };
   const wallOfDocument = (documentId: string) => {
     const folders = library().folders();
+    if (!folders.some((folder) => folder.keepInside)) return undefined;
     const live = folders.find(
       (folder) => folder.keepInside && behindWall(folder.id).includes(documentId),
     );
