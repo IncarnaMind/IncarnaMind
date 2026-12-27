@@ -372,9 +372,13 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         await expect(panel.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
         await running.window.keyboard.press("Escape");
 
-        // Confirm the calculated total 24.0 mm appears in the Figure schedule.
+        // Confirm the calculated total 24.0 appears as Supported in the Figure schedule.
         const schedule = await openFigureScheduleInUi(running.window);
-        await expect(schedule).toContainText("24.0 mm");
+        const totalRow = schedule
+          .locator("tbody tr[data-figure-id]")
+          .filter({ hasText: "24.0" })
+          .first();
+        await expect(totalRow).toContainText("Supported", { timeout: 20_000 });
         await pointAndClick(
           running.window,
           running.window
