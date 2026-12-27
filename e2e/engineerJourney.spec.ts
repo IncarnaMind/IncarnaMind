@@ -291,7 +291,10 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
           .first();
         await expect(keepProposal).toBeVisible({ timeout: 20_000 });
         await pointAndClick(running.window, keepProposal);
-        await pointAndClick(running.window, running.window.getByTestId("change-accept"));
+        await pointAndClick(
+          running.window,
+          running.window.getByTestId("change-bar").getByTestId("change-accept"),
+        );
 
         const dropProposal = editor
           .locator(".proposal-node--insert")
@@ -299,7 +302,10 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
           .first();
         await expect(dropProposal).toBeVisible({ timeout: 20_000 });
         await pointAndClick(running.window, dropProposal);
-        await pointAndClick(running.window, running.window.getByTestId("change-reject"));
+        await pointAndClick(
+          running.window,
+          running.window.getByTestId("change-bar").getByTestId("change-reject"),
+        );
 
         await expect(editor).toContainText("Wind load factor under Clause 8.2.3 is 1.40.");
         await expect(editor).not.toContainText(REJECTED_DRAFT);
