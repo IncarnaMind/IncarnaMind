@@ -216,12 +216,15 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
       const editor = note.getByTestId("mind-editor");
       await pointAndClick(running.window, editor);
 
-      // Insert a 3-column comparison table via "/" menu and fill in the 3 papers.
+      // Insert a 4-row × 3-column comparison table via "/" menu and grid picker.
       await running.window.keyboard.type("/table");
       await expect(running.window.getByTestId("slash-item-table")).toHaveAttribute(
         "aria-selected",
         "true",
       );
+      await running.window.keyboard.press("Enter");
+      await expect(running.window.getByTestId("table-grid-picker")).toBeVisible();
+      await running.window.keyboard.press("ArrowDown");
       await running.window.keyboard.press("Enter");
       const table = editor.locator("table").first();
       await expect(table).toBeVisible();

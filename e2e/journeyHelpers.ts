@@ -82,7 +82,13 @@ export async function setLanguageInUi(window: Page, language: "en" | "zh-CN"): P
   await expect(choice).toBeVisible();
   await pointAndClick(window, choice);
   const label = language === "zh-CN" ? "简体中文" : "English";
-  await pointAndClick(window, window.getByRole("option", { name: label, exact: true }));
+  await pointAndClick(
+    window,
+    settings.getByTestId("language-choice-menu").getByRole("menuitemradio", {
+      name: label,
+      exact: true,
+    }),
+  );
   await expect(choice).toContainText(label);
   await closeSettingsInUi(window);
 }
