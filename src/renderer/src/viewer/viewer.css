@@ -416,11 +416,14 @@
   .transcript-turn--partial .transcript-text {
     @apply italic text-ink-meta;
   }
-  .transcript-sentence--partial::after,
-  .transcript-turn--partial .transcript-text::after {
+  .transcript-ellipsis::after {
     content: " …";
     font-style: normal;
     opacity: 0.7;
+  }
+  /* When both speakers talk at once, the upper partial reserves two lines so wrapping never shifts the lower one (#5269). */
+  .transcript-turn--partial-above .transcript-text {
+    min-height: 44px;
   }
   /*
    * A column for the turn's actions keeps them beside the words when shown on pointer or focus.

@@ -485,9 +485,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(partialText).toHaveCSS("font-style", "italic");
     await expect(partialText).toHaveCSS("color", metaColor);
     expect(metaColor).not.toBe(bodyColor);
-    expect(await partialText.evaluate((el) => getComputedStyle(el, "::after").content)).toContain(
-      "…",
-    );
+    expect(
+      await partialText.evaluate((el) => {
+        const marker = el.querySelector(".transcript-ellipsis") ?? el;
+        return getComputedStyle(marker, "::after").content;
+      }),
+    ).toContain("…");
     for (const said of await partials.locator(".transcript-text").allInnerTexts()) {
       expect(
         [...FAKE_LINES, ...FAKE_THEIR_LINES].some((line) => line.startsWith(said.trim())),
