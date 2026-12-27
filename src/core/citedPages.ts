@@ -12,8 +12,9 @@
  *   waits is kept in the database, so a drawing a quit cut short is made at
  *   the next start, if the file still has that version.
  * - A page whose drawing failed waits too, and is tried again at a later
- *   chance: the next start, another Citation of its Location, or its page
- *   asked for. After `MAX_TRIES` failures only another Citation tries again.
+ *   chance: the next start, wake from sleep, the file changing, another
+ *   Citation of its Location, or its page asked for. Background retries stop
+ *   after `MAX_TRIES` failures; another Citation or opening the page tries again.
  * - A PDF's pages are drawn by the page-image worker; every other kind by its
  *   viewer, off screen (`CoreAdapters.capturePage`).
  * - A picture is kept while a Citation or a Checkpoint points at it, and
@@ -21,7 +22,7 @@
  *   first start after the last one goes, it goes. Nothing here is searched.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { DrawnPage } from "../shared/citedPage";
 import type { CapturePage, Logger } from "./adapters";
@@ -43,13 +44,14 @@ import {
   placeOf,
   reasonOf,
   sweepCitedPageFiles,
+  writeCitedPageFile,
 } from "./citedPagePictures";
 import { hashFile, isGone } from "./documents/files";
 import type { Openings } from "./documents/openings";
 import type { createVersionRetention } from "./documents/retention";
 import { InvalidInputError, isRecord } from "./errors";
 import { isHeldToReplace } from "./heldFile";
-import { createWriteRest, isRefusedWrite } from "./refusedWrites";
+import { createWriteRest, isRefusedWrite, unlessRefused } from "./refusedWrites";
 import type { Database } from "./storage";
 
 export { citedPageKey };
@@ -59,7 +61,7 @@ export const CITED_PAGES_FOLDER = "Cited pages";
 /** Sibling folder for column-aware sheet cited pages, out of reach of older builds' sweep (#3963). */
 export const CITED_PAGE_SLICES_FOLDER = "Cited page slices";
 
-/** How many drawings of a page may fail before only another Citation tries again (#2161). */
+/** How many background drawings of a page may fail before waiting for another Citation or opening the page (#2161). */
 const MAX_TRIES = 3;
 
 /** What a Citation's saved page is found by: its Document, the version it quotes, its Units and Location. */
@@ -194,7 +196,7 @@ export function createCitedPages(options: CitedPagesOptions) {
     }
     const path = await options
       .filePath(row.document_id)
-      .catch((error) => fileAccessError("", error));
+      .catch((error) => fileAccessError(document.path ?? "", error));
     const onError = (error: unknown): never => fileAccessError(path, error);
     if (document.kind === "pdf") {
       const pages = Array.from(
@@ -225,16 +227,7 @@ export function createCitedPages(options: CitedPagesOptions) {
   /** Writes the picture whole under a name of its own, then records it. */
   async function save(row: Row, page: DrawnPage): Promise<void> {
     const store = storeFor(row.tbl);
-    await mkdir(store.folder, { recursive: true });
-    const name = fileName(row.id, page.type);
-    const writing = join(store.folder, `${name}.${randomUUID()}.writing`);
-    try {
-      await writeFile(writing, page.data, { flush: true });
-      await rename(writing, join(store.folder, name));
-    } catch (error) {
-      await rm(writing, { force: true }).catch(() => {});
-      throw error;
-    }
+    await writeCitedPageFile(store.folder, row.id, page);
     // Closed meanwhile: the picture goes at the next start, which draws it again.
     if (lifetime.signal.aborted) return;
     const at = now();
@@ -467,13 +460,13 @@ export function createCitedPages(options: CitedPagesOptions) {
       if (row?.image_type === null) {
         let reset = false;
         if (row.tries >= MAX_TRIES && canDraw(row)) {
-          db.background(() =>
+          unlessRefused(db, "Resetting a cited page's retry count", () => {
             db.run(`UPDATE ${store.table} SET tries = 0, updated_at = ? WHERE id = ?`, [
               now(),
               row.id,
-            ]),
-          );
-          reset = true;
+            ]);
+            reset = true;
+          });
         }
         const rested = resting.delete(row.id);
         const reached = outOfReach.delete(row.document_id);
@@ -490,19 +483,23 @@ export function createCitedPages(options: CitedPagesOptions) {
         if (!isGone(error)) throw error;
         log.warn("citedPage.missing", { documentId: row.document_id });
         if (canDraw(row)) {
-          db.background(() =>
+          let cleared = false;
+          unlessRefused(db, "Clearing a missing cited page", () => {
             db.run(
               `UPDATE ${store.table}
                SET image_type = NULL, width = NULL, height = NULL, text = NULL, saved_at = NULL,
                    tries = 0, updated_at = ?
                WHERE id = ?`,
               [now(), row.id],
-            ),
-          );
-          resting.delete(row.id);
-          outOfReach.delete(row.document_id);
-          refusal.end();
-          schedule();
+            );
+            cleared = true;
+          });
+          if (cleared) {
+            resting.delete(row.id);
+            outOfReach.delete(row.document_id);
+            refusal.end();
+            schedule();
+          }
         }
         return null;
       }

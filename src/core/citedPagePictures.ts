@@ -1,5 +1,7 @@
 /** The picture of a cited page, as it is stored beside its row (`CitedPages`). */
+import { randomUUID } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type DrawnPage, type PageText, pageAreaOf, parsePageArea } from "../shared/citedPage";
 import { parseLocation } from "../shared/locations";
@@ -9,7 +11,7 @@ import type { CitationFields } from "./answers/citedVersions";
 import { RECENTLY_DELETED_DAYS } from "./api";
 import { isGone } from "./documents/files";
 import { isRecord, NotFoundError } from "./errors";
-import { isHeldToRead } from "./heldFile";
+import { isHeldToReplace } from "./heldFile";
 import type { Database } from "./storage";
 
 /** The largest picture kept, in bytes. */
@@ -72,7 +74,7 @@ export function reasonOf(error: unknown): string {
 /** The file doesn't have the version cited, isn't there, or changed while drawn: no failure counted. */
 export class NotTheVersionCited extends Error {}
 
-/** The file is held by another program right now: wait until it is let go without counting a failure. */
+/** The file is held by another program or unreadable right now: wait until it can be read without counting a failure. */
 export class FileHeld extends Error {
   constructor(
     readonly path: string,
@@ -84,7 +86,7 @@ export class FileHeld extends Error {
 
 /** Classifies a source-file read error during page drawing (#2161). */
 export function fileAccessError(path: string, error: unknown): never {
-  if (isHeldToRead(error)) throw new FileHeld(path, error);
+  if (isHeldToReplace(error)) throw new FileHeld(path, error);
   if (error instanceof NotFoundError || isGone(error)) {
     throw new NotTheVersionCited("The Document's file isn't there.", { cause: error });
   }
@@ -139,6 +141,24 @@ export const fileName = (id: string, type: DrawnPage["type"]) => `${id}.${EXTENS
 export interface PageStoreRef {
   readonly table: "cited_pages" | "cited_page_slices";
   readonly folder: string;
+}
+
+/** Writes `page.data` atomically under `<folder>/<id>.<ext>`, removing any partial file on failure. */
+export async function writeCitedPageFile(
+  folder: string,
+  id: string,
+  page: DrawnPage,
+): Promise<void> {
+  await mkdir(folder, { recursive: true });
+  const name = fileName(id, page.type);
+  const writing = join(folder, `${name}.${randomUUID()}.writing`);
+  try {
+    await writeFile(writing, page.data, { flush: true });
+    await rename(writing, join(folder, name));
+  } catch (error) {
+    await rm(writing, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 /** Removes files no saved page names: gone pages and half-written files left by a quit. */
