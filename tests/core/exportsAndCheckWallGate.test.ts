@@ -25,6 +25,7 @@ import {
   DOCUMENT_CHIP_NODE,
   type Document,
   FOOTNOTE_NODE,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   MIND_CONTENT_FIELD,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
@@ -4492,6 +4493,46 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
       await core.close();
     }
   });
+
+  it.each([false, true])(
+    "sends only the chosen sentence of a left-out paragraph beside kept-inside work, in it: %s",
+    async (inside) => {
+      const calls: ModelCall[] = [];
+      const { core, secret, writeNote, wallSecret } = await createAgentWorld("en", true, calls);
+      try {
+        const blockId = randomUUID();
+        const chosen = "Public berth holds 12 ships.";
+        const withheld = chip(secret.id, secret.name);
+        const note = await writeNote("Left out", [
+          paragraph(text("See "), withheld, text(" for details.")),
+          {
+            type: "paragraph",
+            attrs: { id: blockId, [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+            content: [
+              text(`${chosen} The private remark stays here.`),
+              ...(inside ? [text(" Compare "), withheld, text(" first.")] : []),
+            ],
+          },
+        ]);
+        await wallSecret();
+        calls.length = 0;
+        await core.checkSentences({
+          requestId: "left-out-beside-wall",
+          mindId: note.mind.id,
+          action: "check-against-documents",
+          allDocuments: true,
+          from: { blockId, offset: 0 },
+          to: { blockId, offset: chosen.length },
+        });
+        const sent = JSON.stringify(calls);
+        expect(sent).toContain(chosen);
+        expect(sent).not.toContain("private remark");
+        expect(sent).not.toContain(secret.name);
+      } finally {
+        await core.close();
+      }
+    },
+  );
 
   it("settles only the selected Citation in a single-sentence connected check", async () => {
     let action: ((agent: Agent) => Promise<void>) | undefined;
