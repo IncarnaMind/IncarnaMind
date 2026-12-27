@@ -8,6 +8,7 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../api";
+import { type AgentWallContext, inlineNodeShown } from "./namedReadRich";
 
 export interface InlineRef {
   offset: number;
@@ -24,6 +25,10 @@ export interface CitationInfo {
 
 export interface BlockRead {
   prose: string;
+  /** Prose with chips and inline/floating pictures expanded via `inlineNodeShown` (#4936). */
+  shown: string;
+  /** For each character index in `shown` (plus trailing end), the matching offset in `prose`. */
+  proseOffsets: number[];
   inlines: InlineRef[];
   citations: CitationInfo[];
   hasRequestProposal: boolean;
@@ -84,12 +89,19 @@ export function readBlock(
   element: Y.XmlElement,
   request: string,
   side: "before" | "after",
+  wallWriting?: AgentWallContext | null,
 ): BlockRead {
   let prose = "";
+  let shown = "";
+  const proseOffsets: number[] = [];
   let chunk = "";
   const flush = () => {
     if (chunk !== "") {
-      prose += stripBracketJoiners(chunk);
+      const cleaned = stripBracketJoiners(chunk);
+      const base = prose.length;
+      prose += cleaned;
+      shown += cleaned;
+      for (let i = 0; i < cleaned.length; i++) proseOffsets.push(base + i);
       chunk = "";
     }
   };
@@ -130,11 +142,18 @@ export function readBlock(
         contentHash: stringAttr(child, "contentHash"),
         node: child,
       });
+    } else {
+      const extra = inlineNodeShown(child, { wallWriting, raw: true });
+      if (extra) {
+        shown += extra.text;
+        for (let i = 0; i < extra.text.length; i++) proseOffsets.push(prose.length);
+      }
     }
     inlines.push({ offset: prose.length, signature: inlineSignature(child) });
   }
   flush();
-  return { prose, inlines, citations, hasRequestProposal };
+  proseOffsets.push(prose.length);
+  return { prose, shown, proseOffsets, inlines, citations, hasRequestProposal };
 }
 
 export function findBlockById(

@@ -5316,7 +5316,7 @@ export function createAgentAccess(
           notFound: t("agents.answer.notFound"),
           visuals,
           newId: deps.newId,
-          withheldFigure: words.figure,
+          wallWriting: words.wallWriting,
           ...(naming.chosen && { chosen: naming.chosen }),
           updateCitation: withNamedWords(madeFor?.purpose, input?.changes),
           cannotCite: conversationFiles,

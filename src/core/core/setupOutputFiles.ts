@@ -18,7 +18,6 @@ import { type ExportFile, MIND_CONTENT_FIELD, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE 
 import { withheldAnalysisTableText } from "../checkRecord/analysisWall";
 import {
   agentWallWritingFor,
-  agentWithheldFigureFor,
   withheldChipText,
   withheldComparisonRowName,
 } from "../checkRecord/wallWording";
@@ -299,14 +298,14 @@ export function setupOutputFiles(ctx: Stage13) {
     }
     if (approvedNames && next !== approvedNames.length) throw new ExportChangedError();
   };
-  const agentWithheldFigure = (mindId: string) =>
-    agentWithheldFigureFor(mindId, ctx, documents.names(), (k, p) =>
+  const agentWallWriting = (mindId: string) =>
+    agentWallWritingFor(mindId, ctx, documents.names(), (k, p) =>
       translate(settings.get().language, k, p),
     );
   return {
     agentMarkdown,
     agentMarkdownCopy,
-    agentWithheldFigure,
+    agentWallWriting,
     agentWordFiles,
     exportLedger,
     outputs,

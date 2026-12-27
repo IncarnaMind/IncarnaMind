@@ -1195,7 +1195,7 @@ export function tableLayout(rows: readonly (readonly TableCell[])[]): {
   return { rows: laidOut, columns };
 }
 
-function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
+export function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
   const chart = readChart(element.getAttributes() as Record<string, unknown>);
   const drawn = chosenSeries(chart);
   const cell = (text: string, header: boolean, align: TableAlign): TableCell => ({
@@ -1231,7 +1231,7 @@ function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
   return tableInMind(element, chart.source) ? { ...read, ofTable: true } : read;
 }
 
-function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): boolean {
+export function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): boolean {
   if (source.kind !== "table" || source.blockId === null) return false;
   let top: Y.XmlElement = element;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
@@ -1246,7 +1246,7 @@ function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): 
   return !found.next().done;
 }
 
-function readImage(element: Y.XmlElement): Image {
+export function readImage(element: Y.XmlElement): Image {
   const size = (name: string) => {
     const value: unknown = element.getAttribute(name);
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;

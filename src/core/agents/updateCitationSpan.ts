@@ -93,19 +93,37 @@ function namedAffixes(
   prose: string,
   replaces: string,
   holdsTarget: (start: number, end: number) => boolean,
+  shown = prose,
+  proseOffsets?: readonly number[],
 ): { before: string; after: string } | null {
   if (replaces.length > MAX_REPLACES_CHARS) return null;
   const given = stripBracketJoiners(stripNoteHandles(replaces));
   const unescaped = unescapeOpening(unescapeNames(given));
-  const plain = plainSpaces(prose);
-  for (const words of new Set([given, plainOf(given), withoutMarks(unescaped)].map(plainSpaces))) {
-    if (words.trim() === "") continue;
-    const start = plain.indexOf(words);
-    if (start === -1 || plain.indexOf(words, start + 1) !== -1) continue;
-    const end = start + words.length;
-    if (holdsTarget(start, end)) return { before: prose.slice(0, start), after: prose.slice(end) };
+  const candidates = [
+    ...new Set([given, plainOf(given), withoutMarks(unescaped)].map(plainSpaces)),
+  ];
+  const matchIn = (
+    haystack: string,
+    toProse: (index: number) => number,
+  ): { before: string; after: string } | null => {
+    const plain = plainSpaces(haystack);
+    for (const words of candidates) {
+      if (words.trim() === "") continue;
+      const start = plain.indexOf(words);
+      if (start === -1 || plain.indexOf(words, start + 1) !== -1) continue;
+      const pStart = toProse(start);
+      const pEnd = toProse(start + words.length);
+      if (holdsTarget(pStart, pEnd)) {
+        return { before: prose.slice(0, pStart), after: prose.slice(pEnd) };
+      }
+    }
+    return null;
+  };
+  if (shown !== prose && proseOffsets) {
+    const matched = matchIn(shown, (idx) => proseOffsets[idx] ?? prose.length);
+    if (matched) return matched;
   }
-  return null;
+  return matchIn(prose, (idx) => idx);
 }
 
 export const hasAffixes = (prose: string, before: string, after: string): boolean =>
@@ -191,7 +209,11 @@ export function namedWordsAffixes(
 ): { before: string; after: string } | null {
   return target.replaces === undefined
     ? null
-    : namedAffixes(state.prose, target.replaces, (start, end) =>
-        holdsTarget(state, target, start, end),
+    : namedAffixes(
+        state.prose,
+        target.replaces,
+        (start, end) => holdsTarget(state, target, start, end),
+        state.shown,
+        state.proseOffsets,
       );
 }
