@@ -133,6 +133,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("transcript-find-field")).toBeFocused();
       await window.keyboard.press("Escape");
       await expect(window.getByTestId("transcript-find-bar")).toHaveCount(0);
+      await expect
+        .poll(() => transcript.evaluate((each) => each.scrollHeight > each.clientHeight + 1), {
+          timeout: 30_000,
+        })
+        .toBe(true);
       await transcript.hover();
       await window.mouse.wheel(0, -5000);
       await expect.poll(() => transcript.evaluate((each) => each.scrollTop)).toBe(0);
