@@ -193,6 +193,8 @@ export function openNodeSqlite(file: string): Database {
 
 function setUp(db: DatabaseSync): void {
   db.exec(WAL);
+  // Freed pages otherwise keep words after a Note update is folded or deleted.
+  db.exec("PRAGMA secure_delete = ON");
   // Each commit is on disk before it returns: a Task's journal must survive a force-quit (#126).
   db.exec("PRAGMA synchronous = FULL");
   // macOS leaves what it was told to sync in the disk's own cache: without this, a power cut while
