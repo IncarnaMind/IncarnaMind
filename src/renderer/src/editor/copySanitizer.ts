@@ -90,6 +90,7 @@ import { boundTablesIn, calculatedFiguresIn, readTableBinding } from "../../../s
 import { translate } from "../../../shared/i18n";
 import { parseLocation, type Translate } from "../../../shared/locations";
 import type { SourceDocument } from "../../../shared/sources";
+import { checksInWithheldSentences, copiedCheckKey } from "./copiedCheckWall";
 
 /**
  * Known Note prose, layout, math, and User/Word-imported nodes that never originate from a walled
@@ -829,6 +830,27 @@ function sanitizeFragmentWithRuns(
   }
 
   const sourceFootnotes = resolveSourceFootnotes(ctx);
+  const sourceRuns = ctx.sourceDoc ? resolveRuns(ctx.sourceDoc.content, ctx).runsById : runsById;
+  const withheldChecks = ctx.sourceDoc
+    ? checksInWithheldSentences(ctx.sourceDoc, (node) => {
+        if (node.type.name === CALCULATED_FIGURE_NODE) {
+          const attrs = readCalculatedFigureAttributes(node.attrs);
+          return !attrs || isFigureWallBlocked(attrs, sourceRuns, gate, libraryLoaded);
+        }
+        if (node.type.name === DOCUMENT_CHIP_NODE || node.type.name === CITATION_NODE) {
+          const id = typeof node.attrs.documentId === "string" ? node.attrs.documentId : "";
+          const hash =
+            node.type.name === CITATION_NODE && typeof node.attrs.contentHash === "string"
+              ? node.attrs.contentHash
+              : null;
+          return (
+            !resolveLiveOpenDocument(id, hash, documents, gate, libraryLoaded) ||
+            (node.type.name === CITATION_NODE && citationHasWalledVerdictRef(node.attrs, gate))
+          );
+        }
+        return false;
+      })
+    : new Set<string>();
   let replacedStartDepth: number | null = null;
   let replacedEndDepth: number | null = null;
 
@@ -917,13 +939,20 @@ function sanitizeFragmentWithRuns(
     return walled;
   };
 
-  const sanitizeMarks = (marks: readonly Mark[]): readonly Mark[] =>
-    sanitizeMarksUnderWall(marks, gate, libraryLoaded);
+  const sanitizeMarks = (marks: readonly Mark[]): readonly Mark[] => {
+    const safe = sanitizeMarksUnderWall(marks, gate, libraryLoaded);
+    const filtered = safe.filter((mark) => {
+      const key = copiedCheckKey(mark.attrs);
+      return mark.type.name !== CLAIM_CHECK_MARK || key === null || !withheldChecks.has(key);
+    });
+    return filtered.length === safe.length ? safe : filtered;
+  };
 
   const withoutWalledClaimCheck = (node: ProseMirrorNode) =>
     node.attrs.claimCheck !== null &&
     node.attrs.claimCheck !== undefined &&
-    isClaimCheckWalled(node.attrs.claimCheck, gate, libraryLoaded)
+    (isClaimCheckWalled(node.attrs.claimCheck, gate, libraryLoaded) ||
+      withheldChecks.has(copiedCheckKey(node.attrs.claimCheck) ?? ""))
       ? { ...node.attrs, claimCheck: null }
       : node.attrs;
 

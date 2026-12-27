@@ -41,7 +41,7 @@ import {
   useOwnAiRunsHere,
 } from "./askYourAi";
 import { clientId } from "./clientId";
-import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk/turnAgent";
+import * as ta from "./components/noteAsk/turnAgent";
 import { core } from "./core";
 import { keepCardRoomOnSend } from "./editor/cardRoom";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
@@ -458,7 +458,7 @@ export const useNoteAgentName = (mindId: string): string =>
   missingProgram.shownAgentName(
     useBackgroundAgent(mindId),
     missingProgram.useMissingProgramFor(mindId),
-    nameIn,
+    ta.pairingRunnerName,
   );
 
 /**
@@ -652,7 +652,7 @@ const putPending = (key: string, ask: NoteAsk | null) =>
 
 const nameOf = (mindId: string, pairingId: string) => {
   const pairing = noteAgentsNow(mindId).find((each) => each.id === pairingId);
-  if (pairing) return nameIn(pairing);
+  if (pairing) return ta.pairingRunnerName(pairing);
   return (
     useNoteConversations.getState().list.find((each) => each.pairingId === pairingId)?.agent ??
     "Claude Code"
@@ -952,7 +952,7 @@ export async function askInNote(
     if (start.kind === "busy") {
       useNotices
         .getState()
-        .confirm("noteAsk.busy", { agent: nameIn(start.pairing) }, { look: true });
+        .confirm("noteAsk.busy", { agent: ta.pairingRunnerName(start.pairing) }, { look: true });
     }
     return start.kind;
   }
@@ -985,7 +985,7 @@ export async function askInNote(
     mindId,
     turnId: start.kind === "started" ? start.turnId : (start.turnId ?? null),
     pairingId: start.pairing.id,
-    agent: nameIn(start.pairing),
+    agent: ta.pairingRunnerName(start.pairing),
     ...(start.pairing.client && { client: start.pairing.client }),
     state: start.kind === "started" ? "working" : "failed",
     doing: null,
@@ -1325,9 +1325,9 @@ export function askFromStoredTurn(
     mindId: turn.mindId,
     turnId: turn.id,
     pairingId: turn.pairingId ?? fallbackPairingId,
-    agent: turnAgentName(turn, fallbackAgent),
+    agent: ta.turnAgentName(turn, fallbackAgent),
     ...(turn.client && { client: turn.client }),
-    state: turn.outcome === "stopped" ? "stopped" : "failed",
+    state: turn.outcome === "landed" ? "landed" : turn.outcome === "stopped" ? "stopped" : "failed",
     ...(turn.outcome === "unsent" && { unsent: true as const }),
     doing: null,
     startedAt: turn.at,
@@ -1338,8 +1338,8 @@ export function askFromStoredTurn(
     citations: turn.citations,
     checkDoc: turn.checkDoc,
     changed: turn.changedCount,
-    waiting: [],
-    made: [],
+    waiting: ta.waitingNotesOf(turn.noteChanges),
+    made: ta.madeNotesOf(turn.noteChanges),
     quiet: false,
     documentsFound: 0,
     questions: [],

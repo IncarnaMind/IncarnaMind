@@ -18,7 +18,11 @@ import {
   waitForNoteTurn,
   waitWithin,
 } from "./citationUpdateState";
-import { sentenceForUpdate, standsAloneInParagraph } from "./editor/citationSentence";
+import {
+  sentenceForUpdate,
+  sentenceWordsForUpdate,
+  standsAloneInParagraph,
+} from "./editor/citationSentence";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { noteBusy, requestEdit, useEdits } from "./editWithAi";
 import { checksHandedFile } from "./handedFiles";
@@ -98,11 +102,7 @@ async function askOwnAiToUpdate({
   openNewVersion?: () => void;
 }): Promise<boolean> {
   const key = ownAi.updatingKey ?? null;
-  const sentence = editor.state.doc
-    .textBetween(range.from, range.to, " ", "")
-    .replace(/\s+/g, " ")
-    .replace(/ ([.,;:!?。，；：！？])/gu, "$1")
-    .trim();
+  const sentence = sentenceWordsForUpdate(editor.state.doc, range);
   if (sentence === "" || !startCitationUpdate(key)) return false;
   const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
   const target = inNote ? (backgroundAgentNow(mindId) ?? undefined) : undefined;
@@ -112,12 +112,20 @@ async function askOwnAiToUpdate({
     { sentence, documentName: ownAi.documentName, newQuote },
     language,
   );
+  const composed = {
+    kind: "update-citation" as const,
+    sentence,
+    documentId: ownAi.documentId,
+    documentName: ownAi.documentName,
+    newQuote,
+    language,
+  };
   dismissCard?.();
   try {
     if (!inNote) {
       const went = await askFirstAgent(
         mindId,
-        { kind: "question", text: words },
+        { kind: "question", text: words, composed },
         { documentId: ownAi.documentId, reportNone: true },
       );
       if (went === "asked") openNewVersion?.();
@@ -154,7 +162,7 @@ async function askOwnAiToUpdate({
     if (went === "link") {
       const linked = await askFirstAgent(
         mindId,
-        { kind: "question", text: words },
+        { kind: "question", text: words, composed },
         { documentId: ownAi.documentId, reportNone: true },
       );
       if (linked === "asked") openNewVersion?.();

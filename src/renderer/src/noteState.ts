@@ -502,7 +502,7 @@ function readingFromClaims(
     tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
     ...countedLinesOf(parsed.doc),
   });
-  const { unread, narrowUnread } = unreadInChecks(parsed.doc, claims);
+  const { unread, narrowUnread } = unreadInChecks(parsed.doc, claims, documents);
   return {
     health,
     state: noteStateOf(health, unread.length, narrowUnread.length, differsOf(parsed.verification)),

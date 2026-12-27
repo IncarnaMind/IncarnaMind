@@ -5,9 +5,10 @@ import {
   type CitationAttributes,
 } from "../../../core/api";
 import { sentencesAt } from "../../../shared/sentenceCuts";
-import { INLINE_NODE, sentenceSpans, wordsAt } from "../../../shared/sentences";
+import { comparableSentence, INLINE_NODE, sentenceSpans, wordsAt } from "../../../shared/sentences";
 import { citationSignOffBasis } from "../../../shared/signOffs";
 import { wrapsAsSpaces } from "../../../shared/wrappedLines";
+import { claimPlaces } from "./claimPlaces";
 import { resolveDocPos } from "./docPos";
 import { paragraphPlaces, readPlaces } from "./paragraphPlaces";
 
@@ -19,6 +20,20 @@ export interface CitationSentenceSpan {
 }
 
 const stripInline = (text: string) => text.replaceAll(INLINE_NODE, "");
+
+export function sentenceWordsForUpdate(
+  doc: ProseMirrorNode,
+  range: { from: number; to: number },
+): string {
+  const place = resolveTextblockPos(doc, range.from);
+  if (!place) return "";
+  const sentences = claimPlaces(place.parent, place.before(), {
+    documentChipWords: true,
+  }).sentences.filter((sentence) => sentence.from < range.to && sentence.to > range.from);
+  return comparableSentence(
+    sentences.map((sentence) => sentence.said ?? sentence.text).join(" "),
+  ).replace(/\s+([.,;:!?。，；：！？])/gu, "$1");
+}
 
 /**
  * Finds the sentence span for Update the sentence (#4292):

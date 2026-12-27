@@ -4094,6 +4094,123 @@ describe("a copied check's kept verdict under a wall (#4346)", () => {
   });
 });
 
+describe("checked sentences copied under a wall", () => {
+  test.each(["figure", "chip", "citation", "citation-after"] as const)(
+    "drops a check on a sentence with a walled %s, even from a partial selection",
+    (kind) => {
+      storeState.documents = [secretDoc, openDoc];
+      storeState.library = {
+        groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+        documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+      };
+      const check = {
+        id: "closed-check",
+        state: "supported",
+        text: "The figure Secret words was noted.",
+        versions: [{ documentId: openDoc.id, contentHash: openDoc.contentHash }],
+      };
+      const openCheck = { ...check, id: "open-check", text: "Open sentence." };
+      const atom =
+        kind === "figure"
+          ? {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: { id: "figure-1", figure: workbookTextFigure(secretCitation, "Secret words") },
+            }
+          : kind === "chip"
+            ? {
+                type: DOCUMENT_CHIP_NODE,
+                attrs: { documentId: secretDoc.id, documentName: secretDoc.name },
+              }
+            : { type: CITATION_NODE, attrs: secretCitation };
+      const editor = mountEditor({
+        content: {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                {
+                  type: "text",
+                  text: "The figure ",
+                  marks: [{ type: "claimCheck", attrs: check }],
+                },
+                ...(kind === "citation-after" ? [] : [atom]),
+                {
+                  type: "text",
+                  text: " was noted.",
+                  marks: [{ type: "claimCheck", attrs: check }],
+                },
+                ...(kind === "citation-after" ? [atom] : []),
+                {
+                  type: "text",
+                  text: " Open sentence.",
+                  marks: [{ type: "claimCheck", attrs: openCheck }],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const copy = (from: number, to: number) =>
+        editor.view.someProp("transformCopied", (transform) =>
+          transform(editor.state.doc.slice(from, to), editor.view),
+        );
+      const all = JSON.stringify(copy(0, editor.state.doc.content.size)?.toJSON());
+      const partial = JSON.stringify(copy(1, 7)?.toJSON());
+      expect(all).not.toContain("closed-check");
+      expect(all).toContain("open-check");
+      expect(partial).not.toContain("closed-check");
+      expect(all).not.toContain("Secret words");
+      expect(partial).not.toContain("Secret words");
+    },
+  );
+
+  test("drops a check stored on a figure in a sentence with a walled chip", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+    const check = {
+      id: "figure-check",
+      state: "supported",
+      text: "Open words and Secret Ledger.",
+      versions: [{ documentId: openDoc.id, contentHash: openDoc.contentHash }],
+    };
+    const editor = mountEditor({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: CALCULATED_FIGURE_NODE,
+                attrs: {
+                  id: "open-figure",
+                  figure: workbookTextFigure(openCitation, "Open words"),
+                  claimCheck: check,
+                },
+              },
+              { type: "text", text: " and " },
+              {
+                type: DOCUMENT_CHIP_NODE,
+                attrs: { documentId: secretDoc.id, documentName: secretDoc.name },
+              },
+              { type: "text", text: "." },
+            ],
+          },
+        ],
+      },
+    });
+    const copied = editor.view.someProp("transformCopied", (transform) =>
+      transform(editor.state.doc.slice(1, 2), editor.view),
+    );
+    expect(JSON.stringify(copied?.toJSON())).not.toContain("figure-check");
+    expect(JSON.stringify(copied?.toJSON())).toContain("Open words");
+  });
+});
+
 describe("comparison table cell copy under a wall", () => {
   // protects=copying one cell, several cells, or all cells from a comparison table withholds walled rows' prose, source names, quotes, and hidden HTML data, matching CopyCitations; fails_when=a walled row's text or hidden attributes reach clipboard HTML or plain text
   test("withholds walled row prose, citations, and hidden HTML data for one cell, several, and all", () => {

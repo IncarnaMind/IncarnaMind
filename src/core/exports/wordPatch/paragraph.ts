@@ -34,6 +34,7 @@ import {
   samePendings,
 } from "../../mindText";
 import { diffSteps } from "../../proposals/diff";
+import { surroundingChars } from "../footnoteCitations";
 import {
   closeTag,
   endOf,
@@ -486,7 +487,7 @@ export interface ParagraphContext {
   parents: ReadonlyMap<XmlElement, XmlElement>;
   places: Places;
   /** A special's XML, from the native writer. */
-  special(inline: Inline): string;
+  special(inline: Inline, around?: { before: string; after: string }): string;
   /** Where an original hyperlink leads, as the import reads it. */
   hrefOf(hyperlink: XmlElement): string | null;
   /** A new hyperlink's start tag. */
@@ -789,6 +790,7 @@ export function writeParagraph(
         pendingOf(resolved, kept),
         reformatted ? userInsert : null,
         kept ? "kept" : "own",
+        token.inline && !token.run ? surroundingChars(current, index) : undefined,
       );
     } else {
       // Text that is still part of someone's insertion is theirs, wherever the comparison puts it.
@@ -805,6 +807,7 @@ export function writeParagraph(
         [...own, ...pendingOf(resolved, false)],
         null,
         "borrowed",
+        token.inline && !token.run ? surroundingChars(current, index) : undefined,
       );
     }
   }
@@ -971,6 +974,7 @@ class RunWriter {
     changes: Tracking[],
     formatBy: Tracking | null,
     use: RunUse,
+    around?: { before: string; after: string },
   ): void {
     const { review, ids } = this.context;
     const before = review.before(token);
@@ -998,7 +1002,7 @@ class RunWriter {
     } else if (token.inline) {
       this.enter([]);
       this.endRun();
-      let xml = this.context.special(token.inline);
+      let xml = this.context.special(token.inline, around);
       for (const tracking of [...changes].reverse()) xml = trackInline(xml, tracking, ids);
       this.out += xml;
     }

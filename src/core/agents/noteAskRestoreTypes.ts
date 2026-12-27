@@ -53,7 +53,7 @@ export type NoteComposedRequest =
  */
 export type NoteQuoteCheck =
   | { kind: "fix"; sentences: AskedSentence[] }
-  | { kind: "document"; documentId?: string }
+  | { kind: "document"; documentId?: string; sentences?: AskedSentence[] }
   | { kind: "unverifiable" };
 
 /** Structured Fix or composed request data stored on a turn so Not sent requests resend whole (#822). */
