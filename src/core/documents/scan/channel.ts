@@ -74,7 +74,9 @@ export function createChannelTextRecognizer(start: () => TextRecognizerChannel):
   return {
     load: channel.load,
     async read(picture, page) {
-      if (!channel.isLoaded()) throw new Error("The text recognition model isn't loaded.");
+      if (!channel.isLoaded()) {
+        throw new TextRecognitionProcessError("The text recognition model isn't loaded.");
+      }
       const { lines } = await channel.request({ type: "read", picture, page });
       if (!lines) throw new Error("The text recognition process returned no lines.");
       return lines;
@@ -82,7 +84,7 @@ export function createChannelTextRecognizer(start: () => TextRecognizerChannel):
     async readFile(file, page) {
       const target = channel.current();
       if (!target || !channel.isLoaded()) {
-        throw new Error("The text recognition model isn't loaded.");
+        throw new TextRecognitionProcessError("The text recognition model isn't loaded.");
       }
       const timer = setTimeout(() => {
         channel.drop(
