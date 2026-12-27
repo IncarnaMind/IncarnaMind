@@ -179,8 +179,8 @@ export async function changedNoteReferences(
         (documents.get(candidate.source) ?? []).some((id) => (firstDocument.get(id) ?? at) < at);
       if (repeated && (at !== index || earlierChanged)) {
         const full = comparable(await fullFirst(candidate.nodes));
-        if (!full) throw new Error("A Citation's first reference could not be formatted.");
-        if (!comparable(textOf.get(candidate.source) ?? "").includes(full)) changed.add(event.node);
+        if (!full || !comparable(textOf.get(candidate.source) ?? "").includes(full))
+          changed.add(event.node);
       }
     }
     earlierChanged ||= event.changed || event.source !== before[index]?.source;
