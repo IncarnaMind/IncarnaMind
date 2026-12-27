@@ -7,8 +7,14 @@
 
 import { earliestRestorable } from "../earliestRestorable";
 import type { Database } from "../storage";
-import { identityKey, rowIdentityKey } from "./caseAlias";
-import { type FileIdentity, isInside, pathIn, relativePath, statFile } from "./files";
+import {
+  foldPath,
+  identityKey,
+  isCaseOrFormAlias,
+  rowIdentityKey,
+  stillAtExactPath,
+} from "./caseAlias";
+import { type FileIdentity, isInside, pathIn, relativePath } from "./files";
 import { FILE_COLUMNS, type FileRow } from "./libraryTypes";
 
 /** `file_status` of a deleted Document waiting for its file, its Linked folder linked again. */
@@ -191,13 +197,13 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
             );
       for (const row of ordered) {
         const its = row.relative_path === null ? row.path : pathIn(owner.path, row.relative_path);
-        if (!(await statFile(its).catch(() => true))) return row;
+        if (!(await stillAtExactPath(its, owner.path).catch(() => true))) return row;
       }
       return undefined;
     },
 
     /** Whether the User deleted the Document at this path by itself, so its file stays out. */
-    keepsOut: (owner: Owner, path: string): boolean => {
+    keepsOut(owner: Owner, path: string): boolean {
       const latest = db.get<{ file_status: string }>(
         `SELECT file_status FROM documents
          WHERE linked_folder_id = ? AND relative_path = ? AND deleted_at IS NOT NULL
@@ -205,6 +211,78 @@ export function createLinkedAgain({ db, now }: { db: Database; now: () => string
         [owner.id, relativePath(owner.path, path)],
       );
       return latest !== undefined && latest.file_status !== WAITS_FOR_FILE;
+    },
+
+    /** Latest User-deleted Document per relative path in `owner`, grouped by folded path. */
+    keptOutByFoldedPath(owner: Owner): ReadonlyMap<string, FileRow[]> {
+      const rows = db.all<FileRow>(
+        `SELECT ${FILE_COLUMNS} FROM documents
+         WHERE linked_folder_id = ? AND deleted_at IS NOT NULL AND relative_path IS NOT NULL
+         ORDER BY deleted_at DESC, rowid DESC`,
+        [owner.id],
+      );
+      const seenRel = new Set<string>();
+      const byFolded = new Map<string, FileRow[]>();
+      for (const row of rows) {
+        const oldRel = row.relative_path;
+        if (oldRel === null || seenRel.has(oldRel)) continue;
+        seenRel.add(oldRel);
+        if (row.file_status === WAITS_FOR_FILE) continue;
+        const key = foldPath(oldRel);
+        const list = byFolded.get(key);
+        if (list) list.push(row);
+        else byFolded.set(key, [row]);
+      }
+      return byFolded;
+    },
+
+    /**
+     * Whether `path` is the same User-deleted file renamed only in case or Unicode form
+     * (so it stays out), while a different file or a sibling on a case-sensitive disk comes in.
+     */
+    async keepsOutAlias(
+      owner: Owner,
+      path: string,
+      contentHash: string,
+      identity?: FileIdentity | null,
+      byFolded?: ReadonlyMap<string, FileRow[]>,
+    ): Promise<boolean> {
+      const rel = relativePath(owner.path, path);
+      const candidates = (byFolded ?? this.keptOutByFoldedPath(owner)).get(foldPath(rel));
+      if (!candidates) return false;
+      const myKey = identityKey(identity);
+      for (const row of candidates) {
+        const oldRel = row.relative_path;
+        if (oldRel === null || !isCaseOrFormAlias(oldRel, rel)) continue;
+        if (
+          myKey !== null
+            ? rowIdentityKey(row) !== myKey
+            : rowIdentityKey(row) !== null || row.content_hash !== contentHash
+        ) {
+          continue;
+        }
+        const oldPath = pathIn(owner.path, oldRel);
+        if (!(await stillAtExactPath(oldPath, owner.path).catch(() => true))) return true;
+      }
+      return false;
+    },
+
+    /** Per-pass checker that loads each Linked folder's User-deleted rows once, keyed by folded path. */
+    keptOutChecker() {
+      const byFolder = new Map<string, ReadonlyMap<string, FileRow[]>>();
+      return (
+        owner: Owner,
+        path: string,
+        contentHash: string,
+        identity?: FileIdentity | null,
+      ): Promise<boolean> => {
+        let map = byFolder.get(owner.id);
+        if (!map) {
+          map = this.keptOutByFoldedPath(owner);
+          byFolder.set(owner.id, map);
+        }
+        return this.keepsOutAlias(owner, path, contentHash, identity, map);
+      };
     },
   };
 }

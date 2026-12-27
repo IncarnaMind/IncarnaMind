@@ -10,6 +10,7 @@
 import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
 import type { ResolvedCitationStyle } from "../../../shared/citationStyles";
+import { isOtherNoteNode } from "../../../shared/noteCitationStyle";
 import type { SourceContext } from "../../../shared/sources";
 import { readWordAtom, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import {
@@ -50,12 +51,15 @@ export interface CitationOptions {
   otherNotes: boolean;
 }
 
-export const hasOtherWordNotes = (nodes: readonly NodeJSON[], base: WordDocument): boolean =>
+export const hasOtherWordNotes = (
+  nodes: readonly NodeJSON[],
+  base: WordDocument,
+  doc?: Y.Doc | null,
+): boolean =>
   nodes.some((node) => {
-    if (node.type === FOOTNOTE_NODE) return true;
+    if (isOtherNoteNode(node.type, node.attrs, doc)) return true;
     if (node.type === WORD_ATOM_NODE || node.type === WORD_BLOCK_NODE) {
       const atom = readWordAtom(node.attrs ?? {});
-      if (atom.kind === "footnote" || atom.kind === "endnote") return true;
       const source = atom.source ? base.places.get(atom.source) : undefined;
       if (
         source &&
@@ -64,7 +68,7 @@ export const hasOtherWordNotes = (nodes: readonly NodeJSON[], base: WordDocument
       )
         return true;
     }
-    return hasOtherWordNotes(node.content ?? [], base);
+    return hasOtherWordNotes(node.content ?? [], base, doc);
   });
 
 const isCitation = (token: Token | undefined) =>

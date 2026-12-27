@@ -108,7 +108,7 @@ export function askedFromTurn(
 /** Builds the app-link fallback payload for `askAgainInNote`, or null when quotes cannot be verified. */
 export function linkFallbackForAsked(asked: NoteAsked): {
   ask: { kind: "fix"; sentences: NoteFixRequest["sentences"] } | { kind: "question"; text: string };
-  opts?: { documentId: string };
+  opts: { documentId?: string; reportNone: true };
 } | null {
   if (asked.quoteCheck) return null;
   const unverifiedUpdateQuote =
@@ -120,8 +120,11 @@ export function linkFallbackForAsked(asked: NoteAsked): {
     ask: asked.fix
       ? { kind: "fix" as const, sentences: asked.fix.sentences.slice(0, MAX_ASKED_SENTENCES) }
       : { kind: "question" as const, text: asked.words },
-    ...(asked.composed?.kind === "update-citation" &&
-      asked.composed.documentId && { opts: { documentId: asked.composed.documentId } }),
+    opts: {
+      ...(asked.composed?.kind === "update-citation" &&
+        asked.composed.documentId && { documentId: asked.composed.documentId }),
+      reportNone: true,
+    },
   };
 }
 

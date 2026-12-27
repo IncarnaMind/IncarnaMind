@@ -4,9 +4,11 @@
  * the Bibliography is added at the end. Numbered, IncarnaMind's own style, keeps its footnotes
  * and is never passed through here.
  */
+import { isWorkbookTextFigure } from "../../shared/calculatedFigures";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import { footnoteSubjectKey } from "../../shared/citations";
 import type { MarkRun } from "../../shared/footnoteNumbers";
+import { writesEachCitationInFull } from "../../shared/noteCitationStyle";
 import {
   type SourceContext,
   sourceEntry,
@@ -166,11 +168,15 @@ export async function styleCitations(
       if ("figure" in cited) {
         if (figureWithheldText(cited.figure, figures) !== null) {
           lostFigure = true;
+          if (!isWorkbookTextFigure(cited.figure.figure)) hasOtherNotes = true;
           continue;
         }
         const sources = figureSourcesOf(cited.figure).map((source) => source.work);
         if (sources.length > 0) works.push(sources);
-        else lostFigure = true;
+        else {
+          lostFigure = true;
+          hasOtherNotes = true;
+        }
         continue;
       }
       if (inChart) charted.add(works.length);
@@ -193,7 +199,7 @@ export async function styleCitations(
           style.id,
           works,
           charted,
-          style.form === "note" && hasOtherNotes,
+          writesEachCitationInFull(style.form, hasOtherNotes),
         )
       : {
           style: style.id,
