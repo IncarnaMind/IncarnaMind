@@ -9,7 +9,8 @@ import { walkKeptInside } from "../helpers/keptInsideWalk";
  */
 
 const [FIRST = 1, COUNT = 20] = (process.env.KEPT_INSIDE ?? "1:20").split(":").map(Number);
-if (!(FIRST > 0 && COUNT > 0)) throw new Error('KEPT_INSIDE is "<first seed>:<count>"');
+if (!(Number.isInteger(FIRST) && Number.isInteger(COUNT) && FIRST > 0 && COUNT > 0))
+  throw new Error('KEPT_INSIDE is "<first seed>:<count>" with whole positive numbers');
 const seeds = Array.from({ length: COUNT }, (_, at) => FIRST + at);
 const TIMEOUT = 30_000 + COUNT * 10_000;
 

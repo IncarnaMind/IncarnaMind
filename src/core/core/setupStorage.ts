@@ -181,7 +181,7 @@ export function setupStorage(ctx: Stage0 & { db: Database }) {
       return newest ? { ...mind, supersededBy: newest } : mind;
     });
   };
-  bind({ agentsMindsChanged: () => {} });
+  bind({ agentsMindsChanged: () => {}, givenFirstLine: undefined });
   const mindsChanged = () => {
     late.agentsMindsChanged();
     events.emit("minds.changed", listedMinds());
@@ -196,7 +196,8 @@ export function setupStorage(ctx: Stage0 & { db: Database }) {
     if (!found || found.titled || found.name === "") return found?.name ?? "";
     const { name } = found;
     const read = (blocks: Y.XmlFragment) =>
-      leavesOut(blocks) ? firstLineOf(blocks, { forAi: true }) : name;
+      late.givenFirstLine?.(mindId, blocks) ??
+      (leavesOut(blocks) ? firstLineOf(blocks, { forAi: true }) : name);
     return found.deletedAt === null
       ? late.content.peek(mindId, read)
       : late.content.peekDeleted(mindId, read);
