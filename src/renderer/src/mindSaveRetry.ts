@@ -116,7 +116,7 @@ export function createMindSaveRetry(
       delay = FIRST_RETRY_MS;
       if (wasBehind) hooks.onRecovered?.();
     },
-    onFailed(error: unknown) {
+    onFailed(error: unknown, fromRetry = false) {
       if (disposed) {
         if (!shownFailure) {
           shownFailure = true;
@@ -132,7 +132,7 @@ export function createMindSaveRetry(
         markBehind(true);
         schedule();
       }
-      if (!shownFailure) {
+      if (!shownFailure || !fromRetry) {
         shownFailure = true;
         hooks.failed(error);
       }

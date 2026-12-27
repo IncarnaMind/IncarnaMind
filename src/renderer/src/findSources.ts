@@ -8,6 +8,7 @@ import {
 } from "../../core/api";
 import { newestReads } from "../../core/newest";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 import { errorMessage } from "./errors";
 import { translateNow } from "./i18n";
 import { useAppStore } from "./store";
@@ -192,10 +193,7 @@ export const useFindSources = create<FindSourcesState>()((set, get) => ({
     } finally {
       if (ticket === searchTicket) set({ searching: false });
       // A consent decision may have changed what each provider shows.
-      core.listSourceProviders().then(
-        (providers) => set({ providers }),
-        () => undefined,
-      );
+      core.listSourceProviders().then((providers) => set({ providers }), logCaught);
     }
   },
 

@@ -237,13 +237,13 @@ export function openMindCopy(
   };
   const retry = createMindSaveRetry(mindId, {
     canRetry: () => active && editable,
-    retry: () => void store(Y.encodeStateAsUpdate(local), false),
+    retry: () => void store(Y.encodeStateAsUpdate(local), false, true),
     failed,
     onRecovered: options?.onRecovered,
   });
   // A change that built on one the core never got goes again inside the whole copy (#1119);
   // after any failed send the copy stays behind and resends whole until one lands.
-  const store = (update: Uint8Array, again: boolean): Promise<boolean> => {
+  const store = (update: Uint8Array, again: boolean, fromRetry = false): Promise<boolean> => {
     retry.clearTimer();
     const attempt = retry.beginSend();
     const payload = attempt.full ? Y.encodeStateAsUpdate(local) : update;
@@ -255,8 +255,9 @@ export function openMindCopy(
         },
         (error: unknown) => {
           const missed = describeError(error).wording?.key === "error.mind.missedChange";
-          if (missed && again && active) return store(Y.encodeStateAsUpdate(local), false);
-          retry.onFailed(error);
+          if (missed && again && active)
+            return store(Y.encodeStateAsUpdate(local), false, fromRetry);
+          retry.onFailed(error, fromRetry);
           return false;
         },
       ),

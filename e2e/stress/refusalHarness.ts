@@ -97,6 +97,7 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "listChatModels",
   "listConversations",
   "listTranscriptionServices",
+  "listSourceProviders",
   "listRegisteredDataFlows",
   "listLinkedFolders",
   "listRunningChecks",
@@ -465,9 +466,9 @@ export async function typedStillPresent(page: Page, typed: string): Promise<bool
         : (editable.textContent ?? "");
       if (text.replace(/\u00a0/g, " ").includes(want)) return true;
     }
-    // Also check if an alert/notice, unsent prompt line, or rendered turn retains the text.
+    // Also check if an alert/notice, unsent prompt line, rendered turn, or Note tab retains the text.
     for (const el of document.querySelectorAll<HTMLElement>(
-      '[role="alert"], [data-testid="error-notice"], [data-testid="note-column-unsent-problem"], [data-testid="note-column-turn"]',
+      '[role="alert"], [data-testid="error-notice"], [data-testid="note-column-unsent-problem"], [data-testid="note-column-turn"], [data-testid="note-tab"]',
     )) {
       if (seen(el) && (el.textContent ?? "").includes(want)) return true;
     }

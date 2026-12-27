@@ -76,7 +76,7 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
   const openVersion = useVersionView((state) => state.open);
   const closeVersion = useVersionView((state) => state.close);
   const updateVersion = useVersionView((state) => state.updateVersion);
-  const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const [button, setButton] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -103,7 +103,33 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
 
   const now = useMemo(() => new Date(), []);
 
-  if (!list?.versions?.length) return null;
+  if (!list?.versions?.length) {
+    if (!open || !problem) return null;
+    const problemAnchor = resolveAnchor(button);
+    return (
+      <>
+        <span ref={setButton} aria-hidden="true" className="hidden" />
+        {problemAnchor && (
+          <VersionListPopover
+            anchor={problemAnchor}
+            target={target}
+            list={{
+              target,
+              storeKind: target.kind,
+              numbered: false,
+              readOnlyHistory: false,
+              versions: [],
+            }}
+            problem={problem}
+            onRetry={() => reload(true)}
+            activeVersionId={null}
+            onSelect={() => undefined}
+            onClose={() => setOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
 
   const activeVersion =
     viewing && viewing.target.kind === target.kind && viewing.target.id === target.id

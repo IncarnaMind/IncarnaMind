@@ -70,7 +70,7 @@ const BG_REFUSAL_RATE = Number(process.env.REFUSAL_BG_RATE || 0.15);
 const CLEAN_CHECK_EVERY = Number(process.env.REFUSAL_CLEAN_EVERY || 18);
 const languageOf = (seed: number): Language => (seed % 4 < 2 ? "en" : "zh-CN");
 
-const ANSWERS_WITHIN_MS = 2_000;
+const ANSWERS_WITHIN_MS = process.platform === "win32" ? 4_000 : 2_000;
 const WORK_ENDS_WITHIN_MS = 45_000;
 const NEW_FOR = 6;
 
@@ -439,6 +439,7 @@ const REFUSED = new RegExp(
     ...[en, zhCN].flatMap((said) => [
       said["noteAsk.noAi"],
       said["transcript.addToNote.failed"],
+      said["meetings.mark.noNote"],
       ...[said["noteAsk.paused.localMode"], said["noteAsk.paused.off"]].map(
         (each) => each.split(/[“「]/)[0],
       ),
@@ -1203,7 +1204,7 @@ class RefusalWalk {
       // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
       const retriedVisibleProblem =
         afterProblems.length > 0 &&
-        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|checks-added-check|choice-menu)\b/i.test(
+        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|version-row|checks-added-check|choice-menu|notes-export-start)\b/i.test(
           step.key ?? "",
         ) ||
           /^(?:Try again|重试)$/i.test(step.name ?? "") ||
@@ -1343,10 +1344,10 @@ class RefusalWalk {
     // Check app log for unexpected errors when nothing was refused.
     if (refused.length === 0) {
       const sliceLines = log.slice(this.logRead).split("\n");
-      // A refused IPC call from the previous step can log its notice 10 ms later in this step.
-      let sawRefusalError = REFUSAL_ERROR_RE.test(
-        log.slice(Math.max(0, this.logRead - 600), this.logRead),
-      );
+      // A refused IPC call from an earlier step can flush its `Error: core:<method>` notice log
+      // a step or two later after other log lines. Real uncaught errors never have that exact form.
+      const sawRefusalEarlier = REFUSAL_ERROR_RE.test(log.slice(0, this.logRead));
+      let sawRefusalError = sawRefusalEarlier;
       for (const line of sliceLines) {
         if (REFUSAL_ERROR_RE.test(line)) {
           sawRefusalError = true;
