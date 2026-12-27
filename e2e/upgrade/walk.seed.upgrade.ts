@@ -47,6 +47,7 @@ import {
   addCheckpointsOfQuit,
   attachCheckpoints,
   countsOf,
+  dropEmptyNotesDiscardedOnQuit,
   type Manifest,
   takeManifest,
 } from "./manifest";
@@ -484,8 +485,6 @@ async function waitEditorFlushed(window: Page): Promise<void> {
   }
 }
 
-test.describe.configure({ mode: "serial" });
-
 for (const seed of SEEDS) {
   const language = languageOf(seed);
   const ending = endingOf(seed);
@@ -584,6 +583,7 @@ for (const seed of SEEDS) {
 
       if (ending === "clean") {
         await walk.quit();
+        await dropEmptyNotesDiscardedOnQuit(manifest, dirs.data);
         await attachCheckpoints(manifest, dirs.data);
         await addCheckpointsOfQuit(manifest, dirs.data);
       } else {

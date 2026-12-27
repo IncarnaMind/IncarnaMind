@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { SettingsPatch } from "../../src/core/api";
-import { readCheckpointsFromDb, readSkillNamesFromDb } from "./inspect";
+import { readCheckpointsFromDb, readLiveMindIdsFromDb, readSkillNamesFromDb } from "./inspect";
 import { viaCore } from "./layout";
 import { type NoteRead, readNote } from "./notes";
 
@@ -341,6 +341,31 @@ export async function addCheckpointsOfQuit(manifest: Manifest, dataDir: string):
       if (mindId === note.id && !listed.has(id))
         note.checkpoints.push({ id, reason, current: true, read });
   }
+}
+
+/**
+ * Drops untouched empty Notes that the earlier release itself discarded during `app.close()`
+ * (`leftEmptyNotes.quitting()`, #1337), after `takeManifest` ran. Any Note with a title, words,
+ * marks, pictures, citations, comments, blocks or checkpoints stays so a real loss still fails.
+ */
+export async function dropEmptyNotesDiscardedOnQuit(
+  manifest: Manifest,
+  dataDir: string,
+): Promise<void> {
+  const liveIds = await readLiveMindIdsFromDb(dataDir);
+  manifest.notes = manifest.notes.filter((note) => {
+    if (liveIds.has(note.id)) return true;
+    const isUntouchedEmpty =
+      note.title === "" &&
+      note.read.text === "" &&
+      note.read.pictures.length === 0 &&
+      note.read.citations.length === 0 &&
+      note.read.marks.length === 0 &&
+      note.read.comments.length === 0 &&
+      Object.keys(note.read.others).length === 0 &&
+      note.checkpoints.length === 0;
+    return !isUntouchedEmpty;
+  });
 }
 
 /** Counts of every kind of item in `manifest`, for before-and-after reporting. */

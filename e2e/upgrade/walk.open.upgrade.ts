@@ -58,8 +58,6 @@ async function waitUpgradeSettled(window: Page): Promise<void> {
     .toBe(0);
 }
 
-test.describe.configure({ mode: "serial" });
-
 for (const seed of SEEDS) {
   test(`upgrade walk open seed ${seed} (+${AFTER_STEPS} steps on new)`, async () => {
     test.setTimeout(25 * 60_000 + AFTER_STEPS * 5_000);

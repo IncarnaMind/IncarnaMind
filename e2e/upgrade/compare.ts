@@ -9,11 +9,13 @@ import { type Manifest, takeManifest } from "./manifest";
  */
 export const UPGRADE_EXCEPTIONS = {
   "killed-reading-settled":
-    "After SIGKILL while a Document was still queued or extracting, the newer build finishes reading it on startup (ready/no-text, or failed app-stopped on a second crash).",
+    "After SIGKILL while a Document was still queued or extracting, the newer build finishes reading it on startup (ready/no-text, or failed app-stopped on a second crash); a queued transcript Document whose .vtt grew before the kill also updates its contentHash.",
   "killed-working-turn-settled":
     "After SIGKILL while an AI conversation turn was still working, the newer build settles that interrupted turn on startup because the child process died with the kill.",
   "killed-recording-recovered":
     "After SIGKILL while a meeting was actively recording, the newer build recovers the interrupted recording on startup without losing lines already written.",
+  "killed-empty-behind-reloaded":
+    "After SIGKILL of an unfinished meeting whose live transcript was behind with 0 cues and no saved file, startup reloads its state from disk as waiting (the in-memory behind state is not persisted in either version).",
 } as const;
 
 export type UpgradeExceptionId = keyof typeof UPGRADE_EXCEPTIONS;
@@ -79,24 +81,30 @@ export function compareUpgradeManifests(
       out.push(`Document gone: ${document.name}`);
       continue;
     }
-    for (const key of [
-      "name",
-      "kind",
-      "contentHash",
-      "fileStatus",
-      "linked",
-      "folderId",
-    ] as const) {
-      if (now[key] !== document[key])
-        out.push(`Document ${document.name}: ${key} ${document[key]} → ${now[key]}`);
-    }
-    if (JSON.stringify(now.tags) !== JSON.stringify(document.tags))
-      out.push(`Document ${document.name}: tags changed`);
     const wasReadingAtKill =
       options.killed === true &&
       (options.readingDocumentIds?.has(document.id) ||
         document.status === "queued" ||
         document.status === "extracting");
+    for (const key of ["name", "kind", "fileStatus", "linked", "folderId"] as const) {
+      if (now[key] !== document[key])
+        out.push(`Document ${document.name}: ${key} ${document[key]} → ${now[key]}`);
+    }
+    if (now.contentHash !== document.contentHash) {
+      if (wasReadingAtKill && document.kind === "transcript") {
+        noteException(
+          "killed-reading-settled",
+          `Document ${document.name}`,
+          `transcript contentHash updated after kill (${document.contentHash.slice(0, 10)} → ${now.contentHash.slice(0, 10)})`,
+        );
+      } else {
+        out.push(
+          `Document ${document.name}: contentHash ${document.contentHash} → ${now.contentHash}`,
+        );
+      }
+    }
+    if (JSON.stringify(now.tags) !== JSON.stringify(document.tags))
+      out.push(`Document ${document.name}: tags changed`);
     const settledAfterKill =
       wasReadingAtKill &&
       (now.status === "ready" ||
@@ -203,7 +211,9 @@ export function compareUpgradeManifests(
     if (JSON.stringify(now) === JSON.stringify(meeting)) continue;
     const recoveredAfterKill =
       options.killed === true &&
-      options.recordingMeetingIds?.has(meeting.id) === true &&
+      (options.recordingMeetingIds?.has(meeting.id) === true ||
+        meeting.transcriptState === "live" ||
+        meeting.transcriptState === "preparing") &&
       now.mindId === meeting.mindId &&
       now.audioKept === meeting.audioKept &&
       now.transcriptLines >= meeting.transcriptLines &&
@@ -211,11 +221,29 @@ export function compareUpgradeManifests(
       JSON.stringify(now.speakers) === JSON.stringify(meeting.speakers) &&
       (meeting.transcriptText === null ||
         Boolean(now.transcriptText?.includes(meeting.transcriptText)));
+    const emptyBehindReloaded =
+      options.killed === true &&
+      meeting.transcriptState === "behind" &&
+      meeting.transcriptLines === 0 &&
+      meeting.transcriptText === null &&
+      now.transcriptState === "waiting" &&
+      now.transcriptLines === 0 &&
+      now.transcriptText === null &&
+      now.mindId === meeting.mindId &&
+      now.audioKept === meeting.audioKept &&
+      now.recordedMs === meeting.recordedMs &&
+      JSON.stringify(now.speakers) === JSON.stringify(meeting.speakers);
     if (recoveredAfterKill) {
       noteException(
         "killed-recording-recovered",
         `Meeting ${meeting.id}`,
         `state ${meeting.transcriptState} → ${now.transcriptState}, lines ${meeting.transcriptLines} → ${now.transcriptLines}`,
+      );
+    } else if (emptyBehindReloaded) {
+      noteException(
+        "killed-empty-behind-reloaded",
+        `Meeting ${meeting.id}`,
+        `state behind → waiting (0 lines, unfinished at kill)`,
       );
     } else {
       out.push(`Meeting ${meeting.id}: ${JSON.stringify(meeting)} → ${JSON.stringify(now)}`);

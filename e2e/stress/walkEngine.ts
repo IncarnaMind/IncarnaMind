@@ -1721,12 +1721,14 @@ export class Walk {
       const look = await this.look(page);
       // An export waits for the User's answer about its folder.
       const asks = look.layers.some((each) => each.startsWith("file-write-dialog"));
-      return look.working.filter(
+      const active = look.working.filter(
         (each) =>
           !(asks && each === "export-mind") &&
           // Documents wait to be read while a meeting records (#135).
           !(recording && each === "embedding-rebuild-notice"),
       );
+      if (look.aiWorks) active.push("note-ask-stop");
+      return active;
     };
     let left = await working();
     while (left.length > 0 && Date.now() < until) {
