@@ -28,6 +28,8 @@ export function fileCheckProblem(
 ): {
   words: string;
   next: FileCheckNext;
+  settingsPage?: "ai" | "privacy";
+  actionLabel?: string;
   folderId?: string;
   sharedText?: SharedTextDocument;
 } | null {
@@ -78,6 +80,24 @@ export function fileCheckProblem(
         words: t(`error.check.savedAgain.${outcome.why}`, { name: outcome.name }),
         next: "again",
       };
+    case "none-notice": {
+      const { decision } = outcome;
+      const words = t(decision.wording.key, decision.wording.values);
+      if (decision.kind === "cant-read") {
+        return {
+          words,
+          next: "settings",
+          settingsPage: "ai",
+          actionLabel: t("meetings.notesAgent.settings"),
+        };
+      }
+      return {
+        words,
+        next: "settings",
+        settingsPage: decision.settings,
+        actionLabel: t(decision.actionLabel),
+      };
+    }
     case "own-ai-refused":
       return {
         words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {
