@@ -54,7 +54,12 @@ const unreadOfWord = (
 ): FileUnread => ({
   pages: [],
   pictures: pictures.map((words) => ({ page: null, words })),
-  ...(unreadParts?.headers && { places: placesOn(null, { header: 1 }) }),
+  ...((unreadParts?.headers || unreadParts?.footers) && {
+    places: placesOn(null, {
+      header: unreadParts?.headers ? 1 : 0,
+      footer: unreadParts?.footers ? 1 : 0,
+    }),
+  }),
 });
 
 /**

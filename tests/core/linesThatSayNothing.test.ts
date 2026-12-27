@@ -67,12 +67,16 @@ const fivePages = (pages: readonly (readonly string[])[], chinese = false) =>
     ),
   );
 
-test("two pages' header and footer aren't asked, and each page's own words are", async () => {
+test("a two-page header is asked once without its page number", async () => {
   const asked = await twoPages(
     ["Harbour Office | Notice 18 | 1", "Cargo rose to 28 million tonnes.", "Page 1 of 2"],
     ["Harbour Office | Notice 18 | 2", "Delays fell to two days.", "Page 2 of 2"],
   );
-  expect(asked).toEqual(["Cargo rose to 28 million tonnes.", "Delays fell to two days."]);
+  expect(asked).toEqual([
+    "Harbour Office | Notice 18",
+    "Cargo rose to 28 million tonnes.",
+    "Delays fell to two days.",
+  ]);
 });
 
 test("a line two pages repeat without their numbers is asked once, as it may state something", async () => {
@@ -92,7 +96,7 @@ test.each([
     of: "a running line that gives a figure is asked once",
     first: ["Profit up 12% — 1 —", "Cargo rose to 28 million tonnes."],
     second: ["Profit up 12% — 2 —", "Delays fell to two days."],
-    keeps: ["Profit up 12% — 1 —"],
+    keeps: ["Profit up 12%"],
   },
   {
     of: "lines alike but for a number that isn't set apart as the page's",
@@ -131,10 +135,10 @@ test.each([
     keeps: ["Cranes out of use 1", "Cranes out of use 2"],
   },
   {
-    of: "a header with its page of two after its words isn't asked",
+    of: "a header with its page of two is asked without its page number",
     first: ["Harbour Office notice Page 1 of 2", "Cargo rose to 28 million tonnes."],
     second: ["Harbour Office notice Page 2 of 2", "Delays fell to two days."],
-    keeps: [],
+    keeps: ["Harbour Office notice"],
   },
   {
     of: "a short answer under two questions",
@@ -167,7 +171,7 @@ const FIVE_ZH_BODY = [
   "冬季仓储能力较去年翻了一番。",
 ] as const;
 
-// protects=on a five-page PDF, running headers and footers that carry the page's own number and no figure aren't asked, in English and Chinese; fails_when=runningLines on 3+ pages returns "first" for page-numbered running lines found via readOnce.
+// protects=running headers with words are asked once without page numbers in English and Chinese.
 test.each([
   {
     of: "English header with Page N of 5 and footer with version and date",
@@ -177,13 +181,13 @@ test.each([
       line,
       `Version 2.3 | 14 March 2026 | ${at + 1}`,
     ]),
-    body: [...FIVE_EN_BODY],
+    body: ["Harbour Office Annual Report", ...FIVE_EN_BODY],
   },
   {
     of: "English header with pipe-separated page number",
     chinese: false,
     pages: FIVE_EN_BODY.map((line, at) => [`Harbour Office | Notice 18 | ${at + 1}`, line]),
-    body: [...FIVE_EN_BODY],
+    body: ["Harbour Office | Notice 18", ...FIVE_EN_BODY],
   },
   {
     of: "Chinese header with 第N页 共5页 and footer with — N —",
@@ -193,7 +197,7 @@ test.each([
       line,
       `临江港务局通告 — ${at + 1} —`,
     ]),
-    body: [...FIVE_ZH_BODY],
+    body: ["临江港务局年度报告", ...FIVE_ZH_BODY],
   },
 ])("five pages: $of", async ({ pages, body, chinese }) => {
   expect(await fivePages(pages, chinese)).toEqual(body);
@@ -204,7 +208,7 @@ test("five pages keep figure running lines, titles without page numbers, unsepar
   const figureAsked = await fivePages(
     FIVE_EN_BODY.map((line, at) => [`Profit up 12% | ${at + 1}`, line]),
   );
-  expect(figureAsked).toEqual(["Profit up 12% | 1", ...FIVE_EN_BODY]);
+  expect(figureAsked).toEqual(["Profit up 12%", ...FIVE_EN_BODY]);
 
   const titleAsked = await fivePages(
     FIVE_EN_BODY.map((line) => ["Demand is recovering in the north", line]),
@@ -244,6 +248,7 @@ test("five pages keep figure running lines, titles without page numbers, unsepar
     ],
   ]);
   expect(crossPage).toEqual([
+    "Harbour Office Annual Report",
     "The harbour expansion finished ahead of schedule because the dredging contractors worked through the winter storms without delay.",
     FIVE_EN_BODY[2],
     FIVE_EN_BODY[3],
@@ -251,8 +256,8 @@ test("five pages keep figure running lines, titles without page numbers, unsepar
   ]);
 });
 
-// protects=running lines detected through stands (without boilerplate label.running) follow the same page-number and figure rule on 3+ pages; fails_when=stands path still emits page-numbered running lines as first.
-test("five unstripped pages via stands drop page-numbered running lines and keep figure lines and plain titles once", () => {
+// protects=running lines detected without boilerplate labels also keep header words once.
+test("five unstripped pages keep header words, figure lines and plain titles once", () => {
   const textOf = (blocks: ReturnType<typeof documentBlocks>) =>
     blocks.map((block) =>
       (block.node.content ?? [])
@@ -276,14 +281,14 @@ test("five unstripped pages via stands drop page-numbered running lines and keep
     new Map(),
     [],
   );
-  expect(textOf(pageNumbered)).toEqual([...FIVE_EN_BODY]);
+  expect(textOf(pageNumbered)).toEqual(["Harbour Office | Notice 18", ...FIVE_EN_BODY]);
 
   const withFigure = documentBlocks(
     pagesOf((line, page) => [`Profit up 12% | ${page}`, line]),
     new Map(),
     [],
   );
-  expect(textOf(withFigure)).toEqual(["Profit up 12% | 1", ...FIVE_EN_BODY]);
+  expect(textOf(withFigure)).toEqual(["Profit up 12%", ...FIVE_EN_BODY]);
 
   const plainTitle = documentBlocks(
     pagesOf((line) => ["Demand is recovering in the north", line]),

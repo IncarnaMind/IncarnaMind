@@ -24,6 +24,7 @@ import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { checkRows, noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noAnalysisOutput } from "../../src/shared/analysis";
+import { analysisCaptionTitle } from "../../src/shared/analysisCaption";
 import { liveVersions, tableShownIn } from "../../src/shared/analysisTables";
 import { citationState } from "../../src/shared/citations";
 import { claimCheckShown } from "../../src/shared/claimChecks";
@@ -1199,6 +1200,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
           noteHealth(note, {
             claims,
             kept,
+            captionTitle: (attrs) => analysisCaptionTitle(client.doc, attrs),
             citationCheck: (attributes) => citationState(attributes, documents, []).check,
             tableShown: (table) =>
               tableShownIn(client.doc, table.toJSON(), "en", liveVersions(documents), null),

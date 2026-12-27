@@ -22,6 +22,7 @@ const DATE_TEXT = new RegExp(
     String.raw`^(?:${MONTHS}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+${MONTHS}\.?(?:,?\s+\d{4})?|${MONTHS}\.?(?:,?\s+\d{4}))$`,
     // Chinese dates: 2026年1月15日, 二〇二六年一月十五日
     String.raw`^[0-9〇零一二三四五六七八九十百千]{2,4}\s*年(?:\s*[0-9一二三四五六七八九十]{1,3}\s*月(?:\s*[0-9一二三四五六七八九十]{1,3}\s*[日号])?)?$`,
+    String.raw`^[0-9一二三四五六七八九十]{1,3}\s*月\s*[0-9一二三四五六七八九十]{1,3}\s*[日号]$`,
   ].join("|"),
   "iu",
 );
@@ -40,13 +41,15 @@ const matchesTitle = (title: string, key: string): boolean => {
   return title.startsWith(`${key} `) || title.endsWith(` ${key}`) || title.includes(` ${key} `);
 };
 
-function isTrivialPart(part: string, titleKeys: readonly string[]): boolean {
+const SEPARATORS = /\s*(?:\||[–—·•]|\s-\s)\s*/u;
+
+function isTrivialPart(part: string, titleKeys: readonly string[], exactTitle: boolean): boolean {
   const trimmed = part.trim();
   if (!trimmed || !SAYS.test(trimmed)) return true;
   if (PAGE_NUMBER.test(trimmed) || ROMAN.test(trimmed) || DATE_TEXT.test(trimmed)) return true;
   const key = wordsKey(trimmed);
   if (!key) return true;
-  return titleKeys.some((title) => matchesTitle(title, key));
+  return titleKeys.some((title) => (exactTitle ? title === key : matchesTitle(title, key)));
 }
 
 /**
@@ -56,15 +59,25 @@ function isTrivialPart(part: string, titleKeys: readonly string[]): boolean {
 export function hasSubstantiveHeaders(
   headers: readonly string[],
   titles: readonly string[],
+  exactTitle = false,
 ): boolean {
   const titleKeys = [...new Set(titles.map(wordsKey).filter(Boolean))];
   for (const header of headers) {
     for (const line of header.split(/[\r\n\t]+/)) {
       const trimmed = line.trim();
-      if (!trimmed || isTrivialPart(trimmed, titleKeys)) continue;
+      if (!trimmed || isTrivialPart(trimmed, titleKeys, exactTitle)) continue;
+      const normalized = normaliseText(trimmed).trim().toLowerCase();
+      const titleWithTrivialSuffix = titles.some((title) => {
+        const prefix = normaliseText(title).trim().toLowerCase();
+        if (!prefix || !normalized.startsWith(prefix)) return false;
+        const rest = normalized.slice(prefix.length);
+        if (!/^\s*(?:\||[–—·•]|\s-\s)/u.test(rest)) return false;
+        return rest.split(SEPARATORS).every((piece) => isTrivialPart(piece, [], exactTitle));
+      });
+      if (titleWithTrivialSuffix) continue;
       // Split composite running headers such as "Annual Report | Page 3" or "Title — 2026-01-15".
-      const pieces = trimmed.split(/\s*(?:\||[–—·•]|\s-\s)\s*/);
-      if (pieces.some((piece) => !isTrivialPart(piece, titleKeys))) return true;
+      const pieces = trimmed.split(SEPARATORS);
+      if (pieces.some((piece) => !isTrivialPart(piece, titleKeys, exactTitle))) return true;
     }
   }
   return false;

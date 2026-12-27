@@ -21,6 +21,8 @@ export const messages = {
   "unreadPlaces.field.one": "1 field",
   "unreadPlaces.footnote": "{count} footnotes",
   "unreadPlaces.footnote.one": "1 footnote",
+  "unreadPlaces.footer": "footers",
+  "unreadPlaces.footer.one": "footers",
   "unreadPlaces.header": "headers",
   "unreadPlaces.header.one": "headers",
   "unreadPlaces.heading": "What Check didn’t read",

@@ -6,6 +6,7 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../../shared/aiText";
+import { analysisCaptionTitle } from "../../../shared/analysisCaption";
 import { isLeftBlank } from "../../../shared/blankLines";
 import { chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
@@ -31,7 +32,7 @@ import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../s
 import { perBlockText, perElement, perNote } from "../../../shared/memo";
 import { askedWords } from "../../../shared/raisedWords";
 import { sentencesAt } from "../../../shared/sentenceCuts";
-import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
+import { INLINE_NODE, numbersItsLine, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { isUnitLine } from "../../../shared/unitLines";
@@ -402,12 +403,22 @@ export function inAnalysisTable(element: Y.XmlElement): boolean {
   return false;
 }
 
-/** An Analysis table's caption line that only names its table (`onlyNamesItsTable`). */
-export const isTableCaption = (element: Y.XmlElement): boolean =>
-  element
-    .toArray()
-    .some((node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE) &&
-  onlyNamesItsTable(textOf(element));
+/** An Analysis table's unedited generated caption. */
+export const isTableCaption = (element: Y.XmlElement): boolean => {
+  const nodes = element.toArray();
+  const markers = nodes.filter(
+    (node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE,
+  );
+  if (
+    markers.length !== 1 ||
+    nodes.some((node) => node instanceof Y.XmlElement && node !== markers[0])
+  )
+    return false;
+  const marker = markers[0];
+  if (!(marker instanceof Y.XmlElement)) return false;
+  const title = analysisCaptionTitle(element.doc, marker.getAttributes());
+  return title !== null && wordsOf(element).replaceAll(INLINE_NODE, "").trim() === title.trim();
+};
 
 /**
  * A sentence that only names the Document it cites says where, not what (#3093), and a line left to
@@ -416,14 +427,16 @@ export const isTableCaption = (element: Y.XmlElement): boolean =>
  */
 const statesNothing = (
   element: Y.XmlElement,
-  span: { text: string; citations: readonly CitedSource[] },
+  span: { text: string; citations: readonly CitedSource[]; from: number; to: number },
   tables: TableReading,
 ) =>
   onlyNamesItsSource(span.text, span.citations) ||
   isLeftBlank(span.text) ||
   isUnitLine(span.text, cellAround(element) !== null) ||
   tables.isNoFigure(element, span.text) ||
-  tables.isFormLabel(element);
+  tables.isFormLabel(element) ||
+  (tables.isRowName(element) &&
+    !marksOfElement(element).some((mark) => mark.from < span.to && mark.to > span.from));
 
 /** A paragraph no check reads as sentences: a table's heading, an Analysis table's caption or cell. */
 const notSentences = (element: Y.XmlElement) =>
@@ -562,7 +575,7 @@ export function everySentence(
   options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string>; figures?: boolean } = {},
 ): SelectedSentence[] {
   const figures = options.onlyBlockIds || options.figures === false ? null : figuresByBlock(blocks);
-  const tables = tableReading(blocks.doc);
+  const tables = tableReading(blocks.doc, !options.headings);
   return textBlocks(blocks, { charts: true, notes: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (busy || typeof blockId !== "string" || options.onlyBlockIds?.has(blockId) === false)

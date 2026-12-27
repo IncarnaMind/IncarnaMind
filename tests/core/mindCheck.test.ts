@@ -807,7 +807,7 @@ describe("Check this note", () => {
     expect(mindCheckOf(client.doc)?.skipped).not.toContain(sentenceKey(MOON));
   });
 
-  test("a short sentence with a shown check counts and is checked, though it makes no claim (#1909)", async () => {
+  test("a short sentence with a shown check is checked and an edited one is sorted (#1909)", async () => {
     const { core, client, mindId, folderId, checks } = await setUp();
     await core.checkMind(request(mindId, "all"));
     const runsBefore = runsIn(checks).length;
@@ -855,21 +855,18 @@ describe("Check this note", () => {
     expect(await core.planMindCheck(mindId, "changed")).toMatchObject({
       kind: "ready",
       sentences: 2,
-      findsClaims: false,
+      findsClaims: true,
     });
     expect(await core.checkMind(request(mindId, "changed", "short"))).toMatchObject({
       kind: "checked",
-      sentences: 2,
+      sentences: 1,
     });
-    expect(runsIn(checks).length).toBe(runsBefore + 2);
+    expect(runsIn(checks).length).toBe(runsBefore + 1);
     expect(
       (await shownChecks(core, client, mindId, folderId))
         .map(({ sentence, shown }) => [sentence, shown.state])
         .filter(([sentence]) => sentence === "100" || sentence === "200"),
-    ).toEqual([
-      ["100", "unsupported"],
-      ["200", "unsupported"],
-    ]);
+    ).toEqual([["100", "unsupported"]]);
     // Nothing is left: the count reaches 0.
     expect(await core.planMindCheck(mindId, "changed")).toMatchObject({ kind: "unchanged" });
   });

@@ -984,26 +984,18 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     const given = await task();
     // A header cell names its column: the check gives none, and the Note counts none (#2378).
     const texts = given.sentences.map((each) => each.text);
-    expect(texts.slice(0, 5)).toEqual([
-      "Apples led the harvest .",
-      "Apples",
-      "1,840",
-      "Pears",
-      "610",
-    ]);
-    expect(texts).toHaveLength(6);
-    expect(texts[5]).toMatch(/^\{"kind":"bar","title":"Tonnes picked, 2026"/);
+    expect(texts.slice(0, 3)).toEqual(["Apples led the harvest .", "1,840", "610"]);
+    expect(texts).toHaveLength(4);
+    expect(texts[3]).toMatch(/^\{"kind":"bar","title":"Tonnes picked, 2026"/);
     expect(await pageRows(core, made.mindId)).toMatchObject({ toCheck: 4 });
 
     // As a real agent judged them: the row labels and the chart nothing to check, and a figure too.
     const byText = (text: string) => given.sentences.find((each) => each.text === text)?.n;
     const first = await report(given.task, [
       { n: byText("Apples led the harvest ."), verdict: "supported", cites: [apples] },
-      { n: byText("Apples"), verdict: "nothing to check" },
       { n: byText("1,840"), verdict: "supported", cites: [apples] },
-      { n: byText("Pears"), verdict: "nothing to check" },
       { n: byText("610"), verdict: "nothing to check" },
-      { n: 6, verdict: "nothing to check" },
+      { n: 4, verdict: "nothing to check" },
     ]);
     // A value cell's figure is checked whatever a check calls it: it is given again at once.
     expect(first).toMatchObject({ marked: 2, unconfirmed: [byText("610")] });

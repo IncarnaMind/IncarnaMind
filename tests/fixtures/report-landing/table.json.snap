@@ -28,37 +28,27 @@
         },
         {
           "n": 2,
-          "text": "Spring",
-          "frame": 1
-        },
-        {
-          "n": 3,
           "text": "2",
           "frame": 1,
           "row": "Spring",
           "column": "Times a month"
         },
         {
-          "n": 4,
+          "n": 3,
           "text": "3",
           "frame": 1,
           "row": "Spring",
           "column": "Rise (m)"
         },
         {
-          "n": 5,
-          "text": "Neap",
-          "frame": 2
-        },
-        {
-          "n": 6,
+          "n": 4,
           "text": "2",
           "frame": 2,
           "row": "Neap",
           "column": "Times a month"
         },
         {
-          "n": 7,
+          "n": 5,
           "text": "2",
           "frame": 2,
           "row": "Neap",
@@ -78,10 +68,10 @@
       "title": "Tide table",
       "marked": 4,
       "unconfirmed": [
-        4
+        3
       ],
       "unreported": [],
-      "next": "#4552716e14665b68 (578)",
+      "next": "#52ffee0891217ccc (578)",
       "task": "<task2>",
       "how": "#0a9b72316a45034a (17751)",
       "frames": [
@@ -517,15 +507,12 @@
       "at": "<time>",
       "sentences": 4,
       "stop": null,
-      "skipped": [
-        "1ng89l8",
-        "1novdcl"
-      ],
+      "skipped": [],
       "unexamined": [],
       "unchecked": [
         "ezvv42"
       ],
-      "reads": 1
+      "reads": 2
     },
     "ended": []
   },
@@ -536,7 +523,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#77f1de6c838e1dfc (17911)",
+      "how": "#58675f7822d92dc5 (17911)",
       "frames": [
         {
           "id": 1,
@@ -1087,12 +1074,9 @@
       "at": "<time>",
       "sentences": 5,
       "stop": null,
-      "skipped": [
-        "1ng89l8",
-        "1novdcl"
-      ],
+      "skipped": [],
       "unexamined": [],
-      "reads": 1
+      "reads": 2
     },
     "ended": [
       {

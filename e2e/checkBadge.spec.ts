@@ -95,11 +95,11 @@ test("a Note of plain notes says its state; its card, from ⌘K, has one count p
   await expect(editor).toContainText(SUPPORTED);
   await expect(button).toHaveAttribute("data-state", "check");
   await expect(button.locator(".note-check-count")).toHaveCount(0);
-  await expect(button).toHaveAttribute("title", "1 sentence not checked yet");
+  await expect(button).toHaveAttribute("title", "2 sentences not checked yet");
   const card = await checkCard(window);
-  // Before its first check the card's head says so, and its line counts the sentence once (#3840).
+  // Before its first check the card's head says so, and its line counts both sentences (#3840).
   await expect(card.getByTestId("check-card-head")).toHaveText("Not checked yet");
-  await expect(card.getByTestId("check-card-line")).toContainText("1 sentence");
+  await expect(card.getByTestId("check-card-line")).toContainText("2 sentences");
   await expect(card.getByTestId("mind-health").getByTestId("health-toCheck")).toHaveCount(0);
   await expect(card.getByTestId("health-noCitation")).toHaveCount(0);
   // No action of its own to check: the Note's button is the one way in, and Check for

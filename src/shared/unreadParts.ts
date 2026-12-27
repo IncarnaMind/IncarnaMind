@@ -86,6 +86,7 @@ export function unreadPartsText(
   }
   if (parts.hiddenText) segments.push(t("unread.parts.hiddenText"));
   if (parts.headers) segments.push(t("unread.parts.headers"));
+  if (parts.footers) segments.push(t("unread.parts.footers"));
   if (parts.slideFooters) segments.push(t("unread.parts.slideFooters"));
   if ((parts.notWorkedFormulas ?? 0) > 0) {
     const count = parts.notWorkedFormulas ?? 0;
@@ -182,6 +183,7 @@ export function partsOf(value: unknown): UnreadParts | null {
     ...(embedded && embedded.length > 0 && { embedded }),
     ...(value.hiddenText === true && { hiddenText: true as const }),
     ...(value.headers === true && { headers: true as const }),
+    ...(value.footers === true && { footers: true as const }),
     ...(value.slideFooters === true && { slideFooters: true as const }),
   };
 }
@@ -204,6 +206,7 @@ export const unreadOfParts = (parts: UnreadParts): boolean =>
   (parts.embedded?.length ?? 0) > 0 ||
   parts.hiddenText === true ||
   parts.headers === true ||
+  parts.footers === true ||
   parts.slideFooters === true;
 
 /** A stored UnreadParts, or null when there is none or it isn't one. */
@@ -233,5 +236,6 @@ export const cloneUnreadParts = (parts: UnreadParts): UnreadParts => ({
   ...(parts.embedded && { embedded: [...parts.embedded] }),
   ...(parts.hiddenText && { hiddenText: true }),
   ...(parts.headers && { headers: true }),
+  ...(parts.footers && { footers: true }),
   ...(parts.slideFooters && { slideFooters: true }),
 });

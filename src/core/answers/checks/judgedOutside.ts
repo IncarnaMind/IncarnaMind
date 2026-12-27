@@ -22,7 +22,7 @@ import { targetHash } from "../../../shared/proposals";
 import { askedWords } from "../../../shared/raisedWords";
 import type { ReferenceProposal } from "../../../shared/referenceEntries";
 import { rowResultStands } from "../../../shared/rowResults";
-import { isClaim } from "../../../shared/sentences";
+import { hasWords } from "../../../shared/sentences";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import {
   groupedWorkbookFigure,
@@ -518,7 +518,7 @@ const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
 
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
-  isClaim(sentence.text) ||
+  hasWords(sentence.text) ||
   (sentence.figures?.length ?? 0) > 0 ||
   sentence.cited.length > 0;
 
