@@ -4,11 +4,16 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { ALL_SHARED_ID, DATABASE_FILE } from "../../src/core";
-import { createCallTurnGate } from "../../src/core/agents/access/callTurnGate";
 import { ownSectionUnitLines, unitLinesCache } from "../../src/core/answers/checks/unitLinesAbove";
 import { createLanguageScanner } from "../../src/core/documents/languageScan";
 import { migrate, openDatabase } from "../../src/core/storage";
-import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForDocuments,
+  writeSourceFile,
+} from "../helpers/documents";
 import { replyingModel } from "../helpers/models";
 
 const tempDirs: string[] = [];
@@ -215,52 +220,71 @@ describe("agent_activity pruning", () => {
   });
 });
 
-describe("connected AI call event-loop yield", () => {
-  test("yields between consecutive calls in strict FIFO order and allows stop/close in between", async () => {
-    const takeTurn = createCallTurnGate();
-    const order: string[] = [];
-    let stopped = false;
-
-    const runCall = async (label: string) => {
-      if (stopped) throw new Error("stopped");
-      await takeTurn();
-      if (stopped) throw new Error("stopped");
-      order.push(label);
-    };
-
-    const first = runCall("call-1");
-    const second = runCall("call-2");
-    setTimeout(() => order.push("timer-between"), 0);
-    await Promise.all([first, second]);
-    expect(order[0]).toBe("call-1");
-    expect(order.indexOf("call-1")).toBeLessThan(order.indexOf("call-2"));
-    expect(order).toContain("timer-between");
-
-    const third = runCall("call-3");
-    stopped = true;
-    await expect(third).rejects.toThrow("stopped");
-    expect(order).not.toContain("call-3");
-
-    // End-to-end over a real connected agent: two back-to-back calls finish in order,
-    // and disconnecting agents ends a follow-up call cleanly.
+describe("scoped searchableLanguages public-interface invalidation", () => {
+  test("invalidates cached scoped languages when a real Document in scope changes between two searches", async () => {
     const { core } = await startAgentsCore(replyingModel("ok"));
     try {
-      const { launch } = await core.connectAgent({
-        name: "Order Agent",
-        client: "claude-code",
-        folderIds: [ALL_SHARED_ID],
-      });
+      const dir = await createSourceFolder();
+      const [enDoc1, enDoc2, outsideDoc] = await addAndProcess(core, [
+        await writeSourceFile(
+          dir,
+          "en-1.md",
+          "# Q4 Operating Memo\n\nThe board reviewed the full-year operating plan and confirmed annual revenue reached $48.2 million.",
+        ),
+        await writeSourceFile(
+          dir,
+          "en-2.md",
+          "# Harbour Logistics\n\nThe shipping clerks updated the schedule for the northern berth and recorded all cargo manifests.",
+        ),
+        await writeSourceFile(
+          dir,
+          "outside.md",
+          "# Outside Note\n\nLes employés des services sont dans les bureaux pour les projets qui sont en cours dans cette ville.",
+        ),
+      ]);
+      if (!enDoc1 || !enDoc2 || !outsideDoc) throw new Error("Expected three Documents");
+      const scopedFolder = await core.createLibraryGroup({ name: "Scoped", description: "" });
+      const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
+      await core.assignDocumentGroup(enDoc1.id, scopedFolder.id);
+      await core.assignDocumentGroup(enDoc2.id, scopedFolder.id);
+      await core.assignDocumentGroup(outsideDoc.id, otherFolder.id);
+
       await core.setAgentsEnabled(true);
-      const client = await connectLegacyAgent(launch);
+      const { launch } = await core.connectAgent({
+        name: "Scoped Agent",
+        client: "claude-code",
+        folderIds: [scopedFolder.id],
+      });
+      const agent = await connectLegacyAgent(launch);
       try {
-        const done: string[] = [];
-        await Promise.all([
-          client.callTool({ name: "list_minds", arguments: {} }).then(() => done.push("first")),
-          client.callTool({ name: "list_minds", arguments: {} }).then(() => done.push("second")),
-        ]);
-        expect(done).toEqual(["first", "second"]);
+        const first = JSON.parse(
+          resultText(
+            await agent.callTool({ name: "search", arguments: { query: "annual revenue" } }),
+          ),
+        ) as { languages?: string };
+        expect(first.languages).toBeUndefined();
+
+        // Rewrite a real Document in the agent's scoped Folder to Chinese and reconcile.
+        await writeSourceFile(
+          dir,
+          "en-1.md",
+          "# 第四季度经营备忘录\n\n董事会审议了全年经营计划，并确认本年度营业收入达到4820万元，其中海外市场贡献了主要增长。",
+        );
+        await core.reconcileDocuments();
+        await waitForDocuments(core, (docs) => {
+          const updated = docs.find((d) => d.id === enDoc1.id);
+          expect(updated?.status).toBe("ready");
+          expect(updated?.contentHash).not.toBe(enDoc1.contentHash);
+        });
+
+        const second = JSON.parse(
+          resultText(
+            await agent.callTool({ name: "search", arguments: { query: "annual revenue" } }),
+          ),
+        ) as { languages?: string };
+        expect(second.languages).toBe("Chinese (1) and English (1)");
       } finally {
-        await client.close();
+        await agent.close();
       }
     } finally {
       await core.close();

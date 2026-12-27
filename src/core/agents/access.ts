@@ -93,7 +93,6 @@ import type { CheckReportUsage, CheckVerdictEntry } from "../ownAiUsage";
 import { createAccessAnalysis } from "./access/analysis";
 import type { AccessStage1, AccessStage2, AccessStage3, AccessStage4 } from "./access/base";
 import { createCallFormat } from "./access/callFormat";
-import { createCallTurnGate } from "./access/callTurnGate";
 import {
   ACTIONABLE_CHANGE_NOT_KEPT,
   askedChangeApplies,
@@ -729,8 +728,6 @@ export function createAgentAccess(
     withNotShared,
   } = callFormatMod;
 
-  const takeTurn = createCallTurnGate();
-
   async function call<T>(
     tool: AgentToolName,
     summary: string,
@@ -741,10 +738,6 @@ export function createAgentAccess(
     silentPreload?: SilentPreloadState<T>,
     skipBeforeToolCall = false,
   ): Promise<T> {
-    if (!silentPreload) {
-      if (grant?.kind === "check" && grant.stopped?.()) throw stoppedCall();
-      await takeTurn();
-    }
     if (
       conversationFiles &&
       !skipBeforeToolCall &&

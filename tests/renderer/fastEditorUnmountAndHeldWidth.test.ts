@@ -200,4 +200,113 @@ describe("useMountedTurns progressive older-turn mounting", () => {
     }
     expect(snapshots.at(-1)).toEqual(Array(12).fill(true));
   });
+
+  test("keeps previously mounted turns mounted when a conversation grows from 6 to 7 turns", async () => {
+    const { useMountedTurns } = await import(
+      "../../src/renderer/src/components/noteAsk/useMountedTurns"
+    );
+    const makeTurns = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `turn-${index + 1}`,
+        outcome: "landed",
+        checkDoc: null,
+      }));
+    const snapshots: Array<boolean[]> = [];
+
+    function Harness({ list }: { list: ReturnType<typeof makeTurns> }) {
+      const { isMounted } = useMountedTurns("conv-grow:mind-1", list as never, null);
+      snapshots.push(list.map((turn, index) => isMounted(turn as never, index)));
+      return createElement("div");
+    }
+
+    const six = makeTurns(6);
+    await act(() => {
+      root?.render(createElement(Harness, { list: six }));
+    });
+    expect(snapshots.at(-1)).toEqual(Array(6).fill(true));
+
+    const seven = makeTurns(7);
+    await act(() => {
+      root?.render(createElement(Harness, { list: seven }));
+    });
+    // None of the 6 turns already drawn in full may revert to static.
+    expect(snapshots.at(-1)).toEqual(Array(7).fill(true));
+  });
+
+  test("keeps a jumped-to old turn mounted after jumping to another old turn", async () => {
+    const { useMountedTurns } = await import(
+      "../../src/renderer/src/components/noteAsk/useMountedTurns"
+    );
+    const turns = Array.from({ length: 12 }, (_, index) => ({
+      id: `turn-${index + 1}`,
+      outcome: "landed",
+      checkDoc: null,
+    }));
+    const snapshots: Array<boolean[]> = [];
+
+    function Harness({ at }: { at: string | null }) {
+      const { isMounted } = useMountedTurns("conv-jump:mind-1", turns as never, at);
+      snapshots.push(turns.map((turn, index) => isMounted(turn as never, index)));
+      return createElement("div");
+    }
+
+    await act(() => {
+      root?.render(createElement(Harness, { at: "turn-2" }));
+    });
+    expect(snapshots.at(-1)?.[1]).toBe(true);
+
+    await act(() => {
+      root?.render(createElement(Harness, { at: "turn-5" }));
+    });
+    // Both turn-2 (mounted before) and turn-5 (jumped to now) remain mounted in full.
+    expect(snapshots.at(-1)?.[1]).toBe(true);
+    expect(snapshots.at(-1)?.[4]).toBe(true);
+  });
+});
+
+describe("StaticReply parsed rendering", () => {
+  test("renders Markdown and Citation tokens via replyBlocks without showing raw syntax or stripping ordinary slice text", async () => {
+    const { StaticReply } = await import("../../src/renderer/src/components/noteAsk/StaticReply");
+    const sample = [
+      "# Harbour Summary",
+      "",
+      "Output rose **4%** [cite:abcd1234] with unknown [cite:deadbeef] and slice `values[:30]` plus plain values[:30].",
+      "",
+      "| Metric | Value |",
+      "| --- | --- |",
+      "| North quay | 120 |",
+    ].join("\n");
+    const citations = [
+      {
+        token: "abcd1234",
+        citation: {
+          id: "cit-1",
+          documentId: "doc-1",
+          documentName: "Costs.md",
+          passageId: "p-1",
+          quote: "Output rose 4%",
+          location: { kind: "markdown", section: "Summary" },
+          contentHash: "h1",
+        },
+      },
+    ];
+
+    await act(() => {
+      root?.render(createElement(StaticReply, { text: sample, citations: citations as never }));
+    });
+
+    const replyEl = container?.querySelector('[data-testid="note-ask-reply"]');
+    expect(replyEl).not.toBeNull();
+    expect(replyEl?.querySelector("h1")?.textContent).toBe("Harbour Summary");
+    expect(replyEl?.querySelector("strong")?.textContent).toBe("4%");
+    expect(replyEl?.querySelector("table th")?.textContent).toBe("Metric");
+    expect(replyEl?.querySelector("table td")?.textContent).toBe("North quay");
+    expect(replyEl?.querySelector(".citation-marker")?.textContent).toBe("1");
+    const text = replyEl?.textContent ?? "";
+    expect(text).not.toContain("**");
+    expect(text).not.toContain("# Harbour");
+    expect(text).not.toContain("| Metric");
+    expect(text).not.toContain("[cite:");
+    expect(text).toContain("values[:30]");
+  });
 });

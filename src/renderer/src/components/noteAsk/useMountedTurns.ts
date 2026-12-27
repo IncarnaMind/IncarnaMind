@@ -1,4 +1,12 @@
-import { createContext, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { NoteTurn } from "../../../../core/api";
 import { versionsNow } from "../../../../shared/readAlike";
 import { useAppStore } from "../../store";
@@ -23,17 +31,8 @@ export function useConversationReplyContext(
     state.status.kind === "ready" ? state.documents : null,
   );
   const versions = useMemo(() => (documents === null ? null : versionsNow(documents)), [documents]);
-  const { isMounted, promote } = useMountedTurns(conversationKey, turns, at);
-  return useMemo(() => {
-    const deferredIds = new Set<string>();
-    if (turns) {
-      for (let index = 0; index < turns.length; index += 1) {
-        const turn = turns[index];
-        if (turn && !liveTurnIds.has(turn.id) && !isMounted(turn, index)) deferredIds.add(turn.id);
-      }
-    }
-    return { versions, deferredIds, promote };
-  }, [versions, turns, liveTurnIds, isMounted, promote]);
+  const { deferredIds, promote } = useMountedTurns(conversationKey, turns, at, liveTurnIds);
+  return useMemo(() => ({ versions, deferredIds, promote }), [versions, deferredIds, promote]);
 }
 
 /** Conversations up to this length mount every turn's editor on frame 0 with no deferral. */
@@ -42,6 +41,8 @@ const IMMEDIATE_CONVERSATION_LIMIT = 6;
 const IMMEDIATE_NEWEST_TURNS = 4;
 /** Older turns promoted per idle slice so scrolling up or switching tabs never freezes a frame. */
 const IDLE_BATCH_SIZE = 2;
+
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 const scheduleIdle = (run: () => void): (() => void) => {
   const win = typeof window !== "undefined" ? window : null;
@@ -55,35 +56,81 @@ const scheduleIdle = (run: () => void): (() => void) => {
   return () => clearTimeout(timer);
 };
 
+const isImmediateTurn = (
+  turn: NoteTurn,
+  index: number,
+  total: number,
+  at: string | null,
+  liveTurnIds: ReadonlySet<string>,
+): boolean =>
+  total <= IMMEDIATE_CONVERSATION_LIMIT ||
+  index >= total - IMMEDIATE_NEWEST_TURNS ||
+  turn.id === at ||
+  liveTurnIds.has(turn.id) ||
+  turn.outcome === "working" ||
+  (turn.checkDoc !== null && turn.checkDoc.byteLength > 0);
+
 /**
  * Decides which conversation turns have their full TipTap `<Reply>` editor mounted now.
- * Newest turns, any jumped-to (`at`), active (`working`), or checked (`checkDoc`) turn mount on
- * frame 0; older turns show their full plain text immediately and upgrade in small idle batches.
+ * Newest turns, any jumped-to (`at`), active (`working`), live-trail, or checked (`checkDoc`) turn
+ * mount on frame 0; older turns render through `StaticReply` and upgrade in small idle batches.
+ * Any turn mounted in full stays mounted in full for the lifetime of this conversation view.
  */
 export function useMountedTurns(
   conversationKey: string,
   turns: readonly NoteTurn[] | null,
   at: string | null,
-): { isMounted: (turn: NoteTurn, index: number) => boolean; promote: (turnId: string) => void } {
+  liveTurnIds: ReadonlySet<string> = EMPTY_IDS,
+): {
+  deferredIds: ReadonlySet<string>;
+  isMounted: (turn: NoteTurn, index: number) => boolean;
+  promote: (turnId: string) => void;
+} {
   const [promoted, setPromoted] = useState<{ key: string; ids: ReadonlySet<string> }>(() => ({
     key: conversationKey,
     ids: new Set(),
   }));
+  const everMountedRef = useRef<{ key: string; ids: Set<string> }>({
+    key: conversationKey,
+    ids: new Set(),
+  });
+  if (everMountedRef.current.key !== conversationKey) {
+    everMountedRef.current = { key: conversationKey, ids: new Set() };
+  }
 
   const promotedIds = promoted.key === conversationKey ? promoted.ids : null;
 
-  const isImmediate = useCallback(
-    (turn: NoteTurn, index: number, total: number): boolean =>
-      total <= IMMEDIATE_CONVERSATION_LIMIT ||
-      index >= total - IMMEDIATE_NEWEST_TURNS ||
-      turn.id === at ||
-      turn.outcome === "working" ||
-      (turn.checkDoc !== null && turn.checkDoc.byteLength > 0),
-    [at],
-  );
+  const { deferredIds, mountedNow } = useMemo(() => {
+    const deferred = new Set<string>();
+    const mounted: string[] = [];
+    if (turns) {
+      const remembered =
+        everMountedRef.current.key === conversationKey ? everMountedRef.current.ids : null;
+      for (let index = 0; index < turns.length; index += 1) {
+        const turn = turns[index];
+        if (!turn) continue;
+        if (
+          remembered?.has(turn.id) ||
+          promotedIds?.has(turn.id) ||
+          isImmediateTurn(turn, index, turns.length, at, liveTurnIds)
+        ) {
+          mounted.push(turn.id);
+        } else {
+          deferred.add(turn.id);
+        }
+      }
+    }
+    return { deferredIds: deferred, mountedNow: mounted };
+  }, [conversationKey, turns, at, liveTurnIds, promotedIds]);
+
+  useLayoutEffect(() => {
+    const remembered = everMountedRef.current.ids;
+    for (const id of mountedNow) remembered.add(id);
+  }, [mountedNow]);
 
   const promote = useCallback(
     (turnId: string) => {
+      everMountedRef.current.ids.add(turnId);
       setPromoted((prev) => {
         const base = prev.key === conversationKey ? prev.ids : new Set<string>();
         if (base.has(turnId)) return prev;
@@ -95,34 +142,28 @@ export function useMountedTurns(
     [conversationKey],
   );
 
-  const total = turns?.length ?? 0;
-
   useEffect(() => {
-    if (!turns || turns.length <= IMMEDIATE_CONVERSATION_LIMIT) return;
+    if (!turns || deferredIds.size === 0) return;
     const remaining: string[] = [];
-    for (let index = 0; index < turns.length; index += 1) {
-      const turn = turns[index];
-      if (!turn) continue;
-      if (!isImmediate(turn, index, turns.length) && !promotedIds?.has(turn.id)) {
-        remaining.push(turn.id);
-      }
+    for (const turn of turns) {
+      if (deferredIds.has(turn.id)) remaining.push(turn.id);
     }
     if (remaining.length === 0) return;
     const batch = remaining.slice(-IDLE_BATCH_SIZE);
     return scheduleIdle(() => {
+      for (const id of batch) everMountedRef.current.ids.add(id);
       setPromoted((prev) => {
         const next = new Set(prev.key === conversationKey ? prev.ids : []);
         for (const id of batch) next.add(id);
         return { key: conversationKey, ids: next };
       });
     });
-  }, [conversationKey, turns, isImmediate, promotedIds]);
+  }, [conversationKey, turns, deferredIds]);
 
   const isMounted = useCallback(
-    (turn: NoteTurn, index: number): boolean =>
-      isImmediate(turn, index, total) || (promotedIds?.has(turn.id) ?? false),
-    [isImmediate, total, promotedIds],
+    (turn: NoteTurn, _index: number): boolean => !deferredIds.has(turn.id),
+    [deferredIds],
   );
 
-  return { isMounted, promote };
+  return { deferredIds, isMounted, promote };
 }
