@@ -113,6 +113,7 @@ export function buildSiteNotesDocx(): Buffer {
       paragraph(
         "Pier 2 north face showed hairline shrinkage cracks under 0.2 mm width during the September 18 inspection.",
       ),
+      paragraph("Field readings were verified with a calibrated digital dial gauge."),
       paragraph(picture("rIdImg1", "Pier 2 north face crack inspection photo")),
     ].join(""),
     media: {
@@ -130,7 +131,50 @@ const TOTAL_SETTLEMENT_WORKING = {
   figure: "24.0 mm",
 };
 
-/** Scripted check verdicts for Step 4 (three planted mistakes + calculated settlement total). */
+const SHARED_SUPPORTED_TRUTH = [
+  {
+    match: "totals 24.0 mm",
+    verdict: "supported",
+    working: TOTAL_SETTLEMENT_WORKING,
+  },
+  {
+    match: "Wind load factor under Clause 8.2.3 is 1.40.",
+    verdict: "supported",
+    sourceQuote: "Wind load | 1.40 | Clause 8.2.3",
+  },
+  {
+    match: "11.4",
+    verdict: "supported",
+    sourceQuote: "11.4",
+  },
+  {
+    match: "12.6",
+    verdict: "supported",
+    sourceQuote: "12.6",
+  },
+  {
+    match: "Borehole BH-04",
+    verdict: "supported",
+    sourceQuote: "Borehole BH-04",
+  },
+  {
+    match: "Borehole BH-05",
+    verdict: "supported",
+    sourceQuote: "Borehole BH-05",
+  },
+  {
+    match: "1.35",
+    verdict: "supported",
+    sourceQuote: "Dead load | 1.35 | Clause 8.2.1",
+  },
+  {
+    match: "1.40",
+    verdict: "supported",
+    sourceQuote: "Wind load | 1.40 | Clause 8.2.3",
+  },
+];
+
+/** Scripted check verdicts for Step 4 (three planted mistakes + supported tables/working). */
 export const ENGINEER_INITIAL_CHECK_TRUTH = [
   {
     match: "450 MPa",
@@ -152,16 +196,7 @@ export const ENGINEER_INITIAL_CHECK_TRUTH = [
     explanation: "Riprap armour thickness is in Section 9.4, not Section 8.1.",
     change: { replace: "Section 8.1", with: "Section 9.4" },
   },
-  {
-    match: "totals 24.0 mm",
-    verdict: "supported",
-    working: TOTAL_SETTLEMENT_WORKING,
-  },
-  {
-    match: "Wind load factor under Clause 8.2.3 is 1.40.",
-    verdict: "supported",
-    sourceQuote: "Wind load | 1.40 | Clause 8.2.3",
-  },
+  ...SHARED_SUPPORTED_TRUTH,
 ];
 
 /** Scripted check verdicts for Step 5 after all three planted mistakes are fixed. */
@@ -182,9 +217,5 @@ export const ENGINEER_RECHECK_TRUTH = [
     verdict: "supported",
     sourceQuote: "11.4",
   },
-  {
-    match: "totals 24.0 mm",
-    verdict: "supported",
-    working: TOTAL_SETTLEMENT_WORKING,
-  },
+  ...SHARED_SUPPORTED_TRUTH,
 ];

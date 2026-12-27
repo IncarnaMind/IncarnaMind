@@ -152,18 +152,18 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         await running.window.keyboard.press("Enter");
 
         // Table caption + hand-typed table of settlement readings, charted underneath.
-        await running.window.keyboard.insertText("Table 1. Pier Settlement Readings");
+        await running.window.keyboard.insertText("Table 1 — Pier Settlement Readings");
         await running.window.keyboard.press("Enter");
         const settlementTable = await insertTableInUi(running.window, editor, [
-          "Pier",
+          "Location",
           "Settlement (mm)",
-          "Date",
-          "BH-04",
+          "Status",
+          "Borehole BH-04",
           "11.4",
-          "2026-09-14",
-          "BH-05",
+          "Pass",
+          "Borehole BH-05",
           "12.6",
-          "2026-09-16",
+          "Pass",
         ]);
         await pointAndClick(running.window, settlementTable.locator("td").first());
         await pointAndClick(running.window, settlementTable.locator("td").first(), {
@@ -235,8 +235,6 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         const editor = note.getByTestId("mind-editor");
         await pointAndClick(running.window, editor.locator(":scope > p").last());
         await running.window.keyboard.type("## 2. Load Factor Summary");
-        await running.window.keyboard.press("Enter");
-        await running.window.keyboard.insertText("Section 2 placeholder.");
 
         await writeOwnAiScenario(scenarioDir, {
           mode: "propose-existing",
@@ -253,11 +251,11 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
           ],
         });
 
-        const placeholder = editor
-          .locator(":scope > p")
-          .filter({ hasText: "Section 2 placeholder." })
+        const sectionHeading = editor
+          .locator(":scope > h2")
+          .filter({ hasText: "Load Factor Summary" })
           .first();
-        await slideSelect(running.window, placeholder, "placeholder");
+        await slideSelect(running.window, sectionHeading, "Summary");
         const askInput = running.window.getByTestId("note-ask-input");
         await pointAndClick(running.window, askInput);
         await running.window.keyboard.insertText(
@@ -449,7 +447,7 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         // Calculated figure value and caption.
         expect(docText).toContain("24.0 mm");
         expect(docXml).toContain('<w:pStyle w:val="Caption"/>');
-        expect(docText).toContain("Table 1. Pier Settlement Readings");
+        expect(docText).toContain("Table 1 — Pier Settlement Readings");
         // Footnote and Citations in word/footnotes.xml.
         expect(footnotesXml).toContain(FOOTNOTE_TEXT);
         expect(footnotesXml).toContain(SPEC_NAME);
