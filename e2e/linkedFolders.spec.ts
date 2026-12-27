@@ -483,7 +483,9 @@ test("two files with one name show where each is, and a Linked folder's row show
 
   await window.keyboard.press("ControlOrMeta+k");
   await window.getByTestId("palette-search").fill("Annual-Report");
-  const found = window.getByTestId("palette").getByTestId("palette-item");
+  const found = window.locator(
+    '[data-testid="palette"] [data-testid="palette-item"][data-key^="document:"]',
+  );
   await expect(found.filter({ hasText: "Annual-Report · 2025" })).toHaveCount(1);
   await expect(found.filter({ hasText: "Annual-Report · 2026" })).toHaveCount(1);
   await pointAndClick(
