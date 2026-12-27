@@ -30,6 +30,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { wholeMind } from "../helpers/editing";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { judgesNothing, scriptedModel, scriptedModels } from "../helpers/models";
@@ -965,6 +966,100 @@ describe("Use as a source and first-line names follow kept-inside Folders", () =
       const historyTitles = history.map((item) => item.title);
       expect(historyTitles).toContain("Prefix SecretAlphaDoc");
       expect(historyTitles).toContain("712,345");
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=an Edit-with-AI reply in keepsLeftOut form that rightly omits an unchanged paragraph holding a withheld item's marker is accepted while keeping that paragraph intact, whereas rewriting that paragraph without its marker or omitting it when left-out paragraphs would be removed is still refused as not-placed; fails_when=a valid keepsLeftOut partial reply is refused as not-placed or a dropped withheld marker is accepted.
+  test("Edit with AI accepts keepsLeftOut replies that omit an unchanged paragraph holding a withheld marker, and still refuses when it would be changed or removed", async () => {
+    let nextReply = "";
+    const models = scriptedModels(scriptedModel(() => ({ text: nextReply })));
+    const dataDir = await createTempDataFolder();
+    const sourcesDir = await createSourceFolder();
+    const core = startCore(dataDir, { createChatModel: models.createChatModel });
+    try {
+      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      const wallA = await core.createLibraryGroup({ name: "VaultAlphaName", description: "" });
+      const openFolder = await core.createLibraryGroup({
+        name: "OpenHarborFolder",
+        description: "",
+      });
+      const pathA = await writeSourceFile(
+        sourcesDir,
+        "SecretAlphaDoc.md",
+        "# Alpha\n\nSecretAlphaText value 712345 on file.\n",
+      );
+      const [docA] = (await addAndProcess(core, [pathA])) as [Document];
+      await core.assignDocumentGroup(docA.id, wallA.id);
+
+      const note = await core.createMind({ title: "Edit Note", folderId: openFolder.id });
+      const p1Id = randomUUID();
+      const p2Id = randomUUID();
+      const client = await connectToMind(core, note.id);
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: p1Id },
+          content: [txt("First open paragraph to polish.")],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: p2Id },
+          content: [txt("Second paragraph references "), chip(docA), txt(".")],
+        },
+      ]);
+      await client.settled();
+
+      await core.updateLibraryGroup(wallA.id, {
+        name: wallA.name,
+        description: "",
+        keepInside: true,
+      });
+
+      // 1. keepsLeftOut (instruction with requestId): reply updates ¶1 and rightly omits unchanged ¶2 ([=1]).
+      nextReply = "¶1 First open paragraph, polished.";
+      const kept = await core.editWithAi({
+        ...wholeMind(client, note.id, "Polish the first paragraph."),
+        requestId: randomUUID(),
+      });
+      expect(kept.kind).toBe("proposed");
+      const textAfterKeep = client.blocks.toString();
+      expect(textAfterKeep).toContain(", polished");
+      expect(textAfterKeep).toContain("Second paragraph references");
+      expect(textAfterKeep).toContain(docA.id);
+
+      // Reset to clean state for refusal checks.
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: p1Id },
+          content: [txt("First open paragraph to polish.")],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: p2Id },
+          content: [txt("Second paragraph references "), chip(docA), txt(".")],
+        },
+      ]);
+      await client.settled();
+
+      // 2. keepsLeftOut: reply rewrites ¶2 and drops [=1] -> must still be refused as not-placed.
+      nextReply = "¶1 First open paragraph, polished.\n¶2 Second paragraph rewritten without chip.";
+      const droppedInChanged = await core.editWithAi({
+        ...wholeMind(client, note.id, "Rewrite both paragraphs."),
+        requestId: randomUUID(),
+      });
+      expect(droppedInChanged.kind).toBe("not-placed");
+
+      // 3. Non-keepsLeftOut (improve, leftOut: "remove"): reply omits ¶2 (which would remove ¶2) -> refused as not-placed.
+      nextReply = "First open paragraph, polished.";
+      const omittedWouldRemove = await core.editWithAi({
+        ...wholeMind(client, note.id, ""),
+        action: "improve",
+        requestId: randomUUID(),
+      });
+      expect(omittedWouldRemove.kind).toBe("not-placed");
     } finally {
       core.close();
     }

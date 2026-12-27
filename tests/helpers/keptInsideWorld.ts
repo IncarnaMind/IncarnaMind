@@ -17,6 +17,7 @@ import {
   COMPARISON_TABLE_NODE,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   MIND_COMMENTS_FIELD,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
@@ -35,7 +36,7 @@ type Random = ReturnType<typeof random>;
 
 export type DocKey = "a1" | "a2" | "b1" | "b2" | "open" | "open2" | "unfiled";
 export type FolderKey = "wallA" | "wallB" | "openFolder";
-export type NoteKey = "noteA" | "noteB" | "noteOpen" | "noteUnfiled";
+export type NoteKey = "noteA" | "noteB" | "noteOpen" | "noteUnfiled" | "notePlainOpen";
 
 export interface TrackedFolder {
   key: FolderKey;
@@ -83,6 +84,8 @@ export interface TrackedNote {
   chipParagraphId: string;
   figureParagraphId: string;
   footnoteParagraphId: string;
+  leftOutParagraphId: string;
+  leftOutPhrase: string;
   chartBlockId: string;
   analysisTableId: string;
   analysisCellParagraphId: string;
@@ -108,7 +111,8 @@ export interface ForbiddenSecret {
     | "analysis-num"
     | "analysis-col"
     | "calc-num"
-    | "wb-text";
+    | "wb-text"
+    | "left-out";
   source: string;
 }
 
@@ -255,7 +259,7 @@ export class KeptInsideWorld {
    */
   forbiddenFor(
     note: TrackedNote,
-    { includeCalcNum = true, includeFolderName = true } = {},
+    { includeCalcNum = true, includeFolderName = true, includeLeftOut = false } = {},
   ): ForbiddenSecret[] {
     const noteWall = this.wallOfNote(note);
     const anyOutsideWall = this.hasWallOutside(note);
@@ -266,6 +270,10 @@ export class KeptInsideWorld {
       seen.add(token);
       out.push({ token, kind, source });
     };
+
+    if (includeLeftOut && note.leftOutPhrase) {
+      add(note.leftOutPhrase, "left-out", note.key);
+    }
 
     if (includeFolderName) {
       for (const folder of this.folders.values()) {
@@ -454,13 +462,16 @@ export class KeptInsideWorld {
       });
     }
 
-    // Build all 4 Notes BEFORE turning the walls on, so they hold real cross-wall artifacts.
-    const noteSpecs: { key: NoteKey; title: string; folder: FolderKey | null }[] = [
-      { key: "noteA", title: "Note Alpha", folder: "wallA" },
-      { key: "noteB", title: "Note Beta", folder: "wallB" },
-      { key: "noteOpen", title: "Note Open", folder: "openFolder" },
-      { key: "noteUnfiled", title: "Note Loose", folder: null },
-    ];
+    // Build all 5 Notes BEFORE turning the walls on, so the first 4 hold cross-wall artifacts
+    // and notePlainOpen has no kept-inside items at all (testing left-out text with and without walls).
+    const noteSpecs: { key: NoteKey; title: string; folder: FolderKey | null; plain?: boolean }[] =
+      [
+        { key: "noteA", title: "Note Alpha", folder: "wallA" },
+        { key: "noteB", title: "Note Beta", folder: "wallB" },
+        { key: "noteOpen", title: "Note Open", folder: "openFolder" },
+        { key: "noteUnfiled", title: "Note Loose", folder: null },
+        { key: "notePlainOpen", title: "Note Plain Open", folder: "openFolder", plain: true },
+      ];
     for (const spec of noteSpecs) {
       const folderId = spec.folder ? (this.folders.get(spec.folder)?.id ?? null) : null;
       const mind = await this.core.createMind({
@@ -479,14 +490,18 @@ export class KeptInsideWorld {
         chipParagraphId: "",
         figureParagraphId: "",
         footnoteParagraphId: "",
+        leftOutParagraphId: "",
+        leftOutPhrase: `LEFTOUT${spec.key.toUpperCase()}S${s}PRIVATE`,
         chartBlockId: "",
         analysisTableId: "",
         analysisCellParagraphId: "",
       });
     }
 
-    for (const note of this.notes.values()) {
-      await this.populateNote(note);
+    for (const spec of noteSpecs) {
+      const note = this.notes.get(spec.key) as TrackedNote;
+      if (spec.plain) await this.populatePlainOpenNote(note);
+      else await this.populateNote(note);
     }
 
     // Now switch both walls on!
@@ -506,6 +521,29 @@ export class KeptInsideWorld {
     for (const doc of this.docs.values()) {
       doc.lastWallId = this.wallOfFolder(doc.folderId);
     }
+  }
+
+  private async populatePlainOpenNote(note: TrackedNote): Promise<void> {
+    const open = this.docs.get("open") as TrackedDoc;
+    const quoteO = `Record ${open.textSecrets[0]} reports ${open.quoteNums[0]} units on schedule.`;
+    const openPara = paragraph(text("Reviewing quarterly units on schedule for delivery and"));
+    const citedOpenPara = paragraph(text("Plain open statement confirmed in review."), {
+      type: CITATION_NODE,
+      attrs: citationAttrs(open, quoteO),
+    });
+    const leftOutPara: JSONContent = {
+      type: "paragraph",
+      attrs: { id: randomUUID(), [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+      content: [
+        text(`Switched-off first sentence. Sibling remark ${note.leftOutPhrase} stays private.`),
+      ],
+    };
+    note.openParagraphId = String(openPara.attrs?.id ?? "");
+    note.firstParagraphId = String(citedOpenPara.attrs?.id ?? "");
+    note.leftOutParagraphId = String(leftOutPara.attrs?.id ?? "");
+    const client = await connectToMind(this.core, note.id);
+    writeMind(client, [citedOpenPara, openPara, leftOutPara]);
+    await client.settled();
   }
 
   private async populateNote(note: TrackedNote): Promise<void> {
@@ -712,15 +750,24 @@ export class KeptInsideWorld {
         ],
       },
     );
+    const leftOutPara: JSONContent = {
+      type: "paragraph",
+      attrs: { id: randomUUID(), [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+      content: [
+        text(`Switched-off first sentence. Sibling remark ${note.leftOutPhrase} stays private.`),
+      ],
+    };
     note.chipParagraphId = String(chipPara.attrs?.id ?? "");
     note.figureParagraphId = String(figurePara.attrs?.id ?? "");
     note.footnoteParagraphId = String(footnotePara.attrs?.id ?? "");
+    note.leftOutParagraphId = String(leftOutPara.attrs?.id ?? "");
     note.chartBlockId = chartBlockId;
     note.analysisTableId = analysisTableId;
     note.analysisCellParagraphId = String(analysisCellPara.attrs?.id ?? "");
     const blocks: JSONContent[] = [
       firstPara,
       openPara,
+      leftOutPara,
       paragraph(
         text("Second statement confirmed in review.", [
           checkMark(`chk-b-${note.key}`, b1, "Second statement confirmed in review.", quoteB),

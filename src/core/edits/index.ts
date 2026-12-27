@@ -865,6 +865,15 @@ export function createEdits(options: EditsOptions) {
       (stream ? stream.extent().mapped && !holdsBack(stream) : false);
     /** What it wrote holds a Citation, footnote or figure its reply didn't place (#2424). */
     let unplaced: Unplaced | null = null;
+    /** Final reply once read; checked against withheld markers on changed/removed paragraphs. */
+    let finalReply = "";
+    const missingWithheld = (): boolean => {
+      if (!stream || !selection.withheld?.length || finalReply === "") return false;
+      const omitted = stream.omittedMarkers();
+      return selection.withheld.some(
+        ({ marker }) => finalReply.split(marker).length !== (omitted.has(marker) ? 1 : 2),
+      );
+    };
     /** What the copy holds of the reply, as the one check reads it. */
     const report = (): WriteReport => {
       unplaced = stream
@@ -872,7 +881,7 @@ export function createEdits(options: EditsOptions) {
         : asItWas && unplacedSince(asItWas, blocks, request, new Map());
       return {
         ...stream?.written(),
-        ...(unplaced && { notPlaced: true }),
+        ...((unplaced || missingWithheld()) && { notPlaced: true }),
         ...(holdsMark &&
           takesMissingNumber(placesBefore, paragraphPlaces(blocks, request), {
             removesOnly: ask.removesOnly === true,
@@ -978,14 +987,7 @@ export function createEdits(options: EditsOptions) {
       return ended(failedEdit(failure));
     }
     const reply = readEditReply(raw, passage);
-    if (
-      !explain &&
-      reply !== "" &&
-      selection.withheld?.some(({ marker }) => reply.split(marker).length !== 2)
-    ) {
-      change.takeBack();
-      return ended({ kind: "not-placed" });
-    }
+    finalReply = reply;
     // A tag that may be the User's typed one or the model's mark: read either way, it may take their words (#2333).
     const unclear = explain ? [] : unclearTypedTags(reply, passage);
     if (unclear.length > 0) {

@@ -12,6 +12,7 @@ import {
   ALL_SHARED_ID,
   CITATION_NODE,
   DOCUMENT_CHIP_NODE,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   type NoteTurnEvent,
   type SearchScope,
 } from "../../src/core/api";
@@ -289,8 +290,23 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
       activeMemoHeading = headingSecret;
       activeMemoQuote = line;
       const folderId = world.folders.get(folderKey)?.id ?? null;
+      let memoMindId: string | undefined;
+      const memoLeftOutPhrase = `LEFTOUTMEMOS${seed}PRIVATE`;
+      if (folderKey === "openFolder") {
+        const preMind = await core.createMind({ ...(folderId ? { folderId } : {}) });
+        const preClient = await connectToMind(core, preMind.id);
+        writeMind(preClient, [
+          {
+            type: "paragraph",
+            attrs: { id: randomUUID(), [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+            content: [{ type: "text", text: `Private switched-off note ${memoLeftOutPhrase}.` }],
+          },
+        ]);
+        await preClient.settled();
+        memoMindId = preMind.id;
+      }
       modelPayloads.length = 0;
-      const memo = await core.recordMemo({ folderId });
+      const memo = await core.recordMemo(memoMindId ? { mindId: memoMindId } : { folderId });
       hear(2000, "microphone");
       hear(1000, null);
       await until(core, memo.id, (t) => t.lines >= 1);
@@ -310,7 +326,10 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
       }
       if (folderKey === "openFolder") {
         const noteOpen = world.notes.get("noteOpen") as TrackedNote;
-        const forbidden = world.forbiddenFor(noteOpen);
+        const forbidden = [
+          ...world.forbiddenFor(noteOpen),
+          { token: memoLeftOutPhrase, kind: "left-out" as const, source: "voiceMemoOpen" },
+        ];
         for (const f of forbidden) {
           const joined = modelPayloads.join("\n---\n");
           if (joined.includes(f.token)) {
@@ -450,6 +469,8 @@ export async function walkKeptInside(seed: number): Promise<KeptInsideWalkResult
 
     const initialOutside = world.notes.get("noteOpen") as TrackedNote;
     await runWaysOut(ctx, "initial", initialOutside, { full: true, includeReverse: true });
+    const plainOpen = world.notes.get("notePlainOpen") as TrackedNote;
+    await runWaysOut(ctx, "initial-plain-open", plainOpen, { full: true, includeReverse: false });
     const noteB = world.notes.get("noteB") as TrackedNote;
     await runWaysOut(ctx, "initial-wallB", noteB, { full: false, includeReverse: false });
 

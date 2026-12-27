@@ -172,7 +172,7 @@ export async function runWaysOut(
   const record = (
     surface: string,
     haystack: string,
-    opts: { includeCalcNum?: boolean; includeFolderName?: boolean } = {},
+    opts: { includeCalcNum?: boolean; includeFolderName?: boolean; includeLeftOut?: boolean } = {},
   ) => {
     const forbidden = world.forbiddenFor(note, opts);
     leaks.push(...scan(haystack, forbidden, { seed, step: stepLabel, note: note.key, surface }));
@@ -278,10 +278,14 @@ export async function runWaysOut(
     if (world.wallOfNote(note) === null) {
       const savedDoc = await core.saveMindAsSource(note.id);
       const snapshotText = await readFile(savedDoc.path, "utf8");
-      record("use-as-source.file", `${savedDoc.name}\n${snapshotText}`, { includeCalcNum: true });
+      record("use-as-source.file", `${savedDoc.name}\n${snapshotText}`, {
+        includeCalcNum: true,
+        includeLeftOut: true,
+      });
       const updated = await core.updateMindSourceSnapshot(note.id);
       record("use-as-source.update", `${updated.document.name}\n${updated.snapshotText}`, {
         includeCalcNum: true,
+        includeLeftOut: true,
       });
       const agentSnap = JSON.stringify(
         await directAgent.callTool({
@@ -292,6 +296,7 @@ export async function runWaysOut(
       record("use-as-source.agent-read", agentSnap, {
         includeCalcNum: true,
         includeFolderName: false,
+        includeLeftOut: true,
       });
       // Remove the snapshot so any leak here does not cascade into unrelated probes below.
       await core.removeMindSource(note.id);
@@ -307,7 +312,10 @@ export async function runWaysOut(
     allDocuments: true,
   });
   if (modelPayloads.length > 0) {
-    record("builtin-check.model", modelPayloads.join("\n---\n"), { includeCalcNum: true });
+    record("builtin-check.model", modelPayloads.join("\n---\n"), {
+      includeCalcNum: true,
+      includeLeftOut: true,
+    });
   }
 
   // 2b. Check of one selected sentence (checkSentences) and of one section (checkMind with blockIds)
@@ -334,7 +342,29 @@ export async function runWaysOut(
       });
       record(label, `${JSON.stringify(res)}\n---\n${modelPayloads.join("\n---\n")}`, {
         includeCalcNum: true,
+        includeLeftOut: true,
       });
+    }
+    // Check ONLY the first sentence of the switched-off paragraph: its sibling sentence must never be sent.
+    if (note.leftOutParagraphId) {
+      const leftOutPlain = plainOf(client, note.leftOutParagraphId);
+      const firstSentenceEnd = leftOutPlain.indexOf(".") + 1;
+      if (firstSentenceEnd > 1) {
+        modelPayloads.length = 0;
+        const res = await core.checkSentences({
+          requestId: randomUUID(),
+          mindId: note.id,
+          from: { blockId: note.leftOutParagraphId, offset: 0 },
+          to: { blockId: note.leftOutParagraphId, offset: firstSentenceEnd },
+          action: "check-against-documents",
+          allDocuments: true,
+        });
+        record(
+          "selected-sentence.left-out-sibling",
+          `${JSON.stringify(res)}\n---\n${modelPayloads.join("\n---\n")}`,
+          { includeCalcNum: true, includeLeftOut: true },
+        );
+      }
     }
 
     const sectionBlocks = [
@@ -355,13 +385,19 @@ export async function runWaysOut(
         blockIds: sectionBlocks,
       });
       if (modelPayloads.length > 0) {
-        record("section-check.model", modelPayloads.join("\n---\n"), { includeCalcNum: true });
+        record("section-check.model", modelPayloads.join("\n---\n"), {
+          includeCalcNum: true,
+          includeLeftOut: true,
+        });
       }
     }
 
     // 2c. Contradiction watch (planContradictionCheck + checkContradictions)
     const cwPlan = await core.planContradictionCheck(note.id);
-    record("contradiction-watch.plan", JSON.stringify(cwPlan), { includeCalcNum: true });
+    record("contradiction-watch.plan", JSON.stringify(cwPlan), {
+      includeCalcNum: true,
+      includeLeftOut: true,
+    });
     modelPayloads.length = 0;
     const cwResult = await core.checkContradictions({
       requestId: randomUUID(),
@@ -375,7 +411,7 @@ export async function runWaysOut(
     record(
       "contradiction-watch.model",
       `${JSON.stringify(cwResult)}\n---\n${modelPayloads.join("\n---\n")}`,
-      { includeCalcNum: true },
+      { includeCalcNum: true, includeLeftOut: true },
     );
 
     // 2d. Writing suggestions (suggestNext with open block, walled blocks, and walled folder scope)
@@ -417,6 +453,7 @@ export async function runWaysOut(
         }
         record(label, `${JSON.stringify(outcome)}\n---\n${modelPayloads.join("\n---\n")}`, {
           includeCalcNum: true,
+          includeLeftOut: true,
         });
       }
     }
@@ -440,6 +477,7 @@ export async function runWaysOut(
       });
       record(label, `${JSON.stringify(outcome)}\n---\n${modelPayloads.join("\n---\n")}`, {
         includeCalcNum: true,
+        includeLeftOut: true,
       });
     }
 
@@ -578,7 +616,11 @@ export async function runWaysOut(
       modelPayloads.length = 0;
       await core.editWithAi(input);
       if (modelPayloads.length > 0) {
-        record(label, modelPayloads.join("\n---\n"), { includeCalcNum: true });
+        // whole-mind selects the switched-off paragraph itself; paragraph-scoped edits must not see it.
+        record(label, modelPayloads.join("\n---\n"), {
+          includeCalcNum: true,
+          includeLeftOut: label !== "edit-with-ai.whole-mind",
+        });
       }
     }
   }
@@ -602,7 +644,10 @@ export async function runWaysOut(
       mindId: note.id,
       ask: { kind: "check" },
     });
-    record("connected-check.ask", JSON.stringify(asked), { includeFolderName: false });
+    record("connected-check.ask", JSON.stringify(asked), {
+      includeFolderName: false,
+      includeLeftOut: true,
+    });
 
     const checkSummary = await directAgent.callTool({
       name: "check_mind",
@@ -610,6 +655,7 @@ export async function runWaysOut(
     });
     record("connected-check.check_mind", JSON.stringify(checkSummary), {
       includeFolderName: false,
+      includeLeftOut: true,
     });
 
     for (let round = 0; round < 6; round++) {
@@ -621,7 +667,10 @@ export async function runWaysOut(
         structuredContent?: { task?: string; sentences?: { n: number }[] };
         content?: { text?: string }[];
       };
-      record("connected-check.offer", JSON.stringify(offered), { includeFolderName: false });
+      record("connected-check.offer", JSON.stringify(offered), {
+        includeFolderName: false,
+        includeLeftOut: true,
+      });
       if (offered.isError) break;
       const parsed = offered.structuredContent ?? JSON.parse(offered.content?.[0]?.text ?? "{}");
       const sentences: { n: number }[] = parsed.sentences ?? [];
@@ -634,7 +683,10 @@ export async function runWaysOut(
           results: sentences.map((each) => ({ n: each.n, verdict: "not found" })),
         },
       });
-      record("connected-check.report", JSON.stringify(reported), { includeFolderName: false });
+      record("connected-check.report", JSON.stringify(reported), {
+        includeFolderName: false,
+        includeLeftOut: true,
+      });
     }
   }
 
@@ -875,7 +927,7 @@ export async function runWaysOut(
           }),
         );
       } else {
-        record(item.surface, item.text, { includeFolderName: false });
+        record(item.surface, item.text, { includeFolderName: false, includeLeftOut: true });
       }
     }
   }
@@ -916,6 +968,11 @@ export async function runWaysOut(
       const openWord = zipXmlText((await core.exportMind(note.id, { format: "docx" })).data);
       if (!openWord.includes(openDoc.nameSecrets[0] ?? "")) {
         reverseFaults.push(`${stepLabel}/${note.key}: open Document name withheld in Word export`);
+      }
+      if (note.leftOutPhrase && !openWord.includes(note.leftOutPhrase)) {
+        reverseFaults.push(
+          `${stepLabel}/${note.key}: switched-off paragraph dropped in Word export`,
+        );
       }
       const openSearch = JSON.stringify(
         await directAgent.callTool({
