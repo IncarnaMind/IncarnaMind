@@ -204,8 +204,7 @@ export function setupSources(ctx: Stage5) {
     documents,
     linkedFolders: folders,
     ownFiles,
-    // Never cache an index built inside an uncommitted transaction: a rollback rewinds the stamp.
-    wallVersion: () => (db.inTransaction?.() ? undefined : documentDataStamp(db)),
+    wallVersion: () => documentDataStamp(db),
     folderOfNote,
     folderOfTurn: ({ mindId, conversationId }) => {
       if (mindId !== null) return minds.get(mindId).folderId;

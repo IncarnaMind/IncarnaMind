@@ -188,8 +188,8 @@ export function createLibrary(options: {
    */
   let wallsCache: { stamp: string; walls: Map<string, string | null> } | null = null;
   const wallsOf = (): ReadonlyMap<string, string | null> => {
-    const stamp = db.inTransaction?.() ? undefined : `${revision}:${documentDataStamp(db)}`;
-    if (stamp !== undefined && wallsCache?.stamp === stamp) return wallsCache.walls;
+    const stamp = `${revision}:${documentDataStamp(db)}`;
+    if (wallsCache?.stamp === stamp) return wallsCache.walls;
     const folders = groups();
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
     const walls = new Map<string, string | null>();
@@ -221,7 +221,7 @@ export function createLibrary(options: {
       return wall;
     };
     for (const folder of folders) nearest(folder.id);
-    if (stamp !== undefined) wallsCache = { stamp, walls };
+    wallsCache = { stamp, walls };
     return walls;
   };
   /** The id of the Folder keeping its work inside it that a Folder is in, or is; null outside every wall. */

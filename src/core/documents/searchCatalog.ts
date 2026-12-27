@@ -140,7 +140,7 @@ export function documentDataStamp(db: Database): string {
   const dv = Number(
     db.get<{ data_version: number | bigint }>("PRAGMA data_version")?.data_version ?? 0,
   );
-  return `${v}:${dv}`;
+  return `${v}:${dv}:${db.rollbacks?.() ?? 0}`;
 }
 
 /** Combined document-data and lending versions in one SQLite read for `reachVersion`. */
@@ -152,7 +152,10 @@ export function reachStamps(db: Database): { docStamp: string; lendVersion: numb
   const dv = Number(
     db.get<{ data_version: number | bigint }>("PRAGMA data_version")?.data_version ?? 0,
   );
-  return { docStamp: `${Number(row?.v ?? 0)}:${dv}`, lendVersion: Number(row?.lv ?? 0) };
+  return {
+    docStamp: `${Number(row?.v ?? 0)}:${dv}:${db.rollbacks?.() ?? 0}`,
+    lendVersion: Number(row?.lv ?? 0),
+  };
 }
 
 /** Cached `hasLegacyOwn(db)` invalidated automatically by `documentDataStamp`. */

@@ -42,8 +42,7 @@ const EMPTY_SNAPSHOT: WallSnapshot = {
 
 /**
  * Single-stamp index of every Document behind a kept-inside Folder: built once per `wallVersion`
- * (and rebuilt on every call when `wallVersion` is omitted or returns `undefined`, e.g. inside an
- * uncommitted transaction or in unit tests without a database stamp).
+ * (and rebuilt on every call when `wallVersion` is omitted or returns `undefined`).
  */
 export function createWallIndex(
   options: Pick<WorkWallOptions, "library" | "ownFiles" | "folderOfNote" | "wallVersion">,

@@ -84,11 +84,13 @@ export function openNodeSqlite(file: string): Database {
     return statement;
   };
   let transactionDepth = 0;
+  let rollbackCount = 0;
   let inBackground = false;
   /** A background write was refused as another program holds the database, and none was taken since. */
   let held = false;
   const waitFor = (ms: number) => db.exec(`PRAGMA busy_timeout = ${ms}`);
-  const failed = (error: unknown): unknown => {
+  const failed = (error: unknown, wasInTransaction = false): unknown => {
+    if (wasInTransaction && !db.isTransaction) rollbackCount++;
     if (inBackground && !held && heldByAnotherProcess(error)) {
       held = true;
       waitFor(0);
@@ -98,41 +100,48 @@ export function openNodeSqlite(file: string): Database {
 
   return {
     exec(sql) {
+      const wasInTransaction = db.isTransaction;
       try {
         db.exec(sql);
+        if (/\bROLLBACK\b/i.test(sql)) rollbackCount++;
       } catch (error) {
-        throw failed(error);
+        throw failed(error, wasInTransaction);
       }
     },
     run(sql, params: readonly SqlValue[] = []) {
+      const wasInTransaction = db.isTransaction;
       try {
         prepare(sql, writes).run(...params);
+        if (/\bROLLBACK\b/i.test(sql)) rollbackCount++;
         held = false;
       } catch (error) {
-        throw failed(error);
+        throw failed(error, wasInTransaction);
       }
     },
     get<Row>(sql: string, params: readonly SqlValue[] = []) {
+      const wasInTransaction = db.isTransaction;
       try {
         return prepare(sql, reads).get(...params) as Row | undefined;
       } catch (error) {
-        throw failed(error);
+        throw failed(error, wasInTransaction);
       }
     },
     all<Row>(sql: string, params: readonly SqlValue[] = []) {
+      const wasInTransaction = db.isTransaction;
       try {
         return prepare(sql, reads).all(...params) as Row[];
       } catch (error) {
-        throw failed(error);
+        throw failed(error, wasInTransaction);
       }
     },
     eachRow(sql, params, onRow) {
+      const wasInTransaction = db.isTransaction;
       try {
         for (const row of prepare(sql, rowReads).iterate(...params)) {
           if (onRow(row as unknown as readonly SqlValue[]) === false) break;
         }
       } catch (error) {
-        throw failed(error);
+        throw failed(error, wasInTransaction);
       }
     },
     transaction(fn) {
@@ -149,6 +158,7 @@ export function openNodeSqlite(file: string): Database {
         db.exec("COMMIT");
         return result;
       } catch (error) {
+        rollbackCount++;
         // A full disk or an I/O error has SQLite roll back on its own; a second ROLLBACK would
         // throw and hide why the write failed.
         if (db.isTransaction) db.exec("ROLLBACK");
@@ -157,8 +167,8 @@ export function openNodeSqlite(file: string): Database {
         transactionDepth--;
       }
     },
-    inTransaction() {
-      return db.isTransaction;
+    rollbacks() {
+      return rollbackCount;
     },
     background(fn) {
       if (inBackground || transactionDepth > 0) return fn();

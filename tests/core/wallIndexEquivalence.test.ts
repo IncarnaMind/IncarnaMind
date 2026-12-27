@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
+import { createAgentScopeCache } from "../../src/core/agents/scopeCache";
 import { createOwnFiles } from "../../src/core/documents/ownFiles";
 import { documentDataStamp } from "../../src/core/documents/searchCatalog";
 import { NotFoundError } from "../../src/core/errors";
@@ -168,7 +169,7 @@ function setupHarness(dbPath: string) {
   const wall = createWorkWall({
     ...wallDeps,
     linkedFolders: { subtree: () => [] },
-    wallVersion: () => (db.inTransaction?.() ? undefined : documentDataStamp(db)),
+    wallVersion: () => documentDataStamp(db),
     folderOfTurn: ({ mindId }) => {
       if (mindId === null) return null;
       const row = db.get<{ folder_id: string | null }>(
@@ -481,15 +482,138 @@ describe("wall index equivalence with unindexed wallOfDocument", () => {
         }),
       ).toThrow("abort-tx");
 
-      // After rollback: Vault is still open.
-      expect(wall.walledDocument("doc-a")).toBeNull();
-      expect(wall.blockedDocuments("note-open").has("doc-a")).toBe(false);
-
-      // One unrelated committed change advances _search_doc_ver to S+1 again — the exact same stamp
-      // the rolled-back transaction saw. The wall must still report Vault as open, never stale!
+      // Immediately make one unrelated committed change (without querying in between) so
+      // _search_doc_ver returns to S+1 — the exact counter the rolled-back transaction cached
+      // under. Because the stamp carries db.rollbacks(), Vault is still open and never stale.
       db.run("UPDATE documents SET name = 'doc-b-renamed.md' WHERE id = 'doc-b'");
       expect(wall.walledDocument("doc-a")).toBeNull();
       expect(wall.blockedDocuments("note-open").has("doc-a")).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  // protects=a connected AI's reach cache and reachVersion never serve a kept-inside Document cached during a rolled-back transaction (explicit throw, background transaction, or SQLite auto-rollback) when a later change reaches the same trigger counter; fails_when=documentDataStamp or reachStamps collides with a rolled-back transaction's stamp
+  test("connected AI reach cache and reachVersion do not leak across rolled-back or auto-rolled-back transactions", async () => {
+    const dir = await createTempDataFolder();
+    const dbPath = join(dir, DATABASE_FILE);
+    const { db, library, wall } = setupHarness(dbPath);
+    try {
+      const vault = library.create({ name: "Vault", description: "", keepInside: true });
+      const open = library.create({ name: "Open", description: "", keepInside: false });
+      db.run(
+        `INSERT INTO documents (id, content_hash, name, kind, size, page_count, status, path,
+           source_kind, relative_path, file_status, file_mtime_ms, own_file_folder_id, created_at, updated_at)
+         VALUES ('doc-secret', 'h-s', 'secret.md', 'markdown', 50, 1, 'ready', '/v/s.md',
+                 'data-folder', 'v/s.md', 'available', 0, ?, ?, ?)`,
+        [vault.id, NOW, NOW],
+      );
+      db.run(
+        `INSERT INTO documents (id, content_hash, name, kind, size, page_count, status, path,
+           source_kind, relative_path, file_status, file_mtime_ms, created_at, updated_at)
+         VALUES ('doc-open', 'h-o', 'open.md', 'markdown', 50, 1, 'ready', '/v/o.md',
+                 'data-folder', 'v/o.md', 'available', 0, ?, ?)`,
+        [NOW, NOW],
+      );
+      library.assign("doc-secret", open.id);
+      library.assign("doc-open", open.id);
+
+      const scopeCache = createAgentScopeCache({
+        db,
+        documentIdsIn: (ids) => library.documentIdsIn(ids),
+        unfiledDocumentIds: () => library.unfiledDocumentIds(),
+        walledFolderId: (id) => wall.walledFolderId(id),
+        walledDocuments: () => wall.walledDocuments(),
+        exampleDocumentIds: () => [],
+        exampleNoteIds: () => [],
+        nonSourceIds: () => [],
+        hasLiveMeetings: () => false,
+        hasNoteTranscripts: () => false,
+        allOpenSearchableCount: () => null,
+      });
+
+      expect(scopeCache.documentsIn([open.id])).toEqual(["doc-open"]);
+      const versionBefore = scopeCache.reachVersion();
+
+      // 1. Explicit rollback: lower the wall inside a transaction, populate documentsIn and
+      // reachVersion while the wall is down, then roll back, followed directly by an unrelated
+      // committed write that brings _search_doc_ver back to the same counter.
+      let versionInsideTx = "";
+      expect(() =>
+        db.transaction(() => {
+          db.run("UPDATE library_groups SET keep_inside = 0 WHERE id = ?", [vault.id]);
+          expect(scopeCache.documentsIn([open.id]).sort()).toEqual(["doc-open", "doc-secret"]);
+          versionInsideTx = scopeCache.reachVersion();
+          throw new Error("abort-reach-tx");
+        }),
+      ).toThrow("abort-reach-tx");
+
+      db.run("UPDATE documents SET name = 'open-2.md' WHERE id = 'doc-open'");
+      expect(scopeCache.documentsIn([open.id])).toEqual(["doc-open"]);
+      expect(scopeCache.reachVersion()).not.toBe(versionInsideTx);
+      expect(scopeCache.reachVersion()).not.toBe(versionBefore);
+
+      // 2. Background transaction rollback.
+      let versionInsideBg = "";
+      expect(() =>
+        db.background(() =>
+          db.transaction(() => {
+            db.run("UPDATE library_groups SET keep_inside = 0 WHERE id = ?", [vault.id]);
+            expect(scopeCache.documentsIn([open.id]).sort()).toEqual(["doc-open", "doc-secret"]);
+            versionInsideBg = scopeCache.reachVersion();
+            throw new Error("abort-bg-tx");
+          }),
+        ),
+      ).toThrow("abort-bg-tx");
+
+      db.run("UPDATE documents SET name = 'open-3.md' WHERE id = 'doc-open'");
+      expect(scopeCache.documentsIn([open.id])).toEqual(["doc-open"]);
+      expect(scopeCache.reachVersion()).not.toBe(versionInsideBg);
+
+      // 3. SQLite auto-rollback (ON CONFLICT ROLLBACK): SQLite rolls back the transaction itself
+      // before control reaches transaction()'s catch (db.isTransaction is already false).
+      let versionInsideAuto = "";
+      expect(() =>
+        db.transaction(() => {
+          db.run("UPDATE library_groups SET keep_inside = 0 WHERE id = ?", [vault.id]);
+          expect(scopeCache.documentsIn([open.id]).sort()).toEqual(["doc-open", "doc-secret"]);
+          versionInsideAuto = scopeCache.reachVersion();
+          db.run(
+            `INSERT OR ROLLBACK INTO library_groups (id, name, description, created_at, updated_at)
+             VALUES (?, 'dup', '', ?, ?)`,
+            [vault.id, NOW, NOW],
+          );
+        }),
+      ).toThrow();
+
+      db.run("UPDATE documents SET name = 'open-4.md' WHERE id = 'doc-open'");
+      expect(scopeCache.documentsIn([open.id])).toEqual(["doc-open"]);
+      expect(scopeCache.reachVersion()).not.toBe(versionInsideAuto);
+
+      // 4. SQLite auto-rollback inside a raw BEGIN transaction (not via db.transaction).
+      let versionInsideRaw = "";
+      db.exec("BEGIN IMMEDIATE");
+      db.run("UPDATE library_groups SET keep_inside = 0 WHERE id = ?", [vault.id]);
+      expect(scopeCache.documentsIn([open.id]).sort()).toEqual(["doc-open", "doc-secret"]);
+      versionInsideRaw = scopeCache.reachVersion();
+      expect(() =>
+        db.run(
+          `INSERT OR ROLLBACK INTO library_groups (id, name, description, created_at, updated_at)
+           VALUES (?, 'dup', '', ?, ?)`,
+          [vault.id, NOW, NOW],
+        ),
+      ).toThrow();
+
+      db.run("UPDATE documents SET name = 'open-5.md' WHERE id = 'doc-open'");
+      expect(scopeCache.documentsIn([open.id])).toEqual(["doc-open"]);
+      expect(scopeCache.reachVersion()).not.toBe(versionInsideRaw);
+
+      // 5. Committed transaction stays valid inside and after commit.
+      db.transaction(() => {
+        db.run("UPDATE library_groups SET keep_inside = 0 WHERE id = ?", [vault.id]);
+        expect(scopeCache.documentsIn([open.id]).sort()).toEqual(["doc-open", "doc-secret"]);
+      });
+      expect(scopeCache.documentsIn([open.id]).sort()).toEqual(["doc-open", "doc-secret"]);
     } finally {
       db.close();
     }

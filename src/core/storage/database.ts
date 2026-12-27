@@ -26,8 +26,8 @@ export interface Database {
   ): void;
   /** Runs `fn` in a transaction: commits if it returns, rolls back if it throws. Nested calls join the outer one. */
   transaction<T>(fn: () => T): T;
-  /** Whether a SQLite transaction is open on this connection now. */
-  inTransaction?(): boolean;
+  /** Number of rolled-back transactions on this connection, so stamp-keyed caches never reuse a rewound stamp. */
+  rollbacks?(): number;
   /**
    * Runs `fn`, whose writes nobody waits for: while another program holds the database locked they
    * are refused after a moment, and once one was, at once, rather than hold the app (#5195). The
