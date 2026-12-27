@@ -1091,6 +1091,45 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
           ["North", "1,200", "9m"],
           ["South", "800", "7m"],
         ]);
+
+        // Prepending a new column before A while deleting middle column B still restores [A, B, C] in order on Reject All.
+        const prep = await openWordNote([
+          ["A", "B", "C"],
+          ["1", "2", "3"],
+        ]);
+        try {
+          editMind(prep.client, (blocks) =>
+            blocks.map((block) =>
+              block.type === "table"
+                ? {
+                    ...block,
+                    content: (block.content ?? []).map((row, r) => ({
+                      ...row,
+                      content: [
+                        makeCell(r === 0 ? "X" : "0"),
+                        (row.content ?? [])[0] as JSONContent,
+                        (row.content ?? [])[2] as JSONContent,
+                      ],
+                    })),
+                  }
+                : block,
+            ),
+          );
+          await prep.client.settled();
+          const { trackedXml: prepXml } = await exportAll(prep.core, prep.id, {
+            trackChanges: true,
+          });
+          expect(wordTableView(prepXml, () => "accept").rows).toEqual([
+            ["X", "A", "C"],
+            ["0", "1", "3"],
+          ]);
+          expect(wordTableView(prepXml, () => "reject").rows).toEqual([
+            ["A", "B", "C"],
+            ["1", "2", "3"],
+          ]);
+        } finally {
+          prep.core.close();
+        }
       } finally {
         ctx.core.close();
       }

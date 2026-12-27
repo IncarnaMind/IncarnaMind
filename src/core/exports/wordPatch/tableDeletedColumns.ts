@@ -1,6 +1,7 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { spanOf } from "../../../shared/tableRows";
-import type { XmlElement } from "../../documents/formats/xml";
+import { child, parseXml, type XmlElement } from "../../documents/formats/xml";
+import { endOf, startOf } from "../packagePatch/text";
 import type { WordIds } from "../wordml";
 import { changedBy, type Tracking } from "../wordReview";
 import { Properties } from "./properties";
@@ -29,12 +30,18 @@ export function removedBaseColumns(
   );
   if (surviving.length === 0) return [];
   const usedTcs = new Set<XmlElement>();
+  const currentEndOfTc = new Map<XmlElement, number>();
   for (const row of rows) {
+    let curCol = 0;
     for (const cell of row.content ?? []) {
+      const span = spanOf(cell.attrs?.colspan);
       const origin = originOf(cell);
-      if (!origin) continue;
-      if (spanOf(cell.attrs?.colspan) > spanOf(origin.node.attrs?.colspan)) return [];
-      usedTcs.add(origin.tc);
+      if (origin) {
+        if (span > spanOf(origin.node.attrs?.colspan)) return [];
+        usedTcs.add(origin.tc);
+        currentEndOfTc.set(origin.tc, curCol + span);
+      }
+      curCol += span;
     }
   }
   const baseByRow = new Map<XmlElement, Map<number, { tc: XmlElement; node: NodeJSON }>>();
@@ -52,7 +59,7 @@ export function removedBaseColumns(
     baseByRow.set(baseRow.tr, map);
   }
   const removed: RemovedBaseColumn[] = [];
-  let keptSoFar = 0;
+  let nextAt = 0;
   for (let c = 0; c < maxCols; c++) {
     const byRow = new Map<XmlElement, { tc: XmlElement; node: NodeJSON }>();
     if (
@@ -64,11 +71,19 @@ export function removedBaseColumns(
       })
     ) {
       removed.push({
-        at: Math.min(keptSoFar, currentColumns),
+        at: Math.min(nextAt, currentColumns),
         width: baseWidths[c] || fallbackWidth,
         byRow,
       });
-    } else keptSoFar++;
+    } else {
+      let advanced = nextAt + 1;
+      for (const baseRow of surviving) {
+        const tc = baseByRow.get(baseRow.tr)?.get(c)?.tc;
+        const end = tc ? currentEndOfTc.get(tc) : undefined;
+        if (end !== undefined) advanced = Math.max(advanced, end);
+      }
+      nextAt = advanced;
+    }
   }
   return removed;
 }
@@ -93,13 +108,18 @@ export function deletedColumnsAt(
       out += `<w:tc><w:tcPr><w:tcW w:w="${Math.max(1, each.width)}" w:type="dxa"/>${cellDel}</w:tcPr><w:p/></w:tc>`;
       continue;
     }
-    const tcPrMatch = removedTcXml.match(/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>|<w:tcPr\b[^>]*\/>/);
-    if (tcPrMatch) {
-      const props = Properties.ofOrder("w:tcPr", tcPrMatch[0], CELL_ORDER);
+    const tcEl = parseXml(removedTcXml);
+    const tcPr = child(tcEl, "w:tcPr");
+    if (tcPr) {
+      const from = startOf(tcPr);
+      const to = endOf(tcPr);
+      const props = Properties.ofOrder("w:tcPr", removedTcXml.slice(from, to), CELL_ORDER);
       props.set("w:cellDel", cellDel);
-      out += removedTcXml.replace(tcPrMatch[0], props.toXml());
+      out += removedTcXml.slice(0, from) + props.toXml() + removedTcXml.slice(to);
+    } else if (tcEl.openEnd !== undefined) {
+      out += `${removedTcXml.slice(0, tcEl.openEnd)}<w:tcPr>${cellDel}</w:tcPr>${removedTcXml.slice(tcEl.openEnd)}`;
     } else {
-      out += removedTcXml.replace(/<w:tc\b[^>]*>/, (open) => `${open}<w:tcPr>${cellDel}</w:tcPr>`);
+      out += removedTcXml;
     }
   }
   return out;
