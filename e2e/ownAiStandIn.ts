@@ -256,6 +256,46 @@ const isCiteScript = (value: unknown): value is CiteScriptScenario =>
   (value as { mode?: unknown }).mode === "cite-script" &&
   Array.isArray((value as { entries?: unknown }).entries);
 
+/** Reply kinds the seeded random walk's scripted AI can return (#5311). */
+export const WALK_AI_REPLY_KINDS = [
+  "words-only",
+  "change-open",
+  "suggestion-open",
+  "change-here-suggest-other",
+  "changes-two-notes",
+  "table-cell",
+  "table-whole",
+  "fail-halfway",
+] as const;
+
+/** All scripted AI behaviours the seeded random walk exercises, including mid-run races and Stop. */
+export const WALK_AI_KINDS = [...WALK_AI_REPLY_KINDS, "second-while-running", "stop"] as const;
+
+export type WalkAiReplyKind = (typeof WALK_AI_REPLY_KINDS)[number];
+export type WalkAiKind = (typeof WALK_AI_KINDS)[number];
+
+export interface WalkAiScenario {
+  mode: "walk";
+  kind: WalkAiKind;
+  seed: number;
+  lang: "en" | "zh";
+  delayMs?: number;
+}
+
+/** Configures the next scripted AI answer for the seeded random walk (`noteOwnAiDriver.mjs`). */
+export async function writeWalkAiScenario(
+  scenarioDir: string,
+  config: Omit<WalkAiScenario, "mode">,
+): Promise<void> {
+  await writeOwnAiScenario(scenarioDir, { mode: "walk", ...config });
+}
+
+/** Clears scenario.json so a fresh walk or replay starts with the default stand-in reply. */
+export async function clearOwnAiScenario(scenarioDir: string): Promise<void> {
+  pendingCiteScripts.delete("");
+  await rm(join(scenarioDir, "scenario.json"), { force: true });
+}
+
 /** Writes scenario.json (or scenario.<mindId>.json) for noteOwnAiDriver.mjs. */
 export async function writeOwnAiScenario(
   scenarioDir: string,

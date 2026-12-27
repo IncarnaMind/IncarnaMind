@@ -33,9 +33,14 @@ import {
 } from "../app";
 import {
   askNoteOwnAi,
+  clearOwnAiScenario,
   connectOwnAiStandIn,
   installOwnAiDriverShim,
   seedCitedNoteFromOutside,
+  WALK_AI_KINDS,
+  WALK_AI_REPLY_KINDS,
+  type WalkAiKind,
+  writeWalkAiScenario,
 } from "../ownAiStandIn";
 
 /*
@@ -130,6 +135,7 @@ const SIZES: readonly [number, number][] = [
 type Kind =
   | "press"
   | "menu"
+  | "ask"
   | "type"
   | "erase"
   | "field"
@@ -155,6 +161,8 @@ interface Step {
   window: number;
   /** Goes on at once, while what this step began still runs. */
   hurries: boolean;
+  /** The scripted AI answer kind for this step, written to scenario.json before it runs. */
+  ai?: WalkAiKind;
   /** The control pressed, by what it is and what it says. */
   key?: string;
   name?: string;
@@ -1005,6 +1013,7 @@ class Walk {
   ) {}
 
   async start(): Promise<void> {
+    await clearOwnAiScenario(this.places.script);
     const { app, window } = await launch(this.places);
     this.app = app;
     this.last = null;
@@ -1204,6 +1213,11 @@ class Walk {
         ) &&
         // The AI tried to overwrite words the User typed in the Note, so the app kept the User's words.
         !line.includes("agents.ownAiConversation.ended problem=kept-yours") &&
+        // The walk's scripted fail-halfway answer intentionally ends with is_error: true (529 Overloaded).
+        !(
+          line.includes("agents.ownAiConversation.ended problem=failed") &&
+          this.latelyAi("fail-halfway")
+        ) &&
         // The call's floating panel asks for something just as it goes with the call.
         !(line.includes("Refused a call from an unknown page") && this.lately(/-stop\b/)) &&
         !(
@@ -1227,6 +1241,11 @@ class Walk {
   /** Whether one of the last six steps pressed a control like this. */
   private lately(control: RegExp): boolean {
     return this.steps.slice(-6).some(({ key }) => control.test(key ?? ""));
+  }
+
+  /** Whether one of the last six steps scripted this AI answer kind. */
+  private latelyAi(kind: WalkAiKind): boolean {
+    return this.steps.slice(-6).some(({ ai }) => ai === kind);
   }
 
   /** Keeps the record of each Note's words; a step that touches no words must leave them. */
@@ -1318,8 +1337,18 @@ class Walk {
     if (die < 0.1) return at("type", { words: pick(WORDS[this.language]) });
     if (die < 0.13) return at("erase", { size: [1 + Math.floor(next() * 12), 0] });
     if (die < 0.2 && look.controls.some((each) => each.field && each.away === undefined))
-      return at("field", { words: pick(WORDS[this.language]), enter: next() < 0.6 });
-    if (die < 0.27) return at("keys", { words: pick(KEYS) });
+      return at("field", {
+        ai: pick(WALK_AI_REPLY_KINDS),
+        words: pick(WORDS[this.language]),
+        enter: next() < 0.6,
+      });
+    if (die < 0.27) {
+      const key = pick(KEYS);
+      return at("keys", {
+        words: key,
+        ...(key === "Enter" ? { ai: pick(WALK_AI_REPLY_KINDS) } : {}),
+      });
+    }
     if (die < 0.29) return at("escape");
     if (die < 0.31) return at("close-tab");
     if (die < 0.32) return at("split");
@@ -1330,7 +1359,23 @@ class Walk {
     if (die < 0.4) return at("undo-all");
     if (die < 0.42) return at("wait");
     if (die < 0.43) return at("quit");
-    return { ...step, ...this.oneOf(able, rng) };
+    if (
+      die < 0.55 &&
+      able.some((each) => each.away === undefined && /^(?:note|home)-ask-input /.test(each.key))
+    )
+      return at("ask", {
+        ai: pick(WALK_AI_KINDS),
+        words: pick(WORDS[this.language]),
+      });
+    const chosen = this.oneOf(able, rng);
+    const triggersAi =
+      chosen.kind === "press" &&
+      /(?:^|-)ask(?:-send|-again|-try-again)?\b|send-again|claim-fix/.test(chosen.key ?? "");
+    return {
+      ...step,
+      ...chosen,
+      ...(triggersAi ? { ai: pick(WALK_AI_REPLY_KINDS) } : {}),
+    };
   }
 
   /** A control by its kind: one pressed often gives way to one the walk has hardly met. */
@@ -1360,6 +1405,7 @@ class Walk {
     const line = {
       press: `press ${on}`,
       menu: `right-click ${on}`,
+      ask: `ask AI (${step.ai ?? "words-only"}): “${step.words}”`,
       type: `type “${step.words}” in the Note`,
       erase: `erase ${step.size?.[0]} characters in the Note`,
       field: `type “${step.words}” in a field${step.enter ? ", then Enter" : ""}`,
@@ -1651,7 +1697,80 @@ class Walk {
         win.focus();
       });
     }
+    if (step.ai) {
+      const lang = await page.evaluate(() =>
+        document.documentElement.lang === "zh-CN" ? "zh" : "en",
+      );
+      await writeWalkAiScenario(this.places.script, {
+        kind: step.ai,
+        seed: step.n,
+        lang,
+        ...(step.ai === "second-while-running" ? { delayMs: 900 } : {}),
+        ...(step.ai === "stop" ? { delayMs: 2500 } : {}),
+      });
+    }
     switch (step.kind) {
+      case "ask": {
+        const controls = (await this.look(page)).controls;
+        const input =
+          controls.find(
+            (each) => each.away === undefined && each.key.startsWith("note-ask-input "),
+          ) ??
+          controls.find(
+            (each) => each.away === undefined && each.key.startsWith("home-ask-input "),
+          );
+        if (!input) return;
+        await this.pressAt(page, input.x, input.y);
+        await page.keyboard.type(
+          step.words ?? WORDS[this.language][0] ?? "Update the harbour note",
+        );
+        await page.keyboard.press("Enter");
+        const stop = page.getByTestId("note-ask-stop").first();
+        if (step.ai === "second-while-running") {
+          await stop.waitFor({ state: "visible", timeout: 4_000 }).catch(() => undefined);
+          const again = (await this.look(page)).controls.find(
+            (each) => each.away === undefined && each.key.startsWith("note-ask-input "),
+          );
+          if (again) {
+            const lang = await page.evaluate(() =>
+              document.documentElement.lang === "zh-CN" ? "zh-CN" : "en",
+            );
+            await this.pressAt(page, again.x, again.y);
+            await page.keyboard.type(WORDS[lang][1] ?? "Follow up on the harbour");
+            await page.keyboard.press("Enter");
+          }
+          if (!step.hurries) {
+            await expect(page.getByTestId("note-ask-stop"))
+              .toHaveCount(0, { timeout: 25_000 })
+              .catch(() => undefined);
+          }
+          return;
+        }
+        if (step.ai === "stop") {
+          await stop.waitFor({ state: "visible", timeout: 4_000 }).catch(() => undefined);
+          await page.waitForTimeout(250);
+          if (await stop.isVisible().catch(() => false)) {
+            this.pressed.set(
+              "note-ask-stop button",
+              (this.pressed.get("note-ask-stop button") ?? 0) + 1,
+            );
+            await stop.click().catch(() => undefined);
+          }
+          if (!step.hurries) {
+            await expect(page.getByTestId("note-ask-stop"))
+              .toHaveCount(0, { timeout: 10_000 })
+              .catch(() => undefined);
+          }
+          return;
+        }
+        if (!step.hurries) {
+          await stop.waitFor({ state: "visible", timeout: 1_500 }).catch(() => undefined);
+          await expect(page.getByTestId("note-ask-stop"))
+            .toHaveCount(0, { timeout: 25_000 })
+            .catch(() => undefined);
+        }
+        return;
+      }
       case "press":
       case "menu": {
         const target = await this.onScreen(page, step);
