@@ -61,7 +61,13 @@ export function checkProposeHold({
     const pastSentence =
       update !== undefined &&
       named &&
-      updateCitationWaits(copyBlocks, proposeBase.request, update, proposeBase.cannotCite);
+      updateCitationWaits(
+        copyBlocks,
+        proposeBase.request,
+        update,
+        proposeBase.cannotCite,
+        proposeBase.wallWriting,
+      );
     return {
       pastSentence,
       held:

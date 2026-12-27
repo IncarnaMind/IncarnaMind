@@ -18,7 +18,6 @@ import {
   allowAndAskAgain,
   askedAgain,
   askFromUnseenTurn,
-  clearNoteAsk,
   dismissOtherNoteNotice,
   firstWordsOf,
   type NoteAsk,
@@ -29,7 +28,6 @@ import { useAppStore } from "../../store";
 import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
-import { setLineAside } from "./lineBackOnRedo";
 import { type LiveTurnWaiting, useLiveTurnWaiting } from "./liveWaiting";
 import { elsewhereOf, Facts, liveMindTitle, openNote } from "./NoteAskFacts";
 import { failureProblemText, landedLineWords } from "./noteAskProblemText";
@@ -93,15 +91,6 @@ export function NoteAskPill({
   const seconds = useSeconds(ask.startedAt, working);
   const [question] = ask.questions;
   const announce = useAnnounce(question, ask.agent, mindId);
-  // Undone, the change the line reports is no longer in the Note: the line goes, and the
-  // conversation keeps the reply. Redo brings both back (`useLineBackOnRedo`).
-  const undone = useAskedState(ask.turnId ?? "", ask.mindId) === "undone";
-  useEffect(() => {
-    if (undone && (ask.state === "landed" || ask.state === "stopped")) {
-      setLineAside(ask);
-      clearNoteAsk(ask.conversationId, ask.mindId, ask.pairingId, { force: true });
-    }
-  }, [undone, ask]);
   if (working && question) {
     return (
       <div

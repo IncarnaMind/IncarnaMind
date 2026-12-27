@@ -85,8 +85,19 @@ export interface MarkdownOptions {
    * not what it cites (#335).
    */
   citations?: false;
+  /** Render chart sources inline (without footnote references), for named Note reads (#4936). */
+  inlineChartSources?: true;
   /** Record 1-based inclusive line ranges for top-level Blocks carrying `blockId` (#4854). */
   blockRanges?: boolean;
+}
+
+/** A picture as an outside agent reads it (`agent: true`). */
+export function agentImageMarkdown(image: Image, table = false): string {
+  if (image.src.startsWith("data:")) {
+    return `![${escapeMarkdownText(image.alt, table)}](${PICTURE_IN_NOTE})`;
+  }
+  if (!image.src) return escapeMarkdownText(image.alt, table);
+  return `![${escapeMarkdownText(image.alt, table)}](${destination(image.src)})`;
 }
 
 export function renderMarkdown(
@@ -108,6 +119,7 @@ export function renderMarkdown(
         : (image) => pictureFile(image, pictures),
     options.citations !== false,
     options.agent === true,
+    options.inlineChartSources === true,
   );
   const parts: string[] = [];
   const titlePart = title ? `# ${escapeMarkdownText(title, false)}` : null;
@@ -155,6 +167,8 @@ class MarkdownWriter {
     private readonly citations = true,
     /** See `MarkdownOptions.agent`. */
     private readonly agent = false,
+    /** See `MarkdownOptions.inlineChartSources`. */
+    private readonly inlineChartSources = false,
   ) {}
 
   tellListsApart(blocks: readonly Block[], levelTold: boolean): void {
@@ -304,12 +318,13 @@ class MarkdownWriter {
   /** Where a chart's values come from, on a line: "" for nothing to say. */
   private chartSources(block: Extract<Block, { kind: "chart" }>): string {
     const sources: string[] = [];
-    const cited = this.agent
+    const footnoteSources = this.agent && !this.inlineChartSources;
+    const cited = footnoteSources
       ? this.inline(block.sources, { table: false }).trim()
       : chartCaptionMarkdown(block.sources, this.labels);
     if (cited) {
       sources.push(
-        this.agent ? escapeMarkdownText(this.labels.chartSources, false) + cited : cited,
+        footnoteSources ? escapeMarkdownText(this.labels.chartSources, false) + cited : cited,
       );
     }
     if (block.calculated > 0)
@@ -328,8 +343,7 @@ class MarkdownWriter {
    * its own.
    */
   private image(image: Image, context: Context, block: boolean): string {
-    if (this.agent && image.src.startsWith("data:"))
-      return `![${escapeMarkdownText(image.alt, context.table)}](${PICTURE_IN_NOTE})`;
+    if (this.agent && image.src !== "") return agentImageMarkdown(image, context.table);
     const placed = this.picture?.(image) ?? null;
     if (!placed) {
       const description = escapeMarkdownText(image.alt, context.table);

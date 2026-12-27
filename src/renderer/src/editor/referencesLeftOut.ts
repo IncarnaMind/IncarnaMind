@@ -2,6 +2,7 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { isWordsKey } from "../../../shared/mindCheck";
 import { entriesLeftOut } from "../../../shared/referenceEntries";
+import { ALL_LINES_READS } from "../../../shared/skippedRecuts";
 import { sentencesOf } from "./paragraphSentences";
 import { proposalIn, skippedOn } from "./referenceBlocks";
 
@@ -10,7 +11,11 @@ import { proposalIn, skippedOn } from "./referenceBlocks";
  * Block, by the keys its check left lines out by: one edited, moved or checked since stops counting
  * at once.
  */
-export function referencesLeftOutOf(root: ProseMirrorNode, skipped: Iterable<string>): number {
+export function referencesLeftOutOf(
+  root: ProseMirrorNode,
+  skipped: Iterable<string>,
+  reads = 0,
+): number {
   const proposal = proposalIn(root);
   if (!proposal) return 0;
   const keys = new Map<string, string[]>();
@@ -25,5 +30,9 @@ export function referencesLeftOutOf(root: ProseMirrorNode, skipped: Iterable<str
     return false;
   });
   const byBlock = [...skipped].filter((key) => !isWordsKey(key));
-  return entriesLeftOut(proposal, skippedOn(root, byBlock), (id) => keys.get(id) ?? []);
+  return entriesLeftOut(
+    proposal,
+    skippedOn(root, byBlock, reads >= ALL_LINES_READS),
+    (id) => keys.get(id) ?? [],
+  );
 }

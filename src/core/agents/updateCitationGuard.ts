@@ -3,6 +3,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { readProposalAttribute } from "../../shared/proposals";
 import { PROPOSAL_ATTRIBUTE } from "../api";
 import { refusalOf, type WriteReport } from "../proposals/apply";
+import type { AgentWallContext } from "./namedReadRich";
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
 import { invalidNoteWrite } from "./noteWriteRefusal";
 import {
@@ -105,8 +106,9 @@ export function checkUpdateCitation(
   request: string,
   rawGuard: UpdateCitationGuard,
   cannotCite = false,
+  wallWriting?: AgentWallContext | null,
 ): UpdateCitationRefusal | null {
-  return judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite).refusal;
+  return judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite, wallWriting).refusal;
 }
 
 type Affixes = { before: string; after: string };
@@ -135,6 +137,7 @@ function judgeUpdateCitation(
   request: string,
   rawGuard: UpdateCitationGuard,
   cannotCite: boolean,
+  wallWriting?: AgentWallContext | null,
 ): UpdateCitationJudgement {
   const guard = resolveGuard(rawGuard);
   if (guard === null) return refused(null);
@@ -170,8 +173,8 @@ function judgeUpdateCitation(
     return refused("agents.propose.updateCitationOutside");
   }
 
-  const beforeState = readBlock(targetEl, request, "before");
-  const afterState = readBlock(afterEl, request, "after");
+  const beforeState = readBlock(targetEl, request, "before", wallWriting);
+  const afterState = readBlock(afterEl, request, "after", wallWriting);
   if (afterEl === targetEl && !beforeState.hasRequestProposal && !afterState.hasRequestProposal) {
     return refused("agents.propose.updateCitationUnchanged");
   }
@@ -280,8 +283,9 @@ export function updateCitationWaits(
   request: string,
   rawGuard: UpdateCitationGuard,
   cannotCite = false,
+  wallWriting?: AgentWallContext | null,
 ): boolean {
-  const judged = judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite);
+  const judged = judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite, wallWriting);
   return judged.refusal === null && judged.byNamedWords;
 }
 
@@ -291,8 +295,9 @@ export function updateCitationAffixes(
   request: string,
   rawGuard: UpdateCitationGuard,
   cannotCite = false,
+  wallWriting?: AgentWallContext | null,
 ): Affixes | null {
-  return judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite).affixes;
+  return judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite, wallWriting).affixes;
 }
 
 /** Refuses any write outside the pressed Note while the conversation runs an Update-the-sentence turn. */
@@ -318,7 +323,12 @@ export function assertUpdateCitationScope(
 export function checkedUpdateCitation<T extends { changed: boolean } & WriteReport>(
   copy: Y.XmlFragment,
   wrote: T,
-  options: { request: string; updateCitation?: UpdateCitationGuard; cannotCite?: boolean },
+  options: {
+    request: string;
+    updateCitation?: UpdateCitationGuard;
+    cannotCite?: boolean;
+    wallWriting?: AgentWallContext | null;
+  },
   onReject: (reason: UpdateCitationRefusal) => never,
 ): T {
   if (options.updateCitation && !refusalOf(wrote)) {
@@ -327,6 +337,7 @@ export function checkedUpdateCitation<T extends { changed: boolean } & WriteRepo
       options.request,
       options.updateCitation,
       options.cannotCite,
+      options.wallWriting,
     );
     if (refusal) onReject(refusal);
   }

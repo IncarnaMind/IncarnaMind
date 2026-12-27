@@ -974,7 +974,8 @@ test("a Note Check reads no sentence in a table's header cell (#2378)", () => {
   );
   const every = everySentence(blocks).map((sentence) => sentence.text);
   expect(every).not.toContain("Revenue");
-  expect(every).toContain("North");
+  expect(every).not.toContain("North");
+  expect(every).toContain("10");
 });
 
 function scheduleInput(blocks: Y.XmlFragment) {

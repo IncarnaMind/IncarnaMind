@@ -115,6 +115,7 @@ function otherPartsLine(parts: UnreadParts): string | null {
   }
   if (parts.hiddenText) sentences.push("Its hidden text wasn't read.");
   if (parts.headers) sentences.push("Its headers weren't read.");
+  if (parts.footers) sentences.push("Its footers weren't read.");
   if (parts.slideFooters) sentences.push("Its slide footers weren't read.");
   if ((parts.notWorkedFormulas ?? 0) > 0) {
     const n = parts.notWorkedFormulas ?? 0;

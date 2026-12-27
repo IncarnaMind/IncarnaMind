@@ -59,6 +59,7 @@ import {
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
+import { inlineNodeKey, prepareRewriteTokens, splitHunksAroundKept } from "../agents/inlineKeep";
 import { createElement, type NodeJSON } from "../answers/blocks";
 import {
   emphasisOf,
@@ -169,6 +170,10 @@ interface OldToken {
   text?: string;
   /** An inline node as the model reads it: "[1]", "$x^2$". */
   shown?: string;
+  /** Shown text of a chip or picture inline node for edit-time alignment (#4936). */
+  inlineShown?: string;
+  /** True for pictures and withheld chips kept untouched when a rewrite omits them (#4936). */
+  keep?: true;
   attributes?: Attributes;
   node?: InlineNode;
 }
@@ -357,6 +362,7 @@ export function readSelection(
   figures = false,
   all = textBlocks(blocks),
   withholdNode?: (node: Y.XmlElement) => string | null,
+  inlineText?: (node: Y.XmlElement) => { text: string; keep?: boolean } | null,
 ): ReadResult {
   const first = all.findIndex(
     ({ element }) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === from.blockId,
@@ -421,8 +427,7 @@ export function readSelection(
       marks++;
       return { key: keyOf.missing(), shown: missingNumber };
     }
-    // Nothing the model can keep: it comes back without it, for the User to review.
-    return { key: keyOf.node(name, index), shown: "" };
+    return inlineNodeKey(node, keyOf.node(name, index), inlineText);
   };
   for (const [index, { element }] of chosen.entries()) {
     const size = sizeOf(element);
@@ -743,6 +748,8 @@ const wordsIn = (text: string) =>
 interface NodeKey {
   key: string;
   shown?: string;
+  inlineShown?: string;
+  keep?: true;
   source?: Y.XmlElement;
 }
 
@@ -787,13 +794,19 @@ function tokensIn(
     if (child.start < start || child.start >= end) continue;
     const attributes = child.node.getAttributes() as Attributes;
     if (PROPOSAL_ATTRIBUTE in attributes) return null;
-    const { key, shown, source } = keyNode(child.node, attributes, tokens.length);
+    const { key, shown, inlineShown, keep, source } = keyNode(
+      child.node,
+      attributes,
+      tokens.length,
+    );
     tokens.push({
       key,
       from: child.start,
       to: child.start + 1,
       target: targetText(child.node),
       ...(shown !== undefined && { shown }),
+      ...(inlineShown !== undefined && { inlineShown }),
+      ...(keep && { keep }),
       node: { name: child.node.nodeName, attributes, ...(source && { source }) },
     });
   }
@@ -2148,9 +2161,7 @@ function writeHunks(
   newId: () => string,
   notes: CitationNotes,
 ): void {
-  // Once the reply gives words a look, a word that only changed its look is a change.
-  const looked = written.some((token) => token.look);
-  const tokens = looked ? withoutLookOnCode(segment.tokens, written) : written;
+  const { tokens, looked } = prepareRewriteTokens(segment.tokens, written, wordsIn);
   const steps = diffSteps(
     segment.tokens.map((token) =>
       looked ? lookedKey(token.key, token.text, lookOf(token.attributes)) : token.key,
@@ -2169,6 +2180,7 @@ function writeHunks(
   ) {
     hunks = [{ oldFrom: 0, oldTo: segment.tokens.length, newFrom: 0, newTo: tokens.length }];
   }
+  hunks = splitHunksAroundKept(hunks, segment.tokens, tokens);
   const refs = hunks.map((hunk) => next(targetOf(segment.tokens.slice(hunk.oldFrom, hunk.oldTo))));
   for (let at = hunks.length - 1; at >= 0; at--) {
     const hunk = hunks[at] as (typeof hunks)[number];
@@ -2201,30 +2213,6 @@ function keepsLaterOf(old: readonly OldToken[]): KeepsLater {
     const lateCut = sameMarks(marks(late), marks(late - 1));
     return earlyCut === lateCut ? count(early) > count(late) : earlyCut;
   };
-}
-
-/**
- * The reply's words with no look where they keep words that are code: code holds no other look,
- * so a word the reply only made bold, italic or struck there is no change (#2362).
- */
-function withoutLookOnCode(old: readonly OldToken[], tokens: readonly NewToken[]): NewToken[] {
-  const steps = diffSteps(
-    old.map((token) => token.key),
-    tokens.map((token) => token.key),
-  );
-  const kept = [...tokens];
-  let from = 0;
-  let to = 0;
-  for (const step of steps) {
-    const was = old[from];
-    const now = kept[to];
-    if (step === "equal" && now?.look && was?.attributes && INLINE_CODE_MARK in was.attributes) {
-      kept[to] = { ...now, look: {} };
-    }
-    if (step !== "insert") from++;
-    if (step !== "delete") to++;
-  }
-  return kept;
 }
 
 /** A Proposal maker: each new Proposal of `request`, recording the text it changes, in order. */

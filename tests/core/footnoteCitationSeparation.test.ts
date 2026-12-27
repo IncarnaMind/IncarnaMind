@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { CitationLocation, Document, ReferencePatch } from "../../src/core";
 import { FOOTNOTE_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
@@ -16,7 +16,12 @@ import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { footnotesOf, part, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, writeMind } from "../helpers/minds";
-import { paragraph as docxParagraph, run as docxRun, wordFile } from "../helpers/word";
+import {
+  paragraph as docxParagraph,
+  run as docxRun,
+  table as docxTable,
+  wordFile,
+} from "../helpers/word";
 
 const KAHNEMAN: ReferencePatch = {
   type: "article-journal",
@@ -426,4 +431,184 @@ describe("Citation separation inside exported footnotes (Word, PDF, web page)", 
     expect(patchedNotes[0]).not.toContain(".).");
     expect(patchedNotes[0]).not.toContain("((");
   });
+});
+
+test("Word patch styles an edited imported note before a later body Citation", async () => {
+  const { core, prospect } = await setUp("en");
+  const folder = await createTempDataFolder();
+  const path = join(folder, "Order.docx");
+  await writeFile(
+    path,
+    wordFile({
+      body:
+        docxParagraph(`${docxRun("First")}<w:r><w:footnoteReference w:id="1"/></w:r>`) +
+        docxParagraph(`${docxRun("Second")}<w:r><w:footnoteReference w:id="2"/></w:r>`) +
+        docxParagraph(docxRun("Later.")),
+      footnotes:
+        `<w:footnote w:id="1">${docxParagraph(docxRun("Harbour Authority, Port safety report."))}</w:footnote>` +
+        `<w:footnote w:id="2">${docxParagraph(docxRun("See ()."))}</w:footnote>`,
+    }),
+  );
+  const imported = await core.importWordFile({ path, origin: "own", addOriginal: false });
+  if (!imported.ok) throw new Error(`Word import failed: ${imported.refusal}`);
+  await core.setMindCitationStyle(imported.mind.id, "oscola");
+  const client = await connectToMind(core, imported.mind.id);
+  const blocks = client.doc.getXmlFragment(MIND_CONTENT_FIELD);
+  await vi.waitFor(() => expect(blocks.length).toBeGreaterThan(2));
+  const page = (from: number) => citation(prospect, { kind: "page", from, to: from });
+  editMind(client, (nodes) =>
+    nodes.map((node) => ({
+      ...node,
+      content: node.content
+        ?.map((child) =>
+          child.type === FOOTNOTE_NODE && child.content?.some((each) => each.text?.includes("See"))
+            ? { ...child, content: [text("See ("), page(270), text(").")] }
+            : child,
+        )
+        .concat(node.content?.some((child) => child.type === FOOTNOTE_NODE) ? [] : [page(271)]),
+    })),
+  );
+  await client.settled();
+  const notes = Object.values(
+    footnotesOf(
+      part(
+        unzip((await core.exportMind(imported.mind.id, { format: "docx" })).data),
+        "word/footnotes.xml",
+      ),
+    ),
+  );
+  expect(notes).toHaveLength(3);
+  expect(notes[0]).toContain("Harbour Authority");
+  expect(notes[1]).toContain("Kahneman");
+  expect(notes[1]).not.toMatch(/\bibid\b/i);
+  expect(notes[2]).toMatch(/ibid/i);
+});
+
+test.each([
+  ["en", "oscola", "heading"],
+  ["en", "oscola", "table"],
+  ["zh-CN", "china-national-standard-gb-t-7714-2015-note", "heading"],
+  ["zh-CN", "china-national-standard-gb-t-7714-2015-note", "table"],
+] as const)("Word patch orders two edited notes in a %s %s %s", async (language, style, place) => {
+  const { core, prospect, qian } = await setUp(language);
+  const source = language === "en" ? prospect : qian;
+  const folder = await createTempDataFolder();
+  const path = join(folder, "Imported.docx");
+  const reference = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
+  const body =
+    docxParagraph(`${docxRun("Opening")}${reference(1)}`) +
+    (place === "heading"
+      ? docxParagraph(
+          `${docxRun("Before")}${reference(2)}${docxRun("Between")}${reference(3)}${docxRun("After")}`,
+          { style: "Heading1" },
+        )
+      : docxTable([
+          [
+            docxParagraph(
+              `${docxRun("Before")}${reference(2)}${docxRun("Between")}${reference(3)}${docxRun("After")}`,
+            ),
+          ],
+        ])) +
+    docxParagraph(docxRun("Later"));
+  await writeFile(
+    path,
+    wordFile({
+      body,
+      footnotes: [
+        `<w:footnote w:id="1">${docxParagraph(docxRun("Harbour Authority"))}</w:footnote>`,
+        `<w:footnote w:id="2">${docxParagraph(docxRun("See first."))}</w:footnote>`,
+        `<w:footnote w:id="3">${docxParagraph(docxRun("See second."))}</w:footnote>`,
+      ].join(""),
+    }),
+  );
+  const imported = await core.importWordFile({ path, origin: "own", addOriginal: false });
+  if (!imported.ok) throw new Error(`Word import failed: ${imported.refusal}`);
+  await core.setMindCitationStyle(imported.mind.id, style);
+  const client = await connectToMind(core, imported.mind.id);
+  const blocks = client.doc.getXmlFragment(MIND_CONTENT_FIELD);
+  await vi.waitFor(() => expect(blocks.length).toBeGreaterThan(2));
+  const page = (from: number) => citation(source, { kind: "page", from, to: from });
+  const rewrite = (node: JSONContent): JSONContent => {
+    if (node.type === FOOTNOTE_NODE && node.content?.some((each) => each.text?.startsWith("See"))) {
+      const first = node.content.some((each) => each.text?.includes("first"));
+      return {
+        ...node,
+        content: [
+          text(language === "en" ? (first ? "First (" : "Second (") : first ? "首注（" : "次注（"),
+          page(first ? 5 : 6),
+          text(language === "en" ? ")." : "）。"),
+        ],
+      };
+    }
+    if (!node.content) return node;
+    const content = node.content.map(rewrite);
+    return {
+      ...node,
+      content:
+        node.type === "paragraph" && content.some((each) => each.text === "Later")
+          ? [...content, page(7)]
+          : content,
+    };
+  };
+  editMind(client, (nodes) => nodes.map(rewrite));
+  await client.settled();
+  for (const trackChanges of [false, true]) {
+    const bytes = (await core.exportMind(imported.mind.id, { format: "docx", trackChanges })).data;
+    const notes = Object.values(footnotesOf(part(unzip(bytes), "word/footnotes.xml")));
+    expect(notes[0]).toContain("Harbour Authority");
+    expect(notes[1]).toContain(language === "en" ? "Kahneman" : "钱学森");
+    expect(notes[1]).not.toMatch(/ibid|同上/i);
+    expect(notes[2]).toContain(language === "en" ? "Second" : "次注");
+  }
+});
+
+test("Word patch orders Citations before and after an edited note in one paragraph", async () => {
+  const { core, prospect, qian } = await setUp("en");
+  const folder = await createTempDataFolder();
+  const path = join(folder, "Inline.docx");
+  await writeFile(
+    path,
+    wordFile({
+      body: docxParagraph(
+        `${docxRun("Before")}<w:r><w:footnoteReference w:id="1"/></w:r>${docxRun("After")}`,
+      ),
+      footnotes: `<w:footnote w:id="1">${docxParagraph(docxRun("See ()."))}</w:footnote>`,
+    }),
+  );
+  const imported = await core.importWordFile({ path, origin: "own", addOriginal: false });
+  if (!imported.ok) throw new Error(`Word import failed: ${imported.refusal}`);
+  await core.setMindCitationStyle(imported.mind.id, "oscola");
+  const client = await connectToMind(core, imported.mind.id);
+  await vi.waitFor(() =>
+    expect(client.doc.getXmlFragment(MIND_CONTENT_FIELD).length).toBeGreaterThan(0),
+  );
+  const page = (from: number) => ({ kind: "page" as const, from, to: from });
+  editMind(client, (nodes) =>
+    nodes.map((node) => ({
+      ...node,
+      content: node.content?.flatMap((child) => {
+        if (child.type === FOOTNOTE_NODE)
+          return [{ ...child, content: [text("See ("), citation(qian, page(5)), text(").")] }];
+        return child.text === "Before" || child.text === "After"
+          ? [child, citation(prospect, page(child.text === "Before" ? 270 : 271))]
+          : [child];
+      }),
+    })),
+  );
+  await client.settled();
+  for (const trackChanges of [false, true]) {
+    const notes = Object.values(
+      footnotesOf(
+        part(
+          unzip((await core.exportMind(imported.mind.id, { format: "docx", trackChanges })).data),
+          "word/footnotes.xml",
+        ),
+      ),
+    );
+    expect(notes).toHaveLength(3);
+    expect(notes[0]).toContain("钱学森");
+    expect(notes[1]).toContain("Kahneman");
+    expect(notes[2]).toContain("Kahneman");
+    expect(notes[2]).not.toMatch(/ibid/i);
+  }
 });

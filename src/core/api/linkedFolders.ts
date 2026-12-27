@@ -228,6 +228,8 @@ export interface UnreadParts {
   hiddenText?: true;
   /** A Word file's headers hold words beyond page numbers, dates or the title, left unread. */
   headers?: true;
+  /** A Word file's footers hold words beyond page numbers, dates or the title, left unread. */
+  footers?: true;
   /** A PowerPoint deck's slide footers hold text, left unread. */
   slideFooters?: true;
 }

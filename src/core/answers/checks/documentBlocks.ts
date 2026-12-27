@@ -52,10 +52,11 @@ export function documentBlocks(
   pages: readonly DocumentPage[],
   tables: ReadonlyMap<number, PagePart[]>,
   scanned: ScannedText["pages"],
+  titles: readonly string[] = [],
 ): DocumentBlock[] {
   const blocks: ReadBlock[] = [];
   const width = textWidth(pages);
-  const running = runningLines(pages);
+  const running = runningLines(pages, titles);
   const read = pages.map((unit) => {
     const scan = scanned.find((each) => each.page === unit.page);
     const parts = tables.get(unit.page) ??

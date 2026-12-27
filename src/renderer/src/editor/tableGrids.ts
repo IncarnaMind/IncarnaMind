@@ -3,11 +3,13 @@ import { WORD_CHANGE_ID } from "../../../core/api";
 import { givesValue, gridOfTable, type SourceGrid } from "../../../shared/charts";
 import { dashGivesNoFigure, isDash } from "../../../shared/dashCells";
 import { isFormLabel } from "../../../shared/formTable";
+import { isShortRowName } from "../../../shared/rowNames";
 
 /** Each table's reads, made once while the table stays the same. */
 const grids = new WeakMap<ProseMirrorNode, SourceGrid>();
 const noFigures = new WeakMap<ProseMirrorNode, ReadonlySet<number>>();
 const formLabels = new WeakMap<ProseMirrorNode, ReadonlySet<number>>();
+const rowNames = new WeakMap<ProseMirrorNode, ReadonlySet<number>>();
 
 export function gridOf(table: ProseMirrorNode): SourceGrid {
   const grid = grids.get(table) ?? gridOfTable(table.toJSON(), WORD_CHANGE_ID);
@@ -56,3 +58,6 @@ export const noFigureCells = (table: ProseMirrorNode): ReadonlySet<number> =>
 /** The cells of a form that only ask, or number a row (`isFormLabel`). */
 export const formLabelCells = (table: ProseMirrorNode): ReadonlySet<number> =>
   cellsWhere(table, formLabels, (_, grid, row, at) => isFormLabel(grid, row, at));
+
+export const rowNameCells = (table: ProseMirrorNode): ReadonlySet<number> =>
+  cellsWhere(table, rowNames, (_, grid, row, at) => isShortRowName(grid, row, at));

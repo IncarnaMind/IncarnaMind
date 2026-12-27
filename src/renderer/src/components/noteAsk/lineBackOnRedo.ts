@@ -1,8 +1,8 @@
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { create } from "zustand";
 import { useAskedState } from "../../askedChanges";
 import { useNoteColumns } from "../../noteConversations";
-import { type NoteAsk, useNoteAsks, useNoteTrails } from "../../ownAiInNote";
+import { clearNoteAsk, type NoteAsk, useNoteAsks, useNoteTrails } from "../../ownAiInNote";
 
 interface Aside {
   readonly ask: NoteAsk;
@@ -85,10 +85,31 @@ useNoteTrails.subscribe((state, prev) => {
   );
 });
 
-export function setLineAside(ask: NoteAsk): void {
+function setLineAside(ask: NoteAsk): void {
   if (ask.turnId === null || ask.conversationId === null) return;
   const words = useNoteColumns.getState().draftByMind[ask.mindId] ?? "";
   useAside.setState({ [ask.mindId]: { ask, words } });
+}
+
+/**
+ * Whether Undo took the change `line` says out of the Note: the line goes, and the conversation
+ * keeps the reply. Only the `live` request is set aside for Redo (`useLineBackOnRedo`). A line read
+ * from the record is a new object at each render, so setting it aside would render without end.
+ */
+export function useLineGoneOnUndo(
+  mindId: string,
+  line: NoteAsk | undefined,
+  live: NoteAsk | undefined,
+): boolean {
+  const state = useAskedState(line?.turnId ?? "", line?.mindId ?? mindId);
+  const gone = state === "undone" && (line?.state === "landed" || line?.state === "stopped");
+  const leaving = gone && line === live ? live : undefined;
+  useEffect(() => {
+    if (!leaving) return;
+    setLineAside(leaving);
+    clearNoteAsk(leaving.conversationId, leaving.mindId, leaving.pairingId, { force: true });
+  }, [leaving]);
+  return gone;
 }
 
 /** What the Note's foot shows now: its conversation, the request in it, and the box's words. */

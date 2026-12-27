@@ -298,6 +298,7 @@ test("the cells and caption are never claims; a table needing a look counts once
     noteHealth(editor.state.doc, {
       claims: [],
       citationCheck: () => "found",
+      captionTitle: () => "Total amount by region",
       tableShown: () => ({
         state,
         missing: 0,
@@ -364,7 +365,7 @@ test("a sentence typed into the caption line is counted as the core checks it; a
       return true;
     });
   typeIntoCaption("Sales vs. budget: ");
-  expect(toCheck()).toHaveLength(1);
+  expect(toCheck()).toContain(captionStart);
   typeIntoCaption("North's total amount grew 40% to 12,000. ");
   expect(toCheck()).toContain(captionStart);
 });

@@ -18,6 +18,9 @@ export const messages = {
     "IncarnaMind can’t find the paragraph where your last change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddWaiting":
     "Your last change on this note is still waiting for the User, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.chartKeptInside": "{name} can’t be changed here.",
+  "agents.propose.chartOwnFigures":
+    "{name} holds its own figures and can’t be changed by a rewrite. To change a figure, take {name} out (remove: true) and add a table of the figures with a new chart right under it ({name}+), or say so to the User.",
   "agents.propose.citationClosest":
     "Not attached: {typed} isn’t a handle given here. Closest given: {closest}. Put the right one in its place; no search is needed.",
   "agents.propose.citationClosestItem": "{cite} (“{quote}”, “{document}”)",

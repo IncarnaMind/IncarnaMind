@@ -23,10 +23,11 @@ import type {
   RunEstimate,
   TextStretch,
 } from "../../core/api";
+import { analysisCaptionTitle } from "../../shared/analysisCaption";
 import { contradictionWatchOf } from "../../shared/contradictionWatch";
 import { mailThreadChecked } from "../../shared/mailThread";
 import { mindCheckOf, observeMindCheck } from "../../shared/mindCheck";
-import { isClaim } from "../../shared/sentences";
+import { hasWords } from "../../shared/sentences";
 import { forgetAsked } from "./askedAgent";
 import { askToCheck } from "./askToCheck";
 import {
@@ -305,15 +306,18 @@ async function readSentencesToCheck(mindId: string): Promise<SentencesToCheck | 
   const editor = mindEditor(mindId) ?? (await whenMindEditor(mindId, OPEN_WAIT_MS));
   const doc = editor && editorDoc(editor);
   if (!editor || editor.isDestroyed || !doc) return null;
-  const skipped = new Set(mindCheckOf(doc)?.skipped ?? []);
+  const check = mindCheckOf(doc);
+  const skipped = new Set(check?.skipped ?? []);
   const sentences = sentencesToCheck(
     editor.state,
     skipped,
     undefined,
     opinionSentenceRanges(editor.state.doc, doc),
     mailThreadChecked(doc),
+    (attrs) => analysisCaptionTitle(doc, attrs),
+    check?.reads,
   );
-  const cited = sentences.filter((place) => place.citations.length > 0 && isClaim(place.text));
+  const cited = sentences.filter((place) => place.citations.length > 0 && hasWords(place.text));
   return {
     sentences,
     count: cited.length,

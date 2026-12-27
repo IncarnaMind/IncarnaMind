@@ -11,6 +11,7 @@ import {
 import { PROPOSAL_ATTRIBUTE } from "../api";
 import { refusalOf, type WriteReport } from "../proposals/apply";
 import { setProposal } from "../proposals/write";
+import type { AgentWallContext } from "./namedReadRich";
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
 import { type BlockRead, findBlockById, readBlock } from "./updateCitationBlockRead";
 import { type UpdateCitationGuard, updateCitationAffixes } from "./updateCitationGuard";
@@ -67,6 +68,7 @@ export function withoutStaleCites<T extends { changed: boolean } & WriteReport>(
     request: string;
     updateCitation?: UpdateCitationGuard;
     cannotCite?: boolean;
+    wallWriting?: AgentWallContext | null;
     newId(): string;
   },
 ): T {
@@ -75,7 +77,7 @@ export function withoutStaleCites<T extends { changed: boolean } & WriteReport>(
   const found = findBlockById(copy, target.blockId);
   if (!found) return wrote;
   const { request } = options;
-  const affixes = updateCitationAffixes(copy, request, target, true);
+  const affixes = updateCitationAffixes(copy, request, target, true, options.wallWriting);
   if (!affixes) return wrote;
   const next = found.parent.toArray()[found.index + 1];
   const replaced =
