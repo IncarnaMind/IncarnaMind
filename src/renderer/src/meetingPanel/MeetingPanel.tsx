@@ -406,7 +406,7 @@ function Panel({
       )}
       {problem && (
         <ProblemLine testId="panel-problem" className="px-3.5 pb-2">
-          {problem}
+          {problem(t)}
         </ProblemLine>
       )}
       {choosing && (

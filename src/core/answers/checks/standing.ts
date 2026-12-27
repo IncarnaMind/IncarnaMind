@@ -504,14 +504,16 @@ export function fileNow(
       ),
     };
   }
-  return recorded.file !== undefined
-    ? {
-        file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
-        ...(recorded.table !== undefined && {
-          table: rowGivenWith(sentence.element, tableCache).table ?? "none",
-        }),
-      }
-    : {};
+  if (recorded.file === undefined) return {};
+  const row =
+    recorded.table !== undefined || recorded.firstRow !== undefined
+      ? rowGivenWith(sentence.element, tableCache)
+      : undefined;
+  return {
+    file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+    ...(recorded.table !== undefined && { table: row?.table ?? "none" }),
+    ...(recorded.firstRow !== undefined && { firstRow: row?.firstRow ?? "none" }),
+  };
 }
 
 const verificationIn = (blocks: Y.XmlFragment): Verification | null =>

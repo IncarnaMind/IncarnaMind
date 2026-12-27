@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type * as Y from "yjs";
+import { logCaught } from "../errorLog";
 import { type Planned, planCheckThisMind } from "../mindCheck";
 import { useAppStore } from "../store";
 
@@ -32,7 +33,7 @@ export function useCheckThisMindPlan(doc: Y.Doc, mindId: string, paused: boolean
           if (current) setPlanned(next);
         },
         (failure: unknown) => {
-          console.warn(`Couldn't plan Check this Mind for Mind ${mindId}.`, failure);
+          logCaught(failure);
         },
       );
     };

@@ -743,7 +743,7 @@ function heard(event: NoteTurnEvent): void {
   putConversation(event.conversationId, nextAsk);
   if (adopted) {
     selectConversation(event.pairingId, event.conversationId);
-    if (nextAsk.stopping) void core.stopInNote(event.conversationId);
+    if (nextAsk.stopping) void stopInNote(event.conversationId);
     if (startedBy?.turnId === null && startedBy.mindId === event.mindId) {
       putPending(event.pairingId, null);
     }
@@ -1026,7 +1026,7 @@ export async function askInNote(
       if (alreadyEnded && sending && current === sending) putConversation(conversationId, null);
     } else if (current?.turnId !== base.turnId || base.turnId === null) {
       putConversation(conversationId, base);
-      if (pendingStopping) void core.stopInNote(conversationId);
+      if (pendingStopping) void stopInNote(conversationId);
     } else {
       const stopping = pendingStopping && current.state === "working";
       putConversation(conversationId, {
@@ -1035,7 +1035,7 @@ export async function askInNote(
         ...(base.unsent && { unsent: true as const }),
         asked: recordedAsked,
       });
-      if (stopping) void core.stopInNote(conversationId);
+      if (stopping) void stopInNote(conversationId);
     }
     if (waiting()) putPending(pendingKey, null);
   } else putPending(pendingKey, base);
@@ -1097,7 +1097,7 @@ export async function askInNote(
 
 export const stopInNote = (key: string, target?: stopState.StoppingTarget): Promise<void> => {
   useNoteAsks.setState((state) => stopState.markStoppingAsks(state, key, target));
-  return core.stopInNote(key);
+  return core.stopInNote(key).catch(useAppStore.getState().reportError);
 };
 
 /** The held messages whose editor is open in this window, which ⌘↵ in the input leaves alone. */
@@ -1300,7 +1300,7 @@ export async function sendUnsent(
 
 /** Answers what the User's own AI asks in the conversation (#3653). */
 export const answerInNote = (conversationId: string, questionId: string, answer: NoteAnswer) =>
-  core.answerInNote(conversationId, questionId, answer).catch(useAppStore.getState().reportError);
+  core.answerInNote(conversationId, questionId, answer);
 
 /**
  * A window opened while a request runs hears of it, and of what its AI asks, from the core: a

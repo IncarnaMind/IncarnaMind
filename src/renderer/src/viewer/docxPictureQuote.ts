@@ -6,6 +6,7 @@ import { type RefObject, useEffect, useState } from "react";
 import type { Document, ScannedText } from "../../../core/api";
 import { quoteInUnits } from "../../../shared/locations";
 import { core } from "../core";
+import { logCaught } from "../errorLog";
 import type { ViewerTarget } from "../store";
 import { quotesOf } from "./citedPlace";
 import type { DrawnWord } from "./docxDraw";
@@ -92,7 +93,7 @@ export function useQuotedPictures({
         if (current) setPictures((before) => (before.length + read.length === 0 ? before : read));
       },
       // Without them, the Citation opens at its section, as before they were read.
-      (error: unknown) => console.error(error),
+      logCaught,
     );
     return () => {
       current = false;

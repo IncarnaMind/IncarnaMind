@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { CommandId } from "../../shared/commands";
 import { translate } from "../../shared/i18n";
 import type { BroughtIn } from "./addedDraft";
-import { describeError } from "./errors";
+import { errorMessage } from "./errors";
 import { undid, type Words, type WordsInLine } from "./lineNames";
 
 /**
@@ -316,11 +316,7 @@ export const useUndo = create<UndoState>()((set, get) => {
   const refused = (step: UndoProblem["step"], change: Undoable, error: unknown) => {
     const fix = error instanceof UndoRefused ? error.fix : null;
     const stack = step === "undo" ? "done" : "undone";
-    const { message, wording } = describeError(error);
-    const reason: Words =
-      error instanceof UndoRefused
-        ? error.said
-        : (t) => (wording ? t(wording.key, wording.values) : message);
+    const reason: Words = error instanceof UndoRefused ? error.said : (t) => errorMessage(error, t);
     set((state) => ({
       ...(error instanceof UndoRefused && error.keep && { [stack]: [...state[stack], change] }),
       line: {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { plainText } from "../../../../shared/plainText";
 import type { AllItem } from "../../allItems";
 import { core } from "../../core";
+import { logCaught } from "../../errorLog";
 
 /** As much of the first page as a card shows. */
 const KEPT = 240;
@@ -20,7 +21,7 @@ function wordsOf(documentId: string, contentHash: string): Promise<string> {
       )
       .catch((error: unknown) => {
         firstWords.delete(key);
-        console.warn("All: a card's first words couldn't be read", { documentId, error });
+        logCaught(error);
         return "";
       });
     firstWords.set(key, words);

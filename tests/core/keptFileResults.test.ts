@@ -632,6 +632,46 @@ describe("results a checked file keeps (#4972)", () => {
     expect(await check("Plan.docx")).toEqual(["Heron — 250", "Total — 300"]);
   }, 60_000);
 
+  test("rows below unmarked leading rows are asked about again once a leading row changes", async () => {
+    const twoHeadings = (term: string) =>
+      wordFile({
+        body: table([
+          ["Loan", "Principal", "Interest"],
+          ["Facility", term, "Long term"],
+          ["Kestrel", "100", "200"],
+          ["Heron", "200", "300"],
+        ]),
+      });
+    await begin("Plan.docx", twoHeadings("Short term"));
+    expect((await stateOf("Plan.docx"))[0]).toBe("checked");
+    await save("Plan.docx", twoHeadings("Medium term"));
+    expect((await stateOf("Plan.docx"))[0]).toBe("partly");
+    expect(await check("Plan.docx")).toEqual([
+      "Facility — Medium term; Long term",
+      "Kestrel — 100; 200",
+      "Heron — 200; 300",
+    ]);
+
+    const tenorHeadings = (tenor: string) =>
+      wordFile({
+        body: table([
+          ["Tenor", tenor, "12 m"],
+          ["Kestrel", "100", "200"],
+          ["Heron", "200", "300"],
+        ]),
+      });
+    await save("Plan.docx", tenorHeadings("3 m"));
+    await check("Plan.docx");
+    expect((await stateOf("Plan.docx"))[0]).toBe("checked");
+    await save("Plan.docx", tenorHeadings("6 m"));
+    expect((await stateOf("Plan.docx"))[0]).toBe("partly");
+    expect(await check("Plan.docx")).toEqual([
+      "Tenor — 6 m; 12 m",
+      "Kestrel — 100; 200",
+      "Heron — 200; 300",
+    ]);
+  }, 60_000);
+
   /** One row of All: whether the file counts as checked, and how many of its results need a look. */
   const stateOf = async (name: string) => {
     const { id: documentId } = await fileNamed(name);

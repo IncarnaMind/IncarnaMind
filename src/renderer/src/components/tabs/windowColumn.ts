@@ -106,9 +106,19 @@ export function sharesBeside(
   return sharesWithLeast(shares, least, room);
 }
 
+/** Shares the measured classic scrollbar gutter with CSS so `.note-ask-foot` matches `.mind-scroller` from frame 0. */
+export function publishScrollbarRoom(room: number): void {
+  const next = `${room}px`;
+  const style = document.documentElement.style;
+  if (style.getPropertyValue("--scrollbar-room") !== next) {
+    style.setProperty("--scrollbar-room", next);
+  }
+}
+
 /**
  * The room a scrollbar takes beside a scrolling pane, where scrollbars take room rather than
- * overlay the text (Windows, most Linux desktops): 0 where they overlay (macOS by default).
+ * overlay the text (Windows, most Linux desktops, and macOS with scroll bars always shown):
+ * 0 where they overlay.
  */
 export function scrollbarRoom(): number {
   const probe = document.createElement("div");
@@ -116,5 +126,6 @@ export function scrollbarRoom(): number {
   document.body.append(probe);
   const room = probe.offsetWidth - probe.clientWidth;
   probe.remove();
+  publishScrollbarRoom(room);
   return room;
 }

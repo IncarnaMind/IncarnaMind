@@ -3,11 +3,12 @@ import { flushSync } from "react-dom";
 import type { NoteTurn } from "../../../../core/api";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { keysHere } from "../../commands/keymap";
+import { errorMessage } from "../../errors";
 import { useLanguage, useT } from "../../i18n";
 import { discardInNote, editHeldInNote, keepInInput, sendNowInNote } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { PencilLineIcon, TrashLineIcon } from "../icons";
-import { ProblemMark } from "../ProblemLine";
+import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { CopyRequest } from "./CopyRequest";
 
@@ -33,6 +34,7 @@ export function HeldMessage({
   const report = useAppStore.getState().reportError;
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<unknown>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const element = area.current;
@@ -68,6 +70,7 @@ export function HeldMessage({
   const close = async (edit: { kind: "cancel" } | { kind: "save"; words: string }) => {
     shown.current.closing = true;
     setSaving(true);
+    setProblem(null);
     try {
       const held = await editHeldInNote(conversationId, turn.id, edit);
       // It went meanwhile, never sent as its run failed: the new words are kept in the input.
@@ -76,17 +79,22 @@ export function HeldMessage({
     } catch (error) {
       // Folded away meanwhile: the words go to the input, and the editor is closed in the core so
       // the message doesn't wait for it.
-      if (shown.current.gone && edit.kind === "save") {
-        keepInInput(mindId, edit.words);
-        void editHeldInNote(conversationId, turn.id, { kind: "cancel" }).catch(report);
+      if (shown.current.gone) {
+        if (edit.kind === "save") {
+          keepInInput(mindId, edit.words);
+          void editHeldInNote(conversationId, turn.id, { kind: "cancel" }).catch(report);
+        }
+        report(error);
+      } else {
+        setProblem(error);
       }
-      report(error);
     } finally {
       shown.current.closing = false;
       setSaving(false);
     }
   };
   const openEditor = async () => {
+    setProblem(null);
     // Only a message still held opens: one gone meanwhile reads again as sent.
     if (!(await editHeldInNote(conversationId, turn.id, { kind: "open" }))) return;
     // Folded away before the core answered: no editor shows, so the message waits for none.
@@ -116,7 +124,10 @@ export function HeldMessage({
           aria-describedby={tooLong ? limitId : undefined}
           value={draft}
           readOnly={saving}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setProblem(null);
+            setDraft(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || saving) return;
             event.preventDefault();
@@ -133,6 +144,14 @@ export function HeldMessage({
               max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
             })}
           </p>
+        )}
+        {problem !== null && (
+          <ProblemLine
+            testId="note-column-edit-problem"
+            className="mt-1 text-small leading-[18px] text-ink-meta"
+          >
+            {errorMessage(problem, t)}
+          </ProblemLine>
         )}
         <div className="note-column-editor-foot">
           <button
@@ -168,7 +187,7 @@ export function HeldMessage({
           data-testid="note-column-edit"
           aria-label={t("noteColumn.edit")}
           title={t("noteColumn.edit")}
-          onClick={() => void openEditor().catch(report)}
+          onClick={() => void openEditor().catch((error: unknown) => setProblem(error))}
           className="note-column-icon"
         >
           <PencilLineIcon />
@@ -179,7 +198,12 @@ export function HeldMessage({
           data-testid="note-column-discard"
           aria-label={t("noteColumn.discard")}
           title={t("noteColumn.discard")}
-          onClick={() => void discardInNote(conversationId, turn.id).catch(report)}
+          onClick={() => {
+            setProblem(null);
+            void discardInNote(conversationId, turn.id).catch((error: unknown) =>
+              setProblem(error),
+            );
+          }}
           className="note-column-icon"
         >
           <TrashLineIcon />
@@ -191,13 +215,26 @@ export function HeldMessage({
           type="button"
           data-testid="note-column-send-now"
           title={oldest ? `${t("noteColumn.sendNow")} ${keysHere("CmdOrCtrl+Enter")}` : undefined}
-          onClick={() => void sendNowInNote(conversationId, turn.id).catch(report)}
+          onClick={() => {
+            setProblem(null);
+            void sendNowInNote(conversationId, turn.id).catch((error: unknown) =>
+              setProblem(error),
+            );
+          }}
           className="note-column-send-now"
         >
           {t("noteColumn.sendNow")}
           {oldest && <kbd className="note-column-send-now-keys">{keysHere("CmdOrCtrl+Enter")}</kbd>}
         </button>
       </div>
+      {problem !== null && (
+        <ProblemLine
+          testId="note-column-held-problem"
+          className="mt-1 text-small leading-[18px] text-ink-meta"
+        >
+          {errorMessage(problem, t)}
+        </ProblemLine>
+      )}
     </div>
   );
 }

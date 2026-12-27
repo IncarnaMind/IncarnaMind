@@ -617,7 +617,7 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
             resumeRefused && (
               <div data-testid="meeting-sheet-lines" className="meeting-sheet-lines">
                 <ProblemLine testId="meeting-sheet-problem" className="meeting-line">
-                  {resumeRefused}
+                  {resumeRefused(t)}
                 </ProblemLine>
               </div>
             )

@@ -156,6 +156,8 @@ export function settleWalledSelection(
   allDocuments: boolean,
   stretches: readonly TextStretch[],
 ) {
+  const { empty } = options.scopeOf(mindId, allDocuments);
+  if (empty) return empty;
   const settled = settleBuiltInWall(options, mindId, gate, allDocuments, { stretches });
   const current = options.content.read(mindId, (blocks) => selectedSentences(blocks, stretches));
   if (!current.ok) return { kind: current.reason } as const;

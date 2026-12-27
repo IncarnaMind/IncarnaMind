@@ -146,6 +146,8 @@ export interface ClaimCheckScope {
  * others that the check confirmed, which stands while they still work out (`WorkedFigures`).
  * "units": unit or scale lines standing above a figure-bearing sentence in its own section (or a
  * headingless Note/file), recorded only on results made with it so older results don't go stale.
+ * "firstRow": the leading rows a file's table row was given in `firstRow` (`rowGivenWith`),
+ * recorded only on results made with it so older results don't go stale.
  */
 export type JudgedWithKind =
   | "file"
@@ -156,6 +158,7 @@ export type JudgedWithKind =
   | "rows"
   | "sum"
   | "table"
+  | "firstRow"
   | "footnote"
   | "clauses"
   | "question"
