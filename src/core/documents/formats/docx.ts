@@ -260,9 +260,10 @@ async function runningTexts(
   rels: Relationships,
   sections: readonly (XmlElement | undefined)[],
   styles: Reading,
-): Promise<{ texts: string[]; headers: string[] }> {
+): Promise<{ texts: string[]; headers: string[]; footers: string[] }> {
   const parts = new Map<string, string>();
   const headerParts = new Set<string>();
+  const footerParts = new Set<string>();
   const textOfPart = async (part: string) => {
     let text = parts.get(part);
     if (text === undefined) {
@@ -288,13 +289,15 @@ async function runningTexts(
       if (target && !target.external) {
         current.set(`${kind} ${reference.attrs["w:type"] ?? "default"}`, target.target);
         if (kind === "headerReference") headerParts.add(target.target);
+        else footerParts.add(target.target);
       }
     }
     const written = await Promise.all([...new Set(current.values())].map(textOfPart));
     texts.push([...new Set(written.filter(Boolean))].join("\n"));
   }
   const headers = [...headerParts].map((part) => parts.get(part) ?? "").filter(Boolean);
-  return { texts, headers };
+  const footers = [...footerParts].map((part) => parts.get(part) ?? "").filter(Boolean);
+  return { texts, headers, footers };
 }
 
 function readTables(paragraphs: readonly Paragraph[]): Map<number, ReadTable> {
@@ -348,12 +351,13 @@ export interface DocxResult {
   pictures: (WordPicture & { unit: number })[];
   /** Whether any header holds text beyond page numbers, dates, or the title repeated. */
   unreadHeaders?: true;
+  unreadFooters?: true;
 }
 
 /** The relationship types an object embedded in the text is kept under: another package, or OLE. */
 const EMBEDDED_TYPES = ["/package", "/oleObject"];
 
-export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
+export async function extractDocx(bytes: Uint8Array, fileName?: string): Promise<DocxResult> {
   const zip = openPackage(bytes);
   const pkg = new OfficePackage(zip);
   const main = await pkg.mainPart("word/document.xml");
@@ -550,7 +554,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
       titleCandidates.push(paragraph.text);
     if (titleCandidates.length >= 3) break;
   }
-  if (running.headers.length > 0 && zip.has("docProps/core.xml")) {
+  if ((running.headers.length > 0 || running.footers.length > 0) && zip.has("docProps/core.xml")) {
     try {
       const coreXml = await zip.readText("docProps/core.xml");
       const coreTitle = coreXml ? descendants(parseXml(coreXml), "title")[0] : undefined;
@@ -564,6 +568,8 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     }
   }
   const unreadHeaders = hasSubstantiveHeaders(running.headers, titleCandidates);
+  if (fileName) titleCandidates.push(fileName.replace(/\.[^.]+$/u, ""));
+  const unreadFooters = hasSubstantiveHeaders(running.footers, titleCandidates, true);
   return {
     units,
     headings,
@@ -571,6 +577,7 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     unreadable: pkg.unreadable,
     hidden: styles.hidden,
     ...(unreadHeaders && { unreadHeaders: true as const }),
+    ...(unreadFooters && { unreadFooters: true as const }),
     // One after the last of the text stands in the last section.
     paragraphs: body ? descendants(body, "w:p").length : 0,
     pictures: pictures.map((each) => ({ ...each, unit: Math.min(each.unit, sections) })),

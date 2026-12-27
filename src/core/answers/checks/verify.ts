@@ -917,6 +917,17 @@ export function createVerify(options: VerifyOptions) {
               pages,
               await options.readTables(document.id),
               scannedOf(read?.units ?? []),
+              [
+                name,
+                await options.readPdfTitle(document.id),
+                document.reference?.sources.title !== "file"
+                  ? document.reference?.fields.title
+                  : null,
+                document.path
+                  .split(/[\\/]/u)
+                  .at(-1)
+                  ?.replace(/\.[^.]+$/u, ""),
+              ].filter((title): title is string => Boolean(title)),
             );
     const unread = await leftUnreadOf(options, document, { slides, word, units: read?.units });
     if (markdown) {

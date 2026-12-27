@@ -23,10 +23,11 @@ import type {
   RunEstimate,
   TextStretch,
 } from "../../core/api";
+import { analysisCaptionTitle } from "../../shared/analysisCaption";
 import { contradictionWatchOf } from "../../shared/contradictionWatch";
 import { mailThreadChecked } from "../../shared/mailThread";
 import { mindCheckOf, observeMindCheck } from "../../shared/mindCheck";
-import { isClaim } from "../../shared/sentences";
+import { hasWords } from "../../shared/sentences";
 import { forgetAsked } from "./askedAgent";
 import { askToCheck } from "./askToCheck";
 import {
@@ -312,8 +313,9 @@ async function readSentencesToCheck(mindId: string): Promise<SentencesToCheck | 
     undefined,
     opinionSentenceRanges(editor.state.doc, doc),
     mailThreadChecked(doc),
+    (attrs) => analysisCaptionTitle(doc, attrs),
   );
-  const cited = sentences.filter((place) => place.citations.length > 0 && isClaim(place.text));
+  const cited = sentences.filter((place) => place.citations.length > 0 && hasWords(place.text));
   return {
     sentences,
     count: cited.length,

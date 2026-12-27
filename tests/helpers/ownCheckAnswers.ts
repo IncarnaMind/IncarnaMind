@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import { expect } from "vitest";
 import type { AnalysisRuntime } from "../../src/core/adapters";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { mindCheckOf } from "../../src/shared/mindCheck";
 import { startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "./documents";
@@ -78,6 +79,7 @@ export async function checkOnOwnAi(
     how,
     claims,
     note: readMind(client),
+    skipped: mindCheckOf(client.doc)?.skipped ?? [],
     folderId: folder.id,
     states: claims.map(({ check }) => check.state),
   };

@@ -4,7 +4,7 @@
  */
 import { blockLineKey, blockOfLineKey, isSkippedLine, isWordsKey, sentenceKey } from "./mindCheck";
 import { recutsOf } from "./sentenceCuts";
-import { isClaim, type SentenceSpan, wordsAt } from "./sentences";
+import { hasWords, type SentenceSpan, wordsAt } from "./sentences";
 
 /** A stretch of a text cut differently, by its sentences' `sentenceKey`s; `earlier` holds those a check asks about. */
 export interface RecutKeys {
@@ -15,7 +15,7 @@ export interface RecutKeys {
 export function recutKeysOf(text: string): RecutKeys[] {
   const wordsOf = (spans: readonly SentenceSpan[]) => spans.map((span) => wordsAt(text, span));
   return recutsOf(text).flatMap(({ now, earlier }) => {
-    const asked = wordsOf(earlier).filter(isClaim);
+    const asked = wordsOf(earlier).filter(hasWords);
     return asked.length > 0
       ? [{ now: wordsOf(now).map(sentenceKey), earlier: asked.map(sentenceKey) }]
       : [];

@@ -35,7 +35,7 @@ test("a marked cell of a unit alone counts in the window as the check read it", 
       row("tableCell", paragraph("Costs"), paragraph("Unit: USD million")),
     ],
   };
-  const { pages, note, folderId } = await checkOnOwnAi(
+  const { pages, note, folderId, skipped } = await checkOnOwnAi(
     table,
     async (_agent, given) =>
       (given.sentences ?? []).map(({ n, text }) => ({
@@ -53,7 +53,12 @@ test("a marked cell of a unit alone counts in the window as the check read it", 
     folderId,
     scope: null,
   });
-  const health = noteHealth(note, { claims, kept, citationCheck: () => "found" });
+  const health = noteHealth(note, {
+    claims,
+    kept,
+    skipped: new Set(skipped),
+    citationCheck: () => "found",
+  });
   const counted = (at: number) => note.resolve(at).parent.textContent;
   expect(health.unsupported.map(counted)).toEqual(["USD million"]);
   expect(health.checkable).toBe(1);

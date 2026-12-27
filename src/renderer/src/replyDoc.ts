@@ -3,6 +3,7 @@
  * Reuses the Note's exact ProseMirror schema, `claimsOf`, `noteHealth`, `noteStateOf`, and
  * `wholeCheckStands` so a reply's Check button, marks, and cards match a Note 1-to-1.
  */
+
 import { getSchema } from "@tiptap/core";
 import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
@@ -17,6 +18,7 @@ import {
   type NoteCitation,
   type UnreadFile,
 } from "../../core/api";
+import { analysisCaptionTitle } from "../../shared/analysisCaption";
 import { citationNode, type MarkJSON, type NodeJSON } from "../../shared/blockJson";
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationState, type LiveDocument } from "../../shared/citations";
@@ -199,6 +201,7 @@ export function evaluateCheck(
     workbook: verification?.workbook ?? null,
   });
   const counted = noteHealth(parsed.root, {
+    captionTitle: (attrs) => analysisCaptionTitle(parsed.doc ?? null, attrs),
     claims,
     citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
     skipped: new Set(parsed.checkRun?.skipped ?? []),

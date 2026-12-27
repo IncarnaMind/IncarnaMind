@@ -35,7 +35,7 @@ import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { isOpinion, readOpinionSentences, resolveOpinions } from "../../../shared/opinions";
 import { readRecordCiteChoices } from "../../../shared/recordCiteChoices";
-import { isClaim } from "../../../shared/sentences";
+import { hasWords } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import type { ResolvedWorkbookBasis } from "../../../shared/workbookTable";
@@ -545,7 +545,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const keys = withBlockTextKeys(
         blocks,
         every.flatMap(({ blockId, text, figures }) =>
-          lineKeys(blockId, text, Boolean(figures?.length) || isClaim(text)),
+          lineKeys(blockId, text, Boolean(figures?.length) || hasWords(text)),
         ),
       );
       const wallCandidates = inConsideration.filter(
@@ -591,6 +591,7 @@ export function createMindCheck(options: MindCheckOptions) {
           const mark = markOf(sentence);
           const state = checkedSentence({
             text: sentence.text,
+            allLines: true,
             hasFigures: (sentence.figures?.length ?? 0) > 0,
             check: mark ? shownOf(sentence, mark.check) : null,
             skipped: leftOut(sentence),
@@ -600,7 +601,7 @@ export function createMindCheck(options: MindCheckOptions) {
             continue;
           }
           if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
-          if (mark && (askedOf(mark.check, sentence) || !isClaim(sentence.text))) {
+          if (mark && (askedOf(mark.check, sentence) || !hasWords(sentence.text))) {
             again.push(sentence);
             if (mark.check.scope.widened) widened.add(sentence);
           } else fresh.push(sentence);
@@ -624,6 +625,7 @@ export function createMindCheck(options: MindCheckOptions) {
         const shown = mark ? shownOf(sentence, mark.check) : null;
         const state = checkedSentence({
           text: sentence.text,
+          allLines: true,
           hasFigures: (sentence.figures?.length ?? 0) > 0,
           check: shown,
           skipped: leftOut(sentence),
@@ -649,7 +651,7 @@ export function createMindCheck(options: MindCheckOptions) {
         }
         if (state.kind === "to-check") {
           if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
-          if (state.fresh || (!askedOf(mark?.check, sentence) && isClaim(sentence.text)))
+          if (state.fresh || (!askedOf(mark?.check, sentence) && hasWords(sentence.text)))
             fresh.push(sentence);
           else {
             again.push(sentence);

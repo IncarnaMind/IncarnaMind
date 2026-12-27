@@ -23,6 +23,8 @@ export const messages = {
   "unreadPlaces.field.one": "1 个域",
   "unreadPlaces.footnote": "{count} 条脚注",
   "unreadPlaces.footnote.one": "1 条脚注",
+  "unreadPlaces.footer": "页脚",
+  "unreadPlaces.footer.one": "页脚",
   "unreadPlaces.header": "页眉",
   "unreadPlaces.header.one": "页眉",
   "unreadPlaces.heading": "核对未读取的内容",

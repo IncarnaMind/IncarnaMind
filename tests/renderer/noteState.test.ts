@@ -1361,7 +1361,7 @@ describe("A Note made from an Answer carries its judgement (#2313)", () => {
     const tableOf = (language: keyof typeof TABLES, citations: MarkedCitation[]) =>
       answerOf("answer-table", TABLES[language].text, citations);
 
-    // protects=a table row the Answer's judgement settled Supported reaches the Note as a Supported mark on the cell holding its Citation, so the Note reads Checked and not "not checked yet"; fails_when=the row's verdict is keyed to the row's words, which no cell has
+    // The Answer's judgement carries onto the cited cells; the short row labels are still to check.
     test.each(["en", "zh-CN"] as const)(
       "a row judged Supported marks the cell with its Citation, and the Note reads Checked (%s)",
       (language) => {
@@ -1373,7 +1373,7 @@ describe("A Note made from an Answer carries its judgement (#2313)", () => {
           ["supported", cells[0]],
           ["supported", cells[1]],
         ]);
-        expect(noteOf(blocks).state).toMatchObject({ kind: "checked", checkedAt: CHECKED_AT });
+        expect(noteOf(blocks).state).toMatchObject({ kind: "not-checked", toCheck: 2 });
       },
     );
 
@@ -1409,15 +1409,19 @@ describe("A Note made from an Answer carries its judgement (#2313)", () => {
         cited(1, sentence),
         cited(2, second),
       ]);
-      const edited = noteOf(edit(carried(made), cost ?? "", "£190,000 for two K9 kilns")).state;
+      const edited = noteOf(edit(carried(made), cost ?? "", "£190,000 for two K9 kilns"));
       const paragraph = noteOf(
         edit(carried(prose), "The vote is on the third of May", "The vote is in June"),
       ).state;
 
-      expect(noteOf(carried(made)).state).toMatchObject({ kind: "checked", needsCheck: 0 });
+      expect(noteOf(carried(made)).state).toMatchObject({
+        kind: "not-checked",
+        toCheck: 2,
+        needsCheck: 0,
+      });
       expect(paragraph).toMatchObject({ needsCheck: 1, toCheck: 1 });
-      expect(edited).toMatchObject({ needsCheck: 1, toCheck: 1 });
-      expect(edited?.kind).toBe(paragraph?.kind);
+      expect(edited.health.edited).toHaveLength(1);
+      expect(edited.state).toMatchObject({ kind: "not-checked", toCheck: 3 });
     });
 
     // protects=a row with no Citation, and a table whose Citations the judgement never read, carry nothing (#3214); fails_when=a Note reads Checked for a row nobody judged

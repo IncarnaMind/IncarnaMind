@@ -307,7 +307,7 @@ describe("A Mind's health", () => {
     });
   });
 
-  test("leaves out changes still waiting, Questions, headings and short lines", () => {
+  test("leaves out changes still waiting, Questions and headings, and offers short lines", () => {
     const change = { id: "c1", request: "r1", target: "x" };
     const doc = docOf(
       paragraph(text("The tides are strong at full moon."), {
@@ -324,7 +324,7 @@ describe("A Mind's health", () => {
       paragraph(text("Thanks!")),
     );
 
-    expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 1 });
+    expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 2 });
   });
 
   test("agrees with core everySentence when a waiting insertion completes a sentence", () => {
@@ -402,8 +402,8 @@ describe("A Mind's health", () => {
       heading("A heading that claims a lot about tides"),
     );
 
-    expect(healthOf(doc).toCheck).toHaveLength(3);
-    expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(2);
+    expect(healthOf(doc).toCheck).toHaveLength(4);
+    expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(3);
   });
 
   // protects=a line a check left out with its Block is left out there alone, and only while that Block is an entry of a reference list; a sentence still names the top-level Block it sits in, a table's for a cell (#4244); fails_when=the same words in another Block are left out too, a Block that is no entry stays left out by its key, or a cell's sentence names its cell, so a reply's table counts nothing left to check
@@ -634,7 +634,9 @@ describe("A Mind's health", () => {
   });
 
   test("says nothing about a check with nothing to read, or one that runs or shows a problem (#1915, #1941)", () => {
-    const empty = healthOf(docOf(paragraph(text("Thanks!"))));
+    const empty = healthOf(docOf(paragraph(text("Thanks!"))), {
+      skipped: [sentenceKey("Thanks!")],
+    });
     expect(healthSummary(empty, { running: false, problem: false, unread: 0 })).toBeNull();
     const checking = healthOf(
       docOf(paragraph(checked("Spring tides come at full moon.", "checking"))),
@@ -653,9 +655,9 @@ describe("A Mind's health", () => {
       table(paragraph(text("540"))),
     );
 
-    expect(healthOf(doc).toCheck).toHaveLength(3);
+    expect(healthOf(doc).toCheck).toHaveLength(4);
     const left = healthOf(doc, { skipped: [sentenceKey("540")] });
-    expect(left.toCheck).toHaveLength(2);
+    expect(left.toCheck).toHaveLength(3);
     expect(left.tableCells).toEqual(left.toCheck);
   });
 
@@ -1314,7 +1316,7 @@ describe("The check card's rows (#2831)", () => {
       schema,
       doc: docOf(paragraph(text("North dock"))),
     });
-    expect(healthOf(nonEmptyUncheckable.doc).checkable).toBe(0);
+    expect(healthOf(nonEmptyUncheckable.doc).checkable).toBe(1);
     const localTypingTr = nonEmptyUncheckable.tr.insertText("s");
     expect(shouldCountHealthNow(localTypingTr, { running: false, changed: true })).toBe(false);
 

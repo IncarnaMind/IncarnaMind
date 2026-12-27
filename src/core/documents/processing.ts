@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { messageOf } from "../../shared/errorMessage";
 import type { TextUnit } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
@@ -758,14 +758,7 @@ export async function processFile(
     processed,
     firstPages,
     unreadable: unreadableParts,
-  } = await processBytes(
-    job.kind,
-    bytes,
-    reading,
-    password,
-    readPicture,
-    job.readHiddenSheets === true,
-  );
+  } = await processBytes(job, bytes, reading, password, readPicture);
   if (unreadableParts.length > 0)
     channel?.log("documents.partsNotRead", { parts: unreadableParts.join(", ") });
   if (reading?.signal.aborted) return { outcome: "stopped" };
@@ -925,23 +918,23 @@ async function readMetadataOf(
 
 /** The file's text, processed, and its first pages as extracted (see `readMetadataOf`). */
 async function processBytes(
-  kind: DocumentKind,
+  job: ProcessingJob,
   bytes: Uint8Array,
   reading: PageReading | null,
   password: string | undefined,
   readPicture: ((src: string) => Promise<Uint8Array>) | null,
-  readHiddenSheets: boolean,
 ): Promise<{ processed: Processed; firstPages: string[]; unreadable: readonly string[] }> {
   try {
     const extracted = await extractText(
-      kind,
+      job.kind,
       bytes,
       reading,
       password,
       readPicture,
-      readHiddenSheets,
+      job.readHiddenSheets === true,
+      basename(job.file),
     );
-    return await withReadDigest(kind, bytes, processedOf(kind, extracted));
+    return await withReadDigest(job.kind, bytes, processedOf(job.kind, extracted));
   } catch (error) {
     const processed: Processed =
       error instanceof ExtractionError

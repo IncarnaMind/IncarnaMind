@@ -9,6 +9,7 @@ import {
   type Document,
   type KeptCitationText,
 } from "../../../core/api";
+import { analysisCaptionTitle } from "../../../shared/analysisCaption";
 import { liveVersions, tableShownIn } from "../../../shared/analysisTables";
 import { appRecordLinesOf } from "../../../shared/appRecordLines";
 import { citationState } from "../../../shared/citations";
@@ -165,6 +166,7 @@ export function useHealth(
       const spans = keptSpans(editor.state);
       const goneCitations = goneCitationPositions(editor.view);
       const health = noteHealth(editor.state.doc, {
+        captionTitle: (attrs) => analysisCaptionTitle(doc, attrs),
         claims,
         citationCheck: (attributes: CitationAttributes, pos?: number) =>
           pos !== undefined && goneCitations.has(pos)

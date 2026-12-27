@@ -22,6 +22,7 @@ import {
   type MindContentSnapshot,
 } from "../../core/api";
 import type { Language } from "../../core/language";
+import { analysisCaptionTitle } from "../../shared/analysisCaption";
 import { tableShownIn } from "../../shared/analysisTables";
 import { appRecordLinesOf } from "../../shared/appRecordLines";
 import { citationState, type LiveDocument } from "../../shared/citations";
@@ -487,6 +488,7 @@ function readingFromClaims(
   { documents, keptCitationTexts, keptInside = null }: ReadingLookups,
 ): NoteReading {
   const health = noteHealth(parsed.root, {
+    captionTitle: (attrs) => analysisCaptionTitle(parsed.doc, attrs),
     claims,
     kept,
     skipped: parsed.skipped,

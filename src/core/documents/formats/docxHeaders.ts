@@ -40,13 +40,13 @@ const matchesTitle = (title: string, key: string): boolean => {
   return title.startsWith(`${key} `) || title.endsWith(` ${key}`) || title.includes(` ${key} `);
 };
 
-function isTrivialPart(part: string, titleKeys: readonly string[]): boolean {
+function isTrivialPart(part: string, titleKeys: readonly string[], exactTitle: boolean): boolean {
   const trimmed = part.trim();
   if (!trimmed || !SAYS.test(trimmed)) return true;
   if (PAGE_NUMBER.test(trimmed) || ROMAN.test(trimmed) || DATE_TEXT.test(trimmed)) return true;
   const key = wordsKey(trimmed);
   if (!key) return true;
-  return titleKeys.some((title) => matchesTitle(title, key));
+  return titleKeys.some((title) => (exactTitle ? title === key : matchesTitle(title, key)));
 }
 
 /**
@@ -56,15 +56,16 @@ function isTrivialPart(part: string, titleKeys: readonly string[]): boolean {
 export function hasSubstantiveHeaders(
   headers: readonly string[],
   titles: readonly string[],
+  exactTitle = false,
 ): boolean {
   const titleKeys = [...new Set(titles.map(wordsKey).filter(Boolean))];
   for (const header of headers) {
     for (const line of header.split(/[\r\n\t]+/)) {
       const trimmed = line.trim();
-      if (!trimmed || isTrivialPart(trimmed, titleKeys)) continue;
+      if (!trimmed || isTrivialPart(trimmed, titleKeys, exactTitle)) continue;
       // Split composite running headers such as "Annual Report | Page 3" or "Title — 2026-01-15".
       const pieces = trimmed.split(/\s*(?:\||[–—·•]|\s-\s)\s*/);
-      if (pieces.some((piece) => !isTrivialPart(piece, titleKeys))) return true;
+      if (pieces.some((piece) => !isTrivialPart(piece, titleKeys, exactTitle))) return true;
     }
   }
   return false;

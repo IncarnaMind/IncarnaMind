@@ -35,7 +35,7 @@ export function footnotePlaces(
         check: claim?.shown ?? null,
         skipped: left || keptOn(input.omitted ?? [], { from, to, text }),
         kept: keptOn(input.kept ?? [], { from, to, text }),
-        allLines: input.headings === true,
+        allLines: true,
       });
       places.push({
         from,

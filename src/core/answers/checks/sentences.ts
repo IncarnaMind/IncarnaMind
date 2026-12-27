@@ -6,6 +6,7 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../../shared/aiText";
+import { analysisCaptionTitle } from "../../../shared/analysisCaption";
 import { isLeftBlank } from "../../../shared/blankLines";
 import { chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
@@ -31,7 +32,7 @@ import { countingCheckOf, hasMarkIn, isCheckKey, keyedFormats } from "../../../s
 import { perBlockText, perElement, perNote } from "../../../shared/memo";
 import { askedWords } from "../../../shared/raisedWords";
 import { sentencesAt } from "../../../shared/sentenceCuts";
-import { numbersItsLine, onlyNamesItsTable, wordsAt } from "../../../shared/sentences";
+import { INLINE_NODE, numbersItsLine, wordsAt } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { isUnitLine } from "../../../shared/unitLines";
@@ -402,12 +403,22 @@ export function inAnalysisTable(element: Y.XmlElement): boolean {
   return false;
 }
 
-/** An Analysis table's caption line that only names its table (`onlyNamesItsTable`). */
-export const isTableCaption = (element: Y.XmlElement): boolean =>
-  element
-    .toArray()
-    .some((node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE) &&
-  onlyNamesItsTable(textOf(element));
+/** An Analysis table's unedited generated caption. */
+export const isTableCaption = (element: Y.XmlElement): boolean => {
+  const nodes = element.toArray();
+  const markers = nodes.filter(
+    (node) => node instanceof Y.XmlElement && node.nodeName === ANALYSIS_TABLE_NODE,
+  );
+  if (
+    markers.length !== 1 ||
+    nodes.some((node) => node instanceof Y.XmlElement && node !== markers[0])
+  )
+    return false;
+  const marker = markers[0];
+  if (!(marker instanceof Y.XmlElement)) return false;
+  const title = analysisCaptionTitle(element.doc, marker.getAttributes());
+  return title !== null && wordsOf(element).replaceAll(INLINE_NODE, "").trim() === title.trim();
+};
 
 /**
  * A sentence that only names the Document it cites says where, not what (#3093), and a line left to

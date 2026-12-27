@@ -36,7 +36,7 @@ import { isLeftOut } from "../../../shared/mailThread";
 import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
 import { countSentence, countTable, type NoteHealth } from "../../../shared/noteHealth";
 import { isLabelAlone } from "../../../shared/rowResults";
-import { onlyNamesItsTable } from "../../../shared/sentences";
+import { INLINE_NODE } from "../../../shared/sentences";
 import { withRecuts } from "../../../shared/skippedRecuts";
 import { leavesCheckShort } from "../../../shared/unreadKinds";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
@@ -111,6 +111,7 @@ export interface SentenceInput {
   omitted?: readonly KeptMark[];
   /** Whether the Note keeps the run a bound table names; one it lost is counted as a typed table. */
   tableKept?: (table: ProseMirrorNode) => boolean;
+  captionTitle?: (attributes: Record<string, unknown>) => string | null;
   /** A verified file's metadata, used for per-cell workbook framing and unified skip keys (#3920). */
   verification?: Verification | null;
   /** A verified workbook's cells when no full `Verification` is supplied (unit tests). */
@@ -169,12 +170,19 @@ const inBlocks = (
   return false;
 };
 
-const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
-  let holds = false;
+const isGeneratedCaption = (
+  paragraph: ProseMirrorNode,
+  titleOf: SentenceInput["captionTitle"],
+): boolean => {
+  let marker: ProseMirrorNode | null = null;
+  let other = false;
   paragraph.forEach((child) => {
-    if (child.type.name === ANALYSIS_TABLE_NODE) holds = true;
+    if (child.type.name === ANALYSIS_TABLE_NODE && !marker) marker = child;
+    else if (!child.isText) other = true;
   });
-  return holds;
+  if (!marker || other) return false;
+  const title = titleOf?.((marker as ProseMirrorNode).attrs);
+  return title != null && lineText(paragraph).replaceAll(INLINE_NODE, "").trim() === title.trim();
 };
 
 /** Hears each sentence a check reads, a footnote's where its number stands, and each Analysis's table. */
@@ -406,12 +414,7 @@ function eachSentence(
       descendToTables();
       return;
     }
-    if (
-      node.type.name === "paragraph" &&
-      holdsTableMarker(node) &&
-      onlyNamesItsTable(lineText(node))
-    )
-      return;
+    if (node.type.name === "paragraph" && isGeneratedCaption(node, input.captionTitle)) return;
     if (node.type.name === CHART_NODE) {
       const chart = readChart(node.attrs);
       if (chartPoints(chart).length === 0 || fromAnalysisOnly(chart)) return;
@@ -511,7 +514,8 @@ function eachSentence(
         skipped: skippedByWorkbook || keptOn(input.omitted ?? [], { from, to, text: words }),
         kept: keptOn(kept, { from, to, text: words }),
         allLines:
-          input.headings === true && (!table || (cellPos !== null && rowStarts.has(cellPos))),
+          inNote ||
+          (input.headings === true && (!table || (cellPos !== null && rowStarts.has(cellPos)))),
       });
       visit({
         from,
@@ -626,11 +630,19 @@ export function sentencesToCheck(
   within?: (place: SentencePlace) => boolean,
   omitted: readonly KeptMark[] = [],
   threadChecked = false,
+  captionTitle?: SentenceInput["captionTitle"],
 ): SentencePlace[] {
   const places: SentencePlace[] = [];
   eachSentence(
     state.doc,
-    { claims: shownClaims(state), skipped, kept: keptSpans(state), omitted, threadChecked },
+    {
+      claims: shownClaims(state),
+      skipped,
+      kept: keptSpans(state),
+      omitted,
+      threadChecked,
+      captionTitle,
+    },
     (place) => {
       if (place.state.kind === "to-check" && (!within || within(place))) places.push(place);
     },

@@ -10,6 +10,7 @@ export const UNREAD_KINDS = [
   "rows",
   "unworkedFormula",
   "header",
+  "footer",
   "slideFooter",
   "textBox",
   "control",
