@@ -43,6 +43,7 @@ import {
   type CardSnapshot,
   clearResolvedAdvanceTarget,
   focusProposal,
+  focusRestoredProposal,
   resolveCardsAndAdvance,
   resolvedAdvanceTargetOf,
   resolveSteppedCard,
@@ -526,6 +527,7 @@ function WaitingChangesFootBar({
   const narrow = !beside;
 
   useLayoutEffect(() => {
+    const wasUndoPopped = undoPopped.current;
     prevSelectedId.current = state.activeId;
     prevCards.current = state.cards.map((card) => ({ id: card.id, ids: card.ids }));
     for (const card of state.cards) {
@@ -544,10 +546,7 @@ function WaitingChangesFootBar({
       (!editor.isDestroyed && !editor.state.selection.empty);
     userSelectionAfterDoc.current = false;
     if (restoredCard && !editor.isDestroyed && !keepUserSelection) {
-      clearHovered(editor);
-      focusProposal(editor, restoredCard);
-      setShortcutTargetIds(editor, restoredCard.ids);
-      if (!narrow) setSelectedCardIds(editor, restoredCard.ids);
+      focusRestoredProposal(editor, restoredCard, wasUndoPopped, narrow);
     }
   }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);
   const steppedIdsKey = visible ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";

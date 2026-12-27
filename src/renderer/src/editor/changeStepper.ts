@@ -83,6 +83,23 @@ export function focusProposal(
   }
 }
 
+/** Focuses a card restored by Undo only when Undo ran in this editor or focus is already in its pane. */
+export function focusRestoredProposal(
+  editor: Editor,
+  card: ChangeCardGroup,
+  wasUndoPopped: boolean,
+  narrow: boolean,
+): void {
+  clearHovered(editor);
+  const focusHere =
+    wasUndoPopped ||
+    editor.isFocused ||
+    editor.view.dom.closest(".mind-tab-page")?.contains(document.activeElement) === true;
+  focusProposal(editor, card, { focusEditor: focusHere });
+  setShortcutTargetIds(editor, card.ids);
+  if (!narrow) setSelectedCardIds(editor, card.ids);
+}
+
 export const shortcutProposalIdsAtSelection = (editor: Editor): string[] =>
   shortcutProposalIdsIn(editor.state);
 
