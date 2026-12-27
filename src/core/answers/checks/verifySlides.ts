@@ -22,11 +22,21 @@ const paragraph = (text: string): NodeJSON => ({
   content: [{ type: "text", text }],
 });
 
-const cellsOf = (table: readonly string[][]): string[][] => {
+const tableRowsOf = (
+  table: readonly string[][],
+  covered?: readonly (readonly boolean[])[],
+): { rows: string[][]; covered?: boolean[][] } => {
   const width = Math.max(0, ...table.map((row) => row.length));
-  return table
-    .map((row) => Array.from({ length: width }, (_, column) => (row[column] ?? "").trim()))
-    .filter((row) => row.some((cell) => cell !== ""));
+  const rows: string[][] = [];
+  const keptCovered: boolean[][] = [];
+  table.forEach((row, index) => {
+    const cells = Array.from({ length: width }, (_, column) => (row[column] ?? "").trim());
+    if (!cells.some((cell) => cell !== "")) return;
+    rows.push(cells);
+    if (covered)
+      keptCovered.push(Array.from({ length: width }, (_, col) => Boolean(covered[index]?.[col])));
+  });
+  return { rows, ...(covered && { covered: keptCovered }) };
 };
 
 /**
@@ -34,13 +44,24 @@ const cellsOf = (table: readonly string[][]): string[][] => {
  * the rows above the first that holds a figure. A table of words alone has no heading row, so
  * every row of it is checked.
  */
-function gridOf(rows: readonly string[][]): TableGrid {
-  const headingCount = headingRowsOf(rows);
+function gridOf(rows: readonly string[][], covered?: readonly (readonly boolean[])[]): TableGrid {
+  const hasCovered = covered?.some((row) => row.some(Boolean)) ?? false;
+  const headingCount = headingRowsOf(rows, hasCovered ? { covered } : undefined);
   const body = rows.slice(headingCount);
   const columns = rows[0] ?? [];
+  const headingRows = rows.slice(0, headingCount).map((row, r) => {
+    const cov = covered?.[r];
+    if (!cov) return row;
+    let carry = "";
+    return row.map((cell, c) => {
+      if (cov[c] && cell === "") return carry;
+      carry = cell;
+      return cell;
+    });
+  });
   return {
     headings: columns.map((_, column) =>
-      rows.slice(0, headingCount).reduce((said, row) => join(said, row[column] ?? ""), ""),
+      headingRows.reduce((said, row) => join(said, row[column] ?? ""), ""),
     ),
     rows: body.map((cells) => ({ cells, section: false })),
     numeric: columns.map((_, column) => {
@@ -96,14 +117,14 @@ export function slideBlocks(slides: readonly SlideOutline[]): DocumentBlock[] {
     for (const line of slide.blocks.flatMap((box) => box.flatMap(lines))) {
       blocks.push({ node: paragraph(line), pages: [page] });
     }
-    for (const table of slide.tables) {
-      const rows = cellsOf(table);
+    for (const [tableIndex, table] of slide.tables.entries()) {
+      const { rows, covered } = tableRowsOf(table, slide.tableCovered?.[tableIndex]);
       // One column is a list set in a table: a row of one cell has nothing said about it to check.
       if ((rows[0]?.length ?? 0) < 2) {
         for (const [line] of rows) if (line) blocks.push({ node: paragraph(line), pages: [page] });
         continue;
       }
-      const grid = gridOf(rows);
+      const grid = gridOf(rows, covered);
       const headed = grid.headings.some((heading) => heading !== "");
       blocks.push({
         node: tableNode(grid),

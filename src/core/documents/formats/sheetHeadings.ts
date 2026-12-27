@@ -3,6 +3,7 @@
  * cells beside its rows, so each part of a long sheet can repeat its own (./grid). Pure.
  */
 import { parseCellRef } from "../../../shared/units";
+import { withoutFootnoteMark } from "../tableCells";
 import { type Cell, looksLikeFigure } from "./grid";
 
 /** A value a half-filled sheet leaves where a figure would be: N/A, a dash, or a formula's error. */
@@ -18,7 +19,8 @@ const isFigure = (cell: Pick<Cell, "value" | "numeric">): boolean =>
 
 /** A year or a date, which names a row or a column as words do. */
 const PERIOD = /^(?:19|20)\d\d(?:-\d\d(?:-\d\d)?)?$/;
-const isPeriod = (cell: Pick<Cell, "value">): boolean => PERIOD.test(cell.value.trim());
+const isPeriod = (cell: Pick<Cell, "value">): boolean =>
+  PERIOD.test(withoutFootnoteMark(cell.value).text);
 
 /** Whether a row's years or dates name its columns: a row of data may hold one (#2373). */
 const headedByPeriods = (cells: readonly Pick<Cell, "value">[]): boolean =>

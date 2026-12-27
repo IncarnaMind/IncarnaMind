@@ -19,6 +19,7 @@ import {
   type UnitLabel,
   type WorkbookFacts,
 } from "../../../shared/units";
+import { withoutFootnoteMark } from "../tableCells";
 import { type SheetNames, sheetNames } from "./sheetHeadings";
 import type { SheetLayout, WorkbookLayout } from "./sheetLayout";
 import type { SheetExtra } from "./xlsxSheetExtras";
@@ -116,7 +117,7 @@ const NUMERIC = /^[-+(]?[£$€¥]?\d[\d,.]*(?: \d{3})*%?\)?$/;
 
 /** Whether a cell's text is a figure, such as "4.2%" or "1 234 567", rather than words. */
 export function looksLikeFigure(value: string): boolean {
-  return NUMERIC.test(value);
+  return NUMERIC.test(withoutFootnoteMark(value).text);
 }
 
 /**
