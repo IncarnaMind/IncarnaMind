@@ -16,7 +16,7 @@ import {
 import type { ListBlock, ListedReference } from "../../shared/referenceList";
 import { isRowSkipKey } from "../../shared/rowResults";
 import { INLINE_NODE } from "../../shared/sentences";
-import { recutKeysOf, withRecuts } from "../../shared/skippedRecuts";
+import { ALL_LINES_READS, recutKeysOf, withRecuts } from "../../shared/skippedRecuts";
 import { formLinesOf, opensNumbered } from "../answers/checks/formLines";
 import { inlinePieces } from "../answers/checks/inlinePieces";
 import { textOf } from "../answers/checks/readText";
@@ -65,6 +65,9 @@ export const proposalIn = perNote((blocks) => referenceProposalOf(listBlocksOf(b
 const recutKeysIn = perElement((element) =>
   recutKeysOf(projectInlineText(inlinePieces(element)).text),
 );
+const allRecutKeysIn = perElement((element) =>
+  recutKeysOf(projectInlineText(inlinePieces(element)).text, true),
+);
 
 /** `skipped` with the lines of a Mind cut from those it holds (#5013). */
 export const withRecutsIn = (blocks: Y.XmlFragment, skipped: ReadonlySet<string>): Set<string> =>
@@ -72,7 +75,10 @@ export const withRecutsIn = (blocks: Y.XmlFragment, skipped: ReadonlySet<string>
     skipped,
     textBlocks(blocks, { notes: true }).map(({ element }) => ({
       blockId: element.getAttribute(BLOCK_ID_ATTRIBUTE) ?? "",
-      keys: () => recutKeysIn(element),
+      keys: () =>
+        blocks.doc && (mindCheckOf(blocks.doc)?.reads ?? 0) >= ALL_LINES_READS
+          ? allRecutKeysIn(element)
+          : recutKeysIn(element),
     })),
   );
 

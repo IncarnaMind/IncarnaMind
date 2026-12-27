@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import type { CellList } from "../../../shared/cellLists";
 import type { Logger } from "../../adapters";
 import type { Document } from "../../api";
-import { type PagePart, pdfTablePages } from "../../documents/extract";
+import { type PagePart, pdfMetadata, pdfTablePages } from "../../documents/extract";
 import { readWordDocument, type WordStructure } from "../../documents/formats/docxImport";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
@@ -18,6 +18,7 @@ import { type UnreadWordPicture, wordPictures } from "../../documents/formats/wo
 import { type SheetLeftOut, sheetsLeftOut } from "../../documents/formats/xlsxLeftOut";
 import { cellLists } from "../../documents/formats/xlsxLists";
 import { type DrawnPage, pdfDrawnPages } from "../../documents/largePictures";
+import { readReference } from "../../referenceRecords/read";
 
 /** A Word file's Blocks and package metadata, for checking and exporting back with comments (#110, #4170). */
 export interface WordCheckSource {
@@ -56,6 +57,20 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
   };
 
   return {
+    readPdfTitle: async (documentId: string): Promise<string | null> =>
+      document(documentId).kind === "pdf"
+        ? readAgain(documentId, "verify.title_unread", async (bytes) => {
+            const meta = await pdfMetadata(bytes, 0, await pdfPassword(documentId));
+            return (
+              readReference({
+                kind: "pdf",
+                info: { title: meta.title, author: meta.author },
+                xmp: meta.xmpPacket,
+                firstPages: [],
+              }).title ?? null
+            );
+          })
+        : null,
     /** A PDF's tables by page; none for another kind of file, or when it can't be read again. */
     readTables: async (documentId: string): Promise<ReadonlyMap<number, PagePart[]>> =>
       (document(documentId).kind === "pdf"

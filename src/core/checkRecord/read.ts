@@ -933,7 +933,7 @@ export function readRecord(sources: RecordSources): {
         check: null,
         skipped: leftOut(sentence, workbookClaim),
         kept: false,
-        allLines: verification !== null && !(workbookCells && inCell),
+        allLines: verification === null || !(workbookCells && inCell),
       }),
     });
   }

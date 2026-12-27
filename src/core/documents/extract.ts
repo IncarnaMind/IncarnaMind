@@ -186,6 +186,7 @@ export async function extractText(
   password?: string,
   readPicture: ((src: string) => Promise<Uint8Array>) | null = null,
   readHiddenSheets = false,
+  fileName?: string,
 ): Promise<ExtractedText> {
   const strict = isTextKind(kind) ? strictTextEncoding(bytes) : null;
   const skipSniff =
@@ -215,13 +216,20 @@ export async function extractText(
     return { pageCount: null, units, unread: null, parts, textEncoding: encoding };
   }
   if (kind === "docx") {
-    const { units, unreadable, embedded, hidden, unreadHeaders } = await extractDocx(bytes);
+    const { units, unreadable, embedded, hidden, unreadHeaders, unreadFooters } = await extractDocx(
+      bytes,
+      fileName,
+    );
     return {
       pageCount: null,
       units,
       unread: null,
       parts: withHiddenWords(
-        partsWith(null, { embedded, ...(unreadHeaders && { headers: true as const }) }),
+        partsWith(null, {
+          embedded,
+          ...(unreadHeaders && { headers: true as const }),
+          ...(unreadFooters && { footers: true as const }),
+        }),
         hidden,
       ),
       unreadable,
@@ -255,16 +263,25 @@ function partsWith(
   parts: UnreadParts | null,
   more: Pick<
     UnreadParts,
-    "characters" | "encoding" | "attachments" | "embedded" | "headers" | "slideFooters"
+    "characters" | "encoding" | "attachments" | "embedded" | "headers" | "footers" | "slideFooters"
   >,
 ): UnreadParts | null {
-  const { characters, encoding, attachments = [], embedded = [], headers, slideFooters } = more;
+  const {
+    characters,
+    encoding,
+    attachments = [],
+    embedded = [],
+    headers,
+    footers,
+    slideFooters,
+  } = more;
   if (
     !characters &&
     !encoding &&
     attachments.length === 0 &&
     embedded.length === 0 &&
     !headers &&
+    !footers &&
     !slideFooters
   ) {
     return parts;
@@ -276,6 +293,7 @@ function partsWith(
     ...(attachments.length > 0 && { attachments }),
     ...(embedded.length > 0 && { embedded }),
     ...(headers && { headers }),
+    ...(footers && { footers }),
     ...(slideFooters && { slideFooters }),
   };
 }

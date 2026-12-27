@@ -122,10 +122,12 @@ function healthOf(
     skipped = [],
     unexamined = [],
     kept,
+    wasChecked = false,
   }: {
     skipped?: readonly string[];
     unexamined?: readonly string[];
     kept?: readonly KeptMark[];
+    wasChecked?: boolean;
   } = {},
 ): NoteHealth {
   const claims = claimsOf(doc, {
@@ -140,6 +142,7 @@ function healthOf(
     skipped: new Set(skipped),
     unexamined: new Set(unexamined),
     kept: kept ?? claims.kept,
+    wasChecked,
   });
 }
 
@@ -307,7 +310,7 @@ describe("A Mind's health", () => {
     });
   });
 
-  test("leaves out changes still waiting, Questions, headings and short lines", () => {
+  test("leaves out changes still waiting, Questions and headings, and offers short lines", () => {
     const change = { id: "c1", request: "r1", target: "x" };
     const doc = docOf(
       paragraph(text("The tides are strong at full moon."), {
@@ -324,7 +327,44 @@ describe("A Mind's health", () => {
       paragraph(text("Thanks!")),
     );
 
-    expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 1 });
+    expect(parts(healthOf(doc))).toEqual({ ...NOTHING, toCheck: 2 });
+  });
+
+  test("a new Note of plain notes stays quiet, while a short amount counts", () => {
+    const plain = docOf(paragraph(text("Thanks!")), paragraph(text("Next steps")));
+    expect(healthOf(plain).toCheck).toHaveLength(0);
+    expect(sentencesToCheck(EditorState.create({ doc: plain })).map((line) => line.text)).toEqual([
+      "Thanks!",
+      "Next steps",
+    ]);
+    const amount = docOf(paragraph(text("Rent: 900 a month")));
+    expect(healthOf(amount).toCheck).toHaveLength(1);
+    expect(healthOf(docOf(paragraph(text("Rent: 900")))).toCheck).toHaveLength(1);
+    const cited = docOf(paragraph(text("Rent"), citation("found")));
+    expect(healthOf(cited).toCheck).toHaveLength(1);
+    const mixed = docOf(paragraph(text("Thanks! Spring tides come twice a month.")));
+    expect(healthOf(mixed).toCheck).toHaveLength(2);
+    expect(healthOf(plain, { wasChecked: true }).toCheck).toHaveLength(2);
+    const withResult = docOf(
+      paragraph(checked("Next steps", "supported")),
+      paragraph(text("Thanks!")),
+    );
+    expect(healthOf(withResult).toCheck).toHaveLength(1);
+    const chinese = docOf(paragraph(text("谢谢！")));
+    expect(healthOf(chinese).toCheck).toHaveLength(0);
+    expect(healthOf(docOf(paragraph(text("租金：900")))).toCheck).toHaveLength(1);
+  });
+
+  test("a plain line before a not-checked result is included in the card's walk", () => {
+    const doc = docOf(
+      paragraph(text("Rent")),
+      paragraph(checked("The annual rent is $95,000.", "not-checked")),
+    );
+    const health = healthOf(doc);
+    expect(health.toCheck.map((pos) => doc.resolve(pos).parent.textContent)).toEqual([
+      "Rent",
+      "The annual rent is $95,000.",
+    ]);
   });
 
   test("agrees with core everySentence when a waiting insertion completes a sentence", () => {
@@ -348,6 +388,53 @@ describe("A Mind's health", () => {
 
     expect(everySentence(blocks)).toHaveLength(0);
     expect(healthOf(doc).toCheck).toHaveLength(0);
+  });
+
+  test.each([
+    ["en", "Harbour Ltd", "Paid", "North Line", "Due"],
+    ["zh-CN", "临江", "已付", "北港", "待付"],
+  ])(
+    "the Note counts row values and not their short names (%s)",
+    (_language, first, paid, second, due) => {
+      const doc = docOf(
+        table(paragraph(text(first)), paragraph(text(paid))),
+        table(paragraph(text(second)), paragraph(text(due))),
+      );
+      const health = healthOf(doc, { wasChecked: true });
+      expect(health.toCheck.map((pos) => doc.resolve(pos).parent.textContent)).toEqual([paid, due]);
+      expect(checkRows(health).find(({ row }) => row === "toCheck")?.places).toHaveLength(2);
+    },
+  );
+
+  test("a row's only cell, figures, Citations and standing checks are still counted", () => {
+    const doc = docOf(
+      table(paragraph(text("Paid"))),
+      table(paragraph(text("Only")), paragraph()),
+      table(paragraph(text("12 kilns")), paragraph(text("Paid"))),
+      table(paragraph(text("Q3 2026")), paragraph(text("Paid"))),
+      table(paragraph(text("12座窑炉")), paragraph(text("已付"))),
+      table(paragraph(text("Harbour"), citation("found")), paragraph(text("Paid"))),
+      table(paragraph(text("临江"), citation("found")), paragraph(text("已付"))),
+      table(paragraph(checked("North", "unsupported")), paragraph(text("Paid"))),
+      table(paragraph(checked("北港", "unsupported")), paragraph(text("已付"))),
+      table(
+        paragraph(checked("West", "unsupported", null, { kept: true })),
+        paragraph(text("Due")),
+      ),
+      table(paragraph(text("第一季度")), paragraph(text("已付"))),
+    );
+    const health = healthOf(doc);
+    const words = health.toCheck.map((pos) => doc.resolve(pos).parent.textContent);
+    expect(words).toContain("Only");
+    expect(words).toContain("12 kilns");
+    expect(words).toContain("Q3 2026");
+    expect(words).toContain("12座窑炉");
+    expect(words).toContain("Harbour");
+    expect(words).toContain("临江");
+    expect(words).not.toContain("第一季度");
+    expect(health.unsupported.map((pos) => doc.resolve(pos).parent.textContent)).toContain("North");
+    expect(health.unsupported.map((pos) => doc.resolve(pos).parent.textContent)).toContain("北港");
+    expect(health.kept.map((pos) => doc.resolve(pos).parent.textContent)).toContain("West");
   });
 
   // protects=a sentence the User keeps as their own view (#1111) counts as nothing to fix and isn't one to check, while its Citation still counts, until its words change; fails_when=it counts to check, or its Citation stops counting; no_claim=how the card sets it.
@@ -402,8 +489,8 @@ describe("A Mind's health", () => {
       heading("A heading that claims a lot about tides"),
     );
 
-    expect(healthOf(doc).toCheck).toHaveLength(3);
-    expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(2);
+    expect(healthOf(doc).toCheck).toHaveLength(4);
+    expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(3);
   });
 
   // protects=a line a check left out with its Block is left out there alone, and only while that Block is an entry of a reference list; a sentence still names the top-level Block it sits in, a table's for a cell (#4244); fails_when=the same words in another Block are left out too, a Block that is no entry stays left out by its key, or a cell's sentence names its cell, so a reply's table counts nothing left to check
@@ -634,7 +721,9 @@ describe("A Mind's health", () => {
   });
 
   test("says nothing about a check with nothing to read, or one that runs or shows a problem (#1915, #1941)", () => {
-    const empty = healthOf(docOf(paragraph(text("Thanks!"))));
+    const empty = healthOf(docOf(paragraph(text("Thanks!"))), {
+      skipped: [sentenceKey("Thanks!")],
+    });
     expect(healthSummary(empty, { running: false, problem: false, unread: 0 })).toBeNull();
     const checking = healthOf(
       docOf(paragraph(checked("Spring tides come at full moon.", "checking"))),

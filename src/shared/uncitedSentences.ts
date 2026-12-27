@@ -19,8 +19,8 @@ export interface ChangedParagraph {
 }
 
 /**
- * Its sentences that hold words of the change, make a claim (`isClaim`, as the Note's checks
- * count them) and hold no Citation.
+ * Its sentences that hold words of the change, pass the citation suggestion's length heuristic
+ * and hold no Citation.
  */
 export function uncitedSpans(paragraph: ChangedParagraph): SentenceSpan[] {
   if (paragraph.kind !== "paragraph") return [];

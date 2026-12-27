@@ -1,5 +1,6 @@
-import { type LiveDocument, liveDocumentOf } from "../../../shared/citations";
+import { type LiveDocument, liveDocumentOf, withShownName } from "../../../shared/citations";
 import { type LibrarySource, NOT_IN_A_FOLDER_ID } from "../../api";
+import { withheldFigureOf } from "../../checkRecord/wallWording";
 import { citationOf } from "../citationAttributes";
 import { citeTag } from "../citations";
 import { type ChangeEnd, mergeReadKnown, nextWriteSeq } from "../namedNotePlaces";
@@ -165,7 +166,18 @@ export function createNoteTold(
     live: readonly LiveDocument[] = deps.liveDocuments(),
     mindId?: string,
   ) => {
-    const figure = mindId ? deps.withheldFigure?.(mindId) : undefined;
+    const wallWriting = mindId ? (deps.wallWriting?.(mindId) ?? null) : null;
+    const figure = withheldFigureOf(wallWriting);
+    const language = deps.language();
+    const chartFootnote = (attributes: Record<string, unknown>) => {
+      const kept = withShownName(citationOf(attributes), live);
+      const documentId = liveDocumentOf(kept, live)?.id ?? kept.documentId;
+      if (!inScope.has(documentId)) {
+        return { source: t("agents.mind.outsideCitation"), unverified: false };
+      }
+      cited.push(documentId);
+      return { source: kept.documentName, unverified: kept.check !== "found" };
+    };
     return {
       citation: (attributes: Record<string, unknown>) => {
         const kept = citationOf(attributes);
@@ -198,6 +210,10 @@ export function createNoteTold(
         return citeTag(mint(pairing, citation).token);
       },
       ...(figure && { figure }),
+      wallWriting,
+      language,
+      comparisonText: t,
+      chartFootnote,
       waiting: t("agents.mind.waiting"),
       busy: t("agents.mind.busy"),
       leftOut: t("agents.mind.leftOut"),

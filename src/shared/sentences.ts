@@ -324,22 +324,6 @@ function spansOf(written: string, figures: readonly number[], earlier: boolean):
   return kept;
 }
 
-const SENTENCE_END = new RegExp(`[.!?。！？]["'”’)）\\]】${INLINE_NODE}\\s]*$`, "u");
-
-/**
- * Whether the text of an Analysis table's caption line only names its table, as a heading does
- * (#2378): one sentence at most, none ended ("Sales vs. budget" ends none), and no number typed
- * beside the marker. A sentence or a figure the User types into the line is read, checked and
- * counted as any is.
- */
-export function onlyNamesItsTable(text: string): boolean {
-  if (/\p{N}/u.test(text)) return false;
-  const spans = sentenceSpans(text);
-  return (
-    spans.length <= 1 && !spans.some((span) => SENTENCE_END.test(text.slice(span.from, span.to)))
-  );
-}
-
 /** The text of a sentence as checks compare it: without inline nodes, spaces collapsed. */
 export const comparableSentence = (text: string): string =>
   text.replaceAll(INLINE_NODE, "").replace(/\s+/gu, " ").trim();
@@ -371,9 +355,8 @@ export function wordsIn(text: string): { words: number; cjk: number } {
 }
 
 /**
- * Whether a sentence makes a claim worth a Citation, for note health: at
- * least three words, or four characters of Chinese, Japanese or Korean. A
- * word or two ("Thanks!", "Next steps") claims nothing.
+ * The length heuristic used by citation suggestions and edit guards: at least
+ * three words or three CJK characters. It does not decide what Check reads.
  */
 export function isClaim(text: string): boolean {
   const { words, cjk } = wordsIn(text);

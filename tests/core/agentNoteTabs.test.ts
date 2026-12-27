@@ -538,7 +538,7 @@ describe("an agent and a Note with tabs", () => {
     expect(afterPic.markdown.split("\n\n").slice(3)).toEqual([
       fence("Fleet"),
       "¶2 Two ferries were refitted.",
-      "¶3 ![Refit](shown in the Note; its data is left out here)",
+      "¶3 ![Refit](picture-in-note)",
     ]);
     expect(await shapeOf(core, made.mindId)).toEqual([
       "tab Summary",
@@ -554,7 +554,7 @@ describe("an agent and a Note with tabs", () => {
       await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId } }),
     );
     expect(whole.markdown).toContain(
-      `${fence("Fleet")}\n\nTwo ferries were refitted.\n\n![Refit](shown in the Note; its data is left out here)`,
+      `${fence("Fleet")}\n\nTwo ferries were refitted.\n\n![Refit](picture-in-note)`,
     );
   });
 

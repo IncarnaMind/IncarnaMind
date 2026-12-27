@@ -81,28 +81,35 @@ export function proposalIn(doc: ProseMirrorNode): ReferenceProposal | null {
 }
 
 const recuts = new WeakMap<ProseMirrorNode, readonly RecutKeys[]>();
+const allRecuts = new WeakMap<ProseMirrorNode, readonly RecutKeys[]>();
 
-function recutKeysIn(node: ProseMirrorNode): readonly RecutKeys[] {
-  const keys = recuts.get(node) ?? recutKeysOf(claimPlaces(node, 0).text);
-  recuts.set(node, keys);
+function recutKeysIn(node: ProseMirrorNode, allLines: boolean): readonly RecutKeys[] {
+  const cache = allLines ? allRecuts : recuts;
+  const keys = cache.get(node) ?? recutKeysOf(claimPlaces(node, 0).text, allLines);
+  cache.set(node, keys);
   return keys;
 }
 
 /** Each of a Note's Blocks with what of it is cut differently since #5013. */
 export function recutKeysOn(
   doc: ProseMirrorNode,
+  allLines = false,
 ): { blockId: string; keys: () => readonly RecutKeys[] }[] {
   const found: { blockId: string; keys: () => readonly RecutKeys[] }[] = [];
   doc.descendants((node) => {
     if (node.isTextblock || node.type.name === FOOTNOTE_NODE)
-      found.push({ blockId: String(node.attrs.id ?? ""), keys: () => recutKeysIn(node) });
+      found.push({ blockId: String(node.attrs.id ?? ""), keys: () => recutKeysIn(node, allLines) });
     return true;
   });
   return found;
 }
 
 /** What a Note's last check left out, as the Note stands now: see `skippedNow`. */
-export const skippedOn = (doc: ProseMirrorNode, skipped: Iterable<string>): Set<string> => {
+export const skippedOn = (
+  doc: ProseMirrorNode,
+  skipped: Iterable<string>,
+  allLines = false,
+): Set<string> => {
   const keys = [...skipped];
   if (keys.length === 0) return new Set();
   return withRecuts(
@@ -114,6 +121,6 @@ export const skippedOn = (doc: ProseMirrorNode, skipped: Iterable<string>): Set<
           ...standingAnswers(() => formLinesOf(doc), keys),
         ]),
     ),
-    recutKeysOn(doc),
+    recutKeysOn(doc, allLines),
   );
 };

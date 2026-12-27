@@ -19,6 +19,7 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
   let notWorked = 0;
   let hiddenText = 0;
   let headers = 0;
+  let footers = 0;
   let slideFooters = 0;
   for (const file of files) {
     if (!file.parts) continue;
@@ -33,6 +34,7 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
     if ((file.parts.notWorkedFormulas ?? 0) > 0) notWorked += 1;
     if (file.parts.hiddenText) hiddenText += 1;
     if (file.parts.headers) headers += 1;
+    if (file.parts.footers) footers += 1;
     if (file.parts.slideFooters) slideFooters += 1;
     if (file.parts.characters) characters += 1;
     else if (file.parts.encoding) encodings += 1;
@@ -78,6 +80,13 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
       ? [
           t(headers === 1 ? "unread.parts.headersCount.one" : "unread.parts.headersCount.other", {
             count: headers,
+          }),
+        ]
+      : []),
+    ...(footers > 0
+      ? [
+          t(footers === 1 ? "unread.parts.footersCount.one" : "unread.parts.footersCount.other", {
+            count: footers,
           }),
         ]
       : []),

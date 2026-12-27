@@ -21,7 +21,7 @@ import { emptyHealth } from "./emptyHealth";
 import { ANALYSIS_REASONS } from "./figureChecks";
 import { sentenceKey } from "./mindCheck";
 import { countOutOfDate } from "./outOfDate";
-import { isClaim } from "./sentences";
+import { hasWords } from "./sentences";
 import type { UnreadPlace } from "./unreadPlaces";
 
 /**
@@ -278,7 +278,7 @@ export function countSentence(
     health.supported++;
     if (missing.length === 0) health.supportedAt.push(from);
     if (kind !== "chart" && supportedByOwnNotesOnly(claim.check)) health.ownNotes.push(from);
-    if (kind !== "chart" && isClaim(text) && citations.length === 0) health.noCitation.push(from);
+    if (kind !== "chart" && hasWords(text) && citations.length === 0) health.noCitation.push(from);
     if (
       missing.length === 0 &&
       canBeCited(

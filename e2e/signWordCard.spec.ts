@@ -149,6 +149,19 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     const mark = window.locator('[data-testid="claim-mark"][data-claim="check-1"]');
     await expect(mark).toHaveAttribute("data-check", "not-checked");
+    await editor.evaluate((dom) => {
+      const editor = (dom as unknown as { editor: Editor }).editor;
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    });
+    await pointAndClick(window, (await checkCard(window)).getByTestId("health-toCheck"));
+    await expect
+      .poll(() =>
+        editor.evaluate(
+          (dom) =>
+            (dom as unknown as { editor: Editor }).editor.state.selection.$from.parent.textContent,
+        ),
+      )
+      .toBe("Rent");
     await pointAndClick(window, (await checkCard(window)).getByTestId("health-toCheck"));
     const card = window.getByTestId("claim-card");
     await expect(card).toBeVisible();

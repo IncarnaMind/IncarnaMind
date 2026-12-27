@@ -46,7 +46,7 @@ import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { translate } from "../../src/shared/i18n";
-import { mindCheckOf } from "../../src/shared/mindCheck";
+import { CHECK_READS, mindCheckOf } from "../../src/shared/mindCheck";
 import { writeOpinionSentences } from "../../src/shared/opinions";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkGenerate, checkingModel, checkReply, isCheckRun } from "../helpers/checks";
@@ -3569,7 +3569,7 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
           expect(mindCheckOf(note.client.doc)).toMatchObject({
             sentences: 1,
             stop: null,
-            reads: 1,
+            reads: CHECK_READS,
           });
         }
         expect(calls).toEqual([]);

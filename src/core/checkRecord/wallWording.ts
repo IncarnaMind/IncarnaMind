@@ -81,6 +81,17 @@ export function withheldChipText(
     : wording.withheldLabel(outcome.walledFolder ?? "");
 }
 
+export function withheldFigureOf(
+  writing: (WallWording & { gate: WallGate }) | null | undefined,
+): ((element: Y.XmlElement) => string | null) | undefined {
+  return writing
+    ? (element) =>
+        element.nodeName === "table"
+          ? withheldAnalysisTableText(element, writing.gate, writing)
+          : withheldFigureElement(element, writing.gate, writing)
+    : undefined;
+}
+
 /** Withheld-figure and Analysis-table callback for named Note reads/writes behind a wall; undefined when open. */
 export function agentWithheldFigureFor(
   mindId: string,
@@ -88,13 +99,7 @@ export function agentWithheldFigureFor(
   documents: readonly { id: string; contentHash: string }[],
   t: Translate,
 ): ((element: Y.XmlElement) => string | null) | undefined {
-  const writing = agentWallWritingFor(mindId, wall, documents, t);
-  return writing
-    ? (element) =>
-        element.nodeName === "table"
-          ? withheldAnalysisTableText(element, writing.gate, writing)
-          : withheldFigureElement(element, writing.gate, writing)
-    : undefined;
+  return withheldFigureOf(agentWallWritingFor(mindId, wall, documents, t));
 }
 
 /** What stands in for a comparison table row's Document name behind a wall; undefined when visible. */

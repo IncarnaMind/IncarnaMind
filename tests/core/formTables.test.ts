@@ -122,7 +122,10 @@ describe.each(["en", "zh-CN"] as const)("a form written as a table, %s", (langua
     writeMind(client, [noteTable(ranks.head, ranks.rows)]);
     await client.settled();
     await press({ kind: "note", mindId: mind.id });
-    expect(asked.sentences.toSorted()).toEqual(ranks.rows.flat().toSorted());
+    const expected = ranks.rows.flatMap(([rank, name, amount]) =>
+      language === "en" ? [rank, amount] : [rank, name, amount],
+    );
+    expect(asked.sentences.toSorted()).toEqual(expected.toSorted());
     const { health } = await countsOf(core, client, mind.id, coast.id);
     expect(health.blankAnswers).toEqual([]);
     await core.close();
