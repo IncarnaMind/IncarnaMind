@@ -771,15 +771,18 @@ describe("Word export Citation round-trip (#109)", () => {
     await core.close();
   });
 
-  test("a Citation of a deleted Document comes back wherever the file is opened", async () => {
-    const { core, ledger, exported, reopened } = await setupWithWall();
+  test("a Citation of a deleted Document comes back inside its Folder and stays a footnote outside it", async () => {
+    const { core, ledger, vault, exported, reopened } = await setupWithWall();
     const bytes = await exported([
       { type: "paragraph", content: [text("Gone."), citationNode(ledger, LEDGER)] },
     ]);
     await core.deleteDocument(ledger.id);
+    const inside = await reopened(bytes, vault.id);
+    expect(collectNodes(inside.client, CITATION_NODE)).toHaveLength(1);
     const { client } = await reopened(bytes, null);
-    expect(collectNodes(client, CITATION_NODE)).toHaveLength(1);
-    expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 1, outOfReach: 0 });
+    expect(collectNodes(client, CITATION_NODE)).toHaveLength(0);
+    expect(collectNodes(client, FOOTNOTE_NODE)).toHaveLength(1);
+    expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 0, outOfReach: 1 });
     await core.close();
   });
 
