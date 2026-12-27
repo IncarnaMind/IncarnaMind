@@ -157,6 +157,9 @@ export function openNodeSqlite(file: string): Database {
         transactionDepth--;
       }
     },
+    inTransaction() {
+      return db.isTransaction;
+    },
     background(fn) {
       if (inBackground || transactionDepth > 0) return fn();
       inBackground = true;
