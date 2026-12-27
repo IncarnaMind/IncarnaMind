@@ -60,16 +60,18 @@ const textOf = (state: Uint8Array) => {
 };
 
 /** A Mind open in a window's copy, holding "BASE" once stored, and a way to type at its end. */
-async function openCopy(dataDir: string) {
+async function openCopy(dataDir: string, options?: { onRecovered?: () => void }) {
   const core = startCore(dataDir);
   bridge.core = core;
   const mind = await core.createMind({ title: "Notes" });
   const failures: unknown[] = [];
+  let closeCopy: (() => void) | null = null;
   const doc = await new Promise<Y.Doc>((resolve, reject) => {
-    openMindCopy(
+    closeCopy = openMindCopy(
       mind.id,
       (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("No copy."))),
       (error) => failures.push(error),
+      options,
     );
   });
   const held = () => core.openMind(mind.id).then(({ state }) => textOf(state));
@@ -85,8 +87,10 @@ async function openCopy(dataDir: string) {
     mindId: mind.id,
     failures,
     held,
+    closeCopy: () => closeCopy?.(),
     localText: () => doc.getXmlFragment(MIND_CONTENT_FIELD).toString(),
     type: (words: string) => text.insert(text.length, words),
+    erase: (count: number) => text.delete(Math.max(0, text.length - count), count),
   };
 }
 
@@ -171,6 +175,59 @@ describe("A window's copy after a change the core couldn't take (#1119)", () => 
     );
 
     expect(bridge.calls).toBe(2);
+  });
+
+  test("a missed deletion is sent in the whole copy on the next edit and recovers by itself", async () => {
+    const dataDir = await createTempDataFolder();
+    let recovered = 0;
+    const copy = await openCopy(dataDir, { onRecovered: () => (recovered += 1) });
+
+    bridge.droppedBefore = 1;
+    copy.erase(2);
+    await vi.waitFor(() => expect(copy.failures).toHaveLength(1));
+    expect(await flushMindUpdates(copy.mindId)).toBe(false);
+    // Without another edit, it retries on its own and clears the problem once it lands.
+    await vi.waitFor(async () => expect(await copy.held()).toBe("<paragraph>BA</paragraph>"), {
+      timeout: 3_000,
+    });
+    expect(await flushMindUpdates(copy.mindId)).toBe(true);
+    expect(copy.failures).toHaveLength(1);
+    expect(recovered).toBe(1);
+    copy.core.close();
+
+    expect(await afterRestart(dataDir, copy.mindId)).toBe("<paragraph>BA</paragraph>");
+  });
+
+  test("a failed last edit is retried once before closeMind so it survives restart", async () => {
+    const dataDir = await createTempDataFolder();
+    const copy = await openCopy(dataDir);
+
+    bridge.droppedBefore = 1;
+    copy.type(" LAST");
+    await vi.waitFor(() => expect(copy.failures).toHaveLength(1));
+    expect(await flushMindUpdates(copy.mindId)).toBe(false);
+
+    copy.closeCopy();
+    await vi.waitFor(async () =>
+      expect(await copy.held()).toBe("<paragraph>BASE LAST</paragraph>"),
+    );
+    copy.core.close();
+
+    expect(await afterRestart(dataDir, copy.mindId)).toBe("<paragraph>BASE LAST</paragraph>");
+  });
+
+  test("a permanent failure does not retry forever and reports only once", async () => {
+    const dataDir = await createTempDataFolder();
+    const copy = await openCopy(dataDir);
+
+    await copy.core.deleteMind(copy.mindId);
+    copy.type(" GONE");
+    await vi.waitFor(() => expect(copy.failures).toHaveLength(1));
+    const callsAfterFailure = bridge.calls;
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    expect(bridge.calls).toBe(callsAfterFailure);
+    copy.closeCopy();
+    copy.core.close();
   });
 
   // protects=a throwing beforeApply hook logs a warning and still applies live and deferred mind.update packets (#3839); fails_when=an exception in beforeApply drops core updates or strands queued updates

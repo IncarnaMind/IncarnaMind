@@ -87,6 +87,13 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "getClaudeCodeInstallAvailability",
   "getFigureScheduleChange",
   "getNoteEvent",
+  "getJevSettings",
+  "getOlderKeys",
+  "getCopilot",
+  "getClaudeAccount",
+  "listDecisionHosts",
+  "listChatProviders",
+  "listChatModels",
   "listLinkedFolders",
   "listRunningChecks",
   "listFileWriteRequests",
@@ -101,6 +108,9 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "listNoteModelPicks",
   "listAiOutputs",
   "listUnreadFiles",
+  "listRemovedBuiltInSkills",
+  "listAnnotations",
+  "annotationCounts",
   "noteRunningTurns",
   "noteUnseenTurns",
   "noteActiveConversations",
@@ -111,6 +121,7 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "noteModels",
   "markNoteTurnsSeen",
   "ownAiRunsHere",
+  "typedInNote",
   "countScopeDocuments",
   "pictureNotRead",
   "judgedWithNow",
@@ -118,6 +129,10 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "setNotesInUse",
   "settleUnfinished",
   "closeMind",
+  "isScannersText",
+  "readScannedQuote",
+  "readableQuote",
+  "readVersionText",
   "libraryDamage",
   "unsavedChanges",
   "takeLostChanges",
@@ -236,7 +251,8 @@ export async function installRefusalInterceptor(
           const prob = isBg ? state.bgRate : state.rate;
           if (nextRandom() >= prob) return original(event, ...args);
 
-          const timing: "before" | "after" = nextRandom() < 0.5 ? "before" : "after";
+          // Keep "after" failures (save landed, answer lost) as the smaller share (~1 in 5).
+          const timing: "before" | "after" = nextRandom() < 0.2 ? "after" : "before";
           const spec =
             config.errors[Math.floor(nextRandom() * config.errors.length)] ?? config.errors[0];
           if (!spec) return original(event, ...args);
@@ -438,11 +454,18 @@ export async function typedStillPresent(page: Page, typed: string): Promise<bool
         : (editable.textContent ?? "");
       if (text.replace(/\u00a0/g, " ").includes(want)) return true;
     }
-    // Also check if an alert/notice, unsent prompt line, or rendered conversation turn holds the text.
+    // Also check if an alert/notice, unsent prompt line, action Retry button, or rendered turn offers it.
     for (const el of document.querySelectorAll<HTMLElement>(
       '[role="alert"], [data-testid="error-notice"], [data-testid="note-column-unsent-problem"], [data-testid="note-column-turn"]',
     )) {
       if (seen(el) && (el.textContent ?? "").includes(want)) return true;
+    }
+    if (
+      [...document.querySelectorAll<HTMLElement>('[data-testid="action-problem-action"]')].some(
+        seen,
+      )
+    ) {
+      return true;
     }
     return false;
   }, needle);

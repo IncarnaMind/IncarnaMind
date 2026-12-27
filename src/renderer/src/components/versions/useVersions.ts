@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { create } from "zustand";
 import type { ItemVersion, ItemVersionList, VersionTarget } from "../../../../core/api";
 import { core } from "../../core";
+import { logCaught } from "../../errorLog";
 import { languageNow } from "../../i18n";
 import { useAppStore } from "../../store";
 import { makeInTurn, UndoRefused, useUndo } from "../../undo";
@@ -88,8 +89,8 @@ export async function preloadItemVersions(target: VersionTarget): Promise<void> 
   try {
     const loaded = await core.listVersions(target);
     versionListCache.set(versionKey(target.kind, target.id), loaded);
-  } catch {
-    // Item may not exist or may have been deleted concurrently.
+  } catch (error) {
+    logCaught(error);
   }
 }
 
@@ -97,7 +98,8 @@ export async function preloadItemVersions(target: VersionTarget): Promise<void> 
 export function useItemVersions(target: VersionTarget | null): {
   list: ItemVersionList | null;
   loading: boolean;
-  reload(): void;
+  problem: unknown | null;
+  reload(userAsked?: boolean): void;
 } {
   const kind = target?.kind ?? null;
   const id = target?.id ?? null;
@@ -106,34 +108,44 @@ export function useItemVersions(target: VersionTarget | null): {
     key ? (versionListCache.get(key) ?? null) : null,
   );
   const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState<unknown | null>(null);
 
-  const load = useCallback(() => {
-    if (!kind || !id) {
-      setList(null);
-      return;
-    }
-    const cached = versionListCache.get(versionKey(kind, id));
-    if (cached) setList(cached);
-    let active = true;
-    setLoading(true);
-    core
-      .listVersions({ kind, id })
-      .then(
-        (loaded) => {
-          versionListCache.set(versionKey(kind, id), loaded);
-          if (active) setList(loaded);
-        },
-        () => {
-          // Item may have been deleted concurrently.
-        },
-      )
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [kind, id]);
+  const load = useCallback(
+    (userAsked = false) => {
+      if (!kind || !id) {
+        setList(null);
+        setProblem(null);
+        return;
+      }
+      const cached = versionListCache.get(versionKey(kind, id));
+      if (cached) setList(cached);
+      let active = true;
+      setLoading(true);
+      if (userAsked) setProblem(null);
+      core
+        .listVersions({ kind, id })
+        .then(
+          (loaded) => {
+            versionListCache.set(versionKey(kind, id), loaded);
+            if (active) {
+              setList(loaded);
+              setProblem(null);
+            }
+          },
+          (error: unknown) => {
+            logCaught(error);
+            if (active && userAsked) setProblem(error);
+          },
+        )
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    },
+    [kind, id],
+  );
 
   useEffect(() => {
     const cancel = load();
@@ -167,7 +179,7 @@ export function useItemVersions(target: VersionTarget | null): {
     };
   }, [kind, id, load]);
 
-  return { list, loading, reload: load };
+  return { list, loading, problem, reload: load };
 }
 
 /**

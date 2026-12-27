@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CheckDecisionStatus } from "../../core/api";
 import { core } from "./core";
+import { logCaught } from "./errorLog";
 
 const CHANGES = [
   "settings.changed",
@@ -26,7 +27,7 @@ export function useCheckDecision(): CheckDecisionStatus | null | undefined {
           if (mine === newest) setStatus(next);
         },
         (failure: unknown) => {
-          console.error("The decision model for checks couldn't be read.", failure);
+          logCaught(failure);
           if (mine === newest) setStatus(null);
         },
       );

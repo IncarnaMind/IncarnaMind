@@ -1,0 +1,238 @@
+import { DOMParser } from "linkedom";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { LibrarySnapshot } from "../../src/core/api";
+import { translate } from "../../src/shared/i18n";
+
+const mocks = vi.hoisted(() => ({
+  logError: vi.fn(),
+  reportError: vi.fn(),
+  selectNoteConversation: vi.fn(),
+  cancelCheck: vi.fn(),
+  getCheckDecision: vi.fn(),
+  listRemovedBuiltInSkills: vi.fn(),
+  readVersionText: vi.fn(),
+  typedInNote: vi.fn(),
+  getAgents: vi.fn(),
+  listAgentClients: vi.fn(),
+  listVersions: vi.fn(),
+  openMind: vi.fn(),
+  closeMind: vi.fn(),
+  applyMindUpdate: vi.fn(),
+  isScannersText: vi.fn(),
+  readScannedQuote: vi.fn(),
+  readableQuote: vi.fn(),
+  pictureNotRead: vi.fn(),
+  countScopeDocuments: vi.fn(),
+  listUnreadFiles: vi.fn(),
+}));
+
+const bridge = {
+  on: () => () => undefined,
+  selectNoteConversation: (...args: unknown[]) => mocks.selectNoteConversation(...args),
+  cancelCheck: (...args: unknown[]) => mocks.cancelCheck(...args),
+  getCheckDecision: (...args: unknown[]) => mocks.getCheckDecision(...args),
+  listRemovedBuiltInSkills: (...args: unknown[]) => mocks.listRemovedBuiltInSkills(...args),
+  readVersionText: (...args: unknown[]) => mocks.readVersionText(...args),
+  typedInNote: (...args: unknown[]) => mocks.typedInNote(...args),
+  getAgents: (...args: unknown[]) => mocks.getAgents(...args),
+  listAgentClients: (...args: unknown[]) => mocks.listAgentClients(...args),
+  listVersions: (...args: unknown[]) => mocks.listVersions(...args),
+  openMind: (...args: unknown[]) => mocks.openMind(...args),
+  closeMind: (...args: unknown[]) => mocks.closeMind(...args),
+  applyMindUpdate: (...args: unknown[]) => mocks.applyMindUpdate(...args),
+  isScannersText: (...args: unknown[]) => mocks.isScannersText(...args),
+  readScannedQuote: (...args: unknown[]) => mocks.readScannedQuote(...args),
+  readableQuote: (...args: unknown[]) => mocks.readableQuote(...args),
+  pictureNotRead: (...args: unknown[]) => mocks.pictureNotRead(...args),
+  countScopeDocuments: (...args: unknown[]) => mocks.countScopeDocuments(...args),
+  listUnreadFiles: (...args: unknown[]) => mocks.listUnreadFiles(...args),
+};
+
+const filesBridge = {
+  logError: (...args: unknown[]) => mocks.logError(...args),
+};
+
+const dom = new DOMParser().parseFromString(
+  "<!doctype html><html><body></body></html>",
+  "text/html",
+);
+const win = dom.defaultView as unknown as Window & typeof globalThis;
+Object.assign(win, { incarnamind: bridge, incarnamindFiles: filesBridge });
+Object.assign(globalThis, {
+  window: win,
+  document: dom,
+  HTMLElement: win.HTMLElement,
+  Element: win.Element,
+  Node: win.Node,
+  Event: win.Event,
+  MouseEvent: win.MouseEvent,
+  KeyboardEvent: win.KeyboardEvent,
+});
+
+const { createLibraryRefresh } = await import("../../src/renderer/src/libraryRefresh");
+const { useUndo } = await import("../../src/renderer/src/undo");
+const { restoreRefusalOf } = await import("../../src/renderer/src/ownAiTurnApply");
+const { useNotices } = await import("../../src/renderer/src/notices");
+const { selectConversation } = await import("../../src/renderer/src/noteConversations");
+const { stopCheck, useChecks } = await import("../../src/renderer/src/checks");
+const { preloadItemVersions } = await import(
+  "../../src/renderer/src/components/versions/useVersions"
+);
+const { useCheckDecision } = await import("../../src/renderer/src/checkDecision");
+const { useAgentsRead } = await import("../../src/renderer/src/components/agents/useAgentsRead");
+
+function makeSnapshot(names: string[]): LibrarySnapshot {
+  return {
+    groups: names.map((name, i) => ({
+      id: `g-${i}`,
+      name,
+      description: "",
+      parentId: null,
+      boundFolderId: null,
+      countsOwnFiles: false,
+      keepInside: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })),
+    assignments: [],
+    deletedGroups: [],
+    documentWalls: {},
+  };
+}
+
+describe("refusals audit fixes", () => {
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useNotices.setState({ errors: [], confirmation: null });
+    useUndo.setState({
+      done: [],
+      undone: [],
+      aside: [],
+      line: null,
+      running: null,
+      making: 0,
+      places: [],
+    });
+    mocks.closeMind.mockResolvedValue(undefined);
+    mocks.listAgentClients.mockResolvedValue([]);
+    mocks.getAgents.mockResolvedValue({
+      enabled: true,
+      pairings: [],
+      skills: [],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+    });
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    if (root) {
+      await act(async () => root?.unmount());
+      root = null;
+    }
+    container?.remove();
+    container = null;
+  });
+
+  test("Item 2: Undo problem and restoreRefusalOf show plain localized words for system errors", async () => {
+    const busy = new Error(
+      "Error invoking remote method 'core:deleteLibraryGroup': Error: EBUSY: resource busy or locked, open '/tmp/x'",
+    );
+    const full = new Error(
+      "Error invoking remote method 'core:restore': SqliteError: database or disk is full",
+    );
+
+    useUndo.getState().push({
+      said: () => "Made Folder",
+      undo: async () => {
+        throw busy;
+      },
+    });
+    await useUndo.getState().undo();
+    const problem = useUndo.getState().line?.problem;
+    expect(problem).toBeDefined();
+    const enBusy = problem?.reason((k, p) => translate("en", k, p)) ?? "";
+    const zhBusy = problem?.reason((k, p) => translate("zh-CN", k, p)) ?? "";
+    expect(enBusy).toBe(translate("en", "error.system.fileBusy"));
+    expect(zhBusy).toBe(translate("zh-CN", "error.system.fileBusy"));
+    expect(enBusy).not.toMatch(/EBUSY|\/tmp/);
+
+    const refusal = restoreRefusalOf(full, false);
+    const zhFull = refusal.reason((k, p) => translate("zh-CN", k, p));
+    expect(zhFull).toContain(translate("zh-CN", "error.system.full"));
+    expect(zhFull).not.toContain("database or disk is full");
+  });
+
+  test("Item 4: createLibraryRefresh retries a failed read after a rest and lands when core recovers", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const applied: LibrarySnapshot[] = [];
+    const refresher = createLibraryRefresh(
+      async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("SQLITE_BUSY: database is locked");
+        return makeSnapshot(["Untitled Folder"]);
+      },
+      (snapshot) => applied.push(snapshot),
+    );
+
+    await expect(refresher.refresh()).rejects.toThrow("database is locked");
+    expect(applied).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(applied).toHaveLength(1);
+    expect(applied[0]?.groups[0]?.name).toBe("Untitled Folder");
+  });
+
+  test("Item 8: failed selectNoteConversation and cancelCheck surface a problem notice", async () => {
+    mocks.selectNoteConversation.mockRejectedValueOnce(new Error("database is locked"));
+    selectConversation("pairing-1", "conv-1", "mind-1");
+    await vi.waitFor(() => expect(useNotices.getState().errors).toHaveLength(1));
+
+    useNotices.setState({ errors: [], confirmation: null });
+    mocks.cancelCheck.mockRejectedValueOnce(new Error("database or disk is full"));
+    useChecks.setState((state) => ({
+      ...state,
+      running: {
+        ...state.running,
+        "mind-1": { requestId: "req-1", action: "whole-mind" },
+      },
+    }));
+    stopCheck("mind-1");
+    await vi.waitFor(() => expect(useNotices.getState().errors).toHaveLength(1));
+  });
+
+  test("Item 9: background reads write to error log via logError without showing screen notices", async () => {
+    mocks.listVersions.mockRejectedValueOnce(new Error("database is locked"));
+    await preloadItemVersions({ kind: "mind", id: "m-1" });
+    expect(mocks.logError).toHaveBeenCalled();
+    expect(useNotices.getState().errors).toHaveLength(0);
+
+    mocks.logError.mockClear();
+    mocks.getCheckDecision.mockRejectedValueOnce(new Error("database or disk is full"));
+    mocks.getAgents.mockRejectedValueOnce(new Error("ENOSPC: no space left on device, write"));
+
+    function Probe() {
+      useCheckDecision();
+      useAgentsRead();
+      return null;
+    }
+
+    const el = dom.createElement("div", {});
+    container = el;
+    dom.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => {
+      root?.render(createElement(Probe));
+    });
+    await vi.waitFor(() => expect(mocks.logError.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(useNotices.getState().errors).toHaveLength(0);
+  });
+});

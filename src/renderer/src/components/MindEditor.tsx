@@ -125,7 +125,6 @@ import {
   useMeetingNoteView,
   useMeetingViewFocus,
 } from "../meetingViews";
-import { openMindCopy } from "../mindCopies";
 import { mindExplained, rememberMindExplained } from "../mindExplained";
 import { followMindStyle } from "../mindStyles";
 import { useMindTools } from "../mindTools";
@@ -136,14 +135,7 @@ import { useNoteAskShown } from "../ownAiInNote";
 import { holdReviewable, useReviewPanes } from "../reviewPane";
 import { holdShownPage } from "../shownPages";
 import { useAppStore } from "../store";
-import {
-  holdTabCopy,
-  type NotePlace,
-  placeIn,
-  rememberPlace,
-  type TabCopy,
-  tabCopyNow,
-} from "../tabCopies";
+import { type NotePlace, placeIn, rememberPlace } from "../tabCopies";
 import { acquireTabEditor, attachEditorHost, holdMountedTabEditor } from "../tabEditors";
 import { resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
 import { onceStill } from "../tabPlaces";
@@ -154,6 +146,7 @@ import { ExampleLine } from "./ExampleLine";
 import { StartGuide, useIsExample } from "./GettingStarted";
 import { MeetingFillAt } from "./MeetingFillAt";
 import { MindNotice } from "./MindNotice";
+import { MindOpenProblem, useMindDocument } from "./MindOpenState";
 import { NoteAsk } from "./noteAsk/NoteAsk";
 import { forgetReadMind, publishReadMindEmpty } from "./readMind";
 import { setNoteMoreFilled } from "./tabs/noteControls";
@@ -477,33 +470,6 @@ function useTabPlaceKept(
  * look at: the editor's binding deletes what its schema doesn't know from the
  * copy, and nothing is ever sent from it.
  */
-function useMindDocument(
-  mindId: string,
-  tabId: string | undefined,
-  whenUnavailable: () => void,
-): TabCopy | null {
-  const [opened, setOpened] = useState<TabCopy | null>(() =>
-    tabId ? tabCopyNow(tabId, mindId) : null,
-  );
-  const reportError = useAppStore((state) => state.reportError);
-
-  useEffect(() => {
-    const failed = (error: unknown) => {
-      // A copy that can't open means no editor will come to take a new Mind's keys.
-      whenUnavailable();
-      reportError(error);
-    };
-    if (tabId) return holdTabCopy(tabId, mindId, setOpened, failed);
-    const close = openMindCopy(mindId, (copy) => setOpened({ copy, history: null }), failed);
-    return () => {
-      close();
-      setOpened(null);
-    };
-  }, [mindId, tabId, reportError, whenUnavailable]);
-
-  return opened;
-}
-
 const MY_NOTES_SAID = {
   fillUndo: "meetings.mine.fillUndo",
   fillRedo: "meetings.mine.fillRedo",
@@ -513,7 +479,11 @@ const MY_NOTES_SAID = {
 
 /** The open Mind's Blocks, edited with Tiptap and saved through the core as they change. */
 export function MindEditor({ mindId }: { mindId: string }) {
-  const opened = useMindDocument(mindId, useTabPlace()?.tabId, forgetNewMindKeys);
+  const { opened, openError, retry } = useMindDocument(
+    mindId,
+    useTabPlace()?.tabId,
+    forgetNewMindKeys,
+  );
   // A copy to look at only has no editor either: the keys held for it go back where they were.
   useEffect(() => {
     if (opened && !opened.copy.doc) forgetNewMindKeys();
@@ -526,6 +496,7 @@ export function MindEditor({ mindId }: { mindId: string }) {
     },
     [mindId],
   );
+  if (openError !== null) return <MindOpenProblem error={openError} retry={retry} />;
   if (!opened) return null;
   if (!opened.copy.doc) return <MindNotice kind="update" />;
   return (

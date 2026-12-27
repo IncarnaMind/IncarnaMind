@@ -51,6 +51,7 @@ import {
 } from "./editor/followClaimCheck";
 import { useEdits } from "./editWithAi";
 import { modelInUseOf } from "./modelInUse";
+import { useNotices } from "./notices";
 
 export { checkRestorer, restoreCheckAt };
 
@@ -434,7 +435,9 @@ export function stopCheck(mindId: string): void {
   const remote = remoteByMind.get(mindId);
   const ids = remote && !localByMind.has(mindId) ? [...remote.keys()] : [running.requestId];
   for (const requestId of ids) {
-    void core.cancelCheck(requestId);
+    void core.cancelCheck(requestId).catch((error: unknown) => {
+      useNotices.getState().showError(error);
+    });
   }
   // A Check waiting for its Documents has sent nothing yet: it ends here, and the steps after its
   // wait find it gone (#3906).

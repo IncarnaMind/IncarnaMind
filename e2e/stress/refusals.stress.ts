@@ -1115,8 +1115,14 @@ class RefusalWalk {
     let afterProblems = await readVisibleProblems(page);
 
     // Give async error notices one more tick if a non-background call was refused and nothing showed yet.
-    const userRefused = refused.filter((r) => !r.background);
-    const bgRefused = refused.filter((r) => r.background);
+    // Treat listVersions as user-asked when opening the version list, and background preload otherwise.
+    const openedVersions = /(?:version-chip|tab-menu-versions|document-versions)/.test(
+      step.key ?? "",
+    );
+    const isBgCall = (r: RefusedCall) =>
+      r.background || (r.method === "listVersions" && !openedVersions);
+    const userRefused = refused.filter((r) => !isBgCall(r));
+    const bgRefused = refused.filter(isBgCall);
     const newProblem = (list: VisibleProblem[]) => {
       const beforeSet = new Set(beforeProblems.map((p) => `${p.where}|${p.text}`));
       return list.filter((p) => !beforeSet.has(`${p.where}|${p.text}`));
@@ -1163,8 +1169,26 @@ class RefusalWalk {
     if (userRefused.length > 0) {
       const added = newProblem(afterProblems);
       const hasUnsaved = afterProblems.some((p) => p.where === "unsaved-notice");
+      // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
+      const retriedVisibleProblem =
+        afterProblems.length > 0 &&
+        (/(?:retry|problem|switch)\b/i.test(step.key ?? "") ||
+          /^(?:Try again|重试)$/i.test(step.name ?? "") ||
+          step.key?.includes("settings-nav-") ||
+          step.key?.includes("meetings-route-change"));
+      // An "after" refusal on connectCalendar or resumeMeeting ran the real action and switched the UI to connected/live.
+      const afterTransitioned =
+        userRefused.every(
+          (r) =>
+            r.timing === "after" &&
+            (r.method === "connectCalendar" || r.method === "resumeMeeting"),
+        ) &&
+        ((step.key?.includes("calendar-connect") ?? false) ||
+          (step.key?.includes("meeting-sheet-resume") ?? false));
       const hasAnyNewOrQuestion =
         added.length > 0 ||
+        retriedVisibleProblem ||
+        afterTransitioned ||
         (hasUnsaved && userRefused.some((r) => r.method === "applyMindUpdate")) ||
         (questionCameBack(now) && afterProblems.length > 0);
       if (!hasAnyNewOrQuestion) {
@@ -1335,7 +1359,7 @@ class RefusalWalk {
       });
     }
 
-    // Verify no open dialog is stuck and unclosable by Escape.
+    // Verify no open dialog is stuck and unclosable by Escape (native <select> popups take an extra Escape).
     for (let i = 0; i < 4; i += 1) {
       const look = await this.look(page);
       const top = look.layers.at(-1);
@@ -1349,10 +1373,20 @@ class RefusalWalk {
         );
         if (deny) await this.pressAt(page, deny.x, deny.y);
         else break;
+        await page.waitForTimeout(350);
       } else {
-        await page.keyboard.press("Escape");
+        let closed = false;
+        for (let tries = 0; tries < 3; tries += 1) {
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(300);
+          const check = await this.look(page);
+          if (check.layers.join() !== look.layers.join() || check.onTop !== look.onTop) {
+            closed = true;
+            break;
+          }
+        }
+        if (closed) continue;
       }
-      await page.waitForTimeout(350);
       const after = await this.look(page);
       if (after.layers.join() === look.layers.join() && after.onTop === look.onTop) {
         this.found({ kind: "dialog stayed stuck and could not be closed", where: top, text: "" });

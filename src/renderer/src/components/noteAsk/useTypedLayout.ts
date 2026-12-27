@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { SearchScope } from "../../../../core/api";
 import { core } from "../../core";
+import { logCaught } from "../../errorLog";
 import { setNoteDraft, useNoteColumns } from "../../noteConversations";
 import { clearRestoredDraft } from "../../ownAiInNote";
 
@@ -31,9 +32,7 @@ export function useTypedLayout(
         ...((seeded || conversationId !== null) && { conversationId }),
         ...(pairingId !== "" && { pairingId }),
       })
-      .catch((error: unknown) =>
-        console.warn("The Note's files couldn't be laid out as the request was typed:", error),
-      );
+      .catch(logCaught);
   };
 
   // Emptied, by a Send or by the User: the next request typed is laid out again.

@@ -69,7 +69,7 @@ export function VersionsMenuItem({
 export function VersionChip({ tabId, target }: { tabId: string; target: VersionTarget }) {
   const t = useT();
   const language = useLanguage();
-  const { list, reload } = useItemVersions(target);
+  const { list, problem, reload } = useItemVersions(target);
   const viewing = useVersionView((state) => state.byTab[tabId] ?? null);
   const storeSignal = useVersionView((state) => state.openSignal[tabId] ?? 0);
   const consumeOpen = useVersionView((state) => state.consumeOpen);
@@ -83,7 +83,7 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
     if (storeSignal > 0) {
       consumeOpen(tabId);
       if (list && list.versions.length === 0) return;
-      reload();
+      reload(true);
       setOpen(true);
     }
   }, [storeSignal, tabId, consumeOpen, reload, list]);
@@ -131,7 +131,7 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
         aria-expanded={open}
         className="version-chip"
         onClick={() => {
-          if (!open) reload();
+          if (!open) reload(true);
           setOpen((prev) => !prev);
         }}
       >
@@ -143,6 +143,8 @@ export function VersionChip({ tabId, target }: { tabId: string; target: VersionT
           anchor={anchor}
           target={target}
           list={list}
+          problem={problem}
+          onRetry={() => reload(true)}
           activeVersionId={activeVersion?.id ?? null}
           onSelect={handleSelect}
           onClose={() => setOpen(false)}

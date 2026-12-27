@@ -11,6 +11,7 @@ import { useAnswers } from "../../answers";
 import { useCheckDecision } from "../../checkDecision";
 import { core } from "../../core";
 import { useDecisionHosts } from "../../decisionHosts";
+import { logCaught } from "../../errorLog";
 import { useLanguage, useT } from "../../i18n";
 import { useKeyRefusals } from "../../keyRefusals";
 import { clearModelFailure } from "../../modelHealth";
@@ -127,9 +128,7 @@ export function AiSettings() {
   const embedding = useAppStore((state) => state.embedding);
   const [olderKeys, setOlderKeys] = useState<OlderKeyJob[]>([]);
   const readOlderKeys = useCallback(() => {
-    core.getOlderKeys().then(setOlderKeys, (failure: unknown) => {
-      console.error("Couldn't read which jobs use an older key:", failure);
-    });
+    core.getOlderKeys().then(setOlderKeys, logCaught);
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again whenever a key may have changed.
   useEffect(readOlderKeys, [readOlderKeys, providers, embedding?.provider, rerank]);
