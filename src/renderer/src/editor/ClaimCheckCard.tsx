@@ -146,6 +146,7 @@ import { FoldedQuotes, QuoteGroupView, setQuotesFolded, useQuotesFolded } from "
 import { CheckWorkingView } from "./CheckWorkingView";
 import { ChooseCitationAction } from "./ChooseCitationAction";
 import { CardButtons, CardMenu } from "./ClaimCardActions";
+import { ClaimKeptCitations } from "./ClaimKeptCitations";
 import { ClaimLeftUnread, ClaimNotSearched } from "./ClaimLeftUnread";
 import { ClaimOutline } from "./ClaimOutline";
 import { ClaimOwnAiStatus, useClaimCardBox, useOwnCheckRunningLine } from "./ClaimOwnAiStatus";
@@ -2869,6 +2870,9 @@ export function ClaimCard({
           </>
         )}
         {excludedLines}
+        {(decided || state === "unsupported") && (
+          <ClaimKeptCitations cited={cited} documents={documents} />
+        )}
         {mindId && (
           <RecordCiteResults
             mindId={mindId}

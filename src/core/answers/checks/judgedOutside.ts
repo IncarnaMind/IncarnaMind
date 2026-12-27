@@ -58,7 +58,6 @@ import {
   type MindCheckEarly,
   type UnsupportedReason,
 } from "../../api";
-import type { WallGate } from "../../checkRecord/wallGate";
 import type { EvidenceScope } from "../../documents/evidence";
 import type { RetainVersion } from "../../documents/retention";
 import { MindReadOnlyError } from "../../errors";
@@ -124,7 +123,12 @@ import {
 import { firstCiteOf, outsidePendingMark, rawEvidenceProblem } from "./outsideMark";
 import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
-import { isWalledLine, outsideWallOmit, settleWalledInNote } from "./outsideWall";
+import {
+  isWalledLine,
+  type OutsideWallGate,
+  outsideWallOmit,
+  settleWalledInNote,
+} from "./outsideWall";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { DirectRefs } from "./referenceEntries";
 import {
@@ -498,7 +502,7 @@ export interface JudgedOutsideOptions {
   /** Logs a post-edit retention prune failure without throwing after marks were already written (#3961). */
   onRetainError?(mindId: string, error: unknown): void;
   /** Wall gate for `mindId` when any walled Folder stands outside it; null when open. */
-  wallGateFor?(mindId: string): WallGate | null;
+  wallGateFor?(mindId: string): OutsideWallGate | null;
   now(): Date;
 }
 

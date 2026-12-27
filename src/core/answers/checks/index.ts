@@ -113,7 +113,7 @@ import { lookResult } from "./answerLook";
 import { createAskedAgain } from "./askedAgain";
 import { inCheck } from "./checkedText";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
-import { asPassage, checkSession, NO_DATE } from "./checkSetup";
+import { asPassage, checkSession, keptInside, NO_DATE } from "./checkSetup";
 import { chosenMark, emptyInReach } from "./chosenScopeReach";
 import { citedNumbers, withNumbersRead } from "./citedNumbers";
 import {
@@ -692,7 +692,20 @@ export function createChecks(given: ChecksOptions) {
   const titleOf = (targetId: string) =>
     replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
   const { scopeMindOf, withScopeMind } = createTargetScopeRouter(options.replyTarget);
-  const wallGateFor = (targetId: string) => outsideWallGateFor(scopeMindOf(targetId), options);
+  const wallGateFor = (targetId: string) => {
+    const mindId = scopeMindOf(targetId);
+    const gate = outsideWallGateFor(mindId, options);
+    if (!gate) return null;
+    let scope: EvidenceScope | undefined;
+    return Object.assign(gate, {
+      citationDetail: (line: { cited: readonly CitedQuote[] }) => {
+        if (line.cited.length === 0) return null;
+        scope ??= scopeOf(mindId, false).check.scope;
+        const result = keptInside(options, { cited: citedNow(line.cited), scope });
+        return result?.verdict === "not-checked" ? (result.detail ?? "") : null;
+      },
+    });
+  };
   const textEnds = createTextEnds(content, titleOf, wallGateFor);
   const clauses = createNamedClauses(content);
 
@@ -1812,6 +1825,7 @@ export function createChecks(given: ChecksOptions) {
 
   return {
     ...verify,
+    outsideCitationGate: (targetId: string) => wallGateFor(targetId)?.citationDetail,
     refreshUnread: createUnreadRefresh({ ...options, content: judgedContent }),
     pictureNotRead,
 

@@ -163,6 +163,7 @@ export function setupExports(ctx: Stage12) {
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
     hasWall: (mindId) => hasWallOutside(mindId),
+    outsideCitationGate: (mindId) => late.checks.outsideCitationGate(mindId),
   });
   const verificationOfNote = (mindId: string) =>
     content.read(mindId, (blocks) => (blocks.doc ? verificationOf(blocks.doc) : null));
