@@ -6,7 +6,7 @@ import { expect, type Page } from "@playwright/test";
 import * as Y from "yjs";
 import { type Citation, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { buildPdf } from "../../tests/helpers/pdf";
-import { openFromAllByKey } from "../all";
+import { openFromAllByKey, searchAll } from "../all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -669,8 +669,12 @@ export async function makeLargeLibrary(
     await transcriptSaved(window);
 
     // Leave the 500-sentence Note and large-table Note open as tabs so the walk meets them early.
+    await searchAll(window, largeTableTitle);
     await openFromAllByKey(window, `mind:${largeTableId}`);
+    await searchAll(window, say.long);
     await openFromAllByKey(window, `mind:${largeNoteId}`);
+    await searchAll(window, "");
+    await window.locator(`[data-testid="mind-tab"][data-mind-id="${largeNoteId}"]`).click();
     await app.close();
   } catch (error) {
     await forceQuit(app).catch(() => undefined);
