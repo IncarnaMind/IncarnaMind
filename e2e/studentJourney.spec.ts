@@ -10,6 +10,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
+  focusSettled,
   frontMind,
   importWordFromMenu,
   interceptOpenDialog,
@@ -452,7 +453,26 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
 
         const editor = frontMind(running.window).getByTestId("mind-editor");
         await expect(editor).toContainText(PAPER_2_LINE, { timeout: 30_000 });
-        const commentCard = running.window.locator('[data-testid^="comment-card-"]').first();
+        const commentsCount = running.window.locator(
+          '[data-testid="tab-group"][data-focused] [data-testid="comments-count"]',
+        );
+        await expect(commentsCount).toBeVisible({ timeout: 20_000 });
+        await expect(commentsCount).toContainText("1");
+        let commentCard = running.window.locator('[data-testid^="comment-card-"]').first();
+        if (!(await commentCard.isVisible())) {
+          await pointAndClick(running.window, commentsCount);
+          const list = running.window.getByTestId("comments-list");
+          await expect(list).toBeVisible();
+          await expect(list).toContainText(SUPERVISOR_NAME);
+          await expect(list).toContainText(SUPERVISOR_COMMENT);
+          await pointAndClick(
+            running.window,
+            list.locator('[data-testid^="comments-row-"]').first(),
+          );
+          commentCard = running.window
+            .locator('.comment-card-place--asked [data-testid^="comment-card-"]')
+            .first();
+        }
         await expect(commentCard).toBeVisible({ timeout: 20_000 });
         await expect(commentCard).toContainText(SUPERVISOR_NAME);
         await expect(commentCard).toContainText(SUPERVISOR_COMMENT);
@@ -461,18 +481,28 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
         const replyButton = commentCard.locator('[data-testid^="comment-reply-"]').first();
         await expect(replyButton).toHaveText("回复");
         await pointAndClick(running.window, replyButton);
-        await expect(running.window.locator(".comment-field").first()).toBeFocused();
+        await expect(commentCard.locator(".comment-field").first()).toBeFocused();
         await running.window.keyboard.insertText(STUDENT_REPLY);
         await pointAndClick(
           running.window,
           commentCard.locator('[data-testid^="comment-reply-send-"]').first(),
         );
         await expect(commentCard).toContainText(STUDENT_REPLY);
+        const askedCard = running.window.locator(
+          '.comment-card-place--asked [data-testid^="comment-card-"]',
+        );
+        if (await askedCard.isVisible()) {
+          await running.window.keyboard.press("Escape");
+          await expect(askedCard).toHaveCount(0);
+        }
 
         // Revise the chapter body text in Chinese.
         const lastParagraph = editor.locator("p", { hasText: "结语：" }).first();
         await pointAndClick(running.window, lastParagraph);
-        await running.window.keyboard.press("End");
+        await focusSettled(running.window, editor);
+        await running.window.keyboard.press(
+          process.platform === "darwin" ? "Meta+ArrowRight" : "End",
+        );
         await running.window.keyboard.insertText(STUDENT_ADDITION);
         await expect(editor).toContainText(STUDENT_ADDITION);
 
