@@ -261,6 +261,7 @@ export async function findEditedDocument(
   missingBefore: ReadonlySet<string>,
   twins: ReadonlySet<string>,
   single = false,
+  skipIdentity = false,
 ): Promise<FileRow | undefined> {
   const { db, dataDir, maybeGone, ownerPathOf } = ctx;
   if (!identity) return undefined;
@@ -268,9 +269,11 @@ export async function findEditedDocument(
     row.kind === file.kind &&
     !isLegacyCopy(dataDir, row.path) &&
     (!single || !row.linked_folder_id);
-  let candidates = (
-    await findSameFileGone(db, file.path, identity, removed, maybeGone, ownerPathOf)
-  ).filter(fits);
+  let candidates = skipIdentity
+    ? []
+    : (await findSameFileGone(db, file.path, identity, removed, maybeGone, ownerPathOf)).filter(
+        fits,
+      );
   const named =
     candidates.length === 0 ? goneWithName(db, file.path, removed, missingBefore).filter(fits) : [];
   if (named.length > 0) candidates = savedAgain(file, identity, named, twins);
@@ -297,7 +300,7 @@ export async function reserveScanIdentities(
   const scanIdentities = new Set<string>();
   if (
     candidates.length > 1 &&
-    (hasRemoved || db.get("SELECT 1 FROM documents WHERE deleted_at IS NULL LIMIT 1") !== undefined)
+    (hasRemoved || db.get("SELECT 1 FROM documents WHERE purged_at IS NULL LIMIT 1") !== undefined)
   ) {
     await mapWithConcurrency(candidates, 8, async (file) => {
       if (isClosed()) return;
@@ -308,4 +311,52 @@ export async function reserveScanIdentities(
     });
   }
   return { preIdentified, scanIdentities };
+}
+
+export interface ClaimTarget {
+  row: FileRow;
+  kind: "copy" | "live" | "waiting";
+}
+
+/**
+ * Picks which existing Document a newly appeared file belongs to, in order of certainty:
+ * handed copy at path, live case/form alias, live Document with this file's disk identity,
+ * waiting Document from an unlinked folder (at path, by disk identity, then by content),
+ * and finally a moved or edited live/missing Document.
+ */
+export async function findClaimTarget(
+  ctx: MatchContext,
+  file: Pick<FoundFile, "path" | "kind" | "size" | "mtimeMs"> & {
+    owner: { id: string; path: string } | null;
+  },
+  hashed: HashedFile,
+  identity: FileIdentity | null,
+  removed: readonly FileRow[],
+  missingBefore: ReadonlySet<string>,
+  twins: ReadonlySet<string>,
+  reserved: ReadonlySet<string>,
+  helpers: {
+    handedCopy: () => FileRow | undefined;
+    waiting: () => Promise<FileRow | undefined>;
+  },
+): Promise<ClaimTarget | undefined> {
+  const copy = helpers.handedCopy();
+  if (copy) return { row: copy, kind: "copy" };
+  const alias = await findCaseAliasRow(ctx.db, file, hashed, identity, removed);
+  if (alias) return { row: alias, kind: "live" };
+  const sameFiles = identity
+    ? await findSameFileGone(ctx.db, file.path, identity, removed, ctx.maybeGone, ctx.ownerPathOf)
+    : [];
+  const sameContent = sameFiles.find((row) => row.content_hash === hashed.contentHash);
+  if (sameContent) return { row: sameContent, kind: "live" };
+  const sameEdited = sameFiles.filter(
+    (row) => row.kind === file.kind && !isLegacyCopy(ctx.dataDir, row.path),
+  );
+  if (sameEdited.length === 1 && sameEdited[0]) return { row: sameEdited[0], kind: "live" };
+  const waiting = await helpers.waiting();
+  if (waiting) return { row: waiting, kind: "waiting" };
+  const moved =
+    (await findMovedDocument(ctx, hashed.contentHash, file.path, identity, removed, reserved)) ??
+    (await findEditedDocument(ctx, file, identity, removed, missingBefore, twins, false, true));
+  return moved ? { row: moved, kind: "live" } : undefined;
 }

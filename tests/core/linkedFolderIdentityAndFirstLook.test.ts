@@ -5,10 +5,11 @@
  * 2. The watcher's first look (`startLook`) must leave its own snapshot in step with what the
  *    Library indexed so a file deleted right after the first look is caught by the next sweep.
  */
-import { chmod, copyFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Core } from "../../src/core";
+import { walkLinkedFolderParts } from "../../src/core/documents/linkedFolderWalk";
 import { fsWatchFolder } from "../../src/core/documents/watcher";
 import { scanTreeSnapshot } from "../../src/core/documents/watchSweep";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -470,6 +471,97 @@ describe("first look leaves the watcher snapshot in step with the Library", {
       await chmod(secretDir, 0o755);
     }
   });
+
+  // protects=when a whole-folder walk sees a root that is not a directory (file or symlink), onSnapshot(null) still runs so a watcher started with deferBaseline schedules its sweep; fails_when=onSnapshot is skipped and the watcher never starts sweeping
+  test("whole-folder walk calls onSnapshot(null) when the root is not a folder so deferBaseline still sweeps", async () => {
+    const parent = await createSourceFolder();
+    const notAFolder = await writeSourceFile(parent, "not-a-folder.md", SAME_BODY);
+    const snapshots: Array<unknown> = [];
+    const row = { id: "folder-1", path: notAFolder, paused: 0 };
+    await walkLinkedFolderParts(row, [notAFolder], {
+      ignore: () => false,
+      onlineOnly: { detectDataless: false },
+      downloading: false,
+      isClosed: () => false,
+      documentsUnder: () => [],
+      known: new Map(),
+      found: new Map(),
+      placeholders: new Map(),
+      wasPlaceholder: new Set(),
+      notRead: new Set(),
+      scanned: new Set([row.id]),
+      onUnreadable: () => undefined,
+      onReadable: () => undefined,
+      onRootUnreachable: () => undefined,
+      onSnapshot: (snap) => snapshots.push(snap),
+    });
+    expect(snapshots).toEqual([null]);
+
+    // A watcher started with deferBaseline: true schedules its baseline sweep once seedSnapshot(null) runs.
+    const realRoot = await createSourceFolder();
+    await writeSourceFile(realRoot, "initial.md", SAME_BODY);
+    const seen: string[] = [];
+    let baselineDone = false;
+    const watcher = fsWatchFolder(30, { lookMs: 60_000 })(
+      realRoot,
+      {
+        onChange: (paths) => seen.push(...paths),
+        onError: () => undefined,
+      },
+      {
+        deferBaseline: true,
+        onReadable: () => {
+          baselineDone = true;
+        },
+      },
+    );
+    try {
+      watcher.seedSnapshot?.(null);
+      await expect.poll(() => baselineDone, { timeout: 5_000 }).toBe(true);
+      const added = await writeSourceFile(realRoot, "later.md", "# Later\n\nFound by sweep.\n");
+      watcher.checkNow?.();
+      await expect.poll(() => seen.includes(added), { timeout: 5_000 }).toBe(true);
+    } finally {
+      watcher.close();
+    }
+
+    // End-to-end on POSIX: a linked root replaced by a symlink while closed still calls seedSnapshot(null).
+    if (process.platform !== "win32") {
+      const target = await createSourceFolder();
+      await writeSourceFile(target, "inside.md", SAME_BODY);
+      const linkParent = await createSourceFolder();
+      const rootPath = join(linkParent, "linked");
+      await mkdir(rootPath);
+      await writeSourceFile(rootPath, "inside.md", SAME_BODY);
+      const dataDir = await createTempDataFolder();
+      const first = noWatchCore(dataDir);
+      await linkAndProcess(first, rootPath);
+      await first.close();
+
+      await rm(rootPath, { recursive: true, force: true });
+      await symlink(target, rootPath);
+
+      const seeded: Array<unknown> = [];
+      const realWatch = fsWatchFolder(30, { lookMs: 60_000 });
+      const second = startCore(dataDir, {
+        linkedFolders: {
+          watch: (r, listener, opts) => {
+            const inner = realWatch(r, listener, opts);
+            return {
+              ...inner,
+              seedSnapshot(snap, dirs, skipped) {
+                seeded.push(snap);
+                inner.seedSnapshot?.(snap, dirs, skipped);
+              },
+            };
+          },
+        },
+      });
+      await second.reconcileDocuments();
+      expect(seeded).toEqual([null]);
+      await second.close();
+    }
+  });
 });
 
 describe("live renames beat waiting Documents from an earlier unlink", {
@@ -577,4 +669,55 @@ describe("live renames beat waiting Documents from an earlier unlink", {
     expect(docs.find((d) => d.path === pathA)?.id).toBe(docA.id);
     expect(docs.find((d) => d.id === docB.id)?.fileStatus).toBe("missing");
   });
+
+  // protects=a file renamed while its Linked folder was unlinked restores its own Document and highlight on relink even when another Linked folder has a missing or unavailable twin with the same content; fails_when=findMovedDocument claims the other folder's twin before linkedAgain restores the renamed file
+  for (const elsewhere of ["missing file in another linked folder", "whole other folder gone"]) {
+    test(`renamed while unlinked restores its own Document despite ${elsewhere}`, async () => {
+      const one = await createSourceFolder();
+      const two = await createSourceFolder();
+      const core = noWatchCore(await createTempDataFolder());
+      const a = await writeSourceFile(one, "alpha.md", SAME_BODY);
+      const b = await writeSourceFile(two, "beta.md", SAME_BODY);
+      await linkAndProcess(core, one);
+      await linkAndProcess(core, two);
+      const docA = await docByRel(core, one, "alpha.md");
+      const docB = await docByRel(core, two, "beta.md");
+      if (!docA || !docB) throw new Error("Missing initial documents.");
+      await core.createAnnotation({
+        documentId: docA.id,
+        parts: [{ unit: null, text: "Forty-two deepwater moorings" }],
+        colour: "yellow",
+        note: "on alpha",
+      });
+      await core.createAnnotation({
+        documentId: docB.id,
+        parts: [{ unit: null, text: "Forty-two deepwater moorings" }],
+        colour: "yellow",
+        note: "on beta",
+      });
+
+      const linkedOne = (await core.listLinkedFolders()).find((f) => f.path === one);
+      if (!linkedOne) throw new Error("Folder one not linked.");
+      await core.removeLinkedFolder(linkedOne.id);
+      if (elsewhere.startsWith("missing")) await rm(b);
+      else await rename(two, `${two}-away`);
+      await core.reconcileDocuments();
+
+      const renamed = join(one, "renamed.md");
+      await rename(a, renamed);
+      await core.addLinkedFolder(one);
+      await core.reconcileDocuments();
+      await waitForProcessing(
+        core,
+        (await core.listDocuments()).map((d) => d.id),
+      );
+
+      const found = await docByRel(core, one, "renamed.md");
+      expect(found?.id).toBe(docA.id);
+      expect(await core.listAnnotations(docA.id)).toMatchObject([{ note: "on alpha" }]);
+      expect((await core.listDocuments()).find((d) => d.id === docB.id)?.fileStatus).toBe(
+        elsewhere.startsWith("missing") ? "missing" : "unavailable",
+      );
+    });
+  }
 });

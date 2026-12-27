@@ -138,8 +138,8 @@ export async function walkLinkedFolderParts<
         ctx.placeholders.set(file.path, file.size);
       }
     }
-    if (part === row.path && snapshot) {
-      ctx.onSnapshot?.(snapshot, unreadableDirs, skippedSettling);
+    if (part === row.path) {
+      ctx.onSnapshot?.(snapshot ?? null, unreadableDirs, skippedSettling);
     }
   }
   if (!sawUnreadable && parts[0] === row.path) ctx.onReadable(row.id);

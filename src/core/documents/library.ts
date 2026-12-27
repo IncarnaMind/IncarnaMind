@@ -54,10 +54,9 @@ import { isRefusedWrite } from "../refusedWrites";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
 import { type BlockedWhy, blockedWhy, createBlockedFiles, openRefusal } from "./blockedFiles";
 import {
-  findCaseAliasRow,
+  findClaimTarget,
   findEditedDocument,
   findMovedDocument,
-  findSameFileGone,
   reserveScanIdentities,
   stillAtExactPath,
 } from "./caseAlias";
@@ -696,52 +695,39 @@ export function createLibrary(options: LibraryOptions) {
     explicit: boolean,
     reserved: ReadonlySet<string> = EMPTY_IDENTITIES,
   ): Promise<{ id: string; restored: boolean } | undefined> {
-    const apply = async (row: FileRow, isCopy = false) => {
-      if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
-      const seen = {
-        size: hashed.size,
-        identity,
-        newVersion: row.content_hash !== hashed.contentHash,
-      };
-      if (!(await relocate(row, file, seen, changes, isCopy))) return undefined;
-      consumeMatchedSource(row, removed);
-      return { id: row.id, restored: false };
+    const target = await findClaimTarget(
+      matchCtx,
+      file,
+      hashed,
+      identity,
+      removed,
+      missingBefore,
+      twins,
+      reserved,
+      {
+        handedCopy: () => (file.owner ? handedCopyAt(file.path) : undefined),
+        waiting: async () =>
+          file.owner
+            ? (linkedAgain.inPlace(file.owner, file) ??
+              (await linkedAgain.byContent(file.owner, hashed.contentHash, identity, reserved)))
+            : undefined,
+      },
+    );
+    if (!target) return undefined;
+    if (target.kind === "waiting") {
+      const id = await restoreBack(target.row, file, hashed, identity, changes);
+      return id ? { id, restored: true } : undefined;
+    }
+    if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
+    const seen = {
+      size: hashed.size,
+      identity,
+      newVersion: target.row.content_hash !== hashed.contentHash,
     };
-    const copy = file.owner ? handedCopyAt(file.path) : undefined;
-    if (copy) return apply(copy, true);
-    const alias = await findCaseAliasRow(db, file, hashed, identity, removed);
-    if (alias) return apply(alias);
-    const inPlace = file.owner ? linkedAgain.inPlace(file.owner, file) : undefined;
-    if (inPlace) {
-      const sameLive = identity
-        ? (await findSameFileGone(db, file.path, identity, removed, maybeGone, ownerPathOf)).find(
-            (row) =>
-              row.content_hash === hashed.contentHash ||
-              (row.kind === file.kind && !isLegacyCopy(options.dataDir, row.path)),
-          )
-        : undefined;
-      if (sameLive) return apply(sameLive);
-      const id = await restoreBack(inPlace, file, hashed, identity, changes);
-      return id ? { id, restored: true } : undefined;
-    }
-    const moved =
-      (await findMovedDocument(
-        matchCtx,
-        hashed.contentHash,
-        file.path,
-        identity,
-        removed,
-        reserved,
-      )) ?? (await findEditedDocument(matchCtx, file, identity, removed, missingBefore, twins));
-    if (moved) return apply(moved);
-    const byContent = file.owner
-      ? await linkedAgain.byContent(file.owner, hashed.contentHash, identity, reserved)
-      : undefined;
-    if (byContent) {
-      const id = await restoreBack(byContent, file, hashed, identity, changes);
-      return id ? { id, restored: true } : undefined;
-    }
-    return undefined;
+    if (!(await relocate(target.row, file, seen, changes, target.kind === "copy")))
+      return undefined;
+    consumeMatchedSource(target.row, removed);
+    return { id: target.row.id, restored: false };
   }
 
   /**
@@ -1074,39 +1060,46 @@ export function createLibrary(options: LibraryOptions) {
         statuses.set(row.id, "scanning");
       }
       const willWalkWhole = parts[0] === row.path;
+      let seeded = false;
       startWatcher(row.id, willWalkWhole); // before reading, so nothing that changes meanwhile is missed
-      changes.folders.add(row.id);
-      if (willWalkWhole) scanned.add(row.id);
-      const ignore = ignoreOf(row);
-      const placeholders = onlineOnly.get(row.id) ?? new Map<string, number>();
-      onlineOnly.set(row.id, placeholders);
-      const notRead = unsupported.get(row.id) ?? new Set<string>();
-      unsupported.set(row.id, notRead);
-      const skip = inAppsFolder(row.path) ? undefined : inAppsFolder;
-      await walkLinkedFolderParts(row, parts, {
-        ignore,
-        ...(skip && { skip }),
-        onlineOnly: options,
-        downloading: downloading.has(row.id),
-        isClosed: () => closed,
-        documentsUnder,
-        known,
-        found,
-        placeholders,
-        wasPlaceholder,
-        notRead,
-        scanned,
-        onUnreadable: unreadableLog.log,
-        onReadable: unreadableLog.clear,
-        onRootUnreachable: (code) => {
-          access.root(row.id, code);
-          unreachable(row, changes);
-        },
-        onWalked: (part, unreadable) => access.walked(row.id, part, unreadable),
-        settling: (path) => folderWatchers.settling(row.id, path),
-        onSnapshot: (snapshot, unreadableDirs, skippedPaths) =>
-          folderWatchers.seedSnapshot(row.id, snapshot, unreadableDirs, skippedPaths),
-      });
+      try {
+        changes.folders.add(row.id);
+        if (willWalkWhole) scanned.add(row.id);
+        const ignore = ignoreOf(row);
+        const placeholders = onlineOnly.get(row.id) ?? new Map<string, number>();
+        onlineOnly.set(row.id, placeholders);
+        const notRead = unsupported.get(row.id) ?? new Set<string>();
+        unsupported.set(row.id, notRead);
+        const skip = inAppsFolder(row.path) ? undefined : inAppsFolder;
+        await walkLinkedFolderParts(row, parts, {
+          ignore,
+          ...(skip && { skip }),
+          onlineOnly: options,
+          downloading: downloading.has(row.id),
+          isClosed: () => closed,
+          documentsUnder,
+          known,
+          found,
+          placeholders,
+          wasPlaceholder,
+          notRead,
+          scanned,
+          onUnreadable: unreadableLog.log,
+          onReadable: unreadableLog.clear,
+          onRootUnreachable: (code) => {
+            access.root(row.id, code);
+            unreachable(row, changes);
+          },
+          onWalked: (part, unreadable) => access.walked(row.id, part, unreadable),
+          settling: (path) => folderWatchers.settling(row.id, path),
+          onSnapshot: (snapshot, unreadableDirs, skippedPaths) => {
+            seeded = true;
+            folderWatchers.seedSnapshot(row.id, snapshot, unreadableDirs, skippedPaths);
+          },
+        });
+      } finally {
+        if (willWalkWhole && !seeded && !closed) folderWatchers.seedSnapshot(row.id, null);
+      }
       if (closed) return;
     }
 
