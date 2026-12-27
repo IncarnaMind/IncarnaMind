@@ -1713,6 +1713,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       given.set(task, { ...known, sentences: nextSentences, numbers: nextNumbers });
     },
 
+    reconcileDelivered: deliveredContext.reconcile,
+
     /**
      * Marks sentences that exceed one bounded check result as Not checked ("too-long") and removes
      * them from `task`, so no cut sentence is ever handed to a model or given a verdict (#3941).

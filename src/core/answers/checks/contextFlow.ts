@@ -69,8 +69,11 @@ export function sectionOpeningOf(
       const raw = plainWords(at, false).trim();
       if (!raw) continue;
       if (!isHiddenBlock(at, omit, gate)) {
-        const shown = clipLabel(plainWords(at, true), MAX_SECTION_OPENING);
-        if (shown) opening = { block: at, text: shown };
+        const visible = plainWords(at, true).trim();
+        if (visible && !visible.endsWith(":") && !visible.endsWith("：")) {
+          const shown = clipLabel(visible, MAX_SECTION_OPENING);
+          if (shown) opening = { block: at, text: shown };
+        }
       }
       break;
     }

@@ -172,6 +172,12 @@ export interface CheckAsideDeps {
   textEnds?(mindId: string): TextEnds | null;
   /** The entries of its own reference list that `texts`, sentences of it, cite by number (#5143). */
   citedNumbers?(mindId: string, texts: readonly string[]): CitedNumber[];
+  /** Records the exact `before` and `sectionOpening` kept on `task` after result-bound fitting. */
+  reconcileDelivered?(
+    task: string,
+    sentences: readonly { n: number; before?: string; frame?: number }[],
+    frames: readonly { id: number; sectionOpening?: string }[] | undefined,
+  ): void;
 }
 
 /** A Note's sentences that hold no result yet, for the agent to judge with its own model (#3342). */

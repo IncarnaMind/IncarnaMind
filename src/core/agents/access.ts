@@ -114,7 +114,7 @@ import { createCheckedNote } from "./access/checkedNote";
 import { createCheckFacts } from "./access/checkFacts";
 import {
   aloneDrawnPart,
-  fitOptionalContext,
+  fitDirectPending,
   fitPendingOptional,
   frameParts,
   framesOf,
@@ -390,7 +390,6 @@ import {
   fitInWindows,
   fitWhile as fitWhileBound,
   type JsonSize,
-  joinedFits,
   jsonSize,
   type ResultBound,
   resultFits as resultFitsBound,
@@ -2414,6 +2413,7 @@ export function createAgentAccess(
         const { pageCap, isWorkbookPage } = pageCapFor(allPending);
         const { sheets, framingSheets, sheetFraming, frames, slides } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
+        const slidesMap = slides ? { ...slides } : undefined;
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } =
           workbookSheets.buildRequiredForOf(sheets, framingSheets, sheetFraming);
         const sentSheets =
@@ -2446,13 +2446,19 @@ export function createAgentAccess(
           candidate: AgentCheckSentence,
           ownFrames: AgentCheckFrame[],
           taskId: string,
+          useSlides: Readonly<Record<string, string>> | undefined = slidesMap,
         ) =>
           resultFitsBound(
-            page(aloneDrawnPart(taskId, candidate, ownFrames, slides, pagedSheets)),
+            page(aloneDrawnPart(taskId, candidate, ownFrames, useSlides, pagedSheets)),
             drawBound,
           );
-        const tooLongIds = fitPendingOptional(allPending, pageCap, frameById, (item, ownFrames) =>
-          fitsConvAlone(item, ownFrames, provisionalTask),
+        const tooLongIds = fitPendingOptional(
+          allPending,
+          pageCap,
+          frameById,
+          (item, ownFrames, useSlides) =>
+            fitsConvAlone(item, ownFrames, provisionalTask, useSlides),
+          slidesMap,
         ).flatMap((at) => (allPending[at] ? [sentenceIdOf(allPending[at])] : []));
         if (tooLongIds.length > 0) {
           if (conversation?.offer) {
@@ -2530,7 +2536,7 @@ export function createAgentAccess(
           );
           return build({
             task: provisionalTask,
-            ...frameParts(sentFrames, slides),
+            ...frameParts(sentFrames, slidesMap),
             sentences,
             left: leftNow,
             how,
@@ -2601,8 +2607,9 @@ export function createAgentAccess(
           claimed.value.sentences,
           claimed.value.frames,
           claimed.value.slides,
-          (item, ownFrames) => fitsConvAlone(item, ownFrames, claimedTask),
+          (item, ownFrames, useSlides) => fitsConvAlone(item, ownFrames, claimedTask, useSlides),
         );
+        deps.reconcileDelivered?.(claimedTask, finalSentences, finalFrameParts.frames);
         const finalIds = claimed.value.sentences.map(sentenceIdOf);
         if (!conversation?.offer) {
           heldTasks.set(mindId, claimedTask);
@@ -2750,6 +2757,7 @@ export function createAgentAccess(
       draws += 1;
       const { task, sheets, framingSheets, sheetFraming, frames, slides } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
+      const slidesMap = slides ? { ...slides } : undefined;
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
       }
@@ -2788,16 +2796,22 @@ export function createAgentAccess(
         entries: typeof read = read,
         allowDropRequired = true,
       ) => {
-        const fitsAlone = (sentence: AgentCheckSentence, ownFrames: AgentCheckFrame[]) =>
+        const fitsAlone = (
+          sentence: AgentCheckSentence,
+          ownFrames: AgentCheckFrame[],
+          useSlides: Readonly<Record<string, string>> | undefined = slidesMap,
+        ) =>
           resultFits(
-            page(aloneDrawnPart(task, sentence, ownFrames, slides, { passages: [], ...alonePart })),
+            page(
+              aloneDrawnPart(task, sentence, ownFrames, useSlides, { passages: [], ...alonePart }),
+            ),
           );
         return fitted(
-          trimEntriesOptional(entries, frameById, fitsAlone),
+          trimEntriesOptional(entries, frameById, fitsAlone, slidesMap),
           (sentences, passages, sentFrames, evidenceOmitted) =>
             build({
               task,
-              ...frameParts(sentFrames, slides),
+              ...frameParts(sentFrames, slidesMap),
               sentences,
               passages,
               left: share.left + (drawn.value.sentences.length - sentences.length),
@@ -2878,6 +2892,7 @@ export function createAgentAccess(
         }
       }
       if (fit.sentences.length > 0) {
+        deps.reconcileDelivered?.(task, fit.sentences, fit.frames);
         shareChanged("drawn");
         const references = referencesBeside(
           deps.claimReferences,
@@ -2887,7 +2902,7 @@ export function createAgentAccess(
           (asked) =>
             build({
               task,
-              ...frameParts(fit.frames, slides),
+              ...frameParts(fit.frames, slidesMap),
               sentences: fit.sentences,
               ...(asked && { references: asked }),
               passages: fit.passages,
@@ -2915,7 +2930,7 @@ export function createAgentAccess(
           ok: true,
           value: {
             task,
-            ...frameParts(fit.frames, slides),
+            ...frameParts(fit.frames, slidesMap),
             sentences: fit.sentences,
             ...(references && { references }),
             passages: fit.passages,
@@ -3155,6 +3170,7 @@ export function createAgentAccess(
       const moreTexts = new Map<string, string | undefined>();
       const shown = ({ id: _id, ...sentence }: (typeof pendingSentences)[number]) => sentence;
       const framesList = [...(frames ?? [])];
+      const slidesMap = slides ? { ...slides } : undefined;
       const buildTask = (
         list: typeof pendingSentences,
         rest: number,
@@ -3164,6 +3180,7 @@ export function createAgentAccess(
         sheetNotes: readonly string[],
         longCount: number,
         how: string,
+        useSlides: Readonly<Record<string, string>> | undefined = slidesMap,
       ): AgentCheckTask => {
         const moreKey = `${longCount}:${rest}:${totalCount}`;
         let more = moreTexts.get(moreKey);
@@ -3192,7 +3209,7 @@ export function createAgentAccess(
           title,
           task,
           how: withSheetNotes(how, sheetsNext, sheetNotes),
-          ...frameParts(listFrames, slides),
+          ...frameParts(listFrames, useSlides),
           sentences: list.map(shown),
           ...citedNumbersIn(mind.id, list),
           ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
@@ -3226,50 +3243,33 @@ export function createAgentAccess(
       };
       // Sentences too long to fit whole on a page of their own without the rules are never cut: mark
       // Not checked ("too-long"), the same whichever page they would have been on (#3948).
-      const tooLongItems: typeof pendingSentences = [];
-      const tooLongCount = () => tooLongBefore + tooLongItems.length;
-      let eligible: typeof pendingSentences = [];
-      // A sentence's task alone is written out as its frame's task with no sentence, the
-      // sentence's JSON between the brackets: each part is sized once, and the sizes add
-      // up (#3948).
-      const envelopes = new Map<number | undefined, Map<number, JsonSize>>();
-      const envelopeOf = (sentence: (typeof pendingSentences)[number], longCount: number) => {
-        const byCount = envelopes.get(sentence.frame) ?? new Map<number, JsonSize>();
-        envelopes.set(sentence.frame, byCount);
-        let size = byCount.get(longCount);
-        if (size === undefined) {
-          size = jsonSize({
-            ...buildTask(
-              [sentence],
-              pendingSentences.length - 1,
-              pendingSentences.length,
-              undefined,
-              undefined,
-              [],
-              longCount,
-              rulesGivenLine(true),
-            ),
-            sentences: [],
-            citedNumbers: undefined,
-          });
-          byCount.set(longCount, size);
-        }
-        return size;
-      };
-      for (const sentence of pendingSentences) {
-        const fitted = fitOptionalContext(sentence, framesList, (candidate) =>
-          joinedFits(
-            [
-              envelopeOf(candidate, tooLongCount() + 1),
-              jsonSize(shown(candidate)),
-              jsonSize(citedNumbersIn(mind.id, [candidate])),
-            ],
-            bound,
+      const fittedDirect = fitDirectPending({
+        pending: pendingSentences,
+        tooLongBefore,
+        frames: framesList,
+        slides: slidesMap,
+        bound,
+        envelope: (sentence, longCount, useSlides) => ({
+          ...buildTask(
+            [sentence],
+            pendingSentences.length - 1,
+            pendingSentences.length,
+            undefined,
+            undefined,
+            [],
+            longCount,
+            rulesGivenLine(true),
+            useSlides,
           ),
-        );
-        if (fitted) eligible.push(fitted);
-        else tooLongItems.push(sentence);
-      }
+          sentences: [],
+          citedNumbers: undefined,
+        }),
+        shown,
+        cited: (sentence) => citedNumbersIn(mind.id, [sentence]),
+      });
+      const tooLongItems = fittedDirect.tooLong;
+      const tooLongCount = () => tooLongBefore + tooLongItems.length;
+      let eligible = fittedDirect.eligible;
       if (tooLongItems.length > 0) {
         markTooLongBatch(tooLongItems);
         tooLongNotice = tooLongText(tooLongCount());
@@ -3417,6 +3417,7 @@ export function createAgentAccess(
           task,
           shown.map((each) => each.n),
         );
+        deps.reconcileDelivered?.(task, shown, framesList);
         recordAgainTask(shown);
         const named = check.tasks.get(task) ?? new Map<number, string>();
         for (const each of shown) named.set(each.n, sentenceIdOf(each));

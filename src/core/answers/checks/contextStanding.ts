@@ -177,6 +177,32 @@ export function createDeliveredContext() {
         byTask.set(task, entries);
       }
     },
+    reconcile(
+      task: string,
+      sentences: readonly { n: number; before?: string; frame?: number }[],
+      frames: readonly { id: number; sectionOpening?: string }[] | undefined,
+    ): void {
+      const entries = new Map<number, DeliveredContext>();
+      const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
+      for (const sentence of sentences) {
+        const opening =
+          sentence.frame === undefined ? undefined : frameById.get(sentence.frame)?.sectionOpening;
+        if (sentence.before !== undefined || opening !== undefined) {
+          entries.set(sentence.n, {
+            ...(sentence.before !== undefined && { before: sentence.before }),
+            ...(opening !== undefined && { sectionOpening: opening }),
+          });
+        }
+      }
+      byTask.delete(task);
+      if (entries.size > 0) {
+        if (byTask.size >= MAX_TASKS) {
+          const oldest = byTask.keys().next().value;
+          if (oldest !== undefined) byTask.delete(oldest);
+        }
+        byTask.set(task, entries);
+      }
+    },
     forNumber(task: string, n: number): DeliveredContext | undefined {
       return byTask.get(task)?.get(n);
     },
