@@ -145,7 +145,10 @@ export const TranscriptRowGroup = memo(function TranscriptRowGroup({
                 {speakerName(partial.speaker, t)}
               </p>
             )}
-            <p className="transcript-text">{partial.text}</p>
+            {/* Fresh element per streaming update so Chromium does not count the moving ::after ellipsis as a layout shift (#5269). */}
+            <p key={partial.text} className="transcript-text">
+              {partial.text}
+            </p>
           </div>
         </li>
       ))}
