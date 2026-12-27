@@ -261,8 +261,12 @@ test("Journey 3 — Analyst (English): 50 filings + workbook, draft checked, fig
         const highlighted = grid.locator("td[data-quote-highlight]");
         await expect(highlighted.first()).toBeVisible({ timeout: 15_000 });
         await expect(highlighted.filter({ hasText: "17300" }).first()).toBeVisible();
-        // Return to the checked draft tab for export steps.
-        await openDocumentFromAll(running.window, "Q4 Sector Brief");
+        // Close the side-by-side Financial Model tab so Q4 Sector Brief is the sole open file viewer.
+        await pointAndClick(
+          running.window,
+          running.window.getByRole("button", { name: "Close Financial Model" }),
+        );
+        await expect(grid).toHaveCount(0);
         await expect(checkBtn).toHaveAttribute("data-state", "look");
       },
     );

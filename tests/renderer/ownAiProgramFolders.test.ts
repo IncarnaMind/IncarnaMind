@@ -252,6 +252,80 @@ describe("Settings › AI switched-on program Folders control", () => {
     expect(row.querySelector('[data-testid="agent-pairing"]')).not.toBeNull();
   });
 
+  test("unticking Not in a Folder keeps its row visible under the pointer while the picker stays open", async () => {
+    useAppStore.setState({
+      chatReadiness: { ready: false, reason: "no-provider" },
+      connectorsOn: false,
+      settings: { language: "en", user: {}, device: {} },
+      library: {
+        groups: FOLDERS,
+        assignments: [{ documentId: "doc-alpha", groupId: "alpha" }],
+        tags: [],
+        tagAssignments: [],
+      },
+      documents: [{ id: "doc-alpha", name: "Exhibit A", kind: "pdf", status: "ready" }],
+    } as never);
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        createElement(YourAiSection, {
+          settings: {
+            enabled: false,
+            paused: null,
+            pairings: [CLAUDE_PAIRING],
+            skills: [],
+            skillsOutOfDate: [],
+            awaitingInstall: [],
+            shimsOutOfDate: [],
+            hostedEnabled: ["claude-code"],
+            tickedOnly: [CLAUDE_PAIRING.id],
+            customAcpCommand: null,
+          },
+          failed: false,
+          clients: [CLAUDE],
+          clientsFailed: false,
+          switchShown: false,
+          setSettings: () => undefined,
+          retry: () => undefined,
+        }),
+      );
+    });
+    const host = container as unknown as HTMLElement;
+    const row = host.querySelector(
+      '[data-testid="agent-program"][data-client="claude-code"]',
+    ) as HTMLElement;
+    await act(async () => {
+      (row.querySelector('[data-testid="agent-folders"]') as HTMLButtonElement).click();
+    });
+    const picker = row.querySelector('[data-testid="agent-pairing-folders"]') as HTMLElement;
+    await act(async () => {
+      (picker.querySelector('[data-testid="agent-share-folders"]') as HTMLInputElement).click();
+    });
+    const findUnsorted = () =>
+      [...picker.querySelectorAll('[data-testid="agent-folder-row"]')].find((el) =>
+        el.textContent?.includes("Not in a Folder"),
+      );
+    const unsortedRow = findUnsorted() as HTMLElement;
+    expect(unsortedRow).toBeDefined();
+    const unsortedCheck = unsortedRow.querySelector(
+      '[data-testid="agent-folder"]',
+    ) as HTMLInputElement;
+    expect(unsortedCheck.checked).toBe(true);
+    await act(async () => {
+      unsortedCheck.checked = false;
+      unsortedCheck.dispatchEvent(new view.Event("click", { bubbles: true }));
+    });
+    const stillThere = findUnsorted();
+    expect(stillThere).toBeDefined();
+    const stillBox = stillThere?.querySelector(
+      '[data-testid="agent-folder"]',
+    ) as HTMLInputElement | null;
+    expect(stillBox?.checked).toBe(false);
+  });
+
   test("Another program… shows Reads line and Folders… when configured and switched on", async () => {
     const container = await mount({
       enabled: false,

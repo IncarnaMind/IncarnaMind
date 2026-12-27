@@ -42,7 +42,16 @@ export function usePairingFolders(
   };
 
   const all = chosen.includes(ALL_SHARED_ID);
-  const rows = useAgentFolderRows(open, all || chosen.includes(NOT_IN_A_FOLDER_ID));
+  // Keep "Not in a Folder" in place while the picker stays open so unticking it never vanishes under the pointer.
+  const [unfiledShown, setUnfiledShown] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setUnfiledShown(false);
+    } else if (all || chosen.includes(NOT_IN_A_FOLDER_ID)) {
+      setUnfiledShown(true);
+    }
+  }, [open, all, chosen]);
+  const rows = useAgentFolderRows(open, unfiledShown || all || chosen.includes(NOT_IN_A_FOLDER_ID));
   const names = [
     ...folders.filter((folder) => chosen.includes(folder.id)).map((folder) => folder.name),
     ...(chosen.includes(NOT_IN_A_FOLDER_ID) ? [t("library.unsorted")] : []),
