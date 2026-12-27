@@ -18,6 +18,7 @@ import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 
 type AppState = ReturnType<typeof useAppStore.getState>;
+const AGENT_WAIT_MS = 150;
 
 /**
  * Where the User is, for a meeting made with no Note in front (#3762): the Folder of the Note, its
@@ -163,11 +164,13 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
     const moved =
       place !== null &&
       (layout?.focusedGroupId !== place.groupId || group?.activeTabId !== place.tabId);
+    if (moved && useAppStore.getState().bodyToFocus === id) {
+      useAppStore.setState({ bodyToFocus: null });
+    }
     return changeLayout({
       type: "open",
       item: { kind: "mind", mindId: id },
       where: group ? { in: "group", groupId: group.id } : { in: "group" },
-      ...(moved ? { behind: true, focus: false } : {}),
     });
   };
 
@@ -196,7 +199,7 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
       putMeeting(memo);
       useAppStore.setState({ bodyToFocus: memo.mindId });
       if (!emptyInFront) {
-        void preloadAgentsToAsk(memo.mindId);
+        await preloadAgentsToAsk(memo.mindId, undefined, AGENT_WAIT_MS);
         await openInGroup(memo.mindId, place);
       }
     } catch (error) {
@@ -210,8 +213,10 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
   const startMade = async (meeting: Meeting, openTab?: () => Promise<unknown>) => {
     set((state) => ({ starting: { ...state.starting, [meeting.id]: true } }));
     useAppStore.setState({ bodyToFocus: meeting.mindId });
-    if (openTab) void preloadAgentsToAsk(meeting.mindId);
-    await get().start(meeting.id, meeting.systemAudio);
+    await Promise.all([
+      ...(openTab ? [preloadAgentsToAsk(meeting.mindId, undefined, AGENT_WAIT_MS)] : []),
+      get().start(meeting.id, meeting.systemAudio),
+    ]);
     if (meeting.id in get().problems) set(stopStarting(meeting.id));
     await openTab?.();
   };
