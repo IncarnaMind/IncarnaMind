@@ -40,6 +40,8 @@ export interface RoundFinding {
 
 export interface Round {
   figures: number;
+  /** Made files that held words and were compared against the reader. */
+  checked: number;
   findings: RoundFinding[];
 }
 
@@ -50,6 +52,7 @@ async function eachRead<T extends { bytes: Uint8Array }>(
   seeds: readonly number[],
   extension: string,
   make: (seed: number) => T | Promise<T>,
+  hasWords: (file: T) => boolean,
   compare: (read: {
     core: Core;
     document: Document;
@@ -58,7 +61,7 @@ async function eachRead<T extends { bytes: Uint8Array }>(
   }) => Promise<{ figures: number; findings: readonly Omit<RoundFinding, "seed">[] }>,
   batchSize = BATCH,
 ): Promise<Round> {
-  const round: Round = { figures: 0, findings: [] };
+  const round: Round = { figures: 0, checked: 0, findings: [] };
   for (let at = 0; at < seeds.length; at += batchSize) {
     const batch = await Promise.all(
       seeds.slice(at, at + batchSize).map(async (seed) => ({ seed, file: await make(seed) })),
@@ -73,11 +76,21 @@ async function eachRead<T extends { bytes: Uint8Array }>(
     const documents = await addAndProcess(core, paths, 120_000);
     for (const [index, { seed, file }] of batch.entries()) {
       const document = documents[index];
-      if (document?.status !== "ready") {
+      const expectedStatus = hasWords(file) ? "ready" : "no-text";
+      if (document?.status !== expectedStatus) {
         const read = `${document?.status}`;
-        round.findings.push({ seed, fault: "unread", how: "", where: "", given: "", read });
+        round.findings.push({
+          seed,
+          fault: "unread",
+          how: "",
+          where: "",
+          given: expectedStatus,
+          read,
+        });
         continue;
       }
+      if (expectedStatus === "no-text") continue;
+      round.checked += 1;
       const { figures, findings } = await compare({ core, document, seed, file });
       round.figures += figures;
       round.findings.push(...findings.map((finding) => ({ seed, ...finding })));
@@ -99,6 +112,10 @@ const sheetRound = (kind: keyof typeof SHEETS, seeds: readonly number[]) =>
     seeds,
     kind,
     (seed) => SHEETS[kind](random(seed)),
+    (file) =>
+      file.cells.some(
+        (cell) => !file.hiddenSheets.includes(cell.sheet) && cell.shown.trim() !== "",
+      ),
     async ({ core, document, seed, file }) => {
       const { pages } = await core.readDocumentText(document.id);
       const given = file.cells.filter((cell) => !file.hiddenSheets.includes(cell.sheet));
@@ -165,6 +182,7 @@ const textRound = (kind: string, seeds: readonly number[]) => {
     seeds,
     kind,
     (seed) => make(random(seed)),
+    (file) => file.lines.some((line) => line.text.trim() !== ""),
     async ({ core, document, seed, file }) => {
       const { pages } = await core.readDocumentText(document.id);
       const own = file.lines.filter(
@@ -288,6 +306,7 @@ export const printedRound = (
       const pdf = await printed(office, name, bytes);
       return { given, bytes: pick([0, 0, 0, 1]) ? storedTurned(pdf) : pdf };
     },
+    (file) => file.given.length > 0,
     async ({ core, document, seed, file: { given, bytes } }) => {
       const { pages } = await core.readDocumentText(document.id);
       const { findings, seen, printed: figures } = await printFindings(bytes, given, pages);

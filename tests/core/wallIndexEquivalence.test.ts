@@ -26,96 +26,111 @@ function referenceWall(deps: {
   folderOfNote: WorkWallOptions["folderOfNote"];
 }) {
   const { library, documents, ownFiles, folderOfNote } = deps;
-  const behindWall = (folderId: string) => {
-    const walls = library().wallsOf();
-    const inside = [...walls].filter(([, wall]) => wall === folderId).map(([id]) => id);
-    return [...library().allTreeDocumentIds(folderId), ...ownFiles.writtenFrom(inside)];
-  };
-  const wallOfDocument = (documentId: string) => {
+  /** Reads the current database state once per assertion step using the original unindexed rules. */
+  const snapshot = () => {
     const folders = library().folders();
-    if (!folders.some((folder) => folder.keepInside)) return undefined;
-    const live = folders.find(
-      (folder) => folder.keepInside && behindWall(folder.id).includes(documentId),
-    );
-    if (live || documents.getMany([documentId]).length > 0) return live;
-    const folderId = library().folderOfDocument?.(documentId);
-    const wallId = folderId ? library().wallOf(folderId) : null;
-    return folders.find((folder) => folder.id === wallId);
-  };
-  const walledFolder = (mindId: string | null) => {
-    const folder = folderOfNote(mindId);
-    return folder === null ? null : library().wallOf(folder);
-  };
-  const walledByDocument = () => {
-    const found: Record<string, { wallId: string; byUser: boolean }> = {};
-    for (const folder of library().folders()) {
-      if (!folder.keepInside) continue;
-      const byUser = new Set(library().treeDocumentIds(folder.id));
-      for (const id of behindWall(folder.id)) {
-        found[id] ??= { wallId: folder.id, byUser: byUser.has(id) };
+    const walledFolders = folders.filter((folder) => folder.keepInside);
+    const walls = library().wallsOf();
+    const behindByFolder = new Map<string, string[]>();
+    const byUserByFolder = new Map<string, Set<string>>();
+    for (const folder of walledFolders) {
+      const inside = [...walls].filter(([, wall]) => wall === folder.id).map(([id]) => id);
+      behindByFolder.set(folder.id, [
+        ...library().allTreeDocumentIds(folder.id),
+        ...ownFiles.writtenFrom(inside),
+      ]);
+      byUserByFolder.set(folder.id, new Set(library().treeDocumentIds(folder.id)));
+    }
+    const liveIds = new Set(documents.ids({}));
+    const deletedFolders = library().deletedDocumentFolders?.() ?? [];
+    const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+    const docWallCache = new Map<string, (typeof folders)[number] | undefined>();
+    const wallOfDocument = (documentId: string) => {
+      if (docWallCache.has(documentId)) return docWallCache.get(documentId);
+      let found: (typeof folders)[number] | undefined;
+      if (walledFolders.length > 0) {
+        const live = walledFolders.find((folder) =>
+          behindByFolder.get(folder.id)?.includes(documentId),
+        );
+        if (live || liveIds.has(documentId)) {
+          found = live;
+        } else {
+          const folderId = library().folderOfDocument?.(documentId);
+          const wallId = folderId ? (walls.get(folderId) ?? null) : null;
+          found = wallId ? folderById.get(wallId) : undefined;
+        }
       }
-    }
-    return found;
-  };
-  const documentWalls = () => {
-    const byDocument = new Map<string, string[]>();
-    for (const folder of library().folders()) {
-      if (!folder.keepInside) continue;
-      for (const id of new Set(behindWall(folder.id))) {
-        const list = byDocument.get(id) ?? [];
-        list.push(folder.id);
-        byDocument.set(id, list);
+      docWallCache.set(documentId, found);
+      return found;
+    };
+    const noteWallCache = new Map<string | null, string | null>();
+    const walledFolder = (mindId: string | null) => {
+      if (noteWallCache.has(mindId)) return noteWallCache.get(mindId) ?? null;
+      const folder = folderOfNote(mindId);
+      const wall = folder === null ? null : (walls.get(folder) ?? null);
+      noteWallCache.set(mindId, wall);
+      return wall;
+    };
+    const walledByDocument = () => {
+      const found: Record<string, { wallId: string; byUser: boolean }> = {};
+      for (const folder of walledFolders) {
+        const byUser = byUserByFolder.get(folder.id) ?? new Set<string>();
+        for (const id of behindByFolder.get(folder.id) ?? []) {
+          found[id] ??= { wallId: folder.id, byUser: byUser.has(id) };
+        }
       }
-    }
-    return byDocument;
-  };
-  const walledDocuments = () =>
-    library()
-      .folders()
-      .filter((folder) => folder.keepInside)
-      .flatMap((folder) => behindWall(folder.id));
-  const blockedDocuments = (mindId: string) => {
-    const own = walledFolder(mindId);
-    const seen = new Set<string>();
-    const blocked = new Set<string>();
-    for (const folder of library().folders()) {
-      if (!folder.keepInside) continue;
-      for (const id of behindWall(folder.id)) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        if (folder.id !== own) blocked.add(id);
+      return found;
+    };
+    const documentWalls = () => {
+      const byDocument = new Map<string, string[]>();
+      for (const folder of walledFolders) {
+        for (const id of new Set(behindByFolder.get(folder.id) ?? [])) {
+          const list = byDocument.get(id) ?? [];
+          list.push(folder.id);
+          byDocument.set(id, list);
+        }
       }
-    }
-    for (const { documentId, folderId } of library().deletedDocumentFolders?.() ?? []) {
-      const wall = library().wallOf(folderId);
-      if (!seen.has(documentId) && wall !== null && wall !== own) blocked.add(documentId);
-    }
-    return blocked;
+      return byDocument;
+    };
+    const walledDocuments = () =>
+      walledFolders.flatMap((folder) => behindByFolder.get(folder.id) ?? []);
+    const blockedDocuments = (mindId: string) => {
+      const own = walledFolder(mindId);
+      const seen = new Set<string>();
+      const blocked = new Set<string>();
+      for (const folder of walledFolders) {
+        for (const id of behindByFolder.get(folder.id) ?? []) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          if (folder.id !== own) blocked.add(id);
+        }
+      }
+      for (const { documentId, folderId } of deletedFolders) {
+        const wall = walls.get(folderId) ?? null;
+        if (!seen.has(documentId) && wall !== null && wall !== own) blocked.add(documentId);
+      }
+      return blocked;
+    };
+    return {
+      walledDocument: (id: string) => wallOfDocument(id)?.id ?? null,
+      walledFolderName: (id: string) => wallOfDocument(id)?.name ?? null,
+      mayRecheckIn: (mindId: string | null, id: string) => {
+        const wall = wallOfDocument(id)?.id ?? null;
+        return wall === null || mindId === null || wall === walledFolder(mindId);
+      },
+      walledByDocument,
+      documentWalls,
+      walledDocuments,
+      blockedDocuments,
+      hasAnyWall: () => walledFolders.length > 0,
+      hasWallOutside: (mindId: string) => {
+        if (walledFolders.length === 0) return false;
+        if (walledFolders.length > 1) return true;
+        return walledFolders[0]?.id !== walledFolder(mindId);
+      },
+    };
   };
-  return {
-    walledDocument: (id: string) => wallOfDocument(id)?.id ?? null,
-    walledFolderName: (id: string) => wallOfDocument(id)?.name ?? null,
-    mayRecheckIn: (mindId: string | null, id: string) => {
-      const wall = wallOfDocument(id)?.id ?? null;
-      return wall === null || mindId === null || wall === walledFolder(mindId);
-    },
-    walledByDocument,
-    documentWalls,
-    walledDocuments,
-    blockedDocuments,
-    hasAnyWall: () =>
-      library()
-        .folders()
-        .some((folder) => folder.keepInside),
-    hasWallOutside: (mindId: string) => {
-      const walled = library()
-        .folders()
-        .filter((folder) => folder.keepInside);
-      if (walled.length === 0) return false;
-      if (walled.length > 1) return true;
-      return walled[0]?.id !== walledFolder(mindId);
-    },
-  };
+  return { snapshot };
 }
 
 function setupHarness(dbPath: string) {
@@ -268,35 +283,36 @@ describe("wall index equivalence with unindexed wallOfDocument", () => {
       library.assign("d-written-copy", fOpen);
 
       const assertEqual = (step: string) => {
-        expect(wall.hasAnyWall(), `${step}: hasAnyWall`).toBe(ref.hasAnyWall());
+        const expected = ref.snapshot();
+        expect(wall.hasAnyWall(), `${step}: hasAnyWall`).toBe(expected.hasAnyWall());
         expect(wall.walledByDocument(), `${step}: walledByDocument`).toEqual(
-          ref.walledByDocument(),
+          expected.walledByDocument(),
         );
-        expect(wall.documentWalls(), `${step}: documentWalls`).toEqual(ref.documentWalls());
+        expect(wall.documentWalls(), `${step}: documentWalls`).toEqual(expected.documentWalls());
         expect([...wall.walledDocuments()].sort(), `${step}: walledDocuments`).toEqual(
-          [...ref.walledDocuments()].sort(),
+          [...expected.walledDocuments()].sort(),
         );
         for (const docId of [...docIds, "d-never-existed"]) {
           expect(wall.walledDocument(docId), `${step}: walledDocument(${docId})`).toBe(
-            ref.walledDocument(docId),
+            expected.walledDocument(docId),
           );
           expect(wall.walledFolderName(docId), `${step}: walledFolderName(${docId})`).toBe(
-            ref.walledFolderName(docId),
+            expected.walledFolderName(docId),
           );
         }
         for (const noteId of noteIds) {
           expect(wall.hasWallOutside(noteId), `${step}: hasWallOutside(${noteId})`).toBe(
-            ref.hasWallOutside(noteId),
+            expected.hasWallOutside(noteId),
           );
           expect(
             [...wall.blockedDocuments(noteId)].sort(),
             `${step}: blockedDocuments(${noteId})`,
-          ).toEqual([...ref.blockedDocuments(noteId)].sort());
+          ).toEqual([...expected.blockedDocuments(noteId)].sort());
           for (const docId of docIds) {
             expect(
               wall.mayRecheckIn(noteId, docId),
               `${step}: mayRecheckIn(${noteId}, ${docId})`,
-            ).toBe(ref.mayRecheckIn(noteId, docId));
+            ).toBe(expected.mayRecheckIn(noteId, docId));
           }
         }
       };
