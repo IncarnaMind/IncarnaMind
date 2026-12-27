@@ -1434,21 +1434,30 @@ export class Walk {
     });
     const metaMap = new Map(mindMeta);
     const toCheck: string[] = [];
-    for (const id of this.words.keys()) {
-      const updated = metaMap.get(id);
-      if (updated === undefined) continue;
+    for (const [id, updated] of metaMap) {
       if (this.windows().some((each) => this.shown.get(each)?.has(id))) continue;
-      if (before?.notes[id] !== undefined || this.mindUpdatedAt.get(id) !== updated) {
+      if (
+        before?.notes[id] !== undefined ||
+        !this.words.has(id) ||
+        this.mindUpdatedAt.get(id) !== updated
+      ) {
         toCheck.push(id);
       }
     }
-    this.mindUpdatedAt = metaMap;
     if (toCheck.length === 0) return;
     let saved = await savedNotes(page, toCheck);
     for (const id of toCheck) {
+      const updated = metaMap.get(id);
+      if (updated !== undefined) this.mindUpdatedAt.set(id, updated);
       const kept = this.words.get(id);
-      if (kept === undefined || saved[id] === undefined) continue;
-      if (before?.notes[id] !== undefined && !asked && !now.aiWorks && !before.aiWorks) {
+      if (saved[id] === undefined) continue;
+      if (
+        kept !== undefined &&
+        before?.notes[id] !== undefined &&
+        !asked &&
+        !now.aiWorks &&
+        !before.aiWorks
+      ) {
         for (let at = 0; at < 4 && saved[id] !== kept; at += 1) {
           await page.waitForTimeout(500);
           saved = { ...saved, ...(await savedNotes(page, [id])) };
@@ -1461,7 +1470,7 @@ export class Walk {
             text: difference(kept, saved[id]),
           });
       }
-      this.words.set(id, saved[id] ?? kept);
+      this.words.set(id, saved[id] ?? kept ?? "");
     }
   }
 
