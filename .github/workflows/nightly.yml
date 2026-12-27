@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: Which jobs to run (all, random-files, sent-files, given-files)
+        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside)
         type: choice
         default: all
         options:
@@ -18,12 +18,13 @@ on:
           - random-files
           - sent-files
           - given-files
+          - kept-inside
       first_seed:
-        description: First seed for shard 1 of sent-files and given-files (blank for nightly default)
+        description: First seed for shard 1 of sent-files, given-files and kept-inside (blank for nightly default)
         type: string
         default: ""
       count:
-        description: Seeds per shard for sent-files and given-files (blank for 400)
+        description: Seeds per shard for sent-files, given-files and kept-inside (blank for default)
         type: string
         default: ""
 
@@ -415,6 +416,48 @@ jobs:
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
           INPUT_COUNT: ${{ inputs.count }}
 
+  # Seeded random walk of kept-inside Folders across moves, renames, versions, deletes and wall
+  # toggles. A failure names its seeds: KEPT_INSIDE="<seed>:1" runs one again.
+  kept-inside:
+    name: Kept-inside Folders (${{ matrix.shard }}/2)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'kept-inside' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: |
+          COUNT="${INPUT_COUNT:-100}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            START=$((INPUT_FIRST_SEED + (SHARD - 1) * COUNT))
+          else
+            START=$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000))
+          fi
+          echo "Running KEPT_INSIDE=${START}:${COUNT}"
+          KEPT_INSIDE="${START}:${COUNT}" npx vitest run tests/core/keptInsideWalk.test.ts
+        env:
+          SHARD: ${{ matrix.shard }}
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+
   # Whole-task user journeys (#332) on all three systems, each in one built-app run with the User's
   # own AI over MCP and a mid-run restart.
   journeys-linux:
@@ -448,7 +491,7 @@ jobs:
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, journeys-linux, journeys-windows, journeys-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, kept-inside, journeys-linux, journeys-windows, journeys-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

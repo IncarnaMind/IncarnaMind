@@ -31,14 +31,13 @@ import { randomUUID } from "node:crypto";
 import { streamText } from "ai";
 import type * as Y from "yjs";
 import { waitsForUser as waitsForUserIn } from "../../shared/askedChanges";
+import { translate } from "../../shared/i18n";
 import {
   outOfDateProposals,
   pendingProposals,
   proposalRequestOf,
   resolveProposals,
 } from "../../shared/proposals";
-import { estimateTokens } from "../answers/context";
-import { createWindowBudget } from "../answers/window";
 import {
   BLOCK_ID_ATTRIBUTE,
   type ChatModelChoice,
@@ -54,6 +53,7 @@ import {
   type TextPlace,
   type WritingPlace,
 } from "../api";
+import { withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import type { Consent } from "../consent";
 import {
   ChatNotReadyError,
@@ -62,6 +62,7 @@ import {
   isRecord,
   LocalModeError,
 } from "../errors";
+import type { Language } from "../language";
 import type { MindContent } from "../mindContent";
 import { parseMindId } from "../minds";
 import {
@@ -102,10 +103,18 @@ import { gateStop } from "../sendGate";
 import { inFlow } from "../timing/flows";
 import { waitsForUser } from "./applies";
 import {
-  EDIT_INSTRUCTIONS,
-  EDIT_INSTRUCTIONS_NAMED,
-  EXPLAIN_INSTRUCTIONS,
-  editPrompt,
+  type EditCall,
+  editCall,
+  MAX_SELECTION_CHARACTERS,
+  passageFor,
+  quotesOf,
+  tooLongCause,
+} from "./editCall";
+import { editWallChanged, editWallReader } from "./wall";
+
+export { MAX_SELECTION_CHARACTERS } from "./editCall";
+
+import {
   NAMES_SHOWN,
   paragraphName,
   passageSoFar,
@@ -115,7 +124,6 @@ import {
   sameText,
   unclearTypedTags,
   unnameRemovals,
-  withMissingNumber,
   withoutNames,
 } from "./prompt";
 import { asksForAll } from "./removalAsked";
@@ -133,10 +141,6 @@ const textOf = (reply: string, named = false) =>
     ? withoutNames(readRemovals(unnameRemovals(reply)).text).trim()
     : readRemovals(reply).text.trim();
 
-/** The passage as the model is shown it for `action`: with its paragraphs' names, for a request in the User's words (#2356). */
-const passageFor = (action: EditAction, selection: Pick<Selection, "text" | "named">) =>
-  NAMES_SHOWN.has(action) ? selection.named : selection.text;
-
 /** A refused change as Edit with AI says it; `text`, the passage's new text, for a table it couldn't make. */
 const refusedAs = (why: Refused, text: string): EditWithAiResult =>
   why.kind === "no-table"
@@ -153,8 +157,6 @@ const failedEdit = (failure: unknown): EditWithAiResult =>
 /** What the "edits" flow sends: the selected text, with the paragraphs it is in, and cited text's quotes when a change rewrites or removes it. */
 export const EDITS_FLOW_SENDS = ["selection", "source-quotes"] as const;
 
-/** The most text one request edits, in characters: more is better done a part at a time. */
-export const MAX_SELECTION_CHARACTERS = 12_000;
 /** The most parts one edit is: more is a selection to make shorter before it is edited. */
 export const MAX_EDIT_PARTS = 24;
 
@@ -189,6 +191,8 @@ export interface EditsOptions {
    * out the same, or the Note may not read its Document (#2746).
    */
   recheck(attributes: Attributes, mindId: string): Attributes | null;
+  wallGateFor(mindId: string): import("../answers/checks/outsideWall").OutsideWallGate | null;
+  language(): Language;
   /**
    * Says where a request writes next in a Mind as its changes come in (#202); null once it has
    * stopped. `part`: a long selection edited in parts says which of how many is written now (#2348).
@@ -386,100 +390,6 @@ function placeOf(at: RewritePlace | null): WritingPlace | null {
   return "over" in at ? { over: id } : { after: id };
 }
 
-interface EditCall {
-  instructions: string;
-  prompt: string;
-  maxOutputTokens: number;
-}
-
-const quotesOf = (selection: Selection): string[] =>
-  selection.citations.map((citation) => (typeof citation.quote === "string" ? citation.quote : ""));
-
-/**
- * The request for `ask` over `selection`; null when it is more than the model can take at once.
- * A selection with `named` is shown with its paragraphs' names when the task is in the User's words.
- */
-function editCall(
-  prepared: PreparedChatModel,
-  ask: Pick<Ask, "action" | "instruction">,
-  selection: Pick<Selection, "text" | "context" | "before" | "after" | "characters"> & {
-    named?: string;
-    quotes?: readonly string[];
-    marks?: number;
-  },
-): EditCall | null {
-  const explain = ask.action === "explain";
-  const passage =
-    selection.named === undefined
-      ? selection.text
-      : passageFor(ask.action, { text: selection.text, named: selection.named });
-  const edit = passage === selection.text ? EDIT_INSTRUCTIONS : EDIT_INSTRUCTIONS_NAMED;
-  const instructions = explain
-    ? EXPLAIN_INSTRUCTIONS
-    : (selection.marks ?? 0) > 0
-      ? withMissingNumber(edit)
-      : edit;
-  const prompt = editPrompt({
-    action: ask.action,
-    instruction: ask.instruction,
-    passage,
-    context: selection.context,
-    // Explain writes under the passage, not into it: the words around it don't matter.
-    ...(!explain && { before: selection.before, after: selection.after }),
-    ...((ask.action === "cut-unsupported" ||
-      ask.action === "follow-citation" ||
-      ask.action === "fix-sentence") && {
-      quotes: selection.quotes,
-    }),
-  });
-  const { window } = prepared;
-  const budget = window ? createWindowBudget(window) : null;
-  // The reply is about as long as the passage; a translation into Chinese can count more.
-  const tokens = budget ? budget.tokens(passage) : estimateTokens(passage);
-  const expected = explain ? 512 : Math.ceil(tokens * 1.5) + 64;
-  // A rewrite that can't fit would come back cut short: it isn't sent (#2275).
-  if (expected > Math.min(outputTokens("edit"), window?.outputTokens ?? Number.POSITIVE_INFINITY))
-    return null;
-  if (budget && window) {
-    if (budget.roomBeside([instructions, prompt], expected) < 0) return null;
-    return {
-      instructions,
-      prompt,
-      maxOutputTokens: Math.min(outputTokens("edit"), window.outputTokens),
-    };
-  }
-  const maxOutputTokens = Math.min(
-    outputTokens("edit"),
-    Math.max(1_024, Math.ceil(selection.characters * 1.5)),
-  );
-  return { instructions, prompt, maxOutputTokens };
-}
-
-/** Why a passage is more than one request edits: the app's own cap, or this model's window. */
-type TooLongCause = "cap" | "model";
-
-/**
- * Why the model can't take `selection` in one request; null when it can. "cap": the app's own
- * limits, which no model changes (12,000 characters, or a reply past an edit's 16,000 tokens).
- * "model": this model's window, or the room it leaves, which a larger one may take.
- */
-function tooLongCause(
-  prepared: PreparedChatModel,
-  ask: Pick<Ask, "action" | "instruction">,
-  selection: Parameters<typeof editCall>[2],
-): TooLongCause | null {
-  if (selection.characters > MAX_SELECTION_CHARACTERS) return "cap";
-  if (editCall(prepared, ask, selection) !== null) return null;
-  const passage =
-    selection.named === undefined
-      ? selection.text
-      : passageFor(ask.action, { text: selection.text, named: selection.named });
-  const { window } = prepared;
-  const tokens = window ? createWindowBudget(window).tokens(passage) : estimateTokens(passage);
-  const expected = ask.action === "explain" ? 512 : Math.ceil(tokens * 1.5) + 64;
-  return expected > outputTokens("edit") ? "cap" : "model";
-}
-
 /**
  * Streams the model's reply to a request: `onText` hears it grow, the reply
  * so far and the piece just come, and stops it by returning true. `failure`:
@@ -500,7 +410,7 @@ async function streamEdit(
         model: prepared.model,
         instructions: call.instructions,
         prompt: call.prompt,
-        maxOutputTokens: call.maxOutputTokens,
+        maxOutputTokens: Math.min(outputTokens("edit"), call.maxOutputTokens),
         maxRetries: 1,
         abortSignal: AbortSignal.any([signal, timeout]),
         onError: () => undefined,
@@ -561,6 +471,36 @@ export function createEdits(options: EditsOptions) {
     signal: AbortSignal,
     hooks: Hooks = {},
   ): Promise<EditWithAiResult> {
+    if (["follow-citation", "fix-sentence", "cut-unsupported"].includes(ask.action)) {
+      const gate = options.wallGateFor(draft.mindId);
+      const hidden: { quote: string; name: string; detail: string; label: string }[] = [];
+      for (const [index, citation] of draft.selection.citations.entries()) {
+        if (typeof citation.documentId !== "string") continue;
+        const detail = gate?.keptInside(citation.documentId) ?? null;
+        if (detail !== null)
+          hidden.push({
+            quote: typeof citation.quote === "string" ? citation.quote : "",
+            name: typeof citation.documentName === "string" ? citation.documentName : "",
+            detail,
+            label:
+              draft.selection.withheld?.find((entry) => entry.marker === `[${index + 1}]`)?.label ??
+              withheldDocumentLabel((key, params) => translate(options.language(), key, params)),
+          });
+      }
+      if (
+        hidden.length > 0 &&
+        (ask.action === "follow-citation" || hidden.length === draft.selection.citations.length)
+      )
+        return { kind: "kept-inside", detail: hidden[0]?.detail ?? "" };
+      if (hidden.length > 0)
+        ask = {
+          ...ask,
+          instruction: hidden.reduce((words, { quote, name, label }) => {
+            const safe = quote ? words.replaceAll(quote, label) : words;
+            return name ? safe.replaceAll(name, label) : safe;
+          }, ask.instruction),
+        };
+    }
     // A Block alone over what one request edits can't be edited in parts (#2348): said before
     // anything is sent, and before a model is asked for.
     if (draft.selection.segments.some((part) => part.characters > MAX_SELECTION_CHARACTERS)) {
@@ -815,6 +755,8 @@ export function createEdits(options: EditsOptions) {
     const { mindId, copy, selection } = draft;
     const explain = ask.action === "explain";
     const ended = (result: EditWithAiResult) => ({ result, reply: "", reason: null });
+    if (editWallChanged(selection, editWallReader(options.wallGateFor(mindId), options.language())))
+      return ended({ kind: "kept-inside", detail: "" });
     const call = editCall(prepared, ask, { ...selection, quotes: quotesOf(selection) });
     if (!call) return ended({ kind: "too-long" });
     // The reply is read against the passage as the model saw it.
@@ -923,6 +865,15 @@ export function createEdits(options: EditsOptions) {
       (stream ? stream.extent().mapped && !holdsBack(stream) : false);
     /** What it wrote holds a Citation, footnote or figure its reply didn't place (#2424). */
     let unplaced: Unplaced | null = null;
+    /** Final reply once read; checked against withheld markers on changed/removed paragraphs. */
+    let finalReply = "";
+    const missingWithheld = (): boolean => {
+      if (!stream || !selection.withheld?.length || finalReply === "") return false;
+      const omitted = stream.omittedMarkers();
+      return selection.withheld.some(
+        ({ marker }) => finalReply.split(marker).length !== (omitted.has(marker) ? 1 : 2),
+      );
+    };
     /** What the copy holds of the reply, as the one check reads it. */
     const report = (): WriteReport => {
       unplaced = stream
@@ -930,7 +881,7 @@ export function createEdits(options: EditsOptions) {
         : asItWas && unplacedSince(asItWas, blocks, request, new Map());
       return {
         ...stream?.written(),
-        ...(unplaced && { notPlaced: true }),
+        ...((unplaced || missingWithheld()) && { notPlaced: true }),
         ...(holdsMark &&
           takesMissingNumber(placesBefore, paragraphPlaces(blocks, request), {
             removesOnly: ask.removesOnly === true,
@@ -989,6 +940,7 @@ export function createEdits(options: EditsOptions) {
     try {
       streamed = await streamEdit(prepared, call, signal, (raw, piece) => {
         if (!stream) return false;
+        if (selection.withheld?.length) return false;
         // A paragraph is finished once the next one starts after a line break: the reply is read
         // again only at a break and just after one, not at every word.
         const reread = piece.includes("\n") || afterBreak;
@@ -1035,6 +987,7 @@ export function createEdits(options: EditsOptions) {
       return ended(failedEdit(failure));
     }
     const reply = readEditReply(raw, passage);
+    finalReply = reply;
     // A tag that may be the User's typed one or the model's mark: read either way, it may take their words (#2333).
     const unclear = explain ? [] : unclearTypedTags(reply, passage);
     if (unclear.length > 0) {
@@ -1110,7 +1063,15 @@ export function createEdits(options: EditsOptions) {
     to: TextPlace,
   ): { ok: true; draft: Draft } | Extract<ReadResult, { ok: false }> {
     const copy = copyOf(content.state(mindId));
-    const read = readSelection(copy.blocks, from, to, options.missingNumber());
+    const read = readSelection(
+      copy.blocks,
+      from,
+      to,
+      options.missingNumber(),
+      false,
+      undefined,
+      editWallReader(options.wallGateFor(mindId), options.language()),
+    );
     if (!read.ok) {
       copy.doc.destroy();
       return read;
@@ -1151,7 +1112,15 @@ export function createEdits(options: EditsOptions) {
       const region = takeBack(copy.doc, blocks, input.proposalId);
       if (!region) return { kind: "changed" };
       const { from, to } = region;
-      const read = readSelection(blocks, from, to, options.missingNumber());
+      const read = readSelection(
+        blocks,
+        from,
+        to,
+        options.missingNumber(),
+        false,
+        undefined,
+        editWallReader(options.wallGateFor(input.mindId), options.language()),
+      );
       if (!read.ok) return { kind: read.reason === "has-proposals" ? "has-proposals" : "changed" };
       /** The change goes: there is no change to make now. */
       const withdraw = () => {

@@ -7,6 +7,7 @@
  */
 
 import * as Y from "yjs";
+import { isWorkbookTextFigure } from "../../shared/calculatedFigures";
 import { readChart } from "../../shared/charts";
 import { doesntAddUp, sumComment } from "../../shared/checkedSums";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
@@ -29,7 +30,6 @@ import {
   partVerdictKey,
   partVerdictWord,
   sentencePartRows,
-  sentenceReasonText,
 } from "../../shared/claimReason";
 import { withoutTitles } from "../../shared/deckTitles";
 import { emptyHealth } from "../../shared/emptyHealth";
@@ -91,12 +91,21 @@ import type { Language } from "../language";
 import { isLeftOut } from "../leftOut";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { skippedIn } from "../referenceChecks/list";
-import { enclosingWalledAnalysisTable, walledDetailOfSpan } from "./analysisWall";
+import {
+  enclosingWalledAnalysisTable,
+  hasWalledWorkbookTextFigureInSpan,
+  walledDetailOfSpan,
+} from "./analysisWall";
 import { asRecorded, foundAgainst } from "./keptSentences";
 import { markReadSet } from "./markReadSet";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
-import { shownWorkedOut, soleSentenceSays } from "./says";
+import {
+  notCheckedPartReasonText,
+  notCheckedReasonText,
+  shownWorkedOut,
+  soleSentenceSays,
+} from "./says";
 import { tableLinesOf } from "./tableLine";
 import { createPlaceCounter, type UnlistedPlaces, unlistedCounts } from "./unlistedPlaces";
 import {
@@ -107,7 +116,6 @@ import {
   evaluateSentenceMarkWall,
   extraReadRefs,
   gateCitation,
-  gateOutsideScopeDetail,
   gateRecordCite,
   NO_READING_REASONS,
   type PassageCandidate,
@@ -115,7 +123,7 @@ import {
   visibleQuoteFallback,
   type WallGate,
 } from "./wallGate";
-import { isChartBehindWall } from "./wallWording";
+import { citationsWalledFolder, figureCitationsOf, isChartBehindWall } from "./wallWording";
 import { withheldDocumentLabel } from "./withheldLabel";
 import { blockIdOf, blockOrigin, holdsAiText } from "./writtenBy";
 
@@ -456,18 +464,11 @@ function buildPartItem(
         ? visibleQuoteFallback(evidence?.quote)
         : null;
   } else {
-    const gatedPart =
-      part.verdict === "not-checked" && part.reason === "outside-scope"
-        ? {
-            ...part,
-            detail: gateOutsideScopeDetail(part.reason, part.detail, part.detailDocumentId, gate),
-          }
-        : part;
     says =
       part.verdict === "contradicted"
         ? (partReasonText(sources.t, sources.language, part) ??
           shownWorkedOut(part, evidence, moreEvidence))
-        : partReasonText(sources.t, sources.language, gatedPart);
+        : notCheckedPartReasonText(part, sources, gate);
   }
   return {
     hasWalled,
@@ -542,6 +543,7 @@ export function readRecord(sources: RecordSources): {
     element,
     from,
     to,
+    sentences: sentenceSpan,
     sentence,
     said,
     cited,
@@ -572,9 +574,10 @@ export function readRecord(sources: RecordSources): {
         enclosingWalledAnalysisTable(element, gate));
     const spanWalled =
       blockWalled ||
+      hasWalledWorkbookTextFigureInSpan(element, sentenceSpan.from, sentenceSpan.to, gate) ||
       (sources.reach != null &&
         !gate.seesAllDocuments &&
-        walledDetailOfSpan(element, from, to, gate) !== null);
+        walledDetailOfSpan(element, sentenceSpan.from, sentenceSpan.to, gate) !== null);
     const sentenceText = spanWalled ? withheldDocumentLabel(sources.t) : recordSentence(said);
     if (!result || (kept && !foundAgainst(check, result))) {
       if (kept || shown.state === "kept")
@@ -716,22 +719,7 @@ export function readRecord(sources: RecordSources): {
       );
       says =
         !staleForReach && (fixedNoReading || !withholdReason) && shown.state === "not-checked"
-          ? sentenceReasonText(
-              sources.t,
-              sources.language,
-              shown,
-              shown.reason === "outside-scope"
-                ? {
-                    ...check,
-                    detail: gateOutsideScopeDetail(
-                      shown.reason,
-                      check.detail,
-                      check.detailDocumentId,
-                      gate,
-                    ),
-                  }
-                : check,
-            )
+          ? notCheckedReasonText(shown, check, sources, gate, true)
           : null;
     } else {
       const candidates = soleCandidates(check, solePart);
@@ -745,7 +733,7 @@ export function readRecord(sources: RecordSources): {
       if (staleForReach) {
         says = null;
       } else if (fixedNoReading && shown.state === "not-checked") {
-        says = sentenceReasonText(sources.t, sources.language, shown, check);
+        says = notCheckedReasonText(shown, check, sources, gate, false);
       } else if (
         hasWalled ||
         hasOutsideReach ||
@@ -927,7 +915,8 @@ export function readRecord(sources: RecordSources): {
       !gate.seesAllDocuments &&
       ((chart &&
         isChartBehindWall(readChart(sentence.element.getAttributes()), gate, doc, fragment)) ||
-        enclosingWalledAnalysisTable(sentence.element, gate));
+        enclosingWalledAnalysisTable(sentence.element, gate) ||
+        hasWalledWorkbookTextFigureInSpan(sentence.element, sentence.from, sentence.to, gate));
     const parent = sentence.element.parent;
     const inCell = parent instanceof Y.XmlElement && parent.nodeName === "tableCell";
     count.sentence({
@@ -1030,7 +1019,9 @@ export function readRecord(sources: RecordSources): {
   for (const [id, { sentence, citation, element }] of signedOff) {
     if (inlineIds.has(id) || isProposed(topOf(fragment, element))) continue;
     const { says, evidence } = citationRecordFields(citation, sources, gate);
-    const cellWalled = isWalledCell(element);
+    const cellWalled =
+      isWalledCell(element) ||
+      hasWalledWorkbookTextFigureInSpan(element, 0, Number.POSITIVE_INFINITY, gate);
     const text = cellWalled ? withheldDocumentLabel(sources.t) : recordSentence(sentence);
     citations.push({
       kind: "citation",
@@ -1091,6 +1082,7 @@ function citationsIn(
   const { attributesOf, originOf, lineOf, walledOf, sources, gate, signOffOf } = context;
   let plain = "";
   const aiAt: boolean[] = [];
+  const walledAt: boolean[] = [];
   const placed: {
     offset: number;
     note: Footnote;
@@ -1098,10 +1090,12 @@ function citationsIn(
     origin: TextOrigin | null;
     signOff: SignOffNow | null;
   }[] = [];
-  const add = (text: string, ai: boolean) => {
-    for (const character of text) {
-      plain += character;
+  const add = (text: string, ai: boolean, walled = false) => {
+    plain += text;
+    // One entry per UTF-16 unit, as the sentence spans count: an emoji takes two.
+    for (let unit = 0; unit < text.length; unit++) {
       aiAt.push(ai);
+      walledAt.push(walled);
     }
   };
   for (const inline of group) {
@@ -1109,7 +1103,12 @@ function citationsIn(
     if (inline.kind === "text") {
       add(inline.text, inline.ai === true);
     } else if (inline.kind === "figure") {
-      add(inline.figure.shown, false);
+      const walled =
+        !gate.seesAllDocuments &&
+        isWorkbookTextFigure(inline.figure) &&
+        (inline.sources === null ||
+          citationsWalledFolder(figureCitationsOf(inline.figure, inline.sources), gate) !== null);
+      add(inline.figure.shown, false, walled);
     } else if (inline.kind === "citation") {
       const attributes = attributesOf.get(inline.footnote);
       if (attributes)
@@ -1130,13 +1129,14 @@ function citationsIn(
     const span = spans.find((each) => each.from <= offset && offset < each.to) ??
       spans.filter((each) => each.from <= offset).at(-1) ?? { from: 0, to: aiAt.length };
     const { says, evidence } = citationRecordFields(attributes, sources, gate);
-    const text = walledOf(note)
+    const spanWalled = walledOf(note) || walledAt.slice(span.from, span.to).some(Boolean);
+    const text = spanWalled
       ? withheldDocumentLabel(sources.t)
       : comparableSentence(wordsAt(plain, span));
     return {
       kind: "citation",
       text,
-      ...lineOf(note, text),
+      ...(spanWalled ? {} : lineOf(note, text)),
       result: citationState(attributes, sources.documents, sources.kept).check,
       origin: origin ?? (aiAt.slice(span.from, span.to).some(Boolean) ? "ai" : "user"),
       says,

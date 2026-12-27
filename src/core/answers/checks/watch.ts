@@ -22,13 +22,12 @@ import type * as Y from "yjs";
 import { writeContradictionWatch } from "../../../shared/contradictionWatch";
 import { mindModelOf } from "../../../shared/mindModel";
 import { askedWith } from "../../../shared/raisedWords";
-import { comparableSentence, isClaim } from "../../../shared/sentences";
+import { isClaim } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import type { Logger } from "../../adapters";
 import type {
   ChatModelChoice,
   CheckContradictionsResult,
-  CheckFigure,
   CheckSentencesResult,
   ClaimCheckAttributes,
   ClaimCheckResult,
@@ -49,12 +48,13 @@ import type { EvidenceScope } from "../../documents/evidence";
 import { isLeftOut } from "../../leftOut";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
-import type { RecordCitePlace } from "../../recordCites/referents";
 import { currentTask } from "../../runs/current";
+import { wallCheckText } from "./builtInWallText";
 import { sentencesToWatch } from "./checkedWords";
 import { askedOf, checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
 import { landResult, takeWatchedViewsBack, viewKept } from "./landingKeep";
+import { isWalledLine, type OutsideWallGate, outsideWallOmit } from "./outsideWall";
 import {
   type CheckOutcome,
   type CheckRuns,
@@ -67,7 +67,6 @@ import {
 } from "./runCheck";
 import { claimsAtOnce } from "./runChecks";
 import {
-  checkText,
   everySentence,
   markedSentences,
   recordReadingOf,
@@ -77,6 +76,7 @@ import {
 } from "./sentences";
 import { framingReader } from "./standing";
 import * as unitLines from "./unitLinesAbove";
+import { type Claim, requestOf } from "./watchRequest";
 
 const ACTION = "contradiction-watch";
 
@@ -95,6 +95,7 @@ type Prepared =
 
 export interface WatchOptions extends CheckRuns {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  wallGateFor?(mindId: string): OutsideWallGate | null;
   requireMind(mindId: string): void;
   /** The Mind's own title; empty when it has none. */
   mindTitle?(mindId: string): string;
@@ -155,44 +156,9 @@ export interface WatchOptions extends CheckRuns {
   log: Logger;
 }
 
-/** A cited sentence to check: where it is, and the Documents it may be checked against. */
-interface Claim {
-  blockId: string;
-  occurrence: number;
-  place: RecordCitePlace;
-  text: string;
-  noteText: string;
-  context: string;
-  scope: EvidenceScope;
-  said?: string;
-  figures?: CheckFigure[];
-  framing?: string;
-  units?: string;
-}
-
 type Plan =
   | { kind: "ready"; folderId: string; claims: Claim[] }
   | Exclude<ContradictionCheckPlan, { kind: "ready" }>;
-
-const requestOf = (
-  claim: Claim,
-  mindId: string,
-  model: PreparedChatModel,
-  signal: AbortSignal,
-  sends?: readonly DataKind[],
-): ClaimCheckRequest => ({
-  claim: claim.said ?? comparableSentence(claim.text),
-  ...(claim.figures && { figures: claim.figures }),
-  recordClaim: claim.noteText,
-  context: claim.context,
-  scope: claim.scope,
-  model,
-  ...(sends && { sends }),
-  mindId,
-  place: claim.place,
-  cacheKey: mindId,
-  signal,
-});
 
 export function createContradictionWatch(options: WatchOptions) {
   // A version whose scanned pages are still read isn't seen yet: it is watched once they land,
@@ -246,18 +212,22 @@ export function createContradictionWatch(options: WatchOptions) {
   function plan(mindId: string, stretches?: readonly TextStretch[]): Plan {
     const folderId = options.mindFolder(mindId);
     const title = options.mindTitle?.(mindId) ?? "";
+    const gate = options.wallGateFor?.(mindId) ?? null;
     const read = content.read(mindId, (blocks) => {
       const found = stretches
         ? selectedSentences(blocks, stretches)
         : { ok: true as const, sentences: sentencesToWatch(blocks) };
       if (!found.ok) return found;
       const framing = framingReader(title);
+      const omit = outsideWallOmit(blocks, gate);
       const cited = found.sentences.filter(
-        (sentence) => sentence.cited.length > 0 && isClaim(sentence.text),
+        (sentence) =>
+          sentence.cited.length > 0 && isClaim(sentence.text) && !isWalledLine(sentence, gate),
       );
       return {
         ok: true as const,
         cited,
+        omit,
         framings: new Map(cited.map((sentence) => [sentence, framing(sentence.element)])),
       };
     });
@@ -270,6 +240,7 @@ export function createContradictionWatch(options: WatchOptions) {
     }
     const units = unitLines.unitLinesCache();
     const claims = read.cited.flatMap((sentence): Claim[] => {
+      const given = wallCheckText(sentence, title, read.omit);
       const citedIds = [
         ...new Set(sentence.cited.flatMap((e) => (e.documentId ? [e.documentId] : []))),
       ];
@@ -281,9 +252,13 @@ export function createContradictionWatch(options: WatchOptions) {
           occurrence: sentence.occurrence,
           ...recordReadingOf(sentence),
           text: sentence.text,
-          context: isLeftOut(sentence.element) ? sentence.text : sentence.context,
+          context: isLeftOut(sentence.element)
+            ? sentence.text
+            : read.omit
+              ? given.context
+              : sentence.context,
           scope,
-          ...(checkText(sentence).figures && { figures: checkText(sentence).figures }),
+          ...(given.figures && { figures: given.figures }),
           ...(sentence.projection && { said: sentence.projection.said }),
           framing: read.framings.get(sentence),
           ...unitLines.unitsGiven(sentence, sentence.projection?.said, units),

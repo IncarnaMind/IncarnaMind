@@ -73,5 +73,19 @@ const givenCellTree: CellTree<Y.XmlElement> = {
   holed: (node) => !isLeftOut(node) && holdsHole(node),
 };
 
-export const givenCellsOf = (row: Y.XmlElement, workbook?: WorkbookCells): WorkbookRowCell[] =>
-  row.toArray().map((each) => rowCellOf(each, workbook, givenCellTree));
+export const givenCellsOf = (
+  row: Y.XmlElement,
+  workbook?: WorkbookCells,
+  omit?: ReadonlySet<Y.XmlElement>,
+): WorkbookRowCell[] => {
+  const tree = omit
+    ? {
+        ...givenCellTree,
+        children: (node: Y.XmlElement) =>
+          givenCellTree.children(node).filter((child) => !omit.has(child)),
+        words: (node: Y.XmlElement) => (omit.has(node) ? "" : givenCellTree.words(node)),
+        holed: (node: Y.XmlElement) => !omit.has(node) && givenCellTree.holed(node),
+      }
+    : givenCellTree;
+  return row.toArray().map((each) => rowCellOf(each, workbook, tree));
+};

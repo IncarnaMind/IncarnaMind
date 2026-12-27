@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { translate } from "../../shared/i18n";
 import { meetingSummaryModelRoute } from "../../shared/meetingSummary";
 import { mindScopeIn } from "../../shared/mindScope";
 import { hasSearchScope } from "../../shared/searchScope";
@@ -30,6 +31,7 @@ export function setupMeetingBriefs(ctx: Stage32) {
     events,
     evidence,
     extracted,
+    givenMindName,
     library,
     lifetime,
     liveSummaries,
@@ -103,7 +105,7 @@ export function setupMeetingBriefs(ctx: Stage32) {
         .map((call) => ({
           id: call.id,
           documentId: call.documentId,
-          title: call.title,
+          title: givenMindName(call.mindId) || translate(settings.get().language, "mind.untitled"),
           contentHash: documents.currentVersion(call.documentId) ?? "",
           items: call.summary?.items ?? [],
         }));

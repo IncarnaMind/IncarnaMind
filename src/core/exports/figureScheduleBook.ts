@@ -21,7 +21,11 @@ import {
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { sentWords } from "../../shared/sentWords";
 import type { Citation, FigureSchedule, FigureScheduleModel, FigureScheduleRow } from "../api";
-import { gateFigureScheduleRow, type RecordFigureRow } from "../checkRecord/figureScheduleWall";
+import {
+  gateFigureScheduleRow,
+  type RecordFigureRow,
+  type WalledScheduleBlocks,
+} from "../checkRecord/figureScheduleWall";
 import { personCheck } from "../checkRecord/labels";
 import { isWallBlocked, type WallGate } from "../checkRecord/wallGate";
 import type { Language } from "../language";
@@ -36,6 +40,7 @@ export interface FigureScheduleBookOptions {
   /** The name the User gave themselves, which stands for "Me". */
   userName?: string | null;
   gate?: WallGate;
+  walled?: WalledScheduleBlocks;
 }
 
 const CHECK_WORDS: Readonly<Record<Citation["check"], MessageKey>> = {
@@ -148,7 +153,7 @@ export function figureScheduleBook(
   };
   const rows: SheetRow[] = schedule.rows.flatMap((rawRow) => {
     const row: RecordFigureRow = options.gate
-      ? gateFigureScheduleRow(rawRow, options.gate, null, t)
+      ? gateFigureScheduleRow(rawRow, options.gate, null, t, options.walled)
       : rawRow;
     const withheld = "withheldDocument" in row;
     const unchecked = row.shown.state === "not-checked" || row.shown.state === "checking";
@@ -161,11 +166,12 @@ export function figureScheduleBook(
         text("number", String(row.number)),
         text(
           "figure",
-          !withheld && row.calculated?.figure.workbook?.changes.length
-            ? `= ${row.reading.chars} · ${workbookFormulaText(row.calculated.figure, language)}`
-            : `${row.calculated ? "= " : ""}${row.reading.chars}`,
+          row.withheldChart ??
+            (!withheld && row.calculated?.figure.workbook?.changes.length
+              ? `= ${row.reading.chars} · ${workbookFormulaText(row.calculated.figure, language)}`
+              : `${row.calculated ? "= " : ""}${row.reading.chars}`),
         ),
-        text("where", figurePlaceText(row, language), true),
+        text("where", row.withheldChart ? "" : figurePlaceText(row, language), true),
         amount("sourceValue", hideSource ? null : sourceValueText(row)),
         {
           ...text(

@@ -7,6 +7,7 @@ import { DEFAULT_MIND_STYLE, sameStyle, writeMindStyle } from "../../shared/mind
 import { missingNumberWords } from "../../shared/missingNumbers";
 import { hasSearchScope } from "../../shared/searchScope";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
+import { outsideWallGateFor } from "../answers/checks/outsideWall";
 import { createFigureScheduleReader } from "../answers/checks/readFigureSchedule";
 import { recheckKept } from "../answers/citations";
 import {
@@ -45,6 +46,7 @@ export function setupEdits(ctx: Stage9) {
     settings,
     usageData,
     walledFolder,
+    walledDocument,
     walledFolderId,
     walledFolderName,
     writableMind,
@@ -76,6 +78,16 @@ export function setupEdits(ctx: Stage9) {
       typeof attributes.documentId === "string" && mayRecheckIn(mindId, attributes.documentId)
         ? recheckKept(documents, attributes)
         : null,
+    wallGateFor: (mindId) =>
+      outsideWallGateFor(mindId, {
+        documents,
+        hasWallOutside,
+        mayRecheckIn,
+        walledDocument,
+        walledFolder,
+        walledFolderName,
+      }),
+    language: () => settings.get().language,
     writing: (mindId, place, part) =>
       events.emit("mind.writing", { mindId, place, ...(part && { part }) }),
     estimate: (choice, parts) => {
@@ -241,7 +253,7 @@ export function setupEdits(ctx: Stage9) {
     if (!may) nothingLeftOut.add(mindId);
     return may;
   };
-  const { gatedAutoTitle, readFigureSchedule } = createFigureScheduleReader({
+  const { gatedAutoTitle, givenFirstLine, readFigureSchedule } = createFigureScheduleReader({
     mayLeaveOut,
     hasWallOutside,
     mayRecheckIn,
@@ -258,6 +270,7 @@ export function setupEdits(ctx: Stage9) {
     versionsFor,
     scheduleDocuments,
   });
+  ctx.bind({ givenFirstLine });
   return {
     agentLibraryLists,
     documentVersions,

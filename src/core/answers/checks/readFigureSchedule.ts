@@ -5,12 +5,49 @@ import { mindScopeOf } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { mindName } from "../../../shared/naming";
 import { ANALYSIS_TABLE_ATTRIBUTE, type Mind, type SearchScope } from "../../api";
-import { createWallGate } from "../../checkRecord/wallGate";
-import { agentWallWording, wallWording, withheldChipText } from "../../checkRecord/wallWording";
+import { createWallGate, type WallGate } from "../../checkRecord/wallGate";
+import {
+  agentWallWording,
+  type WallWording,
+  wallWording,
+  withheldChipText,
+} from "../../checkRecord/wallWording";
 import { gatedFigureText } from "../../exports/figures";
 import { figureSchedule } from "../../figureSchedule";
+import { leavesOut } from "../../leftOut";
 import { firstLineOf } from "../../mindText";
 import { figuresInMind } from "./figureOccurrences";
+
+const LABEL_ONLY_PUNCTUATION = /[\s,.;:·•—–\-/|()[\]{}…，。；：、（）【】]+/gu;
+
+/**
+ * An untitled Note's first line with walled Document chips and calculated figures replaced by their
+ * withheld labels. When `emptyIfOnlyLabels` is set, a line holding nothing besides withheld labels
+ * counts as no name.
+ */
+export function gatedFirstLine(
+  fragment: Y.XmlFragment,
+  wallWriting: (WallWording & { gate: WallGate }) | null,
+  { emptyIfOnlyLabels = false } = {},
+): string {
+  const line = firstLineOf(fragment, {
+    forAi: true,
+    ...(wallWriting && {
+      figureText: (element) => gatedFigureText(element, wallWriting, true),
+      withheldDocumentChip: (element) => withheldChipText(element, wallWriting.gate, wallWriting),
+    }),
+  });
+  if (!emptyIfOnlyLabels || !wallWriting || line === "") return line;
+  const labels = [wallWriting.withheldLabel(""), wallWriting.deletedLabel].filter(Boolean);
+  let rest = line;
+  for (const label of labels) rest = rest.replaceAll(label, "");
+  if (rest.replace(LABEL_ONLY_PUNCTUATION, "") === "") return "";
+  if (rest.trimEnd().endsWith("…")) {
+    const stub = rest.replace(/…+$/u, "").trim();
+    if (stub !== "" && labels.some((label) => label.startsWith(stub))) return "";
+  }
+  return line;
+}
 
 export interface FigureScheduleReaderDeps {
   hasWallOutside(mindId: string): boolean;
@@ -63,16 +100,14 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
     if (mind.title !== "" || mind.autoTitle === "") return mind.autoTitle;
     const wallWriting = wallFigureWritingFor(mind.id, agentWallWording);
     if (!wallWriting && !deps.mayLeaveOut(mind.id)) return mind.autoTitle;
-    return deps.peekBlocks(mind.id, (fragment) =>
-      firstLineOf(fragment, {
-        forAi: true,
-        ...(wallWriting && {
-          figureText: (element) => gatedFigureText(element, wallWriting, true),
-          withheldDocumentChip: (element) =>
-            withheldChipText(element, wallWriting.gate, wallWriting),
-        }),
-      }),
-    );
+    return deps.peekBlocks(mind.id, (fragment) => gatedFirstLine(fragment, wallWriting));
+  };
+
+  /** An untitled Note's first line for a Document or Transcript name (no Folder names). */
+  const givenFirstLine = (mindId: string, fragment: Y.XmlFragment): string | null => {
+    const wallWriting = wallFigureWritingFor(mindId, wallWording);
+    if (!wallWriting && !leavesOut(fragment)) return null;
+    return gatedFirstLine(fragment, wallWriting, { emptyIfOnlyLabels: true });
   };
 
   function readFigureSchedule(mindId: string, known?: KnownFigureScheduleVersions) {
@@ -133,5 +168,5 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
     return deps.readBlocks(mind.id, (blocks) => run(blocks, scope));
   }
 
-  return { wallFigureWritingFor, gatedAutoTitle, readFigureSchedule };
+  return { wallFigureWritingFor, gatedAutoTitle, givenFirstLine, readFigureSchedule };
 }

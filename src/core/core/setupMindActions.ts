@@ -1,5 +1,7 @@
 import { chosenCitationStyle, citationStyleIn } from "../../shared/mindCitationStyle";
 import { isPaperOrBook } from "../../shared/references";
+import { outsideWallGateFor, outsideWallOmit } from "../answers/checks/outsideWall";
+import { plainWords } from "../answers/checks/readText";
 import { addCitedVersions, type CitedVersions } from "../answers/citedVersions";
 import { createCiting } from "../answers/citing";
 import type { Document, MindCitationStyle } from "../api";
@@ -7,6 +9,7 @@ import { createCitationStyles } from "../citationStyles";
 import { InvalidInputError, NotFoundError } from "../errors";
 import type { NoteReader } from "../exports/agentWordFiles";
 import { mindTextLanguage } from "../mindText";
+import { textBlocks } from "../proposals/write";
 import { createSuggestions } from "../suggestions";
 import type { Stage8 } from "./setupAnswers";
 
@@ -36,6 +39,11 @@ export function setupMindActions(ctx: Stage8) {
     tagsChanged,
     wall,
     writableMind,
+    hasWallOutside,
+    mayRecheckIn,
+    walledDocument,
+    walledFolder,
+    walledFolderName,
   } = ctx;
   /** Whether a Mind is the tab shown in a group of one of these windows. */
   const mindShown = (mindId: string | null, windowIds: readonly string[]) =>
@@ -68,6 +76,26 @@ export function setupMindActions(ctx: Stage8) {
     citing,
     requireMind: (mindId) => {
       writableMind(mindId);
+    },
+    safeParagraph: (mindId, blockId, paragraph) => {
+      const gate = outsideWallGateFor(mindId, {
+        documents,
+        hasWallOutside,
+        mayRecheckIn,
+        walledDocument,
+        walledFolder,
+        walledFolderName,
+      });
+      if (!gate) return paragraph;
+      if (!blockId) return null;
+      return content.read(mindId, (blocks) => {
+        const element = textBlocks(blocks).find(
+          (line) => line.element.getAttribute("id") === blockId,
+        )?.element;
+        if (!element || outsideWallOmit(blocks, gate)?.elements.has(element)) return null;
+        const text = plainWords(element, true);
+        return text === paragraph ? text : null;
+      });
     },
     wall,
     searchableCount: (documentIds) => documents.searchableCount(documentIds ?? undefined),

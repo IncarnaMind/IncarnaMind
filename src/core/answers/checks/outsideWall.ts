@@ -20,7 +20,7 @@ import {
 } from "../../checkRecord/wallWording";
 import { NotFoundError } from "../../errors";
 import type { MindContent } from "../../mindContent";
-import { askedIn, askedOf } from "./checkingMark";
+import { askedIn, askedOf, checkingMark } from "./checkingMark";
 import { landResult } from "./landingKeep";
 import { findNarrowTarget, type SingleSentenceCheckScope } from "./narrowCheck";
 import { outsidePendingMark } from "./outsideMark";
@@ -78,9 +78,10 @@ export const isWalledLine = (
   gate: OutsideWallGate | null,
 ): boolean => gate !== null && !gate.seesAllDocuments && walledDetailOfLine(line, gate) !== null;
 export function outsideWallGateFor(mindId: string, deps: ChecksWallDeps): OutsideWallGate | null {
+  if (deps.hasWallOutside && !deps.hasWallOutside(mindId)) return null;
   const docs = deps.documents.names();
   const hasWall = deps.hasWallOutside
-    ? deps.hasWallOutside(mindId)
+    ? true
     : docs.some((doc) => {
         const wall = deps.walledDocument(doc.id);
         return wall !== null && wall !== deps.walledFolder(mindId);
@@ -180,7 +181,7 @@ const hasVerdict = (check: ClaimCheckAttributes): boolean =>
  */
 export function settleWalledInNote<L extends SelectedSentence & { said: string }>(params: {
   mindId: string;
-  agent: string;
+  agent: string | null;
   gate: OutsideWallGate;
   scope: ClaimCheckScope;
   reader: Reader;
@@ -196,10 +197,10 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
     sourceText?: string,
   ): ClaimCheckAttributes;
   now(): Date;
-}): void {
+}): number {
   const { mindId, agent, gate, scope, reader, narrow, content, readLines, withResult, now } =
     params;
-  if (gate.seesAllDocuments) return;
+  if (gate.seesAllDocuments) return 0;
   const collect = (blocks: Y.XmlFragment) => {
     const { lines, isSkipped } = readLines(blocks);
     const read = readingOf(blocks, reader);
@@ -211,21 +212,33 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
       narrow,
     );
   };
-  if (content.read(mindId, collect).length === 0) return;
+  if (content.read(mindId, collect).length === 0) return 0;
   const at = now().toISOString();
   const request = randomUUID();
-  content.edit(mindId, (blocks) => {
-    for (const { line, detail, pending } of collect(blocks)) {
+  return content.edit(mindId, (blocks) => {
+    const settled = collect(blocks);
+    for (const { line, detail, pending } of settled) {
       const mark =
         pending ??
-        outsidePendingMark({
-          id: randomUUID(),
-          request,
-          agent,
-          ...askedIn(line),
-          scope,
-          checkedAt: at,
-        });
+        (agent === null
+          ? checkingMark({
+              id: randomUUID(),
+              request,
+              action: "check-against-documents",
+              providerId: null,
+              modelId: null,
+              ...askedIn(line),
+              scope,
+              checkedAt: at,
+            })
+          : outsidePendingMark({
+              id: randomUUID(),
+              request,
+              agent,
+              ...askedIn(line),
+              scope,
+              checkedAt: at,
+            }));
       landResult(
         line,
         withResult(
@@ -238,6 +251,7 @@ export function settleWalledInNote<L extends SelectedSentence & { said: string }
         ),
       );
     }
+    return settled.length;
   });
 }
 

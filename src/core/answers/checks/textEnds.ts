@@ -82,7 +82,7 @@ export function createTextEnds(
     given:
       (check: Check): Check =>
       (request) => {
-        const textEnds = request.mindId === undefined ? null : of(request.mindId);
+        const textEnds = request.mindId === undefined ? null : ofOutside(request.mindId);
         return check(textEnds ? { ...request, textEnds } : request);
       },
   };

@@ -74,6 +74,7 @@ import {
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
+  DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
   type LeftOutPart,
@@ -222,6 +223,11 @@ export interface Selection {
    * `figures`): marker "[=n]" is `figures[n - 1]`. Otherwise a figure reads as nothing.
    */
   figures: Y.XmlElement[];
+  /** Markers for material withheld from a model and the labels shown for it. */
+  withheld?: { marker: string; label: string }[];
+  /** Inline sources to check again if a Folder's wall changes before the request. */
+  inlineSources?: Y.XmlElement[];
+  withholdNode?: (node: Y.XmlElement) => string | null;
   /** The selected text as the editor reads it: an inline node as U+FFFC, a line per paragraph. */
   plain: string;
   /**
@@ -350,6 +356,7 @@ export function readSelection(
   missingNumber: string | null = null,
   figures = false,
   all = textBlocks(blocks),
+  withholdNode?: (node: Y.XmlElement) => string | null,
 ): ReadResult {
   const first = all.findIndex(
     ({ element }) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === from.blockId,
@@ -367,6 +374,8 @@ export function readSelection(
   const citedElements: Y.XmlElement[] = [];
   const footnotes: Y.XmlElement[] = [];
   const figureNodes: Y.XmlElement[] = [];
+  const inlineSources: Y.XmlElement[] = [];
+  const withheld: { marker: string; label: string }[] = [];
   const segments: Segment[] = [];
   const plain: string[] = [];
   const text: string[] = [];
@@ -381,6 +390,8 @@ export function readSelection(
       const id = attributes[BLOCK_ID_ATTRIBUTE] ?? citationElementId(node);
       citations.push(id ? { ...attributes, [BLOCK_ID_ATTRIBUTE]: id } : attributes);
       citedElements.push(node);
+      const label = withholdNode?.(node);
+      if (label != null) withheld.push({ marker: `[${citations.length}]`, label });
       return { key: keyOf.citation(citations.length), shown: `[${citations.length}]` };
     }
     if (name === FOOTNOTE_NODE) {
@@ -391,8 +402,14 @@ export function readSelection(
         source: node,
       };
     }
-    if (name === CALCULATED_FIGURE_NODE && figures) {
+    const label = withholdNode?.(node);
+    if (name === CALCULATED_FIGURE_NODE || name === DOCUMENT_CHIP_NODE) inlineSources.push(node);
+    if (
+      (name === CALCULATED_FIGURE_NODE && figures) ||
+      ((name === CALCULATED_FIGURE_NODE || name === DOCUMENT_CHIP_NODE) && label != null)
+    ) {
       figureNodes.push(node);
+      if (label != null) withheld.push({ marker: `[=${figureNodes.length}]`, label });
       return { key: keyOf.figure(figureNodes.length), shown: `[=${figureNodes.length}]` };
     }
     if (name === MATH) {
@@ -412,6 +429,17 @@ export function readSelection(
     const start = index === 0 ? from.offset : 0;
     const end = index === chosen.length - 1 ? to.offset : size;
     if (start < 0 || end > size || start > end) return { ok: false, reason: "changed" };
+    const blocked = withholdNode?.(element);
+    if (blocked != null) {
+      const original = tokensIn(element, start, end, (_node, _attributes, position) => ({
+        key: keyOf.node("withheld", position),
+        shown: "",
+      }));
+      if (!original) return { ok: false, reason: "has-proposals" };
+      plain.push(original.map((token) => token.text ?? NODE_CHARACTER).join(""));
+      context.push(blocked);
+      continue;
+    }
     const tokens = tokensIn(element, start, end, nodeToken);
     if (!tokens) return { ok: false, reason: "has-proposals" };
     // The spaces at either end stay as they are.
@@ -464,6 +492,9 @@ export function readSelection(
       citedElements,
       footnotes,
       figures: figureNodes,
+      ...(withheld.length > 0 && { withheld }),
+      ...(inlineSources.length > 0 && { inlineSources }),
+      ...(withholdNode && { withholdNode }),
       plain: plain.join("\n"),
       text: paragraphs.join("\n\n"),
       named: paragraphs
@@ -473,11 +504,17 @@ export function readSelection(
       context: context.join("\n\n"),
       before:
         firstBlock && !isLeftOut(firstBlock)
-          ? nearWords(blockText(firstBlock, missingNumber, 0, from.offset), "before")
+          ? nearWords(
+              withholdNode?.(firstBlock) ?? blockText(firstBlock, missingNumber, 0, from.offset),
+              "before",
+            )
           : "",
       after:
         lastBlock && !isLeftOut(lastBlock)
-          ? nearWords(blockText(lastBlock, missingNumber, to.offset), "after")
+          ? nearWords(
+              withholdNode?.(lastBlock) ?? blockText(lastBlock, missingNumber, to.offset),
+              "after",
+            )
           : "",
       characters,
       missingNumber,
@@ -538,7 +575,15 @@ export function selectionParts(
     const from = placeOf(first, "from");
     const to = placeOf(last, "to");
     if (!from || !to) return null;
-    const result = readSelection(blocks, from, to, selection.missingNumber);
+    const result = readSelection(
+      blocks,
+      from,
+      to,
+      selection.missingNumber,
+      false,
+      undefined,
+      selection.withholdNode,
+    );
     return result.ok ? result.selection : null;
   };
   // The runs of segments inside one Block: a part is whole ones of these.
@@ -612,7 +657,9 @@ export function withBlocksAround(blocks: Y.XmlFragment, selection: Selection): S
   const words = selection.missingNumber;
   const beside = (at: number) => {
     const element = all[at];
-    return element && !isLeftOut(element) ? blockText(element, words) : "";
+    return element && !isLeftOut(element)
+      ? (selection.withholdNode?.(element) ?? blockText(element, words))
+      : "";
   };
   const before = endingWith(beside(from - 1), AROUND_CHARACTERS);
   const after = startingWith(beside(to + 1), AROUND_CHARACTERS);
@@ -1261,7 +1308,7 @@ function newParagraphs(
     if (!source) return null;
     return {
       key: keyOf.figure(n),
-      node: { name: CALCULATED_FIGURE_NODE, attributes: source.getAttributes() as Attributes },
+      node: { name: source.nodeName, attributes: source.getAttributes() as Attributes },
     };
   };
   // A figure's marker is read only where the selection was read with its figures.
@@ -3775,6 +3822,16 @@ export function createRewriteStream(
         byName
           ? kept.filter((segment) => !quotedOutOf.has(segment) && !unchangedNamed.has(segment))
           : [],
+      ),
+
+    /** Markers (`[n]`, `[=n]`) on paragraphs the text omitted and left untouched. */
+    omittedMarkers: (): Set<string> =>
+      new Set(
+        kept
+          .filter((segment) => !quotedOutOf.has(segment) && !unchangedNamed.has(segment))
+          .flatMap((segment) =>
+            segment.tokens.flatMap((token) => (token.shown ? [token.shown] : [])),
+          ),
       ),
 
     /** Where the next paragraph goes; null with no place for any. */

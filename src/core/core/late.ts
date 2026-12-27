@@ -1,3 +1,4 @@
+import type * as Y from "yjs";
 import type { CoreAdapters } from "../adapters";
 import type { HandedMarks } from "../agentFiles/handOver";
 import type { createAgents } from "../agents";
@@ -71,6 +72,7 @@ export interface CoreLate {
   fileInBoundFolder: (
     documentId: string,
   ) => ReturnType<ReturnType<typeof createLibrary>["file"]> | null;
+  givenFirstLine: ((mindId: string, fragment: Y.XmlFragment) => string | null) | undefined;
   handedMarks: (
     mindId: string,
     reach: ReadonlySet<string> | null,
