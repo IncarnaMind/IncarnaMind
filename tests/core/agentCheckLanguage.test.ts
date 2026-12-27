@@ -22,7 +22,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { checkingModel } from "../helpers/checks";
 import { manualClock } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 
 const TIDES_ZH = [
@@ -116,6 +116,7 @@ async function paired(note: string) {
   const { mindId } = structured<{ mindId: string }>(
     await agent.callTool({ name: "create_mind", arguments: { title: "Tides", markdown: note } }),
   );
+  await removeCreatedTitle(core, mindId, "Tides");
   const given = structured<Task>(
     await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
   );

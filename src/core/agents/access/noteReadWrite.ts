@@ -1,5 +1,6 @@
 import { liveDocumentOf, withShownName } from "../../../shared/citations";
 import { mindName } from "../../../shared/naming";
+import { uncheckedCount } from "../../answers/checks/checkTask";
 import type { Effect } from "../../api";
 import { isKnownKind } from "../../mindAccess";
 import { citationOf } from "../citationAttributes";
@@ -178,7 +179,7 @@ export function createNoteReadWrite(
             offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
               ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
               : null;
-          const unchecked = left?.ok ? left.value.sentences.length : 0;
+          const unchecked = left?.ok ? uncheckedCount(left.value) : 0;
           const next =
             unchecked === 0
               ? null
@@ -230,7 +231,7 @@ export function createNoteReadWrite(
           offset === 0 && input?.from === undefined && own && isKnownKind(mind.kind)
             ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
             : null;
-        const unchecked = left?.ok ? left.value.sentences.length : 0;
+        const unchecked = left?.ok ? uncheckedCount(left.value) : 0;
         let next =
           unchecked === 0
             ? null

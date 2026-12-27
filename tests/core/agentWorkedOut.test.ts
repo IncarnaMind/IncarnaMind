@@ -19,7 +19,7 @@ import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { REPO_ROOT } from "../helpers/skills";
 
@@ -138,6 +138,7 @@ const summed =
 async function paired(
   answer: (job: AnalysisJob) => FakeAnswer = passengersOf,
   python: boolean | AnalysisRuntime = true,
+  keepTitle = false,
 ) {
   const runtime = createFakeAnalysisRuntime({ answer });
   const started = await startAgentsCore(
@@ -177,6 +178,7 @@ async function paired(
       arguments: { title: "Coast figures", markdown: NOTE },
     }),
   );
+  if (!keepTitle) await removeCreatedTitle(core, mindId, "Coast figures");
   return { ...started, core, coast, agent, codex, mindId, runtime, harbour, crossings };
 }
 
@@ -255,7 +257,7 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
   }, 60_000);
 
   it("checks totals and rates written in a Note table from cited inputs", async () => {
-    const { core, agent, mindId, coast } = await paired();
+    const { core, agent, mindId, coast } = await paired(passengersOf, true, true);
     const passage = await passageOf(agent, "fares spring", "Harbour");
     const [spring = "", autumn = ""] = await citesOf(agent, passage, [SPRING, AUTUMN]);
     const { version } = structured<{ version: string }>(
@@ -285,6 +287,8 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
       }),
     );
     expect(proposed).toMatchObject({ status: "applied", found: 2, citations: [] });
+
+    await removeCreatedTitle(core, mindId, "Coast figures");
 
     const given = await task(agent, mindId);
     const results = [
@@ -458,6 +462,7 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
         arguments: { title: "Fares to check", markdown: wrong },
       }),
     );
+    await removeCreatedTitle(core, mindId, "Fares to check");
     const given = await task(agent, mindId);
     expect(given.how).toMatch(
       /for a sentence it contradicts, that right figure, not the sentence's/,
@@ -505,6 +510,7 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
         arguments: { title: "Codex figures", markdown: PASSENGERS, folderId: coast.id },
       }),
     );
+    await removeCreatedTitle(core, codexNote, "Codex figures");
     await task(codex, codexNote);
     const theirs = runId(await run(codex, [{ name: "crossings", passageId: crossings }]));
 

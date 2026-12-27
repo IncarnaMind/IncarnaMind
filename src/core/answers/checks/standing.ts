@@ -174,7 +174,7 @@ export const workbookTablesFromBlocks = cachedPerVerification(
 
 /** Every sentence in `blocks`, memoized across check-only transactions by `headings` (#4094). */
 export const cachedEverySentence = cachedPerNoteByFlag((blocks, headings) =>
-  everySentence(blocks, headings ? { headings: true } : undefined),
+  everySentence(blocks, headings ? { headings: true } : { noteHeadings: true }),
 );
 
 /** Pre-computed per-cell workbook bases for `(blocks, verification)`, memoized across check-only transactions (#4094). */

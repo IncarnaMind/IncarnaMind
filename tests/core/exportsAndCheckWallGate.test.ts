@@ -677,6 +677,30 @@ describe("check_mind_yourself omits walled chart, figure and chip sentences and 
       const { core, pairing, secret, open, writeNote, runAs, wallSecret } =
         await createAgentWorld(language);
       try {
+        const allCheckTasks = async (agent: Agent, mindId: string) => {
+          const tasks: string[] = [];
+          for (let batch = 0; batch < 3; batch++) {
+            const response = await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId },
+            });
+            const task = (
+              response as { structuredContent?: { task?: string; sentences?: { n: number }[] } }
+            ).structuredContent;
+            tasks.push(JSON.stringify(response));
+            if (tasks.join("\n").includes("Vault Exposure Chart")) return tasks.join("\n");
+            if (!task?.task || !task.sentences?.length) return tasks.join("\n");
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: task.task,
+                results: task.sentences.map(({ n }) => ({ n, verdict: "nothing to check" })),
+              },
+            });
+          }
+          return tasks.join("\n");
+        };
         const blocks: JSONContent[] = [
           paragraph(
             text("All amounts from "),
@@ -713,12 +737,7 @@ describe("check_mind_yourself omits walled chart, figure and chip sentences and 
 
         // Wall off: all sentences appear in check_mind_yourself.
         await runAs(pairing.id, openNote.mind.id, async (agent) => {
-          const task = JSON.stringify(
-            await agent.callTool({
-              name: "check_mind_yourself",
-              arguments: { mindId: openNote.mind.id },
-            }),
-          );
+          const task = await allCheckTasks(agent, openNote.mind.id);
           expect(task).toContain("987,654");
           expect(task).toContain("Secret Merger Ledger");
           expect(task).toContain("Vault Exposure Chart");
@@ -761,12 +780,7 @@ describe("check_mind_yourself omits walled chart, figure and chip sentences and 
           propose: true,
         });
         await runAs(insidePairing.pairing.id, insideNote.mind.id, async (agent) => {
-          const task = JSON.stringify(
-            await agent.callTool({
-              name: "check_mind_yourself",
-              arguments: { mindId: insideNote.mind.id },
-            }),
-          );
+          const task = await allCheckTasks(agent, insideNote.mind.id);
           expect(task).toContain("987,654");
           expect(task).toContain("Secret Merger Ledger");
           expect(task).toContain("Vault Exposure Chart");
@@ -779,12 +793,7 @@ describe("check_mind_yourself omits walled chart, figure and chip sentences and 
           keepInside: false,
         });
         await runAs(pairing.id, walledNote.mind.id, async (agent) => {
-          const task = JSON.stringify(
-            await agent.callTool({
-              name: "check_mind_yourself",
-              arguments: { mindId: walledNote.mind.id },
-            }),
-          );
+          const task = await allCheckTasks(agent, walledNote.mind.id);
           expect(task).toContain("987,654");
           expect(task).toContain("Secret Merger Ledger");
           expect(task).toContain("Vault Exposure Chart");
@@ -4301,6 +4310,14 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
       expect(JSON.stringify(sent)).not.toContain(secret.name);
       expect(JSON.stringify(sent)).not.toContain("Figure 987654.");
       expect(JSON.stringify(sent)).not.toContain("987,654");
+      expect(
+        checkedSentences(note.client.blocks).some(
+          ({ check }) =>
+            check.text.includes("Private source") &&
+            check.state === "not-checked" &&
+            check.reason === "kept-inside",
+        ),
+      ).toBe(true);
       expect(
         checkedSentences(note.client.blocks).map(({ check }) => [
           check.state,

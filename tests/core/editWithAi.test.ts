@@ -625,6 +625,26 @@ describe("Edit with AI", () => {
     ]);
   });
 
+  test.each([
+    ["en", "Revenue fell by 12 percent.", "Revenue fell by 8 percent."],
+    ["zh-CN", "收入下降了12%。", "收入下降了8%。"],
+  ])("fixing a heading keeps its level (%s)", async (_language, before, after) => {
+    const { core, mind, client } = await setUp(editingModel(() => after));
+    const block = headingOf(before);
+    writeMind(client, [block]);
+    await client.settled();
+    const result = await core.editWithAi(
+      wholeParagraph(client, mind.id, block.attrs.id, "fix-sentence", "The source says 8 percent."),
+    );
+    expect(result.kind).toBe("proposed");
+    await resolveChanges(client, "accept");
+    expect(readMind(client).firstChild?.toJSON()).toMatchObject({
+      type: "heading",
+      attrs: { level: 2 },
+      content: [{ type: "text", text: after }],
+    });
+  });
+
   test("fix-sentence is refused with nothing to rest the rewrite on (#3383)", async () => {
     const calls: EditCall[] = [];
     const { core, mind, client } = await setUp(editingModel(({ passage }) => passage, calls));

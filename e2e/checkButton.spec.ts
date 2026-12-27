@@ -68,7 +68,7 @@ const WORDS = {
   en: {
     check: "Check",
     running: /^Checking… \d of 2$/,
-    checking: "Checking… 0 of 6",
+    checking: "Checking… 0 of 9",
     look: "2 need a look",
     checked: "Checked",
     stop: "Stop",
@@ -82,7 +82,7 @@ const WORDS = {
   "zh-CN": {
     check: "核对",
     running: /^正在核对 \d\/2…$/,
-    checking: "正在核对 0/6…",
+    checking: "正在核对 0/9…",
     look: "需要留意 2 处",
     checked: "已核对",
     stop: "停止",
@@ -555,6 +555,38 @@ test.describe("with the User's own AI", () => {
   });
   test.afterEach(async () => {
     for (const folder of [home, bin]) await removeDataFolder(folder);
+  });
+
+  test("a factual heading gets its own check result", async () => {
+    test.setTimeout(180_000);
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      ownAi: programAt(bin, "claude"),
+      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    });
+    try {
+      await acceptPlainTextKeys(window);
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      const folderId = await connected(window, home);
+      const mindId = await writeNote(
+        window,
+        "Crossing report",
+        [
+          { heading: "The ferry sails in 2099.", level: 2 },
+          { text: "The harbour opened in 2020." },
+        ],
+        { folderId },
+      );
+      await openFromAllByKey(window, `mind:${mindId}`);
+      await writeFile(join(bin, "mode"), "check");
+      await pointAndClick(window, noteCheck(window));
+      await expect(noteCheck(window)).toHaveAttribute("data-state", "look", { timeout: 30_000 });
+      const heading = frontMind(window).getByTestId("mind-editor").locator("h2");
+      await expect(heading.locator("[data-claim-check]")).toHaveCount(1);
+    } finally {
+      await app.close();
+    }
   });
 
   for (const language of ["en", "zh-CN"] as const) {

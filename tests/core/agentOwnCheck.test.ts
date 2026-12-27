@@ -138,11 +138,42 @@ async function paired() {
       arguments: { title: "Tide notes", markdown: NOTE },
     }),
   );
+  const first = structured<Task>(
+    await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+  );
+  const title = first.sentences.find((sentence) => sentence.text === "Tide notes");
+  if (!title) throw new Error("Missing Note heading");
+  await agent.callTool({
+    name: "report_check",
+    arguments: { mindId, task: first.task, results: [{ n: title.n, verdict: "nothing to check" }] },
+  });
   return { ...started, core, coast, agent, mindId, calls, tides };
 }
 
-const task = async (agent: Agent, mindId: string) =>
-  structured<Task>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+const task = async (agent: Agent, mindId: string): Promise<Task> => {
+  const drawn = structured<Task>(
+    await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+  );
+  const labels: Record<string, string[]> = {
+    "Spring tides": ["Spring tides"],
+    "Credit memo": ["Credit memo", "Findings"],
+    Pasted: ["Pasted"],
+    Terminals: ["Terminals"],
+    "Long sentences": ["Long sentences"],
+    "Library summary": ["Library summary"],
+  };
+  const plain = drawn.sentences.filter((sentence) => labels[drawn.title]?.includes(sentence.text));
+  if (plain.length === 0) return drawn;
+  await agent.callTool({
+    name: "report_check",
+    arguments: {
+      mindId,
+      task: drawn.task,
+      results: plain.map(({ n }) => ({ n, verdict: "nothing to check" })),
+    },
+  });
+  return task(agent, mindId);
+};
 
 const report = (agent: Agent, mindId: string, given: string, results: unknown[]) =>
   agent.callTool({ name: "report_check", arguments: { mindId, task: given, results } });
@@ -226,7 +257,12 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
         { n: 4, verdict: "nothing to check" },
       ]),
     );
-    expect(reported).toMatchObject({ marked: 3, unconfirmed: [], unreported: [], next: COUNTED });
+    expect(reported).toMatchObject({
+      marked: 3,
+      unconfirmed: [],
+      unreported: [],
+      next: COUNTED,
+    });
 
     expect(await marks(core, mindId, coast.id)).toEqual([
       {

@@ -416,6 +416,8 @@ export interface DirectCheck {
    * as its own while the sentence holds that id: any later check gives it another (#3948).
    */
   landed: Map<string, string | null>;
+  /** Tasks that landed at least one result, excluding lines set aside. */
+  resultTasks: Set<string>;
   /** Whether a report ended it; it is kept so a late report of it is still known as its own. */
   ended: boolean;
   /**

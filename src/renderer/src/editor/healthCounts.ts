@@ -149,6 +149,7 @@ export interface SentencePlace {
   inTable: boolean;
   hasFigures?: boolean;
   heading?: boolean;
+  noteHeading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
@@ -474,6 +475,7 @@ function eachSentence(
       const words = sentence.text;
       const { hasFigures } = sentence;
       const claim = claimOverlapping(input.claims, disjointClaims, from, to);
+      if (isHeading && input.headings !== true && claim === null) continue;
       const isKept = keptOn(kept, { from, to, text: words });
       if (claim === null && isLeftOut(leftOut, sentence.from - 1)) continue;
       if (claim === null && saysNothing(cellPos, words, isKept)) continue;
@@ -533,6 +535,7 @@ function eachSentence(
         inTable: table,
         hasFigures,
         ...(isHeading && { heading: true }),
+        ...(isHeading && inNote && { noteHeading: true }),
         state,
         ...(inUncheckedBlock && { inUncheckedBlock: true }),
         ...(skippedByWorkbook && { skippedByCheck: true }),

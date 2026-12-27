@@ -21,8 +21,8 @@ import {
 import { checkingModel, numberRuns } from "../helpers/checks";
 import { createMemoryKeychain, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
-import { editMind, takeResultOff } from "../helpers/minds";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
+import { editMind, heading, takeResultOff } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
 import { noteCheckView } from "../helpers/noteCheckView";
 import {
@@ -85,6 +85,7 @@ async function library(sentences: readonly string[]) {
     markdown: sentences.join("\n\n"),
   });
   const { mindId } = created.given as { mindId: string };
+  await removeCreatedTitle(core, mindId, "Harbour notes");
   return { core, dataDir, keychain, model, folder, pairing, launch, agent, mindId, harbour };
 }
 
@@ -173,6 +174,29 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
   beforeAll(async () => {
     await buildAgentShim();
   }, 120_000);
+
+  it("does not count a heading set aside as a held result", async () => {
+    const { core, agent, mindId } = await library([longSentence(1), longSentence(2)]);
+    try {
+      const client = await connectToMind(core, mindId);
+      editMind(client, (blocks) => [heading(1, "Background"), ...blocks]);
+      await client.settled();
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      const title = first.sentences?.find((sentence) => sentence.text === "Background");
+      if (!title) throw new Error("Missing heading");
+      const after = (
+        await page(agent, "report_check", {
+          mindId,
+          task: first.task,
+          results: [{ n: title.n, verdict: "nothing to check" }],
+        })
+      ).given;
+      expect(after.next ?? "").not.toContain("holds 1 result");
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  });
 
   // protects=a check asked for in chat hands its next page in the report's result, with the rules, first saying they are the same as before, until every sentence has a result, each page within the bound; fails_when=a report's result holds no next page, or a page in it comes without the rules, or without the line that they are the same
   it("hands each next page on in the report's result, with the rules and the line that they are the same", async () => {

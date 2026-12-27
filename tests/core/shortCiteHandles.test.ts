@@ -48,7 +48,7 @@ import { createMemoryKeychain, createTempDataFolder, startCore } from "../helper
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { handOver } from "../helpers/handedFiles";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
@@ -549,6 +549,7 @@ describe("short Citation handles (#4065)", () => {
       await core2.renameDocument(tides.id, "Sea tides");
 
       // report_check accepts both legacy and short handles (in cites and otherwise).
+      await removeCreatedTitle(core2, created.mindId, "Legacy Note");
       const checkTask = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await agent.callTool({
           name: "check_mind_yourself",
