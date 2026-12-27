@@ -46,7 +46,7 @@ import { gatedHttp, SourceError, type SourceHttp } from "./http";
 import { licenceOf } from "./licences";
 import { type MergedWork, mergeWorks } from "./merge";
 import { sourceKeySecret } from "./providers";
-import { writeSourceFile } from "./sourceFiles";
+import { addSourceFile, writeSourceFile } from "./sourceFiles";
 import { forgetFoundFile, inLibrary, purgedFoundFiles, recordFoundSource } from "./store";
 import type {
   FullText,
@@ -512,9 +512,13 @@ export function createSources(options: SourcesOptions) {
         // That copy can't be had: the next one may be.
         continue;
       }
-      const document = await options.addFile(path, folderId, stored(copy, provider, text));
+      const document = await addSourceFile(path, (remember) =>
+        options.addFile(path, folderId, (id) => {
+          remember();
+          stored(copy, provider, text)(id);
+        }),
+      );
       if (document) return { outcome: "document", document, existing: false };
-      await rm(path, { force: true });
     }
     if (declined && !existing) {
       return {

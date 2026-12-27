@@ -56,14 +56,13 @@ export type Step =
   | { do: "checkFile"; file: string };
 
 /** The stations' log: what the files say and the Notes repeat, so a check has something to find. */
-const line = (at: number) => `Station ${at} logged ${at + 10} high tides in March.`;
-
-export function planOf(seed: number, length: number): Step[] {
+export function planOf(seed: number, length: number, namespace = ""): Step[] {
+  const line = (at: number) => `${namespace}Station ${at} logged ${at + 10} high tides in March.`;
   const { next, pick } = random(seed);
   const within = (most: number) => Math.floor(next() * most);
   const lines = (count: number) => Array.from({ length: count }, () => line(1 + within(400)));
   let made = 0;
-  const name = (word: string) => `${word} ${++made}`;
+  const name = (word: string) => `${namespace}${word} ${++made}`;
 
   const notes: string[] = [];
   const deletedNotes: string[] = [];

@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { safeFileName, writeNewFile } from "../fileNames";
 
@@ -14,4 +14,27 @@ export async function writeSourceFile(
     folder,
     await writeNewFile(folder, `${safeFileName(title, "Untitled")}${extension}`, data),
   );
+}
+
+/** Removes a copy when adding failed before a Document took ownership of it. */
+export async function addSourceFile<T>(
+  path: string,
+  add: (stored: () => void) => Promise<T | null>,
+): Promise<T | null> {
+  let stored = false;
+  let result: T | null;
+  try {
+    result = await add(() => {
+      stored = true;
+    });
+  } catch (error) {
+    if (!stored) {
+      await rm(path, { force: true }).catch((cleanup: unknown) => {
+        console.error("Removing a downloaded copy after adding failed failed.", cleanup);
+      });
+    }
+    throw error;
+  }
+  if (!stored && result === null) await rm(path, { force: true });
+  return result;
 }

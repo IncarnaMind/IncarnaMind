@@ -7,7 +7,7 @@
  */
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { type Core, DATABASE_FILE } from "../../../src/core";
+import { type Core, DATABASE_FILE, type DeletedItem } from "../../../src/core";
 import {
   armFault,
   countWrites,
@@ -26,7 +26,7 @@ import { workIn } from "./work";
 import { placesIn, setUpWorld, startWorld } from "./world";
 
 export interface Job {
-  mode: "work" | "look" | "update";
+  mode: "work" | "look" | "update" | "restore";
   folder: string;
   shim: string;
   /** The migration thread's own file. */
@@ -46,6 +46,10 @@ export interface Job {
   retries?: boolean;
   /** Opens the check of each file, once nothing is at work. */
   opensChecks?: boolean;
+  clockAt?: number;
+  namespace?: string;
+  resume?: boolean;
+  restore?: { kind: DeletedItem["kind"]; id: string }[];
   notes: string;
 }
 
@@ -53,13 +57,21 @@ export type Said =
   | { said: "started"; writes: number }
   | { said: "begin"; step: number }
   /** `lines`: how many lines each call's Transcript showed by then. */
-  | { said: "done"; step: number; writes: number; lines: number[]; view?: View }
+  | {
+      said: "done";
+      step: number;
+      writes: number;
+      lines: number[];
+      view?: View;
+      deleted?: DeletedItem[];
+    }
   | { said: "refused"; step: number; why: string }
   | { said: "met"; what: string }
   | { said: "stuck"; what: string[] }
   | {
       said: "looked";
       view: View;
+      deleted?: DeletedItem[];
       rows: Record<string, number>;
       /** What each file's check says, for a start that opens them. */
       checks?: Record<string, unknown>;
@@ -69,6 +81,7 @@ export type Said =
     }
   /** What is there after Retry. */
   | { said: "retried"; view: View }
+  | { said: "restored"; view: View }
   | { said: "over"; writes: number; reads: number };
 
 const job = JSON.parse(process.argv[2] ?? "") as Job;
@@ -98,7 +111,7 @@ async function retry(core: Core): Promise<number> {
 
 async function look(): Promise<void> {
   armFault(job.fault ?? null, met);
-  const world = await startWorld(places, job.shim, job.run);
+  const world = await startWorld(places, job.shim, job.run, job.clockAt);
   const lost = await world.core.takeLostChanges();
   const working = await settled(world.core, places);
   if (working.length === 0) working.push(...(await catchingUp(places)));
@@ -121,12 +134,14 @@ async function look(): Promise<void> {
     tell({ said: "stuck", what });
   }
   const next = job.goesOn ? await goOn(world) : [];
+  const deleted = job.clockAt !== undefined ? await world.core.listDeleted() : undefined;
   await world.core.close();
   liftFault();
   const log = world.logged.filter((line) => !line.startsWith("info"));
   tell({
     said: "looked",
     view,
+    ...(deleted && { deleted }),
     rows: rowsIn(world),
     ...(opened && { checks: opened.checks }),
     wrong: [...wrongIn(world), ...next],
@@ -151,9 +166,21 @@ async function update(): Promise<void> {
   });
 }
 
+async function restore(): Promise<void> {
+  const world = await startWorld(places, job.shim, job.run, job.clockAt);
+  try {
+    await world.core.restore(job.restore ?? []);
+    const working = await settled(world.core);
+    if (working.length > 0) tell({ said: "stuck", what: working });
+    tell({ said: "restored", view: await viewOf(world) });
+  } finally {
+    await world.core.close();
+  }
+}
+
 async function work(): Promise<void> {
-  const world = await startWorld(places, job.shim, job.run);
-  await setUpWorld(world);
+  const world = await startWorld(places, job.shim, job.run, job.clockAt);
+  if (!job.resume) await setUpWorld(world);
   const { run } = workIn(world);
   const seen = async (step: number) => {
     const working = await settled(world.core);
@@ -165,8 +192,16 @@ async function work(): Promise<void> {
   };
   armFault(job.fault ?? null, met);
   tell({ said: "started", writes: 0 });
-  if (job.watched) tell({ said: "done", step: -1, writes: 0, lines: [], view: await seen(-1) });
-  for (const [at, step] of planOf(job.seed, job.steps).entries()) {
+  if (job.watched)
+    tell({
+      said: "done",
+      step: -1,
+      writes: 0,
+      lines: [],
+      view: await seen(-1),
+      ...(job.clockAt !== undefined && { deleted: await world.core.listDeleted() }),
+    });
+  for (const [at, step] of planOf(job.seed, job.steps, job.namespace).entries()) {
     tell({ said: "begin", step: at });
     try {
       await run(step);
@@ -182,6 +217,7 @@ async function work(): Promise<void> {
       writes: writesSoFar(),
       lines: (await world.core.listMeetings()).map((each) => each.transcript?.lines ?? 0),
       ...(job.watched && { view: await seen(at) }),
+      ...(job.clockAt !== undefined && { deleted: await world.core.listDeleted() }),
     });
     if (faultMet() !== null) break;
   }
@@ -192,7 +228,7 @@ async function work(): Promise<void> {
 }
 
 // Not awaited here: the core's parts loaded on demand wait for this file to have run to its end.
-({ look, work, update })[job.mode]().then(
+({ look, work, update, restore })[job.mode]().then(
   () => process.exit(0),
   (error: unknown) => {
     tell({ said: "stuck", what: [error instanceof Error ? `${error.stack}` : String(error)] });
