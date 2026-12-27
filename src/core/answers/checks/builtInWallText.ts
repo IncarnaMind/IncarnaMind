@@ -1,3 +1,4 @@
+import { isLeftOut } from "../../leftOut";
 import { givenLayouts, type TableLayouts } from "./figureOccurrences";
 import { contextReader } from "./lineContext";
 import type { OutsideWallOmit } from "./outsideWall";
@@ -17,21 +18,23 @@ export function wallCheckText(
   const raw = checkText(sentence, layouts ?? givenLayouts(omit.elements));
   const frame = contextReader(null, createTableCache(), title, undefined, omit)(sentence).frame;
   const read = readTextOf(sentence.element);
-  const own = omit.elements.has(sentence.element)
-    ? sentenceSpansIn(sentence.element, read)
-        .filter(
-          (span) =>
-            walledDetailOfSpan(
-              sentence.element,
-              read.at(span.from),
-              read.at(span.to),
-              omit.gate,
-            ) === null,
-        )
-        .map((span) => wordsOf(sentence.element, read.at(span.from), read.at(span.to)))
-        .filter(Boolean)
-        .join(" ")
-    : wordsOf(sentence.element);
+  const own = isLeftOut(sentence.element)
+    ? raw.claim
+    : omit.elements.has(sentence.element)
+      ? sentenceSpansIn(sentence.element, read)
+          .filter(
+            (span) =>
+              walledDetailOfSpan(
+                sentence.element,
+                read.at(span.from),
+                read.at(span.to),
+                omit.gate,
+              ) === null,
+          )
+          .map((span) => wordsOf(sentence.element, read.at(span.from), read.at(span.to)))
+          .filter(Boolean)
+          .join(" ")
+      : wordsOf(sentence.element);
   const safeOwn = own || raw.claim;
   const units = ownSectionUnitLines(sentence, true, undefined, omit).join("\n");
   const figures = raw.figures?.map((figure) => {
