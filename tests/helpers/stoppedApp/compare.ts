@@ -107,7 +107,23 @@ function without(view: View, step: Step | undefined, before: View): View {
     case "askForDeckChange": {
       const words =
         step.do === "ask" ? step.words : step.do === "askToChange" ? step.line : step.text;
-      return { ...view, requests: view.requests.filter((each) => !each.includes(`${words} →`)) };
+      const deck = step.do === "askForDeckChange" ? view.decks[step.deck] : undefined;
+      const prior = step.do === "askForDeckChange" ? before.decks[step.deck]?.suggestions : [];
+      return {
+        ...view,
+        requests: view.requests.filter((each) => !each.includes(`${words} →`)),
+        ...(deck && step.do === "askForDeckChange"
+          ? {
+              decks: {
+                ...view.decks,
+                [step.deck]: {
+                  ...deck,
+                  suggestions: deck.suggestions.filter((suggestion) => prior?.includes(suggestion)),
+                },
+              },
+            }
+          : {}),
+      };
     }
     // Which state the deck was put back to last is written down once its file is whole.
     case "editDeck":
@@ -115,7 +131,23 @@ function without(view: View, step: Step | undefined, before: View): View {
     case "putDeckBack": {
       const deck = view.decks[step.deck];
       if (!deck) return view;
-      return { ...view, decks: { ...view.decks, [step.deck]: { says: deck.says, before: null } } };
+      return {
+        ...view,
+        decks: {
+          ...view.decks,
+          [step.deck]: {
+            ...deck,
+            before: null,
+            ...(step.do === "answerDeckChange"
+              ? {
+                  suggestions: deck.suggestions.filter(
+                    (suggestion) => suggestion !== before.decks[step.deck]?.suggestions[0],
+                  ),
+                }
+              : {}),
+          },
+        },
+      };
     }
     default:
       return view;

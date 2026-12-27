@@ -66,7 +66,7 @@ export function createAddressPdfs({ db, now, folder, addFile, document }: Addres
           at,
         );
       };
-      const added = await addSourceFile(path, folderId, addFile, record);
+      const added = await addSourceFile(db, path, folderId, addFile, record);
       if (!added) {
         throw new WebPageError("not-a-page", "The PDF at the address couldn't be added.");
       }

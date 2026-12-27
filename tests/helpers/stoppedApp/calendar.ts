@@ -126,6 +126,42 @@ function expiredState(
   return { purged, remaining, retained, files: marker ? markerFiles(dataDir, marker) : [] };
 }
 
+function restoreBatches(dataDir: string, recent: readonly Deleted[]): Deleted[][] {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  let paths: Map<string, string>;
+  try {
+    paths = new Map(
+      db
+        .all<{ id: string; path: string }>(
+          "SELECT id, path FROM documents WHERE id IN (SELECT value FROM json_each(?))",
+          [
+            JSON.stringify(
+              recent.filter(({ item }) => item.kind === "document").map(({ item }) => item.id),
+            ),
+          ],
+        )
+        .map(({ id, path }) => [id, path]),
+    );
+  } finally {
+    db.close();
+  }
+  const groups: { paths: Set<string>; ids: Set<string> }[] = [{ paths: new Set(), ids: new Set() }];
+  for (const { item } of recent) {
+    if (item.kind !== "document") continue;
+    const path = paths.get(item.id);
+    let group = groups.find((each) => !path || !each.paths.has(path));
+    if (!group) {
+      group = { paths: new Set(), ids: new Set() };
+      groups.push(group);
+    }
+    if (path) group.paths.add(path);
+    group.ids.add(item.id);
+  }
+  return groups.map(({ ids }) =>
+    recent.filter(({ item }) => item.kind !== "document" || ids.has(item.id)),
+  );
+}
+
 /** Random work on either side of a real core restart, with time passing between the days. */
 export async function calendarDay(built: Built, seed: number): Promise<string[]> {
   const folder = newFolder();
@@ -174,7 +210,9 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
           const before = previous?.notes[each.action.note]?.suggestions ?? 0;
           const after = each.view.notes[each.action.note]?.suggestions ?? 0;
           if (after <= before)
-            problems.push(`day ${day}: the requested Note suggestion was not made`);
+            problems.push(
+              `day ${day}: the requested Note suggestion was not made (${before} to ${after}): ${JSON.stringify(each.view.requests)}`,
+            );
         }
         const current = new Set(each.deleted.map(key));
         for (const [id, gone] of tracked) {
@@ -341,7 +379,7 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
           problems.push(`day ${day}: ${key(item)} marker still in ${files.join(", ")}`);
         tracked.delete(key(item));
       }
-      if (recent.length > 0) {
+      for (const batch of recent.length > 0 ? restoreBatches(join(folder, "data"), recent) : []) {
         const copy = newFolder();
         try {
           for (const name of ["data", "files", "output", "temp"]) {
@@ -357,17 +395,21 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
               seed,
               steps: 0,
               clockAt: at,
-              restore: recent.map(({ item }) => ({ kind: item.kind, id: item.id })),
+              restore: batch.map(({ item }) => ({ kind: item.kind, id: item.id })),
             },
             120_000,
           );
           const restoredView = restored.said.find((each) => each.said === "restored");
-          if (restored.stopped || restoredView?.said !== "restored") {
+          if (
+            restored.stopped ||
+            restoredView?.said !== "restored" ||
+            restored.said.some((each) => each.said === "stuck")
+          ) {
             problems.push(
               `day ${day}: restore failed: ${JSON.stringify(restored.said)} ${restored.errors}`,
             );
           } else {
-            for (const { item, before } of recent) {
+            for (const { item, before } of batch) {
               if (item.kind === "mind") {
                 const beforeNote = before.notes[item.name];
                 const afterNote = restoredView.view.notes[item.name];
@@ -401,6 +443,14 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
                   JSON.stringify(beforeDoc.notes) !== JSON.stringify(afterDoc?.notes)
                 ) {
                   problems.push(`day ${day}: ${key(item)} did not restore its highlights`);
+                }
+                const beforeDeck = before.decks[item.name];
+                const afterDeck = restoredView.view.decks[item.name];
+                if (
+                  beforeDeck &&
+                  JSON.stringify(beforeDeck.suggestions) !== JSON.stringify(afterDeck?.suggestions)
+                ) {
+                  problems.push(`day ${day}: ${key(item)} did not restore its Deck suggestions`);
                 }
               }
             }
@@ -457,8 +507,11 @@ export async function calendarDay(built: Built, seed: number): Promise<string[]>
         beforeWork.push({ do: "keepVersion", note, name: `Cited ${seed} day ${day}` });
         beforeWork.push({ do: "deleteFiles", files: [file] });
       }
-      if (day === 0 && liveNotes.length > 0 && draw.next() < 0.6) {
-        const note = draw.pick(liveNotes);
+      const withoutSuggestions = liveNotes.filter(
+        (name) => saw.view.notes[name]?.suggestions === 0,
+      );
+      if (day === 0 && withoutSuggestions.length > 0 && draw.next() < 0.6) {
+        const note = draw.pick(withoutSuggestions);
         beforeWork.push({ do: "askToChange", note, line: `Waiting ${seed} day ${day}.` });
         beforeWork.push({ do: "deleteNote", note });
         waitingSuggestion = note;

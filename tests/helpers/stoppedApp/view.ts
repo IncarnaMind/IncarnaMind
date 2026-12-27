@@ -178,7 +178,7 @@ export interface View {
   calls: Record<string, { status: string; pausedBy: string | null; lines: number }>;
   output: Record<string, string>;
   /** The User's decks as their files on disk say, and how each can be put back. */
-  decks: Record<string, { says: string; before: string | null }>;
+  decks: Record<string, { says: string; before: string | null; suggestions: string[] }>;
 }
 
 const count = (names: readonly string[]) => {
@@ -292,7 +292,11 @@ export async function viewOf({ core, places }: World): Promise<View> {
     if (kind !== "pptx") continue;
     const { sitting } = await core.keptDeckStates(id);
     const says = await deckText(new Uint8Array(readFileSync(path)));
-    view.decks[name] = { says, before: sitting && (await keptText(places, id, sitting.id)) };
+    view.decks[name] = {
+      says,
+      before: sitting && (await keptText(places, id, sitting.id)),
+      suggestions: (await core.deckProposals(id)).map((proposal) => JSON.stringify(proposal)),
+    };
   }
   for (const path of filesUnder(places.output)) {
     view.output[relative(places.output, path)] = savedText(path);

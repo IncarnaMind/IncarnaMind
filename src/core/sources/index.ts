@@ -513,7 +513,7 @@ export function createSources(options: SourcesOptions) {
         continue;
       }
       const remember = stored(copy, provider, text);
-      const document = await addSourceFile(path, folderId, options.addFile, remember);
+      const document = await addSourceFile(db, path, folderId, options.addFile, remember);
       if (document) return { outcome: "document", document, existing: false };
     }
     if (declined && !existing) {

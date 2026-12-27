@@ -8,6 +8,7 @@ import { rmSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { random } from "../helpers/random";
 import { calendarDay } from "../helpers/stoppedApp/calendar";
+import { planOf } from "../helpers/stoppedApp/plan";
 import {
   type Built,
   buildStoppedApp,
@@ -261,6 +262,58 @@ test("a clock set far ahead is treated as a long absence", async () => {
     rmSync(folder, { recursive: true, force: true });
   }
 }, 90_000);
+
+test("a waiting Deck suggestion stays across a month and reopening", async () => {
+  const folder = newFolder();
+  const at = Date.UTC(2026, 2, 1);
+  try {
+    const worked = await start(built, {
+      mode: "work",
+      folder,
+      run: 0,
+      seed: 17005000,
+      steps: 0,
+      clockAt: at,
+      watched: true,
+      beforeWork: [
+        { do: "note", title: "Harbour Note", folder: null },
+        { do: "addDeck", deck: "Harbour Deck", text: "The harbour has 17 boats." },
+        { do: "askForDeckChange", note: "Harbour Note", deck: "Harbour Deck", text: "19 boats" },
+      ],
+    });
+    expect(worked.stopped, worked.errors).toBe(false);
+    expect(worked.said.filter((each) => each.said === "refused" || each.said === "stuck")).toEqual(
+      [],
+    );
+    const last = worked.said.filter((each) => each.said === "done").at(-1);
+    if (last?.said !== "done" || !last.view) throw new Error("No view after the request");
+    const waiting = last.view.decks["Harbour Deck"]?.suggestions;
+    expect(waiting).toHaveLength(1);
+    const opened = await start(built, {
+      mode: "look",
+      folder,
+      run: 1,
+      seed: 17005000,
+      steps: 0,
+      clockAt: at + 31 * DAY,
+    });
+    expect(opened.stopped, opened.errors).toBe(false);
+    const view = opened.said.find((each) => each.said === "looked");
+    if (view?.said !== "looked") throw new Error("No view after reopening");
+    expect(view.view.decks["Harbour Deck"]?.suggestions).toEqual(waiting);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("a new version and both deleted Documents can each be restored", async () => {
+  expect(planOf(170050022, 20, "Walk17005002D2 ")).toContainEqual({
+    do: "newVersion",
+    file: "Walk17005002D2 Log 2",
+    added: "Walk17005002D2 Log 5",
+  });
+  expect(await calendarDay(built, 17005002)).toEqual([]);
+}, 240_000);
 
 test.each(Array.from({ length: CALENDAR_DAYS }, (_, day) => CALENDAR_FIRST + day))(
   "keeps random days of work across time and restarts: seed %i",

@@ -269,7 +269,7 @@ export function planOf(seed: number, length: number, namespace = ""): Step[] {
         // A file the User renamed keeps that name; one they didn't takes its new version's.
         if (call !== "none") return null;
         const [file, added] = [...files.keys()].filter(
-          (each) => !marked.has(each) && each.startsWith("Log"),
+          (each) => !marked.has(each) && each.startsWith(`${namespace}Log `),
         );
         if (!file || !added) return null;
         files.delete(file);
