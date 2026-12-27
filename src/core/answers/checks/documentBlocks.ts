@@ -80,8 +80,13 @@ export function documentBlocks(
       const last = blocks.at(-1);
       // The page's first part, in the columns of the table that ended the page before: the same table.
       if (index === 0 && last?.grid && last.grid.numeric.length === part.grid.numeric.length) {
-        const repeated = part.grid.headings.join("|") === last.grid.headings.join("|");
-        const headed = part.grid.headings.some((heading) => heading !== "");
+        const repeated =
+          part.grid.headings.join("|") === last.grid.headings.join("|") &&
+          (part.grid.unprovenHeadings?.join("\n") ?? "") ===
+            (last.grid.unprovenHeadings?.join("\n") ?? "");
+        const headed =
+          part.grid.headings.some((heading) => heading !== "") ||
+          (part.grid.unprovenHeadings?.length ?? 0) > 0;
         if (repeated || !headed) {
           last.grid = { ...last.grid, rows: [...last.grid.rows, ...part.grid.rows] };
           last.pages.push(...part.grid.rows.map(() => unit.page));

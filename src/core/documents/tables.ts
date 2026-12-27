@@ -25,7 +25,12 @@ import {
   shiftedDigits,
   unitWord,
 } from "./tableCells";
-import { provedGroupSpans, type Span, spansAllDataColumns } from "./tableGroupSpans";
+import {
+  isRightAligned,
+  provedGroupSpans,
+  type Span,
+  spansAllDataColumns,
+} from "./tableGroupSpans";
 
 /** Text that sits together on a row: a word, or words set close enough to read as one. */
 export interface Fragment {
@@ -245,8 +250,10 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
   // Words only: the first row names the columns. A section's name starts the body.
   const headingLimit =
     firstBody < 0 ? 1 : firstSection >= 0 && firstSection < firstBody ? firstSection : firstBody;
-  const spans = spansOf(rows.slice(headingLimit).filter((row) => row.length >= 2));
+  const dataRows = rows.slice(headingLimit).filter((row) => row.length >= 2);
+  const spans = spansOf(dataRows);
   if (spans.length < 2) return null;
+  const rightAligned = isRightAligned(dataRows, spans);
   // Over the row of headings next to the body, a row heads the columns only if each of its pieces
   // heads a group of figure columns (2025 over Q1 and Q2), starting inside the table, or is the
   // labels' own heading, no wider than their column. A caption, a page header or a statement's
@@ -281,7 +288,7 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
     if (!only) return false;
     // One heading over every figure column ("Year ended 31 December" over 2025 and 2024), or over
     // the only one beside the labels' heading. A caption runs over some of them, wherever it ends.
-    if (spansAllDataColumns(only, spans) && onPitch(index, only.size)) return true;
+    if (spansAllDataColumns(only, spans, rightAligned) && onPitch(index, only.size)) return true;
     return row.length >= 2 && overlapping(only, spans).length >= spans.length - 1;
   };
   // A table of labels and values has no heading row (#3318): rows of a label and its value, from a
@@ -410,7 +417,7 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
       return;
     }
     const groupings = row.filter((fragment) => !overLabels(fragment));
-    const proved = provedGroupSpans(groupings, spans);
+    const proved = provedGroupSpans(groupings, spans, rightAligned);
     if (!proved) {
       unprovenHeadings.push(`| ${row.map((fragment) => fragment.text).join(" | ")} |`);
       return;

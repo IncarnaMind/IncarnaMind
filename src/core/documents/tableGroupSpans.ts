@@ -12,12 +12,36 @@ export interface GroupFragment {
   size: number;
 }
 
-const overlapping = (fragment: GroupFragment, spans: readonly Span[]) =>
+const overlapping = (fragment: Span, spans: readonly Span[]) =>
   spans.flatMap((span, index) =>
     fragment.left < span.right && span.left < fragment.right ? [index] : [],
   );
 
-function rangeBounds(spans: readonly Span[]) {
+/** Whether data columns (`1 .. spans.length - 1`) align on their right edges rather than their left. */
+export function isRightAligned(
+  bodyRows: readonly (readonly Span[])[],
+  spans: readonly Span[],
+): boolean {
+  let leftSpread = 0;
+  let rightSpread = 0;
+  for (let col = 1; col < spans.length; col++) {
+    const span = spans[col];
+    if (!span) continue;
+    const cells = bodyRows.flatMap((row) =>
+      row.filter(
+        (f) => f.left < span.right && span.left < f.right && overlapping(f, spans).length === 1,
+      ),
+    );
+    if (cells.length < 2) continue;
+    const ls = cells.map((c) => c.left);
+    const rs = cells.map((c) => c.right);
+    leftSpread += Math.max(...ls) - Math.min(...ls);
+    rightSpread += Math.max(...rs) - Math.min(...rs);
+  }
+  return leftSpread > rightSpread + 0.5;
+}
+
+function rangeBounds(spans: readonly Span[], alignedRight = false) {
   const n = spans.length;
   const diffs = (edge: "left" | "right") =>
     Array.from(
@@ -29,31 +53,36 @@ function rangeBounds(spans: readonly Span[]) {
   const leftPitch = median(leftDiffs) ?? 0;
   const rightPitch = median(rightDiffs) ?? 0;
   const spread = (xs: readonly number[]) => (xs.length > 0 ? Math.max(...xs) - Math.min(...xs) : 0);
-  const leftAligned = leftDiffs.length > 0 && spread(leftDiffs) <= spread(rightDiffs);
+  const rightAligned =
+    alignedRight || (rightDiffs.length >= 2 && spread(rightDiffs) < spread(leftDiffs));
   const centerRange = (from: number, to: number): [number, number] => {
     const ink = ((spans[from]?.left ?? 0) + (spans[to]?.right ?? 0)) / 2;
-    if (leftAligned) {
+    if (!rightAligned) {
       const rightEdge =
         to < n - 1 ? (spans[to + 1]?.left ?? 0) : (spans[to]?.left ?? 0) + leftPitch;
-      const box = ((spans[from]?.left ?? 0) + rightEdge) / 2;
-      return [Math.min(ink, box), Math.max(ink, box)];
+      const leftBox = ((spans[from]?.left ?? 0) + rightEdge) / 2;
+      return [Math.min(ink, leftBox), Math.max(ink, leftBox)];
     }
     const leftEdge =
       from > 1 ? (spans[from - 1]?.right ?? 0) : (spans[from]?.right ?? 0) - rightPitch;
-    const box = (leftEdge + (spans[to]?.right ?? 0)) / 2;
+    const rightBox = (leftEdge + (spans[to]?.right ?? 0)) / 2;
     const gapL = ((spans[from - 1]?.right ?? 0) + (spans[from]?.left ?? 0)) / 2;
     const gapR =
       to === n - 1
         ? (spans[to]?.right ?? 0)
         : ((spans[to]?.right ?? 0) + (spans[to + 1]?.left ?? 0)) / 2;
     const gap = (gapL + gapR) / 2;
-    return [Math.min(ink, box, gap), Math.max(ink, box, gap)];
+    return [Math.min(rightBox, gap), Math.max(rightBox, gap)];
   };
-  return { leftPitch, centerRange };
+  return { leftPitch, rightPitch, rightAligned, centerRange };
 }
 
 /** Whether a single upper heading is centred over every data column (`1 .. spans.length - 1`). */
-export function spansAllDataColumns(fragment: GroupFragment, spans: readonly Span[]): boolean {
+export function spansAllDataColumns(
+  fragment: GroupFragment,
+  spans: readonly Span[],
+  alignedRight = false,
+): boolean {
   const n = spans.length;
   const first = spans[1];
   const last = spans[n - 1];
@@ -64,13 +93,13 @@ export function spansAllDataColumns(fragment: GroupFragment, spans: readonly Spa
   ) {
     return false;
   }
-  const { leftPitch, centerRange } = rangeBounds(spans);
-  if (
-    fragment.left < first.left - fragment.size ||
-    fragment.right > Math.max(last.right, last.left + leftPitch) + fragment.size
-  ) {
-    return false;
-  }
+  const { leftPitch, rightPitch, rightAligned, centerRange } = rangeBounds(spans, alignedRight);
+  const minLeft = rightAligned
+    ? Math.min(first.left - fragment.size, Math.max(spans[0]?.right ?? 0, first.right - rightPitch))
+    : first.left - fragment.size;
+  const maxRight =
+    (rightAligned ? last.right : Math.max(last.right, last.left + leftPitch)) + fragment.size;
+  if (fragment.left < minLeft || fragment.right > maxRight) return false;
   const [lo, hi] = centerRange(1, n - 1);
   const mid = (fragment.left + fragment.right) / 2;
   return mid >= lo - fragment.size && mid <= hi + fragment.size;
@@ -80,6 +109,7 @@ export function spansAllDataColumns(fragment: GroupFragment, spans: readonly Spa
 export function provedGroupSpans(
   groupings: readonly GroupFragment[],
   spans: readonly Span[],
+  alignedRight = false,
 ): [number, number][] | null {
   const n = spans.length;
   const k = groupings.length;
@@ -102,16 +132,25 @@ export function provedGroupSpans(
     }
   }
 
-  const { leftPitch, centerRange } = rangeBounds(spans);
+  const { leftPitch, rightPitch, rightAligned, centerRange } = rangeBounds(spans, alignedRight);
   const fits = (g: GroupFragment, from: number, to: number): boolean => {
     const leftSpan = spans[from];
     const rightSpan = spans[to];
     if (!leftSpan || !rightSpan) return false;
-    const minLeft = from === 1 ? leftSpan.left - g.size : (spans[from - 1]?.right ?? 0);
+    const minLeft =
+      from === 1
+        ? rightAligned
+          ? Math.min(
+              leftSpan.left - g.size,
+              Math.max(spans[0]?.right ?? 0, leftSpan.right - rightPitch),
+            )
+          : leftSpan.left - g.size
+        : (spans[from - 1]?.right ?? 0);
     const maxRight =
       to < n - 1
         ? (spans[to + 1]?.left ?? Number.POSITIVE_INFINITY)
-        : Math.max(rightSpan.right, rightSpan.left + leftPitch) + g.size;
+        : (rightAligned ? rightSpan.right : Math.max(rightSpan.right, rightSpan.left + leftPitch)) +
+          g.size;
     if (g.left < minLeft || g.right > maxRight) return false;
     const over = overlapping(g, spans);
     if (over.length > 0 && over[0] === from && over.at(-1) === to) return true;

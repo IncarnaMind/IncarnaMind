@@ -45,7 +45,8 @@ const tableRowsOf = (
  * every row of it is checked.
  */
 function gridOf(rows: readonly string[][], covered?: readonly (readonly boolean[])[]): TableGrid {
-  const headingCount = headingRowsOf(rows, covered ? { covered } : undefined);
+  const hasCovered = covered?.some((row) => row.some(Boolean)) ?? false;
+  const headingCount = headingRowsOf(rows, hasCovered ? { covered } : undefined);
   const body = rows.slice(headingCount);
   const columns = rows[0] ?? [];
   const headingRows = rows.slice(0, headingCount).map((row, r) => {

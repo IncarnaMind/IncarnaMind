@@ -28,8 +28,7 @@ const tableCell = (type: string, text: string, right: boolean | undefined): Node
  * A table of cells as the Mind keeps it, its figures to the right. Its headings are a row of header
  * cells, never asked about, only where they leave the first cell blank or are `carried` from the page
  * before: any other may be a row that says something, as "Client | Fernway Ltd" over "Fee | £4,000"
- * is (#3318). A table read as having no headings may still have them in its first row, where figures
- * name the columns ("Tenor | 3 m | 6 m").
+ * is (#3318).
  */
 export function tableNode(
   { headings, rows, numeric, unprovenHeadings }: TableGrid,
@@ -37,7 +36,6 @@ export function tableNode(
 ): NodeJSON {
   const headed = headings.some((heading) => heading !== "");
   const maybe = headings[0] !== "";
-  const firstMayHead = !headed && rows.length > 1;
   const type = maybe && !carried ? "tableCell" : "tableHeader";
   return {
     type: "table",
@@ -54,9 +52,8 @@ export function tableNode(
             },
           ]
         : []),
-      ...rows.map((row, at) => ({
+      ...rows.map((row) => ({
         type: "tableRow",
-        ...(firstMayHead && at === 0 && { attrs: { [MAY_HEAD_ATTRIBUTE]: true } }),
         content: row.cells.map((text, column) => tableCell("tableCell", text, numeric[column])),
       })),
     ],

@@ -595,4 +595,38 @@ describe("tables on a page", () => {
     expect(read[0]?.headings).toEqual(["Founded", "2019"]);
     expect(read[0]?.rows[0]).toEqual(["Headquarters", "Bristol"]);
   });
+
+  test("a right-aligned income statement keeps its label heading and period over two years", () => {
+    const at = (str: string, left: number, y: number, width: number, size = 11) => ({
+      str,
+      transform: [size, 0, 0, size, left, y] as [number, number, number, number, number, number],
+      width,
+      height: size,
+    });
+    const read = tables([
+      at("Year ended 31 December", 128.3, 767.9, 130.2),
+      at("Item", 64.1, 753.6, 22.6),
+      at("2025", 144.8, 740.1, 24.5),
+      at("2024", 217.4, 740.1, 24.5),
+      at("Revenue", 37.5, 712.4, 44.0),
+      at("12,400", 152.2, 712.4, 33.7),
+      at("11,100", 225.7, 712.4, 32.8),
+      at("Cost of sales", 37.5, 684.6, 63.6),
+      at("(7,900)", 151.0, 684.6, 34.9),
+      at("(7,200)", 223.6, 684.6, 34.9),
+      at("Operating profit", 37.5, 656.9, 75.8),
+      at("2,300", 158.4, 656.9, 27.5),
+      at("1,950", 231.0, 656.9, 27.5),
+    ]);
+    expect(read).toEqual([
+      {
+        headings: ["Item", "Year ended 31 December 2025", "Year ended 31 December 2024"],
+        rows: [
+          ["Revenue", "12,400", "11,100"],
+          ["Cost of sales", "(7,900)", "(7,200)"],
+          ["Operating profit", "2,300", "1,950"],
+        ],
+      },
+    ]);
+  });
 });

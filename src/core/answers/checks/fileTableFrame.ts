@@ -153,9 +153,16 @@ function fileTableFrame(
 export function rowGivenWith(element: Y.XmlElement, tableCache?: TableCache): JudgedWith {
   const found = tableRowFrame(element, tableCache);
   if (!found) return {};
-  const { headings, rowLines } = tableRead(found.table);
+  const { headings, firstRow, rowLines, shownLines } = tableRead(found.table);
   const given = [headings, rowLines[found.rowIndex] ?? ""];
-  return { table: targetHash(JSON.stringify(given).normalize("NFC")) };
+  return {
+    table: targetHash(JSON.stringify(given).normalize("NFC")),
+    ...(firstRow && {
+      firstRow: targetHash(
+        JSON.stringify([firstRow, shownLines[found.rowIndex] ?? ""]).normalize("NFC"),
+      ),
+    }),
+  };
 }
 
 /** `sentenceContext` for a line of a Word file, a PDF or a deck. */

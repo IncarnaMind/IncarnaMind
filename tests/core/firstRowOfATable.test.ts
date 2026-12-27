@@ -334,7 +334,10 @@ test("the rows below read as they did when the first row was taken for headings"
   const headed = tableNode(grid, true);
   const [heading] = headed.content ?? [];
   delete heading?.attrs;
-  expect(below.map(({ asked: _, ...known }) => known)).toEqual(rowsOf(headed));
+  expect(
+    below.map(({ asked: _, given, ...known }) => ({ ...known, given: { table: given.table } })),
+  ).toEqual(rowsOf(headed));
+  expect(below.every(({ given }) => Boolean(given.firstRow))).toBe(true);
 });
 
 // protects=a table that goes on over the page has its first row asked about once; fails_when=the headings it is given from the page before are asked about again
@@ -458,3 +461,32 @@ test.each([
     expect(ctx.frame?.firstRow).toBe(`| ${h2.join(" | ")} |`);
   },
 );
+
+test("two PDF tables on following pages with different unproven upper headings stay separate", () => {
+  const page = (number: number) => ({
+    page: number,
+    text: "",
+    kind: "page" as const,
+    label: null,
+  });
+  const numeric = [false, true, true, true, true];
+  const part = (upper: string, row: string[]): PagePart => ({
+    kind: "table",
+    grid: {
+      headings: ["Segment", "Q1", "Q2", "Q1", "Q2"],
+      unprovenHeadings: [upper],
+      rows: [{ cells: row, section: false }],
+      numeric,
+    },
+  });
+  const blocks = documentBlocks(
+    [page(1), page(2)],
+    new Map([
+      [1, [part("| Revenue | Cost |", ["Retail", "120", "135", "80", "88"])]],
+      [2, [part("| Budget | Actual |", ["Online", "95", "110", "55", "62"])]],
+    ]),
+    [],
+  );
+  const tables = blocks.filter(({ node }) => node.type === "table");
+  expect(tables).toHaveLength(2);
+});

@@ -236,5 +236,13 @@ describe("through the core", { timeout: 30_000 }, () => {
     expect(units[0]?.label?.headings).toEqual([1]);
     expect(isWorkbookTextFigure("1,240²")).toBe(true);
     expect(isWorkbookTextFigure("18.5%*")).toBe(true);
+
+    const markedYears = workbook(
+      `<row r="1">${text("A1", "Tax item")}${text("B1", "2023¹")}${text("C1", "2024²")}</row>` +
+        `<row r="2">${text("A2", "Corporate tax")}${number("B2", 0, 48.2)}${number("C2", 0, 54.6)}</row>` +
+        `<row r="3">${text("A3", "Deferred tax")}${number("B3", 0, 12.1)}${number("C3", 0, 14.0)}</row>`,
+    );
+    const { units: yearUnits } = await extractXlsx(new Uint8Array(markedYears));
+    expect(yearUnits[0]?.label?.headings).toEqual([1]);
   });
 });

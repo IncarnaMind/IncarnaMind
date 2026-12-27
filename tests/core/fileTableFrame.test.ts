@@ -213,3 +213,36 @@ test("a row given without headings needs a new check once its table has them", a
   });
   expect(await states()).toEqual(["needs-recheck"]);
 });
+
+test("an older stored row verdict without firstRow stays standing on an unchanged table", async () => {
+  const { client, states } = await asNote(
+    await checked(
+      table([
+        ["Loan", "Principal", "Interest"],
+        ["港区", "Due 2025", "Due 2026"],
+        ["第4港区", "1,139", "1,033"],
+        ["第5港区", "1,207", "1,101"],
+      ]),
+    ),
+  );
+  expect(await states()).toEqual(["supported"]);
+  const text = [...client.blocks.createTreeWalker((node) => node instanceof Y.XmlText)].find(
+    (node) =>
+      (node as Y.XmlText)
+        .toDelta()
+        .some(
+          (op: { insert?: unknown }) => typeof op.insert === "string" && op.insert === "第4港区",
+        ),
+  ) as Y.XmlText;
+  const delta = text.toDelta() as { insert: string; attributes?: Record<string, unknown> }[];
+  const attrs = delta[0]?.attributes ?? {};
+  const key = Object.keys(attrs).find(
+    (name) => name === "claimCheck" || name.startsWith("claimCheck--"),
+  );
+  expect(key).toBeTruthy();
+  const mark = (key ? attrs[key] : undefined) as { judgedWith?: Record<string, string> };
+  expect(mark?.judgedWith?.firstRow).toBeTruthy();
+  const { firstRow: _, ...legacyJudgedWith } = mark.judgedWith ?? {};
+  if (key) text.format(0, text.length, { [key]: { ...mark, judgedWith: legacyJudgedWith } });
+  expect(await states()).toEqual(["supported"]);
+});
