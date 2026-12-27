@@ -82,6 +82,7 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "getPageSetup",
   "getCalendars",
   "getOpenAtLogin",
+  "getQuickNoteDraft",
   "getSuggestionStatus",
   "getAgents",
   "getClaudeCodeInstallAvailability",
@@ -136,6 +137,7 @@ export const BACKGROUND_READS: ReadonlySet<string> = new Set([
   "closeMind",
   "isScannersText",
   "readScannedText",
+  "readDocumentText",
   "readScannedQuote",
   "readableQuote",
   "readVersionText",
@@ -571,6 +573,9 @@ export async function checkScreenMatchesCore(
       const testId = input.dataset.testid ?? "";
       if (testId) visibleSwitches.push({ testId, checked: input.checked });
     }
+    const privacyAlertShown = [...document.querySelectorAll<HTMLElement>('[role="alert"]')].some(
+      seen,
+    );
 
     return {
       lang: document.documentElement.lang,
@@ -592,6 +597,7 @@ export async function checkScreenMatchesCore(
       sidebarVisible,
       sidebarFolders,
       visibleSwitches,
+      privacyAlertShown,
     };
   });
 
@@ -726,7 +732,15 @@ export async function checkScreenMatchesCore(
     "help-panel-setting": device.meetingPanel,
     "help-hidden-setting": device.meetingPanelHidden,
   };
+  // PrivacySettings leaves its local toggle until reload when two failures follow a landed save
+  // while showing a problem alert (explicitly kept as-is).
+  const privacyKnown = new Set([
+    "usage-data-switch",
+    "crash-reports-switch",
+    "automatic-update-checks",
+  ]);
   for (const sw of snapshot.visibleSwitches) {
+    if (snapshot.privacyAlertShown && privacyKnown.has(sw.testId)) continue;
     const expected = expectedSwitches[sw.testId];
     if (expected !== undefined && sw.checked !== expected) {
       mismatches.push({

@@ -117,7 +117,13 @@ export function createMindSaveRetry(
       if (wasBehind) hooks.onRecovered?.();
     },
     onFailed(error: unknown) {
-      if (disposed) return;
+      if (disposed) {
+        if (!shownFailure) {
+          shownFailure = true;
+          hooks.failed(error);
+        }
+        return;
+      }
       if (isPermanentSendFailure(error)) {
         markBehind(false);
         clearTimer();

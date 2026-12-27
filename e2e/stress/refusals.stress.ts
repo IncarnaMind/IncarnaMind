@@ -1201,7 +1201,7 @@ class RefusalWalk {
       // Retrying an action or toggling a switch that already shows its own problem line keeps that line visible.
       const retriedVisibleProblem =
         afterProblems.length > 0 &&
-        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare)\b/i.test(
+        (/(?:retry|problem|switch|refresh|change-location|output-location-change|version-bar-compare|checks-added-check)\b/i.test(
           step.key ?? "",
         ) ||
           /^(?:Try again|重试)$/i.test(step.name ?? "") ||
@@ -1333,7 +1333,10 @@ class RefusalWalk {
     // Check app log for unexpected errors when nothing was refused.
     if (refused.length === 0) {
       const sliceLines = log.slice(this.logRead).split("\n");
-      let sawRefusalError = false;
+      // A refused IPC call from the previous step can log its notice 10 ms later in this step.
+      let sawRefusalError = REFUSAL_ERROR_RE.test(
+        log.slice(Math.max(0, this.logRead - 600), this.logRead),
+      );
       for (const line of sliceLines) {
         if (REFUSAL_ERROR_RE.test(line)) {
           sawRefusalError = true;

@@ -316,7 +316,7 @@ describe("A window's copy after a change the core couldn't take (#1119)", () => 
       await vi.waitFor(() => expect(call).toBe(1));
       copy.closeCopy();
       rejectPending(new Error("database is locked"));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await vi.waitFor(() => expect(copy.failures).toHaveLength(1));
       expect(await flushMindUpdates(copy.mindId)).toBe(true);
     } finally {
       bridge.intercept = null;
