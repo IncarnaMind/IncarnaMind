@@ -3,6 +3,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import type { DocumentKind } from "../api";
 import { slots } from "../runs/stop";
+import { exactPathUnder } from "./caseAlias";
 import {
   errorCodeOf,
   type FoundFile,
@@ -189,10 +190,14 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
   const dataless: [FoundFile, BigIntStats][] = [];
   const result = nothingFound();
   const stats = await lstat(start, { bigint: true });
-  const folder = stats.isDirectory() ? start : dirname(start);
+  const target =
+    !stats.isSymbolicLink() && start !== options.root
+      ? await exactPathUnder(options.root, start)
+      : start;
+  const folder = stats.isDirectory() ? target : dirname(target);
   const vaultRoot = await vaultRootAbove(options.root, folder);
   const beside = await startsInPageFiles(options.root, folder);
-  await consider(start, vaultRoot, result, { is: beside, in: beside }, stats);
+  await consider(target, vaultRoot, result, { is: beside, in: beside }, stats);
   await Promise.all(
     dataless.map(async ([file, info]) => {
       file.onlineOnly = await isOnlineOnly(options.onlineOnly, file.path, info);
