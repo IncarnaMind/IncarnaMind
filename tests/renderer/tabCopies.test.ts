@@ -1339,6 +1339,91 @@ describe("AI writes into a kept tab history (#3839)", () => {
     await settled(shown.editor, ["Mine:", "Theirs:"]);
     expect(coreUndone).toEqual(["own-1:done"]);
   });
+
+  // protects=when an outside agent added a paragraph while the Note was closed and the User later typed inside that paragraph, undoing both steps and redoing both restores the paragraph and the User's typed words in LIFO order; fails_when=Redo runs editor.redo before core.redoAgentChange or loses the User's typing into the tombstoned paragraph
+  test("redoes User typing inside a closed-Note agent paragraph after undoing both steps", async () => {
+    let nextId = 0;
+    const broadcast = (update: Uint8Array, origin: unknown) => {
+      if (origin === "from-client") return;
+      send(update);
+    };
+    server.on("update", broadcast);
+    cleanups.push(() => server.off("update", broadcast));
+    bridge.applyMindUpdate = async (_mindId, update) => {
+      Y.applyUpdate(server, update, "from-client");
+      send(update);
+    };
+    const ownChanges = createOwnChanges(
+      {
+        read: (_mindId, reader) => reader(server.getXmlFragment(MIND_CONTENT_FIELD)),
+        edit: (_mindId, writer, origin) => {
+          let out: { value: ReturnType<typeof writer> } | null = null;
+          server.transact(() => {
+            out = { value: writer(server.getXmlFragment(MIND_CONTENT_FIELD)) };
+          }, origin);
+          if (!out) throw new Error("Writer did not run.");
+          return (out as { value: ReturnType<typeof writer> }).value;
+        },
+        isLoaded: () => true,
+        requireWritable: () => undefined,
+      },
+      () => `own-${++nextId}`,
+    );
+    bridge.claimAgentChange = async (step) => ownChanges.claim(step);
+    bridge.undoAgentChange = async (step) => ownChanges.undo(step);
+    bridge.redoAgentChange = async (step) => ownChanges.redo(step);
+    const emitNoteChanged = (step: string) => {
+      const payload: AgentNoteChange = {
+        mindId: MIND,
+        agent: "Claude Code",
+        kind: "changed",
+        changed: 0,
+        added: 1,
+        tables: 0,
+        step,
+      };
+      for (const listener of [...bridge.noteChangedListeners]) listener(payload);
+    };
+
+    // Agent adds a paragraph with a block id while no tab is open.
+    showTabs([]);
+    const added = ownChanges.write(MIND, (blocks) => {
+      const p = paragraph("补充记录 53：已关联当前笔记。");
+      p.setAttribute("id", "block-agent-53");
+      blocks.push([p]);
+    });
+    if (!added.step) throw new Error("Missing agent step.");
+    emitNoteChanged(added.step);
+
+    // Tab opens; User types inside the agent's paragraph.
+    showTabs(["tab-1"]);
+    const shown = await showInTab("tab-1", true);
+    await settled(shown.editor, ["Mine:", "Theirs:", "补充记录 53：已关联当前笔记。"]);
+    typeIn(shown.editor, "补充记录 53：已关联当前笔记。", " 挖泥船周一返回");
+    shown.history.stopCapturing();
+    await flushMindUpdates(MIND);
+    await settled(shown.editor, [
+      "Mine:",
+      "Theirs:",
+      "补充记录 53：已关联当前笔记。 挖泥船周一返回",
+    ]);
+
+    // Undo #1: undoes User's typing; Undo #2: core undoes agent's paragraph.
+    await undoInNote(shown.editor);
+    await settled(shown.editor, ["Mine:", "Theirs:", "补充记录 53：已关联当前笔记。"]);
+    await undoInNote(shown.editor);
+    await settled(shown.editor, ["Mine:", "Theirs:"]);
+
+    // Redo #1: core restores agent's paragraph first (LIFO); Redo #2: restores User's typing inside it.
+    await redoInNote(shown.editor);
+    await settled(shown.editor, ["Mine:", "Theirs:", "补充记录 53：已关联当前笔记。"]);
+    await redoInNote(shown.editor);
+    await settled(shown.editor, [
+      "Mine:",
+      "Theirs:",
+      "补充记录 53：已关联当前笔记。 挖泥船周一返回",
+    ]);
+  });
 });
 
 /**
