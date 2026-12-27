@@ -110,7 +110,7 @@ import type { AnswerEngine } from "../engine";
 import { type AnswerCheckInput, createAnswerCheck } from "./answerCheck";
 import { lookResult } from "./answerLook";
 import { createAskedAgain } from "./askedAgain";
-import { settleBuiltInWall } from "./builtInWall";
+import { settleBuiltInWall, settledByWall } from "./builtInWall";
 import { wallCheckText } from "./builtInWallText";
 import { inCheck } from "./checkedText";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
@@ -142,7 +142,6 @@ import { recordOutsideCheckUse } from "./outsideMark";
 import {
   type ChecksWallDeps,
   createTargetScopeRouter,
-  isWalledLine,
   outsideWallGateFor,
   outsideWallOmit,
 } from "./outsideWall";
@@ -1342,7 +1341,7 @@ export function createChecks(given: ChecksOptions) {
 
     const gate = wallGateFor(mindId);
     if (gate) settleBuiltInWall(mindCheckOptions, mindId, gate, input.allDocuments, { stretches });
-    if (gate && read.sentences.every((sentence) => isWalledLine(sentence, gate)))
+    if (gate && read.sentences.every((sentence) => settledByWall(sentence, gate)))
       return { kind: "nothing" };
     const startedAt = options.now().toISOString();
     const unread = options.unread(check.wanted, mindId);
@@ -1354,7 +1353,7 @@ export function createChecks(given: ChecksOptions) {
       const owner = input.part ? partOwner(blocks, input.part) : null;
       const judged = framedUnitsReader(framingReader(titleOf(mindId)));
       const marked = again.sentences.flatMap((sentence) => {
-        if (isWalledLine(sentence, gate)) return [];
+        if (settledByWall(sentence, gate)) return [];
         if (
           owner &&
           !(
