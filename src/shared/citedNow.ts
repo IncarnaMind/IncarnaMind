@@ -8,6 +8,9 @@ import { type CitedPlace, continuesCitation, overlapsCitation } from "./citation
 import { checkedCitation, resultFromParts } from "./claimParts";
 import { citationLocation } from "./locations";
 
+/** Whether a found Passage is offered among Citations to add together. */
+export const offersFoundCitation = (noteHeading: boolean | undefined): boolean => !noteHeading;
+
 /** A Citation's own checks that say it doesn't hold: the card replaces one, never widens it (#1620). */
 export const DOESNT_HOLD: ReadonlySet<CitationCheck> = new Set([
   "not-found",

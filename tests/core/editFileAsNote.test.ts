@@ -22,6 +22,7 @@ import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { readMind } from "../helpers/minds";
 import { NUMBERING, note, noteMark, paragraph, run, table, wordFile } from "../helpers/word";
 
 const TRIPS = "The ferry carried 412,000 passengers in 2025.";
@@ -573,7 +574,7 @@ describe("Edit as a note", () => {
     expect(await core.editFileAsNote(item)).toEqual(made);
   });
 
-  // protects=a Word file with tables, lists, notes, equations, tracked changes, comments or Chinese opens as a Note with no result lost and the file's own counts (#4956); fails_when=the check's Blocks and the Note's are paired wrongly, or a row, heading or left-out line counts otherwise in the Note
+  // protects=each result from a Word file survives in its Note, with the same counts except that the Note doesn't offer its headings for Citation (#4956); fails_when=results move or other counts change
   test("real Word files keep every result", async () => {
     const { core, checked } = await checkedFilesCore(
       SOURCE,
@@ -594,9 +595,22 @@ describe("Edit as a note", () => {
       expect(made.unplaced, path).toBe(0);
       const client = await connectToMind(core, made.mind.id);
       expect(resultsIn(client), path).toEqual(resultsIn(check));
-      expect(await countsOf(core, client, made.mind.id, folderId), path).toEqual(
-        await countsOf(core, check, check.targetId, folderId),
-      );
+      const file = await countsOf(core, check, check.targetId, folderId);
+      const fileDoc = readMind(check);
+      const outsideHeading = (at: number) => fileDoc.resolve(at).parent.type.name !== "heading";
+      const citable = file.health.citable.filter(outsideHeading);
+      expect(await countsOf(core, client, made.mind.id, folderId), path).toEqual({
+        ...file,
+        state: file.state && {
+          ...file.state,
+          canBeCited: file.state.canBeCited - file.health.citable.length + citable.length,
+        },
+        health: {
+          ...file.health,
+          noCitation: file.health.noCitation.filter(outsideHeading),
+          citable,
+        },
+      });
       results += resultsIn(check).length;
     }
     expect(results).toBeGreaterThan(100);
