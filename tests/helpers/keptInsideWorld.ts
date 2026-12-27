@@ -719,6 +719,23 @@ export class KeptInsideWorld {
       wbTextFigureNode(open),
       text("."),
     );
+    const checkedWorkbookLine = (state: "contradicted" | "unsupported") => {
+      const mark = checkMark(
+        `chk-wb-${state}-${note.key}`,
+        open,
+        `Clause ${a1.wbTextSecret}.`,
+        quoteO,
+        {
+          state,
+          says: a1.wbTextSecret,
+          unsupported: { reason: a1.wbTextSecret, quoted: citationAttrs(open, quoteO) },
+        },
+      );
+      return paragraph(text("Clause ", [mark]), wbTextFigureNode(a1), text(".", [mark]), {
+        type: CITATION_NODE,
+        attrs: citationAttrs(open, quoteO),
+      });
+    };
     const chartBlockId = randomUUID();
     const analysisCellPara = paragraph(
       text(a1.analysisNum, [
@@ -783,6 +800,8 @@ export class KeptInsideWorld {
       mixedPara,
       chipPara,
       figurePara,
+      checkedWorkbookLine("contradicted"),
+      checkedWorkbookLine("unsupported"),
       {
         type: CHART_NODE,
         attrs: {

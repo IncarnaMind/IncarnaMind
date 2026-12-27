@@ -14,6 +14,7 @@ import type { Core, Document, ExportMindOptions, RecordCiteResult } from "../../
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
 import {
+  ALL_SHARED_ID,
   ANSWER_BLOCK,
   CALCULATED_FIGURE_NODE,
   COMPARISON_TABLE_NODE,
@@ -471,6 +472,205 @@ async function setupFixture(
     wallSecret,
   };
 }
+
+test.each([
+  ["contradicted", false],
+  ["unsupported", false],
+  ["contradicted", true],
+  ["unsupported", true],
+] as const)(
+  "withholds a %s comment derived from a walled workbook text figure (row: %s)",
+  async (state, row) => {
+    const fx = await setupFixture("en");
+    const secret = "Confidential side-letter zebra";
+    const check = checkMark(
+      [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+      "walled-sentence",
+      state,
+      row ? "Clause." : `Clause ${secret}.`,
+      {
+        evidence: fx.openEvidence,
+        says: secret,
+        unsupported: {
+          reason: secret,
+          covered: secret,
+          uncovered: secret,
+          quoted: fx.openEvidence,
+        },
+        recordCites: [{ raw: secret, outcome: "not-found" }],
+      },
+    );
+    const open = checkMark(
+      [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+      "open-sentence",
+      "contradicted",
+      "Open sentence.",
+      { evidence: fx.openEvidence, says: "An open explanation remains." },
+    );
+    const figure: JSONContent = {
+      type: CALCULATED_FIGURE_NODE,
+      attrs: {
+        id: "walled-figure",
+        figure: {
+          label: "Clause",
+          formula: "",
+          inputs: [],
+          value: secret,
+          unit: { kind: "plain" },
+          approximate: false,
+          shown: secret,
+          show: { language: "en", as: null, decimals: null, scale: null },
+          literals: [],
+          engine: FORMULA_VERSION,
+          written: null,
+          workbook: {
+            cell: {
+              sheet: "Sheet",
+              ref: "C4",
+              label: "Clause",
+              formula: "",
+              value: secret,
+              input: null,
+            },
+            steps: [],
+            formulaCells: 0,
+            moreInputs: 0,
+            saved: secret,
+            savedShown: secret,
+            text: { value: secret, citation: fx.secretEvidence },
+            changes: [],
+            kept: [],
+            engine: 1,
+          },
+        },
+      },
+    };
+    const client = await connectToMind(fx.core, fx.mind.id);
+    const checked = row
+      ? {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    paragraph(
+                      text("Clause.", [check]),
+                      citationNode(fx.openDoc, "found", fx.openQuote),
+                    ),
+                  ],
+                },
+                { type: "tableCell", content: [paragraph(figure)] },
+              ],
+            },
+          ],
+        }
+      : paragraph(
+          text("Clause ", [check]),
+          figure,
+          text(".", [check]),
+          citationNode(fx.openDoc, "found", fx.openQuote),
+        );
+    writeMind(client, [checked, paragraph(text("Open sentence.", [open]))]);
+    if (row)
+      client.doc.getMap(MIND_SETTINGS_FIELD).set("verification", {
+        documentId: fx.openDoc.id,
+        documentName: fx.openDoc.name,
+        pages: {},
+        claims: null,
+        comments: true,
+      });
+    await client.settled();
+    await fx.wallSecret();
+    const word = await inspectDocx(fx.core, fx.mind.id, { commentFailedChecks: true });
+    expect(word.allText).not.toContain(secret);
+    expect(word.part("word/comments.xml")).toContain(
+      "Contradicted: An open explanation remains (“Open Report states Q3 gross margin was 18%.”, Open Report, p. 1)",
+    );
+    expect(word.part("word/comments.xml")).toContain(
+      state === "contradicted" ? "Contradicted" : "Unsupported",
+    );
+  },
+);
+
+test("withholds a checked workbook figure from a connected fix request", async () => {
+  const fx = await setupFixture("en", true);
+  const secret = "Confidential side-letter zebra";
+  const sentence = `Clause ${secret}.`;
+  const check = checkMark(
+    [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+    "walled-fix",
+    "contradicted",
+    sentence,
+    { evidence: fx.openEvidence, says: secret },
+  );
+  const figure: JSONContent = {
+    type: CALCULATED_FIGURE_NODE,
+    attrs: {
+      id: "walled-fix-figure",
+      figure: {
+        label: "Clause",
+        formula: "",
+        inputs: [],
+        value: secret,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: secret,
+        show: { language: "en", as: null, decimals: null, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+        workbook: {
+          cell: {
+            sheet: "Sheet",
+            ref: "C4",
+            label: "Clause",
+            formula: "",
+            value: secret,
+            input: null,
+          },
+          steps: [],
+          formulaCells: 0,
+          moreInputs: 0,
+          saved: secret,
+          savedShown: secret,
+          text: { value: secret, citation: fx.secretEvidence },
+          changes: [],
+          kept: [],
+          engine: 1,
+        },
+      },
+    },
+  };
+  const client = await connectToMind(fx.core, fx.mind.id);
+  writeMind(client, [paragraph(text("Clause ", [check]), figure, text(".", [check]))]);
+  await client.settled();
+  await fx.wallSecret();
+  const { pairing, launch } = await fx.core.connectAgent({
+    name: "Fixer",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  try {
+    await fx.core.askAgent({
+      pairingId: pairing.id,
+      mindId: fx.mind.id,
+      ask: {
+        kind: "fix",
+        sentences: [
+          { sentence, checkId: "walled-fix", verdict: "contradicted", quote: fx.openQuote },
+        ],
+      },
+    });
+    const request = resultText(await agent.callTool({ name: "read_request", arguments: {} }));
+    expect(request).not.toContain(secret);
+  } finally {
+    await agent.close();
+  }
+});
 
 describe.each(["en", "zh-CN"] as const)(
   "Word file and shared page wall gate (%s, #4059)",
