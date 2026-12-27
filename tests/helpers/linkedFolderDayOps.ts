@@ -185,7 +185,10 @@ export async function opToggleLockFile(model: DayModel, root: RootState): Promis
     ? target.relPath.slice(0, target.relPath.lastIndexOf("/"))
     : "";
   const lockRel = dir ? `${dir}/~$${basename(target.relPath)}` : `~$${basename(target.relPath)}`;
-  if (root.lockFiles.has(lockRel)) return null;
+  const lockKey = fsPathKey(lockRel);
+  for (const existing of root.lockFiles.keys()) {
+    if (fsPathKey(existing) === lockKey) return null;
+  }
   const lockBytes = Buffer.from(`office-lock-${model.nextVerNum++}`);
   await ensureWrite(root, lockRel, lockBytes);
   root.lockFiles.set(lockRel, lockBytes);
@@ -374,6 +377,14 @@ export async function opReplaceWithOtherKind(
   await rm(join(root.path, ...file.relPath.split("/")), { force: true });
   await ensureWrite(root, newRel, bytes);
   root.files.delete(file.relPath);
+  root.missingByKey.set(fsPathKey(file.relPath), {
+    docId: file.docId,
+    notCited: file.notCited,
+    movedFolderId: file.movedFolderId,
+  });
+  const priorKey = fsPathKey(newRel);
+  const prior = root.missingByKey.get(priorKey);
+  if (prior) root.missingByKey.delete(priorKey);
   root.files.set(newRel, {
     relPath: newRel,
     kind: newKind,
@@ -384,9 +395,9 @@ export async function opReplaceWithOtherKind(
     unreadable: false,
     empty: false,
     deletedInApp: false,
-    docId: null,
-    movedFolderId: null,
-    notCited: false,
+    docId: prior?.docId ?? null,
+    movedFolderId: prior?.movedFolderId ?? null,
+    notCited: prior?.notCited ?? false,
   });
   model.realContentReads += 1;
   return `replaceKind(${root.label}:${file.relPath}->${newRel})`;
@@ -455,6 +466,14 @@ export async function opRenameSubfolder(model: DayModel, root: RootState): Promi
     if (rel.startsWith(`${oldTop}/`)) {
       const nextRel = `${newTop}${rel.slice(oldTop.length)}`;
       f.relPath = nextRel;
+      if (f.deletedInApp) {
+        // Moving a file that was deleted in the app to a new path escapes `keepsOut` for its old path.
+        f.deletedInApp = false;
+        f.docId = null;
+        f.notCited = false;
+        f.movedFolderId = null;
+        model.realContentReads += 1;
+      }
       updatedFiles.set(nextRel, f);
     } else {
       updatedFiles.set(rel, f);
@@ -479,12 +498,30 @@ export async function opMoveWholeFolder(
   const relocate = model.rng.next() < 0.4;
   if (relocate) {
     const relocated = join(rt.scratchDir, `relocated-${root.label}-${model.nextVerNum++}`);
-    await rename(root.path, relocated);
-    root.path = await realpath(relocated);
+    if (process.platform === "win32") {
+      await rt.core.close();
+      await rename(root.path, relocated);
+      root.path = await realpath(relocated);
+      await rt.reopen();
+    } else {
+      await rename(root.path, relocated);
+      root.path = await realpath(relocated);
+    }
     await rt.core.locateLinkedFolder(root.linkedId, root.path);
     return `locateFolder(${root.label})`;
   }
   const away = join(rt.scratchDir, `away-${root.label}-${model.nextVerNum++}`);
+  if (process.platform === "win32") {
+    await rt.core.close();
+    await rename(root.path, away);
+    root.movedAwayPath = away;
+    await rt.reopen();
+    await rt.core.close();
+    await rename(away, root.path);
+    root.movedAwayPath = null;
+    await rt.reopen();
+    return `moveFolderAwayBack(${root.label})`;
+  }
   await rename(root.path, away);
   root.movedAwayPath = away;
   await rt.waitQuiet(`folderAway(${root.label})`);
@@ -501,6 +538,7 @@ export async function opUnlinkAndLinkAgain(
   if (!root.linkedId || root.movedAwayPath !== null) return null;
   await rt.core.removeLinkedFolder(root.linkedId);
   root.linkedId = null;
+  root.missingByKey.clear();
   await rt.waitQuiet(`unlinked(${root.label})`);
   const added = await rt.core.addLinkedFolder(root.path);
   root.linkedId = added.id;

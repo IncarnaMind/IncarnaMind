@@ -94,6 +94,11 @@ export interface RootState {
   files: Map<string, DiskFile>;
   /** Ignored Office lock files (`~$...`) currently sitting on disk inside this root. */
   lockFiles: Map<string, Buffer>;
+  /** Documents left `missing` at a path after `replaceKind`, keyed by `fsPathKey(relPath)`. */
+  missingByKey: Map<
+    string,
+    { docId: string | null; notCited: boolean; movedFolderId: string | null }
+  >;
 }
 
 export interface TrackedHighlight {

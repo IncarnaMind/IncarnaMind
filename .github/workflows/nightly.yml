@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside)
+        description: Which jobs to run (all, random-files, sent-files, given-files, kept-inside, linked-folders)
         type: choice
         default: all
         options:
@@ -19,12 +19,13 @@ on:
           - sent-files
           - given-files
           - kept-inside
+          - linked-folders
       first_seed:
-        description: First seed for shard 1 of sent-files, given-files and kept-inside (blank for nightly default)
+        description: First seed for shard 1 of sent-files, given-files, kept-inside and linked-folders (blank for nightly default)
         type: string
         default: ""
       count:
-        description: Seeds per shard for sent-files, given-files and kept-inside (blank for default)
+        description: Seeds per shard for sent-files, given-files, kept-inside and linked-folders (blank for default)
         type: string
         default: ""
 
@@ -461,6 +462,54 @@ jobs:
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
           INPUT_COUNT: ${{ inputs.count }}
 
+  # Seeded random days in a Linked folder with the real OS watcher on Linux, macOS and Windows.
+  # A failure names its seed: LINKED_FOLDERS="<seed>:1" runs that day again.
+  linked-folders:
+    name: Random Linked-folder days (${{ matrix.label }})
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'linked-folders' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Linux
+          - os: macos-latest
+            label: macOS
+          - os: windows-latest
+            label: Windows
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - shell: bash
+        run: |
+          COUNT="${INPUT_COUNT:-35}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            START="$INPUT_FIRST_SEED"
+          else
+            START=$((GITHUB_RUN_NUMBER * 1000 + 1))
+          fi
+          echo "Running LINKED_FOLDERS=${START}:${COUNT}"
+          LINKED_FOLDERS="${START}:${COUNT}" npx vitest run tests/core/linkedFolderDays.test.ts
+        env:
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
+
   # Whole-task user journeys (#332) on all three systems, each in one built-app run with the User's
   # own AI over MCP and a mid-run restart.
   journeys-linux:
@@ -494,7 +543,7 @@ jobs:
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, kept-inside, journeys-linux, journeys-windows, journeys-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, kept-inside, linked-folders, journeys-linux, journeys-windows, journeys-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

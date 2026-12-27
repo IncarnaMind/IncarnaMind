@@ -14,7 +14,7 @@ import { walkLinkedFolderDay } from "../helpers/linkedFolderDayWalk";
 
 watchFoldersForReal();
 
-const [FIRST = 1, COUNT = 5] = (process.env.LINKED_FOLDERS ?? "1:5").split(":").map(Number);
+const [FIRST = 1, COUNT = 3] = (process.env.LINKED_FOLDERS ?? "1:3").split(":").map(Number);
 if (!(Number.isInteger(FIRST) && Number.isInteger(COUNT) && FIRST > 0 && COUNT > 0))
   throw new Error('LINKED_FOLDERS is "<first seed>:<count>" with whole positive numbers');
 const seeds = Array.from({ length: COUNT }, (_, at) => FIRST + at);

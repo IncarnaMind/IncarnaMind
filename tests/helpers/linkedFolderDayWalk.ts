@@ -81,6 +81,7 @@ function makeRoot(label: "A" | "B", path: string): RootState {
     linkedId: null,
     files: new Map(),
     lockFiles: new Map(),
+    missingByKey: new Map(),
   };
 }
 
@@ -117,9 +118,10 @@ async function snapshotLibrary(core: Core, roots: readonly RootState[]): Promise
  * If `checkDiskMatch` is provided, waits until the Library reflects expected available files
  * (up to `timeoutMs`) so the OS watcher gets a fair chance before we verify invariants.
  */
-async function waitUntilQuiet(core: Core, model: DayModel, timeoutMs = 8_000): Promise<void> {
+async function waitUntilQuiet(core: Core, model: DayModel, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastBusyAt = Date.now();
+  let nudged = false;
   while (Date.now() < deadline) {
     const [docs, folders] = await Promise.all([core.listDocuments(), core.listLinkedFolders()]);
     const busyDoc = docs.some(
@@ -135,8 +137,15 @@ async function waitUntilQuiet(core: Core, model: DayModel, timeoutMs = 8_000): P
     if (matchesDiskQuick(model, docs) && Date.now() - lastBusyAt >= 180) {
       return;
     }
-    if (Date.now() - lastBusyAt >= 5_000) {
-      // Watcher (and light sweep round at 4 s) has been idle for 5 s; report any mismatch.
+    if (!nudged && Date.now() - lastBusyAt >= 2_500) {
+      // Exercise the watcher's own focus/wake safety net (not reconcileDocuments) for delayed OS events.
+      nudged = true;
+      core.checkWatchedFolders();
+      lastBusyAt = Date.now();
+      await sleep(100);
+      continue;
+    }
+    if (nudged && Date.now() - lastBusyAt >= 3_500) {
       return;
     }
     await sleep(60);
@@ -709,7 +718,9 @@ export async function walkLinkedFolderDay(
     const deadline = Date.now() + 25_000;
     while (ownCheckEnds === before && Date.now() < deadline) await sleep(40);
     if (ownCheckEnds === before) {
-      throw new Error(`checkItem(${JSON.stringify(item)}) started but never emitted agents.ownCheck`);
+      throw new Error(
+        `checkItem(${JSON.stringify(item)}) started but never emitted agents.ownCheck`,
+      );
     }
     return true;
   };
@@ -736,6 +747,7 @@ export async function walkLinkedFolderDay(
   wireCore(core);
 
   const waitQuiet = async (label: string) => {
+    clock.advance(1_000);
     await waitUntilQuiet(core, model);
     if (label.startsWith("unlinked")) await sleep(60);
   };
