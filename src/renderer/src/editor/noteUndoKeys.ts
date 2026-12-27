@@ -17,9 +17,14 @@ function noteMindId(editor: Editor): string | undefined {
   return mindIdOf(editor) ?? (stack ? keptHistory(stack)?.mindId : undefined);
 }
 
+const queuedUndos = new WeakSet<Undoable>();
+const queuedRedos = new WeakSet<Undoable>();
+const pendingRedos = new Map<string, number>();
+
 function noteAppChange(editor: Editor, step: "undo" | "redo"): Undoable | undefined {
   const mindId = noteMindId(editor);
   if (!mindId) return undefined;
+  const queued = step === "undo" ? queuedUndos : queuedRedos;
   const state = useUndo.getState();
   const pending =
     step === "undo"
@@ -29,42 +34,56 @@ function noteAppChange(editor: Editor, step: "undo" | "redo"): Undoable | undefi
       : state.running?.step === "undo" && state.running.change.redo
         ? state.running.change
         : undefined;
-  if (pending && noteOwnerOf(pending) === mindId) return pending;
+  if (pending && noteOwnerOf(pending) === mindId && !queued.has(pending)) return pending;
   const list = step === "undo" ? state.done : state.undone;
-  return list.findLast((change) => noteOwnerOf(change) === mindId && !state.aside.includes(change));
+  return list.findLast(
+    (change) =>
+      noteOwnerOf(change) === mindId && !state.aside.includes(change) && !queued.has(change),
+  );
 }
 
-function noteAppRunning(editor: Editor, step: "undo" | "redo"): boolean {
+function hasPendingNoteRedo(editor: Editor): boolean {
   const mindId = noteMindId(editor);
+  if (!mindId) return false;
+  if ((pendingRedos.get(mindId) ?? 0) > 0) return true;
   const { running } = useUndo.getState();
-  return mindId !== undefined && running?.step === step && noteOwnerOf(running.change) === mindId;
+  return running?.step === "redo" && noteOwnerOf(running.change) === mindId;
 }
 
 const undoEpochs = new WeakMap<Editor, number>();
 
-/**
- * Undo in a Note's text, by its keys or the Edit menu (#3115, #4166): the Note's own last step,
- * or a core-applied change belonging to this Note. Never falls through to Library or other-Note
- * changes.
- */
 export function undoInNote(editor: Editor): Promise<void> | undefined {
   undoEpochs.set(editor, (undoEpochs.get(editor) ?? 0) + 1);
   compositionEnds.get(editor)?.();
   if (editor.commands.undo()) return undefined;
   const change = noteAppChange(editor, "undo");
-  return change ? useUndo.getState().undo(change) : undefined;
+  if (!change) return undefined;
+  queuedUndos.add(change);
+  return useUndo
+    .getState()
+    .undo(change)
+    .finally(() => queuedUndos.delete(change));
 }
 
-/**
- * Redo in a Note's text, in reverse order of Undo (LIFO): a core change undone after the Note's
- * own history emptied runs first, then the Note's own Redo steps. A rapid Redo while that core
- * Redo is still in flight waits for it to settle so edits inside a restored Block aren't lost.
- */
 export function redoInNote(editor: Editor): Promise<void> | undefined {
   compositionEnds.get(editor)?.();
   const change = noteAppChange(editor, "redo");
-  if (change) return useUndo.getState().redo(change);
-  if (noteAppRunning(editor, "redo")) {
+  if (change) {
+    const mindId = noteMindId(editor);
+    queuedRedos.add(change);
+    if (mindId) pendingRedos.set(mindId, (pendingRedos.get(mindId) ?? 0) + 1);
+    return useUndo
+      .getState()
+      .redo(change)
+      .finally(() => {
+        queuedRedos.delete(change);
+        if (!mindId) return;
+        const left = (pendingRedos.get(mindId) ?? 1) - 1;
+        if (left > 0) pendingRedos.set(mindId, left);
+        else pendingRedos.delete(mindId);
+      });
+  }
+  if (hasPendingNoteRedo(editor)) {
     const epoch = undoEpochs.get(editor) ?? 0;
     return undoSettled().then(() => {
       if (!editor.isDestroyed && (undoEpochs.get(editor) ?? 0) === epoch) editor.commands.redo();

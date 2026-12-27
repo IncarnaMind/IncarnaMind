@@ -65,13 +65,14 @@ export function createOpenNoteEditor({
     tokenOwners.set(token, { mindId, window, others, timer });
   };
 
-  const orderedWindows = (): BrowserWindow[] => {
-    // A window still loading its page can't hold an open editor or answer IPC yet.
+  const orderedWindows = (keep?: (window: BrowserWindow) => boolean): BrowserWindow[] => {
+    // A window still loading its page can't hold an open editor or answer IPC yet, unless it
+    // already holds a prepared token from before a reload began.
     const live = windows().filter(
       (each) =>
         !each.isDestroyed() &&
         !each.webContents.isDestroyed() &&
-        !each.webContents.isLoadingMainFrame(),
+        (!each.webContents.isLoadingMainFrame() || keep?.(each) === true),
     );
     const focused = BrowserWindow.getFocusedWindow();
     if (!focused) return live;
@@ -135,7 +136,9 @@ export function createOpenNoteEditor({
         return "not-open";
       }
       const otherTokens = new Map(owner.others.map((each) => [each.window, each.token]));
-      const otherLive = orderedWindows().filter((window) => window !== owner.window);
+      const otherLive = orderedWindows((window) => otherTokens.has(window)).filter(
+        (window) => window !== owner.window,
+      );
       const resolveAbort = signal ? ({ signal, mode: "resolve" } as const) : undefined;
       const checks = await Promise.all(
         otherLive.map(async (window) => {

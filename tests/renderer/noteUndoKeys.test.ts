@@ -233,6 +233,61 @@ describe("Undo and Redo keys in a Note's text", () => {
     }
   });
 
+  // protects=three rapid Redo presses across two core-backed changes and one Yjs text step select each core change once (never queuing the same core change twice) and restore all three steps in LIFO order; fails_when=the third press queues the second core change again and drops the Yjs redo
+  test("rapid Redo across two core changes and one Yjs step restores all three without duplicate queuing", async () => {
+    const order: string[] = [];
+    const first = Promise.withResolvers<void>();
+    const editor = noteWith("Seed");
+    const unregister = registerMindEditor("mind-1", editor);
+    try {
+      useUndo.getState().push(
+        forNote("mind-1", {
+          said: (t) => t("aiText.markedAsMine"),
+          undo: async () => {
+            order.push("undo-B");
+          },
+          redo: async () => {
+            order.push("redo-B");
+          },
+        }),
+      );
+      useUndo.getState().push(
+        forNote("mind-1", {
+          said: (t) => t("aiText.markedAsMine"),
+          undo: async () => {
+            order.push("undo-A");
+          },
+          redo: async () => {
+            order.push("redo-A-start");
+            await first.promise;
+            order.push("redo-A-end");
+          },
+        }),
+      );
+
+      // Undo Yjs step, then core A, then core B.
+      expect(press(editor, "z")).toBe(true);
+      expect(editor.getText()).toBe("");
+      expect(press(editor, "z")).toBe(true);
+      expect(press(editor, "z")).toBe(true);
+      await vi.waitFor(() => expect(order).toEqual(["undo-A", "undo-B"]));
+
+      // Three rapid Redo presses while redo-B/redo-A are queued: must redo B, then A, then Yjs "Seed".
+      expect(press(editor, "Z", true)).toBe(true);
+      expect(press(editor, "Z", true)).toBe(true);
+      expect(press(editor, "Z", true)).toBe(true);
+      await vi.waitFor(() => expect(order).toEqual(["undo-A", "undo-B", "redo-B", "redo-A-start"]));
+      expect(editor.getText()).toBe("");
+
+      first.resolve();
+      await vi.waitFor(() => expect(editor.getText().trim()).toBe("Seed"));
+      expect(order).toEqual(["undo-A", "undo-B", "redo-B", "redo-A-start", "redo-A-end"]);
+    } finally {
+      unregister();
+      editor.destroy();
+    }
+  });
+
   // protects=an IME composition spanning longer than Yjs's 500 ms captureTimeout lands as one step in the Note's history, so one Undo removes the committed Chinese text cleanly instead of reverting to raw pinyin preedit (#4166); fails_when=Undo after committing Chinese text restores intermediate preedit characters.
   test("IME composition across pauses longer than captureTimeout undoes in one step", () => {
     const editor = noteWith("港口公布高潮时间。");

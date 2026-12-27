@@ -999,6 +999,8 @@ class Walk {
   private last: Look | null = null;
   /** The Notes each window shows. */
   private readonly shown = new Map<Page, Set<string>>();
+  /** The step number each window was last inspected at, for window-switch word sync. */
+  private readonly lookedAt = new Map<Page, number>();
   /** The step each kind of control now on the screen came up at. */
   private since = new Map<string, number>();
   private logRead = 0;
@@ -1180,6 +1182,7 @@ class Walk {
         this.judged.set(mark.id, mark.sentence);
     this.compareWords(now, step);
     this.shown.set(page, new Set(Object.keys(now.notes)));
+    this.lookedAt.set(page, this.steps.at(-1)?.n ?? 0);
     await this.compareClosed(page, now, step);
     const at = this.steps.at(-1)?.n ?? 0;
     this.since = new Map(
@@ -1699,9 +1702,26 @@ class Walk {
         win.moveTop();
         win.focus();
       });
-      // Sync words of the window we just switched back to before checking if this step changes them.
-      for (const [id, said] of Object.entries((await this.look(page)).notes))
-        this.words.set(id, said);
+      // Sync words of the window we just switched back to only if an edit/AI step ran since it was
+      // last inspected; if only read-only/window steps ran, leave the old snapshot so compareWords
+      // still catches any unexplained text loss.
+      const lastSeen = this.lookedAt.get(page) ?? 0;
+      const still: readonly Kind[] = [
+        "resize",
+        "window",
+        "shut-window",
+        "language",
+        "theme",
+        "escape",
+        "wait",
+      ];
+      const mayHaveChanged = this.steps.some(
+        (each) => each.n > lastSeen && (!still.includes(each.kind) || each.ai !== undefined),
+      );
+      if (mayHaveChanged) {
+        for (const [id, said] of Object.entries((await this.look(page)).notes))
+          this.words.set(id, said);
+      }
     }
     if (step.ai) {
       const lang = await page.evaluate(() =>

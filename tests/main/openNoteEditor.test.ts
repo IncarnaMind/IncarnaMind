@@ -590,4 +590,47 @@ describe("createOpenNoteEditor multi-window guard and timeout handling (#3839)",
     expect(loadingWin.requests).toEqual([]);
     expect(log.warn).not.toHaveBeenCalled();
   });
+
+  // protects=a secondary window that already held a prepared token and began reloading before acceptInEditor stays in the verification pass and refuses acceptance instead of being skipped; fails_when=a reloading prepared window is dropped from verification
+  it("still verifies a prepared secondary window that starts reloading before accept", async () => {
+    const { createOpenNoteEditor } = await import("../../src/main/openNoteEditor");
+    const win1 = fakeWindow((req) => {
+      if (req.kind === "prepare")
+        return { kind: "prepare", callId: req.callId, open: true, busy: false, token: "tok-1" };
+      if (req.kind === "accept") return { kind: "accept", callId: req.callId, result: "applied" };
+      return null;
+    });
+    const win2 = fakeWindow((req) => {
+      if (req.kind === "prepare")
+        return { kind: "prepare", callId: req.callId, open: true, busy: false, token: "tok-2" };
+      // Reloading window never answers verify.
+      return null;
+    });
+    focusedWindow = win1.window;
+    const editor = createOpenNoteEditor({
+      windows: () => [win1.window, win2.window],
+      trusted: () => true,
+      log,
+      prepareTimeoutMs: 40,
+    });
+
+    expect(await editor.prepareWrite("mind-reload")).toEqual({
+      open: true,
+      busy: false,
+      token: "tok-1",
+    });
+    win2.setLoading(true);
+    const outcome = await editor.acceptInEditor({
+      mindId: "mind-reload",
+      request: "req-reload",
+      token: "tok-1",
+      stateVector: new Uint8Array([0]),
+      changed: 1,
+      added: 0,
+      tables: 0,
+    });
+    expect(outcome).toBe("changed");
+    expect(win2.requests.some((req) => req.kind === "verify" && req.token === "tok-2")).toBe(true);
+    expect(win1.requests.some((req) => req.kind === "accept")).toBe(false);
+  });
 });
