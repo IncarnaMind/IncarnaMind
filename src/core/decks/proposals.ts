@@ -14,6 +14,7 @@ import { assessTextFit } from "../exports/pptxPatch/autofit";
 import { applyDeckChanges } from "../exports/pptxPatch/deckChanges";
 import type { TextFit } from "../exports/pptxPatch/shapeEdit";
 import type { DeckCorrections } from "./corrections";
+import type { DeckProposalStore } from "./proposalStore";
 import { inspectTarget } from "./proposalTargets";
 import type {
   DeckChange,
@@ -50,6 +51,7 @@ export interface DeckProposalUndoStore {
 }
 
 export interface DeckProposalDeps {
+  store?: DeckProposalStore;
   read(documentId: string): Promise<Uint8Array>;
   /**
    * Atomically writes `nextBytes` to `documentId` (checking that the file still holds `baseBytes`,
@@ -144,7 +146,18 @@ export function createDeckProposals(deps: DeckProposalDeps) {
   const pairingHistory = new Map<string, number[]>();
 
   const listFor = (documentId: string): DeckProposal[] =>
+    deps.store?.list(documentId) ??
     [...waiting.values()].filter((each) => each.documentId === documentId);
+  const get = (id: string): DeckProposal | null =>
+    deps.store ? deps.store.get(id) : (waiting.get(id) ?? null);
+  const put = (proposal: DeckProposal) => {
+    if (deps.store) deps.store.put(proposal);
+    else waiting.set(proposal.id, proposal);
+  };
+  const remove = (id: string) => {
+    if (deps.store) deps.store.remove(id, deps.now());
+    else waiting.delete(id);
+  };
 
   const notify = (documentId: string) => {
     deps.onChanged?.(documentId, listFor(documentId));
@@ -202,7 +215,7 @@ export function createDeckProposals(deps: DeckProposalDeps) {
     },
 
     get(proposalId: string): DeckProposal | null {
-      return waiting.get(proposalId) ?? null;
+      return get(proposalId);
     },
 
     /** Builds unwritten patched bytes for live on-slide preview (#149 visual #2). */
@@ -210,7 +223,7 @@ export function createDeckProposals(deps: DeckProposalDeps) {
       proposalId: string,
       fitChoice: DeckProposalFitChoice = "default",
     ): Promise<Uint8Array> {
-      const proposal = waiting.get(proposalId);
+      const proposal = get(proposalId);
       if (!proposal) {
         throw new NotFoundError({ key: "error.deck.proposalGone" });
       }
@@ -327,7 +340,7 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         fitUnchecked: items.some((each) => each.fitUnchecked === true),
         createdAt: deps.now(),
       };
-      waiting.set(proposal.id, proposal);
+      put(proposal);
       notify(proposal.documentId);
       return proposal;
     },
@@ -336,12 +349,12 @@ export function createDeckProposals(deps: DeckProposalDeps) {
       proposalId: string,
       options?: { fit?: DeckProposalFitChoice },
     ): Promise<DeckProposalAccepted> {
-      const initial = waiting.get(proposalId);
+      const initial = get(proposalId);
       if (!initial) {
         throw new NotFoundError({ key: "error.deck.proposalGone" });
       }
       return inTurn(initial.documentId, async () => {
-        const proposal = waiting.get(proposalId);
+        const proposal = get(proposalId);
         if (!proposal) {
           throw new NotFoundError({ key: "error.deck.proposalGone" });
         }
@@ -355,8 +368,6 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         // (e.g. a hand edit or another confirmed proposal on a different shape) and targeted shapes match.
         if (currentHash !== proposal.baseVersion) {
           if (!deps.isAppOwnChange?.(proposal.documentId, proposal.baseVersion, currentHash)) {
-            waiting.delete(proposal.id);
-            notify(proposal.documentId);
             throw new TranslatableError({ key: "error.deck.proposalStale" });
           }
           const { structure } = await readDeckStructure(currentBytes);
@@ -370,8 +381,6 @@ export function createDeckProposals(deps: DeckProposalDeps) {
           for (const item of proposal.items) {
             const now = inspectTarget(structure, item.change);
             if (now.fingerprint !== item.targetFingerprint) {
-              waiting.delete(proposal.id);
-              notify(proposal.documentId);
               throw new TranslatableError({ key: "error.deck.proposalStale" });
             }
           }
@@ -412,7 +421,7 @@ export function createDeckProposals(deps: DeckProposalDeps) {
         }
         undoRecord.documentId = result.documentId;
 
-        waiting.delete(proposal.id);
+        remove(proposal.id);
         notify(proposal.documentId);
         const leftFigures = await deps.corrections.wrote(currentBytes, applied.bytes);
 
@@ -432,9 +441,9 @@ export function createDeckProposals(deps: DeckProposalDeps) {
     },
 
     reject(proposalId: string): boolean {
-      const proposal = waiting.get(proposalId);
+      const proposal = get(proposalId);
       if (!proposal) return false;
-      waiting.delete(proposalId);
+      remove(proposalId);
       notify(proposal.documentId);
       return true;
     },

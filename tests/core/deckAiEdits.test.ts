@@ -811,7 +811,9 @@ describe("targeted AI edits on existing PowerPoint decks (#149 part 2)", () => {
     await expect(core.acceptDeckProposal(proposed.proposalId)).rejects.toMatchObject({
       wording: { key: "error.deck.proposalStale" },
     });
-    expect(await core.deckProposals(readRes.documentId)).toEqual([]);
+    expect((await core.deckProposals(readRes.documentId)).map((each) => each.id)).toContain(
+      proposed.proposalId,
+    );
   });
 
   // protects=M2 inline formatting (bold, hyperlinks, fields, line breaks) survives paragraph edits and untouched paragraphs stay byte-identical; fails_when=inline XML runs or fields are flattened or dropped
@@ -1554,7 +1556,8 @@ describe("targeted AI edits on existing PowerPoint decks (#149 part 2)", () => {
     await expect(core.acceptDeckProposal(prop.proposalId)).rejects.toMatchObject({
       wording: { key: "error.deck.proposalStale" },
     });
-    expect(await core.deckProposals(doc.id)).toEqual([]);
+    expect((await core.deckProposals(doc.id)).map((each) => each.id)).toContain(prop.proposalId);
+    await core.rejectDeckProposal(prop.proposalId);
     expect(sha256(new Uint8Array(await readFile(deckPath)))).toBe(sha256(externalBytes));
 
     // Re-read after the external save, propose on Slide 1, then make an app-own hand edit on Slide 2 -> Confirm succeeds!

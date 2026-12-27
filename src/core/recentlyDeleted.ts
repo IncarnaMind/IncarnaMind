@@ -179,6 +179,7 @@ function purge(
     db.run(`DELETE FROM web_pages WHERE ${byDoc} AND deleted_at IS NOT NULL`, [list]);
     db.run(`DELETE FROM web_page_pictures WHERE ${byDoc} AND deleted_at IS NOT NULL`, [list]);
     db.run(`DELETE FROM deck_version_actors WHERE ${byDoc}`, [list]);
+    db.run(`DELETE FROM deck_proposals WHERE ${byDoc}`, [list]);
   }
   if (kind === "tag") db.run(`DELETE FROM document_tags WHERE tag_id ${IN}`, [list]);
   if (kind === "folder") db.run(`DELETE FROM deleted_folder_items WHERE folder_id ${IN}`, [list]);
