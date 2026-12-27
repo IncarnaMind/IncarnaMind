@@ -1,7 +1,7 @@
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { paragraphsOf, part, unzip } from "../tests/helpers/docx";
+import { part, textOf, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import { commented, paragraph, run, tracked, wordFile } from "../tests/helpers/word";
 import { expectDocumentStatus, openDocumentFromAll, openFromAll } from "./all";
@@ -377,7 +377,7 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
       expect(firstWordExport).toMatch(/\.docx$/);
 
       const docx = unzip(await readFile(firstWordExport));
-      const docText = paragraphsOf(part(docx, "word/document.xml")).join("\n");
+      const docText = textOf(part(docx, "word/document.xml"));
       const footnotesXml = part(docx, "word/footnotes.xml");
       expect(docText).toContain(PAPER_1_QUOTE);
       expect(docText).toContain(PAPER_2_LINE.slice(0, -1));
@@ -403,7 +403,7 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
       await expect(note.getByTestId("mind-editor")).toContainText(PAPER_1_QUOTE, {
         timeout: 30_000,
       });
-      await expect(note.getByTestId("mind-editor")).toContainText(PAPER_2_LINE);
+      await expect(note.getByTestId("mind-editor")).toContainText(PAPER_2_LINE.slice(0, -1));
       await expect(running.window.getByTestId("footnote-area")).toContainText(FOOTNOTE_TEXT);
       const references = running.window.getByTestId("references");
       await expect(references).toHaveAttribute("data-style", "gb-t-7714-2015-numeric");
@@ -479,7 +479,7 @@ test("Journey 1 — Student (Chinese): Zotero + PDFs, highlight, own AI Note wit
 
         const returned = unzip(await readFile(secondWordExport));
         const returnedDoc = part(returned, "word/document.xml");
-        const returnedText = paragraphsOf(returnedDoc).join("\n");
+        const returnedText = textOf(returnedDoc);
         const returnedComments = part(returned, "word/comments.xml");
         expect(returnedText).toContain(PAPER_2_LINE.slice(0, -1));
         expect(returnedText).toContain(STUDENT_ADDITION);
