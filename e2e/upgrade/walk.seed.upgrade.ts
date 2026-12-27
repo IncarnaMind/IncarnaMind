@@ -369,9 +369,9 @@ async function seedRichProfile(
           description: "",
           keepInside: true,
         });
-        const guide = docs.find((d) => d.name.includes("Harbour guide"));
-        const notice = docs.find((d) => d.name.includes("Harbour notice"));
-        const oldMemo = docs.find((d) => d.name.includes("Old memo"));
+        const guide = docs.find((d) => d.path.endsWith("Harbour guide.pdf"));
+        const notice = docs.find((d) => d.path.endsWith("Harbour notice.html"));
+        const oldMemo = docs.find((d) => d.path.endsWith("Old memo.md"));
         if (guide) await core.assignDocumentGroup(guide.id, project.id);
         if (notice) await core.assignDocumentGroup(notice.id, privateFolder.id);
         const privateNote = await core.createMind({
@@ -380,7 +380,7 @@ async function seedRichProfile(
         });
         await core.closeMind(privateNote.id);
 
-        const costsDoc = docs.find((d) => d.name.includes("Costs.md"));
+        const costsDoc = docs.find((d) => d.path.endsWith("Costs.md"));
         if (costsDoc) {
           await core.createAnnotation({
             documentId: costsDoc.id,
