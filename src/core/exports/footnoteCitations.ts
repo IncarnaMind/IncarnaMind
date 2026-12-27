@@ -154,12 +154,12 @@ export function footnoteCitationFrame(
   end: number,
   language: Language | undefined,
   around?: SurroundingText,
-): { before: string; open: string; close: string; separator: string; enclosed: boolean } {
+): { before: string; open: string; close: string; separator: string } {
   const parens = footnoteParens(language);
   const prev = inlineTextBefore(content, start, around);
   const next = inlineTextAfter(content, end - 1, around);
   if (alreadyEnclosedInParens(prev, next)) {
-    return { before: "", open: "", close: "", separator: parens.separator, enclosed: true };
+    return { before: "", open: "", close: "", separator: parens.separator };
   }
   const space =
     parens.spaceBefore && needsSpaceBeforeInlineCite(prev, parens.open, false) ? " " : "";
@@ -168,7 +168,6 @@ export function footnoteCitationFrame(
     open: parens.open,
     close: parens.close,
     separator: parens.separator,
-    enclosed: true,
   };
 }
 
@@ -203,7 +202,7 @@ export function noteCiteHtml(
 ): string {
   if (item.note) {
     const frame = footnoteCitationFrame(content, index, index + 1, language);
-    const runs = frame.enclosed ? stripNoteEndPeriod(item.runs) : item.runs;
+    const runs = stripNoteEndPeriod(item.runs);
     const text = renderRuns(runs) + (item.unverified ? unverified : "");
     return `${frame.before}${escapeText(frame.open)}${text}${escapeText(frame.close)}`;
   }

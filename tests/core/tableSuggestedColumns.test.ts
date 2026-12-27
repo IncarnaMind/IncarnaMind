@@ -1471,4 +1471,134 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
       }
     },
   );
+
+  test.each(["native", "imported"] as const)(
+    "Undo of a deleted row beside an open suggested column aligns Note and Word (%s)",
+    async (origin) => {
+      const fourRows = [...QUAYS, ["West", "650"]];
+      const cellTexts = (row: JSONContent) =>
+        (row.content ?? []).map((cell) =>
+          (cell.content ?? [])
+            .flatMap((p) => (p.content ?? []).map((each) => each.text ?? ""))
+            .join(""),
+        );
+
+      for (const mode of ["end", "middle"] as const) {
+        const ctx =
+          origin === "native" ? await openNativeNote(fourRows) : await openWordNote(fourRows);
+        try {
+          // 1. User deletes the last row ("West", "650").
+          editMind(ctx.client, (blocks) =>
+            blocks.map((block) =>
+              block.type === "table"
+                ? { ...block, content: (block.content ?? []).slice(0, -1) }
+                : block,
+            ),
+          );
+          await ctx.client.settled();
+
+          // 2. AI suggests adding a 3rd column (either at the end or in the middle).
+          suggest(ctx.client, [
+            { kind: "rewrite", at: 0, text: mode === "end" ? WITH_DEPTH : WITH_MIDDLE_DEPTH },
+          ]);
+          await ctx.client.settled();
+
+          // 3. User presses Undo: "West" / "650" returns aligned with the suggested column.
+          ctx.undo.undo();
+          await ctx.client.settled();
+
+          const afterUndo = firstTableOf(ctx.client);
+          expect(noteTableWidths(afterUndo), `${mode} Note widths after Undo`).toEqual([
+            3, 3, 3, 3,
+          ]);
+          const restoredRow = afterUndo.content?.[3];
+          expect(restoredRow && cellTexts(restoredRow), `${mode} restored row words`).toEqual(
+            mode === "end" ? ["West", "650", ""] : ["West", "", "650"],
+          );
+          const insertedIndex = mode === "end" ? 2 : 1;
+          expect(restoredRow?.content?.[insertedIndex]?.attrs?.[PROPOSAL_ATTRIBUTE]?.kind).toBe(
+            "insert",
+          );
+
+          // 4. Exports are uniform in clean copy and in Word (accepted, rejected, user kept).
+          const { cleanXml, trackedXml } = await exportAll(ctx.core, ctx.id);
+          expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2, 2]);
+          expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3, 3]);
+          expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2, 2]);
+          expect(
+            wordTableView(trackedXml, (author) => (author === USER ? "accept" : "reject")).widths,
+          ).toEqual([2, 2, 2, 2]);
+          expect(wordTableView(trackedXml, () => "accept").rows[3]).toEqual(
+            mode === "end" ? ["West", "650", ""] : ["West", "", "650"],
+          );
+
+          // 5. Accept in Note keeps uniform [3, 3, 3, 3] and restored row's exact words.
+          await resolveChanges(ctx.client, "accept");
+          const afterAccept = firstTableOf(ctx.client);
+          expect(noteTableWidths(afterAccept), `${mode} Note widths after Accept`).toEqual([
+            3, 3, 3, 3,
+          ]);
+          expect(
+            afterAccept.content?.[3] && cellTexts(afterAccept.content[3]),
+            `${mode} restored row after Accept`,
+          ).toEqual(mode === "end" ? ["West", "650", ""] : ["West", "", "650"]);
+
+          // 6. Undo Accept, then Reject in Note gives uniform [2, 2, 2, 2] with exact words.
+          ctx.undo.undo();
+          await ctx.client.settled();
+          await resolveChanges(ctx.client, "reject");
+          const afterReject = firstTableOf(ctx.client);
+          expect(noteTableWidths(afterReject), `${mode} Note widths after Reject`).toEqual([
+            2, 2, 2, 2,
+          ]);
+          expect(
+            afterReject.content?.[3] && cellTexts(afterReject.content[3]),
+            `${mode} restored row after Reject`,
+          ).toEqual(["West", "650"]);
+        } finally {
+          ctx.core.close();
+        }
+      }
+
+      // 7. Undo -> Redo -> Reject column -> Undo brings the row back without an orphaned cell.
+      const ctx =
+        origin === "native" ? await openNativeNote(fourRows) : await openWordNote(fourRows);
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? { ...block, content: (block.content ?? []).slice(0, -1) }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const request = suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_DEPTH }]);
+        await ctx.client.settled();
+        ctx.undo.undo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client)), "step 7 after undo").toEqual([
+          3, 3, 3, 3,
+        ]);
+        ctx.undo.redo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client)), "step 7 after redo").toEqual([3, 3, 3]);
+        ctx.client.doc.transact(
+          () => resolveProposals(ctx.client.blocks, (ref) => ref.request === request, "reject"),
+          "agent",
+        );
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client)), "step 7 after reject").toEqual([2, 2, 2]);
+        ctx.undo.undo();
+        await ctx.client.settled();
+        const afterSecondUndo = firstTableOf(ctx.client);
+        expect(noteTableWidths(afterSecondUndo), "step 7 after second undo").toEqual([2, 2, 2, 2]);
+        expect(afterSecondUndo.content?.[3] && cellTexts(afterSecondUndo.content[3])).toEqual([
+          "West",
+          "650",
+        ]);
+      } finally {
+        ctx.core.close();
+      }
+    },
+  );
 });

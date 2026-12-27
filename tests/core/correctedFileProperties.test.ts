@@ -5,7 +5,7 @@ import { applyShapeEdits } from "../../src/core/exports/pptxPatch/edits";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { checkWellFormed, unzip } from "../helpers/docx";
 import { fileProperties, readFileProperties } from "../helpers/fileProperties";
-import { editMind } from "../helpers/minds";
+import { editMind, resolveChanges } from "../helpers/minds";
 import { para, pptxOf, sp, txBody } from "../helpers/pptx";
 import { field, paragraph, run, STYLES, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
@@ -162,6 +162,73 @@ describe.each(Object.entries(WORDS))("a corrected file's own properties, %s", (_
     const { files, header } = await exported(report(words), null);
     expect(readFileProperties(files)).toMatchObject({ title: words.title, picture: true });
     expect(header).toContain(words.heading);
+  });
+
+  test("properties follow a title or heading whose tracked change came from an earlier export", async () => {
+    // First export with tracked changes: docProps still holds the pre-change title and heading.
+    const first = startCore(await createTempDataFolder());
+    let trackedBytes: Buffer;
+    try {
+      const { mindId, client } = await importWordBytes(
+        first,
+        await createTempDataFolder(),
+        report(words),
+        { name: "Report.docx", origin: "own" },
+      );
+      editMind(client, (blocks) => blocks.map(corrected));
+      await client.settled();
+      trackedBytes = Buffer.from(
+        (await first.exportMind(mindId, { format: "docx", trackChanges: true })).data,
+      );
+    } finally {
+      first.close();
+    }
+
+    // Re-import and delete the title and heading: both core.xml and app.xml must clear them.
+    const deleted = await exported(trackedBytes, (blocks) =>
+      blocks.filter(
+        (each) => !JSON.stringify(each).includes("4.2") && !JSON.stringify(each).includes("4.8"),
+      ),
+    );
+    expect(readFileProperties(deleted.files)).toEqual({
+      title: "",
+      titles: ["", "", words.kept.replace("&", "&amp;")],
+      picture: false,
+    });
+
+    // Re-import and accept the tracked changes: properties update to the accepted wording.
+    const acceptedCore = startCore(await createTempDataFolder());
+    try {
+      const { mindId, client } = await importWordBytes(
+        acceptedCore,
+        await createTempDataFolder(),
+        trackedBytes,
+        { name: "Report.docx", origin: "own" },
+      );
+      await resolveChanges(client, "accept");
+      const files = unzip((await acceptedCore.exportMind(mindId, { format: "docx" })).data);
+      expect(readFileProperties(files)).toEqual({
+        title: words.titleNow,
+        titles: [words.titleNow, words.headingNow, words.kept.replace("&", "&amp;")],
+        picture: false,
+      });
+    } finally {
+      acceptedCore.close();
+    }
+
+    // Re-import and edit only the body while tracked title/heading still wait: properties stay.
+    const untouched = await exported(trackedBytes, (blocks) =>
+      blocks.map((each) =>
+        JSON.stringify(each).includes(words.body)
+          ? { ...each, content: [{ type: "text", text: `${words.body} Revised.` }] }
+          : each,
+      ),
+    );
+    expect(readFileProperties(untouched.files)).toEqual({
+      title: words.title,
+      titles: [words.title, words.heading, words.kept.replace("&", "&amp;")],
+      picture: false,
+    });
   });
 
   test("a deck's title, slide titles and picture follow the correction", async () => {
