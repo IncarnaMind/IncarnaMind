@@ -355,6 +355,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   /** Every paragraph's text now, read once, so what reads it twice sees the same tokens. */
   const tokens = new Map<NodeJSON, Token[]>();
   const order: Written[] = [];
+  const editedNotes = prepareEditedNotes(doc, yOf, specialOf, textOf, reading);
   const readPatchBlock = (element: Y.XmlElement | undefined): Block[] =>
     element
       ? replaceWalledChartsFor(
@@ -378,9 +379,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
           ),
         };
         tokens.set(counterpart.node, each.tokens ?? []);
-        if (counterpart.key !== null && !edited(counterpart.node)) continue;
-        written.set(counterpart.node, each);
-        order.push(each);
+        const include = counterpart.key === null || edited(counterpart.node);
+        if (include) written.set(counterpart.node, each);
+        editedNotes.addTo(order, each, include);
       } else if (counterpart.kind === "table" && counterpart.key !== null) {
         for (const row of counterpart.node.content ?? []) {
           const cells = (row.content ?? []).flatMap((cell) =>
@@ -400,7 +401,6 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     }
   };
   visit(counterpartsOf(current, currentKey, reading));
-  const editedNotes = prepareEditedNotes(current, order, doc, yOf, specialOf, textOf, reading);
   const bibliography = await styleWritten(order, {
     style: input.style,
     bibliography: input.bibliography,
@@ -411,6 +411,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     unverified: input.labels.unverified,
     figures: figureWriting,
   });
+  editedNotes.finish();
   for (const each of order) {
     if (each.blocks) {
       each.blocks = await input.withPictures(withholdWalledTextFigures(each.blocks, figureWriting));
