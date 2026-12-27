@@ -81,6 +81,10 @@ try {
   ]) {
     cpSync(join(nowDir, "e2e", "stress", file), join(beforeDir, "e2e", "stress", file));
   }
+  cpSync(
+    join(nowDir, "tests", "helpers", "fakeCalendars.ts"),
+    join(beforeDir, "tests", "helpers", "fakeCalendars.ts"),
+  );
 
   run("npx", ["--no-install", "electron-vite", "build", "--mode", "test"], beforeDir);
   run("npx", ["--no-install", "electron-vite", "build", "--mode", "test"], nowDir);
