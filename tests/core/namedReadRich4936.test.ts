@@ -19,7 +19,7 @@ import {
   PICTURE_NODE,
   WORD_ATOM_NODE,
 } from "../../src/core/api";
-import { PICTURE_IN_NOTE } from "../../src/core/exports/markdownPictures";
+import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../../src/core/exports/markdownPictures";
 import { resolveOwnAiPrompt } from "../../src/core/ownAiPrompt";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { FORMULA_VERSION } from "../../src/shared/formula";
@@ -721,8 +721,39 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
       const read = structured<{ markdown: string; version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
       );
+      expect(PICTURE_IN_NOTE).toBe("picture-in-note");
       expect(read.markdown).toContain(`![Harbour map](${PICTURE_IN_NOTE})`);
       expect(read.markdown).toContain("Floating diagram");
+
+      // Legacy picture stand-in from before the update is still accepted for an existing picture
+      // and keeps the exact same inline image node without inserting literal stand-in text.
+      const legacyProposed = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [
+              {
+                paragraph: "¶1",
+                text: `Legacy inline ![Harbour map](${LEGACY_PICTURE_IN_NOTE}) after inline.`,
+              },
+            ],
+          },
+        }),
+      );
+      expect(["applied", "waiting"]).toContain(legacyProposed.status);
+    });
+    await client.settled();
+    expect(imageNodes()).toEqual([inlineNodeBefore, floatingNodeBefore]);
+    expect(client.blocks.get(0)?.toString() ?? "").not.toContain(LEGACY_PICTURE_IN_NOTE);
+    client.doc.transact(() => decideProposals(client.blocks, () => true, "reject"));
+    await client.settled();
+
+    await world.runTool(mindId, async (agent) => {
+      const read = structured<{ markdown: string; version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
 
       // 1. Extra picture, changed alt, or changed src is refused by holdsVisual.
       const extraPic = asToolResult(
@@ -1092,7 +1123,7 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
       const chartNum = /^¶(\d+)/.exec(chartBlock ?? "")?.[1];
       expect(chartNum).toBeDefined();
 
-      // Rewriting a standalone chart's ¶N is refused with the visualKept wording.
+      // Rewriting a standalone chart's ¶N gets its own clear refusal (not "noTable").
       const refused = asToolResult(
         await agent.callTool({
           name: "propose_changes",
@@ -1105,7 +1136,10 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
       );
       expect(refused.isError).toBe(true);
       const refusalText = refused.content?.[0]?.text ?? "";
-      expect(refusalText).toContain(`¶${chartNum} is kept as it is.`);
+      expect(refusalText).toContain(`¶${chartNum} holds its own figures`);
+      expect(refusalText).toContain("remove: true");
+      expect(refusalText).toContain(`¶${chartNum}+`);
+      expect(refusalText).not.toContain("goes right under the table of the figures it draws");
 
       // Editing a comparison table cell by its ¶N succeeds and keeps headers and row names.
       const edited = structured<{ status: string }>(
@@ -1120,12 +1154,32 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
       );
       expect(edited.status).toBe("applied");
 
-      const after = structured<{ markdown: string }>(
+      const after = structured<{ markdown: string; version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
       );
       expect(after.markdown).toContain("| Document | Revenue | Risks |");
       expect(after.markdown).toContain("Minimal risk.");
       expect(after.markdown).toContain('"title":"Quarterly Output"');
+
+      // Taking out the standalone chart and adding a table + new chart in one call works.
+      const replaced = structured<{ status: string; refused?: unknown[] }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: after.version,
+            changes: [
+              { paragraph: `¶${chartNum}`, remove: true },
+              {
+                paragraph: `¶${chartNum}+`,
+                text: '| Item | Count |\n| --- | ---: |\n| Signs | 5,200 |\n| Posts | 1,000 |\n\n```chart\n{"kind":"bar","title":"Updated Output"}\n```',
+              },
+            ],
+          },
+        }),
+      );
+      expect(["applied", "waiting"]).toContain(replaced.status);
+      expect(replaced.refused ?? []).toHaveLength(0);
     });
 
     // A chart drawn from a walled Analysis table is withheld whole in named reads (no title or
@@ -1214,8 +1268,66 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
         }),
       );
       expect(refused.isError).toBe(true);
-      expect(refused.content?.[0]?.text ?? "").not.toContain("Secret Merger Breakdown");
-      expect(refused.content?.[0]?.text ?? "").toContain(`${chartMatch?.[1]} is kept as it is.`);
+      const walledText = refused.content?.[0]?.text ?? "";
+      expect(walledText).toBe(`${chartMatch?.[1]} can’t be changed here.`);
+      expect(walledText).not.toContain("Secret Merger Breakdown");
+      expect(walledText).not.toContain("Merger fee");
+      expect(walledText).not.toContain("999");
+      expect(walledText).not.toContain("remove: true");
+    });
+
+    // Chinese refusal wordings for both standalone and walled charts.
+    const zhWorld = await createWorld("zh-CN");
+    cleanups.push(async () => zhWorld.core.close());
+    const { mind: zhStandalone } = await zhWorld.writeNote("中文图表", [
+      standaloneChart(zhWorld.secret, zhWorld.open),
+    ]);
+    await zhWorld.runTool(zhStandalone.id, async (agent) => {
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: zhStandalone.id, named: true },
+        }),
+      );
+      const refused = asToolResult(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: zhStandalone.id,
+            version: read.version,
+            changes: [{ paragraph: "¶1", text: "改写图表。" }],
+          },
+        }),
+      );
+      expect(refused.isError).toBe(true);
+      const zhText = refused.content?.[0]?.text ?? "";
+      expect(zhText).toContain("¶1 是自带数据的图表，无法直接改写。");
+      expect(zhText).toContain("remove: true");
+      expect(zhText).toContain("¶1+");
+    });
+    await zhWorld.wallSecret();
+    await zhWorld.runTool(zhStandalone.id, async (agent) => {
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: zhStandalone.id, named: true },
+        }),
+      );
+      const refused = asToolResult(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: zhStandalone.id,
+            version: read.version,
+            changes: [{ paragraph: "¶1", text: "改写受限图表。" }],
+          },
+        }),
+      );
+      expect(refused.isError).toBe(true);
+      const zhWalledText = refused.content?.[0]?.text ?? "";
+      expect(zhWalledText).toBe("¶1 无法在此修改。");
+      expect(zhWalledText).not.toContain("Quarterly Output");
+      expect(zhWalledText).not.toContain("987,654");
     });
   });
 
@@ -1521,6 +1633,6 @@ describe("AI edits preserve chips, pictures, comparison cells, and refuse chart 
     expect(rich500.text).toBe(richExpected);
     expect(plain500.text.length).toBe(39_782);
     expect(richBefore.length).toBe(39_269);
-    expect(rich500.text.length).toBe(39_586);
+    expect(rich500.text.length).toBe(39_528);
   });
 });

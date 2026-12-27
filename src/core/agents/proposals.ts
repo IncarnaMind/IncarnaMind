@@ -1461,6 +1461,8 @@ export class ChangeRefused extends Error {
       | "agents.propose.emptyTab"
       | "agents.propose.checklist"
       | "agents.propose.visualKept"
+      | "agents.propose.chartOwnFigures"
+      | "agents.propose.chartKeptInside"
       | "agents.propose.tableTwice"
       | "agents.propose.tableAndText"
       | "agents.propose.tableWords"
@@ -2529,12 +2531,10 @@ function writeChanges(
     if (change.kind === "rewrite" && element.nodeName === CHART_NODE) {
       const check = isStandaloneOrWalledChart(element, options.wallWriting);
       if (check.standalone) {
-        throw new ChangeRefused("agents.propose.visualKept", paragraph.name, {
-          kind: "chart",
-          item: "chart",
-          name: check.title,
-          why: "noTable",
-        });
+        throw new ChangeRefused(
+          check.walled ? "agents.propose.chartKeptInside" : "agents.propose.chartOwnFigures",
+          paragraph.name,
+        );
       }
     }
     if (paragraph.visual || paragraph.whole || paragraph.table) {

@@ -29,10 +29,13 @@ export function pictureFile(
 }
 
 /**
- * Where a picture kept in the Note's data stands, for an outside agent: not its data, which it
- * read as a link cut short, and in words it doesn't take for a broken placeholder (#3465).
+ * Where a picture kept in the Note's data stands, for an outside agent: a short token that keeps
+ * models from thinking the picture's bytes are missing (#3465, #4936).
  */
-export const PICTURE_IN_NOTE = "shown in the Note; its data is left out here";
+export const PICTURE_IN_NOTE = "picture-in-note";
+
+/** Former `PICTURE_IN_NOTE` value still accepted when editing a Note read before an update (#4936). */
+export const LEGACY_PICTURE_IN_NOTE = "shown in the Note; its data is left out here";
 
 /**
  * The picture files a Markdown export writes beside it, by the names it writes, each once

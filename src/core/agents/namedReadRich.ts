@@ -21,9 +21,9 @@ import {
   DOCUMENT_CHIP_NODE,
   WORD_ATOM_NODE,
 } from "../api";
-import { sourceTableWalledFolder } from "../checkRecord/analysisWall";
 import type { WallGate } from "../checkRecord/wallGate";
 import {
+  isChartBehindWall,
   type WallWording,
   withheldChipText,
   withheldComparisonRowName,
@@ -186,18 +186,18 @@ const rootFragment = (element: Y.XmlElement): Y.XmlFragment | null => {
   return null;
 };
 
-/** Whether a chart Block is standalone (no source table in the Note) or drawn from a walled table. */
+/** Whether a chart Block is standalone (no source table in the Note) or behind a Folder wall. */
 export function isStandaloneOrWalledChart(
   element: Y.XmlElement,
   wallWriting?: AgentWallContext | null,
-): { standalone: boolean; walled: boolean; title: string } {
-  if (element.nodeName !== CHART_NODE) return { standalone: false, walled: false, title: "" };
+): { standalone: boolean; walled: boolean } {
+  if (element.nodeName !== CHART_NODE) return { standalone: false, walled: false };
   const chart = readChart(element.getAttributes() as Record<string, unknown>);
   const fragment = rootFragment(element);
   const walled =
-    wallWriting != null && sourceTableWalledFolder(chart, wallWriting.gate, fragment) !== null;
+    wallWriting != null && isChartBehindWall(chart, wallWriting.gate, element.doc, fragment);
   const standalone = walled || !tableInMind(element, chart.source);
-  return { standalone, walled, title: walled ? "" : chart.title };
+  return { standalone, walled };
 }
 
 /**

@@ -9,6 +9,7 @@ import { INLINE_CODE_MARK } from "../../shared/aiText";
 import { plainSpaces } from "../../shared/plainSpaces";
 import { emphasisOf, withoutEmphasisEscapes } from "../answers/markdown";
 import { agentImageMarkdown } from "../exports/markdown";
+import { LEGACY_PICTURE_IN_NOTE, PICTURE_IN_NOTE } from "../exports/markdownPictures";
 import { readImage } from "../mindText";
 import { diffSteps } from "../proposals/diff";
 import { holdPictures } from "./pictures";
@@ -36,6 +37,26 @@ export interface DiffHunk {
 }
 
 const CHART_FENCE_LINE = /^ {0,3}(?:`{3,}|~{3,})[ \t]*chart\b/m;
+
+const legacyPictureOf = (raw: string): string | null =>
+  raw.endsWith(`(${PICTURE_IN_NOTE})`)
+    ? `${raw.slice(0, -(PICTURE_IN_NOTE.length + 1))}${LEGACY_PICTURE_IN_NOTE})`
+    : null;
+
+const hasSubsequence = (haystack: readonly string[], needle: readonly string[]): boolean => {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let i = 0; i <= haystack.length - needle.length; i++) {
+    let ok = true;
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+};
 
 /** Builds a `NodeKey` for an inline chip/picture node if `inlineText` renders it; else empty fallback. */
 export function inlineNodeKey(
@@ -80,7 +101,10 @@ export function hasExtraInlineVisual(
     while (cursor < existing.length) {
       const candidate = existing[cursor];
       cursor += 1;
-      if (candidate === picture.raw) {
+      if (
+        candidate !== undefined &&
+        (candidate === picture.raw || legacyPictureOf(candidate) === picture.raw)
+      ) {
         matched = true;
         break;
       }
@@ -103,6 +127,9 @@ export function alignInlineNodes<T extends InlineNewToken>(
 ): T[] {
   if (!oldTokens.some((token) => token.inlineShown !== undefined)) return [...written];
 
+  const newKeys = written.map((token) =>
+    token.text !== undefined ? plainSpaces(stripJoiner(token.text)) : token.key,
+  );
   const expandedKeys: string[] = [];
   const spans: { oldIndex: number; start: number; end: number }[] = [];
   for (let i = 0; i < oldTokens.length; i++) {
@@ -112,7 +139,12 @@ export function alignInlineNodes<T extends InlineNewToken>(
       expandedKeys.push(token.key);
       continue;
     }
-    const plain = emphasisOf(token.inlineShown)?.plain ?? withoutEmphasisEscapes(token.inlineShown);
+    const legacy = legacyPictureOf(token.inlineShown);
+    const shown =
+      legacy !== null && hasSubsequence(newKeys, tokenize(legacy).map(plainSpaces))
+        ? legacy
+        : token.inlineShown;
+    const plain = emphasisOf(shown)?.plain ?? withoutEmphasisEscapes(shown);
     const words = tokenize(plain);
     if (words.length === 0) {
       expandedKeys.push(token.key);
@@ -124,9 +156,6 @@ export function alignInlineNodes<T extends InlineNewToken>(
   }
   if (spans.length === 0) return [...written];
 
-  const newKeys = written.map((token) =>
-    token.text !== undefined ? plainSpaces(stripJoiner(token.text)) : token.key,
-  );
   const steps = diffSteps(expandedKeys, newKeys);
 
   // Map each matched expandedOld index to its matched written index.
