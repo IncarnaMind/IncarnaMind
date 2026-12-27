@@ -48,6 +48,7 @@ import type { matchingOf } from "../citations";
 import type { AnswerEngine } from "../engine";
 import type { TurnCheck } from "../turnChecks";
 import { endedAs, rowsOf, workingOf } from "./analysisWorking";
+import { citedBehindWall, withoutWalledCitation } from "./checkCitations";
 import { createCheckResults, uniqueCitations } from "./checkResults";
 import {
   citedOutsideScope,
@@ -215,6 +216,10 @@ export function createClaimCheck(deps: ClaimCheckDependencies) {
     if (result.retryRefusal && !request.signal.aborted) {
       result = await judged(deps, request);
     }
+    const hidden = request.cited
+      ?.map((c) => citedBehindWall(deps, c, request.scope))
+      .find((id) => id !== null);
+    result = withoutWalledCitation(result, hidden ? (deps.walledFolderName(hidden) ?? "") : null);
     const explained = await explainedIn(result, {
       language: deps.language(),
       model: request.model,
@@ -242,6 +247,12 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       versions: [],
       excluded: [],
     };
+  if (request.cited) {
+    request = {
+      ...request,
+      cited: request.cited.filter((citation) => !citedBehindWall(deps, citation, request.scope)),
+    };
+  }
   const calculates = model.support === "tools" && checkCalculates(model.capabilities);
   const sends = (kind: DataKind) => request.sends === undefined || request.sends.includes(kind);
   // A figure over a data file's rows is worked out again where the model can run code, the User

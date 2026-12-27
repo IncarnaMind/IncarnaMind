@@ -276,8 +276,18 @@ function installLook(strings: [string, string, string][]): void {
   const scrollsUnder = (element: Element, over: Element) => {
     for (let up = element.parentElement; up && !up.contains(over); up = up.parentElement)
       if (/auto|scroll/.test(getComputedStyle(up).overflowY)) return true;
-    for (let up: Element | null = over; up && !up.contains(element); up = up.parentElement)
-      if (getComputedStyle(up).position === "sticky") return true;
+    let fixedOver = false;
+    for (let up: Element | null = over; up && !up.contains(element); up = up.parentElement) {
+      const pos = getComputedStyle(up).position;
+      if (pos === "sticky") return true;
+      if (pos === "fixed") fixedOver = true;
+    }
+    if (fixedOver) {
+      for (let up = element.parentElement; up; up = up.parentElement) {
+        if (/auto|scroll/.test(getComputedStyle(up).overflowY) && up.scrollHeight > up.clientHeight)
+          return true;
+      }
+    }
     return false;
   };
   const seen = (element: Element) =>
@@ -1192,6 +1202,8 @@ class Walk {
           line.includes("agents.ownAiConversation.ended problem=read-only") &&
           this.pressed.has("agent-propose input")
         ) &&
+        // The AI tried to overwrite words the User typed in the Note, so the app kept the User's words.
+        !line.includes("agents.ownAiConversation.ended problem=kept-yours") &&
         // The call's floating panel asks for something just as it goes with the call.
         !(line.includes("Refused a call from an unknown page") && this.lately(/-stop\b/)) &&
         !(

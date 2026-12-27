@@ -15,7 +15,7 @@ import type {
   LibraryListName,
 } from "../../api";
 import type { CitationSource } from "../../documents";
-import { type EvidenceScope, NOT_READ } from "../../documents/evidence";
+import { NOT_READ } from "../../documents/evidence";
 import { notReadSummary } from "../../documents/notRead";
 import type { WindowedPassage } from "../../documents/search";
 import { isLibraryList, type LibraryLists, libraryVersion } from "../../library/lists";
@@ -23,10 +23,13 @@ import { answerLanguage, givenList } from "../calculations";
 import { type AnswerDocuments, createCitationSession, documentNamedAmong } from "../citations";
 import type { AnswerTools } from "../engine";
 import { createPlainCalculator } from "../plainCalculator";
+import { citedBehindWall, citedSources } from "./checkCitations";
 import type { CheckResults } from "./checkResults";
 import type { CheckedCitation, ClaimCheckDependencies, ClaimCheckRequest } from "./claimCheck";
 import { documentStart } from "./documentStart";
 import { CHECK_TAGS, citeReply, WHOLE_CLAIM_RULE } from "./prompt";
+
+export { citedBehindWall, citedSources, visibleCitations } from "./checkCitations";
 
 /**
  * A check reads only what a Document's words say: no date beside its Passages. The one Answers see
@@ -46,24 +49,6 @@ export const checkSession = (
     defuses: CHECK_TAGS,
     ...(thisCall && { thisCall }),
   });
-
-export function citedSources(
-  cited: readonly CheckedCitation[],
-  scope: EvidenceScope,
-  documents: ClaimCheckDependencies["documents"],
-): CitationSource[] {
-  const found = new Map<string, CitationSource>();
-  for (const { passageId } of cited) {
-    const source = passageId ? documents.citationSource(passageId) : null;
-    if (!source || source.documentDeleted || source.notCited) continue;
-    if (scope.excluded.has(source.documentId)) continue;
-    // A file an agent cited by path is evidence for the sentence that cites it, wherever it is (#3509).
-    const inScope = scope.documentIds === null || scope.documentIds.includes(source.documentId);
-    if (!inScope && source.citedBy === null) continue;
-    found.set(source.passageId, source);
-  }
-  return [...found.values()];
-}
 
 /**
  * The Library's lists a sentence's check may count (#2525): for an outside agent's check, only the
@@ -127,13 +112,8 @@ export function keptInside(
 ): ClaimCheckResult | null {
   const { scope } = request;
   const outsideCited = (request.cited ?? []).flatMap((citation) => {
-    const source = citation.passageId ? deps.documents.citationSource(citation.passageId) : null;
-    if (!source || deps.walledDocument(source.documentId) === null) return [];
-    const outside =
-      scope.documentIds === null ||
-      !scope.documentIds.includes(source.documentId) ||
-      scope.excluded.has(source.documentId);
-    return outside ? [{ citation, source }] : [];
+    const id = citedBehindWall(deps, citation, scope);
+    return id ? [{ citation, id }] : [];
   });
   if (request.cited && request.cited.length > 0 && outsideCited.length === request.cited.length) {
     const [kept] = outsideCited;
@@ -141,7 +121,7 @@ export function keptInside(
     return {
       verdict: "not-checked",
       reason: "kept-inside",
-      detail: deps.walledFolderName(kept.source.documentId) ?? kept.source.documentName,
+      detail: deps.walledFolderName(kept.id) ?? kept.citation.documentName,
       versions: [],
       excluded: [],
     };
@@ -222,7 +202,7 @@ const ROWS_NOT_READ =
   "this check runs no code over a Document's rows or tables, which only a check the User starts does: give only the Library's lists as inputs here, and judge a figure from the Passages you read";
 
 export function setUpRun(
-  deps: Pick<ClaimCheckDependencies, "documents" | "evidence" | "callMark">,
+  deps: Pick<ClaimCheckDependencies, "documents" | "evidence" | "callMark" | "walledDocument">,
   request: Pick<
     ClaimCheckRequest,
     "claim" | "cited" | "figures" | "sends" | "scope" | "about" | "callIn" | "mindId"
@@ -284,7 +264,7 @@ export function setUpRun(
   );
   // The words a Citation quotes don't say where they stand: a sheet row's year is in its
   // sheet's name and heading row, which the check reads only in the Passage itself (#1459).
-  const citedPassages = citedSources(request.cited ?? [], scope, deps.documents);
+  const citedPassages = citedSources(request.cited ?? [], scope, deps);
   const inScope = scope.documentIds ? new Set(scope.documentIds) : null;
   const citedDocumentIds = [
     ...new Set([

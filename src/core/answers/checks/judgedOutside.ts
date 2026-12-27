@@ -58,7 +58,6 @@ import {
   type MindCheckEarly,
   type UnsupportedReason,
 } from "../../api";
-import type { WallGate } from "../../checkRecord/wallGate";
 import type { EvidenceScope } from "../../documents/evidence";
 import type { RetainVersion } from "../../documents/retention";
 import { MindReadOnlyError } from "../../errors";
@@ -124,7 +123,12 @@ import {
 import { firstCiteOf, outsidePendingMark, rawEvidenceProblem } from "./outsideMark";
 import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
-import { isWalledLine, outsideWallOmit, settleWalledInNote } from "./outsideWall";
+import {
+  isWalledLine,
+  type OutsideWallGate,
+  outsideWallOmit,
+  settleWalledInNote,
+} from "./outsideWall";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { DirectRefs } from "./referenceEntries";
 import {
@@ -498,7 +502,7 @@ export interface JudgedOutsideOptions {
   /** Logs a post-edit retention prune failure without throwing after marks were already written (#3961). */
   onRetainError?(mindId: string, error: unknown): void;
   /** Wall gate for `mindId` when any walled Folder stands outside it; null when open. */
-  wallGateFor?(mindId: string): WallGate | null;
+  wallGateFor?(mindId: string): OutsideWallGate | null;
   now(): Date;
 }
 
@@ -1575,7 +1579,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(sheetFraming.length > 0 && { sheetFraming }),
             ...(draw && {
               drawn: {
-                cited: sentences.map((sentence) => sentence.cited),
+                cited: sentences.map((sentence) =>
+                  sentence.cited.filter((citation) =>
+                    !citation.documentId || !gate
+                      ? true
+                      : gate.keptInside(citation.documentId) === null,
+                  ),
+                ),
                 rowNames: rowNamesOf(sentences, verification),
                 documentIds: [...scope.documentIds],
                 ...linked.drawn,
@@ -2296,6 +2306,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               scopeAllDocumentIds: scope.scopeAllDocumentIds,
               citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
               citedOutside: options.citedOutside,
+              wall: options.wallGateFor?.(mindId),
               length: sentence.said.length,
               sentence: sentence.asked ?? sentence.said,
               values,
@@ -2308,7 +2319,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
                   )
                 : undefined;
-            const workbookBasisHash = workbookItem?.basisHash;
             const readBy = rows.recordOf(each.rowsApply, workbookItem, handoutEval);
             const mark = outsidePendingMark({
               sums,
@@ -2324,7 +2334,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 ...(verification
                   ? {
                       file:
-                        workbookBasisHash ??
+                        workbookItem?.basisHash ??
                         judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
                       ...(!verification.sheets && rowGivenWith(sentence.element, tableCache)),
                       ...(readBy !== undefined && { rows: readBy }),

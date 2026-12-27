@@ -134,7 +134,8 @@ export function ownSectionUnitLines(
       if (inner.length > 0) before = before.length > 0 ? [...before, ...inner] : inner;
     }
   }
-  if (place.from === undefined || place.from <= 0) return before;
+  if (place.from === undefined || place.from <= 0 || omit?.wholeElements.has(place.element))
+    return before;
   const extra: string[] = [];
   const read = readTextOf(place.element);
   for (const span of sentenceSpansIn(place.element, read)) {

@@ -4,6 +4,7 @@
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
 import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
+import { wallForCitations, withoutWalledCitation } from "./checkCitations";
 import {
   type EvidenceFallback,
   evidenceFallbackFor,
@@ -13,6 +14,7 @@ import {
 import type { FigureOccurrence } from "./figureOccurrences";
 import type { JudgedSentence, Worked } from "./judgedOutside";
 import { separateReplacedFromEvidence } from "./outsideReplaced";
+import type { OutsideWallGate } from "./outsideWall";
 import { withScanQuotes } from "./scanQuotes";
 import { versionsRead } from "./searchedTranscripts";
 
@@ -57,6 +59,7 @@ export interface OutsideSentenceResultInput {
   readonly scopeAllDocumentIds: readonly string[] | null;
   readonly citesItself: ReadonlySet<string | undefined>;
   readonly citedOutside: (documentId: string) => boolean;
+  readonly wall?: OutsideWallGate | null;
   readonly length: number;
   /** The sentence as checked. */
   readonly sentence: string;
@@ -126,7 +129,7 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
   const unsure = (confirmedItem.cantCheckCites?.unsureQuotes ?? []).filter(inScopeCite);
   const backing = input.worked?.ok ? input.worked.backing : null;
   const found = backing ? backing.evidence : evidence;
-  const result = withScanQuotes(judged, {
+  const scanned = withScanQuotes(judged, {
     sentence: input.sentence,
     asGiven: resultOf(confirmedItem, [...found, ...unsure], input.libraryVersions),
     change: confirmedItem.change ?? null,
@@ -134,6 +137,8 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
     unsure,
     ...(backing?.workedOut && { workedOut: backing.workedOut }),
   });
+  const hidden = wallForCitations(citesItself, input.wall);
+  const result = withoutWalledCitation(scanned, hidden);
   const replacedOutsideScope =
     result.verdict === "supported" &&
     rawReplaced !== undefined &&

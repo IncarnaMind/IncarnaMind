@@ -45,7 +45,7 @@ import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
 import type { UnlistedPlaces } from "./unlistedPlaces";
 import { leftUnread } from "./unread";
 import { createWallGate } from "./wallGate";
-import { wallWording } from "./wallWording";
+import { wallWording, withheldChipText } from "./wallWording";
 import { unnamedSourcesOf, withheldDocumentLabel } from "./withheldLabel";
 
 export interface CheckRecordDependencies {
@@ -197,6 +197,8 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
           mind.autoTitle !== ""
             ? firstLineOf(fragment, {
                 figureText: (element) => gatedFigureText(element, figureWriting),
+                withheldDocumentChip: (element) =>
+                  withheldChipText(element, loadedGate, figureWriting),
               })
             : "";
       }

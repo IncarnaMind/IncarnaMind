@@ -79,6 +79,7 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   conversationFiles?: convFiles.ConversationFilesTurnHooks;
   /** Clearing-only hooks wired so mirrored files are removed on delete, revoke, Local mode, or stop (#4392). */
   conversationFilesClear?: convFiles.ConversationFilesCleaner;
+  walledCitationForCheck?(mindId: string, documentId: string): boolean;
   /** Read-only hydration of stored Citations on older Note replies (#3889, #4392). */
   citationsOf?(
     pairingId: string,

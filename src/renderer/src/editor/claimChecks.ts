@@ -1257,9 +1257,9 @@ export const markKeyOf = (state: EditorState, claim: ShownClaim): string =>
 export const claimByKey = (state: EditorState, key: string): ShownClaim | undefined =>
   markIndexOf(state).byKey.get(key);
 
-/** The check whose mark has `key`, where its sentence is now; `drawn` once it is gone. */
-export const claimNow = (state: EditorState, key: string, drawn: ShownClaim): ShownClaim =>
-  claimByKey(state, key) ?? drawn;
+/** The check whose mark has `key`, where its sentence is now; null once it is gone. */
+export const claimNow = (state: EditorState, key: string): ShownClaim | null =>
+  claimByKey(state, key) ?? null;
 
 /** Whether two readings of a check show the same, wherever its sentence has moved. */
 export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolean =>

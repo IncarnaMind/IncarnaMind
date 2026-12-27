@@ -459,6 +459,23 @@ test("in three narrow groups the call's input stays whole inside its group", asy
     expect(await boxOf(groups.nth(0))).toEqual(before);
     await shot(window, `meeting-foot-three-groups-${language}`);
     await last.getByTestId("note-ask-input").fill("");
+    // In a narrow group, the Transcript sheet's title and "Copied transcript" status stay on one line (#5175).
+    await pointAndClick(window, last.getByTestId("meeting-foot-transcript"));
+    const sheet = last.getByTestId("meeting-sheet");
+    await expect(sheet).toBeVisible();
+    await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+    await pointAndClick(window, window.getByTestId("meeting-sheet-copy"));
+    const status = sheet.getByTestId("transcript-added");
+    await expect(status).toBeVisible();
+    const head = await boxOf(sheet.locator(".meeting-sheet-head"));
+    for (const part of [sheet.locator(".meeting-sheet-title"), status]) {
+      const box = await boxOf(part);
+      expect(box.y).toBeGreaterThanOrEqual(head.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(head.y + head.height);
+      expect(box.height).toBeLessThanOrEqual(24);
+    }
+    await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
+    await expect(sheet).toHaveCount(0);
   }
   await app.close();
 });

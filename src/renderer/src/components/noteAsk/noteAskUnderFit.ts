@@ -75,7 +75,9 @@ function fitRow1(
       r1Trim: note.min + scope.shortFull <= r1Budget ? null : "quote",
     };
   }
-  return { r1: scope.shrinkable ? "cut-scope" : "cut-note", r1Trim: null };
+  return scope.shrinkable
+    ? { r1: "cut-scope", r1Trim: "scope" }
+    : { r1: "cut-note", r1Trim: "quote" };
 }
 
 /**
