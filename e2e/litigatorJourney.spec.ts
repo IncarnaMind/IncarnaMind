@@ -28,6 +28,7 @@ import {
   setOutputFolderInUi,
 } from "./journeyHelpers";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { pdfText } from "./pdfText";
 
 /*
  * Whole-task journey 5 — Litigator, English (#332):
@@ -322,12 +323,22 @@ test("Journey 5 — Litigator (English): kept-inside Folder, record check, resta
         expect(docXml).not.toContain(secret);
       }
 
-      // 2. Check record PDF + CSV: valid PDF header, expected verdicts, zero Beta leakage.
+      // 2. Check record PDF + CSV: valid PDF header, extracted text with expected verdicts, zero Beta leakage.
       const pdfBytes = await readFile(join(out, "Check record – Motion Draft.pdf"));
       expect(pdfBytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
       expect(pdfBytes.byteLength).toBeGreaterThan(1000);
-      expect(pdfBytes.toString("latin1")).not.toContain("Confidential Beta Memo");
-      expect(pdfBytes.toString("latin1")).not.toContain("Matter Beta");
+      const pdfContent = (await pdfText(pdfBytes)).join("\n");
+      expect(pdfContent).toContain("60 days written notice");
+      expect(pdfContent).toContain("Supported");
+      expect(pdfContent).toContain("Contradicted");
+      expect(pdfContent).toContain("Not found");
+      for (const secret of [
+        "Confidential Beta Memo",
+        "Matter Beta",
+        "PRIVATE MATTER BETA RECORD",
+      ]) {
+        expect(pdfContent).not.toContain(secret);
+      }
 
       const csv = await readFile(join(out, "Check record – Motion Draft.csv"), "utf8");
       const rows = parseCsv(csv);

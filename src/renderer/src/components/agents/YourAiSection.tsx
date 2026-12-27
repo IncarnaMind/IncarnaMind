@@ -479,6 +479,7 @@ export function YourAiSection({
           }
           setConnecting(null);
           connection.clearProblem();
+          secretState.retry();
         }}
       />
 
@@ -496,6 +497,7 @@ export function YourAiSection({
           if (many.busy) return;
           setManyClients(null);
           many.clear();
+          secretState.retry();
         }}
       />
     </section>

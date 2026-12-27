@@ -27,6 +27,7 @@ import {
   setOutputFolderInUi,
 } from "./journeyHelpers";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
+import { pdfText } from "./pdfText";
 
 /*
  * Whole-task journey 3 — Analyst, English (#332):
@@ -329,6 +330,12 @@ test("Journey 3 — Analyst (English): 50 filings + workbook, draft checked, fig
       const pdfBytes = await readFile(join(out, pdfName as string));
       expect(pdfBytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
       expect(pdfBytes.byteLength).toBeGreaterThan(1000);
+      const pdfContent = (await pdfText(pdfBytes)).join("\n");
+      expect(pdfContent).toContain("$48.5 million");
+      expect(pdfContent).toContain("17300");
+      expect(pdfContent).toContain("Supported");
+      expect(pdfContent).toContain("Contradicted");
+      expect(pdfContent).toContain("Not found");
 
       // CSV check record.
       const csv = await readFile(join(out, csvName as string), "utf8");
