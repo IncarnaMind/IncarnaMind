@@ -128,7 +128,14 @@ export function Reply(props: ReplyProps) {
   if (isDeferred && !streaming && (!checkDoc || checkDoc.byteLength === 0)) {
     const handlePromote =
       onPromote ?? (turnId && replyCtx ? () => replyCtx.promote(turnId) : undefined);
-    return <StaticReply text={text} citations={props.citations} onPromote={handlePromote} />;
+    return (
+      <StaticReply
+        text={text}
+        turnId={turnId}
+        onPromote={handlePromote}
+        observeTurn={replyCtx?.observeTurn}
+      />
+    );
   }
   const versions = props.versions !== undefined ? props.versions : replyCtx?.versions;
   return (

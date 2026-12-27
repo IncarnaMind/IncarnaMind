@@ -264,49 +264,34 @@ describe("useMountedTurns progressive older-turn mounting", () => {
   });
 });
 
-describe("StaticReply parsed rendering", () => {
-  test("renders Markdown and Citation tokens via replyBlocks without showing raw syntax or stripping ordinary slice text", async () => {
+describe("StaticReply placeholder and IntersectionObserver promotion", () => {
+  test("renders an invisible aria-hidden pre-wrap placeholder and promotes via observeTurn", async () => {
     const { StaticReply } = await import("../../src/renderer/src/components/noteAsk/StaticReply");
-    const sample = [
-      "# Harbour Summary",
-      "",
-      "Output rose **4%** [cite:abcd1234] with unknown [cite:deadbeef] and slice `values[:30]` plus plain values[:30].",
-      "",
-      "| Metric | Value |",
-      "| --- | --- |",
-      "| North quay | 120 |",
-    ].join("\n");
-    const citations = [
-      {
-        token: "abcd1234",
-        citation: {
-          id: "cit-1",
-          documentId: "doc-1",
-          documentName: "Costs.md",
-          passageId: "p-1",
-          quote: "Output rose 4%",
-          location: { kind: "markdown", section: "Summary" },
-          contentHash: "h1",
-        },
-      },
-    ];
+    const observed: Array<{ turnId: string; el: HTMLElement }> = [];
+    const unobserved: string[] = [];
+    const observeTurn = (turnId: string, el: HTMLElement) => {
+      observed.push({ turnId, el });
+      return () => unobserved.push(turnId);
+    };
+    const sample = "Line one\n\nLine two";
 
     await act(() => {
-      root?.render(createElement(StaticReply, { text: sample, citations: citations as never }));
+      root?.render(createElement(StaticReply, { text: sample, turnId: "turn-3", observeTurn }));
     });
 
-    const replyEl = container?.querySelector('[data-testid="note-ask-reply"]');
-    expect(replyEl).not.toBeNull();
-    expect(replyEl?.querySelector("h1")?.textContent).toBe("Harbour Summary");
-    expect(replyEl?.querySelector("strong")?.textContent).toBe("4%");
-    expect(replyEl?.querySelector("table th")?.textContent).toBe("Metric");
-    expect(replyEl?.querySelector("table td")?.textContent).toBe("North quay");
-    expect(replyEl?.querySelector(".citation-marker")?.textContent).toBe("1");
-    const text = replyEl?.textContent ?? "";
-    expect(text).not.toContain("**");
-    expect(text).not.toContain("# Harbour");
-    expect(text).not.toContain("| Metric");
-    expect(text).not.toContain("[cite:");
-    expect(text).toContain("values[:30]");
+    const placeholder = container?.querySelector<HTMLElement>('[data-static-reply="true"]');
+    expect(placeholder).not.toBeNull();
+    expect(placeholder?.getAttribute("aria-hidden")).toBe("true");
+    expect(placeholder?.style.visibility).toBe("hidden");
+    expect(placeholder?.style.whiteSpace).toBe("pre-wrap");
+    expect(placeholder?.textContent).toBe(sample);
+    expect(observed).toHaveLength(1);
+    expect(observed[0]?.turnId).toBe("turn-3");
+
+    await act(() => {
+      root?.unmount();
+      root = null;
+    });
+    expect(unobserved).toEqual(["turn-3"]);
   });
 });

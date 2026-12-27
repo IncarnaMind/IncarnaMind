@@ -245,15 +245,16 @@ export function NoteConversationBody({
       ?.map((turn) => !isHeld(turn) && turn.outcome !== "waiting" && turn.outcome !== "unsent")
       .lastIndexOf(true) ?? -1;
   const at = useNoteColumns((state) => state.at);
+  const body = useRef<HTMLDivElement>(null);
   const liveTurnIds = useMemo(() => new Set(Object.keys(trails)), [trails]);
   const replyContext = useConversationReplyContext(
     `${conversationId ?? ""}:${mindId}`,
     displayedTurns,
     at,
     liveTurnIds,
+    body,
   );
   const openings = useNoteColumns((state) => state.openings);
-  const body = useRef<HTMLDivElement>(null);
   // Once in the conversation, above the first step the AI took with a tool of its own, a line says
   // it does so (#3653), unless that step asked, whose card said it already; and once, at the first
   // request its own mode asks nothing in.

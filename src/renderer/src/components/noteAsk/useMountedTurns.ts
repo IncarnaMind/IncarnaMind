@@ -1,5 +1,6 @@
 import {
   createContext,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -15,6 +16,7 @@ export interface ConversationReplyContextValue {
   readonly versions: ReadonlyMap<string, string> | null;
   readonly deferredIds: ReadonlySet<string>;
   readonly promote: (turnId: string) => void;
+  readonly observeTurn: (turnId: string, element: HTMLElement) => () => void;
 }
 
 /** Shared document versions and progressive mount state for all `<Reply>` turns in a conversation. */
@@ -26,13 +28,62 @@ export function useConversationReplyContext(
   turns: readonly NoteTurn[] | null,
   at: string | null,
   liveTurnIds: ReadonlySet<string>,
+  scrollRoot?: RefObject<HTMLElement | null>,
 ): ConversationReplyContextValue {
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
   const versions = useMemo(() => (documents === null ? null : versionsNow(documents)), [documents]);
-  const { deferredIds, promote } = useMountedTurns(conversationKey, turns, at, liveTurnIds);
-  return useMemo(() => ({ versions, deferredIds, promote }), [versions, deferredIds, promote]);
+  const { deferredIds, promote, promoteMany } = useMountedTurns(
+    conversationKey,
+    turns,
+    at,
+    liveTurnIds,
+  );
+
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const targetsRef = useRef<Map<Element, string>>(new Map());
+
+  useEffect(() => {
+    if (typeof IntersectionObserver !== "function") return;
+    const root = scrollRoot?.current ?? null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const hit: string[] = [];
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const id = targetsRef.current.get(entry.target);
+          if (id) {
+            hit.push(id);
+            observer.unobserve(entry.target);
+            targetsRef.current.delete(entry.target);
+          }
+        }
+        if (hit.length > 0) promoteMany(hit);
+      },
+      { root, rootMargin: "100% 0px" },
+    );
+    observerRef.current = observer;
+    for (const element of targetsRef.current.keys()) observer.observe(element);
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, [promoteMany, scrollRoot]);
+
+  const observeTurn = useCallback((turnId: string, element: HTMLElement) => {
+    targetsRef.current.set(element, turnId);
+    observerRef.current?.observe(element);
+    return () => {
+      targetsRef.current.delete(element);
+      observerRef.current?.unobserve(element);
+    };
+  }, []);
+
+  return useMemo(
+    () => ({ versions, deferredIds, promote, observeTurn }),
+    [versions, deferredIds, promote, observeTurn],
+  );
 }
 
 /** Conversations up to this length mount every turn's editor on frame 0 with no deferral. */
@@ -73,7 +124,7 @@ const isImmediateTurn = (
 /**
  * Decides which conversation turns have their full TipTap `<Reply>` editor mounted now.
  * Newest turns, any jumped-to (`at`), active (`working`), live-trail, or checked (`checkDoc`) turn
- * mount on frame 0; older turns render through `StaticReply` and upgrade in small idle batches.
+ * mount on frame 0; older turns hold their place and mount on scroll proximity or in idle batches.
  * Any turn mounted in full stays mounted in full for the lifetime of this conversation view.
  */
 export function useMountedTurns(
@@ -85,6 +136,7 @@ export function useMountedTurns(
   deferredIds: ReadonlySet<string>;
   isMounted: (turn: NoteTurn, index: number) => boolean;
   promote: (turnId: string) => void;
+  promoteMany: (turnIds: readonly string[]) => void;
 } {
   const [promoted, setPromoted] = useState<{ key: string; ids: ReadonlySet<string> }>(() => ({
     key: conversationKey,
@@ -128,19 +180,29 @@ export function useMountedTurns(
     for (const id of mountedNow) remembered.add(id);
   }, [mountedNow]);
 
-  const promote = useCallback(
-    (turnId: string) => {
-      everMountedRef.current.ids.add(turnId);
+  const promoteMany = useCallback(
+    (turnIds: readonly string[]) => {
+      if (turnIds.length === 0) return;
+      for (const id of turnIds) everMountedRef.current.ids.add(id);
       setPromoted((prev) => {
         const base = prev.key === conversationKey ? prev.ids : new Set<string>();
-        if (base.has(turnId)) return prev;
+        let changed = false;
+        for (const id of turnIds) {
+          if (!base.has(id)) {
+            changed = true;
+            break;
+          }
+        }
+        if (!changed) return prev;
         const next = new Set(base);
-        next.add(turnId);
+        for (const id of turnIds) next.add(id);
         return { key: conversationKey, ids: next };
       });
     },
     [conversationKey],
   );
+
+  const promote = useCallback((turnId: string) => promoteMany([turnId]), [promoteMany]);
 
   useEffect(() => {
     if (!turns || deferredIds.size === 0) return;
@@ -150,20 +212,13 @@ export function useMountedTurns(
     }
     if (remaining.length === 0) return;
     const batch = remaining.slice(-IDLE_BATCH_SIZE);
-    return scheduleIdle(() => {
-      for (const id of batch) everMountedRef.current.ids.add(id);
-      setPromoted((prev) => {
-        const next = new Set(prev.key === conversationKey ? prev.ids : []);
-        for (const id of batch) next.add(id);
-        return { key: conversationKey, ids: next };
-      });
-    });
-  }, [conversationKey, turns, deferredIds]);
+    return scheduleIdle(() => promoteMany(batch));
+  }, [turns, deferredIds, promoteMany]);
 
   const isMounted = useCallback(
     (turn: NoteTurn, _index: number): boolean => !deferredIds.has(turn.id),
     [deferredIds],
   );
 
-  return { deferredIds, isMounted, promote };
+  return { deferredIds, isMounted, promote, promoteMany };
 }
