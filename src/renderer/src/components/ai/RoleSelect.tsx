@@ -6,7 +6,6 @@ import type {
   SettingsPatch,
 } from "../../../../core/api";
 import { useLanguage, useT } from "../../i18n";
-import { setAnswersModel } from "../../modelInUse";
 import { useModelNames } from "../../modelNames";
 import { useAppStore } from "../../store";
 import { providerName } from "../providers/shared";
@@ -102,7 +101,15 @@ export function RoleSelect({
     if (onSave) {
       void onSave(patch, () => setValue(keyOf(useAppStore.getState().settings?.user?.chatModel)));
     } else {
-      void setAnswersModel(choice);
+      void useAppStore
+        .getState()
+        .saveSettings(patch)
+        .catch((error: unknown) => {
+          useAppStore.getState().reportError(error);
+          setValue((shown) =>
+            shown === next ? keyOf(useAppStore.getState().settings?.user?.chatModel) : shown,
+          );
+        });
     }
   };
 

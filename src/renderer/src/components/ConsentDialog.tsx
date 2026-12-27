@@ -4,10 +4,11 @@ import { CHATGPT_SERVICE } from "../../../core/providers/chatgpt/service";
 import { useAgentPairings } from "../agentNote";
 import { core } from "../core";
 import { dataKindKey } from "../dataKinds";
+import { errorMessage } from "../errors";
 import { useGap, useT } from "../i18n";
 import { consentPurposeKey } from "../opencodeHosted";
 import { repeatedClick } from "../repeatedClick";
-import { useAppStore } from "../store";
+import { ProblemLine } from "./ProblemLine";
 import { ProviderDataUseNotice } from "./providers/ProviderDataUseNotice";
 import {
   buttonClass,
@@ -32,6 +33,7 @@ export function ConsentDialog() {
   const gap = useGap();
   const pairings = useAgentPairings();
   const [queue, setQueue] = useState<ConsentRequest[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
     const add = (requests: readonly ConsentRequest[]) =>
@@ -65,11 +67,16 @@ export function ConsentDialog() {
 
   const respond = async (accept: boolean) => {
     if (!request) return;
+    setProblem(null);
     setQueue((current) => current.filter((queued) => queued.requestId !== request.requestId));
     try {
       await core.respondToConsent(request.requestId, accept);
     } catch (failure) {
-      useAppStore.getState().reportError(failure);
+      setQueue((current) => [
+        request,
+        ...current.filter((queued) => queued.requestId !== request.requestId),
+      ]);
+      setProblem(errorMessage(failure, t));
     }
   };
 
@@ -129,6 +136,7 @@ export function ConsentDialog() {
     >
       {request && (
         <div className={`${dialogBodyClass} min-h-0 flex-1 overflow-hidden`}>
+          {problem && <ProblemLine testId="consent-problem">{problem}</ProblemLine>}
           <h2 id="consent-title" className={`${dialogTitleClass} shrink-0`}>
             {t("consent.dialog.title", { service })}
           </h2>

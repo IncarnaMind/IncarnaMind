@@ -59,10 +59,10 @@ export async function optimisticRenameDocument(
   host: LibraryMutationHost,
   id: string,
   name: string,
-): Promise<void> {
+): Promise<boolean> {
   const shown = host.get().documents.find((each) => each.id === id)?.name;
   const trimmed = name.trim();
-  if (shown === undefined || shown === trimmed) return;
+  if (shown === undefined || shown === trimmed) return true;
   const place = activeActionPlace("library");
   const control = createMutationControl();
   const before = startOf(`document.name:${id}`, shown, control);
@@ -104,6 +104,7 @@ export async function optimisticRenameDocument(
     after = result.value.name;
     if (!control.undone) landed(result.value);
   }
+  return result.ok;
 }
 
 /** Optimistically renames a Mind; Undo/Redo apply at once too. */
@@ -111,11 +112,11 @@ export async function optimisticRenameMind(
   host: LibraryMutationHost,
   id: string,
   title: string,
-): Promise<void> {
+): Promise<boolean> {
   const existing = host.get().minds.find((each) => each.id === id);
-  if (!existing) return;
+  if (!existing) return true;
   const trimmed = title.trim();
-  if (existing.title === trimmed) return;
+  if (existing.title === trimmed) return true;
   const place = activeActionPlace("library");
   const control = createMutationControl();
   const before = startOf(`mind.title:${id}`, existing.title, control);
@@ -148,6 +149,7 @@ export async function optimisticRenameMind(
     problem: (error) => mutationProblem(place, error, () => optimisticRenameMind(host, id, title)),
   });
   if (result.ok) after = result.value.title;
+  return result.ok;
 }
 
 export interface ReplaceFolderStep {
@@ -163,10 +165,10 @@ export async function optimisticRenameFolder(
   folderId: string,
   name: string,
   replaceStep?: ReplaceFolderStep,
-): Promise<void> {
+): Promise<boolean> {
   const folder = host.get().library?.groups.find((group) => group.id === folderId);
   const trimmed = name.trim();
-  if (!folder || !trimmed || trimmed === folder.name) return;
+  if (!folder || !trimmed || trimmed === folder.name) return true;
   const place = activeActionPlace("library");
   const control = createMutationControl();
   const before = startOf(`folder.name:${folderId}`, folder.name, control);
@@ -228,4 +230,5 @@ export async function optimisticRenameFolder(
       mutationProblem(place, error, () => optimisticRenameFolder(host, folderId, name)),
   });
   if (result.ok && dropped) void host.get().refreshLibrary().catch(host.get().reportError);
+  return result.ok;
 }

@@ -124,13 +124,14 @@ export function VersionListPopover({
           <div className="version-rename-wrap">
             <InlineName
               value={version.name ?? ""}
+              draftKey={`version:${version.id}`}
               label={t("versions.name.label")}
               placeholder={t("versions.name.add")}
               clearable
               testId="version-rename-input"
               onCommit={(name) => {
                 setRenamingId(null);
-                void renameItemVersion(target, version.id, name || null);
+                return renameItemVersion(target, version.id, name || null);
               }}
               onCancel={() => setRenamingId(null)}
             />

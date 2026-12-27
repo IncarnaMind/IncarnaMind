@@ -6,7 +6,6 @@ import { useT } from "../i18n";
 import { folderName } from "../linkedFolders";
 import { chooseOutputLocation, defaultFolderLabel } from "../outputFiles";
 import { repeatedClick } from "../repeatedClick";
-import { useAppStore } from "../store";
 import { PathText } from "./PathText";
 import { ProblemLine } from "./ProblemLine";
 import {
@@ -71,7 +70,11 @@ export function FileWriteDialog() {
     try {
       await core.respondToFileWrite(request.requestId, accept);
     } catch (failure) {
-      useAppStore.getState().reportError(failure);
+      setQueue((current) => [
+        request,
+        ...current.filter((queued) => queued.requestId !== request.requestId),
+      ]);
+      setProblem(errorMessage(failure, t));
     }
   };
 
@@ -152,6 +155,7 @@ export function FileWriteDialog() {
           <p className={dialogTextClass}>{t("fileWrite.linked.safe")}</p>
           <FolderPath path={request.linkedFolderPath} testId="file-write-linked-folder" />
           <p className={hintClass}>{t("fileWrite.linked.note")}</p>
+          {problem && <ProblemLine testId="file-write-problem">{problem}</ProblemLine>}
           <div className={dialogActionsClass}>
             <button
               ref={decline}

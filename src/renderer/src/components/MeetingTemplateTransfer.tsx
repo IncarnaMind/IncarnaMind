@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   SKILL_LIMITS,
   type Skill,
@@ -5,6 +6,7 @@ import {
   type SkillImportPreview,
 } from "../../../core/api";
 import { core, files } from "../core";
+import { errorMessage } from "../errors";
 import { showFileLabelKey } from "../fileInfo";
 import { useT } from "../i18n";
 import { savedFolderLabel } from "../outputFiles";
@@ -28,6 +30,7 @@ export function TemplateExportStatus({
   onExport(skill: Skill): void;
 }) {
   const t = useT();
+  const [problem, setProblem] = useState<string | null>(null);
   if (exported.kind === "saved") {
     return (
       <ProblemLine
@@ -56,11 +59,14 @@ export function TemplateExportStatus({
         action={{
           label: t("skills.settings.exportAllow"),
           onClick: () =>
-            void core.setLinkedFolderWriting(linkedFolderId, true).then(() => onExport(skill)),
+            void core.setLinkedFolderWriting(linkedFolderId, true).then(
+              () => onExport(skill),
+              (error: unknown) => setProblem(errorMessage(error, t)),
+            ),
         }}
       >
         {t("skills.settings.exportFailed", {
-          reason: t("skills.settings.exportNotAllowed", { folder: exported.folder }),
+          reason: problem ?? t("skills.settings.exportNotAllowed", { folder: exported.folder }),
         })}
       </ProblemLine>
     );

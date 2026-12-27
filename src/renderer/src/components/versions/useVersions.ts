@@ -246,7 +246,7 @@ export function renameItemVersion(
   target: VersionTarget,
   versionId: string,
   name: string | null,
-): Promise<void> {
+): Promise<boolean> {
   return makeInTurn(async () => {
     try {
       const {
@@ -254,7 +254,7 @@ export function renameItemVersion(
         name: saved,
         was,
       } = await core.renameVersion(target, versionId, name);
-      if (saved === was) return;
+      if (saved === was) return true;
       useUndo.getState().push({
         said: (t) =>
           saved !== null ? t("versions.name.saved", { name: saved }) : t("versions.name.cleared"),
@@ -265,8 +265,10 @@ export function renameItemVersion(
           await core.renameVersion(target, resolvedId, saved);
         },
       });
+      return true;
     } catch (error) {
       useAppStore.getState().reportError(error);
+      return false;
     }
   });
 }
