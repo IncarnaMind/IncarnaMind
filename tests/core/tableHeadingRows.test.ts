@@ -100,6 +100,16 @@ describe("a table of labels and values with no heading row (#3318)", () => {
         ["Weight", "40 t", "Boats", "2"],
       ],
     ],
+    [
+      "two label-value pairs with years and units",
+      [
+        ["Built", "2019", "Purchased", "2020"],
+        ["Length", "120 km", "Power", "500 kW"],
+        ["Weight", "40 t", "Capacity", "100 kg"],
+        ["Speed", "18", "Crew", "24"],
+        ["Staff", "24", "Boats", "2"],
+      ],
+    ],
   ])("with %s in its first row has no heading row", (_name, rows) => {
     expect(headingRowsOf(rows)).toBe(0);
   });
@@ -327,6 +337,17 @@ describe("a table with a real heading row (#3318)", () => {
     const read = cellTable(rows);
     expect(read?.rows).toHaveLength(rows.length - count);
     expect(read?.headings[0]).toBe(rows[0]?.[0] ?? "");
+  });
+
+  test("long non-figure text under a dated heading does not stall heading detection", () => {
+    const started = performance.now();
+    const rows = [
+      ["Item", "2023", "2024"],
+      ["North", `${"1 ".repeat(4000)}z`, "2"],
+      ["South", "3", "4"],
+    ];
+    expect(headingRowsOf(rows)).toBe(1);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 
   test("Analysis documentTableInput reads the column labels and keeps 2022 out of the data rows", async () => {

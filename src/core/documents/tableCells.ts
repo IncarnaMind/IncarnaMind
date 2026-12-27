@@ -70,8 +70,10 @@ const isWideSingleFigure = (text: string) =>
 
 /** A figure cell with trailing units, footnote marks after units, or two figures together. */
 function isWideFigure(text: string): boolean {
-  if (isWideSingleFigure(text)) return true;
-  const cleaned = stripWideFootnote(text).normalize("NFKC").trim();
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length > 64) return false;
+  if (isWideSingleFigure(trimmed)) return true;
+  const cleaned = stripWideFootnote(trimmed).normalize("NFKC").trim();
   const pattern = /\s*\/\s*|\s+/g;
   for (let match = pattern.exec(cleaned); match !== null; match = pattern.exec(cleaned)) {
     const left = cleaned.slice(0, match.index).trim();
@@ -195,7 +197,7 @@ export function firstRowHoldsValues(
         columnIsFigures(rows, headingCount, neighbour, isWideFigure),
     ),
   );
-  const check = dated.length >= 2 || besideFigures ? isWideFigure : isFigure;
+  const check = besideFigures ? isWideFigure : isFigure;
   return dated.every((column) => {
     const below = rows
       .slice(headingCount)
