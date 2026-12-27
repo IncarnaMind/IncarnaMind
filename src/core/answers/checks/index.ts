@@ -1057,12 +1057,14 @@ export function createChecks(given: ChecksOptions) {
     const live = options.documents.names();
     return cited.map((each) => {
       const current = live.find((document) => document.id === each.documentId);
+      const isKnown =
+        current || (each.documentId && options.walledDocument(each.documentId) !== null);
       return {
         documentName: withShownName(each, live).documentName,
         quote: each.quote,
-        ...((current || (each.documentId && options.walledDocument(each.documentId) !== null)) && {
-          documentId: each.documentId,
-        }),
+        ...(isKnown
+          ? { documentId: each.documentId }
+          : each.documentId && { goneDocumentId: each.documentId }),
         // A Passage of an older version isn't what the Document says now.
         ...(each.passageId &&
           current?.contentHash === each.contentHash && { passageId: each.passageId }),
