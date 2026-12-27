@@ -29,6 +29,7 @@ export function setupAgentPrep(ctx: Stage29) {
     bind,
     checkTargets,
     citing,
+    content,
     db,
     documentVersions,
     documents,
@@ -227,7 +228,11 @@ export function setupAgentPrep(ctx: Stage29) {
       return [gated ? { ...mind, autoTitle: gatedAutoTitle(mind) } : mind];
     });
   };
-  const mindsHolding = (text: string) => mindUpdatesHolding(db, text);
+  const mindsHolding = (text: string) => {
+    const ids = mindUpdatesHolding(db, text);
+    for (const mind of listedMinds()) if (content.isLoaded(mind.id)) ids.add(mind.id);
+    return ids;
+  };
   return { agentMinds, fileCiting, handedMarks, mindsHolding, skillFiles };
 }
 

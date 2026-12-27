@@ -317,6 +317,38 @@ describe("Point 3: two pictures with the same alt text in one paragraph", () => 
         .map((t) => t.text)
         .join(""),
     ).not.toContain("picture-in-note");
+
+    // Two pictures whose alt texts differ only by NBSP vs space must share the same canonical key.
+    const nbspOld = [
+      {
+        key: "\u0000nimage1",
+        inlineShown: `![A\u00a0B](${PICTURE_IN_NOTE})`,
+        keep: true as const,
+        node: { name: "image", attributes: { src: "a.png", alt: "A\u00a0B" } },
+      },
+      { key: " ", text: " " },
+      {
+        key: "\u0000nimage2",
+        inlineShown: `![A B](${PICTURE_IN_NOTE})`,
+        keep: true as const,
+        node: { name: "image", attributes: { src: "b.png", alt: "A B" } },
+      },
+    ];
+    const nbspAligned = alignInlineNodes(
+      nbspOld,
+      toNew(`![A B](${PICTURE_IN_NOTE}) ![A B](${PICTURE_IN_NOTE})`),
+      tokenize,
+    );
+    expect(nbspAligned.filter((t) => t.node).map((t) => t.key)).toEqual([
+      "\u0000nimage1",
+      "\u0000nimage2",
+    ]);
+    expect(
+      nbspAligned
+        .filter((t) => !t.node)
+        .map((t) => t.text)
+        .join(""),
+    ).not.toContain("picture-in-note");
   });
 
   test("when AI hands back only one of two same-alt pictures in a rewrite, both stay with no literal placeholder text", () => {
@@ -437,6 +469,15 @@ describe("Point 4: kept withheld Citation cannot be moved to another place in th
       });
       expect(moved.kind).toBe("not-placed");
 
+      // Full-paragraph rewrite moving [1] to sentence 2 (leaving keyed deletion marks) must also be refused.
+      replies.push("Epsilon zeta. Eta theta [1].");
+      const fullRewriteMoved = await core.editWithAi({
+        ...wholeMind(client, mind.id, ""),
+        action: "improve",
+        requestId: randomUUID(),
+      });
+      expect(fullRewriteMoved.kind).toBe("not-placed");
+
       // Keeping [1] on its sentence while editing words must still succeed.
       replies.push("Revised first claim [1]. Second claim.");
       const kept = await core.editWithAi({
@@ -445,6 +486,29 @@ describe("Point 4: kept withheld Citation cannot be moved to another place in th
         requestId: randomUUID(),
       });
       expect(kept.kind).toBe("proposed");
+
+      // Chinese paragraph without spaces after 。: moving [1] to sentence 2 must be refused.
+      const zhMind = await core.createMind({ title: "Outside ZH", folderId: open.id });
+      const zhClient = await connectToMind(core, zhMind.id);
+      writeMind(zhClient, [
+        {
+          type: "paragraph",
+          attrs: { id: "p-zh" },
+          content: [
+            { type: "text", text: "收入增长" },
+            { type: CITATION_NODE, attrs: { ...citeAttrs, id: "kept-cite-zh" } },
+            { type: "text", text: "。成本下降。" },
+          ],
+        },
+      ]);
+      await zhClient.settled();
+      replies.push("天气转晴。道路畅通 [1]。");
+      const zhMoved = await core.editWithAi({
+        ...wholeMind(zhClient, zhMind.id, ""),
+        action: "improve",
+        requestId: randomUUID(),
+      });
+      expect(zhMoved.kind).toBe("not-placed");
 
       // Also verify propose_changes refuses moving a kept withheld Citation ([kept:1]).
       await core.setAgentsEnabled(true);

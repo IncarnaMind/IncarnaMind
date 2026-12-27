@@ -140,11 +140,12 @@ export function alignInlineNodes<T extends InlineNewToken>(
       oldKeys.push(token.key);
       continue;
     }
-    const canon = `\u0000inline:${token.inlineShown}`;
+    const words = wordsOf(token.inlineShown);
+    const canon = `\u0000inline:${words.join("\u0001")}`;
     addPattern(token.inlineShown, canon);
     const legacy = legacyPictureOf(token.inlineShown);
     if (legacy !== null) addPattern(legacy, canon);
-    oldKeys.push(wordsOf(token.inlineShown).length > 0 ? canon : token.key);
+    oldKeys.push(words.length > 0 ? canon : token.key);
   }
   if (patterns.length === 0) return [...written];
   patterns.sort((a, b) => b.words.length - a.words.length);
