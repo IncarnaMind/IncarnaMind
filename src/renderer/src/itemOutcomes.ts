@@ -1,6 +1,7 @@
 /** How an item's last check ended, when it says something, and which are being checked now (#4170). */
 import { create } from "zustand";
 import type { CheckItem, FileCheckResult } from "../../core/api";
+import type { NoneNoticeDecision } from "./askNoneNotice";
 import type { OwnAiRefusal } from "./ownAiRefusals";
 import { useAppStore } from "./store";
 
@@ -8,7 +9,14 @@ import { useAppStore } from "./store";
 export type FileCheckOutcome =
   | Exclude<FileCheckResult, { kind: "cancelled" }>
   | OwnAiRefusal
-  | FileSavedAgain;
+  | FileSavedAgain
+  | FileCheckNoneNotice;
+
+/** A connected AI exists, but can't read this item or is paused (`decideNoneNotice`). */
+export interface FileCheckNoneNotice {
+  kind: "none-notice";
+  decision: Exclude<NoneNoticeDecision, { kind: "connect" }>;
+}
 
 /** The file was saved again since it was read, and what it holds now couldn't be read. */
 export interface FileSavedAgain {

@@ -292,7 +292,8 @@ for (const width of [900, 1280]) {
         await expect(dialog).toBeHidden();
 
         // Connected, the same choices are in Folders…, Not in a Folder last, and change in place.
-        const row = window.getByTestId("agent-pairing");
+        const program = window.locator('[data-testid="agent-program"][data-client="claude-code"]');
+        const row = (await program.count()) > 0 ? program : window.getByTestId("agent-pairing");
         await expect(row.getByTestId("agent-pairing-reads")).toHaveText(
           words.reads(words.notInFolder),
         );

@@ -461,11 +461,40 @@ jobs:
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
           INPUT_COUNT: ${{ inputs.count }}
 
+  # Whole-task user journeys (#332) on all three systems, each in one built-app run with the User's
+  # own AI over MCP and a mid-run restart.
+  journeys-linux:
+    name: Whole-task journeys (Linux)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: linux
+      batch: -journeys
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts
+
+  journeys-windows:
+    name: Whole-task journeys (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: windows
+      batch: -journeys
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts
+
+  journeys-macos:
+    name: Whole-task journeys (macOS)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: macos
+      batch: -journeys
+      specs: e2e/litigatorJourney.spec.ts e2e/analystJourney.spec.ts
+
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, kept-inside]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, kept-inside, journeys-linux, journeys-windows, journeys-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
