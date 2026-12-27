@@ -38,7 +38,6 @@ describe("Settings save failures carry their real failing path (#2008)", () => {
         db,
         () => "2026-01-01T00:00:00.000Z",
         () => ["en"],
-        "os",
       );
       const usageData = createUsageData({
         settings,

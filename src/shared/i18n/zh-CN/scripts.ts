@@ -16,8 +16,4 @@ export const messages = {
   "scripts.call.timedOut": "{script}（{skill}）运行超时，已停止",
   "scripts.call.waiting": "等待你的批准：{script}（{skill}）",
   "scripts.card.noArgs": "没有参数。",
-  "scripts.settings.problem.sandboxMissing":
-    "沙盒无法启动，整文件数据分析已关闭：请安装 {packages}，然后重启 IncarnaMind。",
-  "scripts.settings.problem.sandboxStart":
-    "这台电脑不允许 IncarnaMind 启动沙盒，整文件数据分析已关闭。",
 } satisfies Record<keyof typeof english, string>;

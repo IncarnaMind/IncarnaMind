@@ -593,7 +593,7 @@ describe("Saving next to an original (the call other features use)", () => {
       db,
       events: createEventHub(),
       now,
-      settings: createSettings(db, now, () => ["en-US"], "none"),
+      settings: createSettings(db, now, () => ["en-US"]),
       suggested: options.suggested ?? join(await createSourceFolder(), "IncarnaMind"),
       linkedFolders: () => [{ id: "linked-1", path: linked }],
       recordOwnFile: options.record ?? createOwnFiles(db, now).record,

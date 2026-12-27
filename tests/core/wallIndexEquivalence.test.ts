@@ -140,7 +140,6 @@ function setupHarness(dbPath: string) {
     db,
     () => NOW,
     () => ["en"],
-    "none",
   );
   const ownFiles = createOwnFiles(db, () => NOW);
   let wallRef: ReturnType<typeof createWorkWall> | null = null;
