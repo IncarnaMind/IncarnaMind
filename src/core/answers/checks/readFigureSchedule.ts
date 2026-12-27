@@ -98,6 +98,8 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
           ? mind.autoTitle !== ""
             ? firstLineOf(blocks, {
                 figureText: (element) => gatedFigureText(element, wallWriting),
+                withheldDocumentChip: (element) =>
+                  withheldChipText(element, wallWriting.gate, wallWriting),
               })
             : ""
           : mindName(mind);

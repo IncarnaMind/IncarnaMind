@@ -17,10 +17,12 @@ import {
   ANSWER_BLOCK,
   CALCULATED_FIGURE_NODE,
   COMPARISON_TABLE_NODE,
+  DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   MIND_SETTINGS_FIELD,
 } from "../../src/core/api";
 import { createWallGate } from "../../src/core/checkRecord/wallGate";
+import { withheldDocumentLabel } from "../../src/core/checkRecord/withheldLabel";
 import { citationCard } from "../../src/core/exports/citationCards";
 import { footnoteOf } from "../../src/core/exports/index";
 import { failedSentences } from "../../src/core/exports/sentenceChecks";
@@ -33,11 +35,12 @@ import { setBibliographyShown } from "../../src/shared/mindBibliography";
 import { agentsAdapter, connectLegacyAgent, resultText } from "../helpers/agents";
 import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { checkWellFormed, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
-import { writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 import { fakePrinter } from "../helpers/printer";
+import { paragraph as docxParagraph, wordFile } from "../helpers/word";
 import { fromAnotherComputer, importWordBytes } from "../helpers/wordMinds";
 
 const ASKED = "2026-10-12T14:30:00.000Z";
@@ -3012,5 +3015,245 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
     const carriedTurn = turns.find((each) => each.id === carriedFix.turnId);
     expect(carriedTurn?.outcome).toBe("unsent");
     expect(prompts.some((each) => each.includes("Follow-up after failed carried fix."))).toBe(true);
+  });
+});
+
+describe("Document chips in sent files", () => {
+  const chip = (doc: Document): JSONContent => ({
+    type: DOCUMENT_CHIP_NODE,
+    attrs: { documentId: doc.id, name: doc.name },
+  });
+
+  const zipDump = (bytes: Uint8Array): string => {
+    const parts = unzip(bytes);
+    const out: string[] = [];
+    for (const [name, data] of parts) {
+      if (name.endsWith(".xml") || name.endsWith(".rels")) {
+        const xml = data.toString("utf8");
+        checkWellFormed(xml);
+        out.push(`--- ${name} ---\n${xml}`);
+      }
+    }
+    return out.join("\n");
+  };
+
+  async function setUpChips() {
+    const dataDir = await createTempDataFolder();
+    const outDir = await createTempDataFolder();
+    const sourcesDir = await createSourceFolder();
+    const { printed, printer } = fakePrinter();
+    const core = startCore(dataDir, { printer });
+    await core.setOutputLocation(outDir);
+    const secretFile = await writeSourceFile(sourcesDir, "KestrelVaultLedger.md", "Secret row.");
+    const openFile = await writeSourceFile(sourcesDir, "HarborPublicBrief.md", "Open row.");
+    const [secret, open] = await addAndProcess(core, [secretFile, openFile]);
+    if (!secret || !open) throw new Error("Expected both Documents.");
+    const vault = await core.createLibraryGroup({ name: "KestrelVault", description: "" });
+    const openFolder = await core.createLibraryGroup({ name: "Harbor", description: "" });
+    await core.assignDocumentGroup(secret.id, vault.id);
+    await core.assignDocumentGroup(open.id, openFolder.id);
+    await core.updateLibraryGroup(vault.id, {
+      name: vault.name,
+      description: "",
+      keepInside: true,
+    });
+    return { core, outDir, sourcesDir, printed, secret, open, vault, openFolder };
+  }
+
+  // protects=a walled Document chip's name is withheld in Word, patched Word, Markdown, HTML, PDF, share-page, source-pack, Excel and CSV exports, and when reopened as a Note, while an own-wall or open chip stays; fails_when=a walled Document's name appears in any part of a sent file or its reopened Note
+  test("withholds walled Document chips across sent files and keeps own-wall and open chips", async () => {
+    const { core, printed, secret, open, vault, openFolder } = await setUpChips();
+    try {
+      const tableId = randomUUID();
+      const blocks: JSONContent[] = [
+        paragraph(text("Sources: "), chip(secret), text(" and "), chip(open), text(".")),
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: { id: tableId, title: "Review table", questions: [{ id: "q1", text: "Notes" }] },
+          content: [
+            {
+              type: "comparisonRow",
+              attrs: { documentId: open.id, documentName: open.name },
+              content: [
+                {
+                  type: "comparisonCell",
+                  attrs: { questionId: "q1" },
+                  content: [paragraph(text("See "), chip(secret), text(" and "), chip(open))],
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      const outside = await core.createMind({ title: "Outside Review", folderId: openFolder.id });
+      const outsideClient = await connectToMind(core, outside.id);
+      writeMind(outsideClient, blocks);
+      await outsideClient.settled();
+
+      const inside = await core.createMind({ title: "Inside Review", folderId: vault.id });
+      const insideClient = await connectToMind(core, inside.id);
+      writeMind(insideClient, blocks);
+      await insideClient.settled();
+
+      // Word (native): every XML/rels part (including docProps) withholds secret and never names the Folder.
+      const docx = await core.exportMind(outside.id, { format: "docx" });
+      const docxXml = zipDump(docx.data);
+      expect(docxXml).not.toContain("KestrelVaultLedger");
+      expect(docxXml).not.toContain("KestrelVault");
+      expect(docxXml).toContain("HarborPublicBrief");
+      expect(docxXml).toContain(
+        withheldDocumentLabel((key, params) => translate("en", key, params)),
+      );
+
+      // Reopened as a Note: no hidden copy of the walled Document's name survives.
+      const reopened = await importWordBytes(
+        core,
+        await createSourceFolder(),
+        Buffer.from(docx.data),
+        { name: "Reopened.docx", origin: "own", folderId: openFolder.id },
+      );
+      const reopenedJson = JSON.stringify(readMind(reopened.client).toJSON());
+      expect(reopenedJson).not.toContain("KestrelVaultLedger");
+      expect(reopenedJson).not.toContain("KestrelVault");
+      expect(reopenedJson).toContain("HarborPublicBrief");
+
+      // Markdown, HTML, share-page, PDF
+      const md = decode((await core.exportMind(outside.id, { format: "markdown" })).data);
+      expect(md).not.toContain("KestrelVaultLedger");
+      expect(md).not.toContain("KestrelVault");
+      expect(md).toContain("HarborPublicBrief");
+
+      const html = decode((await core.exportMind(outside.id, { format: "html" })).data);
+      expect(html).not.toContain("KestrelVaultLedger");
+      expect(html).not.toContain("KestrelVault");
+      expect(html).toContain("HarborPublicBrief");
+
+      const share = decode((await core.exportMind(outside.id, { format: "share-page" })).data);
+      expect(share).not.toContain("KestrelVaultLedger");
+      expect(share).not.toContain("KestrelVault");
+      expect(share).toContain("HarborPublicBrief");
+
+      printed.length = 0;
+      await core.exportMind(outside.id, { format: "pdf" });
+      const pdfHtml = JSON.stringify(printed);
+      expect(pdfHtml).not.toContain("KestrelVaultLedger");
+      expect(pdfHtml).not.toContain("KestrelVault");
+      expect(pdfHtml).toContain("HarborPublicBrief");
+
+      // Comparison Excel (.xlsx) and CSV (.csv)
+      const xlsxSaved = await core.saveComparisonExport({ mindId: outside.id, tableId });
+      expect(xlsxSaved.status).toBe("saved");
+      if (xlsxSaved.status === "saved") {
+        const xlsxDump = zipDump(await readFile(xlsxSaved.file.path));
+        expect(xlsxDump).not.toContain("KestrelVaultLedger");
+        expect(xlsxDump).not.toContain("KestrelVault");
+        expect(xlsxDump).toContain("HarborPublicBrief");
+      }
+      const csvSaved = await core.saveComparisonCsvExport({ mindId: outside.id, tableId });
+      expect(csvSaved.status).toBe("saved");
+      if (csvSaved.status === "saved") {
+        const csvText = await readFile(csvSaved.file.path, "utf8");
+        expect(csvText).not.toContain("KestrelVaultLedger");
+        expect(csvText).not.toContain("KestrelVault");
+        expect(csvText).toContain("HarborPublicBrief");
+      }
+
+      // Patched Word file: editing an existing paragraph to insert a walled chip withholds it too.
+      const patched = await importWordBytes(
+        core,
+        await createSourceFolder(),
+        wordFile({ body: docxParagraph("Original line.") }),
+        { name: "Original.docx", origin: "own", folderId: openFolder.id },
+      );
+      const existing = (readMind(patched.client).toJSON().content ?? []) as JSONContent[];
+      const first = existing[0];
+      if (!first) throw new Error("Expected imported paragraph.");
+      first.content = [
+        ...(first.content ?? []),
+        text(" Ref "),
+        chip(secret),
+        text(" and "),
+        chip(open),
+      ];
+      writeMind(patched.client, existing);
+      await patched.client.settled();
+      const patchedDocx = await core.exportMind(patched.mindId, { format: "docx" });
+      const patchedXml = zipDump(patchedDocx.data);
+      expect(patchedXml).not.toContain("KestrelVaultLedger");
+      expect(patchedXml).not.toContain("KestrelVault");
+      expect(patchedXml).toContain("HarborPublicBrief");
+
+      // Reverse: Note inside the same wall keeps its own Document chip intact.
+      const insideXml = zipDump((await core.exportMind(inside.id, { format: "docx" })).data);
+      expect(insideXml).toContain("KestrelVaultLedger");
+      expect(insideXml).toContain("HarborPublicBrief");
+      const insideMd = decode((await core.exportMind(inside.id, { format: "markdown" })).data);
+      expect(insideMd).toContain("KestrelVaultLedger");
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=an untitled Note whose first line is a walled Document chip does not leak that name into exported file names, titles, docProps, check records or figure schedule workbooks; fails_when=the walled name appears in fileName, title, docProps or body
+  test("withholds a walled Document chip on the first line of an untitled Note", async () => {
+    const { core, printed, secret, open, vault, openFolder } = await setUpChips();
+    try {
+      const untitledOutside = await core.createMind({ title: "", folderId: openFolder.id });
+      const outClient = await connectToMind(core, untitledOutside.id);
+      writeMind(outClient, [paragraph(chip(secret), text(" summary"))]);
+      await outClient.settled();
+
+      const preview = await core.previewMindExport(untitledOutside.id, { format: "docx" });
+      expect(preview.fileName).not.toContain("KestrelVaultLedger");
+      expect(preview.fileName).not.toContain("KestrelVault");
+
+      const docx = await core.exportMind(untitledOutside.id, { format: "docx" });
+      expect(docx.fileName).not.toContain("KestrelVaultLedger");
+      expect(docx.fileName).not.toContain("KestrelVault");
+      const docxXml = zipDump(docx.data);
+      expect(docxXml).not.toContain("KestrelVaultLedger");
+      expect(docxXml).not.toContain("KestrelVault");
+
+      const md = await core.exportMind(untitledOutside.id, { format: "markdown" });
+      expect(md.fileName).not.toContain("KestrelVaultLedger");
+      expect(decode(md.data)).not.toContain("KestrelVaultLedger");
+
+      printed.length = 0;
+      const record = await core.saveCheckRecord(untitledOutside.id);
+      expect(record.status).toBe("saved");
+      if (record.status === "saved") {
+        expect(record.file.path).not.toContain("KestrelVaultLedger");
+        const recordHtml = JSON.stringify(printed);
+        expect(recordHtml).not.toContain("KestrelVaultLedger");
+        expect(recordHtml).not.toContain("KestrelVault");
+      }
+
+      const schedule = await core.saveFigureScheduleExport(untitledOutside.id);
+      expect(schedule.status).toBe("saved");
+      if (schedule.status === "saved") {
+        expect(schedule.file.path).not.toContain("KestrelVaultLedger");
+        const xlsxDump = zipDump(await readFile(schedule.file.path));
+        expect(xlsxDump).not.toContain("KestrelVaultLedger");
+        expect(xlsxDump).not.toContain("KestrelVault");
+      }
+
+      // Reverse: untitled Note inside the same wall and untitled Note with an open chip keep their names.
+      const untitledInside = await core.createMind({ title: "", folderId: vault.id });
+      const inClient = await connectToMind(core, untitledInside.id);
+      writeMind(inClient, [paragraph(chip(secret), text(" summary"))]);
+      await inClient.settled();
+      const insideDocx = await core.exportMind(untitledInside.id, { format: "docx" });
+      expect(insideDocx.fileName).toContain("KestrelVaultLedger");
+
+      const untitledOpen = await core.createMind({ title: "", folderId: openFolder.id });
+      const openClient = await connectToMind(core, untitledOpen.id);
+      writeMind(openClient, [paragraph(chip(open), text(" summary"))]);
+      await openClient.settled();
+      const openDocx = await core.exportMind(untitledOpen.id, { format: "docx" });
+      expect(openDocx.fileName).toContain("HarborPublicBrief");
+    } finally {
+      core.close();
+    }
   });
 });

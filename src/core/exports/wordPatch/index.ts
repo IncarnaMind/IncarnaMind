@@ -348,7 +348,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
         if (withheld !== null) return withheld;
       }
     }
-    return plainText(element);
+    return plainText(element, false, { withheldDocumentChip: options.withheldDocumentChip });
   };
   const written = new Map<NodeJSON, Written>();
   /** Every paragraph's text now, read once, so what reads it twice sees the same tokens. */
