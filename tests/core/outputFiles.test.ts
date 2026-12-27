@@ -25,7 +25,7 @@ import {
 } from "../../src/core/outputFiles";
 import { createSettings } from "../../src/core/settings";
 import { migrate, openDatabase } from "../../src/core/storage";
-import { createTempDataFolder, nextEvent, startCore } from "../helpers/core";
+import { createTempDataFolder, nextEvent, queryDatabase, startCore } from "../helpers/core";
 import { createSourceFolder, linkAndProcess, sha256, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
@@ -464,6 +464,26 @@ describe("Linked folders", () => {
     expect(Object.keys(after).sort()).toEqual(
       [...Object.keys(before), join("Exports", "Tides 2.md"), join("Exports", "Tides.md")].sort(),
     );
+  });
+
+  test("Don't allow that can't be kept still ends the question and the save", async () => {
+    const { core, data, save, exports, linked, linkedFolderId } = await linkedSetUp();
+    queryDatabase(
+      data,
+      `CREATE TRIGGER full BEFORE INSERT ON linked_folder_writes
+       BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`,
+    );
+    const requested = nextEvent(core, "fileWrite.requested");
+    const saving = save();
+    const { requestId } = await requested;
+    await expect(core.respondToFileWrite(requestId, false)).rejects.toThrow();
+    expect(await saving).toEqual({
+      status: "not-allowed",
+      linkedFolderId,
+      linkedFolderPath: linked,
+    });
+    expect(await core.listFileWriteRequests()).toEqual([]);
+    expect(await readdir(exports)).toEqual([]);
   });
 
   test("Don't allow is remembered: the next save there is refused without asking, until Settings changes the answer", async () => {

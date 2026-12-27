@@ -343,6 +343,7 @@ function RenameTab({ mindId, title, onDone }: { mindId: string; title: string; o
   return (
     <InlineName
       value={typed}
+      draftKey={`tab-mind:${mindId}`}
       label={t("mind.renameLabel", { title })}
       placeholder={title}
       testId="tab-rename"

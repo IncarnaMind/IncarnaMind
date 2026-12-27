@@ -2,6 +2,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import type { Document } from "../../../../core/api";
 import { translate } from "../../../../shared/i18n";
 import {
+  lineKey,
   looksLikeLabel,
   MAX_SPEAKER_NAME,
   nameOf,
@@ -16,6 +17,7 @@ import { inviteNames } from "../../calendarWords";
 import { useT } from "../../i18n";
 import type { WordsInLine } from "../../lineNames";
 import { useNoteEvent } from "../../noteEvents";
+import { clearRefusedDraft, keepRefusedDraft, refusedDraft } from "../../refusedDraft";
 import { type SpeakersStep, useAppStore } from "../../store";
 import { CheckLineIcon, PlusLineIcon } from "../icons";
 import { ProblemMark } from "../ProblemLine";
@@ -78,6 +80,8 @@ export function SpeakerMenu({
   const { speakers } = document;
   const line = turn[0] ?? { startMs: 0, label: "" };
   const now = speakerOf(speakers, line.startMs, line.label);
+  const saved = nameOf(speakers, now) ?? now;
+  const draftKey = `speaker:${document.id}:${lineKey(line.startMs, line.label)}`;
   const named = (label: string) => nameOf(speakers, label) ?? speakerName(label, t);
   // The calendar event's people, when the Meeting came from one (#190): the User is "Me".
   const invite = useNoteEvent(menu.open ? document.meetingMindId : null);
@@ -114,8 +118,11 @@ export function SpeakerMenu({
     }
   }, [menu.open, rest]);
   useEffect(() => {
-    if (naming) field.current?.focus();
-  }, [naming]);
+    if (naming) {
+      field.current?.focus();
+      if (refusedDraft(draftKey, saved) !== undefined) field.current?.select();
+    }
+  }, [naming, draftKey, saved]);
 
   const choose = (choice: SpeakerChoice) => {
     menu.close();
@@ -132,11 +139,17 @@ export function SpeakerMenu({
     const label = "label" in choice ? choice.label : now;
     const key = all ? "transcript.speaker.allSet" : "transcript.speaker.set";
     const said: WordsInLine = (t, cut) => t(key, { name: cut(typed ?? speakerName(label, t)) });
-    if (rest && asking.current) void rest.step.amend(next);
-    else void useAppStore.getState().setTranscriptSpeakers(document.id, next, said);
+    const work: Promise<SpeakersStep | null | boolean> =
+      rest && asking.current
+        ? rest.step.amend(next)
+        : useAppStore.getState().setTranscriptSpeakers(document.id, next, said);
+    void (naming ? keepRefusedDraft(draftKey, name, saved, work) : work).catch(
+      useAppStore.getState().reportError,
+    );
   };
 
   const onNameKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") clearRefusedDraft(draftKey);
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     const typed = name.trim();
@@ -259,7 +272,10 @@ export function SpeakerMenu({
                 type="button"
                 role="menuitem"
                 data-testid="speaker-new"
-                onClick={() => setNaming(true)}
+                onClick={() => {
+                  setName(refusedDraft(draftKey, saved) ?? "");
+                  setNaming(true);
+                }}
                 className={`${menuItemClass} pl-1.5`}
               >
                 <span aria-hidden="true" className="speaker-initials bg-transparent">

@@ -109,10 +109,10 @@ function program(): OwnAiRunner {
 }
 
 /** Starts the core on the folder, as the app does. `run`: which start this is, its clock an hour on. */
-export async function startWorld(places: Places, shim: string, run: number) {
+export async function startWorld(places: Places, shim: string, run: number, clockAt?: number) {
   watchFoldersForReal();
-  let ahead = run * 3_600_000;
-  const now = () => new Date(Date.now() + ahead);
+  let ahead = clockAt === undefined ? run * 3_600_000 : 0;
+  const now = () => new Date((clockAt ?? Date.now()) + ahead);
   const capture = createFakeCapture({ now: () => now().getTime() });
   // One line a side: an engine started again would begin its script again, and a stretch read twice
   // is known by its words.
@@ -150,7 +150,7 @@ export async function startWorld(places: Places, shim: string, run: number) {
       capture.push("system", 500);
     }
   };
-  return { core, places, logged, talk };
+  return { core, places, logged, talk, now };
 }
 
 export type World = Awaited<ReturnType<typeof startWorld>>;

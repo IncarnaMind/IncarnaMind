@@ -40,7 +40,7 @@ function WordRow({
   remove,
 }: {
   word: string;
-  rename(from: string, to: string): Promise<void>;
+  rename(from: string, to: string): Promise<boolean | undefined>;
   remove(word: string): Promise<void>;
 }) {
   const t = useT();
@@ -139,18 +139,19 @@ export function WordsToKnow({ services }: { services: ServicesView }) {
     if (!to || to === from) return;
     if (listed(to, from)) {
       setProblem({ key: "meetings.words.known", word: to });
-      return;
+      return false;
     }
     setProblem(null);
     const swap = (list: readonly string[], a: string, b: string) =>
       list.map((each) => (each === a ? b : each));
-    if (!(await save({ user: { meetingWords: swap(words, from, to) } }))) return;
+    if (!(await save({ user: { meetingWords: swap(words, from, to) } }))) return false;
     useUndo.getState().push({
       said: (say, cut) => say("meetings.words.renamed", { from: cut(from), to: cut(to) }),
       undo: () => saveWords(swap(wordsNow(), to, from)),
       redo: () => saveWords(swap(wordsNow(), from, to)),
       shownAt: UNDO_PLACE,
     });
+    return true;
   };
 
   const remove = async (word: string) => {
