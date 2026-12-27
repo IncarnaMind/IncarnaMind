@@ -368,17 +368,18 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
 
         const docx = unzip(await readFile(join(out, docxName as string)));
         const docXml = part(docx, "word/document.xml");
+        const docText = docXml.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&");
         expect(docXml).toContain("<w:tbl>");
-        expect(docXml).toContain("Bowler");
-        expect(docXml).toContain("Patel");
-        expect(docXml).toContain("Chen");
-        expect(docXml).toContain("2.6 degrees Celsius");
-        expect(docXml).toContain("19 percent");
-        expect(docXml).not.toContain("6.5 degrees Celsius");
-        expect(docXml).not.toContain("42 percent");
-        expect(docXml).toContain("Bowler, D. E.");
-        expect(docXml).toContain("Patel, M.");
-        expect(docXml).toContain("Chen, W.");
+        expect(docText).toContain("Bowler");
+        expect(docText).toContain("Patel");
+        expect(docText).toContain("Chen");
+        expect(docText).toContain("2.6 degrees Celsius");
+        expect(docText).toContain("19 percent");
+        expect(docText).not.toContain("6.5 degrees Celsius");
+        expect(docText).not.toContain("42 percent");
+        expect(docText).toContain("Bowler, D. E., & Buyung-Ali, L. (2010).");
+        expect(docText).toContain("Patel, M. (2022).");
+        expect(docText).toContain("Chen, W. (2024).");
       },
     );
 
