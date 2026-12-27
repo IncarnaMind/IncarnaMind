@@ -32,10 +32,23 @@ export const wallsOf = (state: { library: Walls }): Walls => state.library;
  * filed it there, so a Note behind that wall searches it. A Document behind no wall is absent.
  * Every picker, chip and Citation takes this one reading.
  */
+const documentWallsCache = new WeakMap<
+  Readonly<Record<string, DocumentWall>>,
+  ReadonlyMap<string, DocumentWall>
+>();
+const EMPTY_DOCUMENT_WALLS: ReadonlyMap<string, DocumentWall> = new Map();
+
 export function documentWalls(
   library: Pick<WallLibrary, "documentWalls">,
-): Map<string, DocumentWall> {
-  return new Map(Object.entries(library.documentWalls ?? {}));
+): ReadonlyMap<string, DocumentWall> {
+  const raw = library.documentWalls;
+  if (!raw) return EMPTY_DOCUMENT_WALLS;
+  let cached = documentWallsCache.get(raw);
+  if (!cached) {
+    cached = new Map(Object.entries(raw));
+    documentWallsCache.set(raw, cached);
+  }
+  return cached;
 }
 
 /**
