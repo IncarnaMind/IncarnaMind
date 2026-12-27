@@ -145,7 +145,7 @@ export async function findSameFileGone(
   ownerPathOf: (row: FileRow) => string | null,
 ): Promise<FileRow[]> {
   const { device, number, createdNs } = identity;
-  if (number === null || createdNs === null) return [];
+  if (!hasValidNumber(number) || createdNs === null) return [];
   const found = new Map<string, FileRow>();
   for (const row of removed) {
     if (

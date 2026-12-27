@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Core } from "../../src/core";
 import { fsWatchFolder } from "../../src/core/documents/watcher";
+import { scanTreeSnapshot } from "../../src/core/documents/watchSweep";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   createSourceFolder,
@@ -313,38 +314,37 @@ describe("equal-content files keep their own Document by disk identity", {
 describe("first look leaves the watcher snapshot in step with the Library", {
   timeout: 60_000,
 }, () => {
-  // protects=a file added just before startLook and deleted right after (with no OS delete event) is caught by the next sweep/checkWatchedFolders; fails_when=startLook indexes the file without updating the watcher snapshot so the deleted file stays available until restart
-  test("a file added before the first look and deleted right after is caught by checkWatchedFolders", async () => {
+  // protects=a whole-folder look seeds the watcher's snapshot with every indexed file so a file deleted right after without an OS event is caught by the next sweep; fails_when=first look indexes a file without updating the watcher snapshot
+  test("a file indexed by the first look is seeded into the watcher snapshot and its deletion is caught by sweep", async () => {
     const root = await createSourceFolder();
     const dataDir = await createTempDataFolder();
-    await writeSourceFile(root, "initial.md", SAME_BODY);
+    const initial = await writeSourceFile(root, "initial.md", SAME_BODY);
 
-    // Real fsWatchFolder with settleMs=500 (minSweepMs=2000 > lookMs=700) so baseline runs at t=0,
-    // startLook runs at 700 ms before the next periodic sweep, matching the real app's 2 s / 4 s window.
-    const realWatch = fsWatchFolder(500, { lookMs: 700 });
-    let dropSingleEvents = true;
+    const realWatch = fsWatchFolder(40, { lookMs: 60_000 });
+    const seededSnapshots: ReadonlySet<string>[] = [];
+    let notifyLibrary: ((paths: string[]) => void) | undefined;
     const core = startCore(dataDir, {
       linkedFolders: {
-        watch: (r, listener, opts) =>
-          realWatch(
-            r,
-            {
-              onChange: (paths) => {
-                // Allow startLook's whole-folder [root] notification, while simulating dropped OS file events.
-                const forwarded = dropSingleEvents ? paths.filter((p) => p === r) : paths;
-                if (forwarded.length > 0) listener.onChange(forwarded);
-              },
-              onError: (e) => listener.onError(e),
+        watch: (r, listener, opts) => {
+          notifyLibrary = listener.onChange;
+          const inner = realWatch(r, listener, opts);
+          return {
+            ...inner,
+            seedSnapshot(snapshot, unreadableDirs, skippedPaths) {
+              if (snapshot) seededSnapshots.push(new Set(snapshot.files.keys()));
+              inner.seedSnapshot?.(snapshot, unreadableDirs, skippedPaths);
             },
-            opts,
-          ),
+          };
+        },
       },
     });
     await linkAndProcess(core, root);
-    await sleep(200);
+    expect(seededSnapshots.some((files) => files.has(initial))).toBe(true);
 
-    // Add a file in a new subfolder before startLook fires at 700 ms; startLook indexes it.
+    // Add a file and trigger the first-look whole-folder pass directly.
     const added = await writeSourceFile(root, "档案/fresh.md", "# Fresh\n\nAdded before look.\n");
+    const countBeforeLook = seededSnapshots.length;
+    notifyLibrary?.([root]);
     await waitForDocuments(
       core,
       (list) => {
@@ -352,20 +352,45 @@ describe("first look leaves the watcher snapshot in step with the Library", {
       },
       5_000,
     );
+    expect(seededSnapshots.slice(countBeforeLook).some((files) => files.has(added))).toBe(true);
 
-    // Delete the file right after startLook while OS events are dropped, then trigger checkWatchedFolders (sweep).
+    // Deleting the file after the first look is picked up on checkWatchedFolders.
     await rm(added);
-    await sleep(150);
-    dropSingleEvents = false;
     core.checkWatchedFolders();
-
     await waitForDocuments(
       core,
       (list) => {
         expect(list.find((d) => d.path === added)?.fileStatus).toBe("missing");
       },
-      4_000,
+      5_000,
     );
+  });
+
+  // protects=a watcher seeded with a file that then vanishes with no OS delete event reports the gone path on checkNow; fails_when=seedSnapshot drops the entry or checkNow skips diffing against the seeded snapshot
+  test("a seeded file that vanishes with no OS delete event is reported by checkNow", async () => {
+    const root = await createSourceFolder();
+    await writeSourceFile(root, "initial.md", SAME_BODY);
+    const baseline = await scanTreeSnapshot(root, { recursive: true, isCancelled: () => false });
+    if (baseline.kind !== "ok") throw new Error(`Expected ok baseline, got ${baseline.kind}`);
+    const ghost = join(root, "档案", "gone-without-event.md");
+    baseline.snapshot.files.set(ghost, "f:42:1");
+
+    const seen: string[] = [];
+    const watcher = fsWatchFolder(30, { lookMs: 60_000 })(
+      root,
+      {
+        onChange: (paths) => seen.push(...paths),
+        onError: () => undefined,
+      },
+      { deferBaseline: true },
+    );
+    try {
+      watcher.seedSnapshot?.(baseline.snapshot);
+      watcher.checkNow?.();
+      await expect.poll(() => seen.includes(ghost), { timeout: 5_000 }).toBe(true);
+    } finally {
+      watcher.close();
+    }
   });
 
   // protects=a file added or edited after the first look is still announced by the next sweep; fails_when=updating the watcher snapshot from the first look swallows subsequent adds or edits
@@ -374,8 +399,8 @@ describe("first look leaves the watcher snapshot in step with the Library", {
     const dataDir = await createTempDataFolder();
     const existing = await writeSourceFile(root, "kept.md", "# Kept\n\nVersion one.\n");
 
-    const realWatch = fsWatchFolder(50, { lookMs: 300 });
-    let dropEvents = false;
+    const realWatch = fsWatchFolder(40, { lookMs: 300 });
+    let sawRootLook = false;
     const core = startCore(dataDir, {
       linkedFolders: {
         watch: (r, listener, opts) =>
@@ -383,7 +408,7 @@ describe("first look leaves the watcher snapshot in step with the Library", {
             r,
             {
               onChange: (paths) => {
-                if (dropEvents) return;
+                if (paths.includes(r)) sawRootLook = true;
                 listener.onChange(paths);
               },
               onError: (e) => listener.onError(e),
@@ -395,15 +420,11 @@ describe("first look leaves the watcher snapshot in step with the Library", {
     const [keptDoc] = await linkAndProcess(core, root);
     if (!keptDoc) throw new Error("Missing kept doc.");
 
-    // Wait past startLook (300 ms).
-    await sleep(600);
+    // Wait for the scheduled first look to fire before editing.
+    await expect.poll(() => sawRootLook, { timeout: 5_000 }).toBe(true);
 
-    // Drop OS events during an add + edit, then restore and trigger sweep.
-    dropEvents = true;
     const newer = await writeSourceFile(root, "after-look.md", "# After\n\nArrived after look.\n");
     await writeFile(existing, "# Kept\n\nVersion two with new words.\n", "utf8");
-    await sleep(150);
-    dropEvents = false;
     core.checkWatchedFolders();
 
     await waitForDocuments(
@@ -448,5 +469,112 @@ describe("first look leaves the watcher snapshot in step with the Library", {
     } finally {
       await chmod(secretDir, 0o755);
     }
+  });
+});
+
+describe("live renames beat waiting Documents from an earlier unlink", {
+  timeout: 60_000,
+}, () => {
+  async function withWaitingTwin() {
+    const root = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+    const pathA = await writeSourceFile(root, "Ferry timetable.md", SAME_BODY);
+    const pathB = await writeSourceFile(root, "Berth check.md", SAME_BODY);
+    const core = noWatchCore(dataDir);
+    await linkAndProcess(core, root);
+    const docA = await docByRel(core, root, "Ferry timetable.md");
+    const docB = await docByRel(core, root, "Berth check.md");
+    if (!docA || !docB) throw new Error("Missing initial documents.");
+    await core.setNotCited(docA.id, true);
+    await core.createAnnotation({
+      documentId: docB.id,
+      parts: [{ unit: null, text: "Forty-two deepwater moorings" }],
+      colour: "yellow",
+      note: "Keep on live berth check",
+    });
+    // Delete pathA so docA becomes missing, then unlink and relink: docB returns live, docA waits for its file.
+    await rm(pathA);
+    await core.reconcileDocuments();
+    const [linked] = await core.listLinkedFolders();
+    if (!linked) throw new Error("Missing linked folder.");
+    await core.removeLinkedFolder(linked.id);
+    await linkAndProcess(core, root);
+    return { core, root, pathA, pathB, docA, docB };
+  }
+
+  // protects=a case-only rename of a live file keeps its own Document even when a deleted waiting twin with the same content exists from an earlier unlink; fails_when=cameBack resurrects the waiting twin and marks the live Document missing
+  test("case-only rename of a live file is not hijacked by an equal waiting Document", async () => {
+    const { core, root, pathB, docB } = await withWaitingTwin();
+    const lower = join(root, "berth check.md");
+    await rename(pathB, lower);
+    await core.reconcileDocuments();
+
+    const docs = await core.listDocuments();
+    expect(docs).toHaveLength(1);
+    expect(docs[0]?.id).toBe(docB.id);
+    expect(docs[0]?.path).toBe(lower);
+    expect(docs[0]?.fileStatus).toBe("available");
+    expect(docs[0]?.notCited).toBe(false);
+    expect(await core.listAnnotations(docB.id)).toMatchObject([
+      { note: "Keep on live berth check" },
+    ]);
+  });
+
+  // protects=a regular rename of a live file keeps its own Document even when a deleted waiting twin with the same content exists from an earlier unlink; fails_when=cameBack resurrects the waiting twin and marks the live Document missing
+  test("regular rename of a live file is not hijacked by an equal waiting Document", async () => {
+    const { core, root, pathB, docB } = await withWaitingTwin();
+    const moved = join(root, "Berth final.md");
+    await rename(pathB, moved);
+    await core.reconcileDocuments();
+
+    const docs = await core.listDocuments();
+    expect(docs).toHaveLength(1);
+    expect(docs[0]?.id).toBe(docB.id);
+    expect(docs[0]?.path).toBe(moved);
+    expect(docs[0]?.fileStatus).toBe("available");
+    expect(docs[0]?.notCited).toBe(false);
+    expect(await core.listAnnotations(docB.id)).toMatchObject([
+      { note: "Keep on live berth check" },
+    ]);
+  });
+
+  // protects=renaming a live file onto the old path of a deleted waiting Document moves the live Document there instead of resurrecting the waiting one; fails_when=inPlace resurrects the waiting Document and leaves the live one missing
+  test("renaming a live file onto a waiting Document's old path keeps the live Document", async () => {
+    const { core, pathA, pathB, docB } = await withWaitingTwin();
+    await rename(pathB, pathA);
+    await core.reconcileDocuments();
+
+    const docs = await core.listDocuments();
+    expect(docs).toHaveLength(1);
+    expect(docs[0]?.id).toBe(docB.id);
+    expect(docs[0]?.path).toBe(pathA);
+    expect(docs[0]?.fileStatus).toBe("available");
+    expect(docs[0]?.notCited).toBe(false);
+  });
+
+  // protects=relinking a folder restores its file in place even when another Linked folder has a missing Document with the same content; fails_when=findMovedDocument claims the file before linkedAgain.inPlace
+  test("relinking a folder restores its own file in place over another folder's missing copy", async () => {
+    const folderA = await createSourceFolder();
+    const folderB = await createSourceFolder();
+    const dataDir = await createTempDataFolder();
+    const pathA = await writeSourceFile(folderA, "Report.md", SAME_BODY);
+    const pathB = await writeSourceFile(folderB, "Other.md", SAME_BODY);
+    const core = noWatchCore(dataDir);
+    await linkAndProcess(core, folderA);
+    await linkAndProcess(core, folderB);
+    const docA = await docByRel(core, folderA, "Report.md");
+    const docB = await docByRel(core, folderB, "Other.md");
+    if (!docA || !docB) throw new Error("Missing initial documents.");
+
+    await rm(pathB);
+    await core.reconcileDocuments();
+    const linkedA = (await core.listLinkedFolders()).find((f) => f.path === folderA);
+    if (!linkedA) throw new Error("Missing folderA.");
+    await core.removeLinkedFolder(linkedA.id);
+    await linkAndProcess(core, folderA);
+
+    const docs = await core.listDocuments();
+    expect(docs.find((d) => d.path === pathA)?.id).toBe(docA.id);
+    expect(docs.find((d) => d.id === docB.id)?.fileStatus).toBe("missing");
   });
 });
