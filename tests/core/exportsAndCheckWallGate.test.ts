@@ -40,6 +40,7 @@ import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { translate } from "../../src/shared/i18n";
+import { mindCheckOf } from "../../src/shared/mindCheck";
 import { writeOpinionSentences } from "../../src/shared/opinions";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkGenerate, checkingModel, checkReply } from "../helpers/checks";
@@ -3164,6 +3165,18 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
               },
         );
         await note.client.settled();
+        if (route === "find") {
+          expect(checkedSentences(note.client.blocks)).toEqual([]);
+          expect(mindCheckOf(note.client.doc)).toBeNull();
+          expect(await core.checkMind({ ...input, requestId: randomUUID() })).toEqual({
+            kind: "checked",
+            sentences: 1,
+            checked: 0,
+            smallModel: false,
+            stop: null,
+          });
+          await note.client.settled();
+        }
         expect(
           checkedSentences(note.client.blocks).map(({ check }) => [
             check.state,
@@ -3171,6 +3184,13 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
             check.detail,
           ]),
         ).toContainEqual(["not-checked", "kept-inside", "Vault"]);
+        if (route === "whole" || route === "find" || route === "no-model") {
+          expect(mindCheckOf(note.client.doc)).toMatchObject({
+            sentences: 1,
+            stop: null,
+            reads: 1,
+          });
+        }
         expect(calls).toEqual([]);
         const again = { ...input, requestId: randomUUID() };
         expect(
@@ -3181,6 +3201,120 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
       }
     },
   );
+
+  it("marks a hand-chosen kept-inside figure even in a paragraph left out of the Check", async () => {
+    const calls: ModelCall[] = [];
+    const { core, secret, writeNote, wallSecret } = await createAgentWorld("en", true, calls);
+    try {
+      const figure = figureFrom(secret, "987654", 987654);
+      const block = {
+        ...paragraph(text("The amount was "), figure, text(".")),
+        attrs: { id: randomUUID(), [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+      };
+      const note = await writeNote("Left out figure", [block]);
+      await wallSecret();
+      expect(
+        await core.checkMind({ requestId: randomUUID(), mindId: note.mind.id, mode: "all" }),
+      ).toEqual({ kind: "nothing" });
+      await note.client.settled();
+      expect(checkedSentences(note.client.blocks)).toEqual([]);
+
+      const result = await core.checkMind({
+        requestId: randomUUID(),
+        mindId: note.mind.id,
+        mode: "all",
+        figureIds: [String(figure.attrs?.id)],
+      });
+      expect(result).toEqual({
+        kind: "checked",
+        sentences: 1,
+        checked: 0,
+        smallModel: false,
+        stop: null,
+      });
+      await note.client.settled();
+      expect(
+        checkedSentences(note.client.blocks).map(({ check }) => [
+          check.state,
+          check.reason,
+          check.detail,
+        ]),
+      ).toContainEqual(["not-checked", "kept-inside", "Vault"]);
+      expect(calls).toEqual([]);
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("re-reads selected sentences after prepare when a walled sentence becomes open", async () => {
+    const claim = "Public berth holds 12 ships.";
+    const model = checkingModel({ [claim]: { verdict: "supported", quote: claim } });
+    const core = startCore(await createTempDataFolder(), {
+      createChatModel: scriptedModels(model).createChatModel,
+    });
+    try {
+      await saveProviderUnasked(core, { kind: "openai", apiKey: "sk-test", modelId: "gpt-test" });
+      const sources = await createSourceFolder();
+      const [openDoc, secretDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Public.md", `${claim}\n`),
+        await writeSourceFile(sources, "Private.md", "Figure 987654.\n"),
+      ]);
+      if (!openDoc || !secretDoc) throw new Error("missing Documents");
+      const vault = await core.createLibraryGroup({
+        name: "Vault",
+        description: "",
+        keepInside: true,
+      });
+      await core.assignDocumentGroup(secretDoc.id, vault.id);
+      const block1 = randomUUID();
+      const block2 = randomUUID();
+      const mind = await core.createMind({ title: "Re-read after prepare" });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: block1 },
+          content: [text("The amount was "), figureFrom(secretDoc, "987654", 987654), text(".")],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: block2 },
+          content: [text(" ")],
+        },
+      ]);
+      await client.settled();
+      const asked = nextEvent(core, "consent.requested");
+      const checking = core.checkSentences({
+        requestId: randomUUID(),
+        mindId: mind.id,
+        action: "check-against-documents",
+        from: { blockId: block1, offset: 0 },
+        to: { blockId: block2, offset: 1 },
+      });
+      const request = await asked;
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: block1 },
+          content: [text("The amount was "), figureFrom(secretDoc, "987654", 987654), text(".")],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: block2 },
+          content: [text(claim)],
+        },
+      ]);
+      await client.settled();
+      await core.respondToConsent(request.requestId, true);
+      expect(await checking).toMatchObject({ kind: "checked", sentences: 1, checked: 1 });
+      await client.settled();
+      expect(checkedSentences(client.blocks).map(({ check }) => check.state)).toContain(
+        "supported",
+      );
+    } finally {
+      await core.close();
+    }
+  });
 
   it("counts a kept-inside sentence alongside a checked sentence", async () => {
     const claim = "Public berth holds 12 ships.";
@@ -3195,6 +3329,39 @@ describe("a connected check of Citations kept inside", { timeout: 60_000 }, () =
       expect(
         await core.checkMind({ requestId: randomUUID(), mindId: note.mind.id, mode: "all" }),
       ).toMatchObject({ kind: "checked", sentences: 2, checked: 1 });
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("does not ask Explain to keep [=n] markers and strips any [=n] from an Explain reply", async () => {
+    const calls: import("../helpers/editing").EditCall[] = [];
+    const model = editingModel(() => "This explains [=1] in plain words.", calls);
+    const { core, secret, writeNote, wallSecret } = await createAgentWorld(
+      "en",
+      true,
+      [],
+      {},
+      model,
+    );
+    try {
+      const block = paragraph(
+        text("The amount was "),
+        figureFrom(secret, "987654", 987654),
+        text("."),
+      );
+      const note = await writeNote("Explain", [block]);
+      await wallSecret();
+      const result = await core.editWithAi(
+        wholeParagraph(note.client, note.mind.id, String(block.attrs?.id), "explain"),
+      );
+      expect(result).toMatchObject({ kind: "proposed" });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.system).not.toContain("Keep every [=n] marker");
+      await note.client.settled();
+      const docText = readMind(note.client).textContent;
+      expect(docText).not.toContain("[=1]");
+      expect(docText).toContain("This explains in plain words.");
     } finally {
       await core.close();
     }

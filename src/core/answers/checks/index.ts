@@ -1340,9 +1340,16 @@ export function createChecks(given: ChecksOptions) {
     if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
 
     const gate = wallGateFor(mindId);
-    if (gate) settleBuiltInWall(mindCheckOptions, mindId, gate, input.allDocuments, { stretches });
-    if (gate && read.sentences.every((sentence) => settledByWall(sentence, gate)))
-      return { kind: "nothing" };
+    if (gate) {
+      settleBuiltInWall(mindCheckOptions, mindId, gate, input.allDocuments, { stretches });
+      const current = content.read(mindId, (blocks) => selectedSentences(blocks, stretches));
+      if (!current.ok) return { kind: current.reason };
+      if (current.sentences.every((sentence) => settledByWall(sentence, gate))) {
+        return current.waiting.sentences.length > 0
+          ? { kind: "waiting", waiting: current.waiting }
+          : { kind: "nothing" };
+      }
+    }
     const startedAt = options.now().toISOString();
     const unread = options.unread(check.wanted, mindId);
     let { waiting } = read;

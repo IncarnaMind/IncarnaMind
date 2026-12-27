@@ -59,9 +59,10 @@ export function editCall(
       ? withMissingNumber(edit)
       : edit;
   const withheld = selection.withheld ?? [];
-  const instructions = withheld.some(({ marker }) => marker.startsWith("[="))
-    ? `${baseInstructions}\n- Keep every [=n] marker exactly as it is, in its place.`
-    : baseInstructions;
+  const instructions =
+    !explain && withheld.some(({ marker }) => marker.startsWith("[="))
+      ? `${baseInstructions}\n- Keep every [=n] marker exactly as it is, in its place.`
+      : baseInstructions;
   const prompt = editPrompt({
     action: ask.action,
     instruction: ask.instruction,

@@ -596,6 +596,57 @@ describe("the workflows' report jobs", () => {
       /- name: The sweep and the OS sandbox \(macOS\)\n {8}id: sandbox\n {8}if: \$\{\{ !cancelled\(\) \}\}/,
     );
   });
+
+  // protects=nightly.yml kept-inside shards never overlap seeds even when count exceeds 1000; fails_when=shard 2 uses a fixed +1000 stride instead of START + COUNT; no_claim=none.
+  test("nightly.yml kept-inside shards start shard 2 at START + COUNT even when count exceeds 1000", () => {
+    const nightly = workflows.find((each) => each.file === "nightly.yml")?.text ?? "";
+    const job = jobsOf(nightly).get("kept-inside") ?? "";
+    const script = /- run: \|\n([\s\S]+?)\n {8}env:/.exec(job)?.[1] ?? "";
+    expect(script).not.toBe("");
+    expect(script).not.toContain("SHARD * 1000");
+    expect(script).toContain("(SHARD - 1) * COUNT");
+    if (process.platform === "win32") return;
+    const dedented = script
+      .replace(/^ {10}/gm, "")
+      .replace(/^KEPT_INSIDE=.*$/m, 'echo "$START:$COUNT"');
+    const runRange = (env: Record<string, string>) => {
+      const result = spawnSync("bash", ["-c", dedented], {
+        env: { PATH: process.env.PATH ?? "", ...env },
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(0);
+      const line = result.stdout.trim().split("\n").at(-1) ?? "";
+      const [start = Number.NaN, count = Number.NaN] = line.split(":").map(Number);
+      return { start, count };
+    };
+    const shard1 = runRange({
+      GITHUB_RUN_NUMBER: "7",
+      SHARD: "1",
+      INPUT_FIRST_SEED: "",
+      INPUT_COUNT: "1500",
+    });
+    const shard2 = runRange({
+      GITHUB_RUN_NUMBER: "7",
+      SHARD: "2",
+      INPUT_FIRST_SEED: "",
+      INPUT_COUNT: "1500",
+    });
+    expect(shard2.start).toBe(shard1.start + shard1.count);
+    const explicit1 = runRange({
+      GITHUB_RUN_NUMBER: "7",
+      SHARD: "1",
+      INPUT_FIRST_SEED: "9001",
+      INPUT_COUNT: "30",
+    });
+    const explicit2 = runRange({
+      GITHUB_RUN_NUMBER: "7",
+      SHARD: "2",
+      INPUT_FIRST_SEED: "9001",
+      INPUT_COUNT: "30",
+    });
+    expect(explicit1).toEqual({ start: 9001, count: 30 });
+    expect(explicit2).toEqual({ start: 9031, count: 30 });
+  });
 });
 
 describe("a saved run, as the script reads it", () => {
