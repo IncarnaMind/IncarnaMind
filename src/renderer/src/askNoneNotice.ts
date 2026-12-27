@@ -38,6 +38,23 @@ export function cantReadWordingFor(
   return { key: table.one, values: { agent: agentName } };
 }
 
+const NO_ASKABLE_AGENT_KEYS: ReadonlySet<MessageKey> = new Set([
+  "noteAsk.noAi",
+  ...Object.values(CANT_READ_KEY).flatMap(({ one, many }) => [one, many]),
+  ...Object.values(CANT_READ_WALLED_KEY).flatMap(({ one, many }) => [one, many]),
+  "noteAsk.paused.localMode",
+  "noteAsk.paused.off",
+  "noteAsk.paused.consent",
+  "noteAsk.paused.consent.one",
+  "noteAsk.paused.unreachable",
+  "noteAsk.paused.unreachable.one",
+  "noteAsk.paused.unavailable",
+  "noteAsk.paused.unavailable.one",
+]);
+
+/** Whether `key` is an expected guidance notice from `showNoAskableAgentNotice`, not an app fault. */
+export const isNoAskableAgentKey = (key: MessageKey): boolean => NO_ASKABLE_AGENT_KEYS.has(key);
+
 function cantReadWordingOf(
   usable: readonly AgentPairing[],
   target: { documentId?: string; scope?: SearchScope; walled?: boolean },

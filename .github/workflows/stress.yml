@@ -47,6 +47,22 @@ on:
         description: "walk: the steps of each seed, 300 if empty; calls (11), call-window (1): the calls of each"
         type: string
         default: ""
+      size:
+        description: "walk: small (default) or large (~600 Documents, ~150 Notes, nested Folders, kept-inside Folder, long Transcript & conversation)"
+        type: choice
+        default: small
+        options:
+          - small
+          - large
+      os:
+        description: "walk, calls, call-window: auto splits even/odd across Linux and Windows; pick one OS to run all seeds there"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - linux
+          - windows
+          - macos
       minutes:
         description: "calls: how long each lasts; empty for one and a half to five minutes"
         type: string
@@ -225,19 +241,27 @@ jobs:
         env:
           SEED: ${{ inputs.seed }}
           SEEDS: ${{ inputs.seeds }}
+          OS_CHOICE: ${{ inputs.os || 'auto' }}
           # Linux records the microphone only (ADR-0015).
           EVEN: ${{ inputs.suite == 'call-window' && 'macos-latest' || 'ubuntu-latest' }}
         run: |
-          jobs="$(jq -nc --arg even "$EVEN" --argjson from "$SEED" --argjson count "$SEEDS" '
+          jobs="$(jq -nc --arg even "$EVEN" --arg osChoice "$OS_CHOICE" --argjson from "$SEED" --argjson count "$SEEDS" '
+            def runnerFor($s):
+              if $osChoice == "linux" then "ubuntu-latest"
+              elif $osChoice == "windows" then "windows-latest"
+              elif $osChoice == "macos" then "macos-latest"
+              elif ($s % 2 == 0) then $even
+              else "windows-latest"
+              end;
             [range($from; $from + $count)] | group_by(. % 8) | map({
               name: (map(tostring) | join("-")),
               seeds: (map(tostring) | join(",")),
-              os: (if .[0] % 2 == 0 then $even else "windows-latest" end)
+              os: runnerFor(.[0])
             })')"
           echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
 
   stress-walk:
-    name: "Stress: walk ${{ matrix.job.name }}"
+    name: "Stress: walk (${{ inputs.size || 'small' }}) ${{ matrix.job.name }}"
     if: ${{ inputs.suite == 'walk' }}
     needs: seeds
     strategy:
@@ -250,6 +274,7 @@ jobs:
     env:
       WALK_SEEDS: ${{ matrix.job.seeds }}
       WALK_STEPS: ${{ inputs.steps }}
+      WALK_SIZE: ${{ inputs.size || 'small' }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/stress-suite
@@ -257,9 +282,10 @@ jobs:
           suite: walk-${{ matrix.job.name }}
           script: stress:walk
       - name: Upload what was walked
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: stress-walk-${{ matrix.job.name }}
+          name: stress-walk-${{ inputs.size || 'small' }}-${{ matrix.job.name }}
           path: test-results/walk/
           retention-days: 7
 
