@@ -2,19 +2,19 @@
 
 **English** · [简体中文](how-the-check-works.zh-CN.md)
 
-Quotes are checked locally, word for word, against the Document (no model). Claims are checked by your AI program or an in-app model (with a decision model first when `Checking sentences` is on). Results show beside the sentence or on the Citation's card.
+Quotes are checked locally, word for word, against the Document where they point (no model). Claims are checked by a model: your own AI program, or an in-app model (with a decision model first when `Checking sentences` is on). Results show beside the sentence or on the Citation's card.
 
 ## A Citation's quote
 
 `Quote found on p. 68` means the words appear there; `Quote not found on p. 68` means they do not (words and place, not truth). Others: `Can’t check` (Document gone or unreadable), `Picture, not checked`, `Check the page` (OCR may have misread a word).
 
-Pictures in PDF, PowerPoint and Word files are read here; small or repeated ones aren't.
+Pictures in PDF, PowerPoint and Word files are read on this computer; small or repeated ones aren't.
 
 Quotes in a cited sentence (4+ words, 6+ Chinese or Japanese characters) are checked too. A Document's name isn't a quote: `This is the Document’s name, not a quote from its pages`.
 
 ## A sentence's claim
 
-The model reads the sentence with its Passages and nearby context (headings, leading table rows, table notes, footnotes, slide notes and preceding sentence). IncarnaMind confirms only that quotes behind `Supported` or `Needs a look · Contradicted` appear in their Document.
+The model reads the sentence with its Passages and nearby context: its paragraph, headings, leading table rows, table notes, footnotes, slide notes and the preceding sentence. IncarnaMind confirms only that quotes behind `Supported` or `Needs a look · Contradicted` appear in their Document.
 
 `Check against Documents` and `Check` on a Note, file or Canvas give one verdict:
 
@@ -34,16 +34,16 @@ Multi-part sentences show their worst factual Mark. Opinions beside facts read `
 
 ### Figures, Library counts and Analysis tables
 
-- **Data file rows:** your checks recalculate sheet/CSV figures locally over the whole file (up to 200,000 rows, 2,000,000 cells, 100 MB), with `Show how it was worked out`; confirms the code ran, not its formula. Background checks never run code.
-- **Library facts:** your checks, or on what your AI writes, count Library items, names, kinds, Folders or Notes locally; only numbers reach the model.
+- **Data file rows:** checks you start recalculate sheet and CSV figures on this computer over the whole file (up to 200,000 rows, 2,000,000 cells or 100 MB), with `Show how it was worked out`. This confirms the code ran, not its formula. Background checks never run code over rows.
+- **Library facts:** checks you start, or a check on what your AI writes, count Library items, names, kinds, Folders or Notes on this computer; only the numbers reach the model.
 - **Analysis tables and figures:** cells aren't checked against Documents; edited cells read `Differs from the Analysis`.
 
 ## After a check
 
 - `Partly checked`: ended early. Results stand; `Check the rest with Claude Code` goes on.
-- `What Check didn’t read`: skipped places (headers, footers, hidden sheets, text boxes, equations, unworked formulas, pictures).
-- **Correcting a Word file:** checks never change it. Use `Edit as a note`, then export; a line names where old figures remain.
-- `Export to Word with comments`: comments on flagged sentences; `Save without quotes and names` omits those.
+- `What Check didn’t read`: places passed over, such as headers, footers, hidden sheets, text boxes, equations, unworked formulas and pictures.
+- **Correcting a Word file:** a check never changes it. Use `Edit as a note`, then export; a line says where an old figure still stands.
+- `Export to Word with comments`: a comment on each sentence that needs a look; `Save without quotes and names` leaves those out.
 
 ## What the check never promises
 

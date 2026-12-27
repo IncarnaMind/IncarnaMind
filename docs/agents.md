@@ -87,7 +87,7 @@ Click **Connect**: IncarnaMind copies one line, `opencode mcp add incarnamind --
 <a id="openclaw"></a>
 ### OpenClaw
 
-Click **Connect**: IncarnaMind copies `openclaw mcp add incarnamind --command … --no-probe` ([docs](https://docs.openclaw.ai/cli/mcp/registry)). Run it in Terminal (Windows: PowerShell). `--no-probe` saves it without probing, which OpenClaw refuses while its Gateway runs.
+Click **Connect**: IncarnaMind copies one line, `openclaw mcp add incarnamind --command … --no-probe` ([docs](https://docs.openclaw.ai/cli/mcp/registry)). Paste it into Terminal (or PowerShell on Windows) and press Return. `--no-probe` saves IncarnaMind without trying it first, which OpenClaw refuses to do while its Gateway runs.
 
 <a id="antigravity"></a>
 ### Antigravity
@@ -99,7 +99,7 @@ When Antigravity's command-line program (`agy` 1.5.20 or later) is installed on 
 <a id="gemini-cli"></a>
 ### Gemini CLI
 
-For Gemini Code Assist Standard and Enterprise; Google AI Pro and Ultra use Antigravity, above. Click **Connect**: IncarnaMind copies `gemini mcp add -s user …` ([docs](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)). Run it in Terminal (Windows: PowerShell), then restart Gemini CLI; `/mcp` lists IncarnaMind.
+For Gemini Code Assist Standard and Enterprise; Google AI Pro and Ultra subscribers use Antigravity, above. Click **Connect**: IncarnaMind copies one line, `gemini mcp add -s user …` ([docs](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)). Paste it into Terminal (or PowerShell on Windows) and press Return, then start Gemini CLI again; `/mcp` lists IncarnaMind.
 
 With Gemini CLI `0.71.1` or later installed, you can also ask Gemini CLI directly at the foot of a Note. IncarnaMind runs `gemini --acp` in the conversation's own folder with `--allowed-mcp-server-names incarnamind_note` (and `INCARNAMIND_HOSTED_RUN=1`) so only IncarnaMind's per-session server starts without writing a workspace `.gemini/settings.json`, attaches that per-session server (`incarnamind_note`), and shows Gemini CLI's asks before it acts outside your Notes and Library. Sealed background Checks are not offered on Gemini CLI; pressing **Check** asks in the Note's conversation instead. A Word file is checked the same way, with **Check it as a note** on its card.
 
@@ -141,7 +141,7 @@ Click **Connect**: IncarnaMind copies its settings. In CodeBuddy, open **CodeBud
 <a id="qwen-code"></a>
 ### Qwen Code
 
-Click **Connect**: IncarnaMind copies `qwen mcp add --scope user …` ([docs](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md)). Run it in Terminal (Windows: PowerShell), then restart Qwen Code.
+Click **Connect**: IncarnaMind copies one line, `qwen mcp add --scope user …` ([docs](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md)). Paste it into Terminal (or PowerShell on Windows) and press Return, then start Qwen Code again.
 
 <a id="kimi-code"></a>
 ### Kimi Code

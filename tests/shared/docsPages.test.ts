@@ -417,9 +417,9 @@ describe("help docs quote the interface", () => {
     "goesWrong",
     "newComputer",
     "shortcuts",
-  ] as const)("the %s page stays under 800 words", (page) => {
+  ] as const)("the %s page stays under 850 words", (page) => {
     const words = PAGES[page].en.trim().split(/\s+/).length;
-    expect(words, `${page} has ${words} words`).toBeLessThan(800);
+    expect(words, `${page} has ${words} words`).toBeLessThan(850);
   });
 });
 

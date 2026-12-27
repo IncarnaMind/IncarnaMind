@@ -89,7 +89,7 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 <a id="openclaw"></a>
 ### OpenClaw
 
-点击“连接”：复制命令 `openclaw mcp add incarnamind --command … --no-probe`（[文档](https://docs.openclaw.ai/cli/mcp/registry)），在终端（Windows：PowerShell）运行。`--no-probe` 不先试连直接保存，因 Gateway 运行时不会试连。
+点击“连接”：IncarnaMind 会复制一行命令 `openclaw mcp add incarnamind --command … --no-probe`（[文档](https://docs.openclaw.ai/cli/mcp/registry)）。把它粘贴到终端（Windows 上用 PowerShell）中运行。`--no-probe` 会直接保存 IncarnaMind 而不先试连，因为 OpenClaw 的 Gateway 运行时不会试连服务器。
 
 <a id="antigravity"></a>
 ### Antigravity
@@ -101,7 +101,7 @@ Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：Incar
 <a id="gemini-cli"></a>
 ### Gemini CLI
 
-适用于 Gemini Code Assist 标准版和企业版；Google AI Pro 和 Ultra 请用 Antigravity。点击“连接”：复制命令 `gemini mcp add -s user …`（[文档](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)），在终端（Windows：PowerShell）运行后重启 Gemini CLI；`/mcp` 可见 IncarnaMind。
+适用于 Gemini Code Assist 标准版和企业版；Google AI Pro 和 Ultra 订阅用户请用上面的 Antigravity。点击“连接”：IncarnaMind 会复制一行命令 `gemini mcp add -s user …`（[文档](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)）。把它粘贴到终端（Windows 上用 PowerShell）中运行，然后重新启动 Gemini CLI；输入 `/mcp` 即可看到 IncarnaMind。
 
 安装了 Gemini CLI `0.71.1` 或更高版本时，你也可以直接在笔记底部向 Gemini CLI 提问。IncarnaMind 会在对话自己的文件夹里运行 `gemini --acp`，通过 `--allowed-mcp-server-names incarnamind_note`（以及 `INCARNAMIND_HOSTED_RUN=1`）只启动本次会话的服务而不写入工作区 `.gemini/settings.json`，附加本次会话的服务（`incarnamind_note`），并在它在笔记和资料库之外操作前先向你询问。Gemini CLI 不提供隔离后台核对；点击“核对”会在笔记对话中请它核对。Word 文件可以在卡片上点击“作为笔记核对”，用同样的方式核对。
 
@@ -143,7 +143,7 @@ Google AI Pro 和 Ultra 订阅用户的接入方式。点击“连接”：Incar
 <a id="qwen-code"></a>
 ### Qwen Code
 
-点击“连接”：复制命令 `qwen mcp add --scope user …`（[文档](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md)），在终端（Windows：PowerShell）运行后重启 Qwen Code。
+点击“连接”：IncarnaMind 会复制一行命令 `qwen mcp add --scope user …`（[文档](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/mcp.md)）。把它粘贴到终端（Windows 上用 PowerShell）中运行，然后重新启动 Qwen Code。
 
 <a id="kimi-code"></a>
 ### Kimi Code
