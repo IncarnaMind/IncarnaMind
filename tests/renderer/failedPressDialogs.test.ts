@@ -92,7 +92,7 @@ test.each([
   container.remove();
 });
 
-async function askedTwice() {
+const askedTwice = async () => {
   useAppStore.setState({ settings: { user: { language: "en" } } } as never);
   useNotices.setState({ errors: [], confirmation: null });
   questions = [question, { ...question, requestId: "another" }];
@@ -114,7 +114,7 @@ async function askedTwice() {
     container.remove();
   };
   return { container, allow, resolve, problem, end };
-}
+};
 
 test("another question answered elsewhere leaves a failed one its problem", async () => {
   const { allow, resolve, problem, end } = await askedTwice();
