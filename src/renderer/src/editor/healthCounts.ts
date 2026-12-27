@@ -475,6 +475,7 @@ function eachSentence(
       const words = sentence.text;
       const { hasFigures } = sentence;
       const claim = claimOverlapping(input.claims, disjointClaims, from, to);
+      if (isHeading && input.headings !== true && claim === null) continue;
       const isKept = keptOn(kept, { from, to, text: words });
       if (claim === null && isLeftOut(leftOut, sentence.from - 1)) continue;
       if (claim === null && saysNothing(cellPos, words, isKept)) continue;

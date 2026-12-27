@@ -798,7 +798,8 @@ describe("outside check structural context (#3973)", () => {
         const affected = firstTask.sentences.filter((s) => s.text.startsWith("Metric 3."));
         const affectedNumbers = affected.map((s) => s.n);
         expect(body.marked).toBe(75);
-        expect(body.changed?.filter((n) => affectedNumbers.includes(n))).toEqual(affectedNumbers);
+        // The edited heading is a line of the task too.
+        expect(body.changed).toEqual([(affectedNumbers[0] ?? 0) - 1, ...affectedNumbers]);
         expect(body.unreported).toEqual([]);
         expect(body.next).toContain(String(affectedNumbers[0]));
         expect(body.next).toContain(String(affectedNumbers.at(-1)));
@@ -859,11 +860,10 @@ describe("outside check structural context (#3973)", () => {
         });
         expect(reported.refused, JSON.stringify(reported)).toBe(false);
         const northNumbers = north.map((each) => each.n);
-        expect(
-          (reported.given as unknown as ReportedResult).changed?.filter((n) =>
-            northNumbers.includes(n),
-          ),
-        ).toEqual(northNumbers);
+        expect((reported.given as unknown as ReportedResult).changed).toEqual([
+          (northNumbers[0] ?? 0) - 1,
+          ...northNumbers,
+        ]);
 
         const next = await called(agent, "check_mind_yourself", { mindId, again: true });
         expect(next.refused).toBe(false);
