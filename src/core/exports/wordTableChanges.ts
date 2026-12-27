@@ -56,14 +56,13 @@ export function cellOnlyPending(cell: Pendings, row: Pendings): Pendings {
 /** `<w:cellIns/>` / `<w:cellDel/>` elements for `<w:tcPr>` in ECMA-376 order. */
 export function cellChangeXml(review: Review, ids: WordIds, pending: Pendings | undefined): string {
   if (!pending) return "";
-  let xml = "";
   if (pending.inserted) {
     const tracking = review.pending("insert", pending.inserted);
-    xml += `<w:cellIns w:id="${ids.take("annotation")}"${changedBy(tracking)}/>`;
+    return `<w:cellIns w:id="${ids.take("annotation")}"${changedBy(tracking)}/>`;
   }
   if (pending.deleted) {
     const tracking = review.pending("delete", pending.deleted);
-    xml += `<w:cellDel w:id="${ids.take("annotation")}"${changedBy(tracking)}/>`;
+    return `<w:cellDel w:id="${ids.take("annotation")}"${changedBy(tracking)}/>`;
   }
-  return xml;
+  return "";
 }
