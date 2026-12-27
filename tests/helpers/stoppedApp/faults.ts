@@ -13,6 +13,8 @@ import { getEnvironmentData } from "node:worker_threads";
 export type Fault =
   /** The process ends at once, as with a power switch, before, halfway through or after its write. */
   | { kind: "stop"; at: number; when: "before" | "half" | "after" }
+  | { kind: "stopAt"; contains: string; when: "before" | "after" }
+  | { kind: "fullAt"; contains: string }
   /** The disk is full for `writes` writes from this one. */
   | { kind: "full"; at: number; writes: number }
   /** Another program holds the file for `writes` writes from this one. */
@@ -106,6 +108,24 @@ function write<T>(described: Write, does: () => T): T {
   if (apart > 0) return does();
   const run = uncounted(does);
   const at = ++writes;
+  if (fault?.kind === "stopAt") {
+    if (!described.what.includes(fault.contains)) return run();
+    hit = described.what;
+    told(described.what);
+    if (fault.when === "before") stop();
+    const done = run();
+    if (done instanceof Promise) return done.then(stop, stop) as T;
+    stop();
+  }
+  if (fault?.kind === "fullAt") {
+    if (!described.what.includes(fault.contains)) return run();
+    const failure = described.fails("full");
+    if (!failure) return run();
+    fault = null;
+    hit = described.what;
+    told(described.what);
+    throw failure;
+  }
   if (!fault || fault.kind === "busy" || at < fault.at) return run();
   if (fault.kind === "stop") {
     if (at !== fault.at) return run();
