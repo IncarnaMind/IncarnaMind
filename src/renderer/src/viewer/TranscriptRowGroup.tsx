@@ -16,13 +16,11 @@ type PartialSpeech = NonNullable<Meeting["transcript"]>["partials"][number];
 const EMPTY_PARTIALS: readonly PartialSpeech[] = [];
 
 /**
- * A fixed-size slice of Transcript rows (#4351). Completed earlier groups opt into CSS
- * `content-visibility: auto` so Chromium skips layout and post-layout walks for off-screen turns
- * without creating one DisplayLock per turn; the active last group stays uncontained.
+ * A fixed-size slice of Transcript rows (#4351) with CSS `content-visibility: auto` so Chromium
+ * skips layout and post-layout walks for off-screen turns without creating one DisplayLock per turn.
  */
 export const TranscriptRowGroup = memo(function TranscriptRowGroup({
   rows,
-  contained,
   meetingId,
   focused,
   hintId,
@@ -45,7 +43,6 @@ export const TranscriptRowGroup = memo(function TranscriptRowGroup({
   onResumeMicrophone,
 }: {
   rows: readonly TranscriptRow[];
-  contained: boolean;
   meetingId: string | null;
   focused: string | undefined;
   hintId: string;
@@ -69,12 +66,7 @@ export const TranscriptRowGroup = memo(function TranscriptRowGroup({
 }) {
   const t = useT();
   return (
-    <ol
-      data-turn-group=""
-      className={
-        contained ? "transcript-row-group transcript-row-group--contained" : "transcript-row-group"
-      }
-    >
+    <ol data-turn-group="" className="transcript-row-group">
       {rows.map((row) =>
         row.kind === "turn" ? (
           <TranscriptTurn

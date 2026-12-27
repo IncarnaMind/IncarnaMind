@@ -738,7 +738,10 @@ function TranscriptContent({
   }, [parts.length, partials]);
 
   useEffect(
-    () => (scroller.current ? observeFollowEnd(scroller.current, follow.current) : undefined),
+    () =>
+      scroller.current
+        ? observeFollowEnd(scroller.current, follow.current, column.current)
+        : undefined,
     [],
   );
 
@@ -934,7 +937,6 @@ function TranscriptContent({
                       <TranscriptRowGroup
                         key={groupKey}
                         rows={group}
-                        contained={!isLast}
                         meetingId={meetingId}
                         focused={groupHasLine(group, focusedLineId) ? focusedLineId : undefined}
                         hintId={hintId}
@@ -949,9 +951,9 @@ function TranscriptContent({
                             ? rest
                             : null
                         }
-                        lastTurn={isLast ? lastTurn : undefined}
+                        lastTurn={isLast && goesOn ? lastTurn : undefined}
                         goesOn={isLast && goesOn ? goesOn : null}
-                        ownTurns={isLast ? ownTurns : undefined}
+                        ownTurns={isLast && ownTurns.length > 0 ? ownTurns : undefined}
                         plainText={inProgress}
                         onFocus={onFocusRow}
                         onKeyDown={onLineKey}

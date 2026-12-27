@@ -207,6 +207,7 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
     });
     await flush();
     expect(container.querySelectorAll('[data-testid="transcript-turn"]')).toHaveLength(600);
+    expect(container.querySelectorAll("[data-turn-group]")).toHaveLength(12);
 
     const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
     const speakerSpy = vi.spyOn(speakersModule, "shownSpeaker");
