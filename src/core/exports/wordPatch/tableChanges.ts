@@ -222,11 +222,11 @@ export function continuedSlotXml(
     : undefined;
   let tracking = cellChangeXml(ctx.review, ctx.ids, contPending);
   const userInsert = ctx.review.user("insert");
-  if (!hasOrigin && !contPending?.inserted) {
-    if (!contPending?.deleted && ctx.baseCol)
+  if (!hasOrigin && !contPending?.inserted && !contPending?.deleted) {
+    if (ctx.baseCol)
       tracking += `<${ctx.baseCol.tag} w:id="${ctx.ids.take("annotation")}"${changedBy(ctx.baseCol.tracking)}/>`;
-    else if (!ctx.baseCol && slot.continued && userInsert && (!ctx.isNewRow || ctx.userAddedCol))
-      tracking = `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(userInsert)}/>${tracking}`;
+    else if (slot.continued && userInsert && (!ctx.isNewRow || ctx.userAddedCol))
+      tracking += `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(userInsert)}/>`;
   }
   const merge = slot.continued ? "<w:vMerge/>" : "";
   const span = colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : "";
@@ -261,29 +261,31 @@ export function rebuiltCellProperties(
     !ctx.baseCol &&
     userInsert !== null &&
     !cellPending.inserted &&
+    !cellPending.deleted &&
     (!ctx.isNewRow || ctx.userAddedCol);
+  const setCellTrack = (tag: "w:cellIns" | "w:cellDel", xml: string) => {
+    properties.remove("w:cellIns", "w:cellDel", "w:cellMerge");
+    properties.set(tag, xml);
+  };
   if (cellPending.inserted)
-    properties.set(
+    setCellTrack(
       "w:cellIns",
       cellChangeXml(ctx.review, ctx.ids, { inserted: cellPending.inserted }),
     );
   else if (!origin && !cellPending.deleted && ctx.baseCol?.tag === "w:cellIns")
-    properties.set(
+    setCellTrack(
       "w:cellIns",
       `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(ctx.baseCol.tracking)}/>`,
     );
   else if (trackNewUserCell && userInsert)
-    properties.set(
+    setCellTrack(
       "w:cellIns",
       `<w:cellIns w:id="${ctx.ids.take("annotation")}"${changedBy(userInsert)}/>`,
     );
-  if (cellPending.deleted)
-    properties.set(
-      "w:cellDel",
-      cellChangeXml(ctx.review, ctx.ids, { deleted: cellPending.deleted }),
-    );
+  else if (cellPending.deleted)
+    setCellTrack("w:cellDel", cellChangeXml(ctx.review, ctx.ids, { deleted: cellPending.deleted }));
   else if (!origin && !cellPending.inserted && ctx.baseCol?.tag === "w:cellDel")
-    properties.set(
+    setCellTrack(
       "w:cellDel",
       `<w:cellDel w:id="${ctx.ids.take("annotation")}"${changedBy(ctx.baseCol.tracking)}/>`,
     );
