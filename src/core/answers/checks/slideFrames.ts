@@ -78,6 +78,7 @@ const normLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 interface SlideExclusions {
   readonly lines: Set<string>;
+  readonly tableRows: Set<string>;
   readonly sentences: Set<string>;
 }
 
@@ -106,14 +107,20 @@ function addBlockExcludedLines(block: Y.XmlElement, out: SlideExclusions): void 
     for (const row of block.toArray()) {
       if (!(row instanceof Y.XmlElement) || row.nodeName !== "tableRow") continue;
       const joined = tableRowLine(row);
-      if (joined) out.lines.add(joined);
+      if (joined) {
+        out.lines.add(joined);
+        out.tableRows.add(joined);
+      }
     }
     return;
   }
   const row = enclosingTableRowOf(block);
   if (row) {
     const joined = tableRowLine(row);
-    if (joined) out.lines.add(joined);
+    if (joined) {
+      out.lines.add(joined);
+      out.tableRows.add(joined);
+    }
     return;
   }
   const full = plainWords(block, false);
@@ -134,7 +141,7 @@ function excludedLinesOnSlides(
   const add = (page: number): SlideExclusions => {
     let entry = bySlide.get(page);
     if (!entry) {
-      entry = { lines: new Set(), sentences: new Set() };
+      entry = { lines: new Set(), tableRows: new Set(), sentences: new Set() };
       bySlide.set(page, entry);
     }
     return entry;
@@ -176,7 +183,10 @@ function excludedLinesOnSlides(
         const row = enclosingTableRowOf(sentence.element);
         if (row) {
           const joined = tableRowLine(row);
-          if (joined) target.lines.add(joined);
+          if (joined) {
+            target.lines.add(joined);
+            target.tableRows.add(joined);
+          }
           continue;
         }
         const text = normLine(sentence.text);
@@ -192,9 +202,13 @@ function excludedLinesOnSlides(
   return bySlide;
 }
 
-function stripLine(line: string, excluded: SlideExclusions): string {
+function stripLine(line: string, excluded: SlideExclusions, matchedRows: Set<string>): string {
   const trimmed = normLine(line);
-  if (!trimmed || excluded.lines.has(trimmed)) return "";
+  if (!trimmed) return "";
+  if (excluded.lines.has(trimmed)) {
+    if (excluded.tableRows.has(trimmed)) matchedRows.add(trimmed);
+    return "";
+  }
   if (excluded.sentences.size === 0) return trimmed;
   let rest = trimmed;
   for (const each of excluded.sentences) {
@@ -210,6 +224,7 @@ function filterSlideText(raw: string, excluded: SlideExclusions): string {
   if (excluded.lines.size === 0 && excluded.sentences.size === 0) return raw;
   const rows = raw.split("\n");
   const out: string[] = [];
+  const matchedRows = new Set<string>();
   let inNotes = false;
   const keptNotes: string[] = [];
   let boxHeader: string | null = null;
@@ -231,7 +246,7 @@ function filterSlideText(raw: string, excluded: SlideExclusions): string {
       continue;
     }
     if (inNotes) {
-      const kept = stripLine(row, excluded);
+      const kept = stripLine(row, excluded, matchedRows);
       if (kept) keptNotes.push(kept);
       continue;
     }
@@ -239,14 +254,17 @@ function filterSlideText(raw: string, excluded: SlideExclusions): string {
     if (headerMatch) {
       flushBox();
       boxHeader = headerMatch[1] ?? "";
-      const kept = stripLine(headerMatch[2] ?? "", excluded);
+      const kept = stripLine(headerMatch[2] ?? "", excluded, matchedRows);
       if (kept) boxLines.push(kept);
     } else if (boxHeader !== null) {
-      const kept = stripLine(row, excluded);
+      const kept = stripLine(row, excluded, matchedRows);
       if (kept) boxLines.push(kept);
     }
   }
   flushBox();
+  for (const hiddenRow of excluded.tableRows) {
+    if (!matchedRows.has(hiddenRow)) return "";
+  }
   if (keptNotes.length > 0) {
     out.push(NOTES_LINE, ...keptNotes);
   }

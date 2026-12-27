@@ -16,6 +16,7 @@ import { type OutsideWallGate, outsideWallOmit } from "./outsideWall";
 import type { SentenceFrame } from "./sentenceFraming";
 import type { SelectedSentence } from "./sentences";
 import { slideNumberOf, slidesForTask } from "./slideFrames";
+import { unitsCacheFor, unitsNow } from "./unitLinesAbove";
 import { type TableCache, wholeRowOf } from "./verifyTables";
 
 export interface DeliveredContext {
@@ -237,3 +238,14 @@ export function createDeliveredContext() {
     },
   };
 }
+
+/** Updates `units` (and slide `context`, already checked by `framedAsBefore`) on a re-read. */
+export const carriedBesideNow = (
+  recorded: JudgedWith | undefined,
+  place: Pick<SelectedSentence, "element" | "from" | "to" | "text">,
+  verification: Verification | null,
+  tableCache: TableCache,
+): JudgedWith => ({
+  ...unitsNow(recorded, place, unitsCacheFor(tableCache)),
+  ...(verification?.slides && contextNow(recorded, place, verification, "", tableCache)),
+});
