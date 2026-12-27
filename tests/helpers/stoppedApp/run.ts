@@ -90,6 +90,7 @@ export async function start(
         SystemRoot: process.env.SystemRoot,
         NODE_NO_WARNINGS: "1",
         STOPPED_APP_ROOT: realpathSync.native(job.folder),
+        ...(job.timeZone && { TZ: job.timeZone }),
       },
     },
   );
