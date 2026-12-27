@@ -46,6 +46,32 @@ export async function closeSettingsInUi(window: Page): Promise<void> {
   }
 }
 
+/** Switches the interface language through Settings › General's language menu. */
+export async function setLanguageInUi(window: Page, language: "en" | "zh-CN"): Promise<void> {
+  const label = language === "zh-CN" ? "简体中文" : "English";
+  const settings = await openSettings(window, "general");
+  await pointAndClick(window, settings.getByTestId("language-choice"));
+  await pointAndClick(
+    window,
+    settings
+      .getByTestId("language-choice-menu")
+      .getByRole("menuitemradio", { name: label, exact: true }),
+  );
+  await expect(window.locator("html")).toHaveAttribute("lang", language);
+  await closeSettingsInUi(window);
+}
+
+/** Sets the User's author name in Settings › General with keyboard input. */
+export async function setAuthorNameInUi(window: Page, name: string): Promise<void> {
+  const settings = await openSettings(window, "general");
+  const field = settings.getByTestId("author-name");
+  await pointAndClick(window, field);
+  await field.fill(name);
+  await field.press("Enter");
+  await expect(field).toHaveValue(name);
+  await closeSettingsInUi(window);
+}
+
 /**
  * Turns on the scripted Claude Code program in Settings › AI using real clicks, leaving no
  * built-in model set up in the app. On Linux without a keyring, accepts plain-text secret storage
