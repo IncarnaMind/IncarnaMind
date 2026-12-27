@@ -51,7 +51,7 @@ export function createNoteQuoteGate(deps: {
   language?(): "en" | "zh-CN";
   peekMind<T>(mindId: string, look: (fragment: Y.XmlFragment) => T): T;
 }) {
-  const wallGateFor = (pairingId: string, mindId: string) => {
+  const gatesFor = (pairingId: string, mindId: string) => {
     const liveDocs = deps.liveDocuments();
     const readableIds = deps.readableDocumentIds(
       pairingId,
@@ -59,16 +59,26 @@ export function createNoteQuoteGate(deps: {
       liveDocs.map((each) => each.id),
     );
     const readable = new Set(readableIds);
-    return createWallGate({
-      documents: liveDocs,
-      reach: readable,
-      keptInside: (documentId) =>
-        readable.has(documentId) || deps.mayRecheckIn(mindId, documentId)
-          ? null
-          : (deps.walledFolderName(documentId) ?? ""),
-      hasWall: deps.hasUnreadableWall?.(pairingId, mindId) ?? deps.hasWallOutside(mindId),
-    });
+    const hasWall = deps.hasUnreadableWall?.(pairingId, mindId) ?? deps.hasWallOutside(mindId);
+    const open = (documentId: string) =>
+      readable.has(documentId) || deps.mayRecheckIn(mindId, documentId);
+    return {
+      gate: createWallGate({
+        documents: liveDocs,
+        reach: readable,
+        keptInside: (documentId) =>
+          open(documentId) ? null : (deps.walledFolderName(documentId) ?? ""),
+        hasWall,
+      }),
+      /** The Note's own words: only a kept-inside Folder withholds any, as when the AI reads the Note. */
+      wordsGate: createWallGate({
+        documents: liveDocs,
+        keptInside: (documentId) => (open(documentId) ? null : deps.walledFolderName(documentId)),
+        hasWall,
+      }),
+    };
   };
+  const wallGateFor = (pairingId: string, mindId: string) => gatesFor(pairingId, mindId).gate;
 
   const allowDocumentQuote = (
     pairingId: string,
@@ -91,7 +101,7 @@ export function createNoteQuoteGate(deps: {
     mindId: string,
     sentences: readonly AskedSentence[],
   ) => {
-    const gate = wallGateFor(pairingId, mindId);
+    const { gate, wordsGate } = gatesFor(pairingId, mindId);
     const language = deps.language?.() ?? "en";
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
@@ -126,10 +136,10 @@ export function createNoteQuoteGate(deps: {
           const withheldIn = (each: NonNullable<typeof current>) => {
             const span = "sentences" in each ? each.sentences : each;
             return (
-              ("check" in each && gatedFileRow(each, gate, t)?.withheld === true) ||
-              enclosingWalledAnalysisTable(each.element, gate) ||
-              walledDetailOfSpan(each.element, span.from, span.to, gate) !== null ||
-              each.citations.some((cite) => !canShowPassage(cite, gate))
+              ("check" in each && gatedFileRow(each, wordsGate, t)?.withheld === true) ||
+              enclosingWalledAnalysisTable(each.element, wordsGate) ||
+              walledDetailOfSpan(each.element, span.from, span.to, wordsGate) !== null ||
+              each.citations.some((cite) => !canShowPassage(cite, wordsGate))
             );
           };
           found = markedMatches.find(withheldIn);
@@ -137,15 +147,14 @@ export function createNoteQuoteGate(deps: {
           if (!found && current && "check" in current) found = current;
         }
         if (!current) {
-          if (gate.seesAllDocuments) return asked;
           const { quote: _quote, ...rest } = asked;
-          return { ...rest, sentence: withheldDocumentLabel(t) };
+          return wordsGate.hasWall ? { ...rest, sentence: withheldDocumentLabel(t) } : rest;
         }
         const rendered =
-          (found && gatedFileRow(found, gate, t)) ??
+          (found && gatedFileRow(found, wordsGate, t)) ??
           gatedSentenceText(
             current,
-            gate,
+            wordsGate,
             t,
             "documentChipWords" in current && current.documentChipWords,
           );

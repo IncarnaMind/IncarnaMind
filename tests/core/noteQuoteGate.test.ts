@@ -488,7 +488,8 @@ test("a missing sentence is retained only when the pairing can see every Documen
   };
   expect(g.sentenceGateFor("pair", "note", [asked])[0]?.sentence).toBe("Kept inside its Folder");
   granted = true;
-  expect(g.sentenceGateFor("pair", "note", [asked])[0]).toEqual(asked);
+  const { quote: _quote, ...unquoted } = asked;
+  expect(g.sentenceGateFor("pair", "note", [asked])[0]).toEqual(unquoted);
   y.destroy();
 });
 
@@ -584,5 +585,42 @@ test("keeps an open inline node when another figure is withheld", () => {
   ]);
   expect(safe?.sentence).toContain("\uFFFC");
   expect(safe?.sentence).toContain("Kept inside Vault");
+  y.destroy();
+});
+
+test("an AI given only some Folders gets every word when no Folder is kept inside", () => {
+  const y = new Y.Doc();
+  const blocks = y.getXmlFragment("content");
+  const words = "Rent is Secret value a year.";
+  blocks.insert(0, [
+    createElement({
+      type: "paragraph",
+      attrs: { id: "line" },
+      content: [
+        { type: "text", text: "Rent is ", marks: [openMark(words)] },
+        { type: "calculatedFigure", attrs: { id: "private-figure", figure } },
+        { type: "text", text: " a year ", marks: [openMark(words)] },
+        { type: "citation", attrs: citation },
+        { type: "text", text: ".", marks: [openMark(words)] },
+      ],
+    }),
+  ]);
+  const gate = createNoteQuoteGate({
+    liveDocuments: () => [
+      { id: "open", name: "Open", contentHash: "o" },
+      { id: "private", name: "Private", contentHash: "h" },
+    ],
+    readableDocumentIds: () => ["open"],
+    mayRecheckIn: () => true,
+    walledFolderName: () => null,
+    hasWallOutside: () => false,
+    peekMind: (_, f) => f(blocks),
+  });
+  const [cited, gone] = gate.sentenceGateFor("pair", "note", [
+    { sentence: words, checkId: "open-check", verdict: "contradicted", quote: "Open evidence" },
+    { sentence: "Not in the Note.", verdict: "not-found", quote: "Old quote" },
+  ]);
+  expect(cited).toEqual({ sentence: words, checkId: "open-check", verdict: "contradicted" });
+  expect(gone).toEqual({ sentence: "Not in the Note.", verdict: "not-found" });
   y.destroy();
 });
