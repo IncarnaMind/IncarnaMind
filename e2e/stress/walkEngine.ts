@@ -73,6 +73,11 @@ export const languageOf = (seed: number): Language => (seed % 4 < 2 ? "en" : "zh
 
 /** The window answers within this, whatever was pressed. */
 const ANSWERS_WITHIN_MS = 2_000;
+/** An interactive step taking longer than this, or a window stall longer than FREEZE_LIMIT_MS, is a timing finding. */
+export const STEP_LIMIT_MS = 2_000;
+export const FREEZE_LIMIT_MS = 1_000;
+/** Step kinds that intentionally wait for external/multi-step work rather than a single UI response. */
+const NON_INTERACTIVE_KINDS: ReadonlySet<Kind> = new Set(["wait", "quit", "undo-all", "ask"]);
 /** Nothing the scripted AI, the check or an export does takes this long: what still turns is stuck. */
 const WORK_ENDS_WITHIN_MS = 45_000;
 /** What a check says of a sentence it has not judged as it reads now. */
@@ -247,17 +252,46 @@ export interface WalkSkipped {
   reason: string;
 }
 
+export interface StepTiming {
+  step: number;
+  kind: Kind;
+  detail: string;
+  /** Net wall-clock duration of the step excluding intentional harness sleeps (ms). */
+  answerMs: number;
+  /** IPC + DOM inspection latency right after the step (ms). */
+  ipcMs: number;
+  /** Longest time the renderer main thread did not respond during the step (ms). */
+  freezeMs: number;
+  /** True when answerMs > 2 s (interactive steps) or freezeMs / ipcMs > 1 s. */
+  slow: boolean;
+}
+
+export interface KindTimingSummary {
+  kind: Kind;
+  count: number;
+  medianMs: number;
+  slowestAnswerMs: number;
+  longestUnresponsiveMs: number;
+  slowCount: number;
+}
+
 export interface WalkOptions {
   /** Controls (by testid prefix before the role) to skip rather than press, with the reason. */
   skipControls?: ReadonlyMap<string, string>;
   /** Ensures a second window is opened at least once during the walk. */
   ensureSecondWindow?: boolean;
+  /** Weights steps towards the large Note, long lists, search, Folder tree, and tab switching. */
+  largeWeights?: boolean;
 }
 
 interface WalkInWindow {
   look(): Look;
   /** Scrolls a control the last look found out of view to the middle of its box. */
   bring(away: number): void;
+  /** Resets the main-thread freeze tracker before a step. */
+  resetFreeze(): void;
+  /** Longest main-thread stall (longtask or 50 ms timer gap) since `resetFreeze`. */
+  readFreeze(): number;
 }
 
 /** Installed in each window: reads the whole screen in one go. */
@@ -667,7 +701,37 @@ function installLook(strings: [string, string, string][]): void {
     };
   };
   const keys = new Set(strings.map((each) => each[2]));
-  (globalThis as unknown as { walk: WalkInWindow }).walk = { look, bring };
+  let maxLongTaskMs = 0;
+  let maxTickGapMs = 0;
+  let lastTick = performance.now();
+  try {
+    const perfObserver = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.duration > maxLongTaskMs) maxLongTaskMs = entry.duration;
+      }
+    });
+    perfObserver.observe({ type: "longtask", buffered: false });
+  } catch {
+    // longtask observer unavailable in this environment; tick-gap detector still runs.
+  }
+  setInterval(() => {
+    const now = performance.now();
+    const gap = Math.max(0, now - lastTick - 50);
+    if (gap > maxTickGapMs) maxTickGapMs = gap;
+    lastTick = now;
+  }, 50);
+  const resetFreeze = () => {
+    maxLongTaskMs = 0;
+    maxTickGapMs = 0;
+    lastTick = performance.now();
+  };
+  const readFreeze = () => Math.round(Math.max(maxLongTaskMs, maxTickGapMs));
+  (globalThis as unknown as { walk: WalkInWindow }).walk = {
+    look,
+    bring,
+    resetFreeze,
+    readFreeze,
+  };
 }
 
 /** Whether every letter of `before` is still in `after`, in its order. */
@@ -1022,10 +1086,13 @@ export class Walk {
   readonly steps: Step[] = [];
   readonly said: string[] = [];
   readonly skipped: WalkSkipped[] = [];
+  readonly timings: StepTiming[] = [];
   private app!: ElectronApplication;
   readonly pressed = new Map<string, number>();
   private readonly skippedCount = new Map<string, number>();
   private openedSecondWindow = false;
+  private stepOwnWaitMs = 0;
+  private lastLookMs = 0;
   /** Every Note's words, as the walk's own record has them. */
   private words = new Map<string, string>();
   /** What each check result stood at when it was first seen. */
@@ -1173,6 +1240,7 @@ export class Walk {
     });
     const has = await inTime(answered, 60_000, "The window did not answer for a minute.");
     const took = Date.now() - from;
+    this.lastLookMs = took;
     this.slowest = Math.max(this.slowest, took);
     if (took > ANSWERS_WITHIN_MS)
       this.found({ kind: "the window did not answer", where: "window", text: `for ${took} ms` });
@@ -1400,7 +1468,15 @@ export class Walk {
         enter: next() < 0.6,
       });
     if (die < 0.27) {
-      const key = pick(KEYS);
+      const largeKeys = [
+        "ControlOrMeta+k",
+        "ControlOrMeta+f",
+        "Control+Tab",
+        "ControlOrMeta+1",
+        "ControlOrMeta+2",
+        "ControlOrMeta+Shift+t",
+      ] as const;
+      const key = this.options.largeWeights && next() < 0.45 ? pick(largeKeys) : pick(KEYS);
       return at("keys", {
         words: key,
         ...(key === "Enter" ? { ai: pick(WALK_AI_REPLY_KINDS) } : {}),
@@ -1443,20 +1519,46 @@ export class Walk {
     if (kinds.length === 0) return { kind: "escape" };
     // What just came up comes first, as it does for someone who opened it.
     const at = this.steps.at(-1)?.n ?? 0;
-    const weight = (key: string) =>
-      (at - (this.since.get(key) ?? at) < NEW_FOR ? 10 : 1) /
-      (1 + (this.pressed.get(key) ?? 0) + (this.skippedCount.get(key) ?? 0) * 10) ** 2;
+    const largeFocus =
+      /^(?:sidebar-all|sidebar-search|sidebar-folder(?:-open)?|all-(?:open|card|filter|sort|search|view|folder)|palette-(?:search|item|group-more)|find-sources|mind-tab|document-tab|canvas-tab|home-tab|show-all-tabs|note-outline|deleted-heading)\b/;
+    const weight = (key: string) => {
+      const base =
+        (at - (this.since.get(key) ?? at) < NEW_FOR ? 10 : 1) /
+        (1 + (this.pressed.get(key) ?? 0) + (this.skippedCount.get(key) ?? 0) * 10) ** 2;
+      return this.options.largeWeights && largeFocus.test(key) ? base * 3.5 : base;
+    };
     let left = next() * kinds.reduce((sum, key) => sum + weight(key), 0);
     const key =
       kinds.find((each) => {
         left -= weight(each);
         return left <= 0;
       }) ?? "";
-    const target = pick(able.filter((each) => each.key === key));
+    const matching = able.filter((each) => each.key === key);
+    const preferLargeItem =
+      this.options.largeWeights &&
+      matching.some((each) =>
+        /Survey of the north quay|北码头勘查|Quarterly harbour ledger|季度港口台账|Confidential|保密|transcript|转写稿/i.test(
+          each.name,
+        ),
+      );
+    const pool =
+      preferLargeItem && next() < 0.5
+        ? matching.filter((each) =>
+            /Survey of the north quay|北码头勘查|Quarterly harbour ledger|季度港口台账|Confidential|保密|transcript|转写稿/i.test(
+              each.name,
+            ),
+          )
+        : matching;
+    const target = pick(pool);
     const nth = able
       .filter((each) => each.key === key && each.name === target.name)
       .indexOf(target);
     return { kind: next() < 0.05 ? "menu" : "press", key, name: target.name, nth };
+  }
+
+  private async pause(page: Page, ms: number): Promise<void> {
+    this.stepOwnWaitMs += ms;
+    await page.waitForTimeout(ms);
   }
 
   private describe(step: Step): string {
@@ -1502,7 +1604,7 @@ export class Walk {
       (away) => (globalThis as unknown as { walk: WalkInWindow }).walk.bring(away),
       target.away,
     );
-    await page.waitForTimeout(200);
+    await this.pause(page, 200);
     const brought = find((await this.look(page)).controls);
     return brought?.away === undefined ? brought : undefined;
   }
@@ -1530,7 +1632,7 @@ export class Walk {
     await this.pressAt(page, spot.x, spot.y);
     await page.keyboard.press("End");
     // The editor hears of a click a moment after it: nobody types within that moment.
-    await page.waitForTimeout(150);
+    await this.pause(page, 150);
     const inside = await page.evaluate(
       (id) =>
         document.activeElement?.matches('[data-testid="mind-editor"]') === true &&
@@ -1686,7 +1788,7 @@ export class Walk {
       for (let at = 0; at < 3; at += 1) {
         await page.keyboard.press("Escape");
         if (!top) return;
-        await page.waitForTimeout(350);
+        await this.pause(page, 350);
         const now = await this.look(page);
         if (now.layers.join() !== before.layers.join() || now.onTop !== before.onTop) return;
       }
@@ -1705,7 +1807,7 @@ export class Walk {
     if (!out) return;
     this.said.push(`   (${out.name || out.key})`);
     await this.pressAt(page, out.x, out.y);
-    await page.waitForTimeout(700);
+    await this.pause(page, 700);
     const now = await this.look(page);
     if (now.layers.join() === before.layers.join() && now.onTop === before.onTop)
       this.found({ kind: "its own button does not close it", where: top, text: out.name });
@@ -1970,10 +2072,23 @@ export class Walk {
 
   private async take(step: Step): Promise<void> {
     this.steps.push(step);
-    this.said.push(this.describe(step));
+    const described = this.describe(step);
+    this.said.push(described);
+    this.stepOwnWaitMs = 0;
+    const beforePage = this.windows()[step.window % Math.max(1, this.windows().length)];
+    if (beforePage) {
+      await beforePage
+        .evaluate(() => (globalThis as unknown as { walk?: WalkInWindow }).walk?.resetFreeze())
+        .catch(() => undefined);
+    }
+    const started = Date.now();
     try {
       await inTime(this.perform(step), 90_000, "The step did not end in 90 seconds.");
+      const rawMs = Date.now() - started;
       const page = this.windowOf(step);
+      const freezeMs = await page
+        .evaluate(() => (globalThis as unknown as { walk?: WalkInWindow }).walk?.readFreeze() ?? 0)
+        .catch(() => 0);
       if (!step.hurries) {
         await page
           .waitForFunction(
@@ -1988,6 +2103,22 @@ export class Walk {
         await page.waitForTimeout(120);
       }
       await this.judge(page, step);
+      const answerMs = Math.max(0, rawMs - this.stepOwnWaitMs);
+      const ipcMs = this.lastLookMs;
+      const interactive = !NON_INTERACTIVE_KINDS.has(step.kind) && !step.ai;
+      const slow =
+        (interactive && answerMs > STEP_LIMIT_MS) ||
+        freezeMs > FREEZE_LIMIT_MS ||
+        ipcMs > FREEZE_LIMIT_MS;
+      this.timings.push({
+        step: step.n,
+        kind: step.kind,
+        detail: described,
+        answerMs,
+        ipcMs,
+        freezeMs,
+        slow,
+      });
     } catch (error) {
       await this.recover(error);
     }
@@ -2096,4 +2227,60 @@ export async function shorten(
   }
   const kept = new Set(steps.map((each) => each.n));
   return walk.said.filter((line) => kept.has(Number(/^\d+/.exec(line)?.[0])));
+}
+
+const medianOf = (values: readonly number[]): number => {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? (sorted[mid] ?? 0)
+    : Math.round(((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2);
+};
+
+/** Aggregates per-kind median, slowest answer, and longest unresponsive gap from a walk's timings. */
+export function summarizeTimings(timings: readonly StepTiming[]): KindTimingSummary[] {
+  const byKind = new Map<Kind, StepTiming[]>();
+  for (const item of timings) {
+    const list = byKind.get(item.kind) ?? [];
+    list.push(item);
+    byKind.set(item.kind, list);
+  }
+  return [...byKind.entries()]
+    .map(([kind, items]) => ({
+      kind,
+      count: items.length,
+      medianMs: medianOf(items.map((each) => each.answerMs)),
+      slowestAnswerMs: Math.max(...items.map((each) => each.answerMs)),
+      longestUnresponsiveMs: Math.max(...items.map((each) => Math.max(each.freezeMs, each.ipcMs))),
+      slowCount: items.filter((each) => each.slow).length,
+    }))
+    .sort(
+      (a, b) =>
+        b.longestUnresponsiveMs - a.longestUnresponsiveMs || b.slowestAnswerMs - a.slowestAnswerMs,
+    );
+}
+
+/** Formats per-kind timing stats for a large walk side-by-side with the same seed on small. */
+export function formatTimingComparison(
+  large: readonly KindTimingSummary[],
+  small: readonly KindTimingSummary[] | null,
+): string {
+  const smallByKind = new Map((small ?? []).map((row) => [row.kind, row]));
+  const kinds = [...new Set([...large.map((r) => r.kind), ...(small ?? []).map((r) => r.kind)])];
+  const largeByKind = new Map(large.map((row) => [row.kind, row]));
+  const cell = (row: KindTimingSummary | undefined) =>
+    row
+      ? `n=${row.count} med=${row.medianMs}ms max=${row.slowestAnswerMs}ms freeze=${row.longestUnresponsiveMs}ms`
+      : "-";
+  const lines = [
+    "Kind            | Large (med / slowest / max-unresponsive)               | Small (med / slowest / max-unresponsive)",
+    "----------------+--------------------------------------------------------+-----------------------------------------",
+  ];
+  for (const kind of kinds) {
+    lines.push(
+      `${kind.padEnd(15)} | ${cell(largeByKind.get(kind)).padEnd(54)} | ${cell(smallByKind.get(kind))}`,
+    );
+  }
+  return lines.join("\n");
 }
