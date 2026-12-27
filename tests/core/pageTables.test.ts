@@ -5,7 +5,14 @@
  * in columns. The real PDFs are in tests/eval/tableSet.test.ts.
  */
 import { describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { createElement } from "../../src/core/answers/blocks";
 import { documentBlocks } from "../../src/core/answers/checks/documentBlocks";
+import { sectionsRead } from "../../src/core/answers/checks/figureOccurrences";
+import { fileLineContext } from "../../src/core/answers/checks/fileTableFrame";
+import { everySentence } from "../../src/core/answers/checks/sentences";
+import { createTableCache, tableNode } from "../../src/core/answers/checks/verifyTables";
+import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { textLayerParts } from "../../src/core/documents/extract";
 import { anchorsBack } from "../../src/core/documents/scan/rotation";
 import { findTables, scannedRows } from "../../src/core/documents/tables";
@@ -443,4 +450,149 @@ describe("tables on a page", () => {
       expect(blocks.map((block) => block.node.type)).toEqual(["table"]);
     },
   );
+
+  test("centred upper group headings over left-aligned columns land on the columns they span, and ambiguous ones go to firstRow", () => {
+    const centred = textLayerParts([
+      ...line(720, [
+        ["Revenue", 264],
+        ["Cost", 464],
+      ]),
+      ...line(700, [
+        ["Segment", 54],
+        ["Q1", 194],
+        ["Q2", 294],
+        ["Q1", 394],
+        ["Q2", 494],
+      ]),
+      ...line(680, [
+        ["Retail", 54],
+        ["120", 194],
+        ["135", 294],
+        ["80", 394],
+        ["88", 494],
+      ]),
+      ...line(660, [
+        ["Online", 54],
+        ["95", 194],
+        ["110", 294],
+        ["55", 394],
+        ["62", 494],
+      ]),
+    ]);
+    const grid = centred?.find((part) => part.kind === "table");
+    expect(grid?.kind === "table" && grid.grid.headings).toEqual([
+      "Segment",
+      "Revenue Q1",
+      "Revenue Q2",
+      "Cost Q1",
+      "Cost Q2",
+    ]);
+
+    const singleGroup = textLayerParts([
+      ...line(720, [["Revenue", 264]]),
+      ...line(700, [
+        ["Region", 54],
+        ["2023", 194],
+        ["2024", 294],
+      ]),
+      ...line(680, [
+        ["$m", 194],
+        ["$m", 294],
+      ]),
+      ...line(660, [
+        ["Americas", 54],
+        ["42.5", 194],
+        ["48.0", 294],
+      ]),
+      ...line(640, [
+        ["EMEA", 54],
+        ["31.2", 194],
+        ["34.6", 294],
+      ]),
+    ]);
+    const singleGrid = singleGroup?.find((part) => part.kind === "table");
+    expect(singleGrid?.kind === "table" && singleGrid.grid.headings).toEqual([
+      "Region",
+      "Revenue 2023 $m",
+      "Revenue 2024 $m",
+    ]);
+
+    const ambiguous = textLayerParts([
+      ...line(720, [
+        ["Revenue", 325],
+        ["Cost", 415],
+      ]),
+      ...line(700, [
+        ["Segment", 54],
+        ["Q1", 194],
+        ["Q2", 294],
+        ["Q1", 394],
+        ["Q2", 494],
+      ]),
+      ...line(680, [
+        ["Retail", 54],
+        ["120", 194],
+        ["135", 294],
+        ["80", 394],
+        ["88", 494],
+      ]),
+      ...line(660, [
+        ["Online", 54],
+        ["95", 194],
+        ["110", 294],
+        ["55", 394],
+        ["62", 494],
+      ]),
+    ]);
+    const ambGrid = ambiguous?.find((part) => part.kind === "table");
+    expect(ambGrid?.kind === "table" && ambGrid.grid.headings).toEqual([
+      "Segment",
+      "Q1",
+      "Q2",
+      "Q1",
+      "Q2",
+    ]);
+    expect(ambGrid?.kind === "table" && ambGrid.grid.unprovenHeadings).toEqual([
+      "| Revenue | Cost |",
+    ]);
+    if (ambGrid?.kind === "table") {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      blocks.insert(0, [createElement(tableNode(ambGrid.grid))]);
+      const retail = everySentence(blocks, { headings: true }).find((s) => s.text === "Retail");
+      const ctx = retail
+        ? fileLineContext(
+            retail.element,
+            { isGiven: false, tables: new Map() },
+            "",
+            sectionsRead(false),
+            createTableCache(),
+          )
+        : {};
+      expect(ctx.frame?.firstRow).toBe("| Revenue | Cost |\n| Segment | Q1 | Q2 | Q1 | Q2 |");
+    }
+  });
+
+  test("a wide second-row label in a two-column fact box is not merged into row 1", () => {
+    const read = tables([
+      ...line(700, [
+        ["Founded", 54],
+        ["2019", 194],
+      ]),
+      ...line(680, [
+        ["Headquarters", 54],
+        ["Bristol", 194],
+      ]),
+      ...line(660, [
+        ["Employees", 54],
+        ["340", 194],
+      ]),
+      ...line(640, [
+        ["Revenue", 54],
+        ["£18.4m", 194],
+      ]),
+    ]);
+    expect(read[0]?.headings).toEqual(["Founded", "2019"]);
+    expect(read[0]?.rows[0]).toEqual(["Headquarters", "Bristol"]);
+  });
 });

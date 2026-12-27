@@ -25,6 +25,7 @@ import {
   shiftedDigits,
   unitWord,
 } from "./tableCells";
+import { provedGroupSpans, type Span, spansAllDataColumns } from "./tableGroupSpans";
 
 /** Text that sits together on a row: a word, or words set close enough to read as one. */
 export interface Fragment {
@@ -48,6 +49,8 @@ export interface TableGrid {
   rows: { cells: string[]; section: boolean }[];
   /** Which columns hold figures. */
   numeric: boolean[];
+  /** Upper heading rows whose column spans positions couldn't prove, kept as written. */
+  unprovenHeadings?: string[];
 }
 
 /** A table found among a page's rows: the rows it takes, first to last. */
@@ -193,11 +196,6 @@ export function scannedRows(
   return rows;
 }
 
-interface Span {
-  left: number;
-  right: number;
-}
-
 function spansOf(rows: readonly (readonly Fragment[])[]): Span[] {
   const all = rows.flat().sort((a, b) => a.left - b.left);
   const spans: Span[] = [];
@@ -220,22 +218,6 @@ function headedColumn(fragment: Fragment, spans: readonly Span[]): number {
   if (over.length > 0) return over[0] as number;
   const right = spans.findIndex((span) => span.left >= fragment.right);
   return right >= 0 ? right : spans.length - 1;
-}
-
-// A heading centred over two columns lies between them: it starts over the left one.
-function startColumn(fragment: Fragment, spans: readonly Span[]): number {
-  const over = overlapping(fragment, spans);
-  if (over.length > 0) return over[0] as number;
-  let best = 0;
-  let distance = Number.POSITIVE_INFINITY;
-  spans.forEach((span, index) => {
-    const away = Math.max(span.left - fragment.right, fragment.left - span.right);
-    if (away < distance) {
-      best = index;
-      distance = away;
-    }
-  });
-  return best;
 }
 
 function cellsOf(row: readonly Fragment[], spans: readonly Span[]): string[] | null {
@@ -291,19 +273,6 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
     const below = (lines[index + 2]?.y ?? Number.POSITIVE_INFINITY) - (lines[index + 1]?.y ?? 0);
     return above <= below + size / 2;
   };
-  // A column's cell reaches halfway across the gaps beside it: its figures may sit at either side.
-  const cellLeft = (column: number) =>
-    column === 0
-      ? (spans[0]?.left ?? 0)
-      : ((spans[column - 1]?.right ?? 0) + (spans[column]?.left ?? 0)) / 2;
-  const cellRight = (column: number) =>
-    column === spans.length - 1
-      ? (spans[column]?.right ?? 0)
-      : ((spans[column]?.right ?? 0) + (spans[column + 1]?.left ?? 0)) / 2;
-  const centredOver = (fragment: Fragment, columns: readonly number[]) => {
-    const middle = (cellLeft(columns[0] ?? 0) + cellRight(columns.at(-1) ?? 0)) / 2;
-    return Math.abs((fragment.left + fragment.right) / 2 - middle) <= fragment.size;
-  };
   const headsColumns = (index: number) => {
     const row = rows[index] ?? [];
     if (!row.every((fragment) => labelsHeading(fragment) || groupHeading(fragment))) return false;
@@ -312,15 +281,8 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
     if (!only) return false;
     // One heading over every figure column ("Year ended 31 December" over 2025 and 2024), or over
     // the only one beside the labels' heading. A caption runs over some of them, wherever it ends.
-    const covered = overlapping(only, spans);
-    if (covered.length >= 2) {
-      return (
-        covered.length === spans.length - 1 &&
-        centredOver(only, covered) &&
-        onPitch(index, only.size)
-      );
-    }
-    return row.length >= 2 && covered.length >= spans.length - 1;
+    if (spansAllDataColumns(only, spans) && onPitch(index, only.size)) return true;
+    return row.length >= 2 && overlapping(only, spans).length >= spans.length - 1;
   };
   // A table of labels and values has no heading row (#3318): rows of a label and its value, from a
   // first that holds a year or a date over a column mostly of words, as in a Word file.
@@ -380,10 +342,10 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
       // heads the columns unless it says a value beside a label of its own. A row with a label of
       // its own heads only while no heading above has one, and its cells are neither placeholders,
       // figures under figures, nor blanks under a heading no span covers.
-      if (row.some((fragment) => labelsHeading(fragment))) {
+      if (row.some((fragment) => overLabels(fragment))) {
         const labelled = rows
           .slice(top, bottom)
-          .some((each) => each.some((fragment) => labelsHeading(fragment)));
+          .some((each) => each.some((fragment) => overLabels(fragment)));
         if (
           labelled ||
           row.some((fragment) => placeholder(fragment.text) || aboveFigure(fragment, above)) ||
@@ -435,6 +397,7 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
   if (!numeric.some(Boolean) && full < data.length * 0.7) return null;
 
   const headings = spans.map(() => "");
+  const unprovenHeadings: string[] = [];
   headingRows.forEach((row, index) => {
     const adjacent = index === headingRows.length - 1;
     if (adjacent || row.length >= spans.length) {
@@ -446,15 +409,17 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
       });
       return;
     }
-    // An upper heading names the columns from the one it starts over to the next one's.
     const groupings = row.filter((fragment) => !overLabels(fragment));
-    const starts = groupings.map((fragment) => startColumn(fragment, spans));
+    const proved = provedGroupSpans(groupings, spans);
+    if (!proved) {
+      unprovenHeadings.push(`| ${row.map((fragment) => fragment.text).join(" | ")} |`);
+      return;
+    }
     for (const fragment of row.filter(overLabels))
       headings[0] = join(headings[0] ?? "", fragment.text);
     groupings.forEach((fragment, at) => {
-      const from = starts[at] ?? 0;
-      const to = starts[at + 1] ?? spans.length;
-      for (let column = from; column < Math.max(to, from + 1); column++) {
+      const [from, to] = proved[at] ?? [0, -1];
+      for (let column = from; column <= to; column++) {
         headings[column] = join(headings[column] ?? "", fragment.text);
       }
     });
@@ -476,7 +441,15 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: numbe
     return sorted[Math.floor(sorted.length * 0.75)];
   });
   if (widths.some((width) => (width ?? 0) > MAX_CELL)) return null;
-  return { grid: { headings, rows: body, numeric }, dropped: top };
+  return {
+    grid: {
+      headings,
+      rows: body,
+      numeric,
+      ...(unprovenHeadings.length > 0 && { unprovenHeadings }),
+    },
+    dropped: top,
+  };
 }
 
 function fits(row: Row, rows: readonly Row[]): boolean {

@@ -89,11 +89,13 @@ export function documentBlocks(
         }
       }
       const headed = part.grid.headings.some((heading) => heading !== "");
-      const earlier = [...blocks].reverse().find((block) => block.grid);
+      const before = blocks.findLast((block) => !block.running);
+      const earlier = before?.grid ? before : undefined;
       // Over the page, with a running head between: a table with no headings of its own takes the one before's.
       const carried =
         !headed &&
         earlier?.grid &&
+        earlier.grid.headings.some((heading) => heading !== "") &&
         earlier.pages.at(-1) === unit.page - 1 &&
         earlier.grid.numeric.length === part.grid.numeric.length
           ? earlier.grid.headings

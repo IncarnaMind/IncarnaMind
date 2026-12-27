@@ -1,5 +1,7 @@
 import * as Y from "yjs";
 import { join } from "../../documents/tableCells";
+import type { TableGrid } from "../../documents/tables";
+import type { NodeJSON } from "../blocks";
 import { paragraphOf, rowCellsOf, wordsOf } from "./sentences";
 import type { WorkbookCells } from "./verifyTables";
 
@@ -9,9 +11,57 @@ import type { WorkbookCells } from "./verifyTables";
  */
 export const MAY_HEAD_ATTRIBUTE = "mayHead";
 
+/** Upper heading rows whose column spans couldn't be proven, kept as written for `firstRow`. */
+export const UNPROVEN_HEADINGS_ATTRIBUTE = "unprovenHeadings";
+
 /** Whether a table's first row is one that may name its columns, or not. */
 export const mayHead = (rows: readonly Y.XmlElement[]): boolean =>
   rows[0]?.getAttribute(MAY_HEAD_ATTRIBUTE) !== undefined;
+
+const tableCell = (type: string, text: string, right: boolean | undefined): NodeJSON => ({
+  type,
+  attrs: { colspan: 1, rowspan: 1, ...(right && { align: "right" }) },
+  content: [{ type: "paragraph", ...(text !== "" && { content: [{ type: "text", text }] }) }],
+});
+
+/**
+ * A table of cells as the Mind keeps it, its figures to the right. Its headings are a row of header
+ * cells, never asked about, only where they leave the first cell blank or are `carried` from the page
+ * before: any other may be a row that says something, as "Client | Fernway Ltd" over "Fee | £4,000"
+ * is (#3318). A table read as having no headings may still have them in its first row, where figures
+ * name the columns ("Tenor | 3 m | 6 m").
+ */
+export function tableNode(
+  { headings, rows, numeric, unprovenHeadings }: TableGrid,
+  carried = false,
+): NodeJSON {
+  const headed = headings.some((heading) => heading !== "");
+  const maybe = headings[0] !== "";
+  const firstMayHead = !headed && rows.length > 1;
+  const type = maybe && !carried ? "tableCell" : "tableHeader";
+  return {
+    type: "table",
+    ...(unprovenHeadings?.length && {
+      attrs: { [UNPROVEN_HEADINGS_ATTRIBUTE]: unprovenHeadings.join("\n") },
+    }),
+    content: [
+      ...(headed
+        ? [
+            {
+              type: "tableRow",
+              ...(maybe && { attrs: { [MAY_HEAD_ATTRIBUTE]: true } }),
+              content: headings.map((text, column) => tableCell(type, text, numeric[column])),
+            },
+          ]
+        : []),
+      ...rows.map((row, at) => ({
+        type: "tableRow",
+        ...(firstMayHead && at === 0 && { attrs: { [MAY_HEAD_ATTRIBUTE]: true } }),
+        content: row.cells.map((text, column) => tableCell("tableCell", text, numeric[column])),
+      })),
+    ],
+  };
+}
 
 export interface TableGridHeadings {
   headings: string[];

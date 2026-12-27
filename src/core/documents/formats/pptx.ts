@@ -75,6 +75,8 @@ export interface SlideOutline {
   blocks: string[][];
   /** Tables, as rows of cells. */
   tables: string[][][];
+  /** Covered cells (`hMerge`) matching `tables`, where a merged heading spans several columns. */
+  tableCovered?: boolean[][][];
   /** Each chart's text: title, series and categories. */
   charts: string[];
   /** Images, as parts of the package, with their alt text and where each sits. */
@@ -391,6 +393,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<PptxResult> {
       title: collected.title,
       blocks: collected.blocks.filter((lines) => lines.length > 0),
       tables: collected.tables.map((rows) => rows.map((row) => row.cells)),
+      tableCovered: collected.tables.map((rows) => rows.map((row) => row.covered)),
       charts: charts.filter(Boolean),
       images: collected.images.map((image) => ({ ...image, place: shareOf(image.place) })),
       notes,
