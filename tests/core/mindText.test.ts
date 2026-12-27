@@ -8,7 +8,13 @@ import {
   toMarkdown,
 } from "../../src/core/answers/blocks";
 import { readMind } from "../../src/core/answers/context";
-import { headingEntries, type ReadOptions, readBlock, readBlocks } from "../../src/core/mindText";
+import {
+  firstLineOf,
+  headingEntries,
+  type ReadOptions,
+  readBlock,
+  readBlocks,
+} from "../../src/core/mindText";
 import { tableCellRanges } from "../../src/shared/markdownTables";
 
 const text = (value: string, ...marks: string[]): NodeJSON => ({
@@ -36,6 +42,26 @@ function fragmentOf(...blocks: NodeJSON[]): Y.XmlFragment {
 /** The element is read once it is in a document, as the core reads Blocks. */
 const elementOf = (block: NodeJSON) => fragmentOf(block).get(0) as Y.XmlElement;
 const markdownOf = (block: NodeJSON) => toMarkdown(elementOf(block));
+
+test("a withheld first table cannot name a Note", () => {
+  const table: NodeJSON = {
+    type: "table",
+    content: [
+      {
+        type: "tableRow",
+        content: [{ type: "tableCell", content: [paragraph(text("Private table words"))] }],
+      },
+    ],
+  };
+  const blocks = fragmentOf(table, paragraph(text("Public following line")));
+  const options = {
+    withheldWhole: (element: Y.XmlElement) => element.nodeName === "table",
+    withheldWholeLabel: "Withheld",
+  };
+  expect(firstLineOf(blocks, options)).toBe("Public following line");
+  expect(firstLineOf(fragmentOf(table), options)).toBe("Withheld");
+  expect(firstLineOf(blocks)).toBe("Private table words");
+});
 
 describe("a table of contents", () => {
   const reading = (): ReadOptions => ({

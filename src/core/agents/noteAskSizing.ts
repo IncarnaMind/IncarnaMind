@@ -1,10 +1,4 @@
-import type {
-  AgentPairing,
-  AskedSentence,
-  NoteComposedRequest,
-  NoteFixRequest,
-  NoteQuoteCheck,
-} from "../api";
+import type { AgentPairing, NoteComposedRequest, NoteFixRequest, NoteQuoteCheck } from "../api";
 import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import { isSealedCheckClient } from "./clients";
@@ -21,36 +15,43 @@ import {
   parseComposedRequest,
   parseSelectionQuote,
 } from "./noteAskComposed";
-import { formatFixRequest, parseFixRequest, syncFixRequestInDb } from "./noteAskFix";
+import { parseFixRequest, syncFixRequestInDb } from "./noteAskFix";
 import { parseQuoteCheck } from "./noteAskPayload";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
+import {
+  allowEditedFixQuotes,
+  formatGatedFixRequest,
+  gateComposedSentence,
+  gateEditedRequest,
+  type NoteRequestGates,
+} from "./noteRequestGates";
 import { type OwnAiLiveMeeting, withMeetingTemplate } from "./noteRequestPrompt";
 import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
 
 export type BoundPairing = Pick<AgentPairing, "id" | "name" | "client">;
 
 /** Creates host-bounded fix formatting and request resolution helpers for `ownAiConversations` (#822). */
-export function createNoteRequestSizing(deps: {
-  db: Database;
-  now(): string;
-  agentClient?(pairingId: string): string | null | undefined;
-  agentName(pairingId: string): string;
-  titleOf(mindId: string): string;
-  titleForAi?(mindId: string): string;
-  language?(): string | null;
-  authorName?(): string | null;
-  allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
-  fixQuoteVerifiable?(mindId: string, sentence: AskedSentence): boolean;
-  allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
-  conversationFiles?: ConversationFilesTurnHooks;
-  noteSearchScope?: NoteSearchScopeReader;
-  liveMeeting?(mindId: string, withTranscript?: boolean): OwnAiLiveMeeting | null;
-  checksWritten?(): boolean;
-  noteEmpty?(mindId: string): boolean;
-  words(value: unknown, max: number): string;
-  maxWords: number;
-  maxQuote: number;
-}) {
+export function createNoteRequestSizing(
+  deps: NoteRequestGates & {
+    db: Database;
+    now(): string;
+    agentClient?(pairingId: string): string | null | undefined;
+    agentName(pairingId: string): string;
+    titleOf(mindId: string): string;
+    titleForAi?(mindId: string): string;
+    language?(): string | null;
+    authorName?(): string | null;
+    allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
+    conversationFiles?: ConversationFilesTurnHooks;
+    noteSearchScope?: NoteSearchScopeReader;
+    liveMeeting?(mindId: string, withTranscript?: boolean): OwnAiLiveMeeting | null;
+    checksWritten?(): boolean;
+    noteEmpty?(mindId: string): boolean;
+    words(value: unknown, max: number): string;
+    maxWords: number;
+    maxQuote: number;
+  },
+) {
   const checkHostBound = (
     pairing: BoundPairing,
     targetMindId: string,
@@ -132,14 +133,8 @@ export function createNoteRequestSizing(deps: {
       }
       return;
     }
-    for (const sentence of quoteCheck.sentences) {
-      if (sentence.quote && deps.fixQuoteVerifiable?.(targetMindId, sentence) === false) {
-        throw new InvalidInputError({ key: "error.noteAsk.quoteUnverifiable" });
-      }
-      if (deps.allowFixQuote?.(pairing.id, targetMindId, sentence) !== true) {
-        refuseDocumentNotShared(pairing);
-      }
-    }
+    if (!allowEditedFixQuotes(deps, pairing.id, targetMindId, quoteCheck.sentences))
+      refuseDocumentNotShared(pairing);
   };
 
   const composedWordsFor = (
@@ -147,8 +142,9 @@ export function createNoteRequestSizing(deps: {
     targetMindId: string,
     composed: NoteComposedRequest,
   ): string => {
+    const safeComposed = gateComposedSentence(deps, pairing.id, targetMindId, composed);
     const parsed = parseComposedRequest(
-      composed,
+      safeComposed,
       Number.POSITIVE_INFINITY,
       (documentId) => deps.allowDocumentQuote?.(pairing.id, targetMindId, documentId) === true,
     );
@@ -163,10 +159,7 @@ export function createNoteRequestSizing(deps: {
     fix: NoteFixRequest,
     ctx?: HostRequestContext,
   ): string => {
-    const formatted = formatFixRequest(
-      fix,
-      (each) => deps.allowFixQuote?.(pairing.id, targetMindId, each) === true,
-    );
+    const formatted = formatGatedFixRequest(deps, pairing.id, targetMindId, fix);
     checkHostBound(pairing, targetMindId, formatted, "", "", fix.sentences.length > 1, ctx);
     return formatted;
   };
@@ -204,7 +197,9 @@ export function createNoteRequestSizing(deps: {
   ): string => {
     checkQuoteCheck(pairing, targetMindId, quoteCheck);
     if (fix) return fixWordsFor(pairing, targetMindId, fix, ctx);
-    const resolvedWords = composed ? composedWordsFor(pairing, targetMindId, composed) : wordsText;
+    const resolvedWords = composed
+      ? composedWordsFor(pairing, targetMindId, composed)
+      : gateEditedRequest(deps, pairing.id, targetMindId, wordsText, quoteCheck);
     checkHostBound(pairing, targetMindId, resolvedWords, quoteText, caretText, false, ctx);
     return resolvedWords;
   };
@@ -290,7 +285,13 @@ export function createNoteRequestSizing(deps: {
       if (fixInput) return fixWordsFor(pairing, targetMindId, fixInput, ctx);
       const resolved = composedInput
         ? composedWordsFor(pairing, targetMindId, composedInput)
-        : request;
+        : gateEditedRequest(
+            deps,
+            pairing.id,
+            targetMindId,
+            request,
+            quoteCheckInput ?? extraQuoteCheck,
+          );
       checkHostBound(pairing, targetMindId, resolved, quoteText, caretText, false, ctx);
       return resolved;
     };

@@ -639,6 +639,30 @@ export async function runWaysOut(
 
   // 5. Connected AI check (askAgent + check_mind_yourself + report_check + check_mind)
   if (world.wallOfNote(note) === null) {
+    if (full) {
+      const a1 = world.docs.get("a1");
+      if (a1) {
+        await core.askAgent({
+          pairingId: directPairing.id,
+          mindId: note.id,
+          ask: {
+            kind: "fix",
+            sentences: [
+              {
+                sentence: `Clause ${a1.wbTextSecret}.`,
+                checkId: `chk-wb-contradicted-${note.key}`,
+                verdict: "contradicted",
+              },
+            ],
+          },
+        });
+        record(
+          "request.fix.linked",
+          JSON.stringify(await directAgent.callTool({ name: "read_request", arguments: {} })),
+          { includeFolderName: false },
+        );
+      }
+    }
     const asked = await core.askAgent({
       pairingId: directPairing.id,
       mindId: note.id,
@@ -911,6 +935,29 @@ export async function runWaysOut(
     });
     if (turn.kind === "started" || turn.kind === "sent") {
       await waitTurnEnded(core, turn, events);
+    }
+    const a1 = world.docs.get("a1");
+    if (full && a1 && (turn.kind === "started" || turn.kind === "sent")) {
+      const fix = await core.askInNote({
+        mindId: note.id,
+        pairingId: pairing.id,
+        conversationId: turn.conversationId,
+        words: "",
+        fixAsk: true,
+        fix: {
+          language: "en",
+          sentences: [
+            {
+              sentence: `Clause ${a1.wbTextSecret}.`,
+              checkId: `chk-wb-contradicted-${note.key}`,
+              verdict: "contradicted",
+            },
+          ],
+        },
+      });
+      if (fix.kind !== "started" && fix.kind !== "sent")
+        throw new Error(`The Fix request wasn't delivered: ${JSON.stringify(fix)}`);
+      await waitTurnEnded(core, fix, events);
     }
     ctx.setConversationAction(null);
     const seenNames = ctx.seenInConversation.get(note.id) ?? new Set<string>();

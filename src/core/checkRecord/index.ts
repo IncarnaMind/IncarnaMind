@@ -27,7 +27,6 @@ import type {
 import { describeModel } from "../chatModelNames";
 import type { CheckRecordDocument } from "../documents/sideTables";
 import { TranslatableError } from "../errors";
-import { gatedFigureText } from "../exports/figures";
 import { printedPdf } from "../exports/printedPdf";
 import { safeFileName } from "../fileNames";
 import type { Language } from "../language";
@@ -38,6 +37,7 @@ import {
   type RecordFigureRow,
   walledScheduleBlocksIn,
 } from "./figureScheduleWall";
+import { walledFirstLineOptions } from "./firstLineWall";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
 import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
@@ -45,7 +45,7 @@ import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
 import type { UnlistedPlaces } from "./unlistedPlaces";
 import { leftUnread } from "./unread";
 import { createWallGate } from "./wallGate";
-import { wallWording, withheldChipText } from "./wallWording";
+import { wallWording } from "./wallWording";
 import { unnamedSourcesOf, withheldDocumentLabel } from "./withheldLabel";
 
 export interface CheckRecordDependencies {
@@ -196,9 +196,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         resolvedTitle =
           mind.autoTitle !== ""
             ? firstLineOf(fragment, {
-                figureText: (element) => gatedFigureText(element, figureWriting),
-                withheldDocumentChip: (element) =>
-                  withheldChipText(element, loadedGate, figureWriting),
+                ...walledFirstLineOptions(figureWriting),
               })
             : "";
       }

@@ -63,6 +63,9 @@ export function parseComposedRequest(
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
       const hasQuote = (value.newQuote?.trim() ?? "") !== "";
+      const documentBlocked =
+        allowDocumentQuote !== undefined &&
+        (documentId === undefined || !allowDocumentQuote(documentId));
       const quoteAllowed =
         !hasQuote || (documentId !== undefined && allowDocumentQuote?.(documentId) === true);
       return {
@@ -70,7 +73,7 @@ export function parseComposedRequest(
           { sentence, documentName, newQuote: quoteAllowed ? value.newQuote : null },
           language,
         ),
-        ...(hasQuote && !quoteAllowed && { quoteBlocked: true as const }),
+        ...((documentBlocked || (hasQuote && !quoteAllowed)) && { quoteBlocked: true as const }),
         composed: {
           kind: "update-citation",
           sentence,

@@ -20,7 +20,9 @@ export function setupFinalWiring(ctx: Stage35) {
     adapters,
     agents,
     agentSetup,
+    allowDocumentQuote,
     allowFixQuote,
+    sentenceGateFor,
     batches,
     bind,
     candidateReviews,
@@ -115,6 +117,8 @@ export function setupFinalWiring(ctx: Stage35) {
       };
     },
     allowFixQuote,
+    allowDocumentQuote,
+    sentenceGateFor,
     mind: (mindId) => {
       const mind = minds.list().find((each) => each.id === mindId);
       return mind ? { ...mind, autoTitle: gatedAutoTitle(mind) } : checkTargets.mind(mindId);

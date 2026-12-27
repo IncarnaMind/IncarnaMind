@@ -372,6 +372,7 @@ import { parseReportFileQuote } from "./reportFileQuote";
 import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
 import { conversationFileQuotes } from "./reportFileQuoteResolver";
 import { createMovedFiles } from "./reportMovedFiles";
+import { createFixSliceGate, redactFixText as gateFixText } from "./requestSentenceGate";
 import type { KeptRequest, RequestFixQuote, RequestNamed, RequestPaged } from "./requests";
 import { createRestOfSource } from "./restOfSource";
 import {
@@ -7714,70 +7715,33 @@ export function createAgentAccess(
             })).result.title
           : rawTitle;
       };
+      const gateRequestedSentences =
+        (req: KeptRequest, pairing: AdmittedPairing) =>
+        (sentences: readonly RequestFixQuote["sentence"][]) =>
+          deps.sentenceGateFor?.(pairing.id, req.mindId ?? "", sentences) ??
+          sentences.map((sentence) => {
+            if (!sentence.quote || deps.allowFixQuote?.(pairing.id, req.mindId ?? "", sentence))
+              return sentence;
+            const { quote: _quote, ...rest } = sentence;
+            return rest;
+          });
       const redactFixText = (
         req: KeptRequest,
         pairing: AdmittedPairing,
         raw: string,
       ): { text: string; remaining: RequestFixQuote[] } => {
-        const entries = req.named?.fixQuotes;
-        if (!entries || entries.length === 0 || req.mindId === null || !deps.allowFixQuote) {
-          return { text: raw, remaining: entries ?? [] };
-        }
-        const sorted = [...entries].sort((a, b) => a.start - b.start);
-        let out = "";
-        let cursor = 0;
-        let removed = 0;
-        const remaining: RequestFixQuote[] = [];
-        for (const entry of sorted) {
-          const start = Math.max(cursor, Math.min(raw.length, entry.start));
-          const end = Math.max(start, Math.min(raw.length, entry.end));
-          if (end <= start) continue;
-          if (deps.allowFixQuote(pairing.id, req.mindId, entry.sentence)) {
-            out += raw.slice(cursor, end);
-            remaining.push({
-              start: start - removed,
-              end: end - removed,
-              sentence: entry.sentence,
-            });
-          } else {
-            out += raw.slice(cursor, start);
-            removed += end - start;
-          }
-          cursor = end;
-        }
-        out += raw.slice(cursor);
-        return { text: out, remaining };
+        if (req.mindId === null || (!deps.sentenceGateFor && !deps.allowFixQuote))
+          return { text: raw, remaining: req.named?.fixQuotes ?? [] };
+        return gateFixText(req, raw, gateRequestedSentences(req, pairing));
       };
       const redactFixSlice = (
         req: KeptRequest,
         pairing: AdmittedPairing,
         raw: string,
-        sliceStart: number,
-        sliceEnd: number,
-      ): string => {
-        const entries = req.named?.fixQuotes;
-        if (!entries || entries.length === 0 || req.mindId === null || !deps.allowFixQuote) {
-          return raw.slice(sliceStart, sliceEnd);
-        }
-        const denied = entries
-          .filter(
-            (entry) =>
-              entry.end > sliceStart &&
-              entry.start < sliceEnd &&
-              !deps.allowFixQuote?.(pairing.id, req.mindId ?? "", entry.sentence),
-          )
-          .sort((a, b) => a.start - b.start);
-        if (denied.length === 0) return raw.slice(sliceStart, sliceEnd);
-        let out = "";
-        let cursor = sliceStart;
-        for (const entry of denied) {
-          const start = Math.max(cursor, entry.start);
-          const end = Math.min(sliceEnd, entry.end);
-          if (start > cursor) out += raw.slice(cursor, start);
-          if (end > cursor) cursor = end;
-        }
-        if (cursor < sliceEnd) out += raw.slice(cursor, sliceEnd);
-        return out;
+      ): ((from: number, to: number) => string) => {
+        if (req.mindId === null || (!deps.sentenceGateFor && !deps.allowFixQuote))
+          return (from, to) => raw.slice(from, to);
+        return createFixSliceGate(req, raw, gateRequestedSentences(req, pairing));
       };
       const requestDisclosures = (req: KeptRequest, looking: Looking | null) => {
         const ids = [
@@ -7824,17 +7788,19 @@ export function createAgentAccess(
           }
           const title = requestTitleOf(stored, looking);
           const rel = fromArg - paged.baseOffset;
-          const rulesOnlyPaged =
-            paged.rules !== undefined &&
-            paged.inst === undefined &&
-            paged.open === undefined &&
-            paged.scope === undefined &&
-            paged.sel === undefined &&
-            (stored.named?.fixQuotes?.length ?? 0) > 0;
+          const gatedSlice =
+            paged.rules && (stored.named?.fixQuotes?.length ?? 0) > 0
+              ? redactFixSlice(stored, pairing, stored.text)
+              : null;
           const sliceTail = (chars: number): string => {
-            if (rulesOnlyPaged && paged.rules) {
-              const rawStart = paged.rules[0] + rel;
-              return redactFixSlice(stored, pairing, stored.text, rawStart, rawStart + chars);
+            if (gatedSlice && paged.rules) {
+              const rulesLength = paged.rules[1] - paged.rules[0];
+              const end = rel + chars;
+              const rules =
+                rel < rulesLength
+                  ? gatedSlice(paged.rules[0] + rel, paged.rules[0] + Math.min(end, rulesLength))
+                  : "";
+              return rules + remainder.slice(Math.max(rel, rulesLength), end);
             }
             return safeSlice(remainder.slice(rel), chars);
           };
@@ -8000,9 +7966,13 @@ export function createAgentAccess(
           chosen.mindId !== null && deps.askedChecks.holds(pairing.id, chosen.mindId);
         const fixAskMindId = chosen.sentences.length > 0 ? chosen.mindId : null;
         const baseNamed: RequestNamed | null =
-          fixRedacted !== null && chosen.named
+          fixRedacted !== null && (chosen.named || fixRedacted.remaining.length > 0)
             ? (() => {
-                const { fixQuotes: _dropped, ...restNamed } = chosen.named;
+                const { fixQuotes: _dropped, ...restNamed } = chosen.named ?? {
+                  open: [],
+                  folders: [],
+                  documents: [],
+                };
                 return {
                   ...restNamed,
                   ...(fixRedacted.remaining.length > 0 && { fixQuotes: fixRedacted.remaining }),
