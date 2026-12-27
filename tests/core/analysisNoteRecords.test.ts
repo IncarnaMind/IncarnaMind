@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import type { ConversationAnswer } from "../../src/core/api";
+import { createAnalysisRecorder } from "../../src/core/analysis/recorder";
+import type { CalculatedFigure, ConversationAnswer } from "../../src/core/api";
+import { noAnalysisOutput } from "../../src/shared/analysis";
 import { answerBlocks } from "../../src/shared/answerBlocks";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { calculatedFiguresIn } from "../../src/shared/figureRuns";
@@ -40,6 +42,36 @@ describe("an Analysis's figures in a Note (#2378)", () => {
       // Note's own checks may check, never as a figure an Analysis checked.
       expect(calculatedFiguresIn(blocks)).toEqual([]);
       expect(blocks.map(textOf).join("")).toContain("35,550");
+    },
+  );
+
+  // protects=#1930: an Analysis whole total like 35,550 is recorded verbatim ("35,550") rather than rounded to a scale word ("36 thousand"); fails_when=createAnalysisRecorder rounds a plain integer total to thousands
+  test.each(["en", "zh-CN"] as const)(
+    "%s: a whole Analysis total of 35,550 is written out rather than rounded to thousands",
+    (language) => {
+      const figures: CalculatedFigure[] = [];
+      const recorder = createAnalysisRecorder({
+        figure: (figure) => figures.push(figure),
+        language,
+      });
+      recorder.mark(
+        recorder.next(),
+        {
+          ...noAnalysisOutput(),
+          results: [
+            {
+              kind: "figure",
+              name: "total_amount",
+              label: language === "en" ? "Total revenue" : "收入合计",
+              unit: null,
+              value: 35550,
+            },
+          ],
+        },
+        [],
+      );
+      expect(figures).toHaveLength(1);
+      expect(figures[0]?.shown).toBe("35,550");
     },
   );
 });

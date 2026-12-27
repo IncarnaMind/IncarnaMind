@@ -126,6 +126,7 @@ const bridge = {
   listConversations: async () => [],
   listNoteConversations: async () => [],
   noteConversation: async () => [],
+  noteUnseenTurns: async () => [],
   listChatProviders: async () => [],
   askAgent: async (input: AskAgentInput) => {
     bridge.asked.push(input);
@@ -144,6 +145,12 @@ const bridge = {
     const layout = bridge.layout as WindowLayout;
     bridge.layout = { ...layout, assistant: { ...layout.assistant, ...change.place } };
     return bridge.layout;
+  },
+  /** How many Notes were created through the core bridge during a test. */
+  createdMinds: 0,
+  createMind: async () => {
+    bridge.createdMinds += 1;
+    return { id: `mind-${bridge.createdMinds}`, title: "" };
   },
   askInConversation: async () => ({
     asked: false,
@@ -2608,5 +2615,49 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
       "disk-folder-1",
     );
     expect(agentReachesScopeForNote(linkedAgent, unboundLinkedScope, groups, emptyDocs)).toBe(true);
+  });
+
+  // protects=#1930: Ask about this Folder never creates an empty Untitled Note, whether a hosted AI opens Home, an external AI takes the handoff, or no AI is connected; fails_when=askOwnAiAbout calls createMind and leaves an empty Note in the Folder
+  test("Ask about this Folder creates no empty Note in any AI state", async () => {
+    const scope: SearchScope = { folderIds: ["folder-a"], documentIds: [], tagIds: [] };
+    const hosted: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const external: AgentPairing = {
+      ...pairing("Claude", "claude-desktop"),
+      folderIds: ["folder-a"],
+    };
+    const openHome = vi.fn(async () => {});
+    user(NO_MODEL, []);
+    useAppStore.setState({
+      openHome,
+      library: {
+        groups: [{ id: "folder-a", name: "Folder A", parentId: null, keepInside: false }],
+        assignments: [],
+      },
+    } as never);
+    bridge.createdMinds = 0;
+
+    // Hosted AI: opens Home with scope, no Note created.
+    bridge.noteAgents = [hosted];
+    await askOwnAiAbout(scope);
+    expect(openHome).toHaveBeenCalledTimes(1);
+    expect(bridge.createdMinds).toBe(0);
+
+    // External AI: hands off via askAgent, no Note created.
+    bridge.noteAgents = [];
+    bridge.agents = [external];
+    bridge.asked = [];
+    await askOwnAiAbout(scope);
+    expect(bridge.asked).toHaveLength(1);
+    expect(bridge.createdMinds).toBe(0);
+
+    // No AI connected: shows notice, no Note created.
+    bridge.agents = [];
+    useNotices.setState({ errors: [], confirmation: null });
+    await askOwnAiAbout(scope);
+    expect(useNotices.getState().errors).toHaveLength(1);
+    expect(bridge.createdMinds).toBe(0);
   });
 });

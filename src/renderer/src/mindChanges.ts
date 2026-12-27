@@ -161,6 +161,27 @@ const topOfDoc = (state: EditorState): number => Selection.atStart(state.doc).fr
 
 /** Generation counter so opening a new card cancels any in-flight retry chain from an earlier one. */
 let revealToken = 0;
+let stopRevealCancel: (() => void) | null = null;
+
+function clearRevealCancel(): void {
+  stopRevealCancel?.();
+  stopRevealCancel = null;
+}
+
+function cancelRevealOnInput(token: number): void {
+  clearRevealCancel();
+  if (typeof window === "undefined") return;
+  const cancel = () => {
+    if (revealToken === token) revealToken += 1;
+    clearRevealCancel();
+  };
+  window.addEventListener("keydown", cancel, true);
+  window.addEventListener("pointerdown", cancel, true);
+  stopRevealCancel = () => {
+    window.removeEventListener("keydown", cancel, true);
+    window.removeEventListener("pointerdown", cancel, true);
+  };
+}
 
 /**
  * Puts the cursor in the change `pick` takes from those a Mind open in the editor shows, once it
@@ -188,6 +209,7 @@ function revealChange(
         : first.from
       : (otherwise?.(read.editor.state) ?? null);
     if (at !== null) {
+      clearRevealCancel();
       read.revealEditor?.();
       read.editor
         .chain()
@@ -197,7 +219,8 @@ function revealChange(
         .run();
       return;
     }
-    if (fallbackTop && frames === 0) {
+    if (fallbackTop) {
+      clearRevealCancel();
       read.revealEditor?.();
       read.editor
         .chain()
@@ -209,16 +232,21 @@ function revealChange(
     }
   }
   if (frames > 0) {
+    if (!stopRevealCancel) cancelRevealOnInput(token);
     requestAnimationFrame(() =>
       revealChange(mindId, pick, frames - 1, otherwise, fallbackTop, token),
     );
+  } else {
+    clearRevealCancel();
   }
 }
 
 /** Review, where changes waiting kept the assistant from changing a Mind: the Mind, at its first change. */
 export function showWaitingChanges(mindId: string): void {
   useAppStore.getState().openMind(mindId);
-  revealChange(mindId, (pending) => pending[0]);
+  const token = ++revealToken;
+  clearRevealCancel();
+  revealChange(mindId, (pending) => pending[0], REVEAL_FRAMES, undefined, false, token);
 }
 
 /**
@@ -255,11 +283,14 @@ export function showNoteChange(
     return hasTargets ? null : topOfDoc(state);
   };
   const token = ++revealToken;
+  clearRevealCancel();
   const run = () => {
     // An already-open Note has its document mounted now: if its Blocks are gone (after Undo), jump
     // to the Note's top at once instead of spinning through 60 frames.
     revealChange(mindId, pick, alreadyOpen ? 0 : REVEAL_FRAMES, otherwise, true, token);
   };
-  if (defer) requestAnimationFrame(run);
-  else run();
+  if (defer) {
+    cancelRevealOnInput(token);
+    requestAnimationFrame(run);
+  } else run();
 }

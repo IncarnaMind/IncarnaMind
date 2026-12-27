@@ -206,21 +206,21 @@ describe("a mark finds its check where its sentence is now", () => {
     if (!drawn) throw new Error("No check in the second sentence.");
     state = state.apply(state.tr.insertText("Pilot ", startOf(state.doc, "b")));
 
-    const now = claimNow(state, "check-c", drawn);
+    const now = claimNow(state, "check-c");
     expect(now).toBe(byId(shownClaims(state), "check-c"));
-    expect(now.sentence.from).toBe(drawn.sentence.from + "Pilot ".length);
+    expect(now?.sentence.from).toBe(drawn.sentence.from + "Pilot ".length);
     expect(readsTheSame(drawn, now)).toBe(true);
   });
 
-  // protects=a mark whose sentence is gone keeps the check it was drawn with rather than another's; fails_when=it finds another check or nothing; no_claim=when the mark itself goes.
-  test("as it was drawn, once its sentence is gone", () => {
+  // protects=a mark whose sentence is gone has no live claim, so an open card never reads stale positions from an older document (#5175); fails_when=claimNow falls back to the stale drawn claim
+  test("returns null once its sentence is gone", () => {
     let state = stateWith();
     const drawn = byId(shownClaims(state), "check-c");
     if (!drawn) throw new Error("No check in the second sentence.");
     const c = startOf(state.doc, "c");
     state = state.apply(state.tr.delete(c - 1, c - 1 + (state.doc.nodeAt(c - 1)?.nodeSize ?? 0)));
     expect(byId(shownClaims(state), "check-c")).toBeUndefined();
-    expect(claimNow(state, "check-c", drawn)).toBe(drawn);
+    expect(claimNow(state, "check-c")).toBeNull();
   });
 
   // protects=the two halves of a checked sentence split with Enter keep marks of their own, and each, after a key typed in another Block, finds its own half where it is now (#3943); fails_when=both marks take one key, or the second half's mark finds the first half or stays where it was drawn; no_claim=what an edited half reads.
@@ -249,11 +249,12 @@ describe("a mark finds its check where its sentence is now", () => {
     const drawn = halves[1];
     if (!drawn || !keys[1]) throw new Error("No second half.");
     state = state.apply(state.tr.insertText("Pilot ", startOf(state.doc, "b")));
-    const now = claimNow(state, keys[1], drawn);
+    const now = claimNow(state, keys[1]);
+    if (!now) throw new Error("Second half disappeared.");
     expect(now.sentence.text).toBe("pilots kept the weekly order.");
     expect(now.sentence.from).toBe(drawn.sentence.from + "Pilot ".length);
     expect(markKeyOf(state, now)).toBe(keys[1]);
-    expect(claimNow(state, "check-c", drawn).sentence.text).toBe("Nine of the ten");
+    expect(claimNow(state, "check-c")?.sentence.text).toBe("Nine of the ten");
   });
 });
 

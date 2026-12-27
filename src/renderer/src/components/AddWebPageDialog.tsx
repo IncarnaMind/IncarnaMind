@@ -50,6 +50,7 @@ export function AddWebPageDialog() {
   const dialog = useModal(open, { initialFocus: addressBox });
   const [text, setText] = useState("");
   const [pressed, setPressed] = useState(false);
+  const [mixed, setMixed] = useState(false);
   const [keepLook, setKeepLook] = useState(keepByDefault);
   const id = useId();
   const lines = typedAddresses(text);
@@ -70,12 +71,14 @@ export function AddWebPageDialog() {
       : (state.library?.groups.find((group) => group.id === linked.folderId)?.name ?? null),
   );
   const allAdded =
+    !mixed &&
     submitted.length > 0 &&
     submitted.every((address) => !fetching.includes(address) && !problemOf(address));
 
   const finish = () => {
     setText("");
     setPressed(false);
+    setMixed(false);
     close();
   };
 
@@ -98,9 +101,11 @@ export function AddWebPageDialog() {
     if (addresses.length === 0) return;
     if (invalid.length > 0) {
       setText(invalid.map((line) => line.line).join("\n"));
-      void useWebPages.getState().add(addresses, linked?.folderId ?? null, keepLook);
+      setMixed(true);
+      void useWebPages.getState().submitDialog(addresses, keepLook);
       return;
     }
+    setMixed(false);
     void useWebPages.getState().submitDialog(addresses, keepLook);
   };
 
@@ -116,7 +121,7 @@ export function AddWebPageDialog() {
         <h2 id={`${id}-title`} className={dialogTitleClass}>
           {t("webPages.add.title")}
         </h2>
-        {submitted.length === 0 ? (
+        {submitted.length === 0 || mixed ? (
           <>
             <p className={dialogTextClass}>
               {linked === null
@@ -168,6 +173,18 @@ export function AddWebPageDialog() {
                 ))}
               </ul>
             )}
+            {mixed && submitted.length > 0 && (
+              <ul data-testid="add-web-page-results" className="flex flex-col gap-3">
+                {submitted.map((address) => (
+                  <AddressResult
+                    key={address}
+                    address={address}
+                    fetching={fetching.includes(address)}
+                    problem={problemOf(address)}
+                  />
+                ))}
+              </ul>
+            )}
             <div className="flex flex-col gap-1">
               <label className={checkRowClass}>
                 <input
@@ -205,7 +222,7 @@ export function AddWebPageDialog() {
           </>
         )}
         <div className={dialogActionsClass}>
-          {submitted.length === 0 ? (
+          {submitted.length === 0 || mixed ? (
             <>
               <button type="button" onClick={finish} className={buttonClass}>
                 {t("webPages.add.cancel")}

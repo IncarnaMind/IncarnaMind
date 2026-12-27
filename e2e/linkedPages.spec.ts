@@ -90,6 +90,29 @@ async function still(window: Page, name: string): Promise<void> {
 }
 
 for (const lang of ["en", "zh-CN"] as const) {
+  test(`a failed web page stays visible beside an invalid address (${lang})`, async () => {
+    language = lang;
+    const { app, window } = await launchApp(join(root, "data"), { web: port });
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, lang);
+      await window.getByTestId("plus-menu").click();
+      await window.getByTestId("plus-more").click();
+      await window.getByTestId("plus-add-web-page").click();
+      const dialog = window.getByTestId("add-web-page-dialog");
+      const box = dialog.getByTestId("add-web-page-addresses");
+      await box.fill(`${SITE}/members\nnot a web address`);
+      await dialog.getByTestId("add-web-page-confirm").click();
+      await expect(box).toHaveValue("not a web address");
+      await expect(dialog.getByTestId("add-web-page-invalid")).toHaveCount(1);
+      await expect(dialog.getByTestId("add-web-page-problem")).toContainText(WORDS[lang].couldNot);
+      await expect(dialog.getByTestId("add-web-page-try-again")).toBeVisible();
+      await capture(window, `add-web-pages-mixed-failure-${lang}`);
+    } finally {
+      await app.close();
+    }
+  });
+
   test(`Add web pages focuses the addresses and keeps invalid lines when it adds the others (${lang})`, async () => {
     language = lang;
     const { app, window } = await launchApp(join(root, "data"), { web: port });
