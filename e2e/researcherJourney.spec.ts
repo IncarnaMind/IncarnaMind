@@ -14,6 +14,7 @@ import { part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import { expectDocumentStatus, openFromAll } from "./all";
 import {
+  checkCard,
   checkChanged,
   createDataFolder,
   dismissChatSetup,
@@ -25,7 +26,6 @@ import {
   noteCheck,
   pointAndClick,
   removeDataFolder,
-  runCommand,
   runCommandNamed,
   setWindowSize,
 } from "./app";
@@ -322,26 +322,17 @@ test("Journey 2 — Researcher (English): papers in, comparison table, draft che
     });
 
     await timer.step(
-      "add Citations from check cards and switch to APA 7 reference list",
+      "add Citations from check card and switch to APA 7 reference list",
       async () => {
         const note = frontMind(running.window);
-        await runCommand(running.window, "mind.everyCheckResult", "Show every check result");
-        const supportedMarks = note
-          .getByTestId("mind-editor")
-          .locator(':scope > p [data-testid="claim-mark"][data-check="supported"]');
-        await expect(supportedMarks).toHaveCount(3, { timeout: 15_000 });
-        for (let i = 0; i < 3; i += 1) {
-          await pointAndClick(running.window, supportedMarks.nth(i));
-          const card = running.window.getByTestId("claim-card");
-          await expect(card).toBeVisible();
-          const addCite = card.getByTestId("claim-add-citation");
-          if ((await addCite.count()) > 0 && (await addCite.first().isVisible())) {
-            await pointAndClick(running.window, addCite.first());
-          }
-          await running.window.keyboard.press("Escape");
-          await expect(card).toBeHidden();
-        }
-        await expect(note.getByTestId("citation")).toHaveCount(3, { timeout: 15_000 });
+        const card = await checkCard(running.window);
+        const addAll = card.getByTestId("found-passages-add");
+        await expect(addAll).toBeVisible({ timeout: 20_000 });
+        await pointAndClick(running.window, addAll);
+        await expect(card.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
+        await running.window.keyboard.press("Escape");
+        await expect(card).toBeHidden();
+        await expect(note.getByTestId("citation")).toHaveCount(6, { timeout: 15_000 });
 
         // Choose APA 7 via Command Palette.
         await runCommandNamed(running.window, "mind.citationStyle", "citationStyle.command");
