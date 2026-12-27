@@ -253,7 +253,7 @@ export function setupEdits(ctx: Stage9) {
     if (!may) nothingLeftOut.add(mindId);
     return may;
   };
-  const { gatedAutoTitle, readFigureSchedule } = createFigureScheduleReader({
+  const { gatedAutoTitle, givenFirstLine, readFigureSchedule } = createFigureScheduleReader({
     mayLeaveOut,
     hasWallOutside,
     mayRecheckIn,
@@ -270,6 +270,7 @@ export function setupEdits(ctx: Stage9) {
     versionsFor,
     scheduleDocuments,
   });
+  ctx.bind({ givenFirstLine });
   return {
     agentLibraryLists,
     documentVersions,

@@ -3824,6 +3824,16 @@ export function createRewriteStream(
           : [],
       ),
 
+    /** Markers (`[n]`, `[=n]`) on paragraphs the text omitted and left untouched. */
+    omittedMarkers: (): Set<string> =>
+      new Set(
+        kept
+          .filter((segment) => !quotedOutOf.has(segment) && !unchangedNamed.has(segment))
+          .flatMap((segment) =>
+            segment.tokens.flatMap((token) => (token.shown ? [token.shown] : [])),
+          ),
+      ),
+
     /** Where the next paragraph goes; null with no place for any. */
     writingAt(): RewritePlace | null {
       if (byName) {

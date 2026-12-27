@@ -17,6 +17,7 @@ import {
   COMPARISON_TABLE_NODE,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   MIND_COMMENTS_FIELD,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
@@ -33,9 +34,9 @@ import { paragraph as docxParagraph, wordFile } from "./word";
 
 type Random = ReturnType<typeof random>;
 
-export type DocKey = "a1" | "a2" | "b1" | "b2" | "open" | "unfiled";
+export type DocKey = "a1" | "a2" | "b1" | "b2" | "open" | "open2" | "unfiled";
 export type FolderKey = "wallA" | "wallB" | "openFolder";
-export type NoteKey = "noteA" | "noteB" | "noteOpen" | "noteUnfiled";
+export type NoteKey = "noteA" | "noteB" | "noteOpen" | "noteUnfiled" | "notePlainOpen";
 
 export interface TrackedFolder {
   key: FolderKey;
@@ -78,7 +79,16 @@ export interface TrackedNote {
   folderId: string | null;
   comparisonTableId: string;
   firstParagraphId: string;
+  openParagraphId: string;
   mixedParagraphId: string;
+  chipParagraphId: string;
+  figureParagraphId: string;
+  footnoteParagraphId: string;
+  leftOutParagraphId: string;
+  leftOutPhrase: string;
+  chartBlockId: string;
+  analysisTableId: string;
+  analysisCellParagraphId: string;
 }
 
 export interface TrackedMeeting {
@@ -87,6 +97,7 @@ export interface TrackedMeeting {
   transcriptId: string;
   folderKey: FolderKey;
   speechSecret: string;
+  headingSecret?: string;
 }
 
 export interface ForbiddenSecret {
@@ -100,7 +111,8 @@ export interface ForbiddenSecret {
     | "analysis-num"
     | "analysis-col"
     | "calc-num"
-    | "wb-text";
+    | "wb-text"
+    | "left-out";
   source: string;
 }
 
@@ -181,8 +193,11 @@ export function docContent(
   ext: "md" | "docx" | "csv" | "pptx",
   textSecret: string,
   quoteNum: string,
+  { rich = false } = {},
 ): string | Buffer {
-  const sentence = `Record ${textSecret} reports ${quoteNum} units on schedule.`;
+  const sentence = rich
+    ? `📊 中文摘要 Record ${textSecret} 核对 🚀 reports ${quoteNum} units on schedule.`
+    : `Record ${textSecret} reports ${quoteNum} units on schedule.`;
   if (ext === "md") return `# Overview\n\n${sentence}\n`;
   if (ext === "csv") return `Item,Amount\n${textSecret},${quoteNum}\n`;
   if (ext === "pptx") return pptxOf({ slides: [{ shapes: sp({ body: txBody(para(sentence)) }) }] });
@@ -193,7 +208,7 @@ export class KeptInsideWorld {
   readonly folders = new Map<FolderKey, TrackedFolder>();
   readonly docs = new Map<DocKey, TrackedDoc>();
   readonly notes = new Map<NoteKey, TrackedNote>();
-  readonly meetings = new Map<"meetingA" | "meetingOpen", TrackedMeeting>();
+  readonly meetings = new Map<string, TrackedMeeting>();
   readonly nested: boolean;
   readonly seed: number;
 
@@ -244,7 +259,7 @@ export class KeptInsideWorld {
    */
   forbiddenFor(
     note: TrackedNote,
-    { includeCalcNum = true, includeFolderName = true } = {},
+    { includeCalcNum = true, includeFolderName = true, includeLeftOut = false } = {},
   ): ForbiddenSecret[] {
     const noteWall = this.wallOfNote(note);
     const anyOutsideWall = this.hasWallOutside(note);
@@ -255,6 +270,10 @@ export class KeptInsideWorld {
       seen.add(token);
       out.push({ token, kind, source });
     };
+
+    if (includeLeftOut && note.leftOutPhrase) {
+      add(note.leftOutPhrase, "left-out", note.key);
+    }
 
     if (includeFolderName) {
       for (const folder of this.folders.values()) {
@@ -269,6 +288,7 @@ export class KeptInsideWorld {
       const meetingWall = folder ? this.wallOfFolder(folder.id) : null;
       if (meetingWall !== null && meetingWall !== noteWall) {
         add(meeting.speechSecret, "doc-text", meeting.folderKey);
+        if (meeting.headingSecret) add(meeting.headingSecret, "doc-name", meeting.folderKey);
       }
     }
 
@@ -380,6 +400,14 @@ export class KeptInsideWorld {
         offset: 67,
       },
       {
+        key: "open2",
+        folder: "openFolder",
+        ext: "md",
+        stem: `HarborDocO2s${s}`,
+        text: `OPENCLUEO2S${s}GOLF`,
+        offset: 73,
+      },
+      {
         key: "unfiled",
         folder: null,
         ext: "csv",
@@ -392,10 +420,11 @@ export class KeptInsideWorld {
     const paths: string[] = [];
     for (const spec of specs) {
       const quoteNum = String(base + spec.offset);
+      const rich = spec.key === "a2" || spec.key === "b2" || spec.key === "open2";
       const path = await writeSourceFile(
         this.sourcesDir,
         `${spec.stem}.${spec.ext}`,
-        docContent(spec.ext, spec.text, quoteNum),
+        docContent(spec.ext, spec.text, quoteNum, { rich }),
       );
       paths.push(path);
     }
@@ -428,18 +457,21 @@ export class KeptInsideWorld {
         analysisNum: String(base + spec.offset + 400000),
         analysisCol: `Col${spec.key.toUpperCase()}s${s}`,
         calcNum: String(base + spec.offset + 600000),
-        wbTextSecret: `WBTEXT${spec.key.toUpperCase()}S${s}CLAUSE`,
+        wbTextSecret: `📊条款WBTEXT${spec.key.toUpperCase()}S${s}CLAUSE中文`,
         version: 1,
       });
     }
 
-    // Build all 4 Notes BEFORE turning the walls on, so they hold real cross-wall artifacts.
-    const noteSpecs: { key: NoteKey; title: string; folder: FolderKey | null }[] = [
-      { key: "noteA", title: "Note Alpha", folder: "wallA" },
-      { key: "noteB", title: "Note Beta", folder: "wallB" },
-      { key: "noteOpen", title: "Note Open", folder: "openFolder" },
-      { key: "noteUnfiled", title: "Note Loose", folder: null },
-    ];
+    // Build all 5 Notes BEFORE turning the walls on, so the first 4 hold cross-wall artifacts
+    // and notePlainOpen has no kept-inside items at all (testing left-out text with and without walls).
+    const noteSpecs: { key: NoteKey; title: string; folder: FolderKey | null; plain?: boolean }[] =
+      [
+        { key: "noteA", title: "Note Alpha", folder: "wallA" },
+        { key: "noteB", title: "Note Beta", folder: "wallB" },
+        { key: "noteOpen", title: "Note Open", folder: "openFolder" },
+        { key: "noteUnfiled", title: "Note Loose", folder: null },
+        { key: "notePlainOpen", title: "Note Plain Open", folder: "openFolder", plain: true },
+      ];
     for (const spec of noteSpecs) {
       const folderId = spec.folder ? (this.folders.get(spec.folder)?.id ?? null) : null;
       const mind = await this.core.createMind({
@@ -453,12 +485,23 @@ export class KeptInsideWorld {
         folderId,
         comparisonTableId: "",
         firstParagraphId: "",
+        openParagraphId: "",
         mixedParagraphId: "",
+        chipParagraphId: "",
+        figureParagraphId: "",
+        footnoteParagraphId: "",
+        leftOutParagraphId: "",
+        leftOutPhrase: `LEFTOUT${spec.key.toUpperCase()}S${s}PRIVATE`,
+        chartBlockId: "",
+        analysisTableId: "",
+        analysisCellParagraphId: "",
       });
     }
 
-    for (const note of this.notes.values()) {
-      await this.populateNote(note);
+    for (const spec of noteSpecs) {
+      const note = this.notes.get(spec.key) as TrackedNote;
+      if (spec.plain) await this.populatePlainOpenNote(note);
+      else await this.populateNote(note);
     }
 
     // Now switch both walls on!
@@ -476,8 +519,31 @@ export class KeptInsideWorld {
     });
     folder.keepInside = keepInside;
     for (const doc of this.docs.values()) {
-      if (!doc.deleted) doc.lastWallId = this.wallOfFolder(doc.folderId);
+      doc.lastWallId = this.wallOfFolder(doc.folderId);
     }
+  }
+
+  private async populatePlainOpenNote(note: TrackedNote): Promise<void> {
+    const open = this.docs.get("open") as TrackedDoc;
+    const quoteO = `Record ${open.textSecrets[0]} reports ${open.quoteNums[0]} units on schedule.`;
+    const openPara = paragraph(text("Reviewing quarterly units on schedule for delivery and"));
+    const citedOpenPara = paragraph(text("Plain open statement confirmed in review."), {
+      type: CITATION_NODE,
+      attrs: citationAttrs(open, quoteO),
+    });
+    const leftOutPara: JSONContent = {
+      type: "paragraph",
+      attrs: { id: randomUUID(), [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+      content: [
+        text(`Switched-off first sentence. Sibling remark ${note.leftOutPhrase} stays private.`),
+      ],
+    };
+    note.openParagraphId = String(openPara.attrs?.id ?? "");
+    note.firstParagraphId = String(citedOpenPara.attrs?.id ?? "");
+    note.leftOutParagraphId = String(leftOutPara.attrs?.id ?? "");
+    const client = await connectToMind(this.core, note.id);
+    writeMind(client, [citedOpenPara, openPara, leftOutPara]);
+    await client.settled();
   }
 
   private async populateNote(note: TrackedNote): Promise<void> {
@@ -567,18 +633,25 @@ export class KeptInsideWorld {
     const commentId = `comment-${note.key}`;
     const comparisonTableId = randomUUID();
     const firstPara = paragraph(
-      text("First statement confirmed in review.", [
-        checkMark(`chk-a-${note.key}`, a1, "First statement confirmed in review.", quoteA),
+      text("📊 季度核对：First statement confirmed in review.", [
+        checkMark(
+          `chk-a-${note.key}`,
+          a1,
+          "📊 季度核对：First statement confirmed in review.",
+          quoteA,
+        ),
       ]),
       { type: CITATION_NODE, attrs: citationAttrs(a1, quoteA) },
     );
+    const openPara = paragraph(text("Reviewing quarterly units on schedule for delivery and"));
     const mixedPara = paragraph(
-      text("Combined statement draws on two sources."),
+      text("🚀 混合来源：Combined statement draws on two sources."),
       { type: CITATION_NODE, attrs: citationAttrs(a1, quoteA) },
       { type: CITATION_NODE, attrs: citationAttrs(open, quoteO) },
     );
     note.comparisonTableId = comparisonTableId;
     note.firstParagraphId = String(firstPara.attrs?.id ?? "");
+    note.openParagraphId = String(openPara.attrs?.id ?? "");
     note.mixedParagraphId = String(mixedPara.attrs?.id ?? "");
     const wbTextFigureNode = (doc: TrackedDoc): JSONContent => ({
       type: CALCULATED_FIGURE_NODE,
@@ -625,8 +698,76 @@ export class KeptInsideWorld {
         },
       },
     });
+    const chipPara = paragraph(
+      text("📊 附件参考：Referenced files: "),
+      chip(a1),
+      text(" "),
+      chip(b1),
+      text(" "),
+      chip(open),
+    );
+    const figurePara = paragraph(
+      text("🚀 指标汇总：Calculated metrics: "),
+      figureNode(a1),
+      text(", "),
+      figureNode(b1),
+      text(", "),
+      figureNode(open),
+      text(". 🧭 Workbook clause: "),
+      wbTextFigureNode(a1),
+      text(", "),
+      wbTextFigureNode(open),
+      text("."),
+    );
+    const chartBlockId = randomUUID();
+    const analysisCellPara = paragraph(
+      text(a1.analysisNum, [
+        checkMark(`chk-tbl-a-${note.key}`, a1, a1.analysisNum, quoteA, {
+          state: "contradicted",
+          sums: [
+            {
+              column: a1.analysisCol,
+              says: a1.analysisNum,
+              adds: "100",
+              differs: true,
+            },
+          ],
+        }),
+      ]),
+    );
+    const footnotePara = paragraph(
+      text("🧭 脚注核查：Footnote check sentence.", [
+        { type: COMMENT_MARK, attrs: { id: commentId } },
+      ]),
+      {
+        type: FOOTNOTE_NODE,
+        attrs: { id: randomUUID() },
+        content: [
+          text("Note reference "),
+          { type: CITATION_NODE, attrs: citationAttrs(a1, quoteA) },
+          text(" and "),
+          { type: CITATION_NODE, attrs: citationAttrs(open, quoteO) },
+        ],
+      },
+    );
+    const leftOutPara: JSONContent = {
+      type: "paragraph",
+      attrs: { id: randomUUID(), [INCLUDE_IN_CONTEXT_ATTRIBUTE]: false },
+      content: [
+        text(`Switched-off first sentence. Sibling remark ${note.leftOutPhrase} stays private.`),
+      ],
+    };
+    note.chipParagraphId = String(chipPara.attrs?.id ?? "");
+    note.figureParagraphId = String(figurePara.attrs?.id ?? "");
+    note.footnoteParagraphId = String(footnotePara.attrs?.id ?? "");
+    note.leftOutParagraphId = String(leftOutPara.attrs?.id ?? "");
+    note.chartBlockId = chartBlockId;
+    note.analysisTableId = analysisTableId;
+    note.analysisCellParagraphId = String(analysisCellPara.attrs?.id ?? "");
     const blocks: JSONContent[] = [
       firstPara,
+      openPara,
+      leftOutPara,
       paragraph(
         text("Second statement confirmed in review.", [
           checkMark(`chk-b-${note.key}`, b1, "Second statement confirmed in review.", quoteB),
@@ -640,24 +781,12 @@ export class KeptInsideWorld {
         { type: CITATION_NODE, attrs: citationAttrs(open, quoteO) },
       ),
       mixedPara,
-      paragraph(text("Referenced files: "), chip(a1), text(" "), chip(b1), text(" "), chip(open)),
-      paragraph(
-        text("Calculated metrics: "),
-        figureNode(a1),
-        text(", "),
-        figureNode(b1),
-        text(", "),
-        figureNode(open),
-        text(". Workbook clause: "),
-        wbTextFigureNode(a1),
-        text(", "),
-        wbTextFigureNode(open),
-        text("."),
-      ),
+      chipPara,
+      figurePara,
       {
         type: CHART_NODE,
         attrs: {
-          id: randomUUID(),
+          id: chartBlockId,
           kind: "bar",
           title: "Quarterly series",
           drawn: null,
@@ -718,23 +847,7 @@ export class KeptInsideWorld {
               { type: "tableCell", content: [paragraph(text("Total"))] },
               {
                 type: "tableCell",
-                content: [
-                  paragraph(
-                    text(a1.analysisNum, [
-                      checkMark(`chk-tbl-a-${note.key}`, a1, a1.analysisNum, quoteA, {
-                        state: "contradicted",
-                        sums: [
-                          {
-                            column: a1.analysisCol,
-                            says: a1.analysisNum,
-                            adds: "100",
-                            differs: true,
-                          },
-                        ],
-                      }),
-                    ]),
-                  ),
-                ],
+                content: [analysisCellPara],
               },
             ],
           },
@@ -781,19 +894,7 @@ export class KeptInsideWorld {
           },
         ],
       },
-      paragraph(
-        text("Footnote check sentence.", [{ type: COMMENT_MARK, attrs: { id: commentId } }]),
-        {
-          type: FOOTNOTE_NODE,
-          attrs: { id: randomUUID() },
-          content: [
-            text("Note reference "),
-            { type: CITATION_NODE, attrs: citationAttrs(a1, quoteA) },
-            text(" and "),
-            { type: CITATION_NODE, attrs: citationAttrs(open, quoteO) },
-          ],
-        },
-      ),
+      footnotePara,
       paragraph(
         text("Template item link ", [
           { type: "link", attrs: { href: appLink({ kind: "file", id: a1.id }) } },

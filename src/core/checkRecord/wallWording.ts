@@ -15,12 +15,13 @@ export interface AgentWallDeps {
   walledFolderName(documentId: string): string | null;
 }
 
-/** Shared wall gate and wording for a Note copy read by a connected AI; null when open. */
-export function agentWallWritingFor(
+/** Shared wall gate and wording (no Folder names by default) for a Note copy or name; null when open. */
+export function wallWritingFor(
   mindId: string,
   wall: AgentWallDeps,
   documents: readonly { id: string; contentHash: string }[],
   t: Translate,
+  wording: typeof wallWording = wallWording,
 ): (WallWording & { gate: WallGate }) | null {
   if (!wall.hasWallOutside(mindId)) return null;
   return {
@@ -30,9 +31,18 @@ export function agentWallWritingFor(
         wall.mayRecheckIn(mindId, id) ? null : (wall.walledFolderName(id) ?? ""),
       hasWall: true,
     }),
-    ...agentWallWording(t),
+    ...wording(t),
   };
 }
+
+/** Shared wall gate and wording for a Note copy read by a connected AI; null when open. */
+export const agentWallWritingFor = (
+  mindId: string,
+  wall: AgentWallDeps,
+  documents: readonly { id: string; contentHash: string }[],
+  t: Translate,
+): (WallWording & { gate: WallGate }) | null =>
+  wallWritingFor(mindId, wall, documents, t, agentWallWording);
 
 export interface WallWording {
   withheldLabel: (folder: string) => string;
