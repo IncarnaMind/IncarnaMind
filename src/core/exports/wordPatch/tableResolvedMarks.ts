@@ -84,6 +84,23 @@ const addTag = <T extends string>(map: Map<XmlElement, Set<T>>, el: XmlElement, 
   set.add(tag);
 };
 
+const hasCellTag = (tc: XmlElement, tag: CellTrackTag): boolean => {
+  const tcPr = child(tc, "w:tcPr");
+  return Boolean(tcPr && child(tcPr, tag));
+};
+
+const addCellWithContinued = (
+  cells: Map<XmlElement, Set<CellTrackTag>>,
+  tc: XmlElement,
+  continued: readonly XmlElement[] | undefined,
+  tag: CellTrackTag,
+) => {
+  if (hasCellTag(tc, tag)) addTag(cells, tc, tag);
+  for (const each of continued ?? []) {
+    if (hasCellTag(each, tag)) addTag(cells, each, tag);
+  }
+};
+
 /**
  * Finds imported table row (`w:trPr/w:ins`, `w:trPr/w:del`) and cell (`w:tcPr/w:cellIns`,
  * `w:tcPr/w:cellDel`) revision marks that the User resolved or edited past in the Note.
@@ -99,6 +116,7 @@ export function resolvedTableMarks(
       col: number;
       span: number;
       tc: XmlElement;
+      continued?: readonly XmlElement[];
       baseCell: NodeJSON;
       cell: NodeJSON;
     }[];
@@ -107,7 +125,7 @@ export function resolvedTableMarks(
   const rows = new Map<XmlElement, Set<RowTrackTag>>();
   const cells = new Map<XmlElement, Set<CellTrackTag>>();
   const colTrack = new Map<number, CellTrackTag | null>();
-  const colTcs = new Map<number, XmlElement[]>();
+  const colTcs = new Map<number, { tc: XmlElement; continued?: readonly XmlElement[] }[]>();
   const colResolved = new Set<number>();
 
   for (const entry of entries) {
@@ -128,16 +146,15 @@ export function resolvedTableMarks(
       }
     }
     for (const each of entry.cells) {
-      const tcPr = child(each.tc, "w:tcPr");
-      const hasDel = Boolean(tcPr && child(tcPr, "w:cellDel"));
-      const hasIns = Boolean(tcPr && child(tcPr, "w:cellIns"));
+      const hasDel = hasCellTag(each.tc, "w:cellDel");
+      const hasIns = hasCellTag(each.tc, "w:cellIns");
       let cellResolved = false;
       if (hasDel && importedChangeResolved(each.baseCell, each.cell, "delete")) {
-        addTag(cells, each.tc, "w:cellDel");
+        addCellWithContinued(cells, each.tc, each.continued, "w:cellDel");
         cellResolved = true;
       }
       if (hasIns && importedChangeResolved(each.baseCell, each.cell, "insert")) {
-        addTag(cells, each.tc, "w:cellIns");
+        addCellWithContinued(cells, each.tc, each.continued, "w:cellIns");
         cellResolved = true;
       }
       if (rowDeletedAndWaiting || each.span !== 1) continue;
@@ -148,7 +165,7 @@ export function resolvedTableMarks(
       else if (prev !== tag) colTrack.set(each.col, null);
       if (tag) {
         const list = colTcs.get(each.col) ?? [];
-        list.push(each.tc);
+        list.push({ tc: each.tc, continued: each.continued });
         colTcs.set(each.col, list);
         if (cellResolved) colResolved.add(each.col);
       }
@@ -158,7 +175,8 @@ export function resolvedTableMarks(
   for (const col of colResolved) {
     const tag = colTrack.get(col);
     if (!tag) continue;
-    for (const tc of colTcs.get(col) ?? []) addTag(cells, tc, tag);
+    for (const item of colTcs.get(col) ?? [])
+      addCellWithContinued(cells, item.tc, item.continued, tag);
   }
   return { rows, cells };
 }
@@ -188,6 +206,7 @@ export function sameShapeResolvedMarks(
   baseRows: readonly NodeJSON[],
   rows: readonly NodeJSON[],
   origins: ReadonlyMap<NodeJSON, XmlElement>,
+  merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
 ): ResolvedTableMarks {
   const cellIndex = new Map<TableCell, number>();
   const shapes: TableCell[][] = rows.map((row) =>
@@ -219,7 +238,9 @@ export function sameShapeResolvedMarks(
         const baseCell =
           c !== undefined ? ((baseRow.content ?? [])[c] as NodeJSON | undefined) : undefined;
         const tc = baseCell ? origins.get(baseCell) : undefined;
-        return tc && baseCell && cell ? [{ col: start, span, tc, baseCell, cell }] : [];
+        return tc && baseCell && cell
+          ? [{ col: start, span, tc, continued: merged.get(baseCell), baseCell, cell }]
+          : [];
       });
       return { tr: origins.get(baseRow) ?? null, baseRow, row, cells };
     }),
@@ -275,6 +296,7 @@ export function sameShapeTableSplices(
   baseRows: readonly NodeJSON[],
   rows: readonly NodeJSON[],
   origins: ReadonlyMap<NodeJSON, XmlElement>,
+  merged: ReadonlyMap<NodeJSON, readonly XmlElement[]>,
   reading: ReviewReading | undefined,
   review: Review,
   isHeader: (row: NodeJSON) => boolean,
@@ -291,7 +313,7 @@ export function sameShapeTableSplices(
   const pendings = rows.map((row) => nodePendings(row, reading));
   if (pendings.some((each) => each.inserted) || hasCellLevelTableChanges(rows, reading))
     return null;
-  const resolvedMarks = sameShapeResolvedMarks(baseRows, rows, origins);
+  const resolvedMarks = sameShapeResolvedMarks(baseRows, rows, origins, merged);
   // If a row's imported `w:del` was refused and a new Proposal now deletes that same row, rebuild
   // so the old `w:del` is replaced by the new pending deletion instead of silently stripped.
   if (

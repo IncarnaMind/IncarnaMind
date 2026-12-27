@@ -7,6 +7,7 @@ import type { JSONContent } from "@tiptap/core";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Core } from "../../src/core";
 import { extractDocx } from "../../src/core/documents/formats/docx";
+import { child, elements, parseXml } from "../../src/core/documents/formats/xml";
 import { resolveProposals } from "../../src/shared/proposals";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { acceptedParagraphs, rejectedParagraphs, unzip } from "../helpers/docx";
@@ -245,5 +246,66 @@ describe("resolved Word table revision marks (seed 15021916)", () => {
 
     const exported = await core.exportMind(mindId, { format: "docx", trackChanges: true });
     expect(docXml(exported.data)).not.toContain("w:cellMerge");
+  });
+
+  test("refusing a tracked deletion on a vertically merged cell clears w:cellDel from its continuation cell too", async () => {
+    const xmlIn =
+      `<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>` +
+      `<w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc>` +
+      `<w:tc><w:tcPr><w:vMerge w:val="restart"/><w:cellDel w:id="50" w:author="Alex" w:date="2026-11-01T00:00:00Z"/></w:tcPr>` +
+      `<w:p><w:del w:id="51" w:author="Alex" w:date="2026-11-01T00:00:00Z"><w:r><w:delText>69,405</w:delText></w:r></w:del></w:p></w:tc></w:tr>` +
+      `<w:tr><w:tc><w:p><w:r><w:t>South</w:t></w:r></w:p></w:tc>` +
+      `<w:tc><w:tcPr><w:vMerge/><w:cellDel w:id="52" w:author="Alex" w:date="2026-11-01T00:00:00Z"/></w:tcPr><w:p/></w:tc></w:tr>` +
+      `</w:tbl>`;
+    const { core, mindId, client } = await startWith(xmlIn);
+    // While still pending, both the starting cell and its continuation keep w:cellDel.
+    const pendingExport = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+    expect(docXml(pendingExport.data).match(/w:cellDel\b/g)?.length).toBe(2);
+
+    client.doc.transact(() => {
+      resolveProposals(client.blocks, () => true, "reject");
+    }, "user");
+    await client.settled();
+
+    const exported = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+    const xml = docXml(exported.data);
+    expect(xml).not.toContain("w:cellDel");
+    // Word's accepted table view keeps both rows at 2 cells (continuation cell not dropped).
+    const doc = parseXml(xml);
+    const body = child(doc, "w:body");
+    const tbl = body && child(body, "w:tbl");
+    const acceptedWidths = elements(tbl ?? doc)
+      .filter((el) => el.name === "w:tr")
+      .map(
+        (tr) =>
+          elements(tr).filter((tc) => {
+            if (tc.name !== "w:tc") return false;
+            const tcPr = child(tc, "w:tcPr");
+            return !(tcPr && child(tcPr, "w:cellDel"));
+          }).length,
+      );
+    expect(acceptedWidths).toEqual([2, 2]);
+    expect(acceptedParagraphs(xml)).toContain("69,405");
+  });
+
+  test("accepting a tracked insertion on a vertically merged cell clears w:cellIns from its continuation cell too", async () => {
+    const xmlIn =
+      `<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>` +
+      `<w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc>` +
+      `<w:tc><w:tcPr><w:vMerge w:val="restart"/><w:cellIns w:id="60" w:author="Alex" w:date="2026-11-01T00:00:00Z"/></w:tcPr>` +
+      `<w:p><w:ins w:id="61" w:author="Alex" w:date="2026-11-01T00:00:00Z"><w:r><w:t>45,200</w:t></w:r></w:ins></w:p></w:tc></w:tr>` +
+      `<w:tr><w:tc><w:p><w:r><w:t>South</w:t></w:r></w:p></w:tc>` +
+      `<w:tc><w:tcPr><w:vMerge/><w:cellIns w:id="62" w:author="Alex" w:date="2026-11-01T00:00:00Z"/></w:tcPr><w:p/></w:tc></w:tr>` +
+      `</w:tbl>`;
+    const { core, mindId, client } = await startWith(xmlIn);
+    client.doc.transact(() => {
+      resolveProposals(client.blocks, () => true, "accept");
+    }, "user");
+    await client.settled();
+
+    const exported = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+    const xml = docXml(exported.data);
+    expect(xml).not.toContain("w:cellIns");
+    expect(rejectedParagraphs(xml)).toContain("45,200");
   });
 });

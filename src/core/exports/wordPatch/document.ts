@@ -1240,13 +1240,14 @@ export class DocumentPatch {
     const { element } = based;
     const baseRows = based.counterpart.node.content ?? [];
     const rows = counterpart.node.content ?? [];
-    const { origins } = this.input.base;
+    const { origins, merged } = this.input.base;
     const same = tableChanges.sameShapeTableSplices(
       this.text,
       element,
       baseRows,
       rows,
       origins,
+      merged,
       this.input.reading,
       this.input.review,
       isHeaderRow,

@@ -169,9 +169,8 @@ import { createRefusedScans } from "./refusedScans";
 import {
   forgetRestatedQuotes,
   type RestatedHooks,
-  restateAllQuotes,
-  restateChangedTables,
   restatedQuotesOf,
+  restateQuotes,
 } from "./restatedQuotes";
 import { createSavedAgain } from "./savedAgain";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
@@ -1177,7 +1176,8 @@ export function createDocuments(options: DocumentsOptions) {
   ): Recorded {
     const { contentHash, pages } = result;
     const version = { documentId: row.id, contentHash };
-    restateAllQuotes(db, version, pages, options, at, hiddenWordsIn(result.parts));
+    const cited = options.citedQuotes?.(row.id) ?? [];
+    const restated = restateQuotes(db, version, pages, cited, at, hiddenWordsIn(result.parts));
     const recorded = storeTheRest(row, result, at);
     if (row.keywords_version < KEYWORDS_INDEX_VERSION) {
       reindexPassages(
@@ -1187,6 +1187,7 @@ export function createDocuments(options: DocumentsOptions) {
     }
     recordReadAgain(db, row.id, { ...result, readHiddenSheets });
     if (row.kind === "markdown") syncVaultAliases(db, row.id);
+    if (restated.length > 0) options.quotesRestated?.(version, pages, restated);
     return recorded;
   }
 
@@ -1419,9 +1420,6 @@ export function createDocuments(options: DocumentsOptions) {
         return { status: "failed", replaced: true };
       }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
-      if (result.outcome === "ready" && unchanged && !staged && !restoredQuoted) {
-        restateChangedTables(db, row, result, options, at, hiddenWordsIn(result.parts));
-      }
       if (!staged && !restoredQuoted) deletePages(db, version, at);
       if (!restoredQuoted && result.outcome !== "ready") textCopies.forget(version);
       let status: DocumentStatus;

@@ -156,7 +156,6 @@ export function restateQuotes(
     }
     const inPlace =
       !found.leftOut &&
-      !found.reworded &&
       found.now.quote === quote &&
       found.now.pageFrom === pageFrom &&
       found.now.pageTo === pageTo &&
@@ -204,55 +203,6 @@ export function restateQuotes(
     );
   }
   return kept;
-}
-
-/** Restates every cited quote of a Document's version and notifies `hooks.quotesRestated`. */
-export function restateAllQuotes(
-  db: Database,
-  version: { documentId: string; contentHash: string },
-  now: readonly PageText[],
-  hooks: RestatedHooks,
-  at: string,
-  hidden: readonly string[] = [],
-): void {
-  const cited = hooks.citedQuotes?.(version.documentId) ?? [];
-  const restated = restateQuotes(db, version, now, cited, at, hidden);
-  if (restated.length > 0) hooks.quotesRestated?.(version, now, restated);
-}
-
-const TABLE_LABEL_KINDS = new Set(["docx", "pdf", "pptx"]);
-
-/**
- * Re-checks cited quotes when a same-bytes re-read kept Passages unchanged but changed stored table
- * labels (`document_pages.label.tables`), so checks resting on those tables are offered for
- * rechecking without touching unrelated Documents. Run in a transaction before `deletePages`.
- */
-export function restateChangedTables(
-  db: Database,
-  row: { id: string; kind: string },
-  result: { contentHash: string; pages: readonly PageText[]; parts: unknown },
-  hooks: RestatedHooks,
-  at: string,
-  hidden: readonly string[] = [],
-): void {
-  if (!hooks.citedQuotes || !TABLE_LABEL_KINDS.has(row.kind)) return;
-  const version = { documentId: row.id, contentHash: result.contentHash };
-  const now = result.pages;
-  const stored = db.all<{ page: number | null; label: string | null }>(
-    `SELECT page, label FROM document_pages
-     WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
-    [version.documentId, version.contentHash],
-  );
-  const tablesOf = (label: PageText["label"] | null | undefined) =>
-    JSON.stringify(label?.tables ?? null);
-  const differs =
-    stored.length !== now.length ||
-    stored.some((row, index) => {
-      const was = row.label === null ? null : (JSON.parse(row.label) as PageText["label"]);
-      return row.page !== now[index]?.page || tablesOf(was) !== tablesOf(now[index]?.label);
-    });
-  if (!differs) return;
-  restateAllQuotes(db, version, now, hooks, at, hidden);
 }
 
 /** Forgets the quotes of versions whose text is no longer kept: they hold a file's words. */

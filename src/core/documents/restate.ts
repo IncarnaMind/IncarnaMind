@@ -10,7 +10,6 @@ import type { TextRange } from "../../shared/quoteMatch";
 import { readableQuoteText } from "../../shared/readableQuote";
 import type { RestatedPlace } from "../../shared/restated";
 import { joinUnits } from "../../shared/unitQuotes";
-import type { UnitTable } from "../../shared/units";
 import { changedParts, wordCount } from "../answers/changedWords";
 import type { PageText } from "./passages";
 import { placed, quoteNear, type Readings, type Restated } from "./restatePlace";
@@ -79,102 +78,6 @@ function sameStretch(was: string, now: string, quote: TextRange) {
   return { was: { start, end }, now: { start: from, end: to } };
 }
 
-function diffTables(was: readonly UnitTable[], now: readonly UnitTable[]): UnitTable[] {
-  const counts = (tables: readonly UnitTable[]) => {
-    const map = new Map<string, number>();
-    for (const table of tables) {
-      const key = JSON.stringify(table);
-      map.set(key, (map.get(key) ?? 0) + 1);
-    }
-    return map;
-  };
-  const inNow = counts(now);
-  const inWas = counts(was);
-  const changed: UnitTable[] = [];
-  for (const table of was) {
-    const key = JSON.stringify(table);
-    const left = inNow.get(key) ?? 0;
-    if (left > 0) inNow.set(key, left - 1);
-    else changed.push(table);
-  }
-  for (const table of now) {
-    const key = JSON.stringify(table);
-    const left = inWas.get(key) ?? 0;
-    if (left > 0) inWas.set(key, left - 1);
-    else changed.push(table);
-  }
-  return changed;
-}
-
-const BETWEEN_TABLE_CELLS = /^[ \t]*$/;
-
-function rowSpanIn(text: string, cells: readonly string[], from: number): TextRange | null {
-  const [first, ...rest] = cells;
-  if (first === undefined) return null;
-  for (let start = text.indexOf(first, from); start >= 0; start = text.indexOf(first, start + 1)) {
-    let end = start + first.length;
-    const fits = rest.every((cell) => {
-      const at = text.indexOf(cell, end);
-      if (at < 0 || !BETWEEN_TABLE_CELLS.test(text.slice(end, at))) return false;
-      end = at + cell.length;
-      return true;
-    });
-    if (fits) return { start, end };
-  }
-  return null;
-}
-
-function tableSpanIn(text: string, table: UnitTable): TextRange | null {
-  const rows = [
-    ...(table.headings.some((cell) => cell.trim() !== "") ? [table.headings] : []),
-    ...table.rows,
-  ];
-  let first: number | null = null;
-  let last = -1;
-  let from = 0;
-  for (const row of rows) {
-    const cells = row.map((cell) => cell.trim()).filter((cell) => cell !== "");
-    if (cells.length === 0) continue;
-    const found = rowSpanIn(text, cells, from);
-    if (!found) continue;
-    if (first === null) first = found.start;
-    last = found.end;
-    from = found.end;
-  }
-  return first !== null && last > first ? { start: first, end: last } : null;
-}
-
-/** Whether any table whose stored labels or rows changed covers `found` in `wasUnits`. */
-function tablesChangedAt(
-  wasUnits: readonly PageText[],
-  nowUnits: readonly PageText[],
-  found: readonly TextRange[],
-): boolean {
-  const keys = (units: readonly PageText[]) =>
-    units.map((unit) => JSON.stringify(unit.label?.tables ?? null));
-  const wasKeys = keys(wasUnits);
-  const nowKeys = keys(nowUnits);
-  if (wasKeys.length === nowKeys.length && wasKeys.every((key, i) => key === nowKeys[i]))
-    return false;
-  const { starts } = joinUnits(wasUnits);
-  const count = Math.max(wasUnits.length, nowUnits.length);
-  for (let i = 0; i < count; i++) {
-    if (wasKeys[i] === nowKeys[i]) continue;
-    const wasUnit = wasUnits[i];
-    if (!wasUnit) continue;
-    const offset = starts[i] ?? 0;
-    const changed = diffTables(wasUnit.label?.tables ?? [], nowUnits[i]?.label?.tables ?? []);
-    for (const table of changed) {
-      const span = tableSpanIn(wasUnit.text, table);
-      if (!span) continue;
-      const start = offset + span.start;
-      const end = offset + span.end;
-      if (found.some((range) => range.start < end && range.end > start)) return true;
-    }
-  }
-  return false;
-}
-
 function restateText(
   { was, now }: Readings,
   units: readonly PageText[],
@@ -188,7 +91,7 @@ function restateText(
     JSON.stringify(each.map(({ label }) => [label?.path ?? null, label?.part ?? null]));
   const stands = placed(sameUnits, cited.quote);
   if (stands && (paged || pathOf(sameUnits) === pathOf(units))) {
-    return { now: stands, reworded: tablesChangedAt(units, sameUnits, found), leftOut: false };
+    return { now: stands, reworded: false, leftOut: false };
   }
   if (sameUnits.length === 0 && paged) return null;
 

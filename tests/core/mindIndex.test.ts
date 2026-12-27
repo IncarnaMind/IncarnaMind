@@ -780,7 +780,7 @@ describe("tab titles, chart titles, chips, Word parts, equations and Transcript 
         [mindId],
       );
       db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
-        BigInt(KEYWORDS_INDEX_VERSION - 1),
+        BigInt(PROCESSING_VERSION),
         doc.id,
       ]);
     } finally {
@@ -919,7 +919,7 @@ describe("tab titles, chart titles, chips, Word parts, equations and Transcript 
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
       db.run("UPDATE documents SET keywords_version = ? WHERE id = ?", [
-        BigInt(KEYWORDS_INDEX_VERSION - 1),
+        BigInt(PROCESSING_VERSION),
         transcript.id,
       ]);
       for (const { seq, text } of db.all<{ seq: number; text: string }>(

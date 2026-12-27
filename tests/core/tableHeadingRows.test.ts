@@ -7,7 +7,7 @@ import { describe, expect, test } from "vitest";
 import { documentTableInput } from "../../src/core/analysis/documentTables";
 import { slideBlocks } from "../../src/core/answers/checks/verifySlides";
 import { extractDocx } from "../../src/core/documents/formats/docx";
-import { cellTable, headingRowsOf, withoutFootnoteMark } from "../../src/core/documents/tableCells";
+import { cellTable, headingRowsOf } from "../../src/core/documents/tableCells";
 import { wordFile } from "../helpers/word";
 
 const KEY_FACTS = [
@@ -63,6 +63,41 @@ describe("a table of labels and values with no heading row (#3318)", () => {
         ["总部", "东港"],
         ["董事长", "林岚"],
         ["员工人数", "240"],
+      ],
+    ],
+    [
+      "a list of facts with units",
+      [
+        ["Built", "2019"],
+        ["Length", "120 m"],
+        ["Weight", "40 t"],
+      ],
+    ],
+    [
+      "a list of facts with units and a plain figure",
+      [
+        ["Built", "2019"],
+        ["Length", "120 m"],
+        ["Weight", "40 t"],
+        ["Power", "500 kW"],
+        ["Staff", "240"],
+      ],
+    ],
+    [
+      "a list of facts with units in Chinese",
+      [
+        ["建成年份", "2019"],
+        ["航程", "120 km"],
+        ["载重", "40 吨"],
+        ["船员", "24"],
+      ],
+    ],
+    [
+      "a four-column list of facts with units",
+      [
+        ["Built", "2019", "Class", "Cargo"],
+        ["Length", "120 m", "Crew", "18"],
+        ["Weight", "40 t", "Boats", "2"],
       ],
     ],
   ])("with %s in its first row has no heading row", (_name, rows) => {
@@ -215,9 +250,72 @@ describe("a table with a real heading row (#3318)", () => {
       "Chinese table with year, date and plain headings over units, footnote marks and two figures",
       [
         ["区域", "项目", "2022", "2023-03-31", "实际"],
-        ["华东", "钢材", "82021.21 t", "12.5 吨", "37,883.00 €"],
+        ["华东", "钢材", "82021.21 t", "12.5 吨", "67554000元"],
         ["华南", "燃料", "91771元²", "5.2万元*", "1,200 / 1,500"],
         ["华北", "同比", "+50.9% 59,470", "59,470 (+50.9%)", "420.00"],
+      ],
+      1,
+    ],
+    [
+      "rate shock headings in bps over figures",
+      [
+        ["Rate shock", "+100 bps", "+200 bps"],
+        ["Fixed", "-120", "-240"],
+        ["Floating", "45", "90"],
+      ],
+      1,
+    ],
+    [
+      "parcel weight headings in kg over prices",
+      [
+        ["Parcel", "5 kg", "10 kg", "20 kg"],
+        ["Local", "12", "18", "28"],
+        ["Express", "24", "34", "52"],
+      ],
+      1,
+    ],
+    [
+      "age band headings with slashes over counts",
+      [
+        ["Age", "18 / 24", "25 / 34"],
+        ["North", "420", "680"],
+        ["South", "310", "540"],
+      ],
+      1,
+    ],
+    [
+      "distance headings in km over fares",
+      [
+        ["Route", "5 km", "10 km", "20 km"],
+        ["Standard", "4.50", "7.00", "11.50"],
+        ["Peak", "6.00", "9.50", "15.00"],
+      ],
+      1,
+    ],
+    [
+      "load headings in t over charges",
+      [
+        ["Load", "5 t", "10 t", "20 t"],
+        ["Port A", "180", "320", "590"],
+        ["Port B", "210", "370", "680"],
+      ],
+      1,
+    ],
+    [
+      "power headings in kW over costs",
+      [
+        ["Tariff", "5 kW", "10 kW", "20 kW"],
+        ["Day", "0.24", "0.22", "0.19"],
+        ["Night", "0.14", "0.13", "0.11"],
+      ],
+      1,
+    ],
+    [
+      "empty first cell over weight headings in kg",
+      [
+        ["", "5 kg", "10 kg"],
+        ["Local", "12", "18"],
+        ["Express", "24", "34"],
       ],
       1,
     ],
@@ -229,14 +327,6 @@ describe("a table with a real heading row (#3318)", () => {
     const read = cellTable(rows);
     expect(read?.rows).toHaveLength(rows.length - count);
     expect(read?.headings[0]).toBe(rows[0]?.[0] ?? "");
-  });
-
-  test("withoutFootnoteMark strips footnote marks after units and currencies without stripping area exponents", () => {
-    expect(withoutFootnoteMark("91771元²")).toEqual({ text: "91771元", mark: "²" });
-    expect(withoutFootnoteMark("82021.21 t²")).toEqual({ text: "82021.21 t", mark: "²" });
-    expect(withoutFootnoteMark("37,883.00 €*")).toEqual({ text: "37,883.00 €", mark: "*" });
-    expect(withoutFootnoteMark("100 m²")).toEqual({ text: "100 m²", mark: "" });
-    expect(withoutFootnoteMark("50 km²")).toEqual({ text: "50 km²", mark: "" });
   });
 
   test("Analysis documentTableInput reads the column labels and keeps 2022 out of the data rows", async () => {

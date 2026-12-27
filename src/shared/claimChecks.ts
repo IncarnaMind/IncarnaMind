@@ -1178,7 +1178,7 @@ export function analysisFigureShown(
       return { state: "needs-recheck", why: "document-removed" };
     if (figure.versions && isNotCited(figure.versions, citation.documentId))
       return { state: "needs-recheck", why: "document-not-cited" };
-    if (quotedReadsOtherwise(figure.versions, citation, figure.run?.ranAt ?? ""))
+    if (quotedReadsOtherwise(figure.versions, citation))
       return { state: "needs-recheck", why: "new-version" };
   }
   if (shown.state === "needs-recheck" || shown.state === "checking") return shown;
