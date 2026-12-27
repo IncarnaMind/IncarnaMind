@@ -78,7 +78,11 @@ afterEach(async () => {
 
 const reader = () => pictureReader(tableLines([["Crane hire", "$315"]])).adapters;
 
-async function begin(dataDir: string, tell: (job: Job, file: string) => unknown = () => undefined) {
+async function begin(
+  dataDir: string,
+  tell: (job: Job, file: string) => unknown = () => undefined,
+  scannedFile?: string,
+) {
   const { textRecognizer, ...source } = reader();
   let reading = "";
   vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (this: Worker, ...given) {
@@ -102,7 +106,8 @@ async function begin(dataDir: string, tell: (job: Job, file: string) => unknown 
     textRecognizer: {
       ...textRecognizer,
       async read(picture, number) {
-        if (reading.endsWith(".pdf") && number === SCANNED_PAGE) tell("recognised", reading);
+        const scanned = scannedFile ?? reading;
+        if (scanned.endsWith(".pdf") && number === SCANNED_PAGE) tell("recognised", scanned);
         return textRecognizer.read(picture, number);
       },
     },
@@ -171,17 +176,21 @@ async function stopIn({ dataDir, path, others }: Library, ...jobs: Job[]): Promi
   const left = await createTempDataFolder();
   const met = new Set<Job>();
   let stopped = false;
-  const core = await begin(dataDir, (job, file) => {
-    if (basename(file) !== basename(path) || !jobs.includes(job)) return undefined;
-    met.add(job);
-    if (met.size === jobs.length && !stopped) {
-      stopped = true;
-      copyTo(dataDir, left);
-    }
-    // The file stays open until all of them have it.
-    if (jobs.length === 1) return undefined;
-    return job === "cited" ? new Promise(() => {}) : "keeps";
-  });
+  const core = await begin(
+    dataDir,
+    (job, file) => {
+      if (basename(file) !== basename(path) || !jobs.includes(job)) return undefined;
+      met.add(job);
+      if (met.size === jobs.length && !stopped) {
+        stopped = true;
+        copyTo(dataDir, left);
+      }
+      // The file stays open until all of them have it.
+      if (jobs.length === 1) return undefined;
+      return job === "cited" ? new Promise(() => {}) : "keeps";
+    },
+    path,
+  );
   await vi.waitFor(() => expect(stopped, jobs.join()).toBe(true), 8_000);
   await core.close();
   vi.restoreAllMocks();
@@ -198,9 +207,13 @@ async function stopIn({ dataDir, path, others }: Library, ...jobs: Job[]): Promi
 /** A start with nothing in its way: what opens the file, until the others are done with. */
 async function openedAt({ dataDir, path, others }: Library) {
   const jobs: Job[] = [];
-  const core = await begin(dataDir, (job, file) => {
-    if (basename(file) === basename(path)) jobs.push(job);
-  });
+  const core = await begin(
+    dataDir,
+    (job, file) => {
+      if (basename(file) === basename(path)) jobs.push(job);
+    },
+    path,
+  );
   for (const other of others) await isDone(dataDir, other);
   await new Promise((resolve) => setTimeout(resolve, 500));
   return { core, jobs };

@@ -235,10 +235,37 @@ function runner(
       return true;
     },
     async run(request) {
-      runs.push(request);
       // As the command line does, once the request is on its way to the model.
       request.started?.();
-      return act(await connect(request.server), request);
+      const connecting = connect(request.server);
+      const agent = await new Promise<Agent | null>((resolve, reject) => {
+        const aborted = () => resolve(null);
+        if (request.signal.aborted) {
+          aborted();
+          return;
+        }
+        request.signal.addEventListener("abort", aborted, { once: true });
+        connecting.then(
+          (client) => {
+            request.signal.removeEventListener("abort", aborted);
+            resolve(client);
+          },
+          (error) => {
+            request.signal.removeEventListener("abort", aborted);
+            if (request.signal.aborted) resolve(null);
+            else reject(error);
+          },
+        );
+      });
+      if (!agent) {
+        void connecting.then(
+          (client) => (client as { close?: () => Promise<void> }).close?.(),
+          () => undefined,
+        );
+        return { kind: "finished", reply: "" };
+      }
+      runs.push(request);
+      return act(agent, request);
     },
   };
   return { adapter, runs, purged };

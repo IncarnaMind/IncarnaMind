@@ -123,7 +123,9 @@ test("a ready draft is returned by Stop while the last confirmed decision is sti
   );
   expect(run.mock.calls.every(([input]) => input.client === "codex")).toBe(true);
   const count = run.mock.calls.length;
-  core.close();
+  const documentId = (await core.listMeetings())[0]?.transcript?.documentId;
+  if (documentId) await transcriptRead(core, dir, meeting.id, documentId);
+  await core.close();
   const next = startCore(dir, adapters);
   try {
     expect((await next.listMeetings())[0]?.summary).toMatchObject({
