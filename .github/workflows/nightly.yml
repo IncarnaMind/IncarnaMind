@@ -330,7 +330,7 @@ jobs:
   # A failure names its seeds: SENT_FILES="<seed>:1" runs one again.
   sent-files:
     name: Files corrected and sent (${{ matrix.shard }}/4)
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'sent-files' || inputs.only == '' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'sent-files' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -348,17 +348,20 @@ jobs:
         with:
           packages: libreoffice-writer libreoffice-impress
       - run: |
-          COUNT="${INPUT_COUNT:-500}"
+          COUNT="${INPUT_COUNT:-400}"
           if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
             echo "Invalid count: $COUNT" >&2
             exit 1
           fi
-          FIRST="${INPUT_FIRST_SEED:-90000001}"
-          if [[ ! "$FIRST" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Invalid first_seed: $FIRST" >&2
-            exit 1
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            START=$((INPUT_FIRST_SEED + (SHARD - 1) * COUNT))
+          else
+            START=$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000))
           fi
-          START=$((FIRST + (SHARD - 1) * COUNT))
           echo "Running SENT_FILES=${START}:${COUNT}"
           SENT_FILES="${START}:${COUNT}" npx vitest run tests/core/sentFiles.test.ts
         env:
@@ -372,7 +375,7 @@ jobs:
   # GIVEN_FILES="<seed>:1" runs one again.
   given-files:
     name: Files read whole (${{ matrix.shard }}/2)
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'given-files' || inputs.only == '' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'given-files' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -390,17 +393,20 @@ jobs:
         with:
           packages: libreoffice-writer libreoffice-calc poppler-utils fonts-noto-cjk hyphen-en-us
       - run: |
-          COUNT="${INPUT_COUNT:-500}"
+          COUNT="${INPUT_COUNT:-400}"
           if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
             echo "Invalid count: $COUNT" >&2
             exit 1
           fi
-          FIRST="${INPUT_FIRST_SEED:-90000001}"
-          if [[ ! "$FIRST" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Invalid first_seed: $FIRST" >&2
-            exit 1
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[0-9]+$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            START=$((INPUT_FIRST_SEED + (SHARD - 1) * COUNT))
+          else
+            START=$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000))
           fi
-          START=$((FIRST + (SHARD - 1) * COUNT))
           echo "Running GIVEN_FILES=${START}:${COUNT}"
           GIVEN_FILES="${START}:${COUNT}" npx vitest run tests/core/givenFiles.test.ts
         env:

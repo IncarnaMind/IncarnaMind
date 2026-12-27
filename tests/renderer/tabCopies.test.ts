@@ -1653,3 +1653,143 @@ describe("typing in a Block a program's write removed before it saw the typing (
     expect(linesOf(other).filter((line) => line.startsWith("Theirs:"))).toEqual(["Theirs: typed"]);
   });
 });
+
+describe("Undo of an accepted Block or row Proposal after a later agent Proposal", () => {
+  // protects=Undo of an accepted block or table row restores its proposal even after an outside agent proposed deleting it; fails_when=Undo leaves the row accepted or drops a Word tracked change
+  test("Undo of an accepted table row restores its insert proposal after a later agent delete proposal", async () => {
+    const rowOf = (text: string) => {
+      const row = new Y.XmlElement("tableRow");
+      const cell = new Y.XmlElement("tableCell");
+      cell.push([paragraph(text)]);
+      row.push([cell]);
+      return row;
+    };
+    serverWith([
+      {
+        type: "table",
+        content: [
+          { type: "tableRow", content: [{ type: "tableCell", content: [inParagraph("North")] }] },
+        ],
+      },
+    ]);
+    const shown = await showInTab("tab-1", true);
+    const insertProposal = { id: "p-add-row", kind: "insert" as const, request: "req-add" };
+    fromCore((note) => {
+      recordProposalRequest(server, "req-add", {
+        source: "outside-agent",
+        agent: "Codex",
+        pairingId: "pair-1",
+        createdAt: "2026-12-01T09:00:00.000Z",
+      });
+      const table = note.get(0) as Y.XmlElement;
+      const added = rowOf("East");
+      table.push([added]);
+      setProposal(added, insertProposal);
+    });
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["p-add-row"]);
+
+    resolveProposalsIn(shown.editor, MIND, ["p-add-row"], "accept");
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc)).toEqual([]);
+
+    const deleteProposal = { id: "p-del-row", kind: "delete" as const, request: "req-del" };
+    fromCore((note) => {
+      recordProposalRequest(server, "req-del", {
+        source: "outside-agent",
+        agent: "Codex",
+        pairingId: "pair-1",
+        createdAt: "2026-12-01T09:01:00.000Z",
+      });
+      const table = note.get(0) as Y.XmlElement;
+      const added = table.get(1) as Y.XmlElement;
+      setProposal(added, deleteProposal);
+    });
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["p-del-row"]);
+
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["p-add-row"]);
+
+    shown.editor.commands.redo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["p-del-row"]);
+
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    fromCore((note) => {
+      resolveProposals(
+        note,
+        (ref) => ref.request === "req-add" || ref.request === "req-del",
+        "reject",
+      );
+    });
+    await ticked();
+    expect(linesOf(shown.editor)).toEqual(["North"]);
+    expect(proposalsIn(shown.editor.state.doc)).toEqual([]);
+  });
+
+  // protects=Undo restores an accepted Word tracked insertion after a later agent delete proposal, and does not resurrect an already-rejected delete on Redo; fails_when=the Word insertion is lost or a rejected proposal comes back
+  test("Undo restores an accepted Word tracked insertion even after a later delete was rejected", async () => {
+    const wordProposal = { id: "word:1", kind: "insert" as const, request: "word:1" };
+    fromCore((note) => {
+      const added = paragraph("Colleague line");
+      setProposal(added, wordProposal);
+      note.push([added]);
+    });
+    const shown = await showInTab("tab-1", true);
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["word:1"]);
+
+    resolveProposalsIn(shown.editor, MIND, ["word:1"], "accept");
+    await flushMindUpdates(MIND);
+    await ticked();
+
+    fromCore((note) => {
+      const line = note.get(2) as Y.XmlElement;
+      setProposal(line, { id: "p-del-word", kind: "delete", request: "req-del-word" });
+    });
+    fromCore((note) => {
+      resolveProposals(note, (ref) => ref.request === "req-del-word", "reject");
+    });
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc)).toEqual([]);
+
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc).map((each) => each.id)).toEqual(["word:1"]);
+
+    shown.editor.commands.redo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(proposalsIn(shown.editor.state.doc)).toEqual([]);
+  });
+
+  // protects=Undo still leaves another actor's non-proposal attribute intact when both edited the same attribute; fails_when=Undo overwrites a remote heading level
+  test("Undo does not overwrite a remote heading level change", async () => {
+    serverWith([
+      { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Title" }] },
+    ]);
+    const shown = await showInTab("tab-1", true);
+    shown.editor.commands.setHeading({ level: 2 });
+    await flushMindUpdates(MIND);
+    await ticked();
+
+    fromCore((note) => {
+      (note.get(0) as Y.XmlElement<{ level: number }>).setAttribute("level", 3);
+    });
+    await ticked();
+
+    shown.editor.commands.undo();
+    await flushMindUpdates(MIND);
+    await ticked();
+    expect(
+      (server.getXmlFragment(MIND_CONTENT_FIELD).get(0) as Y.XmlElement).getAttribute("level"),
+    ).toBe(3);
+  });
+});

@@ -9,6 +9,7 @@
 import { defaultDeleteFilter, defaultProtectedNodes, ySyncPluginKey } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { MIND_CONTENT_FIELD, type WindowLayout } from "../../core/api";
+import { withProposalUndo } from "../../shared/proposalUndo";
 import { isRecord } from "../../shared/record";
 import { core } from "./core";
 import { takeAgentOwnChanges } from "./editor/agentOwnUndo";
@@ -205,11 +206,13 @@ function storedNotePlace(kept: unknown): NotePlace | null {
 
 /** The history y-tiptap would make for one editor, made once for the tab (`yUndoPlugin`). */
 const historyOf = (doc: Y.Doc) =>
-  new Y.UndoManager(doc.getXmlFragment(MIND_CONTENT_FIELD), {
-    trackedOrigins: new Set([ySyncPluginKey]),
-    deleteFilter: (item) => defaultDeleteFilter(item, defaultProtectedNodes),
-    captureTransaction: (transaction) => transaction.meta.get("addToHistory") !== false,
-  });
+  withProposalUndo(
+    new Y.UndoManager(doc.getXmlFragment(MIND_CONTENT_FIELD), {
+      trackedOrigins: new Set([ySyncPluginKey]),
+      deleteFilter: (item) => defaultDeleteFilter(item, defaultProtectedNodes),
+      captureTransaction: (transaction) => transaction.meta.get("addToHistory") !== false,
+    }),
+  );
 
 /**
  * A step the User makes in the Note ends what the app's Redo would do again, as any new change
