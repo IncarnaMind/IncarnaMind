@@ -44,6 +44,47 @@ export const isDate = (text: string) => DATE.test(text.normalize("NFKC").trim())
 /** A figure in the body of a table: a year or a date names a column more often than it fills one. */
 export const isDatum = (text: string) => isFigure(text) && !isYear(text) && !isDate(text);
 
+const WIDE_FIGURE =
+  /^[<>≈~≤≥▲▼]?\s?[$€£¥]?\s?[-+−–(（]?[$€£¥]?\s?\d[\d,.\s]*(?:\s?%|\s?(?:[$€£¥]|(?:[kmb]n?|bn|pp|bps?|x|×|kt|mt|gt|kg|mg|km|cm|mm|ml|kw|mw|gw|kwh|mwh|gwh|ha|t|g|l|usd|eur|gbp|cny|rmb|jpy|hkd|chf|aud|cad|万元|亿元|千元|万|亿|千|元|吨)))?[)）]?$/iu;
+const WIDE_FOOTNOTE = /(?:[\u00b9\u00b2\u00b3\u2070\u2074-\u2079]+|[*†‡§¶]{1,3})$/u;
+const WIDE_FOOTNOTE_BASE = /[\p{Nd})）%$€£¥万亿元吨]$/u;
+const AREA_OR_VOLUME_UNIT = /(?:[ckm]?m|ft|in)$/iu;
+
+function stripWideFootnote(text: string): string {
+  const trimmed = text.trim();
+  const mark = WIDE_FOOTNOTE.exec(trimmed)?.[0] ?? "";
+  if (!mark) return trimmed;
+  const base = trimmed.slice(0, -mark.length);
+  if (WIDE_FOOTNOTE_BASE.test(base)) return base;
+  if (
+    WIDE_FIGURE.test(base.normalize("NFKC").trim()) &&
+    !((mark === "\u00b2" || mark === "\u00b3") && AREA_OR_VOLUME_UNIT.test(base))
+  ) {
+    return base;
+  }
+  return trimmed;
+}
+
+const isWideSingleFigure = (text: string) =>
+  WIDE_FIGURE.test(stripWideFootnote(text).normalize("NFKC").trim());
+
+/** A figure cell with trailing units, footnote marks after units, or two figures together. */
+function isWideFigure(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length > 64) return false;
+  if (isWideSingleFigure(trimmed)) return true;
+  const cleaned = stripWideFootnote(trimmed).normalize("NFKC").trim();
+  const pattern = /\s*\/\s*|\s+/g;
+  for (let match = pattern.exec(cleaned); match !== null; match = pattern.exec(cleaned)) {
+    const left = cleaned.slice(0, match.index).trim();
+    const right = cleaned.slice(match.index + match[0].length).trim();
+    if (left !== "" && right !== "" && isWideSingleFigure(left) && isWideSingleFigure(right)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const join = (a: string, b: string) =>
   !a
     ? b
@@ -122,6 +163,19 @@ const blankUnderHeading = (
   });
 };
 
+function columnIsFigures(
+  rows: readonly (readonly string[])[],
+  headingCount: number,
+  column: number,
+  check: (text: string) => boolean,
+): boolean {
+  const below = rows
+    .slice(headingCount)
+    .map((row) => (row[column] ?? "").trim())
+    .filter((cell) => cell !== "" && !placeholder(cell));
+  return below.length > 0 && below.filter(check).length * 2 > below.length;
+}
+
 /**
  * A year or a date in a table's first row beside a label is a value of that row, not a column's
  * name, when each column under one is mostly words (#3318): a table of labels and values has no
@@ -131,19 +185,26 @@ export function firstRowHoldsValues(
   rows: readonly (readonly string[])[],
   headingCount: number,
 ): boolean {
-  const dated = (rows[0] ?? []).flatMap((text, column) =>
-    isYear(text) || isDate(text) ? [column] : [],
+  const first = rows[0] ?? [];
+  const dated = first.flatMap((text, column) => (isYear(text) || isDate(text) ? [column] : []));
+  if (dated.length === 0) return false;
+  const besideFigures = dated.some((column) =>
+    [column - 1, column + 1].some(
+      (neighbour) =>
+        neighbour >= 0 &&
+        neighbour < first.length &&
+        rows.slice(0, headingCount).some((row) => (row[neighbour] ?? "").trim() !== "") &&
+        columnIsFigures(rows, headingCount, neighbour, isWideFigure),
+    ),
   );
-  return (
-    dated.length > 0 &&
-    dated.every((column) => {
-      const below = rows
-        .slice(headingCount)
-        .map((row) => (row[column] ?? "").trim())
-        .filter((cell) => cell !== "" && !placeholder(cell));
-      return below.length > 0 && below.filter(isFigure).length * 2 <= below.length;
-    })
-  );
+  const check = besideFigures ? isWideFigure : isFigure;
+  return dated.every((column) => {
+    const below = rows
+      .slice(headingCount)
+      .map((row) => (row[column] ?? "").trim())
+      .filter((cell) => cell !== "" && !placeholder(cell));
+    return below.length > 0 && below.filter(check).length * 2 <= below.length;
+  });
 }
 
 /**
