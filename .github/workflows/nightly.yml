@@ -8,6 +8,24 @@ on:
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
+    inputs:
+      only:
+        description: Which jobs to run (all, random-files, sent-files, given-files)
+        type: choice
+        default: all
+        options:
+          - all
+          - random-files
+          - sent-files
+          - given-files
+      first_seed:
+        description: First seed for shard 1 of sent-files and given-files (blank for nightly default)
+        type: string
+        default: ""
+      count:
+        description: Seeds per shard for sent-files and given-files (blank for 400)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -23,6 +41,7 @@ concurrency:
 
 jobs:
   ci:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     uses: ./.github/workflows/ci.yml
     permissions:
       actions: read
@@ -36,6 +55,7 @@ jobs:
   # (ADR-0025) run in the same job so Nightly uses one macOS runner, even if an earlier step fails.
   packaged-macos:
     name: Packaged app (macOS)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: macos-latest
     timeout-minutes: 65
     steps:
@@ -83,6 +103,7 @@ jobs:
   # secrets are kept in the packaged app, and its first start adds it to the login items (#3758).
   packaged-windows:
     name: Packaged app (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -131,6 +152,7 @@ jobs:
   # The last four are here for the meeting panel's field, which Linux doesn't show (#2925).
   specs-windows:
     name: Smoke specs (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     uses: ./.github/workflows/specs.yml
     with:
       os: windows
@@ -148,6 +170,7 @@ jobs:
 
   packaged-linux:
     name: Packaged app (Linux)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -179,6 +202,7 @@ jobs:
   # them (docs/agents/checks.md).
   lifecycle-windows:
     name: Packaged startup, quit and updates (Windows)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -217,6 +241,7 @@ jobs:
   # The OS sandbox's own tests and the app's bundled Python/pandas checks (Linux).
   sandbox-and-python-linux:
     name: OS sandbox and bundled Python (Linux)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -276,6 +301,7 @@ jobs:
   # model stubs under macOS Seatbelt: no API keys, no external provider calls (#4049, ADR-0037).
   acp-real-macos:
     name: Real Qwen Code ACP checks (macOS)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' }}
     runs-on: macos-latest
     timeout-minutes: 25
     env:
@@ -304,6 +330,7 @@ jobs:
   # A failure names its seeds: SENT_FILES="<seed>:1" runs one again.
   sent-files:
     name: Files corrected and sent (${{ matrix.shard }}/4)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'sent-files' || inputs.only == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -320,16 +347,32 @@ jobs:
       - uses: ./.github/actions/apt-install
         with:
           packages: libreoffice-writer libreoffice-impress
-      - run: SENT_FILES="$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000)):400" npx vitest run tests/core/sentFiles.test.ts
+      - run: |
+          COUNT="${INPUT_COUNT:-500}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          FIRST="${INPUT_FIRST_SEED:-90000001}"
+          if [[ ! "$FIRST" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid first_seed: $FIRST" >&2
+            exit 1
+          fi
+          START=$((FIRST + (SHARD - 1) * COUNT))
+          echo "Running SENT_FILES=${START}:${COUNT}"
+          SENT_FILES="${START}:${COUNT}" npx vitest run tests/core/sentFiles.test.ts
         env:
           SHARD: ${{ matrix.shard }}
           SENT_FILES_OFFICE: "1"
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
 
   # New files each night, compared with what their maker put in them, one in ten of the Word files
   # and workbooks printed to PDF by LibreOffice too (#5198). A failure names its seeds:
   # GIVEN_FILES="<seed>:1" runs one again.
   given-files:
     name: Files read whole (${{ matrix.shard }}/2)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'given-files' || inputs.only == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -346,10 +389,25 @@ jobs:
       - uses: ./.github/actions/apt-install
         with:
           packages: libreoffice-writer libreoffice-calc poppler-utils fonts-noto-cjk hyphen-en-us
-      - run: GIVEN_FILES="$((GITHUB_RUN_NUMBER * 10000 + SHARD * 1000)):400" npx vitest run tests/core/givenFiles.test.ts
+      - run: |
+          COUNT="${INPUT_COUNT:-500}"
+          if [[ ! "$COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid count: $COUNT" >&2
+            exit 1
+          fi
+          FIRST="${INPUT_FIRST_SEED:-90000001}"
+          if [[ ! "$FIRST" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid first_seed: $FIRST" >&2
+            exit 1
+          fi
+          START=$((FIRST + (SHARD - 1) * COUNT))
+          echo "Running GIVEN_FILES=${START}:${COUNT}"
+          GIVEN_FILES="${START}:${COUNT}" npx vitest run tests/core/givenFiles.test.ts
         env:
           SHARD: ${{ matrix.shard }}
           GIVEN_FILES_OFFICE: "1"
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+          INPUT_COUNT: ${{ inputs.count }}
 
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
