@@ -633,9 +633,9 @@ describe("renderer own-AI usage wiring (#4048)", () => {
       '[data-testid="claim-part-add-citation"]',
     );
     expect(partAddBtn).not.toBeNull();
-    // Shorten the sentence before clicking so addPartCitations returns "changed".
+    // Shorten the sentence inside its mark before clicking so addPartCitations returns "changed".
     await act(() => {
-      partsEd.view.dispatch(partsEd.state.tr.insertText("Short.", 1, 1 + TWO_PART_SENTENCE.length));
+      partsEd.view.dispatch(partsEd.state.tr.insertText("Short.", 2, 1 + TWO_PART_SENTENCE.length));
       partAddBtn?.click();
     });
     expect(recorded).toEqual([]);

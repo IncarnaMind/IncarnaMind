@@ -15,7 +15,7 @@ import { comparisonCellContent, comparisonCellMarksNow, signOffsOf } from "../..
 import { findBlock, nodeOf } from "../answers/blocks";
 import { type CitationAttributes, COMPARISON_TABLE_NODE, type UnnamedSources } from "../api";
 import { createWallGate, gateCitation, isWallBlocked } from "../checkRecord/wallGate";
-import { wallWording } from "../checkRecord/wallWording";
+import { wallWording, withheldChipText } from "../checkRecord/wallWording";
 import { unnamedSourcesOf, withheldDocumentLabel } from "../checkRecord/withheldLabel";
 import { NotFoundError } from "../errors";
 import { safeFileName } from "../fileNames";
@@ -110,6 +110,7 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
         },
         ...(!gate.seesAllDocuments && {
           withheldFootnote: (element) => withheldFootnoteText(element, figureWriting),
+          withheldDocumentChip: (element) => withheldChipText(element, gate, figureWriting),
         }),
         trimBeforeCitation: true,
         trimBeforeFootnote: true,

@@ -4,8 +4,9 @@
  * page is read where that would lose something of it.
  */
 import { Readability } from "@mozilla/readability";
-// The build with no canvas to look for, for the viewer's window too.
-import { parseHTML } from "linkedom/worker";
+// The renderer build aliases "linkedom" to "linkedom/worker" (electron.vite.config.ts) so the
+// browser bundle skips canvas while the CommonJS main build resolves "linkedom" cleanly.
+import { parseHTML } from "linkedom";
 import { escapeXml } from "../../../shared/escaping";
 import { dataTables, HIDDEN, leavesOutTable, letters, squeezed, withoutHidden } from "./dataTables";
 import { htmlTitle } from "./htmlTitle";

@@ -13,11 +13,13 @@ import { translateNow } from "./i18n";
 import { currentMindIdOf, currentTabOf } from "./layoutSlice";
 import { fillHeldInEditor, undoFillInEditor } from "./meetingFillSteps";
 import { createMicSwitchTracker } from "./meetingMicSwitch";
+import { openWherePressed, placeOf } from "./openWherePressed";
 import { useRequests } from "./requests";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 
 type AppState = ReturnType<typeof useAppStore.getState>;
+const AGENT_WAIT_MS = 150;
 
 /**
  * Where the User is, for a meeting made with no Note in front (#3762): the Folder of the Note, its
@@ -155,10 +157,6 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
       meetings: [meeting, ...state.meetings.filter((each) => each.id !== meeting.id)],
       ...(meeting.status !== "ready" ? stopStarting(meeting.id)(state) : {}),
     }));
-  const openInGroup = (id: string) =>
-    useAppStore
-      .getState()
-      .changeLayout({ type: "open", item: { kind: "mind", mindId: id }, where: { in: "group" } });
 
   // Asked for twice quickly, a memo is made once.
   let makingMemo = false;
@@ -166,6 +164,7 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
     if (makingMemo) return;
     makingMemo = true;
     const { layout, minds } = useAppStore.getState();
+    const place = placeOf(layout);
     const inFront = minds.find((each) => each.id === currentMindIdOf(layout));
     const emptyInFront =
       inFront &&
@@ -184,8 +183,8 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
       putMeeting(memo);
       useAppStore.setState({ bodyToFocus: memo.mindId });
       if (!emptyInFront) {
-        await preloadAgentsToAsk(memo.mindId);
-        await openInGroup(memo.mindId);
+        await preloadAgentsToAsk(memo.mindId, undefined, AGENT_WAIT_MS);
+        await openWherePressed(memo.mindId, place);
       }
     } catch (error) {
       useAppStore.getState().reportError(error);
@@ -199,7 +198,7 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
     set((state) => ({ starting: { ...state.starting, [meeting.id]: true } }));
     useAppStore.setState({ bodyToFocus: meeting.mindId });
     await Promise.all([
-      ...(openTab ? [preloadAgentsToAsk(meeting.mindId)] : []),
+      ...(openTab ? [preloadAgentsToAsk(meeting.mindId, undefined, AGENT_WAIT_MS)] : []),
       get().start(meeting.id, meeting.systemAudio),
     ]);
     if (meeting.id in get().problems) set(stopStarting(meeting.id));
@@ -214,6 +213,7 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
       return;
     }
     const { settings, layout, minds } = useAppStore.getState();
+    const place = placeOf(layout);
     if (!settings || makingMeeting) return;
     if (settings.meetingAudio === "none") {
       set({ cantRecord: true });
@@ -230,7 +230,10 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
         );
         created = meeting.id;
         putMeeting(meeting);
-        await startMade(meeting, mindId ? undefined : () => openInGroup(meeting.mindId));
+        await startMade(
+          meeting,
+          mindId ? undefined : () => openWherePressed(meeting.mindId, place),
+        );
       } catch (error) {
         useAppStore.getState().reportError(error);
         if (created) set({ ...stopStarting(created)(get()), startToFocus: null });

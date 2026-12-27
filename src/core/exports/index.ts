@@ -79,7 +79,11 @@ import {
 import { analysisRunWalledFolder, withheldAnalysisTableText } from "../checkRecord/analysisWall";
 import { checkedByLine } from "../checkRecord/labels";
 import { createWallGate, gateCitation, type WallGate } from "../checkRecord/wallGate";
-import { wallWording, withheldComparisonRowName } from "../checkRecord/wallWording";
+import {
+  wallWording,
+  withheldChipText,
+  withheldComparisonRowName,
+} from "../checkRecord/wallWording";
 import {
   keptInsideLabel,
   unnamedSourcesOf,
@@ -365,6 +369,7 @@ export function createExports(deps: ExportsDependencies) {
       ...(!gate.seesAllDocuments && {
         withheldFootnote: (element) => withheldFootnoteText(element, wallFigureWriting),
         withheldAnalysisTable: (table) => withheldAnalysisTableText(table, gate, wallFigureWriting),
+        withheldDocumentChip: (element) => withheldChipText(element, gate, wallFigureWriting),
       }),
       trimBeforeCitation,
       trimBeforeFootnote: true,
@@ -404,6 +409,7 @@ export function createExports(deps: ExportsDependencies) {
         !gate.seesAllDocuments && mind.title === ""
           ? firstLineOf(fragment, {
               figureText: (element) => gatedFigureText(element, wallFigureWriting),
+              withheldDocumentChip: (element) => withheldChipText(element, gate, wallFigureWriting),
             })
           : null;
       resolvedTitle =

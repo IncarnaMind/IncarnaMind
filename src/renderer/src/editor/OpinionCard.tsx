@@ -49,6 +49,9 @@ export function OpinionCard({
         ? {
             contextElement: editor.view.dom,
             getBoundingClientRect() {
+              if (editor.isDestroyed || opinion.range.to > editor.state.doc.content.size) {
+                return new DOMRect();
+              }
               const start = editor.view.domAtPos(opinion.range.from);
               const end = editor.view.domAtPos(opinion.range.to);
               const range = document.createRange();
@@ -60,7 +63,12 @@ export function OpinionCard({
         : null,
     [editor, opinion],
   );
-  if (!opinion || !anchor || shownClaims(editor.state).some((claim) => claim.check.id === id))
+  if (
+    !opinion ||
+    opinion.range.to > editor.state.doc.content.size ||
+    !anchor ||
+    shownClaims(editor.state).some((claim) => claim.check.id === id)
+  )
     return null;
   const entry = readOpinionSentences(doc).find((each) => each.id === id);
   if (!entry) return null;
