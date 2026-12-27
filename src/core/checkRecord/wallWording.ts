@@ -173,6 +173,10 @@ export function calculatedCitationsOf(attributes: CalculatedFigureAttributes, do
   );
 }
 
+function hasMissingAnalysis(attributes: CalculatedFigureAttributes, doc: Y.Doc | null): boolean {
+  return Boolean(attributes.figure.analysis && !calculatedSources(attributes, doc).analysis);
+}
+
 /** First blocked Folder name across `citations` ("" when unknown/deleted under wall); null when open. */
 export function citationsWalledFolder(
   citations: readonly (Parameters<typeof gateCitation>[0] | null | undefined)[],
@@ -214,6 +218,7 @@ export function chartWalledFolder(
       return true;
     },
     (figure) => {
+      if (hasMissingAnalysis(figure, doc)) return true;
       const found = citationsWalledFolder(calculatedCitationsOf(figure, doc), gate);
       if (found === null) return false;
       folder = folder || found;
@@ -239,7 +244,7 @@ export function figureWalledFolder(element: Y.XmlElement, gate: WallGate): strin
   const attributes = readCalculatedFigureAttributes(
     element.getAttributes() as Record<string, unknown>,
   );
-  if (!attributes) return "";
+  if (!attributes || hasMissingAnalysis(attributes, element.doc)) return "";
   return citationsWalledFolder(calculatedCitationsOf(attributes, element.doc), gate);
 }
 
@@ -262,7 +267,7 @@ export function withheldFigureElement(
   const attributes = readCalculatedFigureAttributes(
     element.getAttributes() as Record<string, unknown>,
   );
-  if (!attributes) return wording.withheldLabel("");
+  if (!attributes || hasMissingAnalysis(attributes, element.doc)) return wording.withheldLabel("");
   return withheldCitationsText(calculatedCitationsOf(attributes, element.doc), gate, wording);
 }
 
@@ -274,6 +279,7 @@ export function withheldChartValue(
   doc: Y.Doc | null = null,
 ): string | null {
   if (!value || gate.seesAllDocuments) return null;
+  if (value.figure && hasMissingAnalysis(value.figure, doc)) return wording.withheldLabel("");
   return withheldCitationsText(
     [
       value.citation,

@@ -11,3 +11,11 @@ export const onlyHeadingLines = (
   blocks === null &&
   lines.length > 0 &&
   lines.every(({ element }) => element.nodeName === "heading");
+
+export const checkableNoteLines = <L extends { element: { nodeName: string } }>(
+  mindId: string,
+  narrow: unknown,
+  verification: unknown,
+  lines: readonly L[],
+): readonly L[] =>
+  !narrow && verification === null && onlyHeadingLines(mindId, null, null, lines) ? [] : lines;

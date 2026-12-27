@@ -24,6 +24,7 @@ import {
   selectedSentences,
   topLevelBlockId,
 } from "./sentences";
+import { onlyHeadingLines } from "./wholeCheckable";
 
 /**
  * Whether the wall settles `line` before a run. One that only cites a Document kept inside goes
@@ -70,13 +71,18 @@ export function settleBuiltInWall(
     readLines: (blocks: Y.XmlFragment) => {
       const skipped = skippedIn(blocks);
       const chosen = select?.stretches ? selectedSentences(blocks, select.stretches) : null;
-      const lines = chosen
+      const rawLines = chosen
         ? chosen.ok
           ? chosen.sentences
           : []
         : select?.blockIds
           ? everySentence(blocks, { noteHeadings: true })
           : withoutMailThread(blocks, everySentence(blocks, { noteHeadings: true }));
+      const lines =
+        !select?.stretches &&
+        onlyHeadingLines(mindId, select?.figureIds ?? null, select?.blockIds ?? null, rawLines)
+          ? []
+          : rawLines;
       return {
         lines: lines
           .filter(
@@ -141,4 +147,24 @@ export function settleBuiltInSelection(
       duringRun,
     },
   );
+}
+
+export function settleWalledSelection(
+  options: MindCheckOptions,
+  mindId: string,
+  gate: OutsideWallGate,
+  allDocuments: boolean,
+  stretches: readonly TextStretch[],
+) {
+  const settled = settleBuiltInWall(options, mindId, gate, allDocuments, { stretches });
+  const current = options.content.read(mindId, (blocks) => selectedSentences(blocks, stretches));
+  if (!current.ok) return { kind: current.reason } as const;
+  if (!current.sentences.every((sentence) => settledByWall(sentence, gate))) return null;
+  if (current.waiting.sentences.length > 0) {
+    return { kind: "waiting", waiting: current.waiting } as const;
+  }
+  const count = settled || current.sentences.length;
+  return count > 0
+    ? ({ kind: "checked", sentences: count, checked: 0, smallModel: false } as const)
+    : ({ kind: "nothing" } as const);
 }

@@ -77,7 +77,11 @@ export function withholdWalledTextFigures(
   if (!writing.gate || writing.gate.seesAllDocuments || !writing.withheldLabel) return [...blocks];
   const rewriteInline = (inline: Inline): Inline => {
     if (inline.kind === "figure" && (allFigures || isWorkbookTextFigure(inline.figure))) {
-      const withheld = figureWithheldText(inline, writing);
+      const withheld =
+        figureWithheldText(inline, writing) ??
+        (allFigures && inline.figure.analysis && inline.sources === null
+          ? (writing.withheldLabel?.("") ?? null)
+          : null);
       if (withheld !== null) {
         return {
           kind: "text",

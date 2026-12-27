@@ -7,7 +7,7 @@ import {
   Mark,
   Node,
 } from "@tiptap/core";
-import { Slice } from "@tiptap/pm/model";
+import { Fragment, Slice } from "@tiptap/pm/model";
 import { NodeSelection, Plugin } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 import { updateYFragment } from "@tiptap/y-tiptap";
@@ -32,6 +32,7 @@ import {
   QUESTION_BLOCK,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
+import { sourceTableWalledFolder } from "../../src/core/checkRecord/analysisWall";
 import { renderHtml } from "../../src/core/exports/html";
 import { exportLabels } from "../../src/core/exports/labels";
 import { renderMarkdown } from "../../src/core/exports/markdown";
@@ -4569,5 +4570,267 @@ describe("comparison table cell copy under a wall", () => {
     expect(sanitized.content.child(0).attrs.claimCheck).toBeNull();
     expect(sanitized.content.child(1).firstChild?.attrs.claimCheck).toBeNull();
     expect(sanitized.content.child(2).attrs.claimCheck).toBeNull();
+  });
+
+  test("copying, cutting, or dragging a Chart drawn from a walled Analysis table without selecting the table withholds it, and a missing source table stays closed", () => {
+    const runId = "run-walled-table-1";
+    const tableBlockId = "tbl-walled-analysis-1";
+    const openTableId = "tbl-open-plain-1";
+    const binding = { id: runId, table: { result: "summary" } };
+    const walledRun: RetainedFigureAnalysis = {
+      id: runId,
+      language: "python",
+      title: "Secret Analysis",
+      code: "return 888777",
+      codeSha256: "a".repeat(64),
+      ranAt: "2026-12-26T00:00:00.000Z",
+      inputs: [
+        {
+          kind: "range",
+          name: "ledger",
+          sha256: "b".repeat(64),
+          range: "A1:B2",
+          rows: 1,
+          columns: 2,
+          rowCount: 1,
+          cut: false,
+          citation: secretCitation,
+        },
+      ],
+      versions: null,
+      values: [],
+      tables: [
+        {
+          key: binding.table,
+          label: "Summary",
+          table: {
+            columns: ["Metric", "Value"],
+            rows: [["SecretRev", 888777]],
+            rowCount: 1,
+            columnCount: 2,
+          },
+          columns: [],
+        },
+      ],
+    };
+    const chartOf = (
+      blockId: string,
+      title: string,
+      value: number,
+      shown: string,
+    ): JSONContent => ({
+      type: CHART_NODE,
+      attrs: {
+        id: `chart-${blockId}`,
+        kind: "bar",
+        title,
+        drawn: null,
+        source: { kind: "table", blockId },
+        data: {
+          labelHeading: "Metric",
+          series: ["Value"],
+          cutFrom: null,
+          cutRows: [],
+          rows: [
+            {
+              label: "Row",
+              values: [
+                {
+                  value,
+                  shown,
+                  unit: null,
+                  scale: null,
+                  citation: null,
+                  fromAnalysis: true,
+                  from: { kind: "cell", row: 1, column: 1 },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          attrs: { id: tableBlockId, [ANALYSIS_TABLE_ATTRIBUTE]: binding },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Metric" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Value" }] }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "SecretRev" }] }],
+                },
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "888777" }] }],
+                },
+              ],
+            },
+          ],
+        },
+        chartOf(tableBlockId, "SECRET_ANALYSIS_CHART", 888777, "888777"),
+        chartOf("tbl-deleted-gone", "DELETED_TABLE_CHART", 555444, "555444"),
+        {
+          type: "table",
+          attrs: { id: openTableId },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Metric" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Value" }] }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "OpenMetric" }] }],
+                },
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "123" }] }],
+                },
+              ],
+            },
+          ],
+        },
+        chartOf(openTableId, "OPEN_TABLE_CHART", 123, "123"),
+      ],
+    };
+
+    const editor = mountEditor({
+      content,
+      runs: [walledRun],
+    });
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    // Copy & cut (serializeForClipboard) of ONLY the walled Analysis chart withholds it.
+    let chartPos = 0;
+    let deletedChartPos = 0;
+    let openChartPos = 0;
+    editor.state.doc.forEach((child, offset) => {
+      if (child.type.name === CHART_NODE && child.attrs.title === "SECRET_ANALYSIS_CHART")
+        chartPos = offset;
+      if (child.type.name === CHART_NODE && child.attrs.title === "DELETED_TABLE_CHART")
+        deletedChartPos = offset;
+      if (child.type.name === CHART_NODE && child.attrs.title === "OPEN_TABLE_CHART")
+        openChartPos = offset;
+    });
+
+    const selectNode = (pos: number) => {
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)),
+      );
+    };
+
+    selectNode(chartPos);
+    const copiedChart = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copiedChart.dom.innerHTML).not.toContain("SECRET_ANALYSIS_CHART");
+    expect(copiedChart.dom.innerHTML).not.toContain("888777");
+    expect(copiedChart.text).not.toContain("888777");
+
+    // Drag of ONLY the walled Analysis chart withholds it in dataTransfer.
+    const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+    editor.view.posAtCoords = () => ({ pos: chartPos, inside: -1 });
+    const dragged: Record<string, string> = {};
+    const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+    const dragEvent = new ViewEvent("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEvent, "clientX", { value: 1 });
+    Object.defineProperty(dragEvent, "clientY", { value: 1 });
+    Object.defineProperty(dragEvent, "dataTransfer", {
+      value: {
+        files: [],
+        items: [],
+        types: [],
+        clearData: () => {},
+        getData: (type: string) => dragged[type] ?? "",
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+        },
+        setDragImage: () => {},
+      },
+    });
+    editor.view.dom.dispatchEvent(dragEvent);
+    editor.view.posAtCoords = origPosAtCoords;
+    expect(Object.values(dragged).join("\n")).not.toContain("SECRET_ANALYSIS_CHART");
+    expect(Object.values(dragged).join("\n")).not.toContain("888777");
+
+    // Chart whose source table is no longer in the Note stays closed under a wall.
+    selectNode(deletedChartPos);
+    const copiedDeleted = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copiedDeleted.dom.innerHTML).not.toContain("DELETED_TABLE_CHART");
+    expect(copiedDeleted.dom.innerHTML).not.toContain("555444");
+
+    // Chart whose plain (non-Analysis) table IS still in the Note remains open.
+    selectNode(openChartPos);
+    const copiedOpen = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copiedOpen.dom.innerHTML).toContain("OPEN_TABLE_CHART");
+
+    // Core sourceTableWalledFolder also stays closed when the referenced table is missing from fragment.
+    const gate = rendererWallGate(storeState.library, [secretDoc, openDoc], null);
+    const yDoc = new Y.Doc();
+    const emptyFrag = yDoc.getXmlFragment("content");
+    expect(
+      sourceTableWalledFolder(
+        {
+          kind: "bar",
+          title: "Missing",
+          drawn: null,
+          source: { kind: "table", blockId: "tbl-deleted-gone" },
+          data: { labelHeading: "", series: [], rows: [], cutFrom: null, cutRows: [] },
+        },
+        gate,
+        emptyFrag,
+      ),
+    ).toBe("");
+
+    // Direct sanitizeCopiedSlice on standalone chart fragment uses sourceDoc.
+    const chartNode = editor.state.doc.nodeAt(chartPos);
+    expect(chartNode).not.toBeNull();
+    if (chartNode) {
+      const slice = new Slice(Fragment.from(chartNode), 0, 0);
+      const sanitized = sanitizeCopiedSlice(slice, {
+        schema: editor.schema,
+        gate,
+        libraryLoaded: true,
+        documents: [secretDoc, openDoc],
+        walledFolderIds: new Set(["wall-1"]),
+        language: "en",
+        figureRuns: () => [walledRun],
+        sourceDoc: editor.state.doc,
+        selection: null,
+      });
+      const out = JSON.stringify(sanitized.content.toJSON());
+      expect(out).not.toContain("SECRET_ANALYSIS_CHART");
+      expect(out).not.toContain("888777");
+    }
   });
 });

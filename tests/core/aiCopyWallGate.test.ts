@@ -4,21 +4,28 @@
  * wall stands between the Note and those Documents.
  */
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
 import {
   CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
+  COMPARISON_CELL_NODE,
+  COMPARISON_ROW_NODE,
   COMPARISON_TABLE_NODE,
   type Document,
 } from "../../src/core/api";
+import { createWallGate } from "../../src/core/checkRecord/wallGate";
+import { editWallReader } from "../../src/core/edits/wall";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { resultText } from "../helpers/agents";
 import { type Agent, setupCoreWithFiles, waitTurnEnded } from "../helpers/conversationFiles";
 import { filesUnder } from "../helpers/conversationFilesWorld";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 
@@ -237,7 +244,7 @@ describe("AI copy withholds kept-inside comparison names, chart values and named
         expect(openCopy).toContain("Secret Merger Ledger");
         expect(openCopy).toContain("Berth Plan");
 
-        // Wall on, Note outside Vault: kept-inside row name is withheld, open row & prose stay.
+        // Wall on, Note outside Vault: kept-inside row name and answers are withheld, open row stays.
         const vault = await wallSecret();
         const walledCopy = findNoteFile(
           (await ask(other.mind.id, "Read Comparison Note again")).files,
@@ -245,7 +252,8 @@ describe("AI copy withholds kept-inside comparison names, chart values and named
         );
         expect(walledCopy).toContain(`| ${docHeader} | Summary |`);
         expect(walledCopy).not.toContain("Secret Merger Ledger");
-        expect(walledCopy).toContain(`| ${kept} | Written note prose`);
+        expect(walledCopy).not.toContain("Written note prose");
+        expect(walledCopy).toContain(`| ${kept} |  |`);
         expect(walledCopy).toContain("Berth Plan");
 
         // Plain read_mind outside Vault matches.
@@ -257,7 +265,8 @@ describe("AI copy withholds kept-inside comparison names, chart values and named
           const md = read.structuredContent.markdown;
           expect(md).toContain(`| ${docHeader} | Summary |`);
           expect(md).not.toContain("Secret Merger Ledger");
-          expect(md).toContain(`| ${kept} | Written note prose`);
+          expect(md).not.toContain("Written note prose");
+          expect(md).toContain(`| ${kept} |  |`);
           expect(md).toContain("Berth Plan");
         });
 
@@ -705,4 +714,205 @@ describe("AI copy withholds kept-inside comparison names, chart values and named
       }
     },
   );
+
+  it("withholds walled comparison row answers (including hand-edited cells) across exports, CSV, Excel, source copy, and read_mind", async () => {
+    const world = await createWorld("en");
+    const { core, secret, open, writeNote, ask, askInside, wallSecret } = world;
+    try {
+      const output = await createTempDataFolder();
+      await core.setOutputLocation(output);
+      const tableId = randomUUID();
+      const answerSecret = "FALCON-EBITDA-42500000";
+      const handEditedSecret = "FALCON-HAND-EDITED-999";
+      const blocks: JSONContent[] = [
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            id: tableId,
+            title: "Deal Comparison",
+            questions: [
+              { id: "q1", text: "What is EBITDA?" },
+              { id: "q2", text: "Notes" },
+            ],
+          },
+          content: [
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: secret.id, documentName: secret.name },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q1", status: "done" },
+                  content: [paragraph(text(`EBITDA is ${answerSecret}.`))],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q2", status: "done", edited: true },
+                  content: [paragraph(text(`Hand note: ${handEditedSecret}.`))],
+                },
+              ],
+            },
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: open.id, documentName: open.name },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q1", status: "done" },
+                  content: [paragraph(text("Baseline is 100."))],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q2", status: "done" },
+                  content: [paragraph(text("Open note."))],
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      const vault = await wallSecret();
+      const target = await writeNote("Comparison Wall Note", blocks);
+
+      const md = new TextDecoder().decode(
+        (await core.exportMind(target.mind.id, { format: "markdown" })).data,
+      );
+      const docxXml = [
+        ...unzip((await core.exportMind(target.mind.id, { format: "docx" })).data).values(),
+      ]
+        .map((buf) => buf.toString("utf8"))
+        .join("\n");
+      const csvSaved = await core.saveComparisonCsvExport({ mindId: target.mind.id, tableId });
+      if (csvSaved.status !== "saved") throw new Error("Expected saved CSV");
+      const csv = await readFile(csvSaved.file.path, "utf8");
+      const xlsxSaved = await core.saveComparisonExport({ mindId: target.mind.id, tableId });
+      if (xlsxSaved.status !== "saved") throw new Error("Expected saved Excel");
+      const xlsxXml = [...unzip(await readFile(xlsxSaved.file.path)).values()]
+        .map((buf) => buf.toString("utf8"))
+        .join("\n");
+      const snapshot = await readFile((await core.saveMindAsSource(target.mind.id)).path, "utf8");
+
+      let readPlain = "";
+      let readNamed = "";
+      await ask(target.mind.id, "Read comparison", async (agent) => {
+        readPlain = resultText(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: target.mind.id } }),
+        );
+        readNamed = resultText(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: target.mind.id, named: true },
+          }),
+        );
+      });
+
+      for (const surface of [md, docxXml, csv, xlsxXml, snapshot, readPlain, readNamed]) {
+        expect(surface).not.toContain(answerSecret);
+        expect(surface).not.toContain(handEditedSecret);
+        expect(surface).toContain("What is EBITDA?");
+        expect(surface).toContain("Baseline is 100.");
+      }
+
+      // Inside the kept-inside Folder, nothing is withheld.
+      const inside = await writeNote("Inside Comparison Note", blocks, vault.id);
+      const insideMd = new TextDecoder().decode(
+        (await core.exportMind(inside.mind.id, { format: "markdown" })).data,
+      );
+      expect(insideMd).toContain(answerSecret);
+      expect(insideMd).toContain(handEditedSecret);
+      await askInside(vault.id, inside.mind.id, "Read inside comparison", async (agent) => {
+        const plain = resultText(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: inside.mind.id } }),
+        );
+        expect(plain).toContain(answerSecret);
+        expect(plain).toContain(handEditedSecret);
+      });
+    } finally {
+      core.close();
+    }
+  });
+
+  it("withholds a calculated figure whose Analysis record is missing in read_mind, source copy, and edits under a wall while sent files keep the number", async () => {
+    const world = await createWorld("en");
+    const { core, secret, writeNote, ask, askInside, wallSecret } = world;
+    try {
+      const secretFigure = "987654";
+      const missingRunFigure: JSONContent = {
+        type: CALCULATED_FIGURE_NODE,
+        attrs: {
+          id: randomUUID(),
+          analysisId: randomUUID(),
+          figure: {
+            label: "Total",
+            formula: "",
+            inputs: [],
+            value: 987654,
+            unit: { kind: "plain" },
+            approximate: false,
+            shown: secretFigure,
+            show: { language: "en", as: null, decimals: null, scale: null },
+            literals: [],
+            engine: FORMULA_VERSION,
+            written: null,
+            analysis: { analysis: 1, result: "total" },
+          },
+        },
+      };
+      const blocks: JSONContent[] = [paragraph(text("Computed: "), missingRunFigure, text("."))];
+
+      const vault = await wallSecret();
+      const target = await writeNote("Missing Analysis Note", blocks);
+
+      // Sent files keep the calculated number (#4059).
+      const md = new TextDecoder().decode(
+        (await core.exportMind(target.mind.id, { format: "markdown" })).data,
+      );
+      expect(md).toContain(secretFigure);
+
+      // Source copy, read_mind (plain & named), and editWallReader withhold it under a wall.
+      const snapshot = await readFile((await core.saveMindAsSource(target.mind.id)).path, "utf8");
+      expect(snapshot).not.toContain(secretFigure);
+
+      let readPlain = "";
+      let readNamed = "";
+      await ask(target.mind.id, "Read missing analysis", async (agent) => {
+        readPlain = resultText(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: target.mind.id } }),
+        );
+        readNamed = resultText(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: target.mind.id, named: true },
+          }),
+        );
+      });
+      expect(readPlain).not.toContain(secretFigure);
+      expect(readNamed).not.toContain(secretFigure);
+
+      const docs = await core.listDocuments();
+      const gate = createWallGate({
+        documents: docs,
+        keptInside: (id) => (id === secret.id ? vault.name : null),
+        hasWall: true,
+      });
+      const reader = editWallReader(gate, "en");
+      const figEl = target.client.blocks
+        .toArray()
+        .flatMap((block) => ("toArray" in block ? block.toArray() : []))
+        .find((child) => "nodeName" in child && child.nodeName === CALCULATED_FIGURE_NODE);
+      expect(figEl && "nodeName" in figEl ? reader?.(figEl) : null).not.toBeNull();
+
+      // Inside the Folder (no wall), read_mind keeps the figure.
+      const inside = await writeNote("Inside Missing Analysis", blocks, vault.id);
+      await askInside(vault.id, inside.mind.id, "Read inside missing analysis", async (agent) => {
+        const plain = resultText(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: inside.mind.id } }),
+        );
+        expect(plain).toContain(secretFigure);
+      });
+    } finally {
+      core.close();
+    }
+  });
 });

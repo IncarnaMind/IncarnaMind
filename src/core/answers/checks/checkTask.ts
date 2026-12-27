@@ -25,6 +25,8 @@ export const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">)
   SETTLED.has(check.state) ||
   (check.state === "not-checked" && check.reason !== null && SETTLED_NOT_CHECKED.has(check.reason));
 
+export const headingMarkCounts = (): boolean => true;
+
 const EMPTY_MARKS: readonly ReturnType<typeof markedSentences>[number][] = [];
 
 /** The marks each line carries on its words as they are now, the Note read once. */
@@ -53,7 +55,7 @@ export function marksCarried(blocks: Y.XmlFragment) {
 export function countsNoteLine(
   line: Pick<SelectedSentence, "element" | "from" | "to">,
   marks: readonly HeadingMark[],
-  settled: (check: ClaimCheckAttributes) => boolean,
+  settled: (check: ClaimCheckAttributes) => boolean = headingMarkCounts,
 ): boolean {
   return (
     line.element.nodeName !== "heading" ||
@@ -64,7 +66,7 @@ export function countsNoteLine(
 export function uncountedNoteHeadings<T extends SelectedSentence>(
   lines: readonly T[],
   marks: readonly (HeadingMark & { element: SelectedSentence["element"] })[],
-  settled: (check: ClaimCheckAttributes) => boolean,
+  settled: (check: ClaimCheckAttributes) => boolean = headingMarkCounts,
 ): T[] {
   const byElement = new Map<SelectedSentence["element"], HeadingMark[]>();
   for (const mark of marks) {

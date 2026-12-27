@@ -77,20 +77,14 @@ export function withheldAnalysisTableText(
   return folder === null ? null : wording.withheldLabel(folder);
 }
 
-/** First blocked Folder name when `chart` is drawn from a walled Analysis table in `fragment`. */
+/** First blocked Folder name when `chart` is drawn from a walled or missing Analysis table in `fragment`. */
 export function sourceTableWalledFolder(
   chart: ChartAttributes,
   gate: WallGate,
   fragment: Y.XmlFragment | null,
 ): string | null {
-  if (
-    gate.seesAllDocuments ||
-    chart.source.kind !== "table" ||
-    chart.source.blockId === null ||
-    !fragment
-  ) {
-    return null;
-  }
+  if (gate.seesAllDocuments || chart.source.kind !== "table") return null;
+  if (chart.source.blockId === null || !fragment) return "";
   const { blockId } = chart.source;
   const walker = fragment.createTreeWalker(
     (each) =>
@@ -99,7 +93,7 @@ export function sourceTableWalledFolder(
       each.getAttribute(BLOCK_ID_ATTRIBUTE) === blockId,
   );
   const found = walker.next().value;
-  return found instanceof Y.XmlElement ? analysisTableWalledFolder(found, gate) : null;
+  return found instanceof Y.XmlElement ? analysisTableWalledFolder(found, gate) : "";
 }
 
 /** Whether `element` sits inside a walled Analysis table. */

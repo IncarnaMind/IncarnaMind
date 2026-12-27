@@ -830,7 +830,9 @@ function sanitizeFragmentWithRuns(
   }
 
   const sourceFootnotes = resolveSourceFootnotes(ctx);
-  const sourceRuns = ctx.sourceDoc ? resolveRuns(ctx.sourceDoc.content, ctx).runsById : runsById;
+  const sourceResolved = ctx.sourceDoc ? resolveRuns(ctx.sourceDoc.content, ctx) : resolved;
+  const sourceRuns = sourceResolved.runsById;
+  const sourceBlockedRunIds = sourceResolved.blockedRunIds;
   const withheldChecks = ctx.sourceDoc
     ? checksInWithheldSentences(ctx.sourceDoc, (node) => {
         if (node.type.name === CALCULATED_FIGURE_NODE) {
@@ -856,13 +858,20 @@ function sanitizeFragmentWithRuns(
 
   const t: Translate = (key, params) => translate(language, key, params);
   const tableBlockIds = new Set<unknown>();
+  const sourceTableBlockIds = new Set<unknown>();
   const blockedTableBlockIds = new Set<unknown>();
   fragment.descendants((node) => {
     if (node.type.name === "table" && node.attrs[BLOCK_ID_ATTRIBUTE]) {
+      tableBlockIds.add(node.attrs[BLOCK_ID_ATTRIBUTE]);
+    }
+    return true;
+  });
+  (ctx.sourceDoc ?? fragment).descendants((node) => {
+    if (node.type.name === "table" && node.attrs[BLOCK_ID_ATTRIBUTE]) {
       const id = node.attrs[BLOCK_ID_ATTRIBUTE];
-      tableBlockIds.add(id);
+      sourceTableBlockIds.add(id);
       const binding = readTableBinding(node.attrs[ANALYSIS_TABLE_ATTRIBUTE]);
-      if (binding !== null && (!libraryLoaded || blockedRunIds.has(binding.id))) {
+      if (binding !== null && (!libraryLoaded || sourceBlockedRunIds.has(binding.id))) {
         blockedTableBlockIds.add(id);
       }
     }
@@ -1168,8 +1177,9 @@ function sanitizeFragmentWithRuns(
       const blocked = isChartWallBlocked(node.attrs.data, chart, runsById, gate, libraryLoaded);
       const sourceTableBlocked =
         chart.source.kind === "table" &&
-        chart.source.blockId !== null &&
-        blockedTableBlockIds.has(chart.source.blockId);
+        (chart.source.blockId === null ||
+          !sourceTableBlockIds.has(chart.source.blockId) ||
+          blockedTableBlockIds.has(chart.source.blockId));
       if (blocked || sourceTableBlocked) {
         if (
           chart.source.kind === "table" &&
