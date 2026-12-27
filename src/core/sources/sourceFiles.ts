@@ -19,13 +19,16 @@ export async function writeSourceFile(
 /** Removes a copy when adding failed before a Document took ownership of it. */
 export async function addSourceFile<T>(
   path: string,
-  add: (stored: () => void) => Promise<T | null>,
+  folderId: string | null,
+  add: (path: string, folderId: string | null, stored: (id: string) => void) => Promise<T | null>,
+  onStored: (id: string) => void,
 ): Promise<T | null> {
   let stored = false;
   let result: T | null;
   try {
-    result = await add(() => {
+    result = await add(path, folderId, (id) => {
       stored = true;
+      onStored(id);
     });
   } catch (error) {
     if (!stored) {

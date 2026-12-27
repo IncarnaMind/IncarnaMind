@@ -7,6 +7,7 @@
 import { rmSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { random } from "../helpers/random";
+import { calendarDay } from "../helpers/stoppedApp/calendar";
 import {
   type Built,
   buildStoppedApp,
@@ -24,6 +25,8 @@ const DAYS = Number(process.env.STOP_DAYS ?? 1);
 const CASES = Number(process.env.STOP_CASES ?? 8);
 const TOGETHER = Number(process.env.STOP_TOGETHER ?? 2);
 const TIME_SEEDS = Number(process.env.STOP_TIME_SEEDS ?? 2);
+const CALENDAR_DAYS = Number(process.env.STOP_CALENDAR_DAYS ?? 2);
+const CALENDAR_FIRST = Number(process.env.STOP_CALENDAR_FIRST ?? SEED * 1_000);
 const HOUR = 60 * 60 * 1_000;
 const DAY = 24 * HOUR;
 
@@ -258,3 +261,11 @@ test("a clock set far ahead is treated as a long absence", async () => {
     rmSync(folder, { recursive: true, force: true });
   }
 }, 90_000);
+
+test.each(Array.from({ length: CALENDAR_DAYS }, (_, day) => CALENDAR_FIRST + day))(
+  "keeps random days of work across time and restarts: seed %i",
+  async (seed) => {
+    expect(await calendarDay(built, seed)).toEqual([]);
+  },
+  240_000,
+);

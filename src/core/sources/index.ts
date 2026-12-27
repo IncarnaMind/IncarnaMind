@@ -512,12 +512,8 @@ export function createSources(options: SourcesOptions) {
         // That copy can't be had: the next one may be.
         continue;
       }
-      const document = await addSourceFile(path, (remember) =>
-        options.addFile(path, folderId, (id) => {
-          remember();
-          stored(copy, provider, text)(id);
-        }),
-      );
+      const remember = stored(copy, provider, text);
+      const document = await addSourceFile(path, folderId, options.addFile, remember);
       if (document) return { outcome: "document", document, existing: false };
     }
     if (declined && !existing) {

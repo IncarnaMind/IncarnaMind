@@ -5,7 +5,7 @@ import { vi } from "vitest";
 import * as Y from "yjs";
 import type { Document } from "../../../src/core";
 import type { DeckEdit } from "../../../src/core/api";
-import { PICTURE_NODE } from "../../../src/core/api";
+import { CITATION_NODE, PICTURE_NODE } from "../../../src/core/api";
 import { sha256 } from "../documents";
 import { connectToMind, type MindClient } from "../mindClient";
 import { editMind, note } from "../minds";
@@ -29,6 +29,7 @@ export function workIn(world: World) {
   const saved = new Map<string, string>();
   const sittings = new Map<string, { id: string; steps: string[] }>();
   let call: string | null = null;
+  let lastCall: string | null = null;
   let aiSteps: string[] = [];
   /** The versions kept, by the name given: one of an unchanged Note is the last one, renamed. */
   const kept = new Map<string, string>();
@@ -306,6 +307,7 @@ export function workIn(world: World) {
         await core.renameMind(meeting.mindId, step.title);
         await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
         call = meeting.id;
+        lastCall = meeting.id;
         return;
       }
       case "talk":
@@ -320,6 +322,10 @@ export function workIn(world: World) {
       case "stopCall":
         await core.stopMeeting(call as string);
         call = null;
+        return;
+      case "keepLastAudio":
+        if (!lastCall) throw new Error("No Meeting to keep.");
+        await core.keepMeetingAudio({ meetingId: lastCall, kept: true });
         return;
       case "ask":
       case "askToChange": {
@@ -402,6 +408,44 @@ export function workIn(world: World) {
           sittings.delete(step.deck);
         } else await core.rejectDeckProposal(waiting.id);
         return;
+      }
+      case "citeFile": {
+        await settled(core);
+        const document = await documentOf(step.file);
+        const found = await core.findPassages({
+          text: step.quote,
+          mindId: null,
+          scope: { folderIds: [], tagIds: [], documentIds: [document.id] },
+        });
+        const passage = found.find((each) => each.documentId === document.id);
+        if (!passage) throw new Error(`No Passage of “${step.file}” holds its quoted words.`);
+        const { client } = await opened(step.note);
+        editMind(client, (blocks) => [
+          ...blocks,
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: `${passage.quote} ` },
+              {
+                type: CITATION_NODE,
+                attrs: {
+                  id: crypto.randomUUID(),
+                  passageId: passage.passageId,
+                  documentId: document.id,
+                  documentName: document.name,
+                  contentHash: document.contentHash,
+                  pageFrom: passage.pageFrom,
+                  pageTo: passage.pageTo,
+                  location: passage.location,
+                  quote: passage.quote,
+                  check: "found",
+                  checkReason: null,
+                },
+              },
+            ],
+          },
+        ]);
+        return client.settled();
       }
       case "checkNote": {
         await settled(core);

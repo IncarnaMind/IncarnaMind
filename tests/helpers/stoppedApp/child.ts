@@ -8,6 +8,8 @@
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { type Core, DATABASE_FILE, type DeletedItem } from "../../../src/core";
+import { type AudioView, audioOf } from "./audio";
+import { type CitationView, citationsOf } from "./citations";
 import {
   armFault,
   countWrites,
@@ -20,7 +22,7 @@ import {
   writesSoFar,
 } from "./faults";
 import { goOn } from "./goOn";
-import { planOf } from "./plan";
+import { planOf, type Step } from "./plan";
 import { type TimedAction, type TimedView, timedWork } from "./timed";
 import { catchingUp, openedChecks, rowsIn, settled, type View, viewOf, wrongIn } from "./view";
 import { workIn } from "./work";
@@ -50,6 +52,8 @@ export interface Job {
   clockAt?: number;
   namespace?: string;
   resume?: boolean;
+  retentionMarkers?: boolean;
+  beforeWork?: Step[];
   restore?: { kind: DeletedItem["kind"]; id: string }[];
   timeZone?: string;
   timed?: TimedAction;
@@ -63,10 +67,13 @@ export type Said =
   | {
       said: "done";
       step: number;
+      action?: Step;
       writes: number;
       lines: number[];
       view?: View;
       deleted?: DeletedItem[];
+      audio?: AudioView[];
+      time?: number;
     }
   | { said: "refused"; step: number; why: string }
   | { said: "met"; what: string }
@@ -75,6 +82,8 @@ export type Said =
       said: "looked";
       view: View;
       deleted?: DeletedItem[];
+      audio?: AudioView[];
+      citations?: CitationView[];
       rows: Record<string, number>;
       /** What each file's check says, for a start that opens them. */
       checks?: Record<string, unknown>;
@@ -86,7 +95,7 @@ export type Said =
   | { said: "retried"; view: View }
   | { said: "restored"; view: View }
   | { said: "timed"; view: TimedView }
-  | { said: "over"; writes: number; reads: number };
+  | { said: "over"; writes: number; reads: number; citations?: CitationView[] };
 
 const job = JSON.parse(process.argv[2] ?? "") as Job;
 const tell = (said: Said) =>
@@ -139,6 +148,8 @@ async function look(): Promise<void> {
   }
   const next = job.goesOn ? await goOn(world) : [];
   const deleted = job.clockAt !== undefined ? await world.core.listDeleted() : undefined;
+  const audio = job.retentionMarkers ? await audioOf(world) : undefined;
+  const citations = job.retentionMarkers ? await citationsOf(world) : undefined;
   await world.core.close();
   liftFault();
   const log = world.logged.filter((line) => !line.startsWith("info"));
@@ -146,6 +157,8 @@ async function look(): Promise<void> {
     said: "looked",
     view,
     ...(deleted && { deleted }),
+    ...(audio && { audio }),
+    ...(citations && { citations }),
     rows: rowsIn(world),
     ...(opened && { checks: opened.checks }),
     wrong: [...wrongIn(world), ...next],
@@ -204,8 +217,21 @@ async function work(): Promise<void> {
       lines: [],
       view: await seen(-1),
       ...(job.clockAt !== undefined && { deleted: await world.core.listDeleted() }),
+      ...(job.retentionMarkers && { audio: await audioOf(world), time: world.now().getTime() }),
     });
-  for (const [at, step] of planOf(job.seed, job.steps, job.namespace).entries()) {
+  const planned = [...(job.beforeWork ?? []), ...planOf(job.seed, job.steps, job.namespace)];
+  const steps = job.retentionMarkers
+    ? planned.flatMap((step, at): Step[] => {
+        if (step.do === "deleteNote") {
+          return [{ do: "type", note: step.note, text: `RetentionMARK${job.seed}X${at}END` }, step];
+        }
+        if (step.do === "stopCall" && (job.seed + at) % 2 === 0) {
+          return [step, { do: "keepLastAudio" }];
+        }
+        return [step];
+      })
+    : planned;
+  for (const [at, step] of steps.entries()) {
     tell({ said: "begin", step: at });
     try {
       await run(step);
@@ -218,17 +244,25 @@ async function work(): Promise<void> {
     tell({
       said: "done",
       step: at,
+      ...(job.retentionMarkers && { action: step }),
       writes: writesSoFar(),
       lines: (await world.core.listMeetings()).map((each) => each.transcript?.lines ?? 0),
       ...(job.watched && { view: await seen(at) }),
       ...(job.clockAt !== undefined && { deleted: await world.core.listDeleted() }),
+      ...(job.retentionMarkers && { audio: await audioOf(world), time: world.now().getTime() }),
     });
     if (faultMet() !== null) break;
   }
   liftFault();
   await settled(world.core);
+  const citations = job.retentionMarkers ? await citationsOf(world) : undefined;
   await world.core.close();
-  tell({ said: "over", writes: writesSoFar(), reads: readsSoFar() });
+  tell({
+    said: "over",
+    writes: writesSoFar(),
+    reads: readsSoFar(),
+    ...(citations && { citations }),
+  });
 }
 
 async function timed(): Promise<void> {

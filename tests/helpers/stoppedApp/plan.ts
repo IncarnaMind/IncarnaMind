@@ -41,6 +41,7 @@ export type Step =
   | { do: "pauseCall" }
   | { do: "resumeCall" }
   | { do: "stopCall" }
+  | { do: "keepLastAudio" }
   | { do: "ask"; note: string; words: string }
   | { do: "askToChange"; note: string; line: string }
   | { do: "undoAiChange" }
@@ -52,6 +53,7 @@ export type Step =
   | { do: "putDeckBack"; deck: string }
   | { do: "askForDeckChange"; note: string; deck: string; text: string }
   | { do: "answerDeckChange"; deck: string; accept: boolean }
+  | { do: "citeFile"; note: string; file: string; quote: string }
   | { do: "checkNote"; note: string }
   | { do: "checkFile"; file: string };
 
