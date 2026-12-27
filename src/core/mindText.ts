@@ -1207,16 +1207,19 @@ export function readChartBlock(element: Y.XmlElement, options: ReadOptions): Blo
       { kind: "paragraph", content: text ? [{ kind: "text", text, marks: NO_MARKS }] : [] },
     ],
   });
-  const table: TableCell[][] = [
-    [
-      cell(chart.data.labelHeading, true, null),
-      ...drawn.map((series) => cell(chart.data.series[series] ?? "", true, "right")),
-    ],
-    ...chart.data.rows.map((row) => [
-      cell(row.label, false, null),
-      ...drawn.map((series) => cell(row.values[series]?.shown ?? "", false, "right")),
-    ]),
-  ];
+  const table: TableCell[][] =
+    chart.data.rows.length === 0
+      ? []
+      : [
+          [
+            cell(chart.data.labelHeading, true, null),
+            ...drawn.map((series) => cell(chart.data.series[series] ?? "", true, "right")),
+          ],
+          ...chart.data.rows.map((row) => [
+            cell(row.label, false, null),
+            ...drawn.map((series) => cell(row.values[series]?.shown ?? "", false, "right")),
+          ]),
+        ];
   const counted = chartSources(chart);
   const { uncited, calculated } = counted;
   const sources: Inline[] = everyPlace(counted).map(({ citation }) => {
