@@ -151,10 +151,10 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
         await running.window.keyboard.type("## 1.1 Design Limits and Field Readings");
         await running.window.keyboard.press("Enter");
 
-        // Table caption + hand-typed table of settlement readings.
+        // Table caption + hand-typed table of settlement readings, charted underneath.
         await running.window.keyboard.insertText("Table 1. Pier Settlement Readings");
         await running.window.keyboard.press("Enter");
-        await insertTableInUi(running.window, editor, [
+        const settlementTable = await insertTableInUi(running.window, editor, [
           "Pier",
           "Settlement (mm)",
           "Date",
@@ -165,24 +165,10 @@ test("Journey 8 — Engineer (English): Linked folder, report with tables/chart/
           "12.6",
           "2026-09-16",
         ]);
-
-        // Small second table converted to a Chart so the report carries a real Chart caption.
-        await pointAndClick(running.window, editor.locator(":scope > p").last());
-        await running.window.keyboard.insertText("Pier settlement comparison (mm)");
-        await running.window.keyboard.press("Enter");
-        const chartSource = await insertTableInUi(running.window, editor, [
-          "Pier",
-          "Settlement (mm)",
-          "Check",
-          "BH-04",
-          "11.4",
-          "Pass",
-          "BH-05",
-          "12.6",
-          "Pass",
-        ]);
-        await pointAndClick(running.window, chartSource.locator("td").first());
-        await pointAndClick(running.window, chartSource.locator("td").first(), { button: "right" });
+        await pointAndClick(running.window, settlementTable.locator("td").first());
+        await pointAndClick(running.window, settlementTable.locator("td").first(), {
+          button: "right",
+        });
         await pointAndClick(
           running.window,
           running.window.getByTestId("block-actions").getByTestId("chart.fromTable"),
