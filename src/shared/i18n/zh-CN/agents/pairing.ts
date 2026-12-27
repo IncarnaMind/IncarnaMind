@@ -21,6 +21,8 @@ export const messages = {
   "agents.pairing.proposes": "可新建和修改笔记、发布页面、提交文件，对演示文稿提出修改",
   "agents.pairing.reads": "可读取：{folders}",
   "agents.pairing.readsAll": "可读取你的全部文档和笔记，包括以后添加的",
+  "agents.pairing.readsAll.walled":
+    "可读取你的全部文档和笔记，包括以后添加的。只在本文件夹内工作的文件夹只能单独共享。",
   "agents.pairing.readsNothing": "还没有可读取的文件夹",
   "agents.pairing.renameLabel": "{agent}的名称",
   "agents.pairing.repair": "修复",

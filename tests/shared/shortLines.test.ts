@@ -63,6 +63,7 @@ const EXCEPTIONS: readonly Exception[] = [
   {
     why: "Says what leaves the computer, to whom and when: ADR-0022 keeps every fact, and only repetition goes",
     keys: [
+      "agents.pairing.readsAll.walled",
       "ai.jobs.checks.sends",
       "ai.jobs.checks.sendsByDefault",
       "copilot.notice.sends",

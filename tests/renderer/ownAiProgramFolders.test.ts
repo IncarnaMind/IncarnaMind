@@ -148,12 +148,16 @@ afterEach(async () => {
   page.body.innerHTML = "";
 });
 
-async function mount(settings: AgentSettings, language: "en" | "zh-CN" = "en") {
+async function mount(
+  settings: AgentSettings,
+  language: "en" | "zh-CN" = "en",
+  groups: readonly LibraryGroup[] = FOLDERS,
+) {
   useAppStore.setState({
     chatReadiness: { ready: false, reason: "no-provider" },
     connectorsOn: false,
     settings: { language, user: {}, device: {} },
-    library: { groups: FOLDERS, assignments: [], tags: [], tagAssignments: [] },
+    library: { groups: [...groups], assignments: [], tags: [], tagAssignments: [] },
     documents: [],
   } as never);
   const container = page.createElement("div", {});
@@ -177,11 +181,57 @@ async function mount(settings: AgentSettings, language: "en" | "zh-CN" = "en") {
 }
 
 describe("Settings › AI switched-on program Folders control", () => {
-  for (const [language, readsAll, foldersLabel] of [
-    ["en", "Reads all your Documents and notes, and what you add later", "Folders…"],
-    ["zh-CN", "可读取你的全部文档和笔记，包括以后添加的", "文件夹…"],
+  for (const [language, readsAll, readsAllWalled, foldersLabel] of [
+    [
+      "en",
+      "Reads all your Documents and notes, and what you add later",
+      "Reads all your Documents and notes, and what you add later. A Folder that keeps its work inside it is shared only on its own.",
+      "Folders…",
+    ],
+    [
+      "zh-CN",
+      "可读取你的全部文档和笔记，包括以后添加的",
+      "可读取你的全部文档和笔记，包括以后添加的。只在本文件夹内工作的文件夹只能单独共享。",
+      "文件夹…",
+    ],
   ] as const) {
-    test(`ticked-only program shows Reads line and Folders… picker and updates Folders (${language})`, async () => {
+    test(`ticked-only program says kept-inside Folders stay separate when on all, shows plain all without walled Folders, and updates Folders (${language})`, async () => {
+      const openOnly: LibraryGroup[] = [
+        {
+          id: "open",
+          name: "Open",
+          description: "",
+          parentId: null,
+          keepInside: false,
+          countsOwnFiles: false,
+          boundFolderId: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ];
+      const plainContainer = await mount(
+        {
+          enabled: false,
+          paused: null,
+          pairings: [CLAUDE_PAIRING],
+          skills: [],
+          skillsOutOfDate: [],
+          awaitingInstall: [],
+          shimsOutOfDate: [],
+          hostedEnabled: ["claude-code"],
+          tickedOnly: [CLAUDE_PAIRING.id],
+          customAcpCommand: null,
+        },
+        language,
+        openOnly,
+      );
+      const plainRow = plainContainer.querySelector(
+        '[data-testid="agent-program"][data-client="claude-code"]',
+      ) as HTMLElement;
+      expect(plainRow.querySelector('[data-testid="agent-pairing-reads"]')?.textContent).toBe(
+        readsAll,
+      );
+
       const container = await mount(
         {
           enabled: false,
@@ -196,11 +246,14 @@ describe("Settings › AI switched-on program Folders control", () => {
           customAcpCommand: null,
         },
         language,
+        FOLDERS,
       );
       const row = container.querySelector(
         '[data-testid="agent-program"][data-client="claude-code"]',
       ) as HTMLElement;
-      expect(row.querySelector('[data-testid="agent-pairing-reads"]')?.textContent).toBe(readsAll);
+      expect(row.querySelector('[data-testid="agent-pairing-reads"]')?.textContent).toBe(
+        readsAllWalled,
+      );
       const foldersBtn = row.querySelector('[data-testid="agent-folders"]') as HTMLButtonElement;
       expect(foldersBtn.textContent).toBe(foldersLabel);
 
@@ -341,7 +394,7 @@ describe("Settings › AI switched-on program Folders control", () => {
     });
     const row = container.querySelector('[data-testid="custom-acp-row"]') as HTMLElement;
     expect(row.querySelector('[data-testid="agent-pairing-reads"]')?.textContent).toBe(
-      "Reads all your Documents and notes, and what you add later",
+      "Reads all your Documents and notes, and what you add later. A Folder that keeps its work inside it is shared only on its own.",
     );
     const foldersBtn = row.querySelector('[data-testid="agent-folders"]') as HTMLButtonElement;
     expect(foldersBtn).not.toBeNull();

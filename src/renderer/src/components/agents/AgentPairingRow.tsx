@@ -183,6 +183,7 @@ export function AgentPairingRow({
           {!hideFolders && (
             <PairingReadsLines
               all={folderState.all}
+              leftOut={folderState.leftOut}
               names={folderState.names}
               insideNames={folderState.insideNames}
             />

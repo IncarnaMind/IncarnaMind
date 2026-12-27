@@ -75,6 +75,18 @@ export async function connectClaudeCodeInUi(window: Page): Promise<void> {
   await closeSettingsInUi(window);
 }
 
+/** Switches the interface language through Settings › General's language menu. */
+export async function setLanguageInUi(window: Page, language: "en" | "zh-CN"): Promise<void> {
+  const settings = await openSettings(window, "general");
+  const choice = settings.getByTestId("language-choice");
+  await expect(choice).toBeVisible();
+  await pointAndClick(window, choice);
+  const label = language === "zh-CN" ? "简体中文" : "English";
+  await pointAndClick(window, window.getByRole("option", { name: label, exact: true }));
+  await expect(choice).toContainText(label);
+  await closeSettingsInUi(window);
+}
+
 /** Sets the Output location in Settings › General through the real button and file picker. */
 export async function setOutputFolderInUi(
   app: ElectronApplication,
