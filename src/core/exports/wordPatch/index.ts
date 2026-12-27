@@ -90,7 +90,7 @@ import {
 import { Review, type ReviewChoices, trackInline } from "../wordReview";
 import { AtomPlan } from "./atoms";
 import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRoundTrip";
-import { prepareEditedNotes, styleWritten, type Written } from "./citations";
+import { hasOtherWordNotes, prepareEditedNotes, styleWritten, type Written } from "./citations";
 import { mendPairs, unmarkedComments } from "./cutPairs";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
@@ -221,12 +221,13 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     );
     return before.length !== now.size || before.some(([key]) => !now.has(key));
   };
+  const otherNotes = hasOtherWordNotes(current, base);
   const { kept: keptCitations, forceRewrite } = annotateKeptCitations(
     doc,
     base,
     current,
     yOf,
-    input.listed,
+    input.listed || (input.style.form === "note" && otherNotes),
   );
   const editedNodes = new Map<NodeJSON, boolean>();
   const edited = (node: NodeJSON) => {
@@ -410,6 +411,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     format: input.formatCitations,
     unverified: input.labels.unverified,
     figures: figureWriting,
+    otherNotes,
   });
   editedNotes.finish();
   for (const each of order) {

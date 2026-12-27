@@ -151,14 +151,17 @@ export async function styleCitations(
   style: ResolvedCitationStyle,
   format: (request: CitationFormatRequest) => Promise<FormattedCitations>,
   figures: FigureWriting,
+  otherNotes?: boolean,
 ): Promise<Block[]> {
   const works: CitedWork[][] = [];
   const charted = new Set<number>();
   const checkedOf = new Map<string, Set<string>>();
   const walk = style.format === "numeric" ? mapProse : mapInlines;
+  let hasOtherNotes = otherNotes ?? false;
   // A figure whose Analysis record is lost has no work to format, but still writes its note (#2378).
   let lostFigure = false;
-  walk(blocks, (content, inChart) => {
+  walk(blocks, (content, inChart, inNote) => {
+    if (inNote) hasOtherNotes = true;
     for (const cited of citedIn(content, figures)) {
       if ("figure" in cited) {
         if (figureWithheldText(cited.figure, figures) !== null) {
@@ -185,7 +188,13 @@ export async function styleCitations(
 
   const formatted =
     works.length > 0
-      ? await formatChartsApart(format, style.id, works, charted)
+      ? await formatChartsApart(
+          format,
+          style.id,
+          works,
+          charted,
+          style.form === "note" && hasOtherNotes,
+        )
       : {
           style: style.id,
           form: style.form,

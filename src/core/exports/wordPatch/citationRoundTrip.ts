@@ -77,14 +77,14 @@ const PART_RE = /^(\d+)\/(\d+)$/;
  * Also returns paragraphs to rewrite: those whose Citation lost its own bookmark, so it gets
  * another and comes back; those whose `NOTEREF` Citation lost its target footnote or that
  * footnote's bookmark, so no dangling `NOTEREF` stays in the file; and with Citations `listed`
- * at the end, all that hold one, so none stays a footnote.
+ * at the end or their style needs a first reference, all that hold one.
  */
 export function annotateKeptCitations(
   doc: Y.Doc,
   base: WordDocument,
   current: readonly NodeJSON[],
   yOf: ReadonlyMap<NodeJSON, Y.XmlElement>,
-  listed: boolean,
+  rewriteAll: boolean,
 ): { kept: KeptCitationMark[]; forceRewrite: Set<NodeJSON> } {
   const candidates: (KeptCitationMark & { owner: NodeJSON | null })[] = [];
   const keptFootnoteSources = new Set<string>();
@@ -155,7 +155,7 @@ export function annotateKeptCitations(
   const forceRewrite = new Set<NodeJSON>();
   if (candidates.length === 0) return { kept: [], forceRewrite };
 
-  if (listed) {
+  if (rewriteAll) {
     for (const { owner } of candidates) if (owner) forceRewrite.add(owner);
     return { kept: [], forceRewrite };
   }
