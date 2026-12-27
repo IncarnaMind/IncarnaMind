@@ -31,6 +31,7 @@ import { ClaimCheck } from "./claimChecks";
 import { contentDifference } from "./contentDifference";
 import { gateCopiedCitations } from "./copyNotes";
 import { isFootnoteWalled, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
+import { useFastEditorUnmount } from "./fastEditorUnmount";
 import { FOOTNOTE_CONTENT } from "./footnoteSchema";
 import { InFootnoteContext, MindIdContext } from "./mindContext";
 import { NoteClipboard } from "./noteClipboard";
@@ -391,6 +392,7 @@ export function FootnoteText({
     },
     [mind, id, mindId],
   );
+  useFastEditorUnmount(editor);
 
   // At once, with the cursor at the end: the keys pressed next are the footnote's.
   useImperativeHandle(

@@ -15,9 +15,21 @@ interface DocumentRow {
 export interface LanguageScanner {
   searchableLanguages(
     loadRows: () => readonly DocumentRow[],
-    allLiveStamp: string | null,
+    stamp: string | null,
+    documentIds?: readonly string[],
   ): { language: TextLanguage; documents: number }[];
 }
+
+const MAX_SCOPED_LANGUAGE_ENTRIES = 32;
+
+const canonicalIds = (documentIds: readonly string[]): readonly string[] => {
+  const unique = [...new Set(documentIds)];
+  unique.sort();
+  return unique;
+};
+
+const sameIds = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
 
 /**
  * Caches each Document's detected languages by `(id, contentHash)` and batches the first scan over
@@ -28,6 +40,11 @@ export function createLanguageScanner(db: Database): LanguageScanner {
   const cache = new Map<string, { contentHash: string; languages: readonly TextLanguage[] }>();
   let allCache: { stamp: string; list: { language: TextLanguage; documents: number }[] } | null =
     null;
+  let scopedStamp: string | null = null;
+  const scopedCache = new Map<
+    string,
+    Array<{ ids: readonly string[]; list: { language: TextLanguage; documents: number }[] }>
+  >();
 
   function read(wanted: readonly DocumentRow[]): void {
     const samples = new Map<string, string[]>();
@@ -71,17 +88,41 @@ export function createLanguageScanner(db: Database): LanguageScanner {
   }
 
   return {
-    searchableLanguages(loadRows, allLiveStamp) {
-      if (allLiveStamp !== null && allCache?.stamp === allLiveStamp) return allCache.list;
+    searchableLanguages(loadRows, stamp, documentIds) {
+      const isAll = documentIds === undefined;
+      if (isAll && stamp !== null && allCache?.stamp === stamp) return allCache.list;
+      let sortedIds: readonly string[] | null = null;
+      let bucketKey = "";
+      if (!isAll && stamp !== null) {
+        if (scopedStamp !== stamp) {
+          scopedCache.clear();
+          scopedStamp = stamp;
+        }
+        const targetIds = canonicalIds(documentIds);
+        sortedIds = targetIds;
+        bucketKey = targetIds.join("\0");
+        const hit = scopedCache.get(bucketKey)?.find((entry) => sameIds(entry.ids, targetIds));
+        if (hit) return hit.list;
+      }
       const rows = loadRows();
-      if (allLiveStamp !== null) {
+      if (isAll && stamp !== null) {
         const live = new Set(rows.map((row) => row.id));
         for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
       }
       const uncached = rows.filter((row) => cache.get(row.id)?.contentHash !== row.content_hash);
       if (uncached.length > 0) read(uncached);
       const list = languageList(rows.flatMap((row) => cache.get(row.id)?.languages ?? []));
-      if (allLiveStamp !== null) allCache = { stamp: allLiveStamp, list };
+      if (isAll && stamp !== null) {
+        allCache = { stamp, list };
+      } else if (sortedIds !== null && stamp !== null) {
+        if (scopedCache.size >= MAX_SCOPED_LANGUAGE_ENTRIES) {
+          const oldest = scopedCache.keys().next().value;
+          if (oldest !== undefined) scopedCache.delete(oldest);
+        }
+        const bucket = scopedCache.get(bucketKey) ?? [];
+        bucket.push({ ids: sortedIds, list });
+        scopedCache.set(bucketKey, bucket);
+      }
       return list;
     },
   };

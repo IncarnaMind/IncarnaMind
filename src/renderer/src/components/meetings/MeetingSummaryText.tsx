@@ -3,6 +3,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { MeetingSummary } from "../../../../core/api";
 import { meetingSummaryExtensions } from "../../../../shared/meetingSummaryContent";
+import { useFastEditorUnmount } from "../../editor/fastEditorUnmount";
 import { PageCaret } from "../../editor/pageCaret";
 import { useT } from "../../i18n";
 import {
@@ -83,6 +84,7 @@ export function MeetingSummaryText({
     },
     [meetingId],
   );
+  useFastEditorUnmount(editor);
   useLayoutEffect(() => {
     editor.view.dom.setAttribute("aria-label", label);
     if (draft?.saved) {

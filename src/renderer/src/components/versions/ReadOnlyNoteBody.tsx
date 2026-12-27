@@ -11,6 +11,7 @@ import { checklistLabel } from "../../editor/checklistLabel";
 import { CitationGlue } from "../../editor/citationGlue";
 import { CitationNumbers } from "../../editor/citationNumbers";
 import { CopyCitations } from "../../editor/copyCitations";
+import { useFastEditorUnmount } from "../../editor/fastEditorUnmount";
 import { MissingNumberView, missingNumberWordsNow } from "../../editor/MissingNumberView";
 import { InReplyContext, MindIdContext } from "../../editor/mindContext";
 import { noteExtensions } from "../../editor/noteSchema";
@@ -98,6 +99,7 @@ function ReadOnlyNoteDoc({ mindId, doc, label }: { mindId: string; doc: Y.Doc; l
     },
     [doc, mindId],
   );
+  useFastEditorUnmount(editor);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-sheet px-9 py-7" style={writing}>

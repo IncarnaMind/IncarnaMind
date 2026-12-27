@@ -1,5 +1,5 @@
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { NoteCitation } from "../../../../core/api";
 import type { NoteFooting } from "../../../../shared/claimChecks";
@@ -23,6 +23,7 @@ import {
   shownClaims,
 } from "../../editor/claimChecks";
 import { CopyCitations } from "../../editor/copyCitations";
+import { useFastEditorUnmount } from "../../editor/fastEditorUnmount";
 import { endOfSentence, INLINE_GAP } from "../../editor/MarginChecks";
 import { MARK_HEIGHT } from "../../editor/marginMarks";
 import { InReplyContext, MindIdContext, ReplyCitationOpensContext } from "../../editor/mindContext";
@@ -34,6 +35,8 @@ import { parseReplyContent } from "../../replyDoc";
 import { useAppStore } from "../../store";
 import { useKeptInsideOf } from "../../turnWall";
 import { blocksToProseMirrorDoc, patchReplyDoc } from "./patchReplyDoc";
+import { StaticReply } from "./StaticReply";
+import { ConversationReplyContext } from "./useMountedTurns";
 
 const NO_CITATIONS: readonly NoteCitation[] = [];
 
@@ -100,26 +103,56 @@ const checkDocKey = (checkDoc: Uint8Array | null | undefined): string => {
   return `${checkDoc.byteLength}:${hash >>> 0}`;
 };
 
-/**
- * A reply of the User's own AI as it wrote it, drawn by a Note's own schema, read only: its
- * paragraphs, lists and bold, and once checked, the Note's own inline ClaimMarks and
- * ClaimCheckCards (#3677, #3765, #3889, #4392).
- */
-export function Reply({
-  text,
-  citations = NO_CITATIONS,
-  mindId,
-  turnId,
-  checkDoc = null,
-  streaming = false,
-}: {
+interface ReplyProps {
   text: string;
   citations?: readonly NoteCitation[];
   mindId?: string;
   turnId?: string;
   checkDoc?: Uint8Array | null;
   streaming?: boolean;
-}) {
+  versions?: ReadonlyMap<string, string> | null;
+  deferred?: boolean;
+  onPromote?: () => void;
+}
+
+/**
+ * A reply of the User's own AI as it wrote it, drawn by a Note's own schema, read only: its
+ * paragraphs, lists and bold, and once checked, the Note's own inline ClaimMarks and
+ * ClaimCheckCards (#3677, #3765, #3889, #4392).
+ */
+export function Reply(props: ReplyProps) {
+  const { text, turnId, checkDoc = null, streaming = false, deferred = false, onPromote } = props;
+  const replyCtx = useContext(ConversationReplyContext);
+  const isDeferred =
+    deferred || (turnId !== undefined && replyCtx?.deferredIds.has(turnId) === true);
+  if (isDeferred && !streaming && (!checkDoc || checkDoc.byteLength === 0)) {
+    const handlePromote =
+      onPromote ?? (turnId && replyCtx ? () => replyCtx.promote(turnId) : undefined);
+    return <StaticReply text={text} onPromote={handlePromote} />;
+  }
+  const versions = props.versions !== undefined ? props.versions : replyCtx?.versions;
+  return (
+    <RichReply
+      text={props.text}
+      citations={props.citations}
+      mindId={props.mindId}
+      turnId={props.turnId}
+      checkDoc={props.checkDoc}
+      streaming={props.streaming}
+      versions={versions}
+    />
+  );
+}
+
+const RichReply = memo(function RichReply({
+  text,
+  citations = NO_CITATIONS,
+  mindId,
+  turnId,
+  checkDoc = null,
+  streaming = false,
+  versions: sharedVersions,
+}: Omit<ReplyProps, "deferred" | "onPromote">) {
   const parserRef = useRef<ReturnType<typeof createIncrementalReplyParser> | null>(null);
   if (parserRef.current === null) parserRef.current = createIncrementalReplyParser();
   const initialDocRef = useRef<ReturnType<typeof initialDocOf> | null>(null);
@@ -145,8 +178,13 @@ export function Reply({
     streaming: boolean;
   } | null>(null);
   const frameIdRef = useRef(0);
+  const effectiveSharedVersions = sharedVersions;
   const documents = useAppStore((state) =>
-    state.status.kind === "ready" ? state.documents : null,
+    effectiveSharedVersions !== undefined
+      ? null
+      : state.status.kind === "ready"
+        ? state.documents
+        : null,
   );
   const folderId = useAppStore((state) =>
     mindId ? (state.minds.find((each) => each.id === mindId)?.folderId ?? null) : null,
@@ -182,6 +220,7 @@ export function Reply({
     },
     [],
   );
+  useFastEditorUnmount(editor);
 
   // Coalesce streaming updates to at most one incremental ProseMirror patch per animation frame
   // (leading-edge immediate, trailing-edge on rAF), and flush immediately when the reply lands.
@@ -259,7 +298,12 @@ export function Reply({
     [],
   );
 
-  const versions = useMemo(() => (documents === null ? null : versionsNow(documents)), [documents]);
+  const ownVersions = useMemo(
+    () =>
+      effectiveSharedVersions !== undefined || documents === null ? null : versionsNow(documents),
+    [effectiveSharedVersions, documents],
+  );
+  const versions = effectiveSharedVersions !== undefined ? effectiveSharedVersions : ownVersions;
 
   useEffect(() => {
     if (editor.isDestroyed) return;
@@ -371,4 +415,4 @@ export function Reply({
   ) : (
     content
   );
-}
+});
