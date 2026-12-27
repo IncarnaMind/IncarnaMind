@@ -73,6 +73,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     recordAiUse: (inputs) => aiUse.recordAll(inputs),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
+    sentenceGateFor: ctx.sentenceGateFor,
     fixQuoteVerifiable,
     allowDocumentQuote,
     isHostedEnabled: (pairing) =>

@@ -7,7 +7,7 @@ import { checkUnreadOf, observeCheckUnread, unreadAskKey } from "../../shared/un
 import { core } from "./core";
 import { claimChecksToken, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { useAppStore } from "./store";
-import { keepAmber, requestsOf, restOn } from "./unreadInChecks";
+import { keepAmber, keepsCheckAmber, requestsOf, restOn } from "./unreadInChecks";
 
 const EMPTY_UNREAD: UnreadFile[] = [];
 
@@ -87,27 +87,33 @@ export function useCheckUnread(
   editor: Editor,
   doc: Y.Doc,
 ): { unread: UnreadFile[]; narrowUnread: UnreadFile[] } {
+  const documents = useAppStore((state) => state.documents);
+  const keeps = useMemo(() => keepsCheckAmber(documents), [documents]);
   const { requests, narrow, sources } = useEditorState({
     editor,
     selector: ({ editor: current }) =>
       checkedWith(claimChecksToken(current.state), shownClaims(current.state)),
   });
   const unread = useUnreadOf(doc, requests);
-  const inNarrow = useUnreadOf(doc, narrow);
+  const inNarrow = useUnreadOf(doc, narrow, keeps);
   const narrowUnread = useMemo(
-    () => keepAmber(unread, inNarrow, new Set(sources.split(" "))),
-    [unread, inNarrow, sources],
+    () => keepAmber(unread, inNarrow, new Set(sources.split(" ")), documents),
+    [unread, inNarrow, sources, documents],
   );
   return { unread, narrowUnread };
 }
 
 /** What was unread when the checks of these requests started: their ids, apart by a space. */
-export function useUnreadOf(doc: Y.Doc, requests: string): UnreadFile[] {
+export function useUnreadOf(
+  doc: Y.Doc,
+  requests: string,
+  keep?: (file: Omit<UnreadFile, "id">) => boolean,
+): UnreadFile[] {
   const [files, setFiles] = useState<UnreadFile[]>(EMPTY_UNREAD);
   useEffect(() => {
-    const read = () => setFiles(checkUnreadOf(doc, requests.split(" ")));
+    const read = () => setFiles(checkUnreadOf(doc, requests.split(" "), keep));
     read();
     return observeCheckUnread(doc, read);
-  }, [doc, requests]);
+  }, [doc, requests, keep]);
   return files;
 }

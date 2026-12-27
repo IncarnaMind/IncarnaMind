@@ -515,7 +515,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
         (node) => (node.type === WORD_ATOM_NODE ? copiedText(node) : textOf(node)),
         reading,
       ),
-    special: (inline) => docxWriter.inlineXml([inline], { note: true }),
+    special: (inline, around) => docxWriter.inlineXml([inline], { note: true, around }),
     link: (kind, href) =>
       kind === "footnote" || !endnoteLinks
         ? target.link(href, true)

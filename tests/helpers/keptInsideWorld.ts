@@ -36,7 +36,13 @@ type Random = ReturnType<typeof random>;
 
 export type DocKey = "a1" | "a2" | "b1" | "b2" | "open" | "open2" | "unfiled";
 export type FolderKey = "wallA" | "wallB" | "openFolder";
-export type NoteKey = "noteA" | "noteB" | "noteOpen" | "noteUnfiled" | "notePlainOpen";
+export type NoteKey =
+  | "noteA"
+  | "noteB"
+  | "noteOpen"
+  | "noteUnfiled"
+  | "notePlainOpen"
+  | "noteUntitled";
 
 export interface TrackedFolder {
   key: FolderKey;
@@ -471,6 +477,7 @@ export class KeptInsideWorld {
         { key: "noteOpen", title: "Note Open", folder: "openFolder" },
         { key: "noteUnfiled", title: "Note Loose", folder: null },
         { key: "notePlainOpen", title: "Note Plain Open", folder: "openFolder", plain: true },
+        { key: "noteUntitled", title: "", folder: "openFolder" },
       ];
     for (const spec of noteSpecs) {
       const folderId = spec.folder ? (this.folders.get(spec.folder)?.id ?? null) : null;
@@ -719,6 +726,23 @@ export class KeptInsideWorld {
       wbTextFigureNode(open),
       text("."),
     );
+    const checkedWorkbookLine = (state: "contradicted" | "unsupported") => {
+      const mark = checkMark(
+        `chk-wb-${state}-${note.key}`,
+        open,
+        `Clause ${a1.wbTextSecret}.`,
+        quoteO,
+        {
+          state,
+          says: a1.wbTextSecret,
+          unsupported: { reason: a1.wbTextSecret, quoted: citationAttrs(open, quoteO) },
+        },
+      );
+      return paragraph(text("Clause ", [mark]), wbTextFigureNode(a1), text(".", [mark]), {
+        type: CITATION_NODE,
+        attrs: citationAttrs(open, quoteO),
+      });
+    };
     const chartBlockId = randomUUID();
     const analysisCellPara = paragraph(
       text(a1.analysisNum, [
@@ -783,6 +807,8 @@ export class KeptInsideWorld {
       mixedPara,
       chipPara,
       figurePara,
+      checkedWorkbookLine("contradicted"),
+      checkedWorkbookLine("unsupported"),
       {
         type: CHART_NODE,
         attrs: {
@@ -905,6 +931,16 @@ export class KeptInsideWorld {
       ),
     ];
 
+    if (note.key === "noteUntitled") {
+      const at = blocks.findIndex(
+        (block) => block.type === "table" && block.attrs?.id === analysisTableId,
+      );
+      const [table] = blocks.splice(at, 1);
+      if (!table) throw new Error("missing Analysis table");
+      const first = table.content?.[0]?.content?.[0];
+      if (first) first.content = [paragraph(text(a1.analysisCol))];
+      blocks.unshift(table);
+    }
     const client = await connectToMind(this.core, note.id);
     client.doc.transact(() => {
       installFigureRuns(client.doc, runs);

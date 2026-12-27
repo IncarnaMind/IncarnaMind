@@ -245,7 +245,11 @@ export function recordCheckUnread(
  * one request stay two). The file a check checks is never one of its sources,
  * so it isn't among them (#5038).
  */
-export function checkUnreadOf(doc: Y.Doc, requests: Iterable<string>): UnreadFile[] {
+export function checkUnreadOf(
+  doc: Y.Doc,
+  requests: Iterable<string>,
+  keep?: (file: Omit<UnreadFile, "id">) => boolean,
+): UnreadFile[] {
   const unread = unreadOf(doc);
   const checked = verificationOf(doc)?.documentId;
   const found = new Map<string, UnreadFile>();
@@ -253,6 +257,7 @@ export function checkUnreadOf(doc: Y.Doc, requests: Iterable<string>): UnreadFil
     const seen = new Map<string, number>();
     for (const file of keptFiles(unread.get(request))) {
       if (file.documentId !== null && file.documentId === checked) continue;
+      if (keep && !keep(file)) continue;
       const key = file.documentId ?? file.name;
       const nth = seen.get(key) ?? 0;
       seen.set(key, nth + 1);

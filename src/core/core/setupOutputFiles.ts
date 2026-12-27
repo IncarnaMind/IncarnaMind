@@ -16,6 +16,7 @@ import { withTabFences } from "../agents/tabs";
 import { textTitleOf, wordItemOf } from "../agents/wordFiles";
 import { type ExportFile, MIND_CONTENT_FIELD, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
 import { withheldAnalysisTableText } from "../checkRecord/analysisWall";
+import { walledFirstLineOptions } from "../checkRecord/firstLineWall";
 import {
   agentWallWritingFor,
   withheldChipText,
@@ -25,7 +26,7 @@ import { NotFoundError } from "../errors";
 import { createExports, ExportChangedError } from "../exports";
 import { createAgentWordFiles } from "../exports/agentWordFiles";
 import { withholdWalledTextFigures } from "../exports/citations";
-import { gatedFigureText, withheldFootnoteText } from "../exports/figures";
+import { withheldFootnoteText } from "../exports/figures";
 import { exportLabels } from "../exports/labels";
 import { createExportLedger } from "../exports/ledger";
 import { renderMarkdown } from "../exports/markdown";
@@ -98,9 +99,7 @@ export function setupOutputFiles(ctx: Stage13) {
             ? firstLineOf(fragment, {
                 ...(!whole && { forAi: true }),
                 ...(wallWriting && {
-                  figureText: (element) => gatedFigureText(element, wallWriting, true),
-                  withheldDocumentChip: (element) =>
-                    withheldChipText(element, wallWriting.gate, wallWriting),
+                  ...walledFirstLineOptions(wallWriting, true),
                 }),
               })
             : mind.autoTitle);

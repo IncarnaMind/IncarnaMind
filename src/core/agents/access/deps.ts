@@ -24,7 +24,6 @@ import type {
   AgentNoteChange,
   AgentOpened,
   AgentToolName,
-  AskedSentence,
   CitationLocation,
   CitationRecheck,
   DocumentStatus,
@@ -52,6 +51,7 @@ import type { AgentCitations } from "../citations";
 import type { FileCiting } from "../citedFiles";
 import type { HandedFileToolDeps } from "../handedFiles";
 import type { AgentWallContext } from "../namedReadRich";
+import type { NoteRequestGates } from "../noteRequestGates";
 import type { OwnChangesAccess } from "../ownChanges";
 import type { PassageCiteRegistry } from "../passageCites";
 import type { InPartsDeps } from "../reportFileQuoteResolver";
@@ -68,6 +68,7 @@ export interface AgentAccessDeps
   extends Partial<ReferenceQuestionsApi & Pick<WorkOutDeps, "wholeFile" | "unreadParts">>,
     CheckAsideDeps,
     OwnChangesAccess,
+    NoteRequestGates,
     UnkeptDeps,
     revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
@@ -384,8 +385,6 @@ export interface AgentAccessDeps
   /** The requests the User made of their own AI, kept for each agent to read once (./requests). */
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind"> &
     Partial<Pick<AgentRequests, "byId">>;
-  /** Whether a stored app-link fix request's quote may still be delivered to `pairingId` (#4059). */
-  allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
   askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals"> &
     Partial<Pick<AskedChecks, "runId">>;

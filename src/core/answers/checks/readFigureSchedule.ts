@@ -5,14 +5,9 @@ import { mindScopeOf } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { mindName } from "../../../shared/naming";
 import { ANALYSIS_TABLE_ATTRIBUTE, type Mind, type SearchScope } from "../../api";
+import { walledFirstLineOptions } from "../../checkRecord/firstLineWall";
 import { createWallGate, type WallGate } from "../../checkRecord/wallGate";
-import {
-  agentWallWording,
-  type WallWording,
-  wallWording,
-  withheldChipText,
-} from "../../checkRecord/wallWording";
-import { gatedFigureText } from "../../exports/figures";
+import { agentWallWording, type WallWording, wallWording } from "../../checkRecord/wallWording";
 import { figureSchedule } from "../../figureSchedule";
 import { leavesOut } from "../../leftOut";
 import { firstLineOf } from "../../mindText";
@@ -32,10 +27,7 @@ export function gatedFirstLine(
 ): string {
   const line = firstLineOf(fragment, {
     forAi: true,
-    ...(wallWriting && {
-      figureText: (element) => gatedFigureText(element, wallWriting, true),
-      withheldDocumentChip: (element) => withheldChipText(element, wallWriting.gate, wallWriting),
-    }),
+    ...(wallWriting && walledFirstLineOptions(wallWriting, true)),
   });
   if (!emptyIfOnlyLabels || !wallWriting || line === "") return line;
   const labels = [wallWriting.withheldLabel(""), wallWriting.deletedLabel].filter(Boolean);
@@ -132,9 +124,7 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
         wallWriting && mind.title === ""
           ? mind.autoTitle !== ""
             ? firstLineOf(blocks, {
-                figureText: (element) => gatedFigureText(element, wallWriting),
-                withheldDocumentChip: (element) =>
-                  withheldChipText(element, wallWriting.gate, wallWriting),
+                ...walledFirstLineOptions(wallWriting),
               })
             : ""
           : mindName(mind);

@@ -14,6 +14,7 @@ import type { Core, Document, ExportMindOptions, RecordCiteResult } from "../../
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
 import {
+  ALL_SHARED_ID,
   ANSWER_BLOCK,
   CALCULATED_FIGURE_NODE,
   COMPARISON_TABLE_NODE,
@@ -106,6 +107,41 @@ function citationNode(
       quote,
       check,
       ...more,
+    },
+  };
+}
+
+function workbookTextFigure(document: Document, value: string): JSONContent {
+  const citation = { ...citationNode(document, "found", value).attrs };
+  return {
+    type: CALCULATED_FIGURE_NODE,
+    attrs: {
+      id: randomUUID(),
+      figure: {
+        label: "Clause",
+        formula: "",
+        inputs: [],
+        value,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: value,
+        show: { language: "en", as: null, decimals: null, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+        workbook: {
+          cell: { sheet: "Sheet", ref: "C4", label: "Clause", formula: "", value, input: null },
+          steps: [],
+          formulaCells: 0,
+          moreInputs: 0,
+          saved: value,
+          savedShown: value,
+          text: { value, citation },
+          changes: [],
+          kept: [],
+          engine: 1,
+        },
+      },
     },
   };
 }
@@ -471,6 +507,571 @@ async function setupFixture(
     wallSecret,
   };
 }
+
+test.each([
+  ["contradicted", false],
+  ["unsupported", false],
+  ["contradicted", true],
+  ["unsupported", true],
+] as const)(
+  "withholds a %s comment derived from a walled workbook text figure (row: %s)",
+  async (state, row) => {
+    const fx = await setupFixture("en");
+    const secret = "Confidential side-letter zebra";
+    const check = checkMark(
+      [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+      "walled-sentence",
+      state,
+      row ? "Clause." : `Clause ${secret}.`,
+      {
+        evidence: fx.openEvidence,
+        says: secret,
+        unsupported: {
+          reason: secret,
+          covered: secret,
+          uncovered: secret,
+          quoted: fx.openEvidence,
+        },
+        recordCites: [{ raw: secret, outcome: "not-found" }],
+      },
+    );
+    const open = checkMark(
+      [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+      "open-sentence",
+      "contradicted",
+      "Open sentence.",
+      { evidence: fx.openEvidence, says: "An open explanation remains." },
+    );
+    const figure: JSONContent = {
+      type: CALCULATED_FIGURE_NODE,
+      attrs: {
+        id: "walled-figure",
+        figure: {
+          label: "Clause",
+          formula: "",
+          inputs: [],
+          value: secret,
+          unit: { kind: "plain" },
+          approximate: false,
+          shown: secret,
+          show: { language: "en", as: null, decimals: null, scale: null },
+          literals: [],
+          engine: FORMULA_VERSION,
+          written: null,
+          workbook: {
+            cell: {
+              sheet: "Sheet",
+              ref: "C4",
+              label: "Clause",
+              formula: "",
+              value: secret,
+              input: null,
+            },
+            steps: [],
+            formulaCells: 0,
+            moreInputs: 0,
+            saved: secret,
+            savedShown: secret,
+            text: { value: secret, citation: fx.secretEvidence },
+            changes: [],
+            kept: [],
+            engine: 1,
+          },
+        },
+      },
+    };
+    const client = await connectToMind(fx.core, fx.mind.id);
+    const checked = row
+      ? {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    paragraph(
+                      text("Clause.", [check]),
+                      citationNode(fx.openDoc, "found", fx.openQuote),
+                    ),
+                  ],
+                },
+                { type: "tableCell", content: [paragraph(figure)] },
+              ],
+            },
+          ],
+        }
+      : paragraph(
+          text("Clause ", [check]),
+          figure,
+          text(".", [check]),
+          citationNode(fx.openDoc, "found", fx.openQuote),
+        );
+    writeMind(client, [checked, paragraph(text("Open sentence.", [open]))]);
+    if (row)
+      client.doc.getMap(MIND_SETTINGS_FIELD).set("verification", {
+        documentId: fx.openDoc.id,
+        documentName: fx.openDoc.name,
+        pages: {},
+        claims: null,
+        comments: true,
+      });
+    await client.settled();
+    await fx.wallSecret();
+    const word = await inspectDocx(fx.core, fx.mind.id, { commentFailedChecks: true });
+    expect(word.allText).not.toContain(secret);
+    expect(word.part("word/comments.xml")).toContain(
+      "Contradicted: An open explanation remains (“Open Report states Q3 gross margin was 18%.”, Open Report, p. 1)",
+    );
+    expect(word.part("word/comments.xml")).toContain(
+      state === "contradicted" ? "Contradicted" : "Unsupported",
+    );
+  },
+);
+
+test("withholds a checked workbook figure from a connected fix request", async () => {
+  const fx = await setupFixture("en", true);
+  const secret = "Confidential side-letter zebra";
+  const sentence = `Clause ${secret}.`;
+  const check = checkMark(
+    [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+    "walled-fix",
+    "contradicted",
+    sentence,
+    { evidence: fx.openEvidence, says: secret },
+  );
+  const figure: JSONContent = {
+    type: CALCULATED_FIGURE_NODE,
+    attrs: {
+      id: "walled-fix-figure",
+      figure: {
+        label: "Clause",
+        formula: "",
+        inputs: [],
+        value: secret,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: secret,
+        show: { language: "en", as: null, decimals: null, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+        workbook: {
+          cell: {
+            sheet: "Sheet",
+            ref: "C4",
+            label: "Clause",
+            formula: "",
+            value: secret,
+            input: null,
+          },
+          steps: [],
+          formulaCells: 0,
+          moreInputs: 0,
+          saved: secret,
+          savedShown: secret,
+          text: { value: secret, citation: fx.secretEvidence },
+          changes: [],
+          kept: [],
+          engine: 1,
+        },
+      },
+    },
+  };
+  const client = await connectToMind(fx.core, fx.mind.id);
+  writeMind(client, [paragraph(text("Clause ", [check]), figure, text(".", [check]))]);
+  await client.settled();
+  await fx.wallSecret();
+  const { pairing, launch } = await fx.core.connectAgent({
+    name: "Fixer",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  try {
+    await fx.core.askAgent({
+      pairingId: pairing.id,
+      mindId: fx.mind.id,
+      ask: {
+        kind: "fix",
+        sentences: [
+          { sentence, checkId: "walled-fix", verdict: "contradicted", quote: fx.openQuote },
+        ],
+      },
+    });
+    const request = resultText(await agent.callTool({ name: "read_request", arguments: {} }));
+    expect(request).not.toContain(secret);
+  } finally {
+    await agent.close();
+  }
+});
+
+describe("sentences in conversation requests", () => {
+  for (const item of ["figure", "chip", "citation"] as const) {
+    for (const kind of ["fix-one", "fix-all", "web-search", "update-citation"] as const) {
+      for (const when of ["before", "between", "granted"] as const) {
+        test(`${kind}: ${item}, ${when}`, async () => {
+          const firstStarted = Promise.withResolvers<void>();
+          const releaseFirst = Promise.withResolvers<void>();
+          const secondStarted = Promise.withResolvers<void>();
+          const prompts: string[] = [];
+          const runner: OwnAiRunner = {
+            installed: async () => true,
+            status: async () => ({ kind: "ready" }),
+            choosesModes: () => true,
+            purge: async () => true,
+            async run(request) {
+              prompts.push(request.prompt);
+              request.started?.();
+              if (prompts.length === 1) {
+                firstStarted.resolve();
+                await releaseFirst.promise;
+              } else secondStarted.resolve();
+              return { kind: "finished", reply: "Done." };
+            },
+          };
+          const fx = await setupFixture("en", true, runner);
+          const openFolder = await fx.core.createLibraryGroup({
+            name: "Open Work",
+            description: "",
+          });
+          await fx.core.moveToFolder({
+            mindIds: [fx.mind.id],
+            documentIds: [fx.secretDoc.id, fx.openDoc.id],
+            folderId: openFolder.id,
+          });
+          const value = "Private workbook phrase";
+          const sentence =
+            item === "figure"
+              ? `Before ${value} after.`
+              : item === "chip"
+                ? "Before \uFFFC after."
+                : "Before  after.";
+          const mark = checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "request-check",
+            "contradicted",
+            sentence,
+            { evidence: fx.openEvidence },
+          );
+          const inline =
+            item === "figure"
+              ? workbookTextFigure(fx.secretDoc, value)
+              : item === "chip"
+                ? {
+                    type: DOCUMENT_CHIP_NODE,
+                    attrs: { documentId: fx.secretDoc.id, name: fx.secretDoc.name },
+                  }
+                : citationNode(fx.secretDoc, "found", fx.secretQuote);
+          const client = await connectToMind(fx.core, fx.mind.id);
+          writeMind(client, [
+            paragraph(text("Before ", [mark]), inline, text(" after.", [mark])),
+            paragraph(text("Open sentence.")),
+          ]);
+          await client.settled();
+          const vault = when === "between" ? null : await fx.wallSecret();
+          if (when === "granted" && vault)
+            await fx.core.moveToFolder({
+              mindIds: [fx.mind.id],
+              documentIds: [fx.openDoc.id],
+              folderId: vault.id,
+            });
+          const { pairing } = await fx.core.connectAgent({
+            name: "Fixer",
+            client: "claude-code",
+            folderIds: when === "granted" && vault ? [vault.id] : [openFolder.id],
+            propose: true,
+          });
+          await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+          const asked = {
+            sentence,
+            checkId: "request-check",
+            verdict: "contradicted" as const,
+            quote: fx.openQuote,
+          };
+          const task =
+            kind === "fix-one" || kind === "fix-all"
+              ? {
+                  fixAsk: true as const,
+                  fix: {
+                    language: "en" as const,
+                    sentences:
+                      kind === "fix-all"
+                        ? [asked, { sentence: "Open sentence.", verdict: "not-found" as const }]
+                        : [asked],
+                  },
+                }
+              : {
+                  composed:
+                    kind === "web-search"
+                      ? { kind, sentence, language: "en" as const }
+                      : {
+                          kind,
+                          sentence,
+                          documentId: fx.openDoc.id,
+                          documentName: fx.openDoc.name,
+                          newQuote: fx.openQuote,
+                          language: "en" as const,
+                        },
+                };
+          const first = await fx.core.askInNote({
+            mindId: fx.mind.id,
+            pairingId: pairing.id,
+            words: "",
+            ...task,
+          });
+          expect(first.kind).toBe("started");
+          if (first.kind !== "started") return;
+          await firstStarted.promise;
+          const second = await fx.core.askInNote({
+            mindId: fx.mind.id,
+            pairingId: pairing.id,
+            conversationId: first.conversationId,
+            words: "",
+            ...task,
+          });
+          expect(second.kind).toBe("sent");
+          if (when === "between") await fx.wallSecret();
+          releaseFirst.resolve();
+          await secondStarted.promise;
+          const safe = prompts[1] ?? "";
+          if (when === "granted") {
+            expect(safe).toContain(sentence);
+            if (kind === "fix-one" || kind === "fix-all") expect(safe).toContain(fx.openQuote);
+          } else {
+            expect(safe).not.toContain(value);
+            expect(safe).not.toContain(fx.secretQuote);
+            expect(safe).not.toContain(fx.secretDoc.name);
+            expect(safe).toContain("Kept inside");
+          }
+        });
+      }
+    }
+  }
+});
+
+describe("sentences in linked-program requests", () => {
+  for (const item of ["figure", "chip", "citation"] as const) {
+    for (const kind of ["fix-one", "fix-all", "web-search", "update-citation"] as const) {
+      for (const when of ["before", "between", "granted"] as const) {
+        if (when === "between" && kind !== "fix-one" && kind !== "fix-all") continue;
+        test(`${kind}: ${item}, ${when}`, async () => {
+          const fx = await setupFixture("en", true);
+          const value = "Private workbook phrase";
+          const sentence =
+            item === "figure"
+              ? `Before ${value} after.`
+              : item === "chip"
+                ? "Before \uFFFC after."
+                : "Before  after.";
+          const mark = checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "linked-check",
+            "contradicted",
+            sentence,
+            { evidence: fx.openEvidence },
+          );
+          const inline =
+            item === "figure"
+              ? workbookTextFigure(fx.secretDoc, value)
+              : item === "chip"
+                ? {
+                    type: DOCUMENT_CHIP_NODE,
+                    attrs: { documentId: fx.secretDoc.id, name: fx.secretDoc.name },
+                  }
+                : citationNode(fx.secretDoc, "found", fx.secretQuote);
+          const client = await connectToMind(fx.core, fx.mind.id);
+          writeMind(client, [
+            paragraph(text("Before ", [mark]), inline, text(" after.", [mark])),
+            paragraph(text("Open sentence.")),
+          ]);
+          await client.settled();
+          const vault = when === "between" ? null : await fx.wallSecret();
+          if (when === "granted" && vault)
+            await fx.core.moveToFolder({
+              mindIds: [fx.mind.id],
+              documentIds: [fx.openDoc.id],
+              folderId: vault.id,
+            });
+          const { pairing, launch } = await fx.core.connectAgent({
+            name: "Fixer",
+            folderIds: when === "granted" && vault ? [vault.id] : [ALL_SHARED_ID],
+            propose: true,
+          });
+          const agent = await connectLegacyAgent(launch);
+          try {
+            const asked = {
+              sentence,
+              checkId: "linked-check",
+              verdict: "contradicted" as const,
+              quote: fx.openQuote,
+            };
+            const ask =
+              kind === "fix-one" || kind === "fix-all"
+                ? {
+                    kind: "fix" as const,
+                    sentences:
+                      kind === "fix-all"
+                        ? [asked, { sentence: "Open sentence.", verdict: "not-found" as const }]
+                        : [asked],
+                  }
+                : {
+                    kind: "question" as const,
+                    text: sentence,
+                    composed:
+                      kind === "web-search"
+                        ? { kind, sentence, language: "en" as const }
+                        : {
+                            kind,
+                            sentence,
+                            documentId: fx.openDoc.id,
+                            documentName: fx.openDoc.name,
+                            newQuote: fx.openQuote,
+                            language: "en" as const,
+                          },
+                  };
+            const result = await fx.core.askAgent({
+              pairingId: pairing.id,
+              mindId: fx.mind.id,
+              ask,
+              openChat: true,
+            });
+            if (when === "between") await fx.wallSecret();
+            const delivered =
+              kind === "fix-one" || kind === "fix-all"
+                ? resultText(await agent.callTool({ name: "read_request", arguments: {} }))
+                : result.kind === "copy"
+                  ? result.text
+                  : "";
+            if (when === "granted") {
+              expect(delivered).toContain(sentence);
+              if (kind === "fix-one" || kind === "fix-all")
+                expect(delivered).toContain(fx.openQuote);
+            } else {
+              expect(delivered).toContain("Kept inside");
+              expect(delivered).not.toContain(value);
+              expect(delivered).not.toContain(fx.secretQuote);
+              expect(delivered).not.toContain(fx.secretDoc.name);
+            }
+          } finally {
+            await agent.close();
+          }
+        });
+      }
+    }
+  }
+});
+
+test.each([false, true])(
+  "a Fix edited while waiting keeps the instruction but not a newly walled figure (quote: %s)",
+  async (withQuote) => {
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const prompts: string[] = [];
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      purge: async () => true,
+      async run(request) {
+        prompts.push(request.prompt);
+        request.started?.();
+        if (prompts.length === 1) {
+          firstStarted.resolve();
+          await releaseFirst.promise;
+        } else secondStarted.resolve();
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const fx = await setupFixture("en", true, runner);
+    const folder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+    await fx.core.moveToFolder({
+      mindIds: [fx.mind.id],
+      documentIds: [fx.secretDoc.id, fx.openDoc.id],
+      folderId: folder.id,
+    });
+    const secret = "Private workbook phrase";
+    const sentence = `Clause ${secret}.`;
+    const mark = checkMark(
+      [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+      "edited-fix",
+      "contradicted",
+      sentence,
+      { evidence: fx.openEvidence },
+    );
+    const client = await connectToMind(fx.core, fx.mind.id);
+    writeMind(client, [
+      paragraph(
+        text("Clause ", [mark]),
+        workbookTextFigure(fx.secretDoc, secret),
+        text(".", [mark]),
+      ),
+    ]);
+    await client.settled();
+    const { pairing } = await fx.core.connectAgent({
+      name: "Fixer",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+    const first = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      pairingId: pairing.id,
+      words: "First request.",
+    });
+    if (first.kind !== "started") throw new Error("Expected first request");
+    await firstStarted.promise;
+    const held = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      pairingId: pairing.id,
+      conversationId: first.conversationId,
+      words: "",
+      fixAsk: true,
+      fix: {
+        language: "en",
+        sentences: [
+          {
+            sentence,
+            checkId: "edited-fix",
+            verdict: "contradicted",
+            ...(withQuote && { quote: fx.openQuote }),
+          },
+        ],
+      },
+    });
+    if (held.kind !== "sent") throw new Error("Expected waiting Fix");
+    await fx.core.editHeldInNote({
+      conversationId: first.conversationId,
+      turnId: held.turnId,
+      clientId: "test",
+      edit: { kind: "open" },
+    });
+    await fx.core.editHeldInNote({
+      conversationId: first.conversationId,
+      turnId: held.turnId,
+      clientId: "test",
+      edit: {
+        kind: "save",
+        words: `Please shorten: ${sentence}${withQuote ? ` Evidence: ${fx.openQuote}` : ""}`,
+      },
+    });
+    await fx.wallSecret();
+    releaseFirst.resolve();
+    await Promise.race([
+      secondStarted.promise,
+      new Promise((resolve) => setTimeout(resolve, 5_000)),
+    ]);
+    if (prompts.length < 2)
+      throw new Error(JSON.stringify(await fx.core.noteConversation(first.conversationId)));
+    expect(prompts[1]).toContain("Please shorten:");
+    expect(prompts[1]).not.toContain(secret);
+    expect(prompts[1]).toContain("Kept inside");
+    if (withQuote) expect(prompts[1]).not.toContain(fx.openQuote);
+  },
+);
 
 describe.each(["en", "zh-CN"] as const)(
   "Word file and shared page wall gate (%s, #4059)",
@@ -1724,6 +2325,15 @@ describe.each(["en", "zh-CN"] as const)(
       expect(shared.html).toContain(keptInside);
       expect(shared.html).toContain(openCellText);
 
+      const schedule = await fx.core.saveFigureScheduleExport(fx.mind.id);
+      expect(schedule.status).toBe("saved");
+      if (schedule.status === "saved") {
+        const xml = [...unzip(await readFile(schedule.file.path)).values()]
+          .map((bytes) => bytes.toString("utf8"))
+          .join("\n");
+        expect(xml).not.toContain(secretCellText);
+      }
+
       const savedXlsx = await fx.core.saveComparisonExport({ mindId: fx.mind.id, tableId });
       expect(savedXlsx.status).toBe("saved");
       if (savedXlsx.status === "saved") {
@@ -2716,6 +3326,10 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
 
     const sOpen = "Gross margin reached 40% in Q3.";
     const sSecret = "Net debt was zero in Q3.";
+    const figureWords = "Private workbook phrase";
+    const sFigure = `Clause ${figureWords}.`;
+    const sChip = "Ownership \uFFFC is planned.";
+    const sCitation = "Operations continue.";
     const sTailOpen = "Operating cash flow was zero in Q3.";
     const padSentence = (index: number) =>
       `Filler sentence ${index} ${"padding words ".repeat(110)}end-${index}.`;
@@ -2747,6 +3361,63 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
         ]),
       ),
       ...fillerBlocks,
+      paragraph(
+        text("Clause ", [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-figure-tail",
+            "contradicted",
+            sFigure,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+        workbookTextFigure(fx.secretDoc, figureWords),
+        text(".", [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-figure-tail",
+            "contradicted",
+            sFigure,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+      ),
+      paragraph(
+        text("Ownership ", [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-chip-tail",
+            "contradicted",
+            sChip,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+        {
+          type: DOCUMENT_CHIP_NODE,
+          attrs: { documentId: fx.secretDoc.id, name: fx.secretDoc.name },
+        },
+        text(" is planned.", [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-chip-tail",
+            "contradicted",
+            sChip,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+      ),
+      paragraph(
+        text(sCitation, [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-citation-tail",
+            "contradicted",
+            sCitation,
+            { evidence: fx.openEvidence },
+          ),
+        ]),
+        citationNode(fx.secretDoc, "found", fx.secretQuote),
+      ),
       paragraph(
         text(sSecret, [
           checkMark(
@@ -2833,6 +3504,24 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
               checkId: `c-pad-${idx}`,
             })),
             {
+              sentence: sFigure,
+              verdict: "contradicted",
+              checkId: "c-figure-tail",
+              quote: fx.openQuote,
+            },
+            {
+              sentence: sChip,
+              verdict: "contradicted",
+              checkId: "c-chip-tail",
+              quote: fx.openQuote,
+            },
+            {
+              sentence: sCitation,
+              verdict: "contradicted",
+              checkId: "c-citation-tail",
+              quote: fx.openQuote,
+            },
+            {
               sentence: sSecret,
               verdict: "contradicted",
               checkId: "c-secret-app",
@@ -2876,6 +3565,11 @@ describe("delivery-time fix-quote gating and carried turn settlement (#4059)", (
       expect(combinedTail).toContain(sSecret);
       expect(combinedTail).not.toContain(fx.secretFigure);
       expect(combinedTail).not.toContain(fx.secretQuote);
+      expect(combinedTail).not.toContain(figureWords);
+      expect(combinedTail).toContain("Kept inside Private Folder");
+      expect(combinedTail.match(/Kept inside Private Folder/g)?.length ?? 0).toBeGreaterThanOrEqual(
+        3,
+      );
       expect(combinedTail).toContain(sTailOpen);
       expect(combinedTail).toContain(secondOpenQuote);
     } finally {
