@@ -240,8 +240,8 @@ describe("pictures and charts in a Note an outside agent writes (#3413)", () => 
     const { markdown } = structured<{ markdown: string }>(
       await agent.callTool({ name: "read_mind", arguments: { mindId: written.mindId } }),
     );
-    expect(markdown).toContain("![Orchard map](shown in the Note; its data is left out here)");
-    expect(markdown).toContain("![Drawn](shown in the Note; its data is left out here)");
+    expect(markdown).toContain("![Orchard map](picture-in-note)");
+    expect(markdown).toContain("![Drawn](picture-in-note)");
     expect(markdown).not.toContain("data:");
     expect(markdown).toMatch(
       /\| Pears \| 610 \[cite:[a-z0-9]+\]\[\^\d+\] \|\n\n```chart\n\{"kind":"bar","title":"Tonnes picked, 2026"\}\n```\n/,
@@ -458,7 +458,7 @@ describe("pictures and charts in a Note an outside agent writes (#3413)", () => 
       await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId, named: true } }),
     );
     expect(markdown).toContain(
-      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n¶3 (table, 3 rows)\n| ¶4 Fruit | ¶5 2026 (tonnes) |\n| --- | --- |\n",
+      "\n\n¶2 ![Map](picture-in-note)\n\n¶3 (table, 3 rows)\n| ¶4 Fruit | ¶5 2026 (tonnes) |\n| --- | --- |\n",
     );
     expect(markdown).toContain("| ¶8 Pears | ¶9 610 [cite:");
     expect(markdown).toMatch(
@@ -648,9 +648,7 @@ describe("an agent replaces or removes a picture or chart by its name (#3429)", 
     const read = structured<{ version: string; markdown: string }>(
       await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId, named: true } }),
     );
-    expect(read.markdown).toContain(
-      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n",
-    );
+    expect(read.markdown).toContain("\n\n¶2 ![Map](picture-in-note)\n\n");
     const cell = /(¶\d+) 710 (\[cite:[^\]]+\])/.exec(read.markdown);
     const chart = /(¶\d+) ```chart\n/.exec(read.markdown)?.[1];
     expect(chart).toBe("¶10");
@@ -759,9 +757,9 @@ describe("an agent replaces or removes a picture or chart by its name (#3429)", 
     expect(read.markdown.split("\n\n")).toEqual([
       "¶0 # Field notes",
       "¶1 The old map of the orchard.",
-      "¶2 ![Old map](shown in the Note; its data is left out here)",
+      "¶2 ![Old map](picture-in-note)",
       "¶3 The packhouse.",
-      "¶4 ![Packhouse](shown in the Note; its data is left out here)",
+      "¶4 ![Packhouse](picture-in-note)",
     ]);
     const proposed = structured<{ status: string; waiting: number; markdown: string }>(
       await agent.callTool({
@@ -937,14 +935,14 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
 
     const whole = await read();
     expect(whole).toContain(
-      "![Orchard map](shown in the Note; its data is left out here)\n\n| Fruit | Picked in 2026 (tonnes) |",
+      "![Orchard map](picture-in-note)\n\n| Fruit | Picked in 2026 (tonnes) |",
     );
     expect(whole).toMatch(/\| Pears \| 610 \[cite:[a-z0-9]+\]\[\^\d+\] \|\n\n```chart\n/);
     expect(whole).toContain(`${FENCE}\n`);
     expect(whole.match(/\| Apples \|/g)).toHaveLength(1);
     expect(whole).not.toContain("data:");
     const named = await read(true);
-    expect(named).toContain("¶2 ![Orchard map](shown in the Note; its data is left out here)\n\n");
+    expect(named).toContain("¶2 ![Orchard map](picture-in-note)\n\n");
     expect(named).toMatch(/¶\d+ ```chart\n\{"kind":"bar","title":"Tonnes picked, 2026"\}\n```/);
 
     // With its table gone, the chart's values are nowhere else in the Note: they come with it.

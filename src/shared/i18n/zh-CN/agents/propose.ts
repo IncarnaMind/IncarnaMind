@@ -18,6 +18,9 @@ export const messages = {
     "IncarnaMind 找不到上一处修改结束的段落：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddWaiting":
     "你在这篇笔记上的上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.chartKeptInside": "{name} 无法在此修改。",
+  "agents.propose.chartOwnFigures":
+    "{name} 是自带数据的图表，无法直接改写。如需修改其中的数字，可移除 {name}（remove: true），再在 {name}+ 添加数据表格并紧接新图表，或直接告知用户。",
   "agents.propose.citationClosest":
     "未添加：{typed} 不是此处给出的引用标识。最接近的是：{closest}。请换上正确的那一个，无需再次搜索。",
   "agents.propose.citationClosestItem": "{cite}（“{quote}”，“{document}”）",

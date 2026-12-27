@@ -1200,7 +1200,7 @@ export function tableLayout(rows: readonly (readonly TableCell[])[]): {
   return { rows: laidOut, columns };
 }
 
-function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
+export function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
   const chart = readChart(element.getAttributes() as Record<string, unknown>);
   const drawn = chosenSeries(chart);
   const cell = (text: string, header: boolean, align: TableAlign): TableCell => ({
@@ -1212,16 +1212,18 @@ function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
       { kind: "paragraph", content: text ? [{ kind: "text", text, marks: NO_MARKS }] : [] },
     ],
   });
-  const table: TableCell[][] = [
-    [
-      cell(chart.data.labelHeading, true, null),
-      ...drawn.map((series) => cell(chart.data.series[series] ?? "", true, "right")),
-    ],
-    ...chart.data.rows.map((row) => [
-      cell(row.label, false, null),
-      ...drawn.map((series) => cell(row.values[series]?.shown ?? "", false, "right")),
-    ]),
-  ];
+  const table: TableCell[][] = chart.data.rows.length
+    ? [
+        [
+          cell(chart.data.labelHeading, true, null),
+          ...drawn.map((series) => cell(chart.data.series[series] ?? "", true, "right")),
+        ],
+        ...chart.data.rows.map((row) => [
+          cell(row.label, false, null),
+          ...drawn.map((series) => cell(row.values[series]?.shown ?? "", false, "right")),
+        ]),
+      ]
+    : [];
   const counted = chartSources(chart);
   const { uncited, calculated } = counted;
   const sources: Inline[] = everyPlace(counted).map(({ citation }) => {
@@ -1236,7 +1238,7 @@ function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
   return tableInMind(element, chart.source) ? { ...read, ofTable: true } : read;
 }
 
-function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): boolean {
+export function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): boolean {
   if (source.kind !== "table" || source.blockId === null) return false;
   let top: Y.XmlElement = element;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
@@ -1251,7 +1253,7 @@ function tableInMind(element: Y.XmlElement, source: ChartAttributes["source"]): 
   return !found.next().done;
 }
 
-function readImage(element: Y.XmlElement): Image {
+export function readImage(element: Y.XmlElement): Image {
   const size = (name: string) => {
     const value: unknown = element.getAttribute(name);
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;

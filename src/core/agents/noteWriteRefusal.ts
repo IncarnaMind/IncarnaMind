@@ -29,6 +29,8 @@ const changeProblemOf: Partial<Record<ChangeRefused["key"], NoteWriteProblem>> =
   "agents.propose.missingNumber": "figure",
   "agents.propose.visualAdded": "visual",
   "agents.propose.visualKept": "visual",
+  "agents.propose.chartOwnFigures": "visual",
+  "agents.propose.chartKeptInside": "visual",
   "agents.propose.figureHandle": "figure",
   "agents.propose.figureWords": "figure",
   "agents.propose.figureShown": "figure",
