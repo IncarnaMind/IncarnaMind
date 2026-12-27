@@ -260,6 +260,7 @@ export const TranscriptTurn = memo(function TranscriptTurn({
               >
                 {joinsUnspaced((paragraph.at(-1) as PartRow).part.text, saying.text) ? "" : " "}
                 {saying.text}
+                <span key={saying.text} aria-hidden="true" className="transcript-ellipsis" />
               </span>
             )}
           </p>

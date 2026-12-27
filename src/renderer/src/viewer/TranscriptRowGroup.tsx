@@ -126,13 +126,17 @@ export const TranscriptRowGroup = memo(function TranscriptRowGroup({
           </li>
         ),
       )}
-      {ownTurns.map((partial) => (
+      {ownTurns.map((partial, index) => (
         <li
           key={`p${partial.startMs}:${partial.speaker ?? ""}`}
           data-testid="transcript-partial"
           data-quote-skip=""
           aria-live="polite"
-          className="transcript-turn transcript-turn--partial"
+          className={
+            index < ownTurns.length - 1
+              ? "transcript-turn transcript-turn--partial transcript-turn--partial-above"
+              : "transcript-turn transcript-turn--partial"
+          }
         >
           <span className="transcript-time">{clockTime(partial.startMs)}</span>
           <div className="min-w-0">
@@ -141,7 +145,11 @@ export const TranscriptRowGroup = memo(function TranscriptRowGroup({
                 {speakerName(partial.speaker, t)}
               </p>
             )}
-            <p className="transcript-text">{partial.text}</p>
+            <p className="transcript-text">
+              {partial.text}
+              {/* Fresh trailing marker per update so Chromium does not count the moving ::after ellipsis as a layout shift (#5269). */}
+              <span key={partial.text} aria-hidden="true" className="transcript-ellipsis" />
+            </p>
           </div>
         </li>
       ))}

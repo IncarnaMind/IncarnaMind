@@ -142,3 +142,100 @@ test("live Transcript style and layout per arriving line stays O(1) from 100 to 
     await live.close();
   }
 });
+
+test("200-line contained Transcript: Select all and copy keeps every line in order, Find jumps far off screen and marks it, and scrolling up holds position while lines arrive", async () => {
+  test.setTimeout(180_000);
+  const live = await openLiveTranscript(220);
+  try {
+    const { window, sheet } = live;
+    await live.growTo(200);
+    const scroller = sheet.getByTestId("viewer-transcript");
+    const lines = sheet.getByTestId("transcript-line");
+    await expect(lines).toHaveCount(200);
+    await expect(sheet.locator("[data-turn-group]")).toHaveCount(4);
+
+    // 1. Scroll up from the end by wheel and confirm arriving lines leave the view where the User is.
+    const box = await scroller.boundingBox();
+    if (!box) throw new Error("Transcript scroller has no box.");
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await window.mouse.wheel(0, -600);
+    const follow = sheet.getByTestId("transcript-follow");
+    await expect(follow).toBeVisible();
+    const stayedAt = await scroller.evaluate((el) => el.scrollTop);
+    expect(stayedAt).toBeGreaterThan(0);
+    for (let i = 0; i < 3; i++) await live.arrive();
+    await expect(lines).toHaveCount(203);
+    await window.evaluate(
+      () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+    );
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(stayedAt);
+    await expect(follow).toBeVisible();
+
+    // Jump back to the end, then test Find far off screen at the top and back near the bottom.
+    await pointAndClick(window, follow);
+    await expect(follow).toBeHidden();
+
+    // 2. Find jumps to turn 1 (far off screen in group 0) and marks it inside the visible viewport.
+    await pointAndClick(window, sheet.getByTestId("meeting-sheet-find"));
+    const findBar = sheet.getByTestId("transcript-find-bar");
+    const findInput = findBar.getByTestId("transcript-find-field");
+    await findInput.fill("Speaker one turn 1 discussing");
+    await expect(findBar.getByTestId("transcript-find-count")).toContainText("1 of 1");
+    await expect(sheet.locator('[data-find-current="true"]')).toHaveCount(1);
+    await expect
+      .poll(() =>
+        window.evaluate(() => globalThis.CSS?.highlights?.get("viewer-find-current")?.size ?? 0),
+      )
+      .toBe(1);
+    const hitTopVisible = await scroller.evaluate((el) => {
+      const hit = el.querySelector<HTMLElement>('[data-find-current="true"]');
+      if (!hit) return false;
+      const view = el.getBoundingClientRect();
+      const rect = hit.getBoundingClientRect();
+      return rect.height > 0 && rect.top >= view.top - 2 && rect.bottom <= view.bottom + 2;
+    });
+    expect(hitTopVisible).toBe(true);
+
+    // Find jumps back to a far off-screen hit near the bottom (turn 100 of speaker two -> line ~200).
+    await findInput.fill("Speaker two turn 100 confirming");
+    await expect(findBar.getByTestId("transcript-find-count")).toContainText("1 of 1");
+    await expect(sheet.locator('[data-find-current="true"]')).toHaveCount(1);
+    const hitBottomVisible = await scroller.evaluate((el) => {
+      const hit = el.querySelector<HTMLElement>('[data-find-current="true"]');
+      if (!hit) return false;
+      const view = el.getBoundingClientRect();
+      const rect = hit.getBoundingClientRect();
+      return rect.height > 0 && rect.top >= view.top - 2 && rect.bottom <= view.bottom + 2;
+    });
+    expect(hitBottomVisible).toBe(true);
+    await window.keyboard.press("Escape");
+
+    // 3. Select all and copy in the 200+ line Transcript gives every line in order.
+    const expected = await lines.evaluateAll((els) =>
+      els.map((el) => (el.textContent ?? "").trim()),
+    );
+    expect(expected).toHaveLength(203);
+    await lines.last().focus();
+    await window.keyboard.press("ControlOrMeta+a");
+    await window.keyboard.press("ControlOrMeta+c");
+    const selectedText = await window.evaluate(() => globalThis.getSelection()?.toString() ?? "");
+    const clipboardText = await live.app.evaluate(({ clipboard }) => clipboard.readText());
+    for (const [label, text] of [
+      ["selection", selectedText],
+      ["clipboard", clipboardText],
+    ] as const) {
+      let cursor = 0;
+      for (let i = 0; i < expected.length; i++) {
+        const needle = expected[i] as string;
+        const found = text.indexOf(needle, cursor);
+        expect(
+          found,
+          `${label} missing or out-of-order line ${i + 1}: ${needle}`,
+        ).toBeGreaterThanOrEqual(cursor);
+        cursor = found + needle.length;
+      }
+    }
+  } finally {
+    await live.close();
+  }
+});
