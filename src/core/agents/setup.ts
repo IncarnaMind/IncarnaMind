@@ -399,6 +399,7 @@ export function createAgentSetup(options: AgentSetupOptions) {
       const original = file.backup ? await readText(backupPathOf(path)) : null;
       const after = changed(file, before, null, original !== null && !holdsMcpServers(original));
       if (madeForIt && isEmptySettings(file.format, after)) {
+        if ((await readText(path)) !== before) continue;
         await unlink(path);
         return;
       }
@@ -580,6 +581,7 @@ export function createAgentSetup(options: AgentSetupOptions) {
       const original = file.backup ? await readText(backupPathOf(path)) : null;
       const after = changed(file, text, null, original !== null && !holdsMcpServers(original));
       if (madeForIt && isEmptySettings(file.format, after)) {
+        if ((await readText(path)) !== text) continue;
         await unlink(path);
         return true;
       }

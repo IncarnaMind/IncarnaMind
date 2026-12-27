@@ -3,6 +3,13 @@ import { agentsToAsk, askOnPill } from "../askYourAi";
 import { selectionForEdit } from "../editor/editSelection";
 import { requestEditField } from "../editor/selectionCommands";
 import { requestEdit } from "../editWithAi";
+import {
+  assistantTabOf,
+  currentTabOf,
+  documentsOnScreenOf,
+  groupsMerged,
+  sameTabItem,
+} from "../layoutSlice";
 import { focusNoteAsk, noteAskShownNow } from "../ownAiInNote";
 import { askablePendingNow, noteConnectOf, ownAiPillNow, readAskedOnNow } from "../ownAiPanel";
 import { useAppStore } from "../store";
@@ -13,22 +20,50 @@ const store = () => useAppStore.getState();
 
 /** ⌘J asks the User's own AI (`ownAiAsk`), waits if its list is still loading, or leads to connecting one. */
 function askOrConnect(): void {
+  cancelWaitingAsk?.();
   (ownAiAsk() ?? pendingAsk() ?? noAiConnect())?.();
 }
 
-let waitingAsk: Promise<void> | null = null;
+let cancelWaitingAsk: (() => void) | null = null;
 
 function pendingAsk(): (() => void) | null {
   if (!askablePendingNow()) return null;
   return () => {
-    if (waitingAsk) return;
-    waitingAsk = readAskedOnNow()
+    const { layout, settingsOpen } = store();
+    const tab = currentTabOf(layout);
+    const askedTab = assistantTabOf(layout, groupsMerged());
+    const documents = documentsOnScreenOf(layout, groupsMerged()).join("\0");
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+      unsubscribe();
+      if (cancelWaitingAsk === cancel) cancelWaitingAsk = null;
+    };
+    const stillHere = () => {
+      const state = store();
+      const current = currentTabOf(state.layout);
+      const asked = assistantTabOf(state.layout, groupsMerged());
+      return (
+        state.settingsOpen === settingsOpen &&
+        state.layout?.focusedGroupId === layout?.focusedGroupId &&
+        current?.id === tab?.id &&
+        sameTabItem(current?.item ?? null, tab?.item ?? null) &&
+        asked?.id === askedTab?.id &&
+        sameTabItem(asked?.item ?? null, askedTab?.item ?? null) &&
+        documentsOnScreenOf(state.layout, groupsMerged()).join("\0") === documents
+      );
+    };
+    const unsubscribe = useAppStore.subscribe(() => {
+      if (!stillHere()) cancel();
+    });
+    cancelWaitingAsk = cancel;
+    void readAskedOnNow()
       .then(() => {
+        if (cancelled || !stillHere()) return;
+        cancel();
         (ownAiAsk() ?? noAiConnect())?.();
       })
-      .finally(() => {
-        waitingAsk = null;
-      });
+      .finally(cancel);
   };
 }
 

@@ -26,6 +26,7 @@ import {
   proposalRequestOf,
   resolveProposals,
 } from "../../src/shared/proposals";
+import { withProposalUndo } from "../../src/shared/proposalUndo";
 import { optionsWith } from "./agentChanges";
 import { createTempDataFolder, startCore } from "./core";
 import { acceptedParagraphs, unzip } from "./docx";
@@ -264,10 +265,12 @@ export class WordWalk {
   }
 
   private listen() {
-    this.undo = new Y.UndoManager(this.client.blocks, {
-      trackedOrigins: new Set([null, "editor"]),
-      captureTimeout: 0,
-    });
+    this.undo = withProposalUndo(
+      new Y.UndoManager(this.client.blocks, {
+        trackedOrigins: new Set([null, "editor"]),
+        captureTimeout: 0,
+      }),
+    );
   }
 
   async open() {

@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { withProposalUndo } from "../../shared/proposalUndo";
 
 function hasContent(node: Y.XmlElement | Y.XmlText): boolean {
   if (node instanceof Y.XmlText) return node.length > 0;
@@ -117,15 +118,17 @@ export function noteUndoManager(
 ): Y.UndoManager {
   let steps: Y.UndoManager["undoStack"] = [];
   let protectedCells = new Set<Y.XmlElement>();
-  const manager = new Y.UndoManager(scope, {
-    ...options,
-    deleteFilter: (item) =>
-      undoMayDelete(
-        item,
-        protectedCells,
-        steps.findLast((step) => Y.isDeleted(step.insertions, item.id)),
-      ),
-  });
+  const manager = withProposalUndo(
+    new Y.UndoManager(scope, {
+      ...options,
+      deleteFilter: (item) =>
+        undoMayDelete(
+          item,
+          protectedCells,
+          steps.findLast((step) => Y.isDeleted(step.insertions, item.id)),
+        ),
+    }),
+  );
   const undo = manager.undo.bind(manager);
   const redo = manager.redo.bind(manager);
   manager.undo = () => {
