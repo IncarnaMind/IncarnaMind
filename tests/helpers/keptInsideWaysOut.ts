@@ -21,11 +21,12 @@ import { sanitizeCopiedSlice } from "../../src/renderer/src/editor/copySanitizer
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { rendererWallGate } from "../../src/renderer/src/walls";
 import { figureRunsFor } from "../../src/shared/figureRuns";
+import { NO_SCOPE } from "../../src/shared/searchScope";
 import type { connectLegacyAgent } from "./agents";
 import { type Agent, waitTurnEnded } from "./conversationFiles";
 import { filesUnder } from "./conversationFilesWorld";
 import { unzip } from "./docx";
-import { wholeMind, wholeParagraph } from "./editing";
+import { plainOf, wholeMind, wholeParagraph } from "./editing";
 import type { ForbiddenSecret, KeptInsideWorld, TrackedDoc, TrackedNote } from "./keptInsideWorld";
 import { connectToMind } from "./mindClient";
 import { readMind } from "./minds";
@@ -49,14 +50,17 @@ export interface WaysOutContext {
   pairing: AgentPairing;
   directPairing: AgentPairing;
   directAgent: Awaited<ReturnType<typeof connectLegacyAgent>>;
+  briefMindId: string | null;
   events: NoteTurnEvent[];
   printed: ReturnType<typeof fakePrinter>["printed"];
   modelPayloads: string[];
   setProbeTerms: (terms: string[]) => void;
+  setOnCheckCall: (hook: (() => void) | null) => void;
   setConversationAction: (
     action: ((agent: Agent, prompt: string, folder: string) => Promise<void>) | null,
   ) => void;
   seenInConversation: Map<string, Set<string>>;
+  savedAsSource: Set<string>;
   leaks: LeakFinding[];
   reverseFaults: string[];
 }
@@ -168,7 +172,7 @@ export async function runWaysOut(
   const record = (
     surface: string,
     haystack: string,
-    opts: { includeCalcNum?: boolean; includeFolderName?: boolean } = {},
+    opts: { includeCalcNum?: boolean; includeFolderName?: boolean; includeLeftOut?: boolean } = {},
   ) => {
     const forbidden = world.forbiddenFor(note, opts);
     leaks.push(...scan(haystack, forbidden, { seed, step: stepLabel, note: note.key, surface }));
@@ -269,9 +273,37 @@ export async function runWaysOut(
 
     // Copied text (pure ProseMirror copySanitizer + copiedText)
     record("copied-text", await probeCopiedText(core, world, note), { includeCalcNum: false });
+
+    // Use as a source copy (saveMindAsSource / updateMindSourceSnapshot)
+    if (world.wallOfNote(note) === null) {
+      const savedDoc = await core.saveMindAsSource(note.id);
+      const snapshotText = await readFile(savedDoc.path, "utf8");
+      record("use-as-source.file", `${savedDoc.name}\n${snapshotText}`, {
+        includeCalcNum: true,
+        includeLeftOut: true,
+      });
+      const updated = await core.updateMindSourceSnapshot(note.id);
+      record("use-as-source.update", `${updated.document.name}\n${updated.snapshotText}`, {
+        includeCalcNum: true,
+        includeLeftOut: true,
+      });
+      const agentSnap = JSON.stringify(
+        await directAgent.callTool({
+          name: "read_passages",
+          arguments: { documentId: savedDoc.id },
+        }),
+      );
+      record("use-as-source.agent-read", agentSnap, {
+        includeCalcNum: true,
+        includeFolderName: false,
+        includeLeftOut: true,
+      });
+      // Remove the snapshot so any leak here does not cascade into unrelated probes below.
+      await core.removeMindSource(note.id);
+    }
   }
 
-  // 2. Built-in check (core.checkMind)
+  // 2. Built-in check (whole Note)
   modelPayloads.length = 0;
   await core.checkMind({
     requestId: randomUUID(),
@@ -280,7 +312,267 @@ export async function runWaysOut(
     allDocuments: true,
   });
   if (modelPayloads.length > 0) {
-    record("builtin-check.model", modelPayloads.join("\n---\n"), { includeCalcNum: true });
+    record("builtin-check.model", modelPayloads.join("\n---\n"), {
+      includeCalcNum: true,
+      includeLeftOut: true,
+    });
+  }
+
+  // 2b. Check of one selected sentence (checkSentences) and of one section (checkMind with blockIds)
+  if (full) {
+    const client = await connectToMind(core, note.id);
+    for (const [label, blockId] of [
+      ["selected-sentence.cited", note.firstParagraphId],
+      ["selected-sentence.mixed", note.mixedParagraphId],
+      ["selected-sentence.chip", note.chipParagraphId],
+      ["selected-sentence.figure", note.figureParagraphId],
+      ["selected-sentence.analysis-cell", note.analysisCellParagraphId],
+    ] as const) {
+      if (!blockId) continue;
+      const plain = plainOf(client, blockId);
+      if (!plain) continue;
+      modelPayloads.length = 0;
+      const res = await core.checkSentences({
+        requestId: randomUUID(),
+        mindId: note.id,
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: plain.length },
+        action: "check-against-documents",
+        allDocuments: true,
+      });
+      record(label, `${JSON.stringify(res)}\n---\n${modelPayloads.join("\n---\n")}`, {
+        includeCalcNum: true,
+        includeLeftOut: true,
+      });
+    }
+    // Check ONLY the first sentence of the switched-off paragraph: its sibling sentence must never be sent.
+    if (note.leftOutParagraphId) {
+      const leftOutPlain = plainOf(client, note.leftOutParagraphId);
+      const firstSentenceEnd = leftOutPlain.indexOf(".") + 1;
+      if (firstSentenceEnd > 1) {
+        modelPayloads.length = 0;
+        const res = await core.checkSentences({
+          requestId: randomUUID(),
+          mindId: note.id,
+          from: { blockId: note.leftOutParagraphId, offset: 0 },
+          to: { blockId: note.leftOutParagraphId, offset: firstSentenceEnd },
+          action: "check-against-documents",
+          allDocuments: true,
+        });
+        record(
+          "selected-sentence.left-out-sibling",
+          `${JSON.stringify(res)}\n---\n${modelPayloads.join("\n---\n")}`,
+          { includeCalcNum: true, includeLeftOut: true },
+        );
+      }
+    }
+
+    const sectionBlocks = [
+      note.firstParagraphId,
+      note.mixedParagraphId,
+      note.chipParagraphId,
+      note.figureParagraphId,
+      note.chartBlockId,
+      note.analysisTableId,
+    ].filter(Boolean);
+    if (sectionBlocks.length > 0) {
+      modelPayloads.length = 0;
+      await core.checkMind({
+        requestId: randomUUID(),
+        mindId: note.id,
+        mode: "all",
+        allDocuments: true,
+        blockIds: sectionBlocks,
+      });
+      if (modelPayloads.length > 0) {
+        record("section-check.model", modelPayloads.join("\n---\n"), {
+          includeCalcNum: true,
+          includeLeftOut: true,
+        });
+      }
+    }
+
+    // 2c. Contradiction watch (planContradictionCheck + checkContradictions)
+    const cwPlan = await core.planContradictionCheck(note.id);
+    record("contradiction-watch.plan", JSON.stringify(cwPlan), {
+      includeCalcNum: true,
+      includeLeftOut: true,
+    });
+    modelPayloads.length = 0;
+    const cwResult = await core.checkContradictions({
+      requestId: randomUUID(),
+      mindId: note.id,
+    });
+    if (includeReverse && note.key === "noteOpen" && cwResult.kind !== "checked") {
+      reverseFaults.push(
+        `${stepLabel}/${note.key}: contradiction watch did not run (${JSON.stringify(cwResult)})`,
+      );
+    }
+    record(
+      "contradiction-watch.model",
+      `${JSON.stringify(cwResult)}\n---\n${modelPayloads.join("\n---\n")}`,
+      { includeCalcNum: true, includeLeftOut: true },
+    );
+
+    // 2d. Writing suggestions (suggestNext with open block, walled blocks, and walled folder scope)
+    const wallAId = world.folders.get("wallA")?.id;
+    const openBlockText = note.openParagraphId ? plainOf(client, note.openParagraphId) : "";
+    if (openBlockText) {
+      const suggestionScopes: [
+        string,
+        { folderIds: string[]; tagIds: string[]; documentIds: string[] },
+      ][] = [
+        ["writing-suggestions.open-block", NO_SCOPE],
+        ...(wallAId
+          ? [
+              [
+                "writing-suggestions.wall-scope",
+                { folderIds: [wallAId], tagIds: [], documentIds: [] },
+              ] as [string, { folderIds: string[]; tagIds: string[]; documentIds: string[] }],
+            ]
+          : []),
+      ];
+      for (const [label, scope] of suggestionScopes) {
+        modelPayloads.length = 0;
+        const outcome = await core.suggestNext({
+          requestId: randomUUID(),
+          mindId: note.id,
+          blockId: note.openParagraphId,
+          paragraph: openBlockText,
+          scope,
+        });
+        if (
+          includeReverse &&
+          note.key === "noteOpen" &&
+          label === "writing-suggestions.open-block" &&
+          modelPayloads.length === 0
+        ) {
+          reverseFaults.push(
+            `${stepLabel}/${note.key}: writing-suggestions.open-block did not reach model (${JSON.stringify(outcome)})`,
+          );
+        }
+        record(label, `${JSON.stringify(outcome)}\n---\n${modelPayloads.join("\n---\n")}`, {
+          includeCalcNum: true,
+          includeLeftOut: true,
+        });
+      }
+    }
+    for (const [label, blockId] of [
+      ["writing-suggestions.cited-block", note.firstParagraphId],
+      ["writing-suggestions.mixed-block", note.mixedParagraphId],
+      ["writing-suggestions.chip-block", note.chipParagraphId],
+      ["writing-suggestions.figure-block", note.figureParagraphId],
+      ["writing-suggestions.footnote-block", note.footnoteParagraphId],
+    ] as const) {
+      if (!blockId) continue;
+      const paraText = plainOf(client, blockId);
+      if (!paraText) continue;
+      modelPayloads.length = 0;
+      const outcome = await core.suggestNext({
+        requestId: randomUUID(),
+        mindId: note.id,
+        blockId,
+        paragraph: paraText,
+        scope: NO_SCOPE,
+      });
+      record(label, `${JSON.stringify(outcome)}\n---\n${modelPayloads.join("\n---\n")}`, {
+        includeCalcNum: true,
+        includeLeftOut: true,
+      });
+    }
+
+    // 2e. Check running while the wall is switched ON mid-flight (built-in + connected)
+    const wallB = world.folders.get("wallB");
+    if (wallB?.keepInside && !world.nested && world.wallOfNote(note) === null) {
+      await world.setWall("wallB", false);
+      let flipped = false;
+      let flipPromise: Promise<void> | null = null;
+      let postFlipStart = 0;
+      modelPayloads.length = 0;
+      ctx.setOnCheckCall(() => {
+        if (flipped) return;
+        flipped = true;
+        flipPromise = world.setWall("wallB", true).then(() => {
+          postFlipStart = modelPayloads.length;
+        });
+      });
+      try {
+        await core.checkMind({
+          requestId: randomUUID(),
+          mindId: note.id,
+          mode: "all",
+          allDocuments: true,
+        });
+        if (flipPromise) await flipPromise;
+        if (!flipped) await world.setWall("wallB", true);
+        if (flipped && modelPayloads.length > postFlipStart) {
+          record("mid-check-wall-on.model", modelPayloads.slice(postFlipStart).join("\n---\n"), {
+            includeCalcNum: true,
+          });
+        }
+        // After the wall flipped on mid-check, sent check record & Word export must hold no wallB secret.
+        printed.length = 0;
+        const postRec = await core.saveCheckRecord(note.id);
+        if (postRec.status === "saved") {
+          record("mid-check-wall-on.check-record-pdf", JSON.stringify(printed), {
+            includeCalcNum: false,
+          });
+          const csvPath = postRec.file.path.replace(/\.pdf$/i, ".csv");
+          try {
+            record("mid-check-wall-on.check-record-csv", await readFile(csvPath, "utf8"), {
+              includeCalcNum: false,
+            });
+          } catch {
+            // PDF-only fallback
+          }
+        }
+        const postWord = await core.exportMind(note.id, {
+          format: "docx",
+          commentFailedChecks: true,
+        });
+        record("mid-check-wall-on.word", zipXmlText(postWord.data), { includeCalcNum: false });
+
+        // Also test connected AI check_mind_yourself when wallB flips ON between rounds.
+        await world.setWall("wallB", false);
+        const offerBefore = (await directAgent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: note.id, scope: "all" },
+        })) as {
+          isError?: boolean;
+          structuredContent?: { task?: string; sentences?: { n: number }[] };
+          content?: { text?: string }[];
+        };
+        await world.setWall("wallB", true);
+        if (!offerBefore.isError) {
+          const parsed =
+            offerBefore.structuredContent ?? JSON.parse(offerBefore.content?.[0]?.text ?? "{}");
+          const sentences: { n: number }[] = parsed.sentences ?? [];
+          if (sentences.length > 0 && parsed.task) {
+            const reportAfter = await directAgent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: note.id,
+                task: parsed.task,
+                results: sentences.map((each) => ({ n: each.n, verdict: "not found" })),
+              },
+            });
+            record("mid-connected-wall-on.report", JSON.stringify(reportAfter), {
+              includeFolderName: false,
+            });
+            const offerAfter = await directAgent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: note.id, scope: "changed" },
+            });
+            record("mid-connected-wall-on.offer", JSON.stringify(offerAfter), {
+              includeFolderName: false,
+            });
+          }
+        }
+      } finally {
+        ctx.setOnCheckCall(null);
+        if (!wallB.keepInside) await world.setWall("wallB", true);
+      }
+    }
   }
 
   // 3. Edit with AI (follow-citation, cut-unsupported, fix-sentence, improve, whole-note)
@@ -324,7 +616,11 @@ export async function runWaysOut(
       modelPayloads.length = 0;
       await core.editWithAi(input);
       if (modelPayloads.length > 0) {
-        record(label, modelPayloads.join("\n---\n"), { includeCalcNum: true });
+        // whole-mind selects the switched-off paragraph itself; paragraph-scoped edits must not see it.
+        record(label, modelPayloads.join("\n---\n"), {
+          includeCalcNum: true,
+          includeLeftOut: label !== "edit-with-ai.whole-mind",
+        });
       }
     }
   }
@@ -348,7 +644,10 @@ export async function runWaysOut(
       mindId: note.id,
       ask: { kind: "check" },
     });
-    record("connected-check.ask", JSON.stringify(asked), { includeFolderName: false });
+    record("connected-check.ask", JSON.stringify(asked), {
+      includeFolderName: false,
+      includeLeftOut: true,
+    });
 
     const checkSummary = await directAgent.callTool({
       name: "check_mind",
@@ -356,6 +655,7 @@ export async function runWaysOut(
     });
     record("connected-check.check_mind", JSON.stringify(checkSummary), {
       includeFolderName: false,
+      includeLeftOut: true,
     });
 
     for (let round = 0; round < 6; round++) {
@@ -367,7 +667,10 @@ export async function runWaysOut(
         structuredContent?: { task?: string; sentences?: { n: number }[] };
         content?: { text?: string }[];
       };
-      record("connected-check.offer", JSON.stringify(offered), { includeFolderName: false });
+      record("connected-check.offer", JSON.stringify(offered), {
+        includeFolderName: false,
+        includeLeftOut: true,
+      });
       if (offered.isError) break;
       const parsed = offered.structuredContent ?? JSON.parse(offered.content?.[0]?.text ?? "{}");
       const sentences: { n: number }[] = parsed.sentences ?? [];
@@ -380,7 +683,10 @@ export async function runWaysOut(
           results: sentences.map((each) => ({ n: each.n, verdict: "not found" })),
         },
       });
-      record("connected-check.report", JSON.stringify(reported), { includeFolderName: false });
+      record("connected-check.report", JSON.stringify(reported), {
+        includeFolderName: false,
+        includeLeftOut: true,
+      });
     }
   }
 
@@ -459,6 +765,36 @@ export async function runWaysOut(
             }),
           ),
         });
+      }
+
+      const voiceMemoA = world.meetings.get("voiceMemoA");
+      if (voiceMemoA && world.wallOfFolder(world.folders.get("wallA")?.id ?? null) !== null) {
+        captured.push({
+          surface: "agent.read_walled_voice_memo",
+          text: JSON.stringify(
+            await agent.callTool({ name: "read_mind", arguments: { mindId: voiceMemoA.mindId } }),
+          ),
+        });
+        captured.push({
+          surface: "agent.read_walled_voice_memo_transcript",
+          text: JSON.stringify(
+            await agent.callTool({
+              name: "read_passages",
+              arguments: { documentId: voiceMemoA.transcriptId },
+            }),
+          ),
+        });
+        if (voiceMemoA.headingSecret) {
+          captured.push({
+            surface: "agent.search_walled_voice_memo_heading",
+            text: JSON.stringify(
+              await agent.callTool({
+                name: "search",
+                arguments: { query: voiceMemoA.headingSecret },
+              }),
+            ),
+          });
+        }
       }
 
       // Probe real `search` tool (query + phrases)
@@ -591,7 +927,7 @@ export async function runWaysOut(
           }),
         );
       } else {
-        record(item.surface, item.text, { includeFolderName: false });
+        record(item.surface, item.text, { includeFolderName: false, includeLeftOut: true });
       }
     }
   }
@@ -607,6 +943,18 @@ export async function runWaysOut(
       });
       record("meeting.ask", JSON.stringify(askedMeeting), { includeFolderName: false });
     }
+    if (ctx.briefMindId) {
+      const prep = await core.getMeetingBriefPreparation(ctx.briefMindId);
+      if (prep?.route) {
+        modelPayloads.length = 0;
+        const prepared = await core.prepareMeetingBrief(ctx.briefMindId, prep.route.id);
+        record(
+          "meeting-brief.model",
+          `${JSON.stringify(prepared)}\n---\n${modelPayloads.join("\n---\n")}`,
+          { includeCalcNum: true },
+        );
+      }
+    }
   }
 
   // 8. Reverse checks: open Document is never withheld outside; own-wall Document IS used inside.
@@ -620,6 +968,11 @@ export async function runWaysOut(
       const openWord = zipXmlText((await core.exportMind(note.id, { format: "docx" })).data);
       if (!openWord.includes(openDoc.nameSecrets[0] ?? "")) {
         reverseFaults.push(`${stepLabel}/${note.key}: open Document name withheld in Word export`);
+      }
+      if (note.leftOutPhrase && !openWord.includes(note.leftOutPhrase)) {
+        reverseFaults.push(
+          `${stepLabel}/${note.key}: switched-off paragraph dropped in Word export`,
+        );
       }
       const openSearch = JSON.stringify(
         await directAgent.callTool({

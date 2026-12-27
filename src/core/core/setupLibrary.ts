@@ -8,6 +8,7 @@ import {
   NOT_IN_A_FOLDER_ID,
   type UnboundFolder,
 } from "../api";
+import { wallWritingFor } from "../checkRecord/wallWording";
 import { NotFoundError } from "../errors";
 import { folderIdFor } from "../folders";
 import { createLibrary } from "../library";
@@ -262,6 +263,7 @@ export function setupLibrary(ctx: Stage15) {
     language: () => settings.get().language,
     minds,
     nameOf: givenMindName,
+    wallWritingFor: (mindId, t) => wallWritingFor(mindId, wall, documents.names(), t),
     content,
     documents,
     assign: (documentId, folderId) => library.assign(documentId, folderId),

@@ -7,6 +7,7 @@ import {
   Mark,
   Node,
 } from "@tiptap/core";
+import { Slice } from "@tiptap/pm/model";
 import { NodeSelection, Plugin } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 import { updateYFragment } from "@tiptap/y-tiptap";
@@ -50,10 +51,12 @@ import {
   sourceContext,
 } from "../../src/renderer/src/editor/copyCitations";
 import { copiedText } from "../../src/renderer/src/editor/copyNotes";
+import { sanitizeCopiedSlice } from "../../src/renderer/src/editor/copySanitizer";
 import { footnoteTextExtensions } from "../../src/renderer/src/editor/FootnoteText";
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
 import { NOTE_HTML_TYPE, shownHtml } from "../../src/renderer/src/editor/noteClipboard";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { rendererWallGate } from "../../src/renderer/src/walls";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 
 const storeState = vi.hoisted(() => ({
@@ -4250,5 +4253,204 @@ describe("comparison table cell copy under a wall", () => {
       expect(out).not.toContain("Open Report");
       expect(out).toContain("Kept inside its Folder");
     }
+  });
+
+  // protects=an open Chart whose own claimCheck attribute rests on a walled Document is copied with claimCheck cleared to null under an active wall; fails_when=copied slice keeps the walled check attribute or Folder name on the Chart node.
+  test("open Chart clears a walled claimCheck attribute when copied under a wall", () => {
+    const schema = getSchema(noteExtensions());
+    const openChartNode = {
+      type: CHART_NODE,
+      attrs: {
+        id: "chart-open-1",
+        kind: "bar",
+        title: "Open Series",
+        drawn: null,
+        source: { kind: "figures" },
+        data: {
+          labelHeading: "Quarter",
+          series: ["Public"],
+          cutFrom: null,
+          cutRows: [],
+          rows: [
+            {
+              label: "Q1",
+              values: [
+                {
+                  shown: "100",
+                  value: 100,
+                  unit: { kind: "plain" },
+                  scale: 1,
+                  citation: openCitation,
+                  from: { kind: "text", line: 0 },
+                },
+              ],
+            },
+          ],
+        },
+        claimCheck: {
+          id: "chk-chart-walled",
+          request: "req-1",
+          action: "check-against-documents",
+          providerId: "scripted",
+          modelId: "scripted",
+          agent: null,
+          state: "not-checked",
+          reason: "kept-inside",
+          detail: "SecretVaultName",
+          text: "Open Series",
+          evidence: null,
+          says: null,
+          unsupported: null,
+          calculation: null,
+          scope: { folderId: null, widened: true },
+          versions: [{ documentId: secretDoc.id, contentHash: secretDoc.contentHash }],
+          excluded: [],
+          checkedAt: "2026-10-12T14:30:00.000Z",
+        },
+      },
+    };
+    const pmDoc = schema.nodeFromJSON({ type: "doc", content: [openChartNode] });
+    const gate = rendererWallGate(
+      {
+        groups: [{ id: "wall-1", name: "SecretVaultName", parentId: null, keepInside: true }],
+        documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+      },
+      [secretDoc, openDoc],
+      null,
+    );
+    const sanitized = sanitizeCopiedSlice(new Slice(pmDoc.content, 0, 0), {
+      schema,
+      gate,
+      libraryLoaded: true,
+      documents: [secretDoc, openDoc],
+      walledFolderIds: new Set(["wall-1"]),
+      language: "en",
+      figureRuns: () => [],
+      sourceDoc: pmDoc,
+      selection: { from: 0, to: pmDoc.content.size },
+    });
+    const out = JSON.stringify(sanitized.content.toJSON());
+    expect(out).toContain("Open Series");
+    expect(out).not.toContain("SecretVaultName");
+    expect(sanitized.content.firstChild?.type.name).toBe(CHART_NODE);
+    expect(sanitized.content.firstChild?.attrs.claimCheck).toBeNull();
+  });
+
+  // protects=even with no wall active today, copying strips historical kept-inside claimCheck attributes (whose detail names a Folder) from any node type (chart, calculatedFigure, blockMath); fails_when=Folder name in an old kept-inside claimCheck survives copy when walls are off.
+  test("stripKeptInsideCheckMarks clears kept-inside claimCheck on chart, calculatedFigure, and blockMath when no wall is active", () => {
+    const schema = getSchema([
+      ...noteExtensions(),
+      Extension.create({
+        name: "testBlockMathCheck",
+        addGlobalAttributes() {
+          return [
+            {
+              types: ["blockMath"],
+              attributes: { claimCheck: { default: null } },
+            },
+          ];
+        },
+      }),
+    ]);
+    const keptInsideCheck = {
+      id: "chk-old",
+      request: "req-old",
+      action: "check-against-documents",
+      providerId: "scripted",
+      modelId: "scripted",
+      agent: null,
+      state: "not-checked",
+      reason: "kept-inside",
+      detail: "FormerVaultFolder",
+      text: "Check text",
+      evidence: null,
+      says: null,
+      unsupported: null,
+      calculation: null,
+      scope: { folderId: null, widened: true },
+      versions: [],
+      excluded: [],
+      checkedAt: "2026-10-12T14:30:00.000Z",
+    };
+    const openFigure = workbookFigure(openCitation, "$100", 100, "$100");
+    const pmDoc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: CHART_NODE,
+          attrs: {
+            id: "chart-hist",
+            kind: "bar",
+            title: "Open Historical Chart",
+            drawn: null,
+            source: { kind: "figures" },
+            data: {
+              labelHeading: "Period",
+              series: ["Val"],
+              cutFrom: null,
+              cutRows: [],
+              rows: [
+                {
+                  label: "Q1",
+                  values: [
+                    {
+                      shown: "100",
+                      value: 100,
+                      unit: { kind: "plain" },
+                      scale: 1,
+                      citation: openCitation,
+                      from: { kind: "text", line: 0 },
+                    },
+                  ],
+                },
+              ],
+            },
+            claimCheck: keptInsideCheck,
+          },
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: {
+                id: "fig-hist",
+                figure: openFigure,
+                analysisId: null,
+                claimCheck: keptInsideCheck,
+              },
+            },
+          ],
+        },
+        {
+          type: "blockMath",
+          attrs: { latex: "x = 1", claimCheck: keptInsideCheck },
+        },
+      ],
+    });
+    const gate = rendererWallGate(
+      {
+        groups: [{ id: "wall-1", name: "FormerVaultFolder", parentId: null, keepInside: false }],
+        documentWalls: {},
+      },
+      [openDoc],
+      null,
+    );
+    const sanitized = sanitizeCopiedSlice(new Slice(pmDoc.content, 0, 0), {
+      schema,
+      gate,
+      libraryLoaded: true,
+      documents: [openDoc],
+      walledFolderIds: new Set(),
+      language: "en",
+      figureRuns: () => [],
+      sourceDoc: pmDoc,
+      selection: { from: 0, to: pmDoc.content.size },
+    });
+    const out = JSON.stringify(sanitized.content.toJSON());
+    expect(out).not.toContain("FormerVaultFolder");
+    expect(sanitized.content.child(0).attrs.claimCheck).toBeNull();
+    expect(sanitized.content.child(1).firstChild?.attrs.claimCheck).toBeNull();
+    expect(sanitized.content.child(2).attrs.claimCheck).toBeNull();
   });
 });
