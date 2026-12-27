@@ -1490,7 +1490,7 @@ async function runTurn(message, queued = false) {
   // Meeting Note fill via Write notes or explicit meeting-fill scenario mode (#4256)
   if (
     scenario.mode === "meeting-fill" ||
-    (!existsSync(scenarioPath) &&
+    ((!existsSync(scenarioPath) || scenario.mode === "walk") &&
       /write the notes from the (?:call|recording)|根据(?:通话|录音)整理笔记|This note is for a recorded meeting\.|meeting Transcript|转写稿/i.test(
         prompt,
       ))
@@ -1710,6 +1710,14 @@ async function runTurn(message, queued = false) {
       );
       const minds = await listAllMinds();
       const other =
+        minds.find(
+          (m) =>
+            m.id !== primaryId &&
+            !m.yours &&
+            !m.meeting &&
+            !m.voiceMemo &&
+            !/^Meeting,|^会议[，,]/.test(m.title ?? ""),
+        ) ??
         minds.find((m) => m.id !== primaryId && !m.yours && !m.meeting && !m.voiceMemo) ??
         minds.find((m) => m.id !== primaryId && !m.meeting && !m.voiceMemo);
       if (other) {
