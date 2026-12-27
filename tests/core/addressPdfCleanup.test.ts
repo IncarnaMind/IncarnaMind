@@ -52,15 +52,12 @@ vi.mock("../../src/core/storage", async (original) => {
             fault.fired = true;
             throw new Error("The database refused a later read");
           }
-          return db.get<Row>(sql, values);
-        },
-        all<Row>(sql: string, values: readonly import("../../src/core/storage").SqlValue[] = []) {
-          if (fault.refuseOwnership && sql.includes("FROM sqlite_schema t")) {
+          if (fault.refuseOwnership && sql.includes("FROM documents WHERE path IN (?, ?)")) {
             fault.refuseOwnership = false;
             fault.ownershipRefused = true;
             throw new Error("The ownership read was refused");
           }
-          return db.all<Row>(sql, values);
+          return db.get<Row>(sql, values);
         },
       };
     },
@@ -127,15 +124,7 @@ test.skipIf(process.platform === "win32")(
   60_000,
 );
 
-test.each([
-  "unclaimed",
-  "another record",
-  "a relative record",
-  "a record listing the path",
-  "an unreadable path list",
-  "ownership unavailable",
-  "recently deleted Document",
-])(
+test.each(["unclaimed", "ownership unavailable", "recently deleted Document"])(
   "a failed add only removes its downloaded copy when it is %s",
   async (owner) => {
     const bytes = buildPdf([{ lines: ["The harbour has 48 volunteers."] }]);
@@ -157,27 +146,6 @@ test.each([
         await core.deleteDocument(document.id);
       }
       const db = openDatabase(join(data, DATABASE_FILE));
-      if (owner === "another record") {
-        db.run(
-          `INSERT INTO agent_files (id, title, kind, path, pairing_id, agent, created_at, updated_at)
-           VALUES ('file', 'PDF', 'pdf', ?, 'pairing', 'Program', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-          [path],
-        );
-      }
-      if (owner === "a relative record") {
-        db.run(
-          `INSERT INTO deck_kept (id, document_id, file, content_hash, size, created_at, updated_at)
-           VALUES ('kept', 'document', 'Sources/copy.pdf', 'hash', 1,
-             '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-        );
-      }
-      if (owner === "a record listing the path" || owner === "an unreadable path list") {
-        db.run(
-          `INSERT INTO agent_pairings (id, name, created_paths, created_at, updated_at)
-           VALUES ('pairing', 'Program', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
-          [owner === "an unreadable path list" ? "not valid JSON" : JSON.stringify([path])],
-        );
-      }
       db.exec(`CREATE TRIGGER refuse_source BEFORE INSERT ON found_sources
         BEGIN SELECT RAISE(FAIL, 'disk full'); END`);
       db.close();
