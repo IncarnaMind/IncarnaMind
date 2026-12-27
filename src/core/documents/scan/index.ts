@@ -17,6 +17,7 @@ import type {
 import type { EmbeddingModelStatus } from "../../api";
 import { createDownloadableModel } from "../../embedding/downloadable";
 import type { ModelSources } from "../../embedding/modelSources";
+import { TextRecognitionProcessError } from "./channel";
 import type { TextRecognitionModelDefinition } from "./model";
 
 export { BUILT_IN_TEXT_RECOGNITION_MODEL } from "./model";
@@ -66,6 +67,7 @@ export function createTextRecognitionModel(
   const { definition, recognizer } = options;
   const waiting = new Set<{ resolve(): void; reject(error: Error): void }>();
   let asked = false;
+  let closed = false;
   const shown = (status: EmbeddingModelStatus): EmbeddingModelStatus =>
     status.state === "failed" && !asked
       ? { ...status, state: "not-downloaded", downloadedBytes: 0, error: null }
@@ -119,6 +121,20 @@ export function createTextRecognitionModel(
     });
   }
 
+  async function runWithRestart<T>(
+    quietly: boolean | undefined,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    await started(quietly);
+    try {
+      return await work();
+    } catch (error) {
+      if (closed || !(error instanceof TextRecognitionProcessError)) throw error;
+      await started(quietly);
+      return work();
+    }
+  }
+
   return {
     reader: definition.reader,
     status: () => shown(files.status()),
@@ -127,15 +143,11 @@ export function createTextRecognitionModel(
       return files.retry();
     },
     onReady: files.onReady,
-    async read(picture, page, quietly) {
-      await started(quietly);
-      return recognizer.read(picture, page);
-    },
-    async readFile(file, page, quietly) {
-      await started(quietly);
-      return recognizer.readFile(file, page);
-    },
+    read: (picture, page, quietly) => runWithRestart(quietly, () => recognizer.read(picture, page)),
+    readFile: (file, page, quietly) =>
+      runWithRestart(quietly, () => recognizer.readFile(file, page)),
     close() {
+      closed = true;
       files.close();
       recognizer.close();
       for (const waiter of waiting) {

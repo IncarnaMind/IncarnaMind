@@ -7,12 +7,12 @@ import { lostLigatures } from "../../../shared/quoteMatch";
 import { citedVersionHandles } from "../commands/handles";
 import { MetaLine } from "../components/MetaLine";
 import { LineAction } from "../components/ProblemLine";
-import { core } from "../core";
 import { errorMessage } from "../errors";
 import { useLanguage, useT } from "../i18n";
 import { openCurrentVersionOf } from "../openCited";
 import { useAppStore, type ViewerTarget } from "../store";
 import { CitedPagePicture } from "./CitedPagePicture";
+import { useCitedVersion } from "./citedPageSaved";
 import { quotesOf } from "./citedPlace";
 import { DocumentView } from "./DocumentView";
 import { HighlightedText } from "./highlightedText";
@@ -28,14 +28,6 @@ import {
 import { type DomFind, useDomFind } from "./useDomFind";
 import { ViewerFrameContext, ViewerHeader } from "./ViewerHeader";
 import { OpeningDocument, ViewerMessage } from "./ViewerMessage";
-
-type Loaded =
-  | { kind: "loading" }
-  /** `page`: the picture saved of the cited place (#133), with its text drawn on it, when there is one. */
-  | { kind: "ready"; version: DocumentVersionText; page: DrawnPage | null }
-  /** That version's text isn't kept: the Document is shown as it is now, as before #2159. */
-  | { kind: "none" }
-  | { kind: "failed"; error: unknown };
 
 /**
  * The version a Citation was made from (#2159): after its Document changed,
@@ -53,7 +45,6 @@ export function CitedVersionView({
   target: ViewerTarget;
 }) {
   const t = useT();
-  const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const cited = target.citation ?? null;
   const version = cited?.contentHash ?? null;
@@ -63,50 +54,15 @@ export function CitedVersionView({
   const location = cited?.location ?? null;
   const { tabId } = useContext(ViewerFrameContext);
   const openCurrent = useOpenCurrent(target);
+  const loaded = useCitedVersion({
+    documentId: document.id,
+    version,
+    pageFrom,
+    pageTo,
+    location,
+    attempt,
+  });
   const find = useDomFind({ active: loaded.kind === "ready" });
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read again at Try again, or when the Document changes again.
-  useEffect(() => {
-    if (!version) {
-      setLoaded({ kind: "none" });
-      return;
-    }
-    let current = true;
-    setLoaded({ kind: "loading" });
-    Promise.all([
-      core.readVersionText({ documentId: document.id, contentHash: version, pageFrom, pageTo }),
-      // A Citation made before Units has no page of its own: its text, and nothing else, is kept.
-      pageFrom === null
-        ? Promise.resolve(null)
-        : core
-            .readCitedPage({
-              documentId: document.id,
-              contentHash: version,
-              pageFrom,
-              pageTo,
-              location,
-            })
-            .catch((error: unknown) => {
-              console.error(
-                "The page saved of the version this Citation quotes couldn't be read.",
-                error,
-              );
-              return null;
-            }),
-    ]).then(
-      ([text, page]) => {
-        if (current) setLoaded(text ? { kind: "ready", version: text, page } : { kind: "none" });
-      },
-      (error: unknown) => {
-        if (!current) return;
-        console.error("The text of the version this Citation quotes couldn't be read.", error);
-        setLoaded({ kind: "failed", error });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [document.id, version, pageFrom, pageTo, location, attempt]);
 
   useEffect(() => {
     if (loaded.kind === "none") return;

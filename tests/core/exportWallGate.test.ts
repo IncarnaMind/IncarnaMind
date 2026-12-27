@@ -2516,6 +2516,46 @@ describe.each(["en", "zh-CN"] as const)(
       expect(insideDocx.part("docProps/core.xml")).toContain(secretCellText);
     });
 
+    test("a withheld user footnote makes note-style Citations stand alone", async () => {
+      const fx = await setupFixture(language);
+      await fx.wallSecret();
+      const open = await fx.core.updateReference(fx.openDoc.id, {
+        type: "book",
+        title: "Open report",
+        authors: [{ family: "Wells", given: "Pat" }],
+        issued: "2020",
+      });
+      const mind = await fx.core.createMind({ title: "Footnotes" });
+      await fx.core.setMindCitationStyle(mind.id, "oscola");
+      const client = await connectToMind(fx.core, mind.id);
+      const openAt = (page: number) =>
+        citationNode(open, "found", fx.openQuote, {
+          location: { kind: "page", from: page, to: page },
+          pageFrom: page,
+          pageTo: page,
+        });
+      writeMind(client, [
+        paragraph(
+          text("Before"),
+          openAt(1),
+          {
+            type: FOOTNOTE_NODE,
+            attrs: { id: randomUUID() },
+            content: [text("Private note "), citationNode(fx.secretDoc, "found", fx.secretQuote)],
+          },
+          text("After"),
+          openAt(2),
+        ),
+      ]);
+      await client.settled();
+      const docx = await inspectDocx(fx.core, mind.id);
+      const notes = docx.part("word/footnotes.xml");
+      expect(notes).not.toMatch(/\bibid\b|同上|\bid\.|\(n\s+\d+\)|同注\s*\d+/i);
+      expect(notes).not.toContain(fx.secretDoc.name);
+      expect(notes).not.toContain(fx.secretQuote);
+      expect(notes).toContain("Wells");
+    });
+
     // protects=a footnote tied to a walled Citation is withheld whole in Word (native and patched), PDF, HTML, shared pages, and Markdown without leaving a visible numbering gap (#4059); fails_when=any export keeps the rest of the footnote body or skips a footnote number.
     test("withholds a footnote tied to a walled Citation whole across Word, PDF, HTML, shared pages, and Markdown without leaving a numbering gap", async () => {
       const fx = await setupFixture(language);

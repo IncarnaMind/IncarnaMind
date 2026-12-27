@@ -11,13 +11,16 @@ import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
 import type { ResolvedCitationStyle } from "../../../shared/citationStyles";
 import type { SourceContext } from "../../../shared/sources";
-import { wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
+import { readWordAtom, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import {
   type CitationFormatRequest,
   FOOTNOTE_NODE,
   type FormattedCitations,
   WORD_ATOM_NODE,
+  WORD_BLOCK_NODE,
 } from "../../api";
+import type { WordDocument } from "../../documents/formats/docxImport";
+import { descendants } from "../../documents/formats/xml";
 import { type Block, type Inline, NO_MARKS as PLAIN, type ReviewReading } from "../../mindText";
 import { addSources, changeKey, listCitations, styleCitations } from "../citations";
 import type { FigureWriting } from "../figures";
@@ -44,7 +47,25 @@ export interface CitationOptions {
   /** The mark after a Location whose quote wasn't found (`ExportLabels.unverified`). */
   unverified: string;
   figures: FigureWriting;
+  otherNotes: boolean;
 }
+
+export const hasOtherWordNotes = (nodes: readonly NodeJSON[], base: WordDocument): boolean =>
+  nodes.some((node) => {
+    if (node.type === FOOTNOTE_NODE) return true;
+    if (node.type === WORD_ATOM_NODE || node.type === WORD_BLOCK_NODE) {
+      const atom = readWordAtom(node.attrs ?? {});
+      if (atom.kind === "footnote" || atom.kind === "endnote") return true;
+      const source = atom.source ? base.places.get(atom.source) : undefined;
+      if (
+        source &&
+        (descendants(source, "w:footnoteReference").length > 0 ||
+          descendants(source, "w:endnoteReference").length > 0)
+      )
+        return true;
+    }
+    return hasOtherWordNotes(node.content ?? [], base);
+  });
 
 const isCitation = (token: Token | undefined) =>
   token?.kind === "special" && token.inline?.kind === "citation";
@@ -145,7 +166,13 @@ export async function styleWritten(
   }
   styled = options.listed
     ? listCitations(blocks, options.sources, options.heading, options.unverified)
-    : await styleCitations(blocks, options.style, options.format, options.figures);
+    : await styleCitations(
+        blocks,
+        options.style,
+        options.format,
+        options.figures,
+        options.otherNotes,
+      );
 
   let at = 0;
   for (const each of written) {
@@ -194,8 +221,6 @@ export async function styleWritten(
 
 /** Collects edited imported footnotes into `order` for citation styling and returns note helpers. */
 export function prepareEditedNotes(
-  nodes: readonly NodeJSON[],
-  order: Written[],
   doc: Y.Doc | null,
   yOf: ReadonlyMap<NodeJSON, Y.XmlElement>,
   specialOf: (node: NodeJSON) => Inline[],
@@ -204,6 +229,8 @@ export function prepareEditedNotes(
 ): {
   edited: (footnote: NodeJSON) => boolean;
   tokensOf: (content: readonly NodeJSON[]) => Token[];
+  addTo: (order: Written[], paragraph: Written, include: boolean) => void;
+  finish: () => void;
 } {
   const edited = (footnote: NodeJSON) => {
     const id = footnote.attrs?.id;
@@ -219,18 +246,41 @@ export function prepareEditedNotes(
       reading,
     );
   const styled = new Map<readonly NodeJSON[], Token[]>();
-  const walk = (list: readonly NodeJSON[]) => {
-    for (const node of list) {
+  const joined: { tokens: Token[]; parts: Token[][] }[] = [];
+  const addTo = (order: Written[], paragraph: Written, include: boolean) => {
+    const tokens = paragraph.tokens;
+    if (!tokens) return;
+    const parts: Token[][] = [];
+    let start = 0;
+    for (const [index, token] of tokens.entries()) {
+      const node = token.node;
+      if (!node) continue;
       const id = node.attrs?.id;
       const isImported = typeof id === "string" && doc !== null && wordSourceOf(doc, id) !== null;
       if (node.type === FOOTNOTE_NODE && isImported && edited(node) && node.content) {
-        const tokens = tokenize(node.content);
-        styled.set(node.content, tokens);
-        order.push({ tokens, inNote: true });
+        const part = tokens.slice(start, index + 1);
+        parts.push(part);
+        order.push({ tokens: part });
+        const note = tokenize(node.content);
+        styled.set(node.content, note);
+        order.push({ tokens: note, inNote: true });
+        start = index + 1;
       }
-      if (node.content) walk(node.content);
+    }
+    if (parts.length === 0) {
+      if (include) order.push(paragraph);
+      return;
+    }
+    const rest = tokens.slice(start);
+    parts.push(rest);
+    order.push({ tokens: rest });
+    joined.push({ tokens, parts });
+  };
+  const finish = () => {
+    for (const { tokens, parts } of joined) {
+      tokens.length = 0;
+      for (const part of parts) for (const token of part) tokens.push(token);
     }
   };
-  walk(nodes);
-  return { edited, tokensOf: (content) => styled.get(content) ?? tokenize(content) };
+  return { edited, addTo, finish, tokensOf: (content) => styled.get(content) ?? tokenize(content) };
 }

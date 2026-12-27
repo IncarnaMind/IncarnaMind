@@ -1973,6 +1973,7 @@ export function createDocuments(options: DocumentsOptions) {
       stillReading: () => stillReading.all().map(({ documentId }) => documentId),
       password: async (id) => options.pdfPassword?.(id),
       onlineOnly: onlineOnlyAt,
+      onHeld: (path) => checkFile(path),
       added(id) {
         vectors.restoreDocument(id);
         db.background(() => embedWithCurrentModel(true, [id]));
@@ -2347,6 +2348,10 @@ export function createDocuments(options: DocumentsOptions) {
           !library.blocked(row.path)
         ) {
           savedAgain.clear(id);
+          if (!isPaused(id)) {
+            pictures?.again(id);
+            pictures?.wake();
+          }
         }
         announce(id, unchanged);
       },
@@ -2520,7 +2525,7 @@ export function createDocuments(options: DocumentsOptions) {
   // for want of it are read (#397).
   textRecognition?.onReady(() => {
     if (closed) return;
-    pictures?.wake();
+    pictures?.awake();
     for (const { id, path } of db.all<{ id: string; path: string }>(
       `SELECT id, path FROM documents
        WHERE deleted_at IS NULL AND file_status = 'available'
@@ -2901,6 +2906,8 @@ export function createDocuments(options: DocumentsOptions) {
       library.start();
       readInBackground();
     },
+    checkFile: (path: string) => checkFile(path),
+    awake: () => pictures?.awake(),
 
     /**
      * The document-search Tool (see ./searchTool): hybrid search, grouped by
