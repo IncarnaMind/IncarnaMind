@@ -6937,7 +6937,10 @@ export function createAgentAccess(
               if (id === undefined || notStanding.has(each.n)) continue;
               const nothing = each.verdict === "nothing-to-check" ? null : undefined;
               const result = results.get(id) ?? nothing;
-              if (result !== undefined) holder.landed.set(id, result);
+              if (result !== undefined) {
+                holder.landed.set(id, result);
+                if (result !== null) holder.resultTasks.add(task);
+              }
             }
           }
           const trackedAgain = held?.again;
@@ -7506,7 +7509,9 @@ export function createAgentAccess(
           // the last result alone, which its reply is written after (#3948).
           const pagesGiven = share
             ? [...share.tasks.values()].filter((entry) => entry.numbers.length > 0).length
-            : [...(held?.tasks.values() ?? [])].filter((numbers) => numbers.size > 0).length;
+            : deps.fileCheckTarget?.(mind.id)
+              ? [...(held?.tasks.values() ?? [])].filter((numbers) => numbers.size > 0).length
+              : [...(held?.resultTasks ?? [])].filter((id) => held?.tasks.has(id)).length;
           const standsLine = pagesGiven > 1 ? [t("agents.check.countedStands")] : [];
           // What the User checked against Documents this AI can't read counts as not checked here,
           // though their page shows its result (#3465): the line says so, so no count is contradicted.
