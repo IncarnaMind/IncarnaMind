@@ -2841,6 +2841,7 @@
   .note-ask-foot {
     container: mind / inline-size;
     flex: none;
+    padding-right: var(--scrollbar-room, 0px);
     background: var(--color-sheet);
 
     /* Nothing of it shows, nor takes room, without the input or while the column holds it. */
@@ -2851,7 +2852,7 @@
   /* Match `.mind-scroller`'s 8px classic scrollbar gutter from frame 0 on Windows and Linux (#3766). */
   :root[data-title-bar="overlay"] .note-ask-foot,
   :root[data-title-bar="native"] .note-ask-foot {
-    padding-right: 8px;
+    padding-right: var(--scrollbar-room, 8px);
   }
   /*
    * The meeting's row is the text's measure, as a plain Note's input is: the control on the text's

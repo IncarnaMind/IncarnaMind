@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CopilotPlan, CopilotStatus } from "../../../../core/api";
 import { copilotTagged, copilotWay } from "../../../../core/providers/copilot/service";
 import {
@@ -20,12 +20,13 @@ import {
   useCopilotStatus,
 } from "../../copilotSignIn";
 import { core } from "../../core";
+import { errorMessage } from "../../errors";
 import { useT } from "../../i18n";
 import { useSettingsTarget } from "../../settingsTarget";
 import { useAppStore } from "../../store";
 import { DetailsLine } from "../DetailsLine";
 import { CopyLineIcon } from "../icons";
-import { ProblemMark } from "../ProblemLine";
+import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { SettingsRow } from "../settings/SettingsGroup";
 import { buttonStyle } from "../ui";
 
@@ -229,6 +230,8 @@ function Waiting({ status }: { status: CopilotStatus }) {
   const code = status.deviceCode;
   const copy = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const [failedCopy, setFailedCopy] = useState<{ code: string; error: unknown } | null>(null);
+  const copyError = code && failedCopy?.code === code.userCode ? failedCopy.error : null;
   const shown = code !== null;
   useEffect(() => {
     (shown ? copy : cancel).current?.focus();
@@ -249,17 +252,26 @@ function Waiting({ status }: { status: CopilotStatus }) {
               ref={copy}
               type="button"
               data-testid="copilot-copy-code"
-              onClick={() =>
+              onClick={() => {
+                setFailedCopy(null);
                 void copyText(code.userCode).catch((error: unknown) =>
-                  useAppStore.getState().reportError(error),
-                )
-              }
+                  setFailedCopy({ code: code.userCode, error }),
+                );
+              }}
               className={buttonStyle("secondary", "sm")}
             >
               <CopyLineIcon aria-hidden="true" />
               {t("copilot.code.copy")}
             </button>
           </div>
+          {copyError !== null && (
+            <ProblemLine
+              testId="copilot-copy-problem"
+              className="text-small leading-[18px] text-ink-meta"
+            >
+              {errorMessage(copyError, t)}
+            </ProblemLine>
+          )}
         </>
       ) : null}
       <p role="status" className="flex items-start gap-2 text-ui leading-5 text-ink-secondary">

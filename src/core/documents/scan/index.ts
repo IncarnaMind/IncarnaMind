@@ -82,7 +82,14 @@ export function createTextRecognitionModel(
     source: options.source ?? definition.source,
     ...(options.sources && { sources: options.sources }),
     dataDir: options.dataDir,
-    loadRunner: (paths) => recognizer.load(paths),
+    loadRunner: async (paths) => {
+      try {
+        await recognizer.load(paths);
+      } catch (error) {
+        if (closed || !(error instanceof TextRecognitionProcessError)) throw error;
+        await recognizer.load(paths);
+      }
+    },
     emitStatus(status) {
       if (status.state === "ready" || status.state === "failed") {
         for (const waiter of waiting) {

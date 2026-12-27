@@ -139,7 +139,8 @@ describe("a held message's editor", () => {
     expect((one("note-column-edit-save") as HTMLButtonElement).disabled).toBe(true);
     expect((one("note-column-edit-cancel") as HTMLButtonElement).disabled).toBe(true);
     await act(async () => saving.fail(new Error("refused")));
-    expect(calls.reportError).toHaveBeenCalledOnce();
+    expect(calls.reportError).not.toHaveBeenCalled();
+    expect(one("note-column-edit-problem").textContent).toContain("refused");
     expect(readOnly()).toBe(false);
     expect(field().value).toBe("and where");
     expect((one("note-column-edit-save") as HTMLButtonElement).disabled).toBe(false);

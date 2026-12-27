@@ -24,25 +24,50 @@ import { core } from "./core";
 import { logCaught } from "./errorLog";
 import { translateNow } from "./i18n";
 import type { Words } from "./lineNames";
+import { useMindStylePanel } from "./mindStylePanel";
 import type { Translate } from "./objects";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 
 interface MindStylesState {
   byMind: Readonly<Record<string, MindStyle>>;
+  problems: Readonly<Record<string, unknown>>;
   know(mindId: string, style: MindStyle): void;
+  setProblem(mindId: string, error: unknown): void;
+  clearProblem(mindId: string): void;
 }
 
 const useMindStyles = create<MindStylesState>()((set) => ({
   byMind: {},
+  problems: {},
   know: (mindId, style) =>
     set((state) => {
       const known = state.byMind[mindId];
-      return known && sameStyle(known, style)
-        ? state
-        : { byMind: { ...state.byMind, [mindId]: style } };
+      const hasProblem = mindId in state.problems;
+      if (known && sameStyle(known, style) && !hasProblem) return state;
+      const { [mindId]: _gone, ...problems } = state.problems;
+      return {
+        ...(known && sameStyle(known, style)
+          ? {}
+          : { byMind: { ...state.byMind, [mindId]: style } }),
+        ...(hasProblem ? { problems } : {}),
+      };
+    }),
+  setProblem: (mindId, error) =>
+    set((state) => ({ problems: { ...state.problems, [mindId]: error } })),
+  clearProblem: (mindId) =>
+    set((state) => {
+      if (!(mindId in state.problems)) return state;
+      const { [mindId]: _gone, ...problems } = state.problems;
+      return { problems };
     }),
 }));
+
+export const useMindStyleProblem = (mindId: string): unknown =>
+  useMindStyles((state) => state.problems[mindId] ?? null);
+
+export const clearMindStyleProblem = (mindId: string): void =>
+  useMindStyles.getState().clearProblem(mindId);
 
 /** The Mind's style as the window has it: the default until the core has said. */
 export function useMindStyle(mindId: string): MindStyle {
@@ -100,27 +125,36 @@ async function apply(mindId: string, style: MindStyle): Promise<void> {
   useMindStyles.getState().know(mindId, await core.setMindStyle(mindId, style));
 }
 
+function reportStyleProblem(mindId: string, error: unknown): void {
+  if (useMindStylePanel.getState().open?.mindId === mindId) {
+    useMindStyles.getState().setProblem(mindId, error);
+  } else {
+    useAppStore.getState().reportError(error);
+  }
+}
+
 async function change(
   mindId: string,
   update: (style: MindStyle) => MindStyle,
   said: Words,
 ): Promise<void> {
+  const { clearProblem, know } = useMindStyles.getState();
+  clearProblem(mindId);
   let before: MindStyle;
   try {
     before = await currentStyle(mindId);
   } catch (error) {
-    useAppStore.getState().reportError(error);
+    reportStyleProblem(mindId, error);
     return;
   }
   const next = update(before);
   if (sameStyle(before, next)) return;
-  const { know } = useMindStyles.getState();
   know(mindId, next);
   try {
     await apply(mindId, next);
   } catch (error) {
     know(mindId, before);
-    useAppStore.getState().reportError(error);
+    reportStyleProblem(mindId, error);
     return;
   }
   useUndo.getState().push({

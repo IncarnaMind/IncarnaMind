@@ -10,6 +10,7 @@ import { useModelNames } from "../../modelNames";
 import { useAppStore } from "../../store";
 import { providerName } from "../providers/shared";
 import { PopUpSelect } from "../settings/PopUpButton";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { groupByPayer, type Payer, payerOf } from "./payers";
 
 export const keyOf = (choice: ChatModelChoice | null | undefined): string =>
@@ -58,6 +59,7 @@ export function RoleSelect({
   const saved = keyOf(user?.chatModel);
   // Shown at once; the setting follows when the core has it.
   const [value, setValue] = useState(saved);
+  const ownSave = useSettingSave();
   useEffect(() => setValue(saved), [saved]);
 
   const modelOf = (choice: ChatModelChoice) => nameOf(choice.modelId, choice.providerId).name;
@@ -98,18 +100,14 @@ export function RoleSelect({
     if (!choice) return;
     setValue(next);
     const patch: SettingsPatch = { user: { chatModel: choice } };
+    const rollback = () =>
+      setValue((shown) =>
+        shown === next ? keyOf(useAppStore.getState().settings?.user?.chatModel) : shown,
+      );
     if (onSave) {
-      void onSave(patch, () => setValue(keyOf(useAppStore.getState().settings?.user?.chatModel)));
+      void onSave(patch, rollback);
     } else {
-      void useAppStore
-        .getState()
-        .saveSettings(patch)
-        .catch((error: unknown) => {
-          useAppStore.getState().reportError(error);
-          setValue((shown) =>
-            shown === next ? keyOf(useAppStore.getState().settings?.user?.chatModel) : shown,
-          );
-        });
+      void ownSave.save(patch, rollback);
     }
   };
 
@@ -127,29 +125,39 @@ export function RoleSelect({
     );
   }
   return (
-    <PopUpSelect
-      id={id}
-      aria-describedby={describedBy}
-      data-testid="model-default-chatModel"
-      value={value}
-      disabled={empty}
-      title={current ? current.modelId : undefined}
-      onChange={(event) => choose(event.target.value)}
-      className={popUpWidth}
-    >
-      {(empty || !current) && <option value="">{t("models.defaults.noModel")}</option>}
-      {grouped.map(({ payer, items }) => (
-        <optgroup
-          key={payer.kind === "plan" ? payer.providerId : payer.kind}
-          label={payerName(payer)}
-        >
-          {items.map((choice) => (
-            <option key={keyOf(choice)} value={keyOf(choice)} title={choice.modelId}>
-              {labelOf(choice)}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </PopUpSelect>
+    <div className="flex flex-col">
+      <PopUpSelect
+        id={id}
+        aria-describedby={describedBy}
+        data-testid="model-default-chatModel"
+        value={value}
+        disabled={empty}
+        title={current ? current.modelId : undefined}
+        onChange={(event) => choose(event.target.value)}
+        className={popUpWidth}
+      >
+        {(empty || !current) && <option value="">{t("models.defaults.noModel")}</option>}
+        {grouped.map(({ payer, items }) => (
+          <optgroup
+            key={payer.kind === "plan" ? payer.providerId : payer.kind}
+            label={payerName(payer)}
+          >
+            {items.map((choice) => (
+              <option key={keyOf(choice)} value={keyOf(choice)} title={choice.modelId}>
+                {labelOf(choice)}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </PopUpSelect>
+      {!onSave && (
+        <SettingSaveProblem
+          failed={ownSave.failed}
+          setting={t("ai.jobs.answers")}
+          testId="model-default-chatModel-problem"
+          className="mt-1 text-small leading-[18px] text-ink-meta"
+        />
+      )}
+    </div>
   );
 }
