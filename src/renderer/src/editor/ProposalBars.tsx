@@ -341,15 +341,14 @@ function useFootBarPlace(
       if (editor.isDestroyed) return;
       const pageOf = editor.view.dom.closest(".mind-tab-page");
       if (!pageOf) return;
-      const page = pageOf.getBoundingClientRect();
+      const pageBox = boxOf(pageOf.getBoundingClientRect());
       const inputRect = drawnNoteAskBox(pageOf)?.getBoundingClientRect();
       const inputBox: ChangeBarBox | null = inputRect ? boxOf(inputRect) : null;
       const bottom = noteFootTop(pageOf);
       const columnRect = pageOf
-        ?.querySelector(".note-ask-foot > .mind-measure")
+        .querySelector(".note-ask-foot > .mind-measure")
         ?.getBoundingClientRect();
       const columnBox = columnRect && columnRect.width > 0 ? boxOf(columnRect) : null;
-      const pageBox = boxOf(page);
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
       const placed = footBarPlace(pageBox, columnBox, inputBox, size, bottom);
@@ -362,7 +361,8 @@ function useFootBarPlace(
       Object.assign(element.style, {
         left: `${finalPlace.x}px`,
         top: `${finalPlace.y}px`,
-        visibility: "visible",
+        visibility: finalPlace.fits ? "visible" : "hidden",
+        pointerEvents: finalPlace.fits ? "" : "none",
       });
       // While the text column glides beside the cards it moves by transform, and a transformed
       // ancestor places a fixed element from its own corner: put the bar back where it was meant

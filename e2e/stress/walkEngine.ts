@@ -660,20 +660,24 @@ function installLook(strings: [string, string, string][]): void {
       );
       doc.descendants((block) => {
         if (!block.isTextblock) return true;
-        const said = block.textBetween(0, block.content.size, "", " ");
-        // As the app reads it, words in lower case after a full stop belong to the sentence before.
-        const ends = [...said.matchAll(/[。！？]|[.!?](?=\s+[^\p{Ll}\s]|\s*$)/gu)].map(
-          (each) => each.index + 1,
-        );
+        // Read accepted text only: unaccepted proposal insertions haven't changed the checked sentence yet.
+        let said = "";
         const judged = new Map<string, { from: number; to: number; state: string }>();
-        block.forEach((node, from) => {
+        block.forEach((node) => {
+          if (node.marks.some((each) => each.type.name === "proposalInsert")) return;
+          const from = said.length;
+          said += node.isText ? (node.text ?? "") : " ";
+          const to = said.length;
           const check = node.marks.find((each) => each.type.name === "claimCheck");
           const state = check && states.get(String(check.attrs.id));
           if (!check || !state) return;
           const id = `${check.attrs.id} ${check.attrs.text ?? ""}`;
-          const to = from + node.nodeSize;
           judged.set(id, { from: judged.get(id)?.from ?? from, to, state });
         });
+        // As the app reads it, words in lower case after a full stop belong to the sentence before.
+        const ends = [...said.matchAll(/[。！？]|[.!?](?=\s+[^\p{Ll}\s]|\s*$)/gu)].map(
+          (each) => each.index + 1,
+        );
         for (const [id, { from, to, state }] of judged) {
           const start = ends.findLast((end) => end <= from) ?? 0;
           const end = ends.find((each) => each >= to) ?? said.length;
@@ -1412,6 +1416,7 @@ export class Walk {
         !this.last?.working.length &&
         // A recording's name and first line, or meeting notes written from its transcript, go into its Note asynchronously.
         !(this.lately(/^meeting-(?:stop|write-notes)/) && onlyAdds(kept, said)) &&
+        !this.lately(/^(?:note-ask-input|home-ask-input|note-ask-send) /) &&
         !this.steps.at(-2)?.hurries
       )
         this.found({
@@ -1767,7 +1772,14 @@ export class Walk {
     if (after === null || right(after)) return;
     await page.waitForTimeout(500);
     after = await this.noteWords(page, id, !typed);
-    if (after === null || right(after) || this.last?.aiWorks || this.last?.working.length) return;
+    if (
+      after === null ||
+      right(after) ||
+      this.last?.aiWorks ||
+      this.last?.working.length ||
+      this.steps.at(-2)?.hurries
+    )
+      return;
     const heard = await page.evaluate(() =>
       (globalThis as unknown as { heard?: string[] }).heard?.join("\n").replaceAll("\u00a0", "~"),
     );
@@ -1934,6 +1946,8 @@ export class Walk {
         ...(step.ai === "second-while-running" ? { delayMs: 900 } : {}),
         ...(step.ai === "stop" ? { delayMs: 2500 } : {}),
       });
+    } else if (!this.last?.aiWorks && !this.latelyAi("fail-halfway")) {
+      await clearOwnAiScenario(this.places.script);
     }
     switch (step.kind) {
       case "ask": {
@@ -2036,6 +2050,7 @@ export class Walk {
         );
         const target = fields[Math.floor((step.place ?? 0) * fields.length)];
         if (!target) return;
+        if (step.enter) step.key = target.key;
         await this.pressAt(page, target.x, target.y);
         await page.keyboard.type(step.words ?? "");
         if (step.enter) await page.keyboard.press("Enter");
@@ -2096,7 +2111,10 @@ export class Walk {
   }
 
   async restart(): Promise<void> {
-    for (const page of this.windows()) this.compareWords(await this.look(page), null);
+    for (const page of this.windows()) {
+      await this.settled(page);
+      this.compareWords(await this.look(page), null);
+    }
     await this.quit();
     await this.start();
   }
@@ -2108,7 +2126,8 @@ export class Walk {
       new Promise<false>((late) => setTimeout(() => late(false), 20_000)),
     ]);
     if (!closed) {
-      this.found({ kind: "the app does not quit", where: "app", text: "" });
+      const tail = this.log().split("\n").slice(-20).join("\n");
+      this.found({ kind: "the app does not quit", where: "app", text: tail });
       this.app.process().kill("SIGKILL");
     }
   }

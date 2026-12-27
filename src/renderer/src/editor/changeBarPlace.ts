@@ -30,7 +30,7 @@ export function footBarPlace(
   input: ChangeBarBox | null,
   bar: { width: number; height: number },
   bottomLimit?: number,
-): { x: number; y: number; maxWidth: number } {
+): { x: number; y: number; maxWidth: number; fits: boolean } {
   const pageSpan = Math.max(0, page.right - page.left - GAP_PX * 2);
   const across = column ?? input;
   const columnSpan = across ? Math.max(0, across.right - across.left) : pageSpan;
@@ -44,7 +44,8 @@ export function footBarPlace(
     page.top + GAP_PX,
     page.bottom - GAP_PX - bar.height,
   );
-  return { x, y, maxWidth };
+  const fits = input === null || y + bar.height <= input.top;
+  return { x, y, maxWidth, fits };
 }
 
 export interface NarrowCardOptions {
