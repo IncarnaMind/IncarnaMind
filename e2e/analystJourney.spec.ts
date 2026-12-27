@@ -23,9 +23,10 @@ import {
   createFolderInUi,
   createStepTimer,
   openFigureScheduleInUi,
+  prepareClaudeCodeShim,
   setOutputFolderInUi,
 } from "./journeyHelpers";
-import { assertNoBuiltInChatModel, installOwnAiDriverShim } from "./ownAiStandIn";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Whole-task journey 3 — Analyst, English (#332):
@@ -146,11 +147,12 @@ test("Journey 3 — Analyst (English): 50 filings + workbook, draft checked, fig
   const reportPath = join(sources, "Q4 Sector Brief.docx");
   await writeFile(modelPath, financialModel());
   await writeFile(reportPath, DRAFT_REPORT);
-  const claude = await installOwnAiDriverShim(bin);
+  const claude = await prepareClaudeCodeShim(home, bin);
 
   const launchOpts = {
     home,
     ownAi: claude,
+    agentApps: [bin],
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   };
 

@@ -23,9 +23,10 @@ import {
   createStepTimer,
   expectFolderKeptInsideInUi,
   keepOpenFolderInsideInUi,
+  prepareClaudeCodeShim,
   setOutputFolderInUi,
 } from "./journeyHelpers";
-import { assertNoBuiltInChatModel, installOwnAiDriverShim } from "./ownAiStandIn";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Whole-task journey 5 — Litigator, English (#332):
@@ -61,7 +62,7 @@ const EXHIBIT_B = buildPdf([
 const BETA_MEMO = buildPdf([
   {
     lines: [
-      "CONFIDENTIAL MATTER BETA",
+      "PRIVATE MATTER BETA RECORD",
       "The Cobalt-9713 settlement escrow of $9,800,000 was agreed in June between Northstar and Meridian.",
     ],
   },
@@ -119,11 +120,12 @@ test("Journey 5 — Litigator (English): kept-inside Folder, record check, resta
   await writeFile(exhibitBPath, EXHIBIT_B);
   await writeFile(draftPath, MOTION_DRAFT);
   await writeFile(betaPath, BETA_MEMO);
-  const claude = await installOwnAiDriverShim(bin);
+  const claude = await prepareClaudeCodeShim(home, bin);
 
   const launchOpts = {
     home,
     ownAi: claude,
+    agentApps: [bin],
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   };
 
@@ -250,7 +252,11 @@ test("Journey 5 — Litigator (English): kept-inside Folder, record check, resta
       expect(commentsXml).toContain("Contradicted");
       expect(commentsXml).toContain("Not found");
       expect(commentsXml).toContain("Exhibit A");
-      for (const secret of ["Confidential Beta Memo", "Matter Beta", "CONFIDENTIAL MATTER BETA"]) {
+      for (const secret of [
+        "Confidential Beta Memo",
+        "Matter Beta",
+        "PRIVATE MATTER BETA RECORD",
+      ]) {
         expect(commentsXml).not.toContain(secret);
         expect(docXml).not.toContain(secret);
       }
@@ -275,7 +281,7 @@ test("Journey 5 — Litigator (English): kept-inside Folder, record check, resta
       expect(verdictOf("Berth 4")).toBe("Supported");
       expect(csv).not.toContain("Confidential Beta Memo");
       expect(csv).not.toContain("Matter Beta");
-      expect(csv).not.toContain("CONFIDENTIAL MATTER BETA");
+      expect(csv).not.toContain("PRIVATE MATTER BETA RECORD");
     });
 
     timer.summary();

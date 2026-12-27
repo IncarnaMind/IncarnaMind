@@ -1,7 +1,9 @@
-import { basename } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page } from "@playwright/test";
 import { fromFolderMenu, openFolderInAll } from "./all";
 import { interceptOpenDialog, openSettings, pointAndClick, runCommand } from "./app";
+import { installOwnAiDriverShim } from "./ownAiStandIn";
 
 export interface StepTimer {
   step<T>(label: string, fn: () => Promise<T>): Promise<T>;
@@ -25,6 +27,14 @@ export function createStepTimer(journey: string): StepTimer {
       console.log(`[journey:${journey}] total (${entries.length} steps): ${total.toFixed(2)}s`);
     },
   };
+}
+
+/** Installs the scripted Claude Code CLI shim so Settings › AI discovers it under "On this computer". */
+export async function prepareClaudeCodeShim(home: string, bin: string): Promise<string> {
+  const shim = await installOwnAiDriverShim(bin);
+  await mkdir(join(home, ".claude"), { recursive: true });
+  await writeFile(join(home, ".claude.json"), "{}\n");
+  return shim;
 }
 
 /** Closes Settings via its close button and confirms the dialog is hidden. */
