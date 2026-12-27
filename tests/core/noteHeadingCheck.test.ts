@@ -1,11 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { MIND_SETTINGS_FIELD } from "../../src/core";
+import { CITATION_NODE, MIND_SETTINGS_FIELD } from "../../src/core";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { checkAgainOffer, readLess } from "../../src/renderer/src/editor/checkCardStage";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { CHECK_READS, mindCheckOf, writeMindCheck } from "../../src/shared/mindCheck";
+import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkGenerate, checkReply, listedSentences, type Plan } from "../helpers/checks";
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -334,5 +336,288 @@ test("a whole check of a heading-only Note sends no requests", async () => {
     await core.checkMind({ mindId: mind.id, requestId: "heading-only", mode: "all" }),
   ).toMatchObject({ kind: "nothing" });
   expect(calls).toEqual([]);
+  await core.close();
+}, 120_000);
+
+test("a Note heading settled as kept-inside counts as Not checked in Note state, Check record, and connected AI while untried or set-aside headings stay uncounted", async () => {
+  const bodyClaim = "Public baseline is 100.";
+  const plans: Record<string, Plan> = {
+    [bodyClaim]: { verdict: "supported", quote: bodyClaim },
+  };
+  const model = scriptedModel((call) => checkReply(call, plans), {
+    generate: (call) =>
+      call.question === "find-claims"
+        ? { text: sortReply(call.prompt, (line) => (line === "Overview" ? "no" : "claim")) }
+        : checkGenerate(plans)(call),
+  });
+  const { core } = await startAgentsCore(model);
+  const output = await createTempDataFolder();
+  await core.setOutputLocation(output);
+  const sourceDir = await createTempDataFolder();
+
+  const openFolder = await core.createLibraryGroup({ name: "OpenFolder", description: "" });
+  const walledFolder = await core.createLibraryGroup({
+    name: "VaultHeading",
+    description: "",
+    keepInside: true,
+  });
+  const [walledDoc] = await addAndProcess(core, [
+    await writeSourceFile(sourceDir, "Secret.md", "Revenue grew 12% in Q3."),
+  ]);
+  if (!walledDoc) throw new Error("Expected walledDoc");
+  await core.assignDocumentGroup(walledDoc.id, walledFolder.id);
+  const [openDoc] = await addAndProcess(core, [
+    await writeSourceFile(sourceDir, "Open.md", bodyClaim),
+  ]);
+  if (!openDoc) throw new Error("Expected openDoc");
+  await core.assignDocumentGroup(openDoc.id, openFolder.id);
+
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({
+    name: "Checker",
+    client: "claude-code",
+    folderIds: [openFolder.id],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const createdMind = (await agent.callTool({
+    name: "create_mind",
+    arguments: { title: "Report", folderId: openFolder.id, markdown: "Seed." },
+  })) as { structuredContent?: { mindId?: string } };
+  const mindId = createdMind.structuredContent?.mindId;
+  if (!mindId) throw new Error("Expected mindId");
+
+  const client = await connectToMind(core, mindId);
+  writeMind(client, [
+    heading(1, "Overview"),
+    {
+      type: "heading",
+      attrs: { id: randomUUID(), level: 2 },
+      content: [
+        { type: "text", text: "Revenue grew 12% in Q3." },
+        {
+          type: CITATION_NODE,
+          attrs: {
+            documentId: walledDoc.id,
+            documentName: walledDoc.name,
+            contentHash: walledDoc.contentHash,
+            quote: "Revenue grew 12% in Q3.",
+            pageFrom: 1,
+            pageTo: 1,
+          },
+        },
+      ],
+    },
+    note(bodyClaim),
+  ]);
+  await client.settled();
+
+  await core.checkMind({ mindId, requestId: "heading-wall", mode: "all" });
+  await client.settled();
+
+  const saved = await core.saveCheckRecord(mindId);
+  expect(saved.status).toBe("saved");
+  const csvName = (await readdir(output)).find((file) => file.endsWith(".csv"));
+  if (!csvName) throw new Error("Missing CSV check record");
+  const csv = await readFile(join(output, csvName), "utf8");
+  expect(csv).toContain("Sentences,Supported 1; Not checked 1");
+  expect(csv).toContain("Sentence,Revenue grew 12% in Q3.,Not checked");
+  expect(csv).not.toContain("Sentence,Overview,");
+
+  const agentRes = (await agent.callTool({
+    name: "check_mind",
+    arguments: { mindId },
+  })) as {
+    isError?: boolean;
+    structuredContent?: { claims?: { sentence: string }[] };
+  };
+  expect(agentRes.isError ?? false).toBe(false);
+  expect(
+    agentRes.structuredContent?.claims?.some((c) => c.sentence.includes("Revenue grew 12% in Q3.")),
+  ).toBe(true);
+
+  const documents = await core.listDocuments();
+  const noteReading = readNoteState({
+    doc: client.doc,
+    cellFigures: [],
+    footing: [],
+    documents,
+    keptCitationTexts: [],
+    folderId: openFolder.id,
+    keptInside: (id) => (id === walledDoc.id ? walledFolder.name : null),
+  });
+  expect(noteReading.health.supported).toBe(1);
+  expect(noteReading.state?.cantCheck).toBe(1);
+  expect(noteReading.state?.tone).not.toBe("success");
+  await core.close();
+}, 120_000);
+
+test("a heading-only Note with a walled Citation has nothing to check and writes no mark", async () => {
+  const core = startCore(await createTempDataFolder(), {
+    createChatModel: scriptedModels(
+      scriptedModel(() => ({ text: "" }), { generate: checkGenerate({}) }),
+    ).createChatModel,
+  });
+  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+  const sourceDir = await createTempDataFolder();
+  const walledFolder = await core.createLibraryGroup({
+    name: "VaultHeadingOnly",
+    description: "",
+    keepInside: true,
+  });
+  const [walledDoc] = await addAndProcess(core, [
+    await writeSourceFile(sourceDir, "VaultOnly.md", "Secret Q4 margin was 38%."),
+  ]);
+  if (!walledDoc) throw new Error("Expected walledDoc");
+  await core.assignDocumentGroup(walledDoc.id, walledFolder.id);
+  await addAndProcess(core, [await writeSourceFile(sourceDir, "Open.md", "Open doc.")]);
+
+  const mind = await core.createMind({ title: "Heading Only" });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [
+    {
+      type: "heading",
+      attrs: { id: randomUUID(), level: 1 },
+      content: [
+        { type: "text", text: "Secret Q4 margin was 38%." },
+        {
+          type: CITATION_NODE,
+          attrs: {
+            documentId: walledDoc.id,
+            documentName: walledDoc.name,
+            contentHash: walledDoc.contentHash,
+            quote: "Secret Q4 margin was 38%.",
+            pageFrom: 1,
+            pageTo: 1,
+          },
+        },
+      ],
+    },
+  ]);
+  await client.settled();
+
+  expect(await core.planMindCheck(mind.id, "all")).toMatchObject({ kind: "nothing" });
+  expect(
+    await core.checkMind({ mindId: mind.id, requestId: "heading-only-wall", mode: "all" }),
+  ).toMatchObject({ kind: "nothing" });
+  await client.settled();
+  expect(markedSentences(client.blocks)).toHaveLength(0);
+  await core.close();
+}, 120_000);
+
+test("built-in checkSentences on a selected walled sentence settles kept-inside and returns checked", async () => {
+  const core = startCore(await createTempDataFolder(), {
+    createChatModel: scriptedModels(
+      scriptedModel(() => ({ text: "" }), { generate: checkGenerate({}) }),
+    ).createChatModel,
+  });
+  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+  const sourceDir = await createTempDataFolder();
+  const walledFolder = await core.createLibraryGroup({
+    name: "VaultSingle",
+    description: "",
+    keepInside: true,
+  });
+  const [walledDoc] = await addAndProcess(core, [
+    await writeSourceFile(sourceDir, "VaultSingle.md", "Private EBITDA was 42 million."),
+  ]);
+  if (!walledDoc) throw new Error("Expected walledDoc");
+  await core.assignDocumentGroup(walledDoc.id, walledFolder.id);
+  await addAndProcess(core, [await writeSourceFile(sourceDir, "Open.md", "Open context.")]);
+
+  const mind = await core.createMind({ title: "Single Check" });
+  const client = await connectToMind(core, mind.id);
+  const blockId = randomUUID();
+  const sentence = "Private EBITDA was 42 million.";
+  writeMind(client, [
+    {
+      type: "paragraph",
+      attrs: { id: blockId },
+      content: [
+        { type: "text", text: sentence },
+        {
+          type: CITATION_NODE,
+          attrs: {
+            documentId: walledDoc.id,
+            documentName: walledDoc.name,
+            contentHash: walledDoc.contentHash,
+            quote: sentence,
+            pageFrom: 1,
+            pageTo: 1,
+          },
+        },
+      ],
+    },
+  ]);
+  await client.settled();
+
+  const result = await core.checkSentences({
+    mindId: mind.id,
+    requestId: "single-wall",
+    action: "check-against-documents",
+    from: { blockId, offset: 0 },
+    to: { blockId, offset: sentence.length + 1 },
+  });
+  await client.settled();
+
+  const marks = markedSentences(client.blocks);
+  expect(marks).toHaveLength(1);
+  expect(marks[0]?.check.reason).toBe("kept-inside");
+  expect(result).toMatchObject({ kind: "checked", sentences: 1, checked: 0, smallModel: false });
+  await core.close();
+}, 120_000);
+
+test("a heading the AI set aside never counts as checked or Not checked", async () => {
+  const bodyClaim = "Revenue rose 5% in Q2.";
+  const plans: Record<string, Plan> = {
+    [bodyClaim]: { verdict: "supported", quote: bodyClaim },
+  };
+  const model = scriptedModel((call) => checkReply(call, plans), {
+    generate: (call) =>
+      call.question === "find-claims"
+        ? { text: sortReply(call.prompt, (line) => (line === "Background" ? "no" : "claim")) }
+        : checkGenerate(plans)(call),
+  });
+  const { core } = await startAgentsCore(model);
+  const output = await createTempDataFolder();
+  await core.setOutputLocation(output);
+  const sourceDir = await createTempDataFolder();
+  await addAndProcess(core, [await writeSourceFile(sourceDir, "Doc.md", bodyClaim)]);
+
+  const mind = await core.createMind({ title: "Set Aside Heading" });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [heading(1, "Background"), note(bodyClaim)]);
+  await client.settled();
+
+  const beforeDocs = await core.listDocuments();
+  const read = () =>
+    readNoteState({
+      doc: client.doc,
+      cellFigures: [],
+      footing: [],
+      documents: beforeDocs,
+      keptCitationTexts: [],
+      folderId: null,
+    });
+  expect(read().health.toCheck).toHaveLength(1);
+  expect(read().state?.cantCheck ?? 0).toBe(0);
+
+  await core.checkMind({ mindId: mind.id, requestId: "set-aside-heading", mode: "all" });
+  await client.settled();
+
+  // No mark is written on the set-aside heading; counts stay Supported 1, Not checked 0.
+  expect(markedSentences(client.blocks).map((line) => line.check.text)).toEqual([bodyClaim]);
+  expect(read().health.supported).toBe(1);
+  expect(read().health.toCheck).toHaveLength(0);
+  expect(read().state?.cantCheck ?? 0).toBe(0);
+  expect(read().state?.tone).toBe("success");
+
+  expect((await core.saveCheckRecord(mind.id)).status).toBe("saved");
+  const csvName = (await readdir(output)).find((file) => file.endsWith(".csv"));
+  if (!csvName) throw new Error("Missing CSV check record");
+  const csv = await readFile(join(output, csvName), "utf8");
+  expect(csv).toContain("Sentences,Supported 1");
+  expect(csv).not.toContain("Not checked");
+  expect(csv).not.toContain("Background");
   await core.close();
 }, 120_000);

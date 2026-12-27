@@ -174,6 +174,7 @@ import { foundNoClaimIn } from "./textBox";
 import { takeUnkept, type UnkeptRuns } from "./unkeptRuns";
 import type { MindCheckScope } from "./verify";
 import { createTableCache, judgedRow, type TableCache, type TableClaim } from "./verifyTables";
+import { checkableNoteLines } from "./wholeCheckable";
 import { cellAround } from "./workbookCellTree";
 
 export type JudgedVerdict =
@@ -1304,7 +1305,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const note = noteReadOf(blocks);
             const resolvedBasis = resolvedIn(note, skipped);
             return {
-              lines: note.lines,
+              lines: checkableNoteLines(mindId, narrow, note.verification, note.lines),
               isSkipped: (l: Line) => isLineSkipped(l, skipped, resolvedBasis, narrow),
             };
           },
@@ -1324,19 +1325,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const verified = draw
           ? unlandMoved(draw.share, blocks, note, skipped, scope.reader, resolvedBasis)
           : null;
+        const active = checkableNoteLines(mindId, narrow, verification, lines);
         const open = (
           narrow
-            ? narrowLinesOf(lines, narrow)
+            ? narrowLinesOf(active, narrow)
             : allAgain
-              ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
-              : pending(blocks, lines, skipped, scope.reader, resolvedBasis, verified)
+              ? active.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
+              : pending(blocks, active, skipped, scope.reader, resolvedBasis, verified)
         ).filter((s) => !unkeptInRun?.has(lineId(s)) && !isWalledLine(s, gate));
         // Read for the results the sentences hold: each is read in full only when given (#1741).
         if (peek && !draw) {
           const carried = marksCarried(blocks);
           const uncountedHeadingIds =
             verification === null && lines.some((line) => line.element.nodeName === "heading")
-              ? uncountedNoteHeadings(lines, markedSentences(blocks), isSettled).map(lineId)
+              ? uncountedNoteHeadings(lines, markedSentences(blocks)).map(lineId)
               : [];
           return {
             ok: true,
@@ -1524,7 +1526,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           !direct &&
           verification === null &&
           sentences.some((sentence) => sentence.element.nodeName === "heading")
-            ? uncountedNoteHeadings(sentences, markedSentences(blocks), isSettled).length
+            ? uncountedNoteHeadings(sentences, markedSentences(blocks)).length
             : 0;
         const framed =
           frames.length > 0 ||
@@ -2734,8 +2736,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               verifiedAfter,
             )) {
               if (!needsCheck(sentence, sentence.always) || outsideNotChecked(sentence)) continue;
-              if (!countsNoteLine(sentence, marksByEl.get(sentence.element) ?? [], isSettled))
-                continue;
+              if (!countsNoteLine(sentence, marksByEl.get(sentence.element) ?? [])) continue;
               pendingKeys.add(sentence.key);
               const blockIds = blockIdsOf(sentence.element);
               for (const id of blockIds) remainingIds.add(id);

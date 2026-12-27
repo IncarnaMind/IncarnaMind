@@ -248,7 +248,7 @@ async function askOwnAiAbout(asked: AskedQuote): Promise<void> {
  * the pick goes to it instead, and no chip waits (null).
  */
 export function putQuoteInComposer(asked: AskedQuote): AskedQuote | null {
-  void askOwnAiAbout(asked);
+  void askOwnAiAbout(asked).catch((error) => useAppStore.getState().reportError(error));
   return null;
 }
 

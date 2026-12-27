@@ -110,7 +110,7 @@ import type { AnswerEngine } from "../engine";
 import { type AnswerCheckInput, createAnswerCheck } from "./answerCheck";
 import { lookResult } from "./answerLook";
 import { createAskedAgain } from "./askedAgain";
-import { settleBuiltInWall, settledByWall } from "./builtInWall";
+import { settledByWall, settleWalledSelection } from "./builtInWall";
 import { wallCheckText } from "./builtInWallText";
 import { inCheck } from "./checkedText";
 import { askedIn, askedOf, checkingMark } from "./checkingMark";
@@ -1344,16 +1344,10 @@ export function createChecks(given: ChecksOptions) {
     if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
 
     const gate = wallGateFor(mindId);
-    if (gate) {
-      settleBuiltInWall(mindCheckOptions, mindId, gate, input.allDocuments, { stretches });
-      const current = content.read(mindId, (blocks) => selectedSentences(blocks, stretches));
-      if (!current.ok) return { kind: current.reason };
-      if (current.sentences.every((sentence) => settledByWall(sentence, gate))) {
-        return current.waiting.sentences.length > 0
-          ? { kind: "waiting", waiting: current.waiting }
-          : { kind: "nothing" };
-      }
-    }
+    const walled = gate
+      ? settleWalledSelection(mindCheckOptions, mindId, gate, input.allDocuments, stretches)
+      : null;
+    if (walled) return walled;
     const startedAt = options.now().toISOString();
     const unread = options.unread(check.wanted, mindId);
     let { waiting } = read;
