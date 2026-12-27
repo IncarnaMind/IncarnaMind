@@ -6,7 +6,7 @@
  * a claim no check covers now is to check.
  *
  * Its own sentences count: in paragraphs, lists, quotes, Answers and table
- * cells added to it, headings and footnotes, not Questions, code or formulas.
+ * cells added to it, and in footnotes, not in headings, Questions, code or formulas.
  * Changes still waiting don't count: the words and Citations they would add
  * aren't the Mind's yet.
  */
@@ -66,6 +66,7 @@ import { recutKeysOn, skippedOn } from "./referenceBlocks";
 import {
   cellsOfCheckedRow,
   claimInCell,
+  holdsStandingResult,
   isStandingRowClaim,
   isTextBox,
   rowLeftOut,
@@ -83,6 +84,7 @@ export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../
  */
 const UNCOUNTED: ReadonlySet<string> = new Set([
   "question",
+  "heading",
   "codeBlock",
   "blockMath",
   "tableHeader",
@@ -114,7 +116,7 @@ export interface SentenceInput {
   verification?: Verification | null;
   /** A verified workbook's cells when no full `Verification` is supplied (unit tests). */
   workbook?: WorkbookCheck | null;
-  /** Whether to use a file's sentence and table rules (#3412, #4374). */
+  /** Whether heading blocks count as sentences, as a file's check reads them (#3412, #4374). */
   headings?: boolean;
   /** The User asked for the mail thread below their draft to be checked too (`mailThreadChecked`). */
   threadChecked?: boolean;
@@ -276,9 +278,12 @@ function eachSentence(
     const descendToTables = () => {
       for (const [inner, at] of tablesIn(node, pos)) walk(inner, at, blockId, true, null);
     };
-    const isHeading = node.type.name === "heading";
+    const isHeading =
+      node.type.name === "heading" &&
+      (input.headings === true ||
+        (inNote && holdsStandingResult(node, pos, input.claims, disjointClaims)));
     if (changeOf(node) !== null) return;
-    if (UNCOUNTED.has(node.type.name)) {
+    if (UNCOUNTED.has(node.type.name) && !isHeading) {
       if (node.type.name === "tableHeader") descendToTables();
       return;
     }

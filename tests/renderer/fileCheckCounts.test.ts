@@ -1508,8 +1508,8 @@ describe("file check counts at start and end (#4374)", () => {
     ui.stop();
   });
 
-  // protects=useHealth counts headings in files and Notes; fails_when=a factual heading is omitted
-  test("useHealth counts headings in verified file docs and Notes", async () => {
+  // protects=useHealth counts headings when verification is present and omits them on a plain Note (kills MU8, #4374); fails_when=NoteHealth stops passing headings: verificationOf(doc) !== null
+  test("useHealth counts headings only for verified file docs and omits them for Notes", async () => {
     const { getSchema } = await import("@tiptap/core");
     const { EditorState } = await import("@tiptap/pm/state");
     const { useHealth } = await import("../../src/renderer/src/editor/NoteHealth");
@@ -1572,7 +1572,7 @@ describe("file check counts at start and end (#4374)", () => {
 
     const noteDoc = new Y.Doc();
     await act(() => mounted?.root.render(createElement(Probe, { ydoc: noteDoc })));
-    expect(observedToCheck).toBe(2);
+    expect(observedToCheck).toBe(1);
 
     fileDoc.destroy();
     noteDoc.destroy();

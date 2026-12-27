@@ -31,7 +31,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
 
@@ -199,6 +199,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
       }),
     );
     expect(created.found).toBe(2);
+    await removeCreatedTitle(core1, created.mindId, "Coast brief");
     await agent1.close();
     await core1.close();
 
@@ -343,6 +344,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core4, changedMind.mindId, "Changed check");
     const changedTask = structured<CheckTaskOut>(
       await agent4.callTool({
         name: "check_mind_yourself",
@@ -607,6 +609,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
       }),
     );
 
+    await removeCreatedTitle(core, noteMade.mindId, "Mixed verdicts");
     const checkTask = structured<CheckTaskOut>(
       await agentB.callTool({
         name: "check_mind_yourself",
@@ -920,6 +923,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core1, made.mindId, "Beta ships");
     await agent1.close();
     await core1.close();
 
@@ -1019,6 +1023,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
             },
           }),
         );
+        await removeCreatedTitle(core, made.mindId, "Double quay");
         const task = structured<CheckTaskOut>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
         );
@@ -1203,6 +1208,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
           },
         }),
       );
+      await removeCreatedTitle(core, made.mindId, "Bound check");
       const task = structured<CheckTaskOut>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
       );
@@ -1509,6 +1515,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
           },
         }),
       );
+      await removeCreatedTitle(core2, created.mindId, "Recovered handle");
       const task = structured<CheckTaskOut>(
         await agent2.callTool({
           name: "check_mind_yourself",

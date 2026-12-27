@@ -80,6 +80,36 @@ export function appendParagraph(client: MindClient, text: string): void {
   client.blocks.push([paragraph]);
 }
 
+/** Removes the title added by create_mind when a fixture only exercises its body lines. */
+export async function removeCreatedTitle(
+  core: CoreBridge,
+  mindId: string,
+  title: string,
+): Promise<void> {
+  const client = await connectToMind(core, mindId);
+  const first = client.blocks.get(0);
+  const words =
+    first instanceof Y.XmlElement
+      ? first
+          .toArray()
+          .flatMap((child) =>
+            child instanceof Y.XmlText
+              ? child
+                  .toDelta()
+                  .map((part: { insert: unknown }) =>
+                    typeof part.insert === "string" ? part.insert : "",
+                  )
+              : [],
+          )
+          .join("")
+      : "";
+  if (!(first instanceof Y.XmlElement) || first.nodeName !== "heading" || words !== title)
+    throw new Error(`Missing created title: ${title}`);
+  client.blocks.delete(0, 1);
+  await client.settled();
+  client.doc.destroy();
+}
+
 /** Types `text` into the paragraph at `index`, `offset` characters in. */
 export function typeInto(client: MindClient, index: number, offset: number, text: string): void {
   const paragraph = client.blocks.get(index);

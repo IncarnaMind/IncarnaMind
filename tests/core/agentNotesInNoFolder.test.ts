@@ -14,7 +14,7 @@ import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, type Plan } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { appendParagraph, connectToMind } from "../helpers/mindClient";
+import { appendParagraph, connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
 
@@ -185,6 +185,7 @@ describe("an agent given Not in a Folder writes and checks its own Note there (#
     await add("Tides.md", TIDES);
 
     const made = await write(agent);
+    await removeCreatedTitle(core, made.mindId, "Tide summary");
     expect(made.folder).toBe("");
     const mind = (await core.listMinds()).find((each) => each.id === made.mindId);
     expect(mind?.folderId).toBeNull();
@@ -460,6 +461,7 @@ describe("an agent given Not in a Folder writes and checks its own Note there (#
     const exampleIds = new Set(examples.map((each) => each.id));
     expect(passages.filter((each) => exampleIds.has(each.documentId))).toEqual([]);
     const note = await write(agent);
+    await removeCreatedTitle(core, note.mindId, "Tide summary");
     const given = structured<{ sentences: { text: string }[] }>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: note.mindId } }),
     );

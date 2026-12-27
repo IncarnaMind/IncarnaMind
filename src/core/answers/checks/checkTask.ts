@@ -1,12 +1,69 @@
 /** A page of a Note's or a file's sentences for an agent to judge. */
 
+import type * as Y from "yjs";
 import type { WorkbookSheetFraming } from "../../../shared/workbookTable";
+import type { ClaimCheckAttributes } from "../../api";
+import { askedOf } from "./checkingMark";
 import type { SentenceFrame } from "./figureOccurrences";
 import type { DrawnLinks, NamedLink } from "./linkedDocuments";
 import type { OfferedEntry } from "./referenceEntries";
 import type { SearchedBy } from "./rowNames";
 import type { BesideHolds } from "./sentenceFraming";
+import { markedSentences, type SelectedSentence } from "./sentences";
 import type { GivenSums } from "./tableTotals";
+
+type HeadingMark = { from: number; to: number; check: ClaimCheckAttributes };
+
+const EMPTY_MARKS: readonly ReturnType<typeof markedSentences>[number][] = [];
+
+/** The marks each line carries on its words as they are now, the Note read once. */
+export function marksCarried(blocks: Y.XmlFragment) {
+  const byElement = new Map<Y.XmlElement, ReturnType<typeof markedSentences>>();
+  for (const mark of markedSentences(blocks)) {
+    const list = byElement.get(mark.element);
+    if (list) list.push(mark);
+    else byElement.set(mark.element, [mark]);
+  }
+  return (line: Pick<SelectedSentence, "element" | "from" | "to" | "text" | "projection">) => {
+    const list = byElement.get(line.element);
+    if (!list) return EMPTY_MARKS;
+    if (list.length === 1) {
+      const only = list[0];
+      return only && only.from < line.to && only.to > line.from && askedOf(only.check, line)
+        ? list
+        : EMPTY_MARKS;
+    }
+    return list.filter(
+      ({ from, to, check }) => from < line.to && to > line.from && askedOf(check, line),
+    );
+  };
+}
+
+export function countsNoteLine(
+  line: Pick<SelectedSentence, "element" | "from" | "to">,
+  marks: readonly HeadingMark[],
+  settled: (check: ClaimCheckAttributes) => boolean,
+): boolean {
+  return (
+    line.element.nodeName !== "heading" ||
+    marks.some((mark) => mark.from < line.to && mark.to > line.from && settled(mark.check))
+  );
+}
+
+export function uncountedNoteHeadings(
+  lines: readonly SelectedSentence[],
+  marks: readonly (HeadingMark & { element: SelectedSentence["element"] })[],
+  settled: (check: ClaimCheckAttributes) => boolean,
+): number {
+  const byElement = new Map<SelectedSentence["element"], HeadingMark[]>();
+  for (const mark of marks) {
+    const list = byElement.get(mark.element) ?? [];
+    list.push(mark);
+    byElement.set(mark.element, list);
+  }
+  return lines.filter((line) => !countsNoteLine(line, byElement.get(line.element) ?? [], settled))
+    .length;
+}
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
 export interface CheckFrame extends SentenceFrame {
@@ -20,6 +77,8 @@ export interface CheckTask extends BesideHolds {
    * sentence's id, text and result only.
    */
   task: string;
+  /** Unmarked Note headings in this task, which are read but not counted as unchecked. */
+  uncountedHeadings?: number;
   /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
   frames?: CheckFrame[];
   sentences: (GivenSums & {
@@ -57,3 +116,6 @@ export interface CheckTask extends BesideHolds {
   /** Drawn from a share: what its sentences are searched by. */
   drawn?: SearchedBy & DrawnLinks;
 }
+
+export const uncheckedCount = (task: CheckTask): number =>
+  task.sentences.length - (task.uncountedHeadings ?? 0);

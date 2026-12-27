@@ -98,10 +98,9 @@ export const isSkippedLine = (
 
 /**
  * What a check reads of a Note, raised when it begins to read more (form controls and waiting
- * tracked changes, #4978; headings in Notes). A check that read less says nothing of whether a
- * sentence is new.
+ * tracked changes, #4978). A check that read less says nothing of whether a sentence is new.
  */
-export const CHECK_READS = 3;
+export const CHECK_READS = 2;
 
 /** The last whole-Mind check, or null for none (or one this version can't read). */
 export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {

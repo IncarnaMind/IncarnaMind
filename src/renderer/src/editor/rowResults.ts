@@ -25,7 +25,13 @@ export const holdsStandingResult = (
   pos: number,
   claims: readonly ShownClaim[],
   disjoint: boolean,
-): boolean => claimsWithin(claims, disjoint, pos, pos + node.nodeSize).some(isStandingRowClaim);
+): boolean =>
+  claimsWithin(claims, disjoint, pos, pos + node.nodeSize).some(
+    (claim) =>
+      isStandingRowClaim(claim) ||
+      (claim.check.judgedWith?.file === undefined &&
+        (rowResultStands(claim.shown) || claim.shown.state === "needs-recheck")),
+  );
 
 const firstCellOf = (row: ProseMirrorNode): ProseMirrorNode | undefined =>
   row.children.find((cell) => cellText(cell) !== "");

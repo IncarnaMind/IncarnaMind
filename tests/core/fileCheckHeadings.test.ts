@@ -690,7 +690,7 @@ describe("headings in file Checks vs Notes (#4374)", () => {
       await clientOwn.settled();
 
       const docs = await core.listDocuments();
-      // The heading and body lines are all counted before the check.
+      // Before check: Note counts only the 2 paragraphs, omitting both headings.
       const beforeOwn = readNoteState({
         doc: clientOwn.doc,
         cellFigures: [],
@@ -699,7 +699,7 @@ describe("headings in file Checks vs Notes (#4374)", () => {
         keptCitationTexts: [],
         folderId: folder.id,
       });
-      expect(beforeOwn.health.toCheck).toHaveLength(4);
+      expect(beforeOwn.health.toCheck).toHaveLength(2);
 
       const ended = new Promise<void>((resolve) => {
         const off = core.on("agents.ownCheck", (ev) => {

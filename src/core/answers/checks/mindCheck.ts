@@ -522,7 +522,7 @@ export function createMindCheck(options: MindCheckOptions) {
           check,
         );
       // Every sentence is read; the one count decides which have a check to make, whatever makes a claim (#1909).
-      const every = everySentence(blocks);
+      const every = everySentence(blocks, { noteHeadings: true });
       // A write's Check reads only that write's Blocks; the rest of the Note is the Note's own Check's.
       const inWrite = blockIds === null ? null : new Set(blockIds);
       const inReach = inWrite
@@ -801,7 +801,7 @@ export function createMindCheck(options: MindCheckOptions) {
       checkRunOf(options, ready.prepared, signal, mindId).record,
     );
     const nowOf = (blocks: Y.XmlFragment) => {
-      const every = everySentence(blocks);
+      const every = everySentence(blocks, { noteHeadings: true });
       const inWrite = input.blockIds === null ? null : new Set(input.blockIds);
       const current = inWrite
         ? every.filter((sentence) => inWrite.has(topLevelBlockId(sentence)))

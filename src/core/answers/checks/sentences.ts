@@ -442,8 +442,9 @@ const statesNothing = (
 const notSentences = (element: Y.XmlElement) =>
   inTableHeader(element) || inAnalysisTable(element) || isTableCaption(element);
 
-const isText = (el: Y.XmlElement) =>
-  (el.nodeName === "paragraph" || isFootnote(el) || el.nodeName === "heading") && !notSentences(el);
+const isText = (el: Y.XmlElement, headings = false) =>
+  (el.nodeName === "paragraph" || isFootnote(el) || (headings && el.nodeName === "heading")) &&
+  !notSentences(el);
 
 /**
  * The sentences each stretch touches, each whole and once: a sentence a
@@ -479,7 +480,7 @@ export function selectedSentences(
         } else sentences.push(sentence);
         continue;
       }
-      if (!isText(element)) continue;
+      if (!isText(element, true)) continue;
       const { text, spans } = claimFrame(element, tables.perCellWorkbook);
       const start = index === 0 ? from.offset : 0;
       const end = index === last - first ? to.offset : Infinity;
@@ -565,12 +566,17 @@ export function topLevelBlockId(sentence: Pick<SelectedSentence, "element" | "bl
 
 /**
  * Every sentence of the Mind's text Blocks, in order, but those holding a change still waiting.
- * `headings` selects a file's table reading. `figures: false` leaves out the figures in them,
- * slow to read on a large sheet.
+ * `headings` selects a file's table reading; `noteHeadings` includes headings with Note table rules.
+ * `figures: false` leaves out the figures in them, slow to read on a large sheet.
  */
 export function everySentence(
   blocks: Y.XmlFragment,
-  options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string>; figures?: boolean } = {},
+  options: {
+    headings?: boolean;
+    noteHeadings?: boolean;
+    onlyBlockIds?: ReadonlySet<string>;
+    figures?: boolean;
+  } = {},
 ): SelectedSentence[] {
   const figures = options.onlyBlockIds || options.figures === false ? null : figuresByBlock(blocks);
   const tables = tableReading(blocks.doc, !options.headings);
@@ -582,7 +588,7 @@ export function everySentence(
       const sentence = chartSentence(element, figures?.get(blockId) ?? []);
       return sentence && waitingChangesIn(element, 0, 1).length === 0 ? [sentence] : [];
     }
-    if (!isText(element)) return [];
+    if (!isText(element, options.headings || options.noteHeadings)) return [];
     const frame = claimFrame(element, tables.perCellWorkbook);
     const blockFigures = figures?.get(blockId) ?? [];
     return checkableSentenceSpans(frame)

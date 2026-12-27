@@ -24,6 +24,7 @@ import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { recordCheckRead } from "../../src/shared/checkRead";
 import { readClaimCheck } from "../../src/shared/claimChecks";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { replyingModel } from "../helpers/models";
@@ -93,6 +94,29 @@ function extractHandles(text: string): string[] {
   return [...text.matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map((m) => m[0]);
 }
 
+async function checkTaskWithoutTitle(
+  agent: Awaited<ReturnType<typeof connectLegacyAgent>>,
+  mindId: string,
+  title: string,
+) {
+  const read = async () =>
+    structured<{ task: string; sentences: { n: number; text: string }[] }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+  const first = await read();
+  const heading = first.sentences.find((sentence) => sentence.text === title);
+  if (!heading) return first;
+  await agent.callTool({
+    name: "report_check",
+    arguments: {
+      mindId,
+      task: first.task,
+      results: [{ n: heading.n, verdict: "nothing to check" }],
+    },
+  });
+  return read();
+}
+
 describe("Supported marks with confirmed replaced quotes (#4376)", () => {
   beforeAll(async () => {
     await buildAgentShim();
@@ -102,7 +126,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
   test("confirms replaced quotes, gates walls and reach, and exports EN and ZH check records cleanly", async () => {
     const out = await createSourceFolder();
     const printed: { title: string; body: string }[] = [];
-    const { core } = await startAgentsCore(replyingModel("OK"), {
+    const { core } = await startAgentsCore(checkingModel({}), {
       printer: {
         async print(doc) {
           printed.push({ title: doc.title, body: doc.body });
@@ -248,6 +272,9 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
               mindId: mind.id,
               task: taskRes.task,
               results: [
+                ...taskRes.sentences
+                  .filter((sentence) => sentence.text === "Berth 4 Review")
+                  .map(({ n }) => ({ n, verdict: "nothing to check" })),
                 {
                   n: nOf(sReplaced),
                   verdict: "supported",
@@ -1105,12 +1132,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       await core.deleteDocument(deletedDoc.id);
       await core.setNotCited(notCitedDoc.id, true);
 
-      const taskEn = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: created.mindId },
-        }),
-      );
+      const taskEn = await checkTaskWithoutTitle(agent, created.mindId, "Replaced Feedback");
       const enReport = structured<{
         marked: number;
         unconfirmed: number[];
@@ -1219,11 +1241,10 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      const taskEnPlural = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: createdEnPlural.mindId },
-        }),
+      const taskEnPlural = await checkTaskWithoutTitle(
+        agent,
+        createdEnPlural.mindId,
+        "Replaced Feedback EN Plural",
       );
       const enPlural = structured<{
         marked: number;
@@ -1275,12 +1296,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      const taskZh = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: createdZh.mindId },
-        }),
-      );
+      const taskZh = await checkTaskWithoutTitle(agent, createdZh.mindId, "Replaced Feedback ZH");
       const zhReport = structured<{
         marked: number;
         unconfirmed: number[];
@@ -1334,11 +1350,10 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      const taskZhPlural = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: createdZhPlural.mindId },
-        }),
+      const taskZhPlural = await checkTaskWithoutTitle(
+        agent,
+        createdZhPlural.mindId,
+        "Replaced Feedback ZH Plural",
       );
       const zhPlural = structured<{
         marked: number;

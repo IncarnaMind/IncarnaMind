@@ -1167,7 +1167,7 @@ export function createChecks(given: ChecksOptions) {
     }
     const sentence =
       marked &&
-      everySentence(blocks).find(
+      everySentence(blocks, { noteHeadings: true }).find(
         (each) =>
           each.element === marked.element &&
           each.from < marked.to &&

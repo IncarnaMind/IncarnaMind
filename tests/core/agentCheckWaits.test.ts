@@ -89,10 +89,11 @@ describe("what an outside agent writes waits for the User's Check (#3576)", () =
     expect(changed.next).not.toContain("before you finish");
 
     // Asked, the agent checks: every sentence is still there to judge.
-    const task = structured<{ sentences: unknown[] }>(
+    const task = structured<{ sentences: { text: string }[] }>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: written.mindId } }),
     );
-    expect(task.sentences).toHaveLength(3);
+    expect(task.sentences).toHaveLength(4);
+    expect(task.sentences.map(({ text }) => text)).toContain("Tide notes");
     expect(calls).toEqual([]);
   });
 

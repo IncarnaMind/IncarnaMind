@@ -79,7 +79,13 @@ import {
   newCheckNumbering,
   newCheckShare,
 } from "./checkShare";
-import type { CheckFrame, CheckTask } from "./checkTask";
+import {
+  type CheckFrame,
+  type CheckTask,
+  countsNoteLine,
+  marksCarried,
+  uncountedNoteHeadings,
+} from "./checkTask";
 import { admitReachDocuments } from "./chosenScopeReach";
 import { type CantCheckCites, SETTLED_NOT_CHECKED } from "./claimFailureTypes";
 import { perNoteAsCut } from "./earlierCuts";
@@ -948,30 +954,6 @@ export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): Sh
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
-  const EMPTY_MARKS: readonly ReturnType<typeof markedSentences>[number][] = [];
-
-  /** The marks each line carries on its words as they are now, the Note read once. */
-  const marksCarried = (blocks: Y.XmlFragment) => {
-    const byElement = new Map<Y.XmlElement, ReturnType<typeof markedSentences>>();
-    for (const mark of markedSentences(blocks)) {
-      const list = byElement.get(mark.element);
-      if (list) list.push(mark);
-      else byElement.set(mark.element, [mark]);
-    }
-    return (line: Pick<Line, "element" | "from" | "to" | "text" | "projection">) => {
-      const list = byElement.get(line.element);
-      if (!list) return EMPTY_MARKS;
-      if (list.length === 1) {
-        const only = list[0];
-        return only && only.from < line.to && only.to > line.from && askedOf(only.check, line)
-          ? list
-          : EMPTY_MARKS;
-      }
-      return list.filter(
-        ({ from, to, check }) => from < line.to && to > line.from && askedOf(check, line),
-      );
-    };
-  };
   /**
    * Whether a sentence holds no result that stands for the agent now: the Note counts it as not
    * checked yet, as the Note's own Check reads it, or its result no longer stands for `reader`
@@ -1552,6 +1534,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           };
         });
         const readFrames = draw !== undefined && !perCellWorkbook && !verification?.sheets;
+        const uncountedHeadings =
+          !draw &&
+          !peek &&
+          !direct &&
+          verification === null &&
+          sentences.some((sentence) => sentence.element.nodeName === "heading")
+            ? uncountedNoteHeadings(sentences, markedSentences(blocks), isSettled)
+            : 0;
         const framed =
           frames.length > 0 ||
           (readFrames && open.some((sentence) => contextOf(sentence).frame !== undefined));
@@ -1563,6 +1553,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ok: true,
           value: {
             task,
+            ...(uncountedHeadings > 0 && { uncountedHeadings }),
             ...(frames.length > 0 && { frames }),
             sentences: givenSentences,
             ...(peek && {
@@ -2613,7 +2604,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const id = lineId(sentence);
             if (landedResult.has(n)) {
               share.landed.add(id);
-              if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
+              const skippedHeading =
+                verification === null &&
+                sentence.element.nodeName === "heading" &&
+                isLineSkipped(sentence, skipped, liveResolved);
+              if (skippedHeading) share.landedResults.delete(id);
+              else if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
             } else if (
               framingChanged.has(n) &&
               share.held.get(id) === task &&
@@ -2747,6 +2743,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               verifiedAfter,
             )) {
               if (!needsCheck(sentence, sentence.always) || outsideNotChecked(sentence)) continue;
+              if (!countsNoteLine(sentence, marksByEl.get(sentence.element) ?? [], isSettled))
+                continue;
               pendingKeys.add(sentence.key);
               const blockIds = blockIdsOf(sentence.element);
               for (const id of blockIds) remainingIds.add(id);

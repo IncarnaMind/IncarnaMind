@@ -92,7 +92,7 @@ const dropViews = (blocks: Y.XmlFragment, marks: readonly MarkedSentence[]) =>
  * mark of theirs first: their sentences are kept no more (#5185).
  */
 export function takeViewsBack(blocks: Y.XmlFragment, figureIds: readonly string[]): void {
-  const chosen = everySentence(blocks).filter((sentence) =>
+  const chosen = everySentence(blocks, { noteHeadings: true }).filter((sentence) =>
     sentence.figures?.some((figure) => figureIds.includes(figure.id)),
   );
   const kept = markedSentences(blocks).filter(

@@ -11,7 +11,7 @@ import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, heading, writeMind } from "../helpers/minds";
+import { editMind, heading, note, writeMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 
 test.each([
@@ -21,12 +21,24 @@ test.each([
   "Check reads factual headings and sets aside plain headings (%s)",
   async (language, claim, plain) => {
     const asked: string[] = [];
-    const plans: Record<string, Plan> = { [claim]: { verdict: "supported", quote: claim } };
+    const body = language === "en" ? "The report is available." : "报告已发布。";
+    const evidence = claim.replace("12%", "5%");
+    const plans: Record<string, Plan> = {
+      [claim]: {
+        verdict: "contradicted",
+        quote: evidence,
+        change: { from: "12%", to: "5%" },
+      },
+    };
     const model = scriptedModel((call) => checkReply(call, plans), {
       generate: (call) => {
         if (call.question === "find-claims") {
           asked.push(...listedSentences(call.prompt).map((line) => line.text));
-          return { text: sortReply(call.prompt, (line) => (line === plain ? "no" : "claim")) };
+          return {
+            text: sortReply(call.prompt, (line) =>
+              line === plain || line === body ? "no" : "claim",
+            ),
+          };
         }
         return checkGenerate(plans)(call);
       },
@@ -37,10 +49,10 @@ test.each([
     await core.updateSettings({ user: { language } });
     await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
     const folder = await createTempDataFolder();
-    await addAndProcess(core, [await writeSourceFile(folder, "Evidence.md", claim)]);
+    await addAndProcess(core, [await writeSourceFile(folder, "Evidence.md", evidence)]);
     const mind = await core.createMind({ title: claim });
     const client = await connectToMind(core, mind.id);
-    writeMind(client, [heading(1, plain), heading(2, claim)]);
+    writeMind(client, [heading(1, plain), heading(2, claim), note(body)]);
     await client.settled();
     const documents = await core.listDocuments();
     const state = () =>
@@ -52,16 +64,18 @@ test.each([
         keptCitationTexts: [],
         folderId: null,
       });
-    expect(state().health.toCheck).toHaveLength(2);
-    expect(await core.planMindCheck(mind.id, "all")).toMatchObject({ kind: "ready", sentences: 2 });
+    expect(state().health.toCheck).toHaveLength(1);
+    expect(await core.planMindCheck(mind.id, "all")).toMatchObject({ kind: "ready", sentences: 3 });
     expect(
       await core.checkMind({ mindId: mind.id, requestId: "headings", mode: "all" }),
     ).toMatchObject({ kind: "checked" });
     await client.settled();
-    expect(asked).toEqual([plain, claim]);
+    expect(asked).toEqual([plain, claim, body]);
     expect(markedSentences(client.blocks).map((line) => line.check.text)).toEqual([claim]);
     expect(state().health.toCheck).toHaveLength(0);
-    expect(mindCheckOf(client.doc)?.skipped).toHaveLength(1);
+    expect(state().health.contradicted).toHaveLength(1);
+    expect(await core.planMindCheck(mind.id, "changed")).toMatchObject({ kind: "unchanged" });
+    expect(mindCheckOf(client.doc)?.skipped).toHaveLength(2);
     const output = await createTempDataFolder();
     await core.setOutputLocation(output);
     expect((await core.saveCheckRecord(mind.id)).status).toBe("saved");
@@ -70,6 +84,20 @@ test.each([
     const record = await readFile(join(output, csv), "utf8");
     expect(record).toContain(claim);
     expect(record).not.toContain(plain);
+    editMind(client, (blocks) =>
+      blocks.map((block, index) =>
+        index === 1
+          ? {
+              ...block,
+              content: block.content?.map((item) =>
+                item.type === "text" ? { ...item, text: item.text?.replace("12%", "15%") } : item,
+              ),
+            }
+          : block,
+      ),
+    );
+    await client.settled();
+    expect(state().health.toCheck).toHaveLength(1);
 
     const selectedMind = await core.createMind({ title: "Selected" });
     const selectedClient = await connectToMind(core, selectedMind.id);
@@ -165,13 +193,20 @@ test.each([
     expect(asked).toEqual(language === "zh-CN" ? [...labels.slice(0, 19), "市场"] : labels);
     expect(mindCheckOf(client.doc)?.skipped).toHaveLength(20);
     expect(state().health.toCheck).toHaveLength(0);
+    const before = asked.length;
+    expect(
+      await core.checkMind({ mindId: mind.id, requestId: "unchanged-headings", mode: "changed" }),
+    ).toMatchObject({ kind: "nothing" });
+    expect(asked).toHaveLength(before);
     editMind(client, (blocks) =>
       blocks.map((block, i) =>
         i === 0 ? { ...block, content: [{ type: "text", text: changed }] } : block,
       ),
     );
     await client.settled();
-    expect(state().health.toCheck).toHaveLength(1);
+    expect(state().health.toCheck).toHaveLength(0);
+    await core.checkMind({ mindId: mind.id, requestId: "changed-heading", mode: "changed" });
+    expect(asked.slice(before)).toEqual([changed]);
     const newMind = await core.createMind({ title: "Title" });
     const newClient = await connectToMind(core, newMind.id);
     writeMind(newClient, [heading(2, language === "en" ? "Rent: 900" : "租金：900")]);
@@ -185,7 +220,7 @@ test.each([
         keptCitationTexts: [],
         folderId: null,
       }).health.toCheck,
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   },
   120_000,
 );
@@ -194,7 +229,7 @@ test.each([
   ["en", "Revenue fell in Q3"],
   ["zh-CN", "第三季度收入下降"],
 ] as const)(
-  "a check from before heading support offers the rest (%s)",
+  "a check from before heading support stays fully read (%s)",
   async (language, claim) => {
     const core = startCore(await createTempDataFolder(), {
       createChatModel: scriptedModels(
@@ -214,18 +249,19 @@ test.each([
       stop: null,
       skipped: [],
       unexamined: [],
-      reads: CHECK_READS - 1,
+      reads: 2,
     });
     await client.settled();
     const previous = mindCheckOf(client.doc);
-    expect(readLess(previous)).toBe(true);
+    expect(CHECK_READS).toBe(2);
+    expect(readLess(previous)).toBe(false);
     expect(await core.planMindCheck(mind.id, "changed")).toMatchObject({
       kind: "ready",
       sentences: 1,
     });
     expect(
       checkAgainOffer({ kind: "done", at: "2026-12-01T00:00:00.000Z" }, false, 1, previous),
-    ).toBe("rest");
+    ).not.toBe("rest");
   },
   120_000,
 );

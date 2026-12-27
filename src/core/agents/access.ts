@@ -56,6 +56,7 @@ import {
 } from "../../shared/proposals";
 import { stableJson } from "../../shared/stableJson";
 import type { OpenNoteEditor } from "../adapters";
+import { uncheckedCount } from "../answers/checks/checkTask";
 import { isMarkScopeBeyondReach, omittedChosenNotices } from "../answers/checks/chosenScopeReach";
 import {
   type CheckNumbering,
@@ -5785,7 +5786,7 @@ export function createAgentAccess(
             reportHookError("checkTask", mind.id, pairing, error);
           }
         }
-        const unchecked = left?.ok ? left.value.sentences.length : 0;
+        const unchecked = left?.ok ? uncheckedCount(left.value) : 0;
         const { documentIds, disclosedDocumentIds } = collectProposeDocIds(tokens.values(), inline);
         const unreadDocuments = unreadNoteWarning(hears);
         const nextToCheck = leftToCheck(unchecked, false);

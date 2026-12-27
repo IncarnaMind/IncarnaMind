@@ -31,7 +31,6 @@ import { claimCheckShown } from "../../src/shared/claimChecks";
 import { pendingPart } from "../../src/shared/claimParts";
 import { installFigureRuns, keptBinding, retainFigureAnalysis } from "../../src/shared/figureRuns";
 import { versionsWithLibrary } from "../../src/shared/libraryFacts";
-import { mindCheckOf } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
 import { sortReply } from "../helpers/claimSentences";
@@ -1160,8 +1159,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
         noteHealth(note, {
           claims,
           kept,
-          skipped: new Set(mindCheckOf(client.doc)?.skipped ?? []),
-          checkReads: mindCheckOf(client.doc)?.reads,
           citationCheck: (attributes) => citationState(attributes, documents, []).check,
         }),
       ).map(({ row, places }) => [row, places.length]),
@@ -1230,8 +1227,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
           noteHealth(note, {
             claims,
             kept,
-            skipped: new Set(mindCheckOf(client.doc)?.skipped ?? []),
-            checkReads: mindCheckOf(client.doc)?.reads,
             captionTitle: (attrs) => analysisCaptionTitle(client.doc, attrs),
             citationCheck: (attributes) => citationState(attributes, documents, []).check,
             tableShown: (table) =>

@@ -11,7 +11,7 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { type Agent, called, type Given } from "../helpers/ownRunShared";
 
@@ -86,6 +86,7 @@ async function setUp() {
       markdown: sentences.join("\n\n"),
     });
     const { mindId } = created.given as { mindId: string };
+    await removeCreatedTitle(core, mindId, title);
     held.push({
       mindId,
       sentences,

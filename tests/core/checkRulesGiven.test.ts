@@ -21,7 +21,7 @@ import {
 import { checkingModel, numberRuns } from "../helpers/checks";
 import { createMemoryKeychain, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { editMind, takeResultOff } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
 import { noteCheckView } from "../helpers/noteCheckView";
@@ -85,6 +85,7 @@ async function library(sentences: readonly string[]) {
     markdown: sentences.join("\n\n"),
   });
   const { mindId } = created.given as { mindId: string };
+  await removeCreatedTitle(core, mindId, "Harbour notes");
   return { core, dataDir, keychain, model, folder, pairing, launch, agent, mindId, harbour };
 }
 

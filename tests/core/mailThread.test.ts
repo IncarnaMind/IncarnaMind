@@ -189,7 +189,6 @@ describe.each(CASES)("the mail thread below a draft ($language)", (c) => {
     expect(asked([note(failed), note(c.intro), quote(c.theirs), ...after])).toEqual([
       failed,
       log,
-      costs,
       cost,
     ]);
     expect(asked([note(failed), quote(...c.headers, c.theirs), note(log)])).toEqual([failed, log]);

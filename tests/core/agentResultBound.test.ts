@@ -65,7 +65,7 @@ import {
 } from "../helpers/documents";
 import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
-import { connectToMind } from "../helpers/mindClient";
+import { connectToMind, removeCreatedTitle } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 import { called, type Given, mindIdOf, runner, written } from "../helpers/ownRunShared";
@@ -1115,6 +1115,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           folderId: folder.id,
         }),
       );
+      await removeCreatedTitle(core, checkId, "To Check 200");
       const seenTexts = new Set<string>();
       let unconfirmedCount = 0;
       for (;;) {
@@ -1975,6 +1976,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           },
         }),
       );
+      await removeCreatedTitle(core, made.mindId, "200 Long Sentences");
 
       const judged = new Map<number, number>();
       let batches = 0;
@@ -2116,6 +2118,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           },
         }),
       );
+      await removeCreatedTitle(core, made.mindId, "Oversized Sentence");
       const checkRes = await agent.callTool({
         name: "check_mind_yourself",
         arguments: { mindId: made.mindId },
@@ -3203,6 +3206,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core, made.mindId, "Again Shift");
     // First pass: judge all 80 sentences normally so they are checked.
     for (;;) {
       const page = structured<{
@@ -3277,6 +3281,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           },
         }),
       );
+      await removeCreatedTitle(core, bNote.mindId, `Boundary ${len}`);
       const res = await agent.callTool({
         name: "check_mind_yourself",
         arguments: { mindId: bNote.mindId },
@@ -3611,6 +3616,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core, noteA.mindId, "Duplicate Copies");
     // Initial check marks all 3 sentences so every sentence carries a previous pass verdict.
     const initA = structured<{ task: string; sentences: { n: number; text: string }[] }>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteA.mindId } }),
@@ -3685,6 +3691,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         },
       }),
     );
+    await removeCreatedTitle(core, noteB.mindId, "Inserted Copy Mid-Pass");
     for (;;) {
       const p = structured<{
         task: string;

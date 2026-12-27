@@ -216,6 +216,23 @@ export async function connectLegacyAgent(
   return client;
 }
 
+/** A scripted AI sets a plain heading aside before a fixture exercises its body. */
+export async function setAsideHeading(agent: Client, mindId: string, heading: string): Promise<void> {
+  const result = await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
+  if (result.isError) throw new Error(resultText(result));
+  const page = result.structuredContent as {
+    task: string;
+    sentences: { n: number; text: string }[];
+  };
+  const line = page.sentences.find((sentence) => sentence.text === heading);
+  if (!line) throw new Error(`Missing heading: ${heading}`);
+  const reported = await agent.callTool({
+    name: "report_check",
+    arguments: { mindId, task: page.task, results: [{ n: line.n, verdict: "nothing to check" }] },
+  });
+  if (reported.isError) throw new Error(resultText(reported));
+}
+
 /** An agent on the current protocol, 2026-07-28 (stateless, `server/discover`), and nothing else. */
 export async function connectModernAgent(
   launch: AgentLaunch,

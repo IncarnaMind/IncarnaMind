@@ -531,8 +531,8 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
       [CEDAR]: "supported",
     });
     expect(seen.health.recheck).toHaveLength(2);
-    expect(seen.notChecked).toBe(3);
-    expect(seen.button).toEqual(waiting(3));
+    expect(seen.notChecked).toBe(2);
+    expect(seen.button).toEqual(waiting(2));
     expect(seen.card).toBe("done");
 
     expect(await it.again()).toEqual(sorted(ALDER, BIRCH));
@@ -881,11 +881,11 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     await it.client.settled();
     const seen = await it.seen();
     expect(seen.again).toEqual([FIGURED]);
-    expect(seen.notChecked).toBe(2);
-    expect(seen.button).toEqual(waiting(2));
+    expect(seen.notChecked).toBe(1);
+    expect(seen.button).toEqual(waiting(1));
     expect((await it.seen("zh-CN")).button).toEqual({
       words: "重新核对",
-      title: "2 句未核对",
+      title: "1 句未核对",
       tone: "neutral",
       mark: "check",
     });
@@ -916,7 +916,7 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     expect(line.state?.kind).toBe("not-checked");
     expect(
       line.state && noteStateParts(line.state, (key, params) => translate("en", key, params), "en"),
-    ).toContain("2 sentences not checked yet");
+    ).toContain("1 sentence not checked yet");
 
     const outDir = await createTempDataFolder();
     await core.setOutputLocation(outDir);
@@ -951,8 +951,8 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     const seen = await it.seen();
     expect(Object.keys(seen.marks)).toHaveLength(90);
     expect(seen.again).toEqual(UNDER_OSTREY);
-    expect(seen.notChecked).toBe(16);
-    expect(seen.button).toEqual(waiting(16));
+    expect(seen.notChecked).toBe(15);
+    expect(seen.button).toEqual(waiting(15));
     expect(await it.again()).toEqual(UNDER_OSTREY);
   });
 });
@@ -1089,9 +1089,9 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
       await it.client.settled();
       await core.closeMind(it.mindId);
       const row = await homeRow(core, it.mindId, folderId);
-      expect(row).toMatchObject(rowWaiting(3));
+      expect(row).toMatchObject(rowWaiting(2));
       expect(row.tone).not.toBe("success");
-      expect((await it.seen()).button).toEqual(waiting(3));
+      expect((await it.seen()).button).toEqual(waiting(2));
 
       expect(await it.again()).toEqual(sorted(ALDER, BIRCH));
       await core.closeMind(it.mindId);
@@ -1106,7 +1106,7 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     retype(it.client, "heading", "Larkmoor", "Larkmoor North");
     await it.client.settled();
     const beside = await homeRow(core, it.mindId, folderId);
-    expect(beside).toMatchObject({ ...rowWaiting(3), waited: false });
+    expect(beside).toMatchObject({ ...rowWaiting(2), waited: false });
 
     await core.closeMind(it.mindId);
     expect(
@@ -1130,7 +1130,7 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     const reopened = startCore(dataDir);
     onTestFinished(() => reopened.close());
     expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
-      ...rowWaiting(3),
+      ...rowWaiting(2),
       waited: false,
     });
   });
@@ -1154,7 +1154,7 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     const reopened = startCore(dataDir);
     onTestFinished(() => reopened.close());
     expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
-      ...rowWaiting(3),
+      ...rowWaiting(2),
       waited: true,
     });
     expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({ waited: false });
@@ -1181,7 +1181,7 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     const reopened = startCore(dataDir);
     onTestFinished(() => reopened.close());
     expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
-      ...rowWaiting(3),
+      ...rowWaiting(2),
       waited: true,
     });
     expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({ waited: false });
@@ -1195,7 +1195,7 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     retype(it.client, "heading", "Larkmoor", "Larkmoor North");
     await it.client.settled();
     const before = await homeRow(core, it.mindId, folderId);
-    expect(before).toMatchObject(rowWaiting(3));
+    expect(before).toMatchObject(rowWaiting(2));
 
     await core.deleteMind(it.mindId);
     await core.restore([{ kind: "mind", id: it.mindId }]);
@@ -1260,11 +1260,11 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     onTestFinished(() => reopened.close());
     onTestFinished(fillDisk(dataDir, ["mind_reframed_results"]));
     expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
-      ...rowWaiting(3),
+      ...rowWaiting(2),
       waited: true,
     });
     expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
-      ...rowWaiting(3),
+      ...rowWaiting(2),
       waited: false,
     });
   });
@@ -1285,7 +1285,7 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     const reopened = startCore(dataDir);
     onTestFinished(() => reopened.close());
     expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
-      ...rowWaiting(3),
+      ...rowWaiting(2),
       waited: true,
     });
     expect(logged.mock.calls.map(([error]) => String(error))).toContainEqual(
@@ -1315,7 +1315,7 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     );
 
     laterBuild.reading = "as-built";
-    expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(3));
+    expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(2));
   });
 
   test("an open Note whose changes storage refuses and whose frames can't be read: three tries, then its row waits", async () => {
@@ -1348,7 +1348,7 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     const window = await connectToMind(core, it.mindId);
     retype(window, "heading", "Pellin", "Pellin Bay");
     await window.settled();
-    expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(5));
+    expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(3));
   });
 });
 

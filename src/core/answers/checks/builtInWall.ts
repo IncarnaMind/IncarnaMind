@@ -75,8 +75,8 @@ export function settleBuiltInWall(
           ? chosen.sentences
           : []
         : select?.blockIds
-          ? everySentence(blocks)
-          : withoutMailThread(blocks, everySentence(blocks));
+          ? everySentence(blocks, { noteHeadings: true })
+          : withoutMailThread(blocks, everySentence(blocks, { noteHeadings: true }));
       return {
         lines: lines
           .filter(
