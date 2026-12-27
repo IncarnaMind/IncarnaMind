@@ -3,7 +3,6 @@
  * its number, which no check asks. And a sentence the page ends halfway, read whole: half of one
  * can be called wrong, or supported, for what it leaves out.
  */
-
 import { readFigures } from "../../../shared/figures";
 import { isClaim, sentenceSpans } from "../../../shared/sentences";
 import { normaliseText } from "../../../shared/text";

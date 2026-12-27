@@ -75,6 +75,8 @@ export async function checkOnOwnAi(
   await client.settled();
   const claims = claimSpans(readMind(client), null);
   return {
+    core,
+    mindId: mind.id,
     pages,
     how,
     claims,

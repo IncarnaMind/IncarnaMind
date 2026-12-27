@@ -73,7 +73,7 @@ import {
   rowsLeftOutIn,
   tablesIn,
 } from "./rowResults";
-import { formLabelCells, inValueCell, noFigureCells } from "./tableGrids";
+import { formLabelCells, inValueCell, noFigureCells, rowNameCells } from "./tableGrids";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
@@ -246,12 +246,13 @@ function eachSentence(
   >();
   let tableHeadings: string[] = [];
   let tableAt: { node: ProseMirrorNode; pos: number } | null = null;
-  const saysNothing = (cellPos: number | null, words: string) => {
+  const saysNothing = (cellPos: number | null, words: string, isKept: boolean) => {
     if (tableAt === null || cellPos === null) return false;
     const at = cellPos - tableAt.pos;
     return (
       (perCellWorkbook && isDash(words) && noFigureCells(tableAt.node).has(at)) ||
-      ((perCellWorkbook || inNote) && formLabelCells(tableAt.node).has(at))
+      ((perCellWorkbook || inNote) && formLabelCells(tableAt.node).has(at)) ||
+      (inNote && !isKept && rowNameCells(tableAt.node).has(at))
     );
   };
   const walk = (
@@ -469,8 +470,9 @@ function eachSentence(
       const words = sentence.text;
       const { hasFigures } = sentence;
       const claim = claimOverlapping(input.claims, disjointClaims, from, to);
+      const isKept = keptOn(kept, { from, to, text: words });
       if (claim === null && isLeftOut(leftOut, sentence.from - 1)) continue;
-      if (claim === null && saysNothing(cellPos, words)) continue;
+      if (claim === null && saysNothing(cellPos, words, isKept)) continue;
       if (
         perCellWorkbook &&
         cellInfo &&
@@ -512,7 +514,7 @@ function eachSentence(
         check: claim?.shown ?? null,
         // As the core sends it: a value cell's figure is never left out by another sentence's words.
         skipped: skippedByWorkbook || keptOn(input.omitted ?? [], { from, to, text: words }),
-        kept: keptOn(kept, { from, to, text: words }),
+        kept: isKept,
         allLines:
           inNote ||
           (input.headings === true && (!table || (cellPos !== null && rowStarts.has(cellPos)))),

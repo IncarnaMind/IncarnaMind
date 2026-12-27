@@ -350,6 +350,53 @@ describe("A Mind's health", () => {
     expect(healthOf(doc).toCheck).toHaveLength(0);
   });
 
+  test.each([
+    ["en", "Harbour Ltd", "Paid", "North Line", "Due"],
+    ["zh-CN", "临江", "已付", "北港", "待付"],
+  ])(
+    "the Note counts row values and not their short names (%s)",
+    (_language, first, paid, second, due) => {
+      const doc = docOf(
+        table(paragraph(text(first)), paragraph(text(paid))),
+        table(paragraph(text(second)), paragraph(text(due))),
+      );
+      const health = healthOf(doc);
+      expect(health.toCheck.map((pos) => doc.resolve(pos).parent.textContent)).toEqual([paid, due]);
+      expect(checkRows(health).find(({ row }) => row === "toCheck")?.places).toHaveLength(2);
+    },
+  );
+
+  test("a row's only cell, figures, Citations and standing checks are still counted", () => {
+    const doc = docOf(
+      table(paragraph(text("Paid"))),
+      table(paragraph(text("Only")), paragraph()),
+      table(paragraph(text("12 kilns")), paragraph(text("Paid"))),
+      table(paragraph(text("Q3 2026")), paragraph(text("Paid"))),
+      table(paragraph(text("12座窑炉")), paragraph(text("已付"))),
+      table(paragraph(text("Harbour"), citation("found")), paragraph(text("Paid"))),
+      table(paragraph(text("临江"), citation("found")), paragraph(text("已付"))),
+      table(paragraph(checked("North", "unsupported")), paragraph(text("Paid"))),
+      table(paragraph(checked("北港", "unsupported")), paragraph(text("已付"))),
+      table(
+        paragraph(checked("West", "unsupported", null, { kept: true })),
+        paragraph(text("Due")),
+      ),
+      table(paragraph(text("第一季度")), paragraph(text("已付"))),
+    );
+    const health = healthOf(doc);
+    const words = health.toCheck.map((pos) => doc.resolve(pos).parent.textContent);
+    expect(words).toContain("Only");
+    expect(words).toContain("12 kilns");
+    expect(words).toContain("Q3 2026");
+    expect(words).toContain("12座窑炉");
+    expect(words).toContain("Harbour");
+    expect(words).toContain("临江");
+    expect(words).not.toContain("第一季度");
+    expect(health.unsupported.map((pos) => doc.resolve(pos).parent.textContent)).toContain("North");
+    expect(health.unsupported.map((pos) => doc.resolve(pos).parent.textContent)).toContain("北港");
+    expect(health.kept.map((pos) => doc.resolve(pos).parent.textContent)).toContain("West");
+  });
+
   // protects=a sentence the User keeps as their own view (#1111) counts as nothing to fix and isn't one to check, while its Citation still counts, until its words change; fails_when=it counts to check, or its Citation stops counting; no_claim=how the card sets it.
   test("leaves out a sentence kept as the User's own view, its Citation still counted, until it is edited", () => {
     const sentence = "Online sales grew 12% in the quarter.";
@@ -655,9 +702,9 @@ describe("A Mind's health", () => {
       table(paragraph(text("540"))),
     );
 
-    expect(healthOf(doc).toCheck).toHaveLength(4);
+    expect(healthOf(doc).toCheck).toHaveLength(3);
     const left = healthOf(doc, { skipped: [sentenceKey("540")] });
-    expect(left.toCheck).toHaveLength(3);
+    expect(left.toCheck).toHaveLength(2);
     expect(left.tableCells).toEqual(left.toCheck);
   });
 

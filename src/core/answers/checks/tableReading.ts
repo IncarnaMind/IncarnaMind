@@ -2,6 +2,7 @@ import type * as Y from "yjs";
 import type { SourceGrid } from "../../../shared/charts";
 import { dashGivesNoFigure, isDash } from "../../../shared/dashCells";
 import { isFormLabel } from "../../../shared/formTable";
+import { isShortRowName } from "../../../shared/rowNames";
 import { verificationOf } from "../../../shared/verification";
 import { tableStructureOf } from "./tableStructure";
 import { cellAround } from "./workbookCellTree";
@@ -20,6 +21,7 @@ export interface TableReading {
    * each cell is asked about by itself: a checked workbook's or a Note's.
    */
   isFormLabel(element: Y.XmlElement): boolean;
+  isRowName(element: Y.XmlElement): boolean;
 }
 
 export function tableReading(doc: Y.Doc | null): TableReading {
@@ -44,6 +46,7 @@ export function tableReading(doc: Y.Doc | null): TableReading {
       cellAround(element) !== null &&
       (perCellWorkbook() || kind().note) &&
       inItsTable(element, isFormLabel),
+    isRowName: (element) => kind().note && inItsTable(element, isShortRowName),
   };
 }
 

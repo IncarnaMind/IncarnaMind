@@ -427,14 +427,16 @@ export const isTableCaption = (element: Y.XmlElement): boolean => {
  */
 const statesNothing = (
   element: Y.XmlElement,
-  span: { text: string; citations: readonly CitedSource[] },
+  span: { text: string; citations: readonly CitedSource[]; from: number; to: number },
   tables: TableReading,
 ) =>
   onlyNamesItsSource(span.text, span.citations) ||
   isLeftBlank(span.text) ||
   isUnitLine(span.text, cellAround(element) !== null) ||
   tables.isNoFigure(element, span.text) ||
-  tables.isFormLabel(element);
+  tables.isFormLabel(element) ||
+  (tables.isRowName(element) &&
+    !marksOfElement(element).some((mark) => mark.from < span.to && mark.to > span.from));
 
 /** A paragraph no check reads as sentences: a table's heading, an Analysis table's caption or cell. */
 const notSentences = (element: Y.XmlElement) =>

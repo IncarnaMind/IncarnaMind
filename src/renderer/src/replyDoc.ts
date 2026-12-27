@@ -3,7 +3,6 @@
  * Reuses the Note's exact ProseMirror schema, `claimsOf`, `noteHealth`, `noteStateOf`, and
  * `wholeCheckStands` so a reply's Check button, marks, and cards match a Note 1-to-1.
  */
-
 import { getSchema } from "@tiptap/core";
 import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
