@@ -434,7 +434,7 @@ const spaced = (text: string) => text.replace(/\u00a0/g, " ");
 const REFUSED = new RegExp(
   [
     en["error.mind.notFound"],
-    "NotFoundError|InvalidInputError|ConflictError|ConsentNeededError|LocalModeError|deleted permanently",
+    "NotFoundError|InvalidInputError|ConflictError|ConsentNeededError|LocalModeError|deleted permanently|Failed to load resource: the server responded with a status of 404 \\(Not Found\\)",
     REFUSAL_ERROR_RE.source,
     ...[en, zhCN].flatMap((said) => [
       said["noteAsk.noAi"],

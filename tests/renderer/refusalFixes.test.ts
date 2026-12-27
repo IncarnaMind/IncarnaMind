@@ -99,7 +99,7 @@ const { restoreRefusalOf } = await import("../../src/renderer/src/ownAiTurnApply
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { selectConversation } = await import("../../src/renderer/src/noteConversations");
 const { stopCheck, useChecks } = await import("../../src/renderer/src/checks");
-const { preloadItemVersions } = await import(
+const { preloadItemVersions, useVersionView } = await import(
   "../../src/renderer/src/components/versions/useVersions"
 );
 const { useCheckDecision } = await import("../../src/renderer/src/checkDecision");
@@ -108,6 +108,7 @@ const { stopInNote } = await import("../../src/renderer/src/ownAiInNote");
 const { useCalendars } = await import("../../src/renderer/src/calendars");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
+const { registerMindEditor } = await import("../../src/renderer/src/editor/openEditors");
 const { createLayoutSlice, followLayout } = await import("../../src/renderer/src/layoutSlice");
 
 function makeSnapshot(names: string[]): LibrarySnapshot {
@@ -383,5 +384,42 @@ describe("refusals audit fixes", () => {
       where: { in: "group" },
     });
     expect(state.layout?.groups[0]?.tabs.map((tab) => tab.id)).toEqual(["t-keep"]);
+  });
+
+  test("startCheckAsking surfaces error notice when the Note tab is viewing a historical version", async () => {
+    const unregister = registerMindEditor("mind-old-ver", {} as never);
+    const openMind = vi.spyOn(useAppStore.getState(), "openMind").mockResolvedValue(undefined);
+    useVersionView.setState({
+      byTab: {
+        "tab-1": {
+          target: { kind: "mind", id: "mind-old-ver" },
+          version: {
+            id: "v-1",
+            number: 1,
+            name: null,
+            actor: { kind: "user" },
+            createdAt: "2026-01-01T00:00:00.000Z",
+            current: false,
+            canPutBack: true,
+            canRename: true,
+            canCompare: true,
+            autosave: false,
+            check: null,
+          },
+          numbered: true,
+          totalVersions: 2,
+          comparing: false,
+        },
+      },
+    });
+    try {
+      mocks.holdMindCheck.mockRejectedValueOnce(new Error("SQLITE_FULL: database or disk is full"));
+      await startCheckAsking("mind-old-ver");
+      expect(useNotices.getState().errors).toHaveLength(1);
+    } finally {
+      useVersionView.setState({ byTab: {} });
+      openMind.mockRestore();
+      unregister();
+    }
   });
 });
