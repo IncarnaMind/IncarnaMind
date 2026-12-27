@@ -745,7 +745,7 @@ describe("the User's footnotes beside a citation style", () => {
     expect(notes[1]).toBe("A note of my own.");
     expect(notes[2]).toMatch(/^钱学森 et al\./);
     expect(notes[3]).toBe(
-      "Compare (Kahneman and Tversky, “Prospect Theory: An Analysis of Decision under Risk,” 270).",
+      "Compare (Daniel Kahneman and Amos Tversky, “Prospect Theory: An Analysis of Decision under Risk,” Econometrica 47, no. 2 (1979): 270, https://doi.org/10.2307/1914185).",
     );
 
     const markdown = new TextDecoder().decode(

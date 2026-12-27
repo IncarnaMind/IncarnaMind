@@ -113,7 +113,7 @@ const nodesOf = (nodes: readonly NodeJSON[], into = new Set<NodeJSON>()): Set<No
 };
 
 /** The record a mark is of: the one of its sentence, or the newest, of those its text matches. */
-function recordFor(
+export function recordFor(
   place: WordCitationPlace,
   records: readonly StoredWordCitationRow[],
 ): { record: StoredWordCitationRow; sameSentence: boolean } | null {

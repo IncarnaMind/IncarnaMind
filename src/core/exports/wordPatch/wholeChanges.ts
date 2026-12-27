@@ -1,6 +1,23 @@
+import type * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
+import { proposalRequestOf } from "../../../shared/proposals";
 import { isWordChange, type Pendings } from "../../mindText";
+import { changesWithin, importedChangesWithin } from "./mind";
 import { alignTokens, type Token } from "./paragraph";
+
+/** A resolved inner change can leave the Block's fingerprint unchanged (#858). */
+export function changesResolvedOrMade(
+  doc: Y.Doc,
+  element: Y.XmlElement,
+  imported: NodeJSON | undefined,
+): boolean {
+  if (!imported) return false;
+  const now = changesWithin(element);
+  const before = [...importedChangesWithin(imported)].filter(
+    ([, id]) => proposalRequestOf(doc, id) !== null,
+  );
+  return before.length !== now.size || before.some(([key]) => !now.has(key));
+}
 
 /** Someone's tracked changes from the file still waiting anywhere in the Note. */
 export function waitingWordChangesOf(

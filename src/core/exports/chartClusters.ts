@@ -17,12 +17,21 @@ export async function formatChartsApart(
   style: string,
   works: readonly CitedWork[][],
   charted: ReadonlySet<number>,
+  eachStandsAlone = false,
 ): Promise<FormattedCitations> {
   const clustersOf = (each: readonly CitedWork[][]) =>
     each.map((cluster) => ({ works: [...cluster] }));
   const prose = works.filter((_, index) => !charted.has(index));
   const charts = works.filter((_, index) => charted.has(index));
   const text = await format({ style, clusters: clustersOf([...prose, ...charts]) });
+  if (eachStandsAlone) {
+    const clusters: FormattedCluster[] = [];
+    for (const work of works) {
+      const first = await format({ style, clusters: clustersOf([work]) });
+      clusters.push(first.clusters[0] ?? { runs: [] });
+    }
+    return { ...text, clusters };
+  }
   if (charts.length === 0) return text;
   const captions: FormattedCluster[] = [];
   for (const chart of charts) {

@@ -15,13 +15,16 @@ import { wordCitationPlaces } from "../wordCitationPlaces";
 import { citationFileId, citationFileIdOf, withCitationFileId } from "./wordCitationFile";
 import {
   canonicalCitationsJson,
+  lookupWordCitations,
   normalizeCitationBookmark,
   normalizeWordFootnoteText,
   parseStringList,
+  type StoredWordCitationRow,
   type WordCitationMarkAllocator,
 } from "./wordCitationMarks";
 
 export interface WordCitationTracker extends WordCitationMarkAllocator {
+  lookup(bookmarks: readonly string[]): Map<string, StoredWordCitationRow[]>;
   /** Ensures this Note owns a row for an untouched bookmark kept from its imported Word file. */
   keepExisting(
     bookmark: string,
@@ -139,6 +142,7 @@ export function createWordCitationTracker(
   };
 
   return {
+    lookup: (bookmarks) => lookupWordCitations(db, bookmarks),
     allocate(rawText, citations) {
       const expectedText = normalizeWordFootnoteText(rawText);
       const citationsJson = canonicalCitationsJson(citations);
