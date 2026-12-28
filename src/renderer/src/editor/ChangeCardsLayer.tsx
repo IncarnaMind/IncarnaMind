@@ -35,9 +35,14 @@ import { setChangeCardsLayoutInfo, useAppliedChangeRecord } from "./changeCardsL
 import {
   anchorTopOf,
   commentBandsIn,
+  liveCardOf,
   observeChangeCardsMargin,
   readChangeCardSlots,
+  sameCardGroupList,
+  sameStringList,
+  setMarginCardsHeight,
 } from "./changeCardsMargin";
+import { sameIdSet } from "./changeCardTargets";
 import { activeChangeCardId, narrowCardWithBar } from "./changeStepperState";
 import { NarrowAnchoredCard, NarrowAppliedDock } from "./NarrowChangeCard";
 import { focusProposal } from "./ProposalBars";
@@ -86,10 +91,24 @@ export function ChangeCardsLayer({
       const hasAppliedLine = appliedLineIn(current.state)?.kind === "applied";
       return { cards, shown, atSel, selectedIds, steppedIds, shortcutTargetIds, hasAppliedLine };
     },
+    equalityFn: (a, b) =>
+      b !== null &&
+      a.hasAppliedLine === b.hasAppliedLine &&
+      (a.shown?.id ?? null) === (b.shown?.id ?? null) &&
+      sameCardGroupList(a.cards, b.cards) &&
+      sameStringList(
+        a.atSel.map((each) => each.id),
+        b.atSel.map((each) => each.id),
+      ) &&
+      sameIdSet(a.selectedIds, b.selectedIds) &&
+      sameIdSet(a.steppedIds, b.steppedIds) &&
+      sameIdSet(a.shortcutTargetIds, b.shortcutTargetIds),
   });
 
-  const { cards, shown, atSel, selectedIds, steppedIds, shortcutTargetIds, hasAppliedLine } =
-    snapshot;
+  const { shown, atSel, selectedIds, steppedIds, shortcutTargetIds, hasAppliedLine } = snapshot;
+  const cards = editor.isDestroyed
+    ? snapshot.cards
+    : groupChangeCardsIn(editor.state, pendingIn(editor.state));
   const nonTheirsCount = useMemo(() => cards.filter((card) => !card.theirs).length, [cards]);
   const hasAnyCards = cards.length > 0 || appliedRecord !== null;
   const beside = useChangeCardRoom(editor, mindId, useTabPlace()?.tabId, hasAnyCards, reviewing);
@@ -179,25 +198,18 @@ export function ChangeCardsLayer({
   }, [editor]);
 
   const layerRef = useRef<HTMLDivElement>(null);
-  const cardsRef = useRef(cards);
-  cardsRef.current = cards;
   const appliedRef = useRef(appliedRecord);
   appliedRef.current = appliedRecord;
   const [placed, setPlaced] = useState<{ id: string; top: number }[]>([]);
-  const cardsKey = `${cards.map((c) => `${c.id}:${c.from}:${c.ids.length}`).join("|")}|${appliedRecord?.id ?? ""}`;
+  const cardsKey = `${cards.map((c) => `${c.id}:${c.ids.length}`).join("|")}|${appliedRecord?.id ?? ""}`;
 
   const measureMargin = useCallback(() => {
     const element = layerRef.current;
     const frame = element?.parentElement;
     if (!element || !frame || editor.isDestroyed) return;
     const frameTop = frame.getBoundingClientRect().top;
-    const slots = readChangeCardSlots(
-      element,
-      editor,
-      frameTop,
-      cardsRef.current,
-      appliedRef.current,
-    );
+    const liveCards = groupChangeCardsIn(editor.state, pendingIn(editor.state));
+    const slots = readChangeCardSlots(element, editor, frameTop, liveCards, appliedRef.current);
     const occupied = commentBandsIn(frame, frameTop);
     const next = stackMarginCards(slots, occupied, 8);
     const heights = new Map(slots.map((slot) => [slot.id, slot.height]));
@@ -205,11 +217,7 @@ export function ChangeCardsLayer({
       (max, item) => Math.max(max, item.top + (heights.get(item.id) ?? 0)),
       0,
     );
-    if (cardsBottom > 0) {
-      frame.style.setProperty("--change-cards-height", `${Math.ceil(cardsBottom)}px`);
-    } else {
-      frame.style.removeProperty("--change-cards-height");
-    }
+    setMarginCardsHeight(frame, cardsBottom);
     setPlaced((prev) =>
       prev.length === next.length &&
       prev.every(
@@ -222,27 +230,33 @@ export function ChangeCardsLayer({
 
   useLayoutEffect(() => {
     const frameEl = layerRef.current?.parentElement ?? null;
+    if (!beside || !hasAnyCards) {
+      if (frameEl) setMarginCardsHeight(frameEl, 0);
+      return;
+    }
+    return () => {
+      if (frameEl) setMarginCardsHeight(frameEl, 0);
+    };
+  }, [beside, hasAnyCards]);
+
+  useLayoutEffect(() => {
+    const frameEl = layerRef.current?.parentElement ?? null;
     if (!beside || !hasAnyCards || cardsKey === "") {
-      frameEl?.style.removeProperty("--change-cards-height");
       setPlaced([]);
       return;
     }
-    const stop = observeChangeCardsMargin(layerRef.current, frameEl, editor, measureMargin);
-    return () => {
-      stop();
-      frameEl?.style.removeProperty("--change-cards-height");
-    };
+    return observeChangeCardsMargin(layerRef.current, frameEl, editor, measureMargin);
   }, [beside, hasAnyCards, editor, measureMargin, cardsKey]);
 
   const openCard = (card: ChangeCardGroup) => {
-    focusProposal(editor, card, { focusEditor: false });
+    focusProposal(editor, liveCardOf(editor, card), { focusEditor: false });
     setSelectedCardIds(editor, card.ids);
   };
 
   const closeCard = (card: ChangeCardGroup) => {
     focusedCard.current = false;
     setSelectedCardIds(editor, []);
-    focusProposal(editor, card, { focusEditor: true });
+    focusProposal(editor, liveCardOf(editor, card), { focusEditor: true });
   };
 
   const scrollToApplied = () => {
@@ -305,30 +319,37 @@ export function ChangeCardsLayer({
   };
 
   if (beside && hasAnyCards) {
-    // The layer isn't drawn yet the first time: measured from it, the card would move once it is (#4291).
-    const frame = layerRef.current?.parentElement ?? editor.view.dom.closest(".mind-editor-frame");
-    const frameTop = frame?.getBoundingClientRect().top ?? 0;
-    const appliedAnchorPos = (() => {
+    const placedById = new Map(placed.map((each) => [each.id, each.top]));
+    let frameTop: number | null = null;
+    const readFrameTop = () => {
+      if (frameTop !== null) return frameTop;
+      const frame =
+        layerRef.current?.parentElement ?? editor.view.dom.closest(".mind-editor-frame");
+      frameTop = frame?.getBoundingClientRect().top ?? 0;
+      return frameTop;
+    };
+    const appliedSlotId = appliedRecord ? `applied:${appliedRecord.id}` : "";
+    const appliedTop = (() => {
       if (!appliedRecord) return 0;
+      const known = placedById.get(appliedSlotId);
+      if (known !== undefined) return known;
       const firstId = appliedRecord.blockIds[0];
       const found = firstId ? blockAt(editor.state.doc, firstId) : null;
-      return found ? found.pos + 1 : 1;
+      return anchorTopOf(editor, readFrameTop(), found ? found.pos + 1 : 1);
     })();
-    const appliedAnchorTop = appliedRecord ? anchorTopOf(editor, frameTop, appliedAnchorPos) : 0;
-    const appliedSlotId = appliedRecord ? `applied:${appliedRecord.id}` : "";
 
     return (
       <div className="change-cards-layer" ref={layerRef} data-testid="change-cards-layer">
         {cards.map((card, index) => {
-          const anchorTop = anchorTopOf(editor, frameTop, card.from, card.end);
-          const top = placed.find((each) => each.id === card.id)?.top ?? anchorTop;
+          const top =
+            placedById.get(card.id) ?? anchorTopOf(editor, readFrameTop(), card.from, card.end);
           const active = activeCardId === card.id || (activeCardId === null && cards.length === 1);
           return (
             <div
               key={card.id}
               data-testid="change-card"
               data-change-card-slot={card.id}
-              data-anchor-top={anchorTop}
+              data-anchor-top={top}
               className="change-card-place"
               style={{ top }}
             >
@@ -340,11 +361,9 @@ export function ChangeCardsLayer({
           <div
             key={appliedSlotId}
             data-change-card-slot={appliedSlotId}
-            data-anchor-top={appliedAnchorTop}
+            data-anchor-top={appliedTop}
             className="change-card-place"
-            style={{
-              top: placed.find((each) => each.id === appliedSlotId)?.top ?? appliedAnchorTop,
-            }}
+            style={{ top: appliedTop }}
           >
             <AppliedChangeCardView
               editor={editor}

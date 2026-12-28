@@ -13869,6 +13869,12 @@ svg.app-icon.note-column-saved-check-icon,
   }
 }
 
+@property --change-cards-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .mind-editor-frame[data-margin-cards] {
   min-height: var(--change-cards-height, 0px);
 }
