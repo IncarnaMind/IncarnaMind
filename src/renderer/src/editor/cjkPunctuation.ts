@@ -31,9 +31,13 @@ function decorationsFor(doc: ProseMirrorNode): DecorationSet {
     });
     const spans = cjkPunctuationSpans(combined);
     if (spans.length === 0) return false;
+    let spanIndex = 0;
     for (const piece of pieces) {
       if (piece.skip) continue;
-      for (const span of spans) {
+      while (spanIndex < spans.length && (spans[spanIndex]?.end ?? 0) <= piece.start) spanIndex++;
+      for (let i = spanIndex; i < spans.length; i++) {
+        const span = spans[i];
+        if (!span || span.start >= piece.end) break;
         const s = Math.max(span.start, piece.start);
         const e = Math.min(span.end, piece.end);
         if (s < e) {

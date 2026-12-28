@@ -45,6 +45,16 @@ describe("markCjkPunctuationInHtml", () => {
     );
   });
 
+  test("marks supplementary-plane Han characters, decodes entities once, and sees across inline code", () => {
+    expect(markedChars("“𠮷”")).toEqual(["“", "”"]);
+    expect(markCjkPunctuationInHtml("<p>&amp;quot;“中文”</p>")).toBe(
+      '<p>&amp;quot;<span class="cjk-punct" lang="zh-CN">“</span>中文<span class="cjk-punct" lang="zh-CN">”</span></p>',
+    );
+    expect(markCjkPunctuationInHtml("<p>“<code>AI</code>助手”</p>")).toBe(
+      '<p><span class="cjk-punct" lang="zh-CN">“</span><code>AI</code>助手<span class="cjk-punct" lang="zh-CN">”</span></p>',
+    );
+  });
+
   test("leaves pure English HTML byte-for-byte unchanged", () => {
     const html = "<p>The author’s “quote” — wait… isn’t it ‘clear’?</p>";
     expect(markCjkPunctuationInHtml(html)).toBe(html);

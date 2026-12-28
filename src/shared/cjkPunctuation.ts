@@ -10,11 +10,17 @@ export interface PunctuationSpan {
 }
 
 const AMBIGUOUS_PUNCT = /[‘’“”…—]/u;
-/** Han ideographs and CJK-specific punctuation/fullwidth characters. */
-const CJK_CHAR = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/u;
+/** Han ideographs (including supplementary planes) and CJK-specific punctuation/fullwidth characters. */
+const CJK_CHAR = /[\p{Script=Han}\u3000-\u303F\uFF00-\uFFEF]/u;
 const LATIN_WORD = /[A-Za-z0-9\u00C0-\u024F]/u;
 
-const isCjk = (char: string | undefined): boolean => char !== undefined && CJK_CHAR.test(char);
+const isCjkAt = (text: string, index: number): boolean => {
+  if (index < 0 || index >= text.length) return false;
+  const code = text.charCodeAt(index);
+  const at = code >= 0xdc00 && code <= 0xdfff && index > 0 ? index - 1 : index;
+  const cp = text.codePointAt(at);
+  return cp !== undefined && CJK_CHAR.test(String.fromCodePoint(cp));
+};
 const isLatin = (char: string | undefined): boolean => char !== undefined && LATIN_WORD.test(char);
 
 function prevNonSpaceIndex(text: string, from: number): number {
@@ -57,7 +63,11 @@ export function cjkPunctuationSpans(text: string): PunctuationSpan[] {
   const openSingle: number[] = [];
 
   const markQuotePair = (open: number, close: number) => {
-    if (hasCjkBetween(text, open + 1, close) || isCjk(text[open - 1]) || isCjk(text[close + 1])) {
+    if (
+      hasCjkBetween(text, open + 1, close) ||
+      isCjkAt(text, open - 1) ||
+      isCjkAt(text, close + 1)
+    ) {
       marked[open] = 1;
       marked[close] = 1;
     }
@@ -73,7 +83,7 @@ export function cjkPunctuationSpans(text: string): PunctuationSpan[] {
         markQuotePair(open, i);
       } else {
         const prev = prevNonSpaceIndex(text, i);
-        if ((prev >= 0 && isCjk(text[prev])) || isCjk(text[i + 1])) marked[i] = 1;
+        if ((prev >= 0 && isCjkAt(text, prev)) || isCjkAt(text, i + 1)) marked[i] = 1;
       }
     } else if (ch === "‘") {
       openSingle.push(i);
@@ -84,14 +94,14 @@ export function cjkPunctuationSpans(text: string): PunctuationSpan[] {
         markQuotePair(open, i);
       } else {
         const prev = prevNonSpaceIndex(text, i);
-        if ((prev >= 0 && isCjk(text[prev])) || isCjk(text[i + 1])) marked[i] = 1;
+        if ((prev >= 0 && isCjkAt(text, prev)) || isCjkAt(text, i + 1)) marked[i] = 1;
       }
     }
   }
 
   for (const open of [...openDouble, ...openSingle]) {
     const next = nextNonSpaceIndex(text, open);
-    if ((next >= 0 && isCjk(text[next])) || isCjk(text[open - 1])) marked[open] = 1;
+    if ((next >= 0 && isCjkAt(text, next)) || isCjkAt(text, open - 1)) marked[open] = 1;
   }
 
   for (let i = 0; i < text.length; i++) {
@@ -100,12 +110,10 @@ export function cjkPunctuationSpans(text: string): PunctuationSpan[] {
     let end = i + 1;
     while (end < text.length && text[end] === ch) end++;
     const doubled = end - i >= 2;
-    const prevImmediate = text[i - 1];
-    const nextImmediate = text[end];
     const prevMarked = i > 0 && marked[i - 1] === 1;
     const nextMarked = end < text.length && marked[end] === 1;
     const chinese =
-      doubled || isCjk(prevImmediate) || isCjk(nextImmediate) || prevMarked || nextMarked;
+      doubled || isCjkAt(text, i - 1) || isCjkAt(text, end) || prevMarked || nextMarked;
     if (chinese) {
       for (let j = i; j < end; j++) marked[j] = 1;
     }
@@ -154,15 +162,18 @@ interface HtmlToken {
 
 const TAG_RE = /<[^>]+>/gu;
 
-const ENTITY_RE = /^&(?:amp|lt|gt|quot|#39);/u;
+const ENTITY_AT_START = /^&(?:amp|lt|gt|quot|#39);/u;
+const ENTITY_GLOBAL = /&(?:amp|lt|gt|quot|#39);/gu;
+const ENTITY_VALUES: Readonly<Record<string, string>> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+};
 
 function decodeMinimal(raw: string): string {
-  return raw
-    .replaceAll("&amp;", "&")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'");
+  return raw.replace(ENTITY_GLOBAL, (entity) => ENTITY_VALUES[entity] ?? entity);
 }
 
 function wrapTextSlice(raw: string, spans: readonly PunctuationSpan[]): string {
@@ -171,7 +182,7 @@ function wrapTextSlice(raw: string, spans: readonly PunctuationSpan[]): string {
   for (let i = 0; i < raw.length; ) {
     rawIndex.push(i);
     if (raw[i] === "&") {
-      const entity = ENTITY_RE.exec(raw.slice(i));
+      const entity = ENTITY_AT_START.exec(raw.slice(i));
       if (entity) {
         i += entity[0].length;
         continue;
@@ -217,7 +228,8 @@ export function markCjkPunctuationInHtml(html: string): string {
       if (closing) skipDepth = Math.max(0, skipDepth - 1);
       else skipDepth++;
     }
-    tokens.push({ kind: "tag", raw, skip: skipDepth > 0 || BLOCK_TAGS.has(name) });
+    const isBlock = BLOCK_TAGS.has(name) || (SKIP_TAGS.has(name) && name !== "code");
+    tokens.push({ kind: "tag", raw, skip: isBlock });
     last = at + raw.length;
   }
   if (last < html.length) tokens.push({ kind: "text", raw: html.slice(last), skip: skipDepth > 0 });
@@ -230,7 +242,11 @@ export function markCjkPunctuationInHtml(html: string): string {
     let combined = "";
     for (let i = runStart; i < end; i++) {
       const token = tokens[i];
-      if (token?.kind !== "text" || token.skip) continue;
+      if (token?.kind !== "text") continue;
+      if (token.skip) {
+        combined += "\uFFFC";
+        continue;
+      }
       const decoded = decodeMinimal(token.raw);
       const start = combined.length;
       combined += decoded;
