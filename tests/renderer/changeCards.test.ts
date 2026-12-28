@@ -11,7 +11,11 @@ import {
   removesWithoutReplacing,
   stackMarginCards,
 } from "../../src/renderer/src/editor/changeCards";
-import { touchesCommentCards } from "../../src/renderer/src/editor/changeCardsMargin";
+import {
+  sameCardGroupList,
+  setMarginCardsHeight,
+  touchesCommentCards,
+} from "../../src/renderer/src/editor/changeCardsMargin";
 import { MARGIN_CARDS_EDGE, marginCheckEdge } from "../../src/renderer/src/editor/marginMarks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { PendingProposal } from "../../src/renderer/src/editor/proposalReview";
@@ -355,5 +359,73 @@ describe("touchesCommentCards", () => {
     } finally {
       globalThis.Element = prevElement;
     }
+  });
+});
+
+describe("typing above waiting Change Cards", () => {
+  // protects=typing before waiting Change Cards does not invalidate card snapshots or bounce --change-cards-height on every keystroke; fails_when=offset-only shifts compare unequal or setMarginCardsHeight writes unchanged heights
+  test("sameCardGroupList ignores document offset shifts while detecting card changes", () => {
+    const doc = makeDoc([{ text: "Intro paragraph." }, { text: "Second paragraph with edits." }]);
+    const before = groupChangeCards(doc, [
+      proposal({ id: "p1", request: "r1", from: 20, to: 30, removed: "old", added: "new" }),
+    ]);
+    const shifted = groupChangeCards(doc, [
+      proposal({ id: "p1", request: "r1", from: 21, to: 31, removed: "old", added: "new" }),
+    ]);
+    const staled = groupChangeCards(doc, [
+      proposal({
+        id: "p1",
+        request: "r1",
+        from: 21,
+        to: 31,
+        removed: "old",
+        added: "new",
+        outOfDate: true,
+      }),
+    ]);
+    const reworded = groupChangeCards(doc, [
+      proposal({ id: "p1", request: "r1", from: 21, to: 31, removed: "old", added: "newer" }),
+    ]);
+    expect(sameCardGroupList(before, shifted)).toBe(true);
+    expect(sameCardGroupList(before, staled)).toBe(false);
+    expect(sameCardGroupList(before, reworded)).toBe(false);
+  });
+
+  test("setMarginCardsHeight skips redundant style writes when height is unchanged", () => {
+    const values = new Map<string, string>();
+    let writes = 0;
+    let removes = 0;
+    const frame = {
+      style: {
+        getPropertyValue: (name: string) => values.get(name) ?? "",
+        setProperty: (name: string, value: string) => {
+          writes += 1;
+          values.set(name, value);
+        },
+        removeProperty: (name: string) => {
+          removes += 1;
+          values.delete(name);
+          return "";
+        },
+      },
+    } as unknown as HTMLElement;
+
+    setMarginCardsHeight(frame, 0);
+    expect(writes).toBe(0);
+    expect(removes).toBe(0);
+
+    setMarginCardsHeight(frame, 420.2);
+    setMarginCardsHeight(frame, 420.8);
+    expect(writes).toBe(1);
+    expect(values.get("--change-cards-height")).toBe("421px");
+
+    setMarginCardsHeight(frame, 500);
+    expect(writes).toBe(2);
+    expect(values.get("--change-cards-height")).toBe("500px");
+
+    setMarginCardsHeight(frame, 0);
+    setMarginCardsHeight(frame, 0);
+    expect(removes).toBe(1);
+    expect(values.get("--change-cards-height")).toBeUndefined();
   });
 });

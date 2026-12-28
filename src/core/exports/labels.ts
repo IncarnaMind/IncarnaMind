@@ -6,6 +6,7 @@ import { translate } from "../../shared/i18n";
 import { listOf } from "../../shared/i18n/join";
 import { changeText } from "../checkRecord/changeWords";
 import { recordCiteResultLabel } from "../checkRecord/labels";
+import { forExternalReader } from "../checkRecord/says";
 import type { Language } from "../language";
 import type { FailedSentence, Footnote, RecordCiteComment } from "../mindText";
 import type { NotedChange } from "../shownChanges";
@@ -73,12 +74,7 @@ const FULL_WIDTH_END = /[\u3000-\u303f\uff00-\uffef]$/;
 export function exportLabels(language: Language): ExportLabels {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
-  // A comment is read by whoever gets the file, to whom the card's "your Documents" is wrong (#5017).
-  const forReader: typeof t = (key, params) =>
-    t(
-      key === "claim.unsupported.documentsCover" ? "export.comment.sentence.documentsCover" : key,
-      params,
-    );
+  const forReader = forExternalReader(t);
   const withPassage = (
     said: string,
     passage: { quote: string | null; source: string } | null,

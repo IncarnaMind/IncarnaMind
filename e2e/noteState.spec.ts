@@ -61,7 +61,7 @@ const WORDS = {
   "zh-CN": {
     initiallyNotChecked: "2 句未核对",
     notChecked: "1 句未核对",
-    look: "需要留意 1 处",
+    look: "1 处需要留意",
     checked: "已核对 ",
     checkFirst: "1 句未核对 · 先核对",
     see: "查看",

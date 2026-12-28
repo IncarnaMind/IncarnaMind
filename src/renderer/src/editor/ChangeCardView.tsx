@@ -25,10 +25,11 @@ import {
   describeChangeCard,
   removesWithoutReplacing,
 } from "./changeCards";
+import { liveCardOf } from "./changeCardsMargin";
 import { resolveCardsAndAdvance } from "./changeStepper";
-import { editorDoc } from "./proposalReview";
+import { editorDoc, pendingIn } from "./proposalReview";
 import { madeByLine } from "./theirChanges";
-import type { SentenceRange } from "./uncitedSentences";
+import { type SentenceRange, uncitedSentences } from "./uncitedSentences";
 import { withKeys } from "./withShortcut";
 
 export interface ChangeCardProps {
@@ -103,16 +104,20 @@ export function ChangeCardView({
     event.stopPropagation();
     if (repeatedClick(event.nativeEvent)) return;
     const doc = editorDoc(editor);
-    const first = card.proposals[0];
+    const first = pendingIn(editor.state).find((each) => each.id === card.id) ?? card.proposals[0];
     if (first && doc) void regenerateChange(editor, mindId, doc, first);
   };
 
   const selectNextUncited = (event: ReactMouseEvent) => {
     event.stopPropagation();
     if (editor.isDestroyed || uncited.length === 0) return;
+    const live = liveCardOf(editor, card).proposals.flatMap((each) =>
+      uncitedSentences(editor.state.doc, each),
+    );
+    const list = live.length > 0 ? live : uncited;
     const { from, to } = editor.state.selection;
-    const at = uncited.findIndex((each) => each.from === from && each.to === to);
-    const sentence = uncited[(at + 1) % uncited.length];
+    const at = list.findIndex((each) => each.from === from && each.to === to);
+    const sentence = list[(at + 1) % list.length];
     if (!sentence) return;
     editor.chain().setTextSelection(sentence).scrollIntoView().run();
     editor.view.focus();

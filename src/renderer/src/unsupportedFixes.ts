@@ -27,6 +27,7 @@ import { readFigures } from "../../shared/figures";
 import { figureNumber } from "../../shared/formula";
 import type { MessageKey } from "../../shared/i18n";
 import { inlineRange } from "../../shared/inlineText";
+import { onlyOwnWorkings } from "../../shared/ownWorkings";
 import { sameWords } from "../../shared/raisedWords";
 import { comparableSentence, sentenceSpans } from "../../shared/sentences";
 import { ASKED } from "./askVerdicts";
@@ -74,7 +75,7 @@ export function offersFixes(editor: Editor, claim: ShownClaim): boolean {
     claim.shown.state === "unsupported" &&
     check.evidence === null &&
     !check.citedCaseUnchecked &&
-    !check.excluded.some((left) => left.reason === "own-workings") &&
+    !onlyOwnWorkings(claim.shown, check) &&
     citationsOf(editor.state, claim).length > 0
   );
 }

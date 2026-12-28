@@ -83,7 +83,7 @@ const WORDS = {
     check: "核对",
     running: /^正在核对 \d\/2…$/,
     checking: "正在核对 0/9…",
-    look: "需要留意 2 处",
+    look: "2 处需要留意",
     checked: "已核对",
     stop: "停止",
     needsAi: "核对需要连接你的 AI",

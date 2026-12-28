@@ -704,9 +704,9 @@ describe("persistent sentence Citation handles (#4040)", () => {
     expect(zhReport.how).toContain("“Tides”");
     expect(zhReport.how).toContain("cited: true");
     expect(translate("en", "claim.reason.no-quote")).toBe(
-      "Verdict hidden: the model gave no quote.",
+      "Couldn’t confirm: your AI gave no quote.",
     );
-    expect(translate("zh-CN", "claim.reason.no-quote")).toBe("不显示结论：模型没有给出引文。");
+    expect(translate("zh-CN", "claim.reason.no-quote")).toBe("未能确认：你的 AI 没有给出引文。");
 
     await agentA.close();
     await agentB.close();

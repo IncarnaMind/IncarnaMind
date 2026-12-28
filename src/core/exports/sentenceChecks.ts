@@ -4,6 +4,7 @@ import { readClaimChange } from "../../shared/claimChange";
 import { claimMarkState, coveredPart, saysNotFound } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
 import { headUnsupportedWord } from "../../shared/claimReason";
+import { onlyOwnWorkings } from "../../shared/ownWorkings";
 import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
 import { isFootnote } from "../answers/checks/footnotes";
@@ -172,10 +173,7 @@ export function failedSentences(
       });
     } else if (shown.state === "unsupported" && check.citedCaseUnchecked) {
       failed.set(id, { id, check: "cited-case-unchecked", unsupported: true });
-    } else if (
-      shown.state === "unsupported" &&
-      check.excluded.some((left) => left.reason === "own-workings")
-    ) {
+    } else if (onlyOwnWorkings(shown, check)) {
       failed.set(id, { id, check: "own-workings" });
     } else if (shown.state === "unsupported") {
       const { evidence } = check;

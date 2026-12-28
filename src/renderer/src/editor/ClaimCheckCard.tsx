@@ -46,6 +46,7 @@ import {
   openKind,
   type Translate,
 } from "../../../shared/locations";
+import { onlyOwnWorkings } from "../../../shared/ownWorkings";
 import { stoppedAtBudget } from "../../../shared/readBudget";
 import { comparableSentence } from "../../../shared/sentences";
 import { checkedByMe } from "../../../shared/signOffs";
@@ -1617,8 +1618,7 @@ export function ClaimCard({
     (partRows
       ? unsupportedParts.length > 0 && unsupportedParts.every((part) => part.citedCaseUnchecked)
       : check.citedCaseUnchecked);
-  const ownWorkings =
-    state === "unsupported" && check.excluded.some((left) => left.reason === "own-workings");
+  const ownWorkings = onlyOwnWorkings(shown, check);
   const covers =
     state === "unsupported" && !differs && !fixes && !decisionMissing && !ownWorkings
       ? coveredPart(check.unsupported)

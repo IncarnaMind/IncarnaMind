@@ -16,7 +16,7 @@ export const messages = {
   "corrections.place.sheet": "工作表“{sheet}”",
   "corrections.place.slide": "第 {slide} 张幻灯片",
   "corrections.place.slideNotes": "第 {slide} 张幻灯片的演讲者备注",
-  "corrections.replace": "改为：“{old}”改成“{new}”",
+  "corrections.replace": "将“{old}”改为“{new}”",
   "corrections.says": "{result}：{says}",
   "corrections.source": "来源：{source}",
   "corrections.takeOut": "改为：删去“{old}”",
