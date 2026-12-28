@@ -105,8 +105,10 @@ export function ChangeCardsLayer({
       sameIdSet(a.shortcutTargetIds, b.shortcutTargetIds),
   });
 
-  const { cards, shown, atSel, selectedIds, steppedIds, shortcutTargetIds, hasAppliedLine } =
-    snapshot;
+  const { shown, atSel, selectedIds, steppedIds, shortcutTargetIds, hasAppliedLine } = snapshot;
+  const cards = editor.isDestroyed
+    ? snapshot.cards
+    : groupChangeCardsIn(editor.state, pendingIn(editor.state));
   const nonTheirsCount = useMemo(() => cards.filter((card) => !card.theirs).length, [cards]);
   const hasAnyCards = cards.length > 0 || appliedRecord !== null;
   const beside = useChangeCardRoom(editor, mindId, useTabPlace()?.tabId, hasAnyCards, reviewing);

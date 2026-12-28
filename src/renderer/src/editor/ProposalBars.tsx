@@ -39,7 +39,12 @@ import {
 } from "./changeCardDecorations";
 import { describeAppliedChange } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
-import { type FootBarSnapshot, liveCardOf, sameFootBarSnapshot } from "./changeCardsMargin";
+import {
+  type FootBarSnapshot,
+  liveCardOf,
+  liveFootCards,
+  sameFootBarSnapshot,
+} from "./changeCardsMargin";
 import {
   type CardSnapshot,
   clearResolvedAdvanceTarget,
@@ -495,8 +500,10 @@ function WaitingChangesFootBar({
     equalityFn: sameFootBarSnapshot,
   });
 
+  const { waiting, cards } = liveFootCards(editor, state);
+
   const stepped = resolveSteppedCard({
-    cards: state.cards,
+    cards,
     prevCards: prevCards.current,
     seenIds: seenIds.current,
     steppedId,
@@ -507,23 +514,23 @@ function WaitingChangesFootBar({
   });
   const clickedIndex =
     stepped.restoredCard && userSelectionAfterDoc.current && state.activeId !== null
-      ? state.cards.findIndex((card) => card.id === state.activeId)
+      ? cards.findIndex((card) => card.id === state.activeId)
       : -1;
   const resolvedCurrentId =
-    clickedIndex >= 0 ? (state.cards[clickedIndex]?.id ?? stepped.currentId) : stepped.currentId;
+    clickedIndex >= 0 ? (cards[clickedIndex]?.id ?? stepped.currentId) : stepped.currentId;
   const activeIndex = clickedIndex >= 0 ? clickedIndex : stepped.activeIndex;
   const restoredCard = clickedIndex >= 0 ? null : stepped.restoredCard;
 
   // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
   // mode where cards fold out of the margin, keep Accept all / Reject all and stepping in reach (#3655).
-  const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
+  const visible = cards.length >= 3 || (!beside && cards.length >= 2);
   const narrow = !beside;
 
   useLayoutEffect(() => {
     const wasUndoPopped = undoPopped.current;
     prevSelectedId.current = state.activeId;
-    prevCards.current = state.cards.map((card) => ({ id: card.id, ids: card.ids }));
-    for (const card of state.cards) {
+    prevCards.current = cards.map((card) => ({ id: card.id, ids: card.ids }));
+    for (const card of cards) {
       for (const id of card.ids) seenIds.current.add(id);
     }
     undoPopped.current = false;
@@ -541,8 +548,8 @@ function WaitingChangesFootBar({
     if (restoredCard && !editor.isDestroyed && !keepUserSelection) {
       focusRestoredProposal(editor, restoredCard, wasUndoPopped, narrow);
     }
-  }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);
-  const steppedIdsKey = visible ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
+  }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, cards, steppedId]);
+  const steppedIdsKey = visible ? (cards[activeIndex]?.ids.join("\0") ?? "") : "";
   useLayoutEffect(() => {
     setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
     return () => setSteppedCardIds(editor, []);
@@ -556,11 +563,11 @@ function WaitingChangesFootBar({
 
   if (!visible) return null;
 
-  const count = state.cards.length;
+  const count = cards.length;
 
   const step = (delta: -1 | 1) => {
     const nextIndex = (activeIndex + delta + count) % count;
-    const target = state.cards[nextIndex];
+    const target = cards[nextIndex];
     if (!target) return;
     setSteppedId(target.id);
     clearHovered(editor);
@@ -572,9 +579,9 @@ function WaitingChangesFootBar({
 
   const resolveCurrent = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
     if (repeatedClick(event.nativeEvent)) return;
-    const target = state.cards[activeIndex];
+    const target = cards[activeIndex];
     if (!target) return;
-    const waitingIds = new Set(state.waiting.map((each) => each.id));
+    const waitingIds = new Set(waiting.map((each) => each.id));
     const rangeIds = !editor.state.selection.empty
       ? shortcutProposalIdsIn(editor.state).filter((id) => waitingIds.has(id))
       : [];
@@ -592,7 +599,7 @@ function WaitingChangesFootBar({
     resolveProposalsIn(
       editor,
       mindId,
-      state.waiting.map((each) => each.id),
+      waiting.map((each) => each.id),
       outcome,
     );
     if (!editor.isDestroyed) editor.commands.focus();
@@ -602,7 +609,7 @@ function WaitingChangesFootBar({
     if (event.nativeEvent.isComposing || event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    const target = state.cards[activeIndex] ?? state.cards[0];
+    const target = cards[activeIndex] ?? cards[0];
     if (target) focusProposal(editor, liveCardOf(editor, target));
   };
 

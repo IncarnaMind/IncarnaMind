@@ -2,7 +2,7 @@ import type { Editor } from "@tiptap/core";
 import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
 import { groupChangeCardsIn } from "./changeCardDecorations";
 import type { ChangeCardGroup, OccupiedBand, VerticalSlot } from "./changeCards";
-import { pendingIn } from "./proposalReview";
+import { type PendingProposal, pendingIn } from "./proposalReview";
 import { rangeBox } from "./rangeBox";
 import { observeEditorLayout } from "./tableResizeDom";
 import { blockAt } from "./writingPlace";
@@ -51,6 +51,19 @@ export function liveCardOf(editor: Editor, card: ChangeCardGroup): ChangeCardGro
     groupChangeCardsIn(editor.state, pendingIn(editor.state)).find((each) => each.id === card.id) ??
     card
   );
+}
+
+/** Reads non-Word waiting proposals and cards at live positions when the foot bar actually renders. */
+export function liveFootCards(
+  editor: Editor,
+  fallback: { waiting: PendingProposal[]; cards: ChangeCardGroup[] },
+): { waiting: PendingProposal[]; cards: ChangeCardGroup[] } {
+  if (editor.isDestroyed) return fallback;
+  const all = pendingIn(editor.state);
+  return {
+    waiting: all.filter((each) => !each.theirs),
+    cards: groupChangeCardsIn(editor.state, all).filter((card) => !card.theirs),
+  };
 }
 
 export function setMarginCardsHeight(frame: HTMLElement, heightPx: number): void {
