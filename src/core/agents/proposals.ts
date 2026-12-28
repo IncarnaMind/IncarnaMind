@@ -48,7 +48,6 @@ import {
   keepingTablesDecidable,
   outOfDateProposals,
   pendingProposals,
-  proposalParts,
   proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
@@ -133,6 +132,7 @@ import {
 import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableDimensions";
 import { type BoxedItem, boxedItem, rebuiltFrom, rebuiltPlaceOf } from "./checklistChanges";
 import { CITATION_TOKEN } from "./citations";
+import { closeOwn, type Opened, openOwn } from "./closeOwnTyped";
 import { visualUserNameReplacer, withNoteUserName } from "./conversationUserName";
 import {
   figureShown,
@@ -2135,132 +2135,6 @@ function tallyKept(
   tallyBack(placed, kept, request);
 }
 
-/** A Block this run's own change adds, opened (`openOwn`), with the Proposal that adds it. */
-interface Opened {
-  element: Y.XmlElement;
-  proposal: ProposalAttribute;
-}
-
-/**
- * Opens the Blocks this run's own changes add, so a later change of the same run writes in them as
- * in the Note's own text: their Proposals come off, for `closeOwn` to put back. What a change adds
- * inside a paragraph's words, a Citation among them, stays as it is, for `takeBackOwnIn`: opened,
- * it would count among the paragraph's own, and a handle would keep another than the one read.
- */
-function openOwn(blocks: Y.XmlFragment, own: OwnProposals): Opened[] {
-  const opened: Opened[] = [];
-  const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
-    for (const child of parent.toArray()) {
-      if (!(child instanceof Y.XmlElement)) continue;
-      const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
-      if (proposal?.kind === "insert" && matchesOwnProposal(proposal, own)) {
-        opened.push({ element: child, proposal });
-        child.removeAttribute(PROPOSAL_ATTRIBUTE);
-      }
-      if (!TEXT_BLOCKS.has(child.nodeName)) visit(child);
-    }
-  };
-  visit(blocks);
-  return opened;
-}
-
-/**
- * Puts what Proposal `id` takes out with it into `into`: a Block that change put new Blocks in the
- * place of, when a later change takes those out or puts others there, goes with the later one.
- */
-function movedTakingOut(
-  blocks: Y.XmlFragment,
-  id: string,
-  into: ProposalAttribute,
-  keep: (child: Y.XmlElement) => boolean,
-): void {
-  const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
-    for (const child of parent.toArray()) {
-      if (!(child instanceof Y.XmlElement)) continue;
-      const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
-      if (proposal?.kind === "delete" && proposal.id === id) {
-        if (!keep(child)) {
-          setProposal(child, { ...proposal, id: into.id, request: into.request });
-        }
-        continue;
-      }
-      if (!TEXT_BLOCKS.has(child.nodeName)) visit(child);
-    }
-  };
-  visit(blocks);
-}
-
-/**
- * Closes what `openOwn` opened, once `request` has written there: a Block it takes out goes, as it
- * was never in the Note, and what the earlier change took out in its place goes with this change;
- * one it took over is its own (`writeTableRows`); every other takes what it wrote in it alone, or
- * with `reject` drops it, and waits again, whole, as the earlier change that adds it. With
- * `reject`, what `takeOver` took back waits again too.
- */
-function closeOwn(
-  blocks: Y.XmlFragment,
-  opened: readonly Opened[],
-  request: string,
-  outcome: "accept" | "reject",
-  takenBack: readonly Opened[],
-): void {
-  if (outcome === "reject") {
-    for (const { element, proposal } of takenBack) {
-      if (!removedFromNote(element)) setProposal(element, proposal);
-    }
-  }
-  const partsIn = (root: Y.XmlFragment | Y.XmlElement) => {
-    const counts = new Map<string, number>();
-    for (const ref of proposalParts(root)) {
-      if (ref.request === request) counts.set(ref.id, (counts.get(ref.id) ?? 0) + 1);
-    }
-    return counts;
-  };
-  // Counted again only once this loop has changed the Note.
-  let parts: Map<string, number> | null = null;
-  for (const { element, proposal } of opened) {
-    if (removedFromNote(element)) continue;
-    const now = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
-    const parent = element.parent;
-    if (
-      outcome === "accept" &&
-      now?.kind === "delete" &&
-      now.request === request &&
-      (parent instanceof Y.XmlElement || parent instanceof Y.XmlFragment)
-    ) {
-      movedTakingOut(blocks, proposal.id, now, (child) => {
-        const next = child.nextSibling;
-        return (
-          next instanceof Y.XmlElement &&
-          next !== element &&
-          opened.some(
-            ({ element: other, proposal: otherProp }) =>
-              other === next &&
-              otherProp.id === proposal.id &&
-              !removedFromNote(other) &&
-              readProposalAttribute(other.getAttribute(PROPOSAL_ATTRIBUTE))?.kind !== "delete",
-          )
-        );
-      });
-      parent.delete(parent.toArray().indexOf(element), 1);
-      parts = null;
-      continue;
-    }
-    if (outcome === "accept" && now?.kind === "insert" && now.request === request) continue;
-    // A change with parts outside it, a column's in the User's rows, stays a change of its own.
-    parts ??= partsIn(blocks);
-    const all = parts;
-    const inside = new Set(
-      [...partsIn(element)].flatMap(([id, count]) => (all.get(id) === count ? [id] : [])),
-    );
-    if (inside.size > 0) {
-      resolveProposals(blocks, (ref) => inside.has(ref.id), outcome);
-      parts = null;
-    }
-    setProposal(element, proposal);
-  }
-}
-
 /** What `takeOver` found in the tables a call takes over. */
 interface TakenOver {
   takenBack: Opened[];
@@ -2430,6 +2304,7 @@ function writeNamed(
           options.request,
           wrote && !refusalOf(wrote) ? "accept" : "reject",
           taken.takenBack,
+          options.newId,
         );
       }
     },

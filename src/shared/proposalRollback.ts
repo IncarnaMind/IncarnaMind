@@ -69,7 +69,10 @@ const keepsTyped = (
   parts: readonly Y.XmlElement[],
 ): boolean => keepsTypedWords(ref, addOnly, () => parts.some(holdsAiWords));
 
-function hasUserContent(node: Y.XmlElement | Y.XmlText, ranges: StagedClockRanges): boolean {
+export function hasUserContent(
+  node: Y.XmlElement | Y.XmlText,
+  ranges: StagedClockRanges = REJECTED,
+): boolean {
   if (node instanceof Y.XmlText) {
     let removed = 0;
     for (const span of collectStagedOrAiSpans(node, ranges)) removed += span.length;
@@ -253,6 +256,15 @@ function pruneStagedElement(
     return true;
   }
   return false;
+}
+
+/** Removes AI-marked text and empty containers from an inserted Block, keeping User typing (#4392). */
+export function pruneInsertedAi(
+  element: Y.XmlElement,
+  wanted: (ref: ProposalRef) => boolean,
+  readRef: (value: unknown) => ProposalRef | null,
+): boolean {
+  return pruneStagedElement(element, REJECTED, wanted, readRef, new Set(), new Set());
 }
 
 /**
