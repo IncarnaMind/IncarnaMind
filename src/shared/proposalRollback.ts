@@ -12,6 +12,7 @@ import {
   type ProposalRef,
 } from "../core/api";
 import { LIST_ITEMS } from "./emptiedLists";
+import { typedAddedRowColumns } from "./omittedColumns";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -168,6 +169,9 @@ export function keepTypedColumns(
     writing.rows.push({ refs: [newRow], parts: [row], cells });
     writings.set(newRow.request, writing);
   }
+  const typedUnmarked = typedAddedRowColumns(table, wanted, (cell) =>
+    hasUserContent(cell, ranges ?? REJECTED),
+  );
   const staying = new Set<string>();
   for (const [request, writing] of writings) {
     let typed = false;
@@ -184,7 +188,9 @@ export function keepTypedColumns(
     // Each column or row it added keeps the User's words or goes as a whole.
     for (const part of parts) {
       if (!(ranges || part.refs.every((ref) => keepsTyped(ref, addOnly, part.parts)))) continue;
-      typed ||= part.cells.some((cell) => hasUserContent(cell, ranges ?? REJECTED));
+      typed ||=
+        part.cells.some((cell) => hasUserContent(cell, ranges ?? REJECTED)) ||
+        (part.column && part.refs.some((ref) => typedUnmarked.has(ref.id)));
       if (part.column) columns.push(...part.cells);
     }
     if (!typed) continue;

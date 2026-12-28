@@ -1241,6 +1241,11 @@ export class DocumentPatch {
     const baseRows = based.counterpart.node.content ?? [];
     const rows = counterpart.node.content ?? [];
     const { origins, merged } = this.input.base;
+    if (this.hasFilledPadding(baseRows, rows, origins)) {
+      return [
+        { from: startOf(element), to: endOf(element), text: this.rebuiltTable(counterpart, based) },
+      ];
+    }
     const same = tableChanges.sameShapeTableSplices(
       this.text,
       element,
@@ -1264,7 +1269,6 @@ export class DocumentPatch {
         const baseCell = (baseRow.content ?? [])[c] as NodeJSON;
         const tc = origins.get(baseCell);
         if (tc) splices.push(...this.cell(tc, baseCell, cell));
-        else this.paddingLost(cell);
       });
     });
     if (inPlace) return splices;
@@ -1276,16 +1280,22 @@ export class DocumentPatch {
     return [{ from: start, to: endOf(element), text: xml }];
   }
 
-  /** Text typed into a place no cell of the document fills, which can't be written. */
-  private paddingLost(cell: NodeJSON): void {
-    const text = [...flatText(cell)].join("").trim();
-    if (text)
-      this.losses.push({
-        key: `edit:cell:${text.slice(0, 40)}`,
-        kind: "edit",
-        author: null,
-        text: text.slice(0, 120),
-      });
+  /** Whether any padded cell (no originating `<w:tc>`) holds User content and needs table rebuild. */
+  private hasFilledPadding(
+    baseRows: readonly NodeJSON[],
+    rows: readonly NodeJSON[],
+    origins: ReadonlyMap<NodeJSON, XmlElement>,
+  ): boolean {
+    const filled = (node: NodeJSON): boolean =>
+      Boolean(node.text?.trim()) ||
+      Boolean(node.type && node.type !== "paragraph" && node.type !== "heading" && !node.content) ||
+      (node.content ?? []).some(filled);
+    return rows.some((row, r) =>
+      (row.content ?? []).some((cell, c) => {
+        const baseCell = (baseRows[r]?.content ?? [])[c];
+        return (!baseCell || !origins.get(baseCell)) && filled(cell);
+      }),
+    );
   }
 
   private cell(tc: XmlElement, baseCell: NodeJSON, cell: NodeJSON): Splice[] {
@@ -1717,11 +1727,6 @@ function textBlocks(node: NodeJSON): Block[] {
       kind: "paragraph",
       content: [{ kind: "text", text: line, marks: { ...PLAIN } }],
     }));
-}
-
-function* flatText(node: NodeJSON): Generator<string> {
-  if (node.text) yield node.text;
-  for (const each of node.content ?? []) yield* flatText(each);
 }
 
 /** The indices in the longest increasing run of `values` (ignoring -1s): what stays in its place. */

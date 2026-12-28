@@ -1,7 +1,14 @@
 import * as Y from "yjs";
 import { GENERATED_MARK, PROPOSAL_ATTRIBUTE, type ProposalAttribute } from "../core/api";
-import { cellsInColumnsOf, gridOf, layoutGrid, readProposalAttribute } from "./proposals";
-import { spanOf } from "./tableRows";
+import {
+  addOnlyTargets,
+  cellsInColumnsOf,
+  gridOf,
+  layoutGrid,
+  readProposalAttribute,
+} from "./proposals";
+import { byColumns, spanOf } from "./tableRows";
+import { holdsAiWords, keepsTypedWords } from "./typedWords";
 
 export interface TableColumnState {
   dropped: ReadonlySet<Y.XmlElement>;
@@ -25,6 +32,27 @@ const EMPTY_STATE: TableColumnState = {
 
 const elementsOf = (parent: Y.XmlElement) =>
   parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
+
+/** Proposal ids of omitted/rejected columns under which a User-added row has a cell matching `hasTyped`. */
+export function typedAddedRowColumns(
+  table: Y.XmlElement,
+  isTarget: (ref: ProposalAttribute) => boolean,
+  hasTyped: (cell: Y.XmlElement) => boolean,
+  grid = gridOf(table),
+  rows = elementsOf(table),
+  rowCells = rows.map(elementsOf),
+): Set<string> {
+  const ids = new Set<string>();
+  for (const place of cellsInColumnsOf(grid).places) {
+    if (place.on !== "reject" || place.within !== null || !isTarget(place.ref)) continue;
+    const rowEl = rows[place.row];
+    if (rowEl && readProposalAttribute(rowEl.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert")
+      continue;
+    const cell = rowCells[place.row]?.[place.cell];
+    if (cell && hasTyped(cell)) ids.add(place.ref.id);
+  }
+  return ids;
+}
 
 function hasTableProposal(table: Y.XmlElement): boolean {
   for (let row = table.firstChild; row; row = row.nextSibling) {
@@ -84,10 +112,43 @@ export function tableColumnState(
   const keptUserCells = new Set<Y.XmlElement>();
   const inherited = new Map<Y.XmlElement, ProposalAttribute>();
 
+  const typedUnmarked = typedAddedRowColumns(
+    table,
+    isOmitted,
+    hasUserCellContent,
+    grid,
+    rows,
+    rowCells,
+  );
+  const addOnly = addOnlyTargets();
+  const colCells: Y.XmlElement[] = [];
+  for (const [r, rowEl] of rows.entries()) {
+    const rowRef = refOf(rowEl);
+    if (rowRef?.kind === "insert" && isOmitted(rowRef)) continue;
+    for (const cell of rowCells[r] ?? []) {
+      const ref = refOf(cell);
+      if (ref?.kind === "insert" && isOmitted(ref)) colCells.push(cell);
+    }
+  }
+  const keptColIds = new Set<string>();
+  for (const group of byColumns(table, colCells)) {
+    const refs = group.flatMap((c) => refOf(c) ?? []);
+    if (!refs.every((ref) => keepsTypedWords(ref, addOnly, () => group.some(holdsAiWords))))
+      continue;
+    if (
+      !refs.some((ref) => typedUnmarked.has(ref.id)) &&
+      !group.some((c) => spanOf(c.getAttribute("colspan")) === 1 && hasUserCellContent(c))
+    )
+      continue;
+    for (const ref of refs) keptColIds.add(ref.id);
+    for (const cell of group) keptUserCells.add(cell);
+  }
+
   for (const place of cellsInColumnsOf(grid).places) {
     const cell = rowCells[place.row]?.[place.cell];
     if (!cell) continue;
     if (place.on === "reject" && isOmitted(place.ref)) {
+      if (keptColIds.has(place.ref.id)) continue;
       if (place.within === null) {
         dropped.add(cell);
       } else {
@@ -123,7 +184,7 @@ export function tableColumnState(
   for (let r = 0; r < rows.length; r++) {
     for (const [c, cell] of (rowCells[r] ?? []).entries()) {
       const ref = refOf(cell);
-      if (!ref || ref.kind !== "insert" || !isOmitted(ref)) continue;
+      if (ref?.kind !== "insert" || !isOmitted(ref) || keptColIds.has(ref.id)) continue;
       const start = starts[r]?.[c] ?? 0;
       const span = spanOf(cell.getAttribute("colspan"));
       if (span === 1) {

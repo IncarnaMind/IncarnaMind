@@ -239,6 +239,7 @@ export function rebuiltRowProperties(
 ): string {
   const trPr = tr ? child(tr, "w:trPr") : undefined;
   const props = Properties.ofOrder("w:trPr", trPr ? sliceOf(text, trPr) : "", ROW_ORDER);
+  props.remove("w:gridBefore", "w:gridAfter", "w:wBefore", "w:wAfter");
   if (stripMarks && stripMarks.size > 0) props.remove(...stripMarks);
   if (header) props.set("w:tblHeader", "<w:tblHeader/>");
   else props.remove("w:tblHeader");
