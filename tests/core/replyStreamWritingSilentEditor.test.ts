@@ -697,11 +697,11 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
       );
 
       expect(seenAbort).toBe(true);
-      expect(end.state).toBe("failed");
-      expect(end.reply).toBe("");
+      expect(end.state).toBe("stopped");
+      expect(end.reply).toBe(writing);
       expect(end.reply).not.toContain(notice);
       const stored = await env.core.noteConversation(conversationId);
-      expect(stored.at(-1)).toMatchObject({ outcome: "failed", reply: "" });
+      expect(stored.at(-1)).toMatchObject({ outcome: "stopped", reply: writing });
     } finally {
       allowEditorFinish.open();
     }

@@ -56,6 +56,7 @@ const NOT_SHARED = translate("en", "agents.notShared");
 const CHECK_RUN = translate("en", "agents.problem.checkRun");
 const BEYOND_REACH = translate("en", "agents.check.beyondReach");
 const NO_LONGER_SHARED = translate("en", "agents.problem.noLongerShared");
+const STOPPED = translate("en", "agents.problem.stopped");
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -932,8 +933,8 @@ describe("which Note a check may take (#3967)", () => {
     }
   });
 
-  // protects=#4392: the conversation's Note deleted mid-run tells the AI's next call the Note is no longer shared, with mirrored Library files on or off; fails_when=the AI is told the User stopped the request
-  it("tells the AI its Note is no longer shared when the Note is deleted mid-run, with the conversation's files on or off", async () => {
+  // protects=#4392: the conversation's Note deleted mid-run stops the run as Stop does and refuses the AI's next call, with mirrored Library files on or off; fails_when=the call lands or the run does not stop
+  it("stops the run and refuses the AI's next call when the Note is deleted mid-run, with the conversation's files on or off", async () => {
     for (const files of [false, true]) {
       let told = "";
       const fx = await setupFixture(
@@ -950,12 +951,12 @@ describe("which Note a check may take (#3967)", () => {
         { files },
       );
       const { turn } = await fx.askAndWait(fx.noteM.mindId);
-      expect(told, `files ${files}`).toBe(NO_LONGER_SHARED);
-      expect(turn.state).toBe("failed");
+      expect(told, `files ${files}`).toBe(STOPPED);
+      expect(turn.state).toBe("stopped");
     }
   });
 
-  // protects=the conversation's Note soft-deleted mid-run, a missing mindId and a malformed one are refused in a conversation, and no mark lands; fails_when=any is admitted, a mark lands, or the AI is told the User stopped the request
+  // protects=the conversation's Note soft-deleted mid-run, a missing mindId and a malformed one are refused in a conversation, and no mark lands; fails_when=any is admitted or a mark lands
   it("Case 17: conversation on Note M refuses deleted, non-existent, and malformed mindIds", async () => {
     const grant: RunGrant = {
       kind: "conversation",
@@ -974,8 +975,8 @@ describe("which Note a check may take (#3967)", () => {
       return { kind: "finished", reply: "Refused." };
     });
     const { turn } = await fx.askAndWait(fx.noteM.mindId);
-    expect(deleted).toBe(NO_LONGER_SHARED);
-    expect(turn.state).toBe("failed");
+    expect(deleted).toBe(STOPPED);
+    expect(turn.state).toBe("stopped");
     expect(await fx.marksOf(fx.noteM.mindClient, fx.coast.id)).toEqual([]);
 
     const malformed = ["", 123, null, "x".repeat(201)] as unknown[];

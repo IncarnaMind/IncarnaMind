@@ -889,8 +889,9 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           vi.useRealTimers();
         },
       );
-      expect(end.state).toBe("failed");
-      expect(end.reply).toBe("");
+      expect(end.state).toBe("stopped");
+      expect(end.reply).toBe(writing);
+      expect(end.reply).not.toContain(notice);
     }
   });
 

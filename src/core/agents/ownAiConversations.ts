@@ -176,7 +176,7 @@ import {
 import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPreloads";
 import { type createRequestTraceChannel, traceError, traceQuestion } from "./requestTrace";
 import { resolveWritableRevise } from "./reviseProposal";
-import { type RunStop, USER_STOP } from "./runStop";
+import { NOTE_DELETED_STOP, type RunStop, USER_STOP } from "./runStop";
 import { saidEarlierOf } from "./saidEarlier";
 import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
@@ -2464,23 +2464,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (!signal.aborted) tell(event(current, { state: "working" }));
     };
-    /** What was sent meanwhile and never taken: the run is over, so it didn't reach its AI. */
-    const unsent = (): boolean => {
-      const ids = sent.splice(0).map((each) => each.turnId);
-      if (ids.length === 0 || options.lifetime.aborted) return ids.length > 0;
-      try {
-        db.run(
-          `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
-           WHERE outcome = 'waiting' AND id IN (SELECT value FROM json_each(?))`,
-          [options.now(), JSON.stringify(ids)],
-        );
-      } catch (error) {
-        options.log.warn("agents.ownAiConversation.unsentNotKept", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-      }
-      options.changed?.(conversation.id);
-      return true;
+    const unsent = (forMindId?: string): boolean => {
+      const removed =
+        forMindId === undefined
+          ? sent.splice(0)
+          : handing.drop((each) => each.mindId === forMindId);
+      const changed = turnEventOps.markSentUnsent(
+        conversation.id,
+        removed.map((each) => each.turnId),
+      );
+      if (changed && forMindId !== undefined) turn.live.told();
+      return changed;
     };
     /**
      * Once the run is over (#3765), what it hands on when `goesOn` and the AI can still be reached:
@@ -2490,12 +2484,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let heldCleared = false;
     const carried = (goesOn: boolean) => {
       if (isDeleting(conversation.id)) return [];
-      const can = goesOn && !options.lifetime.aborted && options.heldBack(pairing, mindId) === null;
-      if (!can) heldCleared = heldUnsent(conversation.id);
-      // One sent from a Note the program can no longer run in stays, to be kept as never sent (#4343).
-      const goes = sent.filter((each) => can && options.heldBack(pairing, each.mindId) === null);
-      for (const each of goes) sent.splice(sent.indexOf(each), 1);
-      return goes;
+      const res = turnEventOps.carryTurns({
+        conversationId: conversation.id,
+        mindId,
+        pairing,
+        model: turn.model,
+        goesOn,
+        noteDeleted: stop.stops.hardStop.reason === NOTE_DELETED_STOP,
+        sent,
+      });
+      heldCleared = res.heldCleared;
+      return res.next;
     };
     /** Sends on what the run handed on, in a run begun with the first; with none, the oldest held. */
     const handOn = (next: typeof sent) => {
@@ -3190,7 +3189,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
     };
-    turn.live.unsent = () => unsent();
+    turn.live.unsent = (forMindId?: string) => unsent(forMindId);
     turn.live.runRecord = () => {
       const of = current ?? latest;
       runSteps.settle(of.steps, "failed");
@@ -3620,14 +3619,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (signal.aborted) onStopUnbind();
       else signal.addEventListener("abort", onStopUnbind, { once: true });
     }
-    // Every window hears it started: one that sends another meanwhile sends it into this run.
     if (current) tell(event(current, { state: "working" }));
     const offReach = options.onReachChange(() => {
+      if (stop.stops.hardStop.reason === NOTE_DELETED_STOP) return;
       if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
-      if (lost) {
-        stop.abort();
-        return;
-      }
+      if (lost) return stop.abort();
       if (current && current.written.trim() !== "") tellWorking(0);
     });
     // Each run is given what waits to be taken: a run begun anew after a lost conversation too.
@@ -4093,6 +4089,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.runner?.hasWarm?.(client, conversation.id, warmEntry.lease.id) === true;
         const keepWarm =
           !lost &&
+          stop.stops.hardStop.reason !== NOTE_DELETED_STOP &&
           !options.lifetime.aborted &&
           options.heldBack(pairing, mindId) === null &&
           warmLeases.get(warmEntry.key) === warmEntry &&
@@ -4234,9 +4231,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return (await availableHostedCandidates(options.askable(mindId), true))[0] ?? null;
     },
 
-    stop(conversationId: string): void {
-      stop(conversationId, USER_STOP);
-    },
+    stop: (conversationId: string): void => stop(conversationId, USER_STOP),
+    stopMind: turnEventOps.stopMind,
 
     now,
     activeConversationIds,

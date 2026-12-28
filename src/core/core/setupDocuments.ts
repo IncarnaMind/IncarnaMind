@@ -75,6 +75,7 @@ export function setupDocuments(ctx: Stage3) {
   bind({
     readsTimedByWriter: (_path: string): boolean => false,
     checkRunning: (): boolean => false,
+    stopFileChecks: undefined,
   });
   try {
     documents = createdDocuments = createDocuments({
@@ -109,6 +110,7 @@ export function setupDocuments(ctx: Stage3) {
       },
       emitVaultsChanged: (notes) => events.emit("documents.moved", notes),
       emitRemoved: (ids) => {
+        late.stopFileChecks?.(ids);
         events.emit("documents.removed", ids);
         batches.changed(ids);
         forgetPasswords(ids).catch((error: unknown) =>

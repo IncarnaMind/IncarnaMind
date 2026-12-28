@@ -254,6 +254,7 @@ export function getItemTarget(item: CheckedItem): string | null {
 
 /** Records a newly created check target id for any mounted view of `item` before the run starts. */
 export function noteItemTarget(item: CheckedItem, targetId: string): void {
+  if (!targetId) return;
   const keys = [checkedItemKey(item)];
   for (const entry of entries.values()) {
     if (!matchesItem(item, entry.item)) continue;

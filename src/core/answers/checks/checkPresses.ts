@@ -74,6 +74,12 @@ export function createCheckPresses(deps: {
       const key = deps.keyOf(item);
       for (const press of presses.values()) if (press.key === key) press.stop.abort();
     },
+    stopFile(documentId: string): void {
+      const prefix = `file:${documentId}:`;
+      for (const press of presses.values()) {
+        if (press.key.startsWith(prefix)) press.stop.abort();
+      }
+    },
     cancel: (requestId: string): void => presses.get(requestId)?.stop.abort(),
     close(): void {
       for (const press of presses.values()) press.stop.abort();

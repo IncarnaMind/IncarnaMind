@@ -70,8 +70,10 @@ export function createCheckItems(options: CheckItemsOptions) {
       const refused = await options.readAgain(shown.documentId, stop);
       await presses.inTurn(input.requestId, stop);
       // The core may be closing: nothing more is read.
-      if (stop.aborted && shownTarget !== null) {
-        return { kind: "app", targetId: shownTarget, result: { kind: "cancelled" } };
+      if (stop.aborted) {
+        return shownTarget !== null
+          ? { kind: "app", targetId: shownTarget, result: { kind: "cancelled" } }
+          : goingOn.cancelledStart(null, pairingId);
       }
       if (refused) return { kind: "refused", made: refused };
       item = { kind: "file", documentId: shown.documentId };
@@ -82,6 +84,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     const keeping = options.keepResults(document.id, hash);
     if (keeping) await keeping;
     let targetId = targetOfVersion(document.id, hash);
+    if (stop.aborted) return goingOn.cancelledStart(targetId, pairingId);
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.
       if (hash !== document.contentHash) {
@@ -92,9 +95,11 @@ export function createCheckItems(options: CheckItemsOptions) {
         contentHash: hash,
         ...(document.kind === "xlsx" && { allSheets: true }),
       });
+      if (stop.aborted) return goingOn.cancelledStart(made.ok ? made.targetId : null, pairingId);
       if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
     } else await options.refreshUnread(targetId, hash);
+    if (stop.aborted) return goingOn.cancelledStart(targetId, pairingId);
     fileChecks.used(targetId);
     const start = await checkWhole(targetId, input, pairingId, stop);
     return hash === shownHash ? start : { ...start, contentHash: hash };
@@ -232,30 +237,27 @@ export function createCheckItems(options: CheckItemsOptions) {
     async checkItem(given: unknown): Promise<CheckItemStart> {
       const { item, page, pairingId, press } = parsePress(given);
       const { requestId, allDocuments, again, figureIds } = press;
-      if (item.kind === "file") {
+      if (item.kind === "file")
         return presses.run(item, requestId, (stop) => checkFile(item, press, pairingId, stop));
-      }
-      if (item.kind === "canvas") {
+      if (item.kind === "canvas")
         return presses.run(item, requestId, (stop) =>
           checkCanvas(item, page, press, pairingId, stop),
         );
-      }
-      if (item.kind === "reply") {
-        const targetId = replyTargetId(item.turnId);
-        return withOwnAi(targetId, await options.ownAi.checkReply(item.turnId, pairingId));
-      }
-      if (options.checksFile(item.mindId)) {
+      if (item.kind === "reply")
+        return withOwnAi(
+          replyTargetId(item.turnId),
+          await options.ownAi.checkReply(item.turnId, pairingId),
+        );
+      if (options.checksFile(item.mindId))
         return presses.run(item, requestId, (stop) =>
           checkWhole(item.mindId, press, pairingId, stop),
         );
-      }
       return presses.run(item, requestId, async (stop) => {
         await presses.inTurn(requestId, stop);
         if (pairingId === undefined && !(await options.noModelSetUp())) {
-          if (stop.aborted) {
-            return { kind: "app", targetId: item.mindId, result: { kind: "cancelled" } };
-          }
-          return { kind: "app", targetId: item.mindId, result: null };
+          return stop.aborted
+            ? { kind: "app", targetId: item.mindId, result: { kind: "cancelled" } }
+            : { kind: "app", targetId: item.mindId, result: null };
         }
         const asks = { again, added: false, allDocuments };
         await goingOn.does(item.mindId, asks, stop, () => presses.inTurn(requestId, stop, "over"));
@@ -284,14 +286,20 @@ export function createCheckItems(options: CheckItemsOptions) {
       }
       presses.stop(item);
       const targetId = targetOf(item);
-      if (targetId === null) return;
-      const app = goingOn.appRunOf(targetId);
-      if (app !== undefined) options.cancel(app);
-      for (const run of options.runningBuiltIn()) {
-        if (run.mindId === targetId) options.cancel(run.requestId);
-      }
-      options.ownAi.stop(targetId);
-      options.inConversation()?.stopWhole(targetId, stopOptions);
+      if (targetId !== null) goingOn.stopTarget(targetId, stopOptions);
+    },
+
+    /** Stops every file check running for `documentIds` without requiring live Document rows. */
+    stopFileChecks(documentIds: readonly string[]): void {
+      if (documentIds.length === 0) return;
+      for (const documentId of documentIds) presses.stopFile(documentId);
+      const noteTargets = options.noteTargetsOfDocuments?.(documentIds) ?? [];
+      for (const mindId of noteTargets) presses.stop({ kind: "note", mindId });
+      const targets = new Set([
+        ...fileChecks.ofDocuments(documentIds).map((check) => check.targetId),
+        ...noteTargets,
+      ]);
+      for (const targetId of targets) goingOn.stopTarget(targetId);
     },
 
     /** Stops the app's run a press started, by its request. */

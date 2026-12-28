@@ -114,7 +114,7 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 
-const { act, createElement } = await import("react");
+const { act, createElement, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { ClaimChecks, markKeyOf, shownClaims } = await import(
@@ -156,6 +156,7 @@ const { MindStyleChoices, MindStyleHost } = await import(
   "../../src/renderer/src/components/MindStyle"
 );
 const { searchWebWithOwnAi, sendInNote } = await import("../../src/renderer/src/askAboutNote");
+const { getItemTarget, noteItemTarget } = await import("../../src/renderer/src/fileCheckStore");
 
 describe("in-place problem reporting and macOS scrollbar room", () => {
   let root: Root | null = null;
@@ -849,7 +850,7 @@ describe("in-place problem reporting and macOS scrollbar room", () => {
         fonts: { mindId: "mind-font-picker", anchor: anchor as unknown as HTMLButtonElement },
         spacing: null,
       });
-      await render(createElement(MindStyleHost));
+      await render(createElement(StrictMode, null, createElement(MindStyleHost)));
       await vi.waitFor(() =>
         expect(
           dom.body.querySelector('[data-testid="mind-style-font-option"][data-font="Georgia"]'),
@@ -913,5 +914,15 @@ describe("in-place problem reporting and macOS scrollbar room", () => {
     );
     expect(went).toBe(false);
     expect(useNotices.getState().errors).toHaveLength(1);
+  });
+
+  test("noteItemTarget ignores an empty targetId when a first file check stops before making a target", () => {
+    const item = { kind: "file", documentId: "doc-empty-target", contentHash: "h1" } as const;
+    noteItemTarget(item, "");
+    expect(getItemTarget(item)).toBeNull();
+    noteItemTarget(item, "check-target-1");
+    expect(getItemTarget(item)).toBe("check-target-1");
+    noteItemTarget(item, "");
+    expect(getItemTarget(item)).toBe("check-target-1");
   });
 });

@@ -21,12 +21,12 @@ export function FontPicker({
   const [problem, setProblem] = useState<unknown>(null);
   const mounted = useRef(true);
   const saving = useRef(false);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   return (
     <InstalledFontPicker
       anchor={anchor}

@@ -1,5 +1,7 @@
 /** The reason a run is stopped with when the User pressed Stop. */
 export const USER_STOP = Symbol("User stopped the conversation");
+/** The reason a run is stopped with when its Note was deleted. */
+export const NOTE_DELETED_STOP = Symbol("The Note was deleted");
 
 /**
  * A run's Stop (#4144). Only the User's own Stop may let the program end its turn gracefully; any
