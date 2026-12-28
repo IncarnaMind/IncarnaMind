@@ -173,12 +173,14 @@ export async function stoppedOnce(
   seed: number,
   steps: number,
   at: number,
+  faultOverride?: Fault,
 ): Promise<Outcome> {
   const { next, pick } = random(seed * 100_003 + at);
   const where = 1 + Math.floor(next() * reference.writes);
   const kind = next();
   const fault: Fault =
-    kind < 0.7
+    faultOverride ??
+    (kind < 0.7
       ? { kind: "stop", at: where, when: pick(["before", "half", "after"] as const) }
       : kind < 0.9
         ? {
@@ -190,7 +192,7 @@ export async function stoppedOnce(
             kind: "busy",
             at: 1 + Math.floor(next() * reference.reads),
             reads: pick([1, 1, 4, Number.MAX_SAFE_INTEGER]),
-          };
+          });
   const folder = newFolder();
   const common = { folder, seed, steps };
   try {
@@ -250,13 +252,13 @@ export async function stoppedOnce(
         ...saw.wrong,
         ...linesLost(there, done?.lines ?? []),
         ...(saw.lost ? [`${saw.lost} changes said to be lost`] : []),
-        ...notKept(told(there), told(before), after && told(after), under),
+        ...notKept(told(there), told(before), after && told(after), under, done?.unkept),
       );
       const whole = looked.said.find((each) => each.said === "retried")?.view;
       if (whole) {
         const asked = (view: View) => withoutSaid(view, whole, refusals);
         problems.push(
-          ...notKept(asked(whole), asked(before), after && asked(after), under).map(
+          ...notKept(asked(whole), asked(before), after && asked(after), under, done?.unkept).map(
             (each) => `after Retry: ${each}`,
           ),
         );

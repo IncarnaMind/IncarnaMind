@@ -154,6 +154,8 @@ function without(view: View, step: Step | undefined, before: View): View {
   }
 }
 
+const EVIDENCE_UNKEPT = "not-checked (evidence-unkept): ";
+
 /** A check gives its marks in turns, and those given stay: none may be lost, or neither old nor new. */
 function partlyChecked(there: View, before: View, after: View | undefined, step?: Step): View {
   if (step?.do !== "checkNote") return there;
@@ -169,9 +171,51 @@ function partlyChecked(there: View, before: View, after: View | undefined, step?
     return at >= 0;
   });
   // One a refused write kept from being checked says so.
-  const isKnown = (mark: string) => known.has(mark) || mark.startsWith("not-checked: ");
+  const isKnown = (mark: string) => known.has(mark) || mark.startsWith(EVIDENCE_UNKEPT);
   if (!kept || !note.marks.every(isKnown)) return there;
   return { ...there, notes: { ...there.notes, [step.note]: { ...note, marks: had } } };
+}
+
+/**
+ * After a finished `checkNote`, a sentence may stand as `not-checked` only when its reason is
+ * `evidence-unkept`, and only as many of them as `agents.ownCheck` said in `unkept`.
+ */
+function withUnkeptEvidence(
+  there: View,
+  expected: View,
+  unkept?: Readonly<Record<string, number>>,
+): View {
+  if (!unkept || Object.keys(unkept).length === 0) return there;
+  const sentenceOf = (mark: string) => {
+    const at = mark.indexOf(": ");
+    return at < 0 ? null : mark.slice(at + 2);
+  };
+  let changed = false;
+  const notes = { ...there.notes };
+  for (const [name, allowed] of Object.entries(unkept)) {
+    if (allowed <= 0) continue;
+    const actual = there.notes[name];
+    const want = expected.notes[name];
+    if (!actual || !want || actual.marks.length !== want.marks.length) continue;
+    let used = 0;
+    const marks = actual.marks.map((mark, index) => {
+      const target = want.marks[index] as string;
+      if (mark === target) return mark;
+      if (
+        mark.startsWith(EVIDENCE_UNKEPT) &&
+        mark.slice(EVIDENCE_UNKEPT.length) === sentenceOf(target)
+      ) {
+        used += 1;
+        return target;
+      }
+      return mark;
+    });
+    if (used > 0 && used <= allowed) {
+      notes[name] = { ...actual, marks };
+      changed = true;
+    }
+  }
+  return changed ? { ...there, notes } : there;
 }
 
 /** What says it is at work though nothing worked on it since the last start. */
@@ -186,12 +230,23 @@ const saysAtWork = (there: View): string[] => [
  * How what is there differs from both what the User had before the step under way and what it would
  * have made; empty when it is one of them.
  */
-export function notKept(there: View, before: View, after: View | undefined, step?: Step): string[] {
+export function notKept(
+  there: View,
+  before: View,
+  after: View | undefined,
+  step?: Step,
+  unkept?: Readonly<Record<string, number>>,
+): string[] {
   const working = saysAtWork(there);
   if (working.length > 0) return working.map((each) => `at work: ${each}`);
   const now = opened(partlyChecked(there, before, after, step), false);
   const candidates = [before, ...(after ? [after] : [])].map((view) =>
-    differences(...unread(without(now, step, before), without(opened(view, true), step, before))),
+    differences(
+      ...unread(
+        without(withUnkeptEvidence(now, view, unkept), step, before),
+        without(opened(view, true), step, before),
+      ),
+    ),
   );
   return candidates.reduce((least, each) => (each.length < least.length ? each : least));
 }

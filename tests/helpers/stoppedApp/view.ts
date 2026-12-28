@@ -250,8 +250,10 @@ export async function viewOf({ core, places }: World): Promise<View> {
     view.notes[titles[at] ?? ""] = {
       folder: folderName(mind.folderId),
       text,
-      marks: claimSpans(read, null).map(
-        ({ sentence, check }) => `${check.state}: ${sentence.text}`,
+      marks: claimSpans(read, null).map(({ sentence, check }) =>
+        check.state === "not-checked" && check.reason
+          ? `${check.state} (${check.reason}): ${sentence.text}`
+          : `${check.state}: ${sentence.text}`,
       ),
       versions: checkpoints.flatMap((each) => (each.name === null ? [] : [each.name])).sort(),
       suggestions: pendingProposals(blocks.blocks).length,
