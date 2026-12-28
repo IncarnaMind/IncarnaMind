@@ -253,13 +253,14 @@ export function collectRunningOwnChecks(
     readonly mindId: string;
     readonly pairing: AgentPairing;
     readonly at: string;
+    stopping?(): boolean;
     progress(): { done: number; total: number } | undefined;
     early?(): MindCheckEarly | undefined;
   }>,
 ): OwnAiCheckStarted[] {
   const list: OwnAiCheckStarted[] = [];
   for (const entry of entries) {
-    if (entry.kind !== "note" || entry.narrow || !entry.begun) continue;
+    if (entry.kind !== "note" || entry.narrow || !entry.begun || entry.stopping?.()) continue;
     const progress = entry.progress();
     const early = entry.early?.();
     list.push({

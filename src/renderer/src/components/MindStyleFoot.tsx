@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import {
   clearMindStyleProblem,
   makeDefaultForNewMinds,
+  registerStyleMenu,
   useMindStyle,
   useMindStyleProblem,
   useNewMindStyle,
@@ -16,10 +17,25 @@ import { ProblemLine } from "./ProblemLine";
 import { menuItemClass, menuItemUnavailableClass, menuRuleClass } from "./ui";
 
 /** Style's foot: what reaches beyond this Note's own look. */
-export function MindStyleFoot({ mindId, close }: { mindId: string; close(): void }) {
+export function MindStyleFoot({
+  mindId,
+  open = true,
+  close,
+}: {
+  mindId: string;
+  open?: boolean;
+  close(): void;
+}) {
   const t = useT();
   const problem = useMindStyleProblem(mindId);
-  useEffect(() => () => clearMindStyleProblem(mindId), [mindId]);
+  useEffect(() => {
+    if (!open) return;
+    const unregister = registerStyleMenu(mindId);
+    return () => {
+      unregister();
+      clearMindStyleProblem(mindId);
+    };
+  }, [mindId, open]);
   return (
     <>
       {problem !== null && (

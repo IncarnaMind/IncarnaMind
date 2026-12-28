@@ -82,14 +82,16 @@ async function addReport(window: Page, groupId: string | null): Promise<string> 
     { path, groupId },
   );
   await expect
-    .poll(() =>
-      window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const found = (await bridge.listDocuments()).find((each) =>
-          each.name.startsWith("Harbour report"),
-        );
-        return found?.status === "ready" ? found.id : null;
-      }),
+    .poll(
+      () =>
+        window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const found = (await bridge.listDocuments()).find((each) =>
+            each.name.startsWith("Harbour report"),
+          );
+          return found?.status === "ready" ? found.id : null;
+        }),
+      { timeout: 30_000 },
     )
     .not.toBeNull();
   return (

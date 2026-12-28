@@ -104,6 +104,7 @@ export async function sendInNote(
   mindId: string,
   asked: NoteAsked,
   byLink: () => Promise<boolean>,
+  { rethrow = false }: { rethrow?: boolean } = {},
 ): Promise<boolean> {
   try {
     const went = await askInNote(mindId, asked);
@@ -112,6 +113,7 @@ export async function sendInNote(
     // A problem or a busy run is said on the line above the input, with what to do.
     return went === "started" || went === "sent";
   } catch (error) {
+    if (rethrow) throw error;
     useAppStore.getState().reportError(error);
     return false;
   }
@@ -301,8 +303,9 @@ export async function searchWebWithOwnAi(mindId: string, sentence: string): Prom
         (await askFirstAgent(
           mindId,
           { kind: "question", text, composed: { kind: "web-search", sentence, language } },
-          { reportNone: true },
+          { reportNone: true, rethrow: true },
         )) === "asked",
+      { rethrow: true },
     );
     if (went) setColumnOpen(true);
     return;
@@ -310,6 +313,6 @@ export async function searchWebWithOwnAi(mindId: string, sentence: string): Prom
   await askFirstAgent(
     mindId,
     { kind: "question", text, composed: { kind: "web-search", sentence, language } },
-    { reportNone: true },
+    { reportNone: true, rethrow: true },
   );
 }

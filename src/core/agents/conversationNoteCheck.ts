@@ -317,9 +317,10 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     /** A request marked as a Check asked from the conversation, such as Try again there. */
     ask: async (input: NoteRequestInput): Promise<NoteRequestStart> =>
       (await askAsCheck(input)).start,
-    stop(mindId: string): void {
+    stop(mindId: string, { keepQueued = false }: { keepQueued?: boolean } = {}): void {
       const asked = running.get(mindId);
       if (asked) {
+        if (keepQueued && options.turnNow(asked.conversationId)?.turnId !== asked.turnId) return;
         asked.stopped = true;
         stopTurn(asked.conversationId, asked.turnId);
       } else if (starting.has(mindId)) stopping.add(mindId);

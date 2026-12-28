@@ -203,6 +203,7 @@ export function setupMindActions(ctx: Stage8) {
       );
       return { deleted: mind, meetingIds: meeting.meetingIds };
     });
+    late.checkItems.stopItemCheck({ kind: "note", mindId: deleted.id }, { keepQueued: true });
     for (const meetingId of meetingIds) late.meetingFill.halt(meetingId);
     content.removed(deleted.id, at);
     mindsChanged();

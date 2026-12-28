@@ -276,7 +276,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     },
 
     /** Stops the item's check, whoever runs it: what is done stays. */
-    stopItemCheck(given: unknown): void {
+    stopItemCheck(given: unknown, stopOptions?: { keepQueued?: boolean }): void {
       const item = parseItem(given);
       if (item.kind === "reply") {
         options.ownAi.stopReply(item.turnId);
@@ -291,7 +291,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         if (run.mindId === targetId) options.cancel(run.requestId);
       }
       options.ownAi.stop(targetId);
-      options.inConversation()?.stopWhole(targetId);
+      options.inConversation()?.stopWhole(targetId, stopOptions);
     },
 
     /** Stops the app's run a press started, by its request. */

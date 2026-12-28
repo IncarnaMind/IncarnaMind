@@ -240,6 +240,7 @@ export function PageMenu({
                 >
                   <MindStyleChoices
                     mindId={mindId}
+                    open={style.open}
                     close={close}
                     onOtherFonts={() => {
                       const anchor = button();

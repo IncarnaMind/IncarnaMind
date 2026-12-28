@@ -239,3 +239,33 @@ export async function showNoAskableAgentNotice(
     });
   }
 }
+
+export async function eligibleAgentsFor(
+  mindId: string | null,
+  documentId: string | undefined,
+  scope: SearchScope | undefined,
+): Promise<{ eligible: readonly AgentPairing[]; allExternal?: readonly AgentPairing[] }> {
+  if (mindId !== null || documentId !== undefined) {
+    return { eligible: await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : [])) };
+  }
+  const allExternal = await core.listAgentsToAsk(null);
+  if (!scope || (scope.folderIds.length === 0 && scope.documentIds.length === 0)) {
+    return { eligible: allExternal, allExternal };
+  }
+  if (allExternal.length === 0) return { eligible: [], allExternal };
+  const docReaderIds =
+    scope.documentIds.length > 0
+      ? new Set(
+          (await Promise.all(scope.documentIds.map((id) => core.listAgentsToAsk(null, id))))
+            .flat()
+            .map((each) => each.id),
+        )
+      : null;
+  const groups = useAppStore.getState().library?.groups ?? [];
+  const eligible = allExternal.filter(
+    (agent) =>
+      docReaderIds?.has(agent.id) ||
+      scope.folderIds.some((id) => folderReachable(groups, agent.folderIds, id)),
+  );
+  return { eligible, allExternal };
+}
