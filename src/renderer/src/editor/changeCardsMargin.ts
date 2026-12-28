@@ -1,9 +1,91 @@
 import type { Editor } from "@tiptap/core";
 import type { AppliedChangeRecord } from "../../../shared/appliedChangeRecord";
+import { groupChangeCardsIn } from "./changeCardDecorations";
 import type { ChangeCardGroup, OccupiedBand, VerticalSlot } from "./changeCards";
+import { pendingIn } from "./proposalReview";
 import { rangeBox } from "./rangeBox";
 import { observeEditorLayout } from "./tableResizeDom";
 import { blockAt } from "./writingPlace";
+
+export function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((each, at) => each === b[at]);
+}
+
+function sameCardContent(a: ChangeCardGroup, b: ChangeCardGroup): boolean {
+  return (
+    a.id === b.id &&
+    a.request === b.request &&
+    a.block === b.block &&
+    a.removed === b.removed &&
+    a.added === b.added &&
+    a.droppedCitations === b.droppedCitations &&
+    a.outOfDate === b.outOfDate &&
+    a.theirs === b.theirs &&
+    sameStringList(a.ids, b.ids) &&
+    a.citations.length === b.citations.length &&
+    a.citations.every(
+      (each, at) =>
+        each.documentId === b.citations[at]?.documentId && each.quote === b.citations[at]?.quote,
+    )
+  );
+}
+
+/** True when two card lists describe the same cards regardless of document offset shifts from typing. */
+export function sameCardGroupList(
+  a: readonly ChangeCardGroup[],
+  b: readonly ChangeCardGroup[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let at = 0; at < a.length; at += 1) {
+    const left = a[at];
+    const right = b[at];
+    if (!left || !right || !sameCardContent(left, right)) return false;
+  }
+  return true;
+}
+
+/** Resolves `card` at its live document positions, even when React skipped re-rendering an offset shift. */
+export function liveCardOf(editor: Editor, card: ChangeCardGroup): ChangeCardGroup {
+  if (editor.isDestroyed) return card;
+  return (
+    groupChangeCardsIn(editor.state, pendingIn(editor.state)).find((each) => each.id === card.id) ??
+    card
+  );
+}
+
+export function setMarginCardsHeight(frame: HTMLElement, heightPx: number): void {
+  const next = heightPx > 0 ? `${Math.ceil(heightPx)}px` : "";
+  if (frame.style.getPropertyValue("--change-cards-height") === next) return;
+  if (next) frame.style.setProperty("--change-cards-height", next);
+  else frame.style.removeProperty("--change-cards-height");
+}
+
+export interface FootBarSnapshot<W extends { id: string } = { id: string }> {
+  waiting: W[];
+  cards: ChangeCardGroup[];
+  activeId: string | null;
+  agents: string[];
+  stale: boolean;
+  hasAppliedLine: boolean;
+}
+
+export function sameFootBarSnapshot<W extends { id: string }>(
+  a: FootBarSnapshot<W>,
+  b: FootBarSnapshot<W> | null,
+): boolean {
+  return (
+    b !== null &&
+    a.activeId === b.activeId &&
+    a.stale === b.stale &&
+    a.hasAppliedLine === b.hasAppliedLine &&
+    sameStringList(a.agents, b.agents) &&
+    sameStringList(
+      a.waiting.map((each) => each.id),
+      b.waiting.map((each) => each.id),
+    ) &&
+    sameCardGroupList(a.cards, b.cards)
+  );
+}
 
 export function anchorTopOf(editor: Editor, frameTop: number, pos: number, end = pos): number {
   // A rewritten paragraph hides its struck words, so the change starts where its first line shows.

@@ -37,8 +37,9 @@ import {
   setSteppedCardIds,
   shortcutProposalIdsIn,
 } from "./changeCardDecorations";
-import { type ChangeCardGroup, describeAppliedChange } from "./changeCards";
+import { describeAppliedChange } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
+import { type FootBarSnapshot, liveCardOf, sameFootBarSnapshot } from "./changeCardsMargin";
 import {
   type CardSnapshot,
   clearResolvedAdvanceTarget,
@@ -393,15 +394,6 @@ function boxOf(rect: DOMRect): ChangeBarBox {
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
 
-interface FootState {
-  waiting: PendingProposal[];
-  cards: ChangeCardGroup[];
-  activeId: string | null;
-  agents: string[];
-  stale: boolean;
-  hasAppliedLine: boolean;
-}
-
 function WaitingChangesFootBar({
   editor,
   mindId,
@@ -467,7 +459,7 @@ function WaitingChangesFootBar({
 
   const state = useEditorState({
     editor,
-    selector: ({ editor: current }): FootState => {
+    selector: ({ editor: current }): FootBarSnapshot<PendingProposal> => {
       const all = pendingIn(current.state);
       const waiting: PendingProposal[] = [];
       const agentNames: string[] = [];
@@ -500,6 +492,7 @@ function WaitingChangesFootBar({
         hasAppliedLine: appliedLineIn(current.state)?.kind === "applied",
       };
     },
+    equalityFn: sameFootBarSnapshot,
   });
 
   const stepped = resolveSteppedCard({
@@ -571,7 +564,7 @@ function WaitingChangesFootBar({
     if (!target) return;
     setSteppedId(target.id);
     clearHovered(editor);
-    focusProposal(editor, target);
+    focusProposal(editor, liveCardOf(editor, target));
     setShortcutTargetIds(editor, target.ids);
     setSteppedCardIds(editor, target.ids);
     if (!narrow) setSelectedCardIds(editor, target.ids);
@@ -610,7 +603,7 @@ function WaitingChangesFootBar({
     event.preventDefault();
     event.stopPropagation();
     const target = state.cards[activeIndex] ?? state.cards[0];
-    if (target) focusProposal(editor, target);
+    if (target) focusProposal(editor, liveCardOf(editor, target));
   };
 
   const fromLabel =
