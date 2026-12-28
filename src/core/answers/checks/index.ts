@@ -1926,6 +1926,7 @@ export function createChecks(given: ChecksOptions) {
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
     keepTaskOnlyOutside: judgedOutside.keepOnly,
+    reconcileDeliveredOutside: judgedOutside.reconcileDelivered,
     onlyCheckOutside: judgedOutside.onlyCheck,
     markTooLongOutside: (...args: Parameters<typeof judgedOutside.markTooLong>) =>
       withScopeMind(args[0], () => judgedOutside.markTooLong(...args)),

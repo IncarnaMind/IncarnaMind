@@ -280,11 +280,12 @@ function readSeriesLines(xml: string): {
   return { title, axisTitles, series };
 }
 
-/** A chart's text for its labelled box: title, then each direct shown series with its values. */
+/** A chart's text for its labelled box: title, axes, then each direct shown series with its values. */
 export function chartLines(xml: string): string[] {
-  const { title, series } = readSeriesLines(xml);
+  const { title, axisTitles, series } = readSeriesLines(xml);
   const lines: string[] = [];
   if (title) lines.push(title);
+  for (const axis of axisTitles) lines.push(axis);
   for (const each of series) {
     lines.push([each.name, each.pairs].filter(Boolean).join(" — "));
   }

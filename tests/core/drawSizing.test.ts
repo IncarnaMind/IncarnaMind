@@ -66,6 +66,7 @@ interface Frame {
 interface Sentence {
   n: number;
   text: string;
+  before?: string;
   frame?: number;
   row?: string;
 }
@@ -378,7 +379,8 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
 
       // A later task numbers its sentences and frames afresh, so each is known by the rest of what
       // it is given (#3948), and a sentence's result stands for each that says the same.
-      const shown = ({ n: _n, frame: _frame, ...rest }: Sentence) => JSON.stringify(rest);
+      const shown = ({ n: _n, frame: _frame, before: _before, ...rest }: Sentence) =>
+        JSON.stringify(rest);
       const sized = new Set(sentences.map(shown));
       const given = new Set<string>();
       // A draw with no sentence but `more` gave the rules alone, the next too long beside them.

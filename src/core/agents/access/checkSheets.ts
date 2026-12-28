@@ -259,6 +259,7 @@ export function createCheckSheets(
     ...(part.passages !== undefined && { passages: part.passages }),
     left: part.left,
     how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes) + refs.ask(part),
+    ...(part.slides && { slides: part.slides }),
     ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
     ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
     ...(part.sentences.length > 0 ? aside : aside.notRead && { notRead: aside.notRead }),

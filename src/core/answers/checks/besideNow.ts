@@ -2,6 +2,8 @@ import type * as Y from "yjs";
 import type { Verification } from "../../../shared/verification";
 import type { ClaimCheckAttributes, JudgedWith } from "../../api";
 import { numbersNow } from "./citedNumbers";
+import { contextGiven, contextNow, type DeliveredContext } from "./contextStanding";
+import { rowGivenWith } from "./fileTableFrame";
 import { questionGiven, questionNow } from "./formLines";
 import { linksGiven, linksNow, savedPagesOf } from "./linkedDocuments";
 import { clausesNow } from "./namedClauses";
@@ -12,11 +14,12 @@ import { sumNowReader } from "./workNow";
 
 /**
  * What a result was given beside its sentence, as it is now: its totals' rows, the clauses it names,
- * the entries its numbers stand for, the pages it links to and the question it answers.
+ * the entries its numbers stand for, the pages it links to, surrounding context and the question it answers.
  */
 export function besideNowReader(
   blocks: Y.XmlFragment,
   verification: Verification | null,
+  title = "",
 ): (
   check: ClaimCheckAttributes,
   place: { element: Y.XmlElement; from: number; to: number },
@@ -36,16 +39,18 @@ export function besideNowReader(
         verification || judgedWith?.file !== undefined ? row() : null,
       ),
       ...unitsNow(judgedWith, { element, from }, unitsCacheFor(tableCache)),
+      ...contextNow(judgedWith, { element, from, to, text }, verification, title, tableCache),
     };
   };
 }
 
-/** The question, linked pages, and own-section unit lines a sentence is judged with, which its result keeps. */
+/** The question, linked pages, own-section unit lines and surrounding context a sentence is judged with. */
 export const besideGiven = (
   sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text" | "figures">,
   verification: Verification | null,
   tableCache: TableCache,
   versions: ReadonlyMap<string, string>,
+  delivered?: DeliveredContext,
 ): JudgedWith =>
   verification?.sheets
     ? {}
@@ -62,4 +67,25 @@ export const besideGiven = (
             (verification && wholeRowOf(sentence, verification, tableCache)) || sentence.text,
             unitsCacheFor(tableCache),
           )),
+        ...contextGiven(sentence, verification, tableCache, delivered),
       };
+
+/** Builds the complete `judgedWith` record for a landed outside verdict. */
+export const outsideJudgedWith = (
+  sentence: Pick<SelectedSentence, "element" | "from" | "to" | "text" | "figures">,
+  verification: Verification | null,
+  tableCache: TableCache,
+  versions: ReadonlyMap<string, string>,
+  delivered: DeliveredContext | undefined,
+  basis: string,
+  readBy?: string,
+): JudgedWith => ({
+  ...besideGiven(sentence, verification, tableCache, versions, delivered),
+  ...(verification
+    ? {
+        file: basis,
+        ...(!verification.sheets && rowGivenWith(sentence.element, tableCache)),
+        ...(readBy !== undefined && { rows: readBy }),
+      }
+    : { frame: basis }),
+});
