@@ -2484,13 +2484,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let heldCleared = false;
     const carried = (goesOn: boolean) => {
       if (isDeleting(conversation.id)) return [];
-      const can = goesOn && !options.lifetime.aborted;
-      const blocked = (each: { mindId: string }) => options.heldBack(pairing, each.mindId) !== null;
-      if (!can) heldCleared = heldUnsent(conversation.id);
-      else if (blocked({ mindId })) heldCleared = heldUnsent(conversation.id, blocked);
-      const goes = can ? sent.filter((each) => !blocked(each)) : [];
-      for (const each of goes) sent.splice(sent.indexOf(each), 1);
-      return goes;
+      const res = turnEventOps.carryTurns({
+        conversationId: conversation.id,
+        mindId,
+        pairing,
+        model: turn.model,
+        goesOn,
+        noteDeleted: stop.stops.hardStop.reason === NOTE_DELETED_STOP,
+        sent,
+      });
+      heldCleared = res.heldCleared;
+      return res.next;
     };
     /** Sends on what the run handed on, in a run begun with the first; with none, the oldest held. */
     const handOn = (next: typeof sent) => {

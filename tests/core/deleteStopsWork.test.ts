@@ -1,5 +1,9 @@
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { DATABASE_FILE, MIND_SETTINGS_FIELD } from "../../src/core";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import { openDatabase } from "../../src/core/storage";
+import { writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../helpers/documents";
@@ -816,6 +820,283 @@ describe("conversation note check omits stopped runs from running()", () => {
       expect((await core.listRunningChecks()).ownAi.some((r) => r.mindId === mind.id)).toBe(false);
 
       releaseCheck.resolve();
+    } finally {
+      core.close();
+    }
+  });
+});
+
+describe("multi-Note carry preflight, preparing requests, and legacy check Note presses", () => {
+  it("carries a surviving Note's Send-now turn through preflight rather than bypassing status/consent", async () => {
+    const midRun = deferred<void>();
+    const releaseRun = deferred<void>();
+    let runs = 0;
+    let statusChecks = 0;
+    let statusNow: OwnAiStatus = { kind: "ready" };
+
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      preflightFresh: async () => false,
+      choosesModes: () => false,
+      status: async () => {
+        statusChecks += 1;
+        return statusNow;
+      },
+      purge: async () => true,
+      run: async (request) => {
+        runs += 1;
+        request.started?.();
+        if (runs === 1) {
+          midRun.resolve();
+          await releaseRun.promise;
+        }
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+
+    const { core, folder, pairing } = await setupWithRunner(runner);
+    try {
+      const noteA = await writeNote(core, folder.id, "Note A", "Alpha line.");
+      const noteB = await writeNote(core, folder.id, "Note B", "Beta line.");
+
+      const first = await core.askInNote({
+        mindId: noteA.id,
+        pairingId: pairing.id,
+        words: "Work on Note A",
+      });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") return;
+      await midRun.promise;
+
+      const queuedB = await core.askInNote({
+        mindId: noteB.id,
+        pairingId: pairing.id,
+        conversationId: first.conversationId,
+        words: "Work on Note B",
+        intoRunning: true,
+        purpose: { kind: "check" },
+      });
+      expect(queuedB.kind).toBe("sent");
+      if (queuedB.kind !== "sent") return;
+      await core.sendNowInNote(first.conversationId, queuedB.turnId);
+
+      // Program becomes unavailable before Note A is deleted: Note B must go through preflight and fail, not bypass it.
+      const checksBefore = statusChecks;
+      statusNow = { kind: "signed-out" };
+      await core.deleteMind(noteA.id);
+      releaseRun.resolve();
+
+      await vi.waitFor(async () => {
+        const turns = await core.noteConversation(first.conversationId);
+        const turnB = turns.find((t) => t.id === queuedB.turnId);
+        expect(turnB?.outcome).toBe("unsent");
+        expect(turnB?.problem).toBe("signed-out");
+      });
+      expect(statusChecks).toBeGreaterThan(checksBefore);
+      expect(runs).toBe(1);
+    } finally {
+      core.close();
+    }
+  });
+
+  it("deleting Note A does not abort a surviving Note B request still preparing for the same conversation", async () => {
+    const midRun = deferred<void>();
+    const releaseRun = deferred<void>();
+    const discoveryGate = deferred<void>();
+    const discoveryEntered = deferred<void>();
+    let holdInstalled = false;
+    let failInstalledLeft = 0;
+
+    const runner: OwnAiRunner = {
+      installed: async () => {
+        if (holdInstalled) {
+          holdInstalled = false;
+          discoveryEntered.resolve();
+          await discoveryGate.promise;
+          return false;
+        }
+        if (failInstalledLeft > 0) {
+          failInstalledLeft -= 1;
+          return false;
+        }
+        return true;
+      },
+      preflightFresh: async () => false,
+      choosesModes: () => false,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      run: async (request) => {
+        request.started?.();
+        if (request.prompt.includes("Work on Note A")) {
+          midRun.resolve();
+          await releaseRun.promise;
+          return { kind: "finished", reply: "Note A done." };
+        }
+        return { kind: "finished", reply: "Note B landed." };
+      },
+    };
+
+    const { core, folder } = await setupWithRunner(runner);
+    try {
+      const { pairing: codex } = await core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const noteA = await writeNote(core, folder.id, "Note A prep", "Alpha.");
+      const noteB = await writeNote(core, folder.id, "Note B prep", "Beta.");
+
+      // Run Note A on Codex so Claude Code's `installed` check is still uncached for Note B's discovery.
+      const runA = await core.askInNote({
+        mindId: noteA.id,
+        pairingId: codex.id,
+        words: "Work on Note A",
+      });
+      expect(runA.kind).toBe("started");
+      if (runA.kind !== "started") return;
+      await midRun.promise;
+
+      // Start an unpinned request on Note B so discoveringByMind holds Note B's next request in `checking`.
+      holdInstalled = true;
+      failInstalledLeft = 1;
+      const discoveryPress = core.askInNote({ mindId: noteB.id, words: "Discover agent" });
+      await discoveryEntered.promise;
+
+      const preparingB = core.askInNote({
+        mindId: noteB.id,
+        pairingId: codex.id,
+        conversationId: runA.conversationId,
+        words: "Work on Note B in shared conversation",
+        intoRunning: true,
+      });
+
+      // Wait a tick so preparingB registers in checking(convId) and checking(noteB) before Note A is deleted.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      await core.deleteMind(noteA.id);
+      releaseRun.resolve();
+      await vi.waitFor(async () => expect(await core.noteRunningTurns()).toEqual([]));
+      discoveryGate.resolve();
+      await discoveryPress;
+
+      const resB = await preparingB;
+      expect(resB.kind === "started" || resB.kind === "sent").toBe(true);
+      if (resB.kind !== "started" && resB.kind !== "sent") return;
+
+      await vi.waitFor(async () => {
+        const turnsB = await core.noteTurnsForMind(noteB.id);
+        expect(turnsB.find((t) => t.id === resB.turnId)?.outcome).toBe("landed");
+      });
+    } finally {
+      core.close();
+    }
+  });
+
+  it("deleting a Document aborts a waiting Note-keyed press on its earlier check Note", async () => {
+    const firstStarted = deferred<void>();
+    const releaseFirst = deferred<void>();
+    let runs = 0;
+
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      choosesModes: () => false,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      run: async (request) => {
+        runs += 1;
+        request.started?.();
+        if (runs === 1) {
+          firstStarted.resolve();
+          await releaseFirst.promise;
+        }
+        return { kind: "finished", reply: "Checked." };
+      },
+    };
+
+    await buildAgentShim();
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: runner },
+      { modelSetUp: false },
+    );
+    core.on("consent.requested", (req) => void core.respondToConsent(req.requestId, true));
+    try {
+      const folder = await core.createLibraryGroup({ name: "Legacy", description: "" });
+      await core.setAgentsEnabled(true);
+      const { pairing } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+
+      const sourceDir = await createSourceFolder();
+      const sourcePath = await writeSourceFile(
+        sourceDir,
+        "Source.md",
+        "# Source\n\nSpring tides happen twice a month.\n",
+      );
+      const reportPath = await writeSourceFile(
+        sourceDir,
+        "LegacyReport.md",
+        "Spring tides happen twice a month.\n",
+      );
+      const { documents } = await core.addDocuments([sourcePath, reportPath]);
+      const [sourceDoc, reportDoc] = documents;
+      if (!sourceDoc || !reportDoc) throw new Error("Documents not added.");
+      await waitForProcessing(core, [sourceDoc.id, reportDoc.id]);
+      await core.assignDocumentGroup(sourceDoc.id, folder.id);
+      await core.assignDocumentGroup(reportDoc.id, folder.id);
+
+      const checkNote = await core.createMind({ title: "LegacyReport check", folderId: folder.id });
+      const client = await connectToMind(core, checkNote.id);
+      writeMind(client, [note("Spring tides happen twice a month.")]);
+      client.doc.transact(() => {
+        writeVerification(client.doc.getMap<unknown>(MIND_SETTINGS_FIELD), {
+          documentId: reportDoc.id,
+          documentName: reportDoc.name,
+          pages: {},
+          claims: null,
+          comments: false,
+        });
+      });
+      await client.settled();
+      await core.closeMind(checkNote.id);
+
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        const at = "2026-10-01T12:00:00.000Z";
+        db.run(
+          `INSERT INTO agent_files (id, title, kind, path, document_id, folder_id, pairing_id, agent,
+             created_at, updated_at)
+           VALUES ('legacy-file', 'LegacyReport', 'markdown', '/tmp/LegacyReport.md', ?, NULL, ?, 'Claude Code', ?, ?)`,
+          [reportDoc.id, pairing.id, at, at],
+        );
+        db.run(
+          `INSERT INTO agent_file_versions (id, file_id, number, content_hash, size, file, agent,
+             mind_id, created_at, updated_at)
+           VALUES ('legacy-v1', 'legacy-file', 1, ?, 128, 'v1', 'Claude Code', ?, ?, ?)`,
+          [reportDoc.contentHash, checkNote.id, at, at],
+        );
+      } finally {
+        db.close();
+      }
+
+      const noteItem = { kind: "note", mindId: checkNote.id } as const;
+      const first = await core.checkItem({ item: noteItem, pairingId: pairing.id });
+      expect(first).toMatchObject({ kind: "own-ai", start: { kind: "started" } });
+      await firstStarted.promise;
+
+      // Second Note-keyed press (`again: true`) waits behind the running check.
+      const waitingPress = core.checkItem({ item: noteItem, pairingId: pairing.id, again: true });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      await core.deleteDocument(reportDoc.id);
+      releaseFirst.resolve();
+
+      const second = await waitingPress;
+      expect(second).toMatchObject({ kind: "own-ai", start: { kind: "stopped" } });
+      expect(runs).toBe(1);
     } finally {
       core.close();
     }

@@ -156,6 +156,7 @@ const { MindStyleChoices, MindStyleHost } = await import(
   "../../src/renderer/src/components/MindStyle"
 );
 const { searchWebWithOwnAi, sendInNote } = await import("../../src/renderer/src/askAboutNote");
+const { getItemTarget, noteItemTarget } = await import("../../src/renderer/src/fileCheckStore");
 
 describe("in-place problem reporting and macOS scrollbar room", () => {
   let root: Root | null = null;
@@ -913,5 +914,15 @@ describe("in-place problem reporting and macOS scrollbar room", () => {
     );
     expect(went).toBe(false);
     expect(useNotices.getState().errors).toHaveLength(1);
+  });
+
+  test("noteItemTarget ignores an empty targetId when a first file check stops before making a target", () => {
+    const item = { kind: "file", documentId: "doc-empty-target", contentHash: "h1" } as const;
+    noteItemTarget(item, "");
+    expect(getItemTarget(item)).toBeNull();
+    noteItemTarget(item, "check-target-1");
+    expect(getItemTarget(item)).toBe("check-target-1");
+    noteItemTarget(item, "");
+    expect(getItemTarget(item)).toBe("check-target-1");
   });
 });

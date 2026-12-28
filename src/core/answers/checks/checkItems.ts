@@ -293,9 +293,11 @@ export function createCheckItems(options: CheckItemsOptions) {
     stopFileChecks(documentIds: readonly string[]): void {
       if (documentIds.length === 0) return;
       for (const documentId of documentIds) presses.stopFile(documentId);
+      const noteTargets = options.noteTargetsOfDocuments?.(documentIds) ?? [];
+      for (const mindId of noteTargets) presses.stop({ kind: "note", mindId });
       const targets = new Set([
         ...fileChecks.ofDocuments(documentIds).map((check) => check.targetId),
-        ...(options.noteTargetsOfDocuments?.(documentIds) ?? []),
+        ...noteTargets,
       ]);
       for (const targetId of targets) goingOn.stopTarget(targetId);
     },

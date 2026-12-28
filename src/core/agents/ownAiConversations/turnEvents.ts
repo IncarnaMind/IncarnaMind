@@ -1,11 +1,11 @@
-import type { NoteAnswer, NoteDraftSnapshot, NoteTurnEvent } from "../../api";
+import type { AgentPairing, NoteAnswer, NoteDraftSnapshot, NoteTurnEvent } from "../../api";
 import type { NoteTouch } from "../../noteTouches";
 import type { Database } from "../../storage";
 import { activeHeldIds, deferredSendNowIds, markHeldUnsent, unholdFromMap } from "../heldEdit";
 import type * as noteChoices from "../notePendingChoices";
 import { NOTE_DELETED_STOP, type USER_STOP } from "../runStop";
 import type { createStreamedDrafts } from "../streamedDrafts";
-import type { Held, Preflighting, Running } from "./runtimeTypes";
+import type { Held, Preflighting, Running, SentMeta } from "./runtimeTypes";
 import type { OwnAiConversationsOptions } from "./types";
 
 export interface TurnEventsContext {
@@ -150,17 +150,66 @@ export function createTurnEvents(ctx: TurnEventsContext) {
   /** Stops any running or starting answer for `mindId` and marks its queued turns unsent. */
   const stopMind = (mindId: string): void => {
     for (const [conversationId, run] of running) {
-      if (run.mindId === mindId) stop(conversationId, NOTE_DELETED_STOP);
+      if (run.mindId === mindId) {
+        drafts.clearConversation(conversationId);
+        run.stop.abort(NOTE_DELETED_STOP);
+      }
       run.live.unsent(mindId);
     }
-    for (const [conversationId, preflight] of preflighting) {
-      if (preflight.mindId === mindId) stop(conversationId, NOTE_DELETED_STOP);
+    for (const preflight of preflighting.values()) {
+      if (preflight.mindId === mindId) preflight.stop.abort();
     }
     for (const each of checking.get(mindId) ?? []) each.abort();
     for (const [conversationId, entries] of held) {
       if (!entries.some((each) => each.mindId === mindId)) continue;
       if (heldUnsent(conversationId, (each) => each.mindId === mindId)) toldHeld(conversationId);
     }
+  };
+
+  /**
+   * Resolves which `sent` turns carry on after a run ends. When the run's own Note was deleted or
+   * left reach, surviving Notes' Send-now requests move back to the front of `held` so they start
+   * through the full preflight path (`nextHeld` -> `startHeld` -> `preflightThenBegin`).
+   */
+  const carryTurns = <
+    T extends SentMeta & { turnId: string; words: string; mindId: string },
+  >(input: {
+    conversationId: string;
+    mindId: string;
+    pairing: AgentPairing;
+    model: string | undefined;
+    goesOn: boolean;
+    noteDeleted: boolean;
+    sent: T[];
+  }): { next: T[]; heldCleared: boolean } => {
+    const { conversationId, mindId, pairing, model, goesOn, noteDeleted, sent } = input;
+    const blocked = (each: { mindId: string }) => options.heldBack(pairing, each.mindId) !== null;
+    if (!goesOn || options.lifetime.aborted) {
+      return { next: [], heldCleared: heldUnsent(conversationId) };
+    }
+    if (noteDeleted || blocked({ mindId })) {
+      const heldCleared = heldUnsent(conversationId, blocked);
+      const kept = sent.filter((each) => each.mindId !== mindId && !blocked(each));
+      if (kept.length > 0) {
+        for (const each of kept) sent.splice(sent.indexOf(each), 1);
+        const list = held.get(conversationId) ?? [];
+        list.unshift(
+          ...kept.map((each) => ({
+            ...each,
+            conversationId,
+            pairing,
+            model,
+            editors: new Set<string>(),
+            sendNowOnStart: true as const,
+          })),
+        );
+        held.set(conversationId, list);
+      }
+      return { next: [], heldCleared };
+    }
+    const next = sent.filter((each) => !blocked(each));
+    for (const each of next) sent.splice(sent.indexOf(each), 1);
+    return { next, heldCleared: false };
   };
 
   const markSentUnsent = (conversationId: string, ids: readonly string[]): boolean => {
@@ -186,6 +235,7 @@ export function createTurnEvents(ctx: TurnEventsContext) {
     unhold,
     heldUnsent,
     markSentUnsent,
+    carryTurns,
     toldHeld,
     tellEndAgain,
     stop,
