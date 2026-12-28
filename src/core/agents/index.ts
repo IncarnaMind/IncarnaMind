@@ -792,13 +792,26 @@ export function createAgents(options: AgentsOptions) {
           activity.writeProblem ?? null,
         ],
       );
-      db.run(
-        `UPDATE agent_activity SET deleted_at = ?, updated_at = ?
-         WHERE pairing_id = ? AND deleted_at IS NULL AND id NOT IN (
-           SELECT id FROM agent_activity WHERE pairing_id = ? AND deleted_at IS NULL
-           ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
-        [at, at, activity.pairingId, activity.pairingId, BigInt(ACTIVITY_KEPT)],
+      const excess = db.all<{ id: string }>(
+        `SELECT id FROM agent_activity
+         WHERE pairing_id = ? AND deleted_at IS NULL
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT -1 OFFSET ?`,
+        [activity.pairingId, BigInt(ACTIVITY_KEPT)],
       );
+      if (excess.length === 1 && excess[0]) {
+        db.run(`UPDATE agent_activity SET deleted_at = ?, updated_at = ? WHERE id = ?`, [
+          at,
+          at,
+          excess[0].id,
+        ]);
+      } else if (excess.length > 1) {
+        db.run(
+          `UPDATE agent_activity SET deleted_at = ?, updated_at = ?
+           WHERE id IN (SELECT value FROM json_each(?))`,
+          [at, at, JSON.stringify(excess.map((row) => row.id))],
+        );
+      }
       passageCites.flush();
     });
     const request = requestId ? (requests.texts([requestId]).get(requestId) ?? null) : null;

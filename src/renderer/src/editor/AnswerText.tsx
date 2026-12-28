@@ -14,6 +14,7 @@ import { checklistLabel } from "./checklistLabel";
 import { CitationGlue, withCitationGlue } from "./citationGlue";
 import { CitationNumbers } from "./citationNumbers";
 import { CopyCitations } from "./copyCitations";
+import { useFastEditorUnmount } from "./fastEditorUnmount";
 import { MissingNumberView, missingNumberWordsNow } from "./MissingNumberView";
 import {
   type JudgedAnswer,
@@ -134,6 +135,7 @@ export function AnswerText({
     },
     [],
   );
+  useFastEditorUnmount(editor);
 
   const frame = useRef<HTMLDivElement>(null);
   useTableFades(frame, t("answer.table.label"));
