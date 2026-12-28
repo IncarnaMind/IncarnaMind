@@ -70,7 +70,11 @@ function readingOf(nodes: readonly Child[], inInsert = false): string {
     } else if (child instanceof Y.XmlElement) {
       const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
       if (proposal?.kind === "insert") {
-        if (!keepsTypedWords(proposal, ADD_ONLY, () => holdsAiWords(child))) continue;
+        if (
+          INLINE_NODES.has(child.nodeName) ||
+          !keepsTypedWords(proposal, ADD_ONLY, () => holdsAiWords(child))
+        )
+          continue;
         const inside = readingOf(child.toArray(), true);
         if (inside !== "") text += `<${child.nodeName}>${inside}</${child.nodeName}>`;
         continue;
