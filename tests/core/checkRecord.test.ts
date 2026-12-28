@@ -655,10 +655,10 @@ describe("The check record as CSV", () => {
       },
     ]);
     // Supported rows omit "What it says" even on older marks that stored one; every other verdict keeps its reason.
-    expect(rows[0]?.["What it says"]).toBe("");
-    expect(rows[2]?.["What it says"]).toBe("The model declined to check it.");
-    expect(rows[3]?.["What it says"]).toBe("Tides says nothing about fog.");
-    expect(rows[4]?.["What it says"]).toBe("Tides says spring tides happen at new moon.");
+    expect(rows[0]?.Details).toBe("");
+    expect(rows[2]?.Details).toBe("The model declined to check it.");
+    expect(rows[3]?.Details).toBe("Tides says nothing about fog.");
+    expect(rows[4]?.Details).toBe("Tides says spring tides happen at new moon.");
   });
 
   test("starts with the summary: the Mind, the date, what was searched, Local mode, the models and the counts", async () => {
@@ -1714,10 +1714,10 @@ test("readRecord strips prior explanation and evidence when a check is stale for
     });
   }
 
-  // For the User (`reach: null`), the same version mismatch still flags needsRecheck while keeping the record's prior evidence.
+  // For the User (`reach: null`), the same version mismatch flags needsRecheck and gives the re-check reason instead of the stale prior explanation.
   const [forUser] = read(null, "new-library-version").sentences;
   expect(forUser?.result).toBe("needsRecheck");
-  expect(forUser?.says).toContain("Tides says");
+  expect(forUser?.says).toBe("The Documents have changed since it was checked.");
 });
 
 describe("Per-sentence check record across outside and app checks (#3973)", () => {
@@ -2016,7 +2016,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "Size (bytes)": sizeA,
       "SHA-256": shaA,
       Quote: TIDE_A,
-      "What it says": "",
+      Details: "",
       Model: "Claude Code",
     });
     expect(rowsFor(outOverstated)).toMatchObject([
@@ -2028,8 +2028,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         "Size (bytes)": sizeA,
         "SHA-256": shaA,
         Quote: TIDE_A,
-        "What it says":
-          "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
+        Details: "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
         Model: "Claude Code",
         "Sentence number": overNum,
       },
@@ -2043,7 +2042,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         "Size (bytes)": sizeB,
         "SHA-256": shaB,
         Quote: TIDE_B,
-        "What it says": "",
+        Details: "",
         Model: "",
         Service: "",
         "Checked (UTC)": "",
@@ -2057,22 +2056,21 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "Size (bytes)": sizeB,
       "SHA-256": shaB,
       Quote: TIDE_B,
-      "What it says":
-        "TidesB states quarter moon neap tides, but says nothing about night crossings.",
+      Details: "TidesB states quarter moon neap tides, but says nothing about night crossings.",
       Model: "Claude Code",
     });
     expect(rowFor(outNotFound)).toMatchObject({
       Result: "Not found",
       Document: "",
       Quote: "",
-      "What it says": "Neither Document mentions seals on the outer beacon.",
+      Details: "Neither Document mentions seals on the outer beacon.",
       Model: "Claude Code",
     });
     expect(rowFor(outContradicted)).toMatchObject({
       Result: "Contradicted",
       Document: "TidesB",
       Quote: TIDE_B,
-      "What it says": "TidesB states 0.9 metres, not 9 metres.",
+      Details: "TidesB states 0.9 metres, not 9 metres.",
       Model: "Claude Code",
     });
     const ownNum = rowFor(outOwnView)?.["Sentence number"];
@@ -2084,7 +2082,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         File: basename(fileA),
         "Size (bytes)": sizeA,
         Quote: TIDE_A,
-        "What it says": "Guidance for passengers drawing on the 2.4 m and 0.9 m tidal rises.",
+        Details: "Guidance for passengers drawing on the 2.4 m and 0.9 m tidal rises.",
         Model: "Claude Code",
         "Sentence number": ownNum,
       },
@@ -2097,7 +2095,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         File: basename(fileB),
         "Size (bytes)": sizeB,
         Quote: TIDE_B,
-        "What it says": "",
+        Details: "",
         Model: "",
         Service: "",
         "Checked (UTC)": "",
@@ -2108,7 +2106,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Result: "Not checked",
       Document: "",
       Quote: "",
-      "What it says": "Only your Library’s counts, names and kinds can be checked.",
+      Details: "Only your Library’s counts, names and kinds can be checked.",
       Model: "",
     });
 
@@ -2117,7 +2115,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Result: "Supported",
       Document: "TidesA",
       Quote: TIDE_A,
-      "What it says": "",
+      Details: "",
       Model: appModelId,
       Service: "On this computer",
     });
@@ -2125,43 +2123,42 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Result: "Overstated",
       Document: "TidesA",
       Quote: TIDE_A,
-      "What it says": "Tides A says levels rise by 2.4 metres, not that every berth floods.",
+      Details: "Tides A says levels rise by 2.4 metres, not that every berth floods.",
       Model: appModelId,
     });
     expect(rowFor(appPartly)).toMatchObject({
       Result: "Partly supported",
       Document: "TidesA",
       Quote: TIDE_A,
-      "What it says":
-        "Tides A states new moon spring tides, but does not mention stopping ferries.",
+      Details: "Tides A states new moon spring tides, but does not mention stopping ferries.",
       Model: appModelId,
     });
     expect(rowFor(appNotFound)).toMatchObject({
       Result: "Not found",
       Document: "",
       Quote: "",
-      "What it says": "No Document mentions dolphins by the breakwater.",
+      Details: "No Document mentions dolphins by the breakwater.",
       Model: appModelId,
     });
     expect(rowFor(appContradicted)).toMatchObject({
       Result: "Contradicted",
       Document: "TidesB",
       Quote: TIDE_B,
-      "What it says": "Tides B states neap tides raise levels by 0.9 metres, not 5 metres.",
+      Details: "Tides B states neap tides raise levels by 0.9 metres, not 5 metres.",
       Model: appModelId,
     });
     expect(rowFor(appOwnView)).toMatchObject({
       Result: "Writer’s own view",
       Document: "TidesA",
       Quote: TIDE_A,
-      "What it says": "A recommendation; Tides A notes the 2.4-metre tidal rise.",
+      Details: "A recommendation; Tides A notes the 2.4-metre tidal rise.",
       Model: appModelId,
     });
     expect(rowFor(appNotChecked)).toMatchObject({
       Result: "Not checked",
       Document: "",
       Quote: "",
-      "What it says": "The model’s reply couldn’t be read.",
+      Details: "The model’s reply couldn’t be read.",
       Model: "",
     });
 
@@ -2172,8 +2169,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(at, `Missing in PDF HTML: ${sentence}`).toBeGreaterThan(-1);
       return body.slice(at, body.indexOf("</div>", at));
     };
-    expect(blockFor(outSupported)).not.toContain("What it says");
-    expect(blockFor(appSupported)).not.toContain("What it says");
+    expect(blockFor(outSupported)).not.toContain("Details");
+    expect(blockFor(appSupported)).not.toContain("Details");
     expect(blockFor(outOverstated)).toContain("Overstated</b>");
     expect(blockFor(outOverstated)).toContain("TidesA");
     expect(blockFor(outOverstated)).toContain("TidesB");
@@ -2195,7 +2192,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const zhRows = zhAll.filter((row) => row.类型 === "句子");
     const zhFor = (sentence: string) => zhRows.find((row) => row.句子 === sentence);
     expect(zhFor(outSupported)?.核对结果).toBe("有依据");
-    expect(zhFor(outSupported)?.文档所述).toBe("");
+    expect(zhFor(outSupported)?.核对说明).toBe("");
     expect(zhFor(outOverstated)?.核对结果).toBe("夸大");
     const zhOverPassages = zhAll.filter((row) => row.类型 === "段落" && row.句子 === outOverstated);
     expect(zhOverPassages).toMatchObject([
@@ -2204,7 +2201,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         句子: outOverstated,
         核对结果: "",
         文档: "TidesB",
-        文档所述: "",
+        核对说明: "",
         模型: "",
         句子序号: zhFor(outOverstated)?.句子序号,
       },
@@ -2213,7 +2210,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(zhFor(outNotFound)?.核对结果).toBe("未找到");
     expect(zhFor(outOwnView)?.核对结果).toBe("作者的判断");
     expect(zhFor(outLibrary)?.核对结果).toBe("未核对");
-    expect(zhFor(outLibrary)?.文档所述).toBe("只能核对资料库的数量、名称和类型。");
+    expect(zhFor(outLibrary)?.核对说明).toBe("只能核对资料库的数量、名称和类型。");
 
     await agent.close();
   });
@@ -2501,19 +2498,19 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Result: "Supported",
       Document: "Tides",
       Quote: QUOTE,
-      "What it says": "",
+      Details: "",
     });
     expect(rowFor(oldContradicted)).toMatchObject({
       Result: "Contradicted",
       Document: "Tides",
       Quote: QUOTE,
-      "What it says": "Tides says spring tides happen at new moon.",
+      Details: "Tides says spring tides happen at new moon.",
     });
     expect(rowFor(oldNotFound)).toMatchObject({
       Result: "Not found",
       Document: "",
       Quote: "",
-      "What it says": "",
+      Details: "",
     });
     const body = printed[0]?.body ?? "";
     expect(body).not.toContain("Old stored note confirming spring tides.");
@@ -2638,7 +2635,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Result: "Unsupported",
         Document: "",
         Quote: "",
-        "What it says": "",
+        Details: "",
         "Sentence number": "1",
       },
       {
@@ -2647,7 +2644,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Result: "Not found",
         Document: "",
         Quote: "",
-        "What it says": "No Document mentions dolphins.",
+        Details: "No Document mentions dolphins.",
         "Sentence number": "1",
       },
       {
@@ -2656,7 +2653,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Result: "Overstated",
         Document: "Tides",
         Quote: QUOTE,
-        "What it says": "Tides says spring tides happen at new moon, not that every berth floods.",
+        Details: "Tides says spring tides happen at new moon, not that every berth floods.",
         "Sentence number": "1",
       },
     ]);
@@ -2697,7 +2694,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Result: "",
         Document: "Tides",
         Quote: "Neap tides happen at quarter moon.",
-        "What it says": "",
+        Details: "",
         Model: "",
         "Sentence number": "1",
       },
@@ -2846,9 +2843,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     );
     const rows = recordRows(csv);
     expect(rows).toMatchObject([
-      { Kind: "Sentence", Sentence: sentence, Result: "Unsupported", "What it says": "" },
-      { Kind: "Part", Sentence: partA, Result: "Supported", Document: "Tides", "What it says": "" },
-      { Kind: "Part", Sentence: partB, Result: "Unsupported", Document: "", "What it says": "" },
+      { Kind: "Sentence", Sentence: sentence, Result: "Unsupported", Details: "" },
+      { Kind: "Part", Sentence: partA, Result: "Supported", Document: "Tides", Details: "" },
+      { Kind: "Part", Sentence: partB, Result: "Unsupported", Document: "", Details: "" },
     ]);
     expect(csv).not.toContain("Working of part A only.");
     expect(printed[0]?.body ?? "").not.toContain("Working of part A only.");
@@ -2963,7 +2960,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         File: "Gulls; Terns.txt",
         "Size (bytes)": String(statSync(gullsFile).size),
         Quote: gullsQuote,
-        "What it says": "Neither Document links seabird nesting to spring tides.",
+        Details: "Neither Document links seabird nesting to spring tides.",
         Model: "local-model",
         "Sentence number": "1",
       },
@@ -2976,7 +2973,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         File: basename(setup.file),
         "Size (bytes)": String(statSync(setup.file).size),
         Quote: QUOTE,
-        "What it says": "",
+        Details: "",
         Model: "",
         Service: "",
         "Checked (UTC)": "",
@@ -3074,7 +3071,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Result: "Changed since checked",
         Document: "",
         Quote: "",
-        "What it says": "",
+        Details: "",
       }),
     ]);
 
@@ -3088,7 +3085,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Document: "",
       File: "",
       Quote: "",
-      "What it says": "",
+      Details: "A Document it was checked against was deleted.",
     });
   });
 
@@ -3150,7 +3147,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(recordRows(csv)[0]).toMatchObject({
       Document: "Tides",
       Quote: "",
-      "What it says": "Tides describes spring tides without stating a reporting rule.",
+      Details: "Tides describes spring tides without stating a reporting rule.",
     });
     expect(printed[0]?.body ?? "").not.toContain(`“${QUOTE}”`);
   });
@@ -3458,7 +3455,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     // Single walled sentence: Kept inside in Document, empty What it says.
     const singleRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === singleWalled);
     expect(singleRow?.Document).toBe("Kept inside its Folder");
-    expect(singleRow?.["What it says"]).toBe("");
+    expect(singleRow?.Details).toBe("");
 
     // Multi-part sentence: when any part is walled, every sibling part's explanation is withheld too,
     // while verdicts, visible Passages (Tides) and the Kept inside row remain.
@@ -3467,27 +3464,27 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     );
     expect(openPartRow?.Result).toBe("Contradicted");
     expect(openPartRow?.Document).toBe("Tides");
-    expect(openPartRow?.["What it says"]).toBe("");
+    expect(openPartRow?.Details).toBe("");
     const walledPartRow = rows.find(
       (r) => r.Kind === "Part" && r.Sentence?.includes("private revenue doubled"),
     );
     expect(walledPartRow?.Result).toBe("Overstated");
     expect(walledPartRow?.Document).toBe("Kept inside its Folder");
-    expect(walledPartRow?.["What it says"]).toBe("");
+    expect(walledPartRow?.Details).toBe("");
 
     // Open + walled sentence: shows Tides on the sentence row with empty What it says,
     // plus a Passage row beneath naming Kept inside its Folder.
     const bothRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === openAndWalled);
     expect(bothRow?.Document).toBe("Tides");
-    expect(bothRow?.["What it says"]).toBe("");
+    expect(bothRow?.Details).toBe("");
     const bothPassageRow = rows.find((r) => r.Kind === "Passage" && r.Sentence === openAndWalled);
     expect(bothPassageRow?.Document).toBe("Kept inside its Folder");
-    expect(bothPassageRow?.["What it says"]).toBe("");
+    expect(bothPassageRow?.Details).toBe("");
 
     // Deleted documentId whose contentHash matches walled Secret is also gated.
     const hashRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === deletedThenReadded);
     expect(hashRow?.Document).toBe("Kept inside its Folder");
-    expect(hashRow?.["What it says"]).toBe("");
+    expect(hashRow?.Details).toBe("");
 
     // HTML withholds sibling part explanations when any part is walled, and shows Kept inside its Folder.
     expect(csvText).not.toContain("OPEN-TIDES-EXPLANATION");
@@ -3686,7 +3683,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Result: "Contradicted",
       Document: "Tides",
       Quote: QUOTE,
-      "What it says": "",
+      Details: "",
     });
     const walledHeadRow = rows.find(
       (r) => r.Kind === "Sentence" && r.Sentence === walledDecidingSentence,
@@ -3696,33 +3693,33 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Document: "Kept inside its Folder",
       File: "",
       Quote: "",
-      "What it says": "",
+      Details: "",
     });
     const partARow = rows.find((r) => r.Kind === "Part" && r.Sentence === partAText);
     expect(partARow).toMatchObject({
       Result: "Supported",
       Document: "Kept inside its Folder",
-      "What it says": "",
+      Details: "",
     });
     const partBRow = rows.find((r) => r.Kind === "Part" && r.Sentence === partBText);
     expect(partBRow).toMatchObject({
       Result: "Contradicted",
       Document: "Tides",
       Quote: QUOTE,
-      "What it says": "",
+      Details: "",
     });
     const workPartARow = rows.find((r) => r.Kind === "Part" && r.Sentence === workPartAText);
     expect(workPartARow).toMatchObject({
       Result: "Supported",
       Document: "Kept inside its Folder",
-      "What it says": "",
+      Details: "",
     });
     const workPartBRow = rows.find((r) => r.Kind === "Part" && r.Sentence === workPartBText);
     expect(workPartBRow).toMatchObject({
       Result: "Contradicted",
       Document: "Tides",
       Quote: QUOTE,
-      "What it says": "",
+      Details: "",
     });
     expect(htmlText).toContain("Kept inside its Folder");
     expect(htmlText).toContain("Tides");
@@ -3869,7 +3866,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(sentenceRow).toMatchObject({
         Result: "Needs re-check",
         Document: "Tides",
-        "What it says": "",
+        Details: "",
       });
       const keptRow = rows.find(
         (r) =>
@@ -3878,7 +3875,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           r.Document === "Kept inside its Folder",
       );
       expect(keptRow).toBeDefined();
-      expect(keptRow?.["What it says"]).toBe("");
+      expect(keptRow?.Details).toBe("");
     }
     expect(htmlText).toContain("Needs re-check");
     expect(htmlText).toContain("Kept inside its Folder");
@@ -3963,7 +3960,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(sentenceRow).toMatchObject({
       Result: "Not checked",
       Document: "Kept inside its Folder",
-      "What it says": "",
+      Details: "",
     });
     expect(htmlText).toContain("Kept inside its Folder");
 
@@ -4363,12 +4360,12 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(csvContra).toMatchObject({
         Result: "Contradicted",
         Document: "Open A",
-        "What it says": "Port A logged 412 sailings in spring.",
+        Details: "Port A logged 412 sailings in spring.",
       });
       expect(csvUnsup).toMatchObject({
         Result: "Unsupported",
         Document: "Open A",
-        "What it says": "",
+        Details: "",
       });
       expect(
         walledOut.rows.some(
@@ -4766,7 +4763,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       ).toMatchObject({
         Result: "Not found",
         Document: "Kept inside its Folder",
-        "What it says": "",
+        Details: "",
       });
       expect(
         walledOut.rows.some(
@@ -5384,18 +5381,18 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       };
 
       const openOut = await readAll();
-      expect(openOut.rows[0]?.["What it says"]).toBe(quoteA);
+      expect(openOut.rows[0]?.Details).toBe(quoteA);
       expect(openOut.cm?.claims?.[0]?.says).toBe(quoteA);
 
       await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
       const outOfReach = await readAll();
-      expect(outOfReach.rows[0]?.["What it says"]).toBe(quoteA);
+      expect(outOfReach.rows[0]?.Details).toBe(quoteA);
       expect(outOfReach.cm?.claims?.[0]?.says).toBe(quoteA);
       expect(checkMindReaderFields(outOfReach.cm)).not.toContain("991");
 
       await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
       const walledOut = await readAll();
-      expect(walledOut.rows[0]?.["What it says"]).toBe(quoteA);
+      expect(walledOut.rows[0]?.Details).toBe(quoteA);
       expect(htmlReaderFields(walledOut.htmlText)).toContain("Kept inside its Folder");
       expect(htmlReaderFields(walledOut.htmlText)).not.toContain("991");
       expect(walledOut.cm?.claims?.[0]?.says).toBe(quoteA);
@@ -6150,10 +6147,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         expect(walledOut.cmJson).not.toContain(secret);
       }
       expect(
-        walledOut.rows.find((r) => r.Kind === "Part" && r.Sentence === part1Text)?.["What it says"],
+        walledOut.rows.find((r) => r.Kind === "Part" && r.Sentence === part1Text)?.Details,
       ).toBe("");
       expect(
-        walledOut.rows.find((r) => r.Kind === "Part" && r.Sentence === part2Text)?.["What it says"],
+        walledOut.rows.find((r) => r.Kind === "Part" && r.Sentence === part2Text)?.Details,
       ).toBe("");
       expect(walledOut.htmlText).toContain("Kept inside its Folder");
       expect(walledOut.cmJson).not.toContain("Private Folder");
@@ -6337,19 +6334,13 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         expect(walledOut.cmJson).not.toContain(secret);
       }
       expect(
-        walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sBerths)?.[
-          "What it says"
-        ],
+        walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sBerths)?.Details,
       ).toBe(quoteCranes);
       expect(
-        walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sCanary)?.[
-          "What it says"
-        ],
+        walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sCanary)?.Details,
       ).toBe(quoteCranes);
       expect(
-        walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sUnsup)?.[
-          "What it says"
-        ],
+        walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sUnsup)?.Details,
       ).toBe("");
       expect(walledOut.cm?.claims?.find((c) => c.sentence === sBerths)?.says).toBe(quoteCranes);
       expect(walledOut.cm?.claims?.find((c) => c.sentence === sCanary)?.says).toBe(quoteCranes);
@@ -6726,29 +6717,19 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           expect(afterWall.cmJson).not.toContain(secret);
         }
         expect(
-          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOpenOnly)?.[
-            "What it says"
-          ],
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOpenOnly)?.Details,
         ).toBe(openOnlyReason);
         expect(
-          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sTooLong)?.[
-            "What it says"
-          ],
-        ).toBe("Too long to check in one piece.");
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sTooLong)?.Details,
+        ).toBe("Too long to check in one piece. Split it into shorter sentences and check again.");
         expect(
-          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.[
-            "What it says"
-          ],
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.Details,
         ).toBe(quoteA);
         expect(
-          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.[
-            "What it says"
-          ],
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.Details,
         ).toBe("");
         expect(
-          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOldOutside)?.[
-            "What it says"
-          ],
+          afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOldOutside)?.Details,
         ).toBe("");
         expect(afterWall.htmlText).toContain("Kept inside its Folder");
         expect(afterWall.cmJson).not.toContain("Private Folder");
@@ -6956,16 +6937,14 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(htmlReaderFields(htmlWithWall)).not.toContain("Ledger B");
     // Extra-read sentence still falls back to its live, visible Open A quote only.
     const wallRows = recordRows(csvWithWall);
+    expect(wallRows.find((r) => r.Kind === "Sentence" && r.Sentence === sExtraGone)?.Details).toBe(
+      quoteA,
+    );
+    expect(wallRows.find((r) => r.Kind === "Sentence" && r.Sentence === sCitedGone)?.Details).toBe(
+      "",
+    );
     expect(
-      wallRows.find((r) => r.Kind === "Sentence" && r.Sentence === sExtraGone)?.["What it says"],
-    ).toBe(quoteA);
-    expect(
-      wallRows.find((r) => r.Kind === "Sentence" && r.Sentence === sCitedGone)?.["What it says"],
-    ).toBe("");
-    expect(
-      wallRows.find((r) => r.Kind === "Citation" && r.Sentence?.includes("Citation row"))?.[
-        "What it says"
-      ],
+      wallRows.find((r) => r.Kind === "Citation" && r.Sentence?.includes("Citation row"))?.Details,
     ).toBe("");
   });
 
@@ -7233,12 +7212,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(csvReaderFields(csvWalled)).not.toContain("Ledger B");
     expect(htmlReaderFields(htmlWalled)).not.toContain("Ledger B");
     const rowsWalled = recordRows(csvWalled);
-    expect(
-      rowsWalled.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
-    ).toBe(quoteA);
-    expect(
-      rowsWalled.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
-    ).toBe("");
+    expect(rowsWalled.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.Details).toBe(
+      quoteA,
+    );
+    expect(rowsWalled.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.Details).toBe("");
   });
 
   // protects=Rule 2 (#4050): every Tool registered in AGENT_TOOLS and served by MCP declares either "records" or "shows-nothing", and an undeclared Tool makes the session unknown; fails_when=a new Tool is added without a disclosure declaration or fails open.
@@ -7483,12 +7460,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(csvReaderFields(csv)).not.toContain("Ledger Deck");
       expect(htmlReaderFields(html)).not.toContain("Ledger Deck");
       const rows = recordRows(csv);
-      expect(
-        rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
-      ).toBe(quoteA);
-      expect(
-        rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
-      ).toBe("");
+      expect(rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.Details).toBe(
+        quoteA,
+      );
+      expect(rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.Details).toBe("");
     },
   );
 
@@ -9051,12 +9026,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         expect(csvReaderFields(csv)).not.toContain("Ledger B");
         expect(htmlReaderFields(html)).not.toContain("Ledger B");
         const rows = recordRows(csv);
-        expect(
-          rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
-        ).toBe(quoteA);
-        expect(
-          rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
-        ).toBe("");
+        expect(rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.Details).toBe(
+          quoteA,
+        );
+        expect(rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.Details).toBe("");
       } finally {
         client.doc.destroy();
       }
@@ -9449,12 +9422,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           expect(csvReaderFields(csv)).not.toContain("991");
           expect(htmlReaderFields(html)).not.toContain("991");
           const rows = recordRows(csv);
-          expect(
-            rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
-          ).toBe(quoteA);
-          expect(
-            rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
-          ).toBe("");
+          expect(rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.Details).toBe(
+            quoteA,
+          );
+          expect(rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.Details).toBe("");
         } finally {
           client.doc.destroy();
         }

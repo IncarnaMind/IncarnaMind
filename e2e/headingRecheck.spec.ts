@@ -79,7 +79,7 @@ const TEXT = {
     checked: "Checked",
     checkAgain: "Check again",
     waiting: "3 not checked yet",
-    why: "What stands above it has changed since it was checked.",
+    why: "The surrounding context has changed since it was checked.",
   },
   "zh-CN": {
     folder: "港口",
@@ -115,7 +115,7 @@ const TEXT = {
     checked: "已核对",
     checkAgain: "重新核对",
     waiting: "3 句未核对",
-    why: "核对之后，它上方的内容改过了。",
+    why: "核对之后，它周围的上下文改过了。",
   },
 } as const;
 

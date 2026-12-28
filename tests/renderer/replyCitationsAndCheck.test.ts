@@ -343,7 +343,7 @@ describe("reply Citations & Check evaluation (#3889)", () => {
       kind: "check",
       words: "核对",
       count: null,
-      title: "1 句未核对 · 需要留意 1 处",
+      title: "1 句未核对 · 1 处需要留意",
     });
 
     // Unknown synthetic not-found Citation stays "not-found" (never downgraded to "document-removed").
@@ -441,7 +441,7 @@ describe("reply Citations & Check evaluation (#3889)", () => {
       "zh-CN",
     );
     expect(lookEn).toMatchObject({ kind: "look", words: "1 needs a look" });
-    expect(lookZh).toMatchObject({ kind: "look", words: "需要留意 1 处" });
+    expect(lookZh).toMatchObject({ kind: "look", words: "1 处需要留意" });
   });
 
   test("replyBlocksToInsert remaps ClaimCheck mark ids on every call so repeated inserts never collide", () => {

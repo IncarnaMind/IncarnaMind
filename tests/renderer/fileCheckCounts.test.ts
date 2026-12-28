@@ -484,7 +484,7 @@ describe("file check counts at start and end (#4374)", () => {
       holdFinalRead.resolve(finalDoc);
       await flushMicrotasks();
 
-      const expectedButton = language === "zh-CN" ? "需要留意 4 处" : "4 need a look";
+      const expectedButton = language === "zh-CN" ? "4 处需要留意" : "4 need a look";
       expect(ui.button()?.getAttribute("data-state")).toBe("look");
       expect(ui.button()?.querySelector(".note-check-words")?.textContent?.trim()).toBe(
         expectedButton,
@@ -559,7 +559,7 @@ describe("file check counts at start and end (#4374)", () => {
       });
 
       const ui = await mountButton(language, doc);
-      const priorWords = language === "zh-CN" ? "需要留意 2 处" : "2 need a look";
+      const priorWords = language === "zh-CN" ? "2 处需要留意" : "2 need a look";
       expect(ui.button()?.querySelector(".note-check-words")?.textContent?.trim()).toBe(priorWords);
 
       // Open card and press Check again.
@@ -608,7 +608,7 @@ describe("file check counts at start and end (#4374)", () => {
       staleRead.resolve(midDoc);
       await flushMicrotasks();
 
-      const expectedFinal = language === "zh-CN" ? "需要留意 5 处" : "5 need a look";
+      const expectedFinal = language === "zh-CN" ? "5 处需要留意" : "5 need a look";
       expect(ui.button()?.getAttribute("data-state")).toBe("look");
       expect(ui.button()?.querySelector(".note-check-words")?.textContent?.trim()).toBe(
         expectedFinal,

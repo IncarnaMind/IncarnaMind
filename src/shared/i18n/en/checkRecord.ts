@@ -13,7 +13,7 @@ export const messages = {
   "checkRecord.column.person": "Checked by a person",
   "checkRecord.column.quote": "Quote",
   "checkRecord.column.result": "Result",
-  "checkRecord.column.says": "What it says",
+  "checkRecord.column.says": "Details",
   "checkRecord.column.sentence": "Sentence",
   "checkRecord.column.sentenceNumber": "Sentence number",
   "checkRecord.column.service": "Service",
@@ -45,10 +45,28 @@ export const messages = {
   "checkRecord.readsTheSame": "the file reads the same now, SHA-256",
   "checkRecord.result.kept": "{result}, kept by the author",
   "checkRecord.origin.user": "The author’s own text",
+  "checkRecord.ownWorkings": "Only the author’s own working file says this.",
   "checkRecord.person": "{name} · {time}",
   "checkRecord.person.changed": "{name} · {time} · changed since",
   "checkRecord.personNote":
     "“Checked by a person” is that person’s own check, which they marked in IncarnaMind. IncarnaMind’s checks are not a person’s.",
+  "checkRecord.reason.absence-other-document":
+    "Couldn’t confirm: the AI’s quote is from another Document than the sentence’s.",
+  "checkRecord.reason.absence-unconfirmed":
+    "Couldn’t confirm: the quote the AI gave doesn’t show what the sentence says is absent.",
+  "checkRecord.reason.consent-revoked": "Sending to this service was turned off.",
+  "checkRecord.reason.cost-cap": "This could go over the monthly cap.",
+  "checkRecord.reason.no-evidence": "Couldn’t confirm: the AI’s quote isn’t in that Document.",
+  "checkRecord.reason.no-quote": "Couldn’t confirm: the AI gave no quote.",
+  "checkRecord.reason.number-not-worked-out":
+    "Couldn’t confirm: no quote gives this number, and it couldn’t be worked out.",
+  "checkRecord.reason.number-unquoted":
+    "Couldn’t confirm: no quote gives this number, and the AI can’t work it out from the Documents.",
+  "checkRecord.reason.other-cell":
+    "Couldn’t confirm: the AI named another row or column of the table for this number.",
+  "checkRecord.reason.unread": "Couldn’t confirm: the AI didn’t read the Documents.",
+  "checkRecord.recheck.library": "The Documents have changed since it was checked.",
+  "checkRecord.recheck.reach": "It rests on a Document outside the Folders the AI reads.",
   "checkRecord.recordCites.column.candidates": "Documents to choose from",
   "checkRecord.recordCites.column.cite": "Record cite",
   "checkRecord.recordCites.column.covered": "Covered",
@@ -80,4 +98,6 @@ export const messages = {
   "checkRecord.thisComputer": "On this computer",
   "checkRecord.time": "{time} UTC",
   "checkRecord.title": "Check record: {name}",
+  "checkRecord.unsupported.differs": "The Documents checked say something different.",
+  "checkRecord.unsupported.dontMention": "The Documents checked don’t mention: {parts}",
 } as const satisfies Record<string, string>;

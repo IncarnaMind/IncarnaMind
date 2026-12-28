@@ -8,6 +8,9 @@ type Sentences = Pick<CheckRecord, "notChecked" | "sentences">;
 const withoutResult = ({ row }: CheckRecord["sentences"][number]) =>
   row === "toCheck" || row === "cantCheck";
 
+const countedAsNotChecked = ({ row, result }: CheckRecord["sentences"][number]) =>
+  result === "notChecked" && (row === "toCheck" || row === "cantCheck");
+
 /** How many lines have no result: never asked about, or not settled when they were. */
 export const linesNotChecked = ({ notChecked, sentences }: Sentences): number =>
   notChecked + sentences.filter(withoutResult).length;
@@ -37,11 +40,11 @@ export const resultCounts = (items: readonly RecordItem[], t: Translator): Resul
  * checked whose Citation's quote isn't there is among those that need a look, and counted as that.
  */
 export function sentenceCounts(record: Sentences, t: Translator): ResultCount[] {
-  const waiting = linesNotChecked(record);
+  const waiting = record.notChecked + record.sentences.filter(countedAsNotChecked).length;
   return [
     ...counted(
       record.sentences
-        .filter((sentence) => !withoutResult(sentence))
+        .filter((sentence) => !countedAsNotChecked(sentence))
         .map((sentence) =>
           sentence.row === "look" && sentence.result === "notChecked"
             ? t("aiStatement.citations.notFound")

@@ -77,7 +77,7 @@ const WORDS = {
     button: "已核对",
     found: "核对这句话时找到",
     mixed: { look: "1 句需要留意", supported: "1 句有依据", waiting: "1 句可添加引用" },
-    mixedButton: "需要留意 1 处",
+    mixedButton: "1 处需要留意",
     add: "添加",
   },
 } as const;

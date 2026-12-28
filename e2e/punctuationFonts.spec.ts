@@ -232,7 +232,8 @@ test("English and Chinese punctuation take their own fonts across UI, check reco
       const recordPdfPath = join(outDir, savedRecord);
       const recordPdfBytes = await readFile(recordPdfPath);
       const recordText = (await pdfText(recordPdfBytes)).join("\n");
-      expect(recordText).toContain("author’s");
+      // macOS SF Pro maps its apostrophe glyph to U+02BC in Chromium PDF ToUnicode tables.
+      expect(recordText).toMatch(/author[’ʼ]s/u);
       expect(recordText).toContain("人工核对");
 
       await addDocuments(window, [recordPdfPath]);

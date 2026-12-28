@@ -103,6 +103,7 @@ import { gateReplacedQuotes } from "./replacedWall";
 import {
   notCheckedPartReasonText,
   notCheckedReasonText,
+  recheckReasonText,
   shownWorkedOut,
   soleSentenceSays,
 } from "./says";
@@ -205,6 +206,8 @@ export type SentenceItem = RecordItemFields & {
   moreEvidence?: RecordDocument[];
   /** Confirmed older-Document quotes replaced by a newer dated Document on a supported mark (#4376). */
   replaced?: RecordDocument[];
+  /** A cited court decision is not in the Documents, so its holding wasn't checked. */
+  citedCaseUnchecked?: true;
   /** Per-part rows when the card lists the sentence in parts; omitted for single-row sentences and stale checks. */
   parts?: SentencePartItem[];
   /** Null when no check ran: the model refused or couldn't be reached. */
@@ -670,7 +673,9 @@ export function readRecord(sources: RecordSources): {
       says =
         staleForReach || hasWalled || hasOutsideReach || hasGoneUnderWall || unproven
           ? null
-          : check.says;
+          : result === "needsRecheck" && shown.state === "needs-recheck"
+            ? recheckReasonText(shown.why, sources.t)
+            : null;
     } else if (partRows !== null) {
       const head = check.evidence
         ? resolvePassages(
@@ -822,6 +827,9 @@ export function readRecord(sources: RecordSources): {
       evidence,
       ...(moreEvidence.length > 0 && { moreEvidence }),
       ...(replacedDocs.length > 0 && { replaced: replacedDocs }),
+      ...(check.citedCaseUnchecked &&
+        !staleResult &&
+        !staleForReach && { citedCaseUnchecked: true as const }),
       ...(parts && { parts }),
       judgedOn,
       check:

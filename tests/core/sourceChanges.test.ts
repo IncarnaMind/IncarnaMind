@@ -185,7 +185,7 @@ describe.each(LANGUAGES)("A report checked before its price list changed (%s)", 
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
     const words = {
       en: ["1 to check again", "Check again"],
-      "zh-CN": ["1 处待重新核对", "重新核对"],
+      "zh-CN": ["1 处需重新核对", "重新核对"],
     };
     const all = checkWords({} as Parameters<typeof checkWords>[0], row, t);
     const button = checkButtonOf(

@@ -33,7 +33,7 @@ const DRAFT = wordFile({
   ].join(""),
 });
 
-const LOOK = { en: "2 need a look", "zh-CN": "需要留意 2 处" } as const;
+const LOOK = { en: "2 need a look", "zh-CN": "2 处需要留意" } as const;
 
 let folders: string[];
 test.beforeEach(async () => {

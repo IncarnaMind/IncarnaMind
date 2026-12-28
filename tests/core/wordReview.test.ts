@@ -708,7 +708,7 @@ describe("sentences whose check isn't good", () => {
     expect(commentsOn(exported)).toEqual([
       {
         comment:
-          "Unsupported: the Documents checked say something different (“Spring tides happen at new moon.”, Tides, p. 1)",
+          "Unsupported: the Documents checked say something different (“Spring tides happen at new moon.”, Tides, p. 1).",
         on: "Spring tides happen at half moon.",
       },
     ]);

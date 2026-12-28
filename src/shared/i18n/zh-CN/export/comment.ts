@@ -19,7 +19,7 @@ export const messages = {
   "export.comment.sentence.contradicted.worked.at most":
     "与文档矛盾：根据文档算出 {shown}，句子里写的是不超过 {stated}。",
   "export.comment.sentence.documentsCover": "核对的文档支持{covered}，但不支持{uncovered}的部分。",
-  "export.comment.sentence.needs-recheck.context": "需重新核对：核对之后，它上方的内容改过了。",
+  "export.comment.sentence.needs-recheck.context": "需重新核对：核对之后，它周围的上下文改过了。",
   "export.comment.sentence.needs-recheck.document-not-cited":
     "需重新核对：核对时用到的文档不再作为引用来源。",
   "export.comment.sentence.needs-recheck.document-removed": "需重新核对：核对时用到的文档已删除。",
@@ -30,7 +30,7 @@ export const messages = {
   "export.comment.sentence.needs-recheck.linked-page": "需重新核对：它链接的网页是核对之后新增的。",
   "export.comment.sentence.needs-recheck.new-version": "需重新核对：核对时用到的文档有了新版本。",
   "export.comment.sentence.needs-recheck.reach":
-    "需重新核对：它依据的文档不在智能体能读取的文件夹里。",
+    "需重新核对：它依据的文档不在 AI 能读取的文件夹里。",
   "export.comment.sentence.needs-recheck.referent":
     "需重新核对：其中 Id. 或 supra 所指的记录引用已改动。",
   "export.comment.sentence.needs-recheck.scope":
@@ -40,16 +40,16 @@ export const messages = {
   "export.comment.sentence.inNote": "本条脚注：“{sentence}”",
   "export.comment.sentence.inEndnote": "本条尾注：“{sentence}”",
   "export.comment.sentence.ownWorkings": "无依据：只有作者自己的工作文件这样写。",
-  "export.comment.sentence.placed": "{said}（{source}）",
-  "export.comment.sentence.quoted": "{said}（“{quote}”，{source}）",
+  "export.comment.sentence.placed": "{said}（{source}）。",
+  "export.comment.sentence.quoted": "{said}（“{quote}”，{source}）。",
   "export.comment.sentence.unsupported.citation":
     "无依据：引用支持{covered}，但不支持{uncovered}的部分。",
   "export.comment.sentence.unsupported.citations":
     "无依据：引用支持{covered}，但不支持{uncovered}的部分。",
   "export.comment.sentence.unsupported.covers":
-    "无依据：核对的文档支持{covered}，但不支持{uncovered}的部分（“{quote}”，{source}）",
+    "无依据：核对的文档支持{covered}，但不支持{uncovered}的部分（“{quote}”，{source}）。",
   "export.comment.sentence.unsupported.differs":
-    "无依据：核对的文档里是另一种说法（“{quote}”，{source}）",
+    "无依据：核对的文档里是另一种说法（“{quote}”，{source}）。",
   "export.comment.sentence.unsupported.notConfirmed":
     "无依据：有段落的说法可能与此不同，但核对未能确认。",
   "export.comment.sentence.unsupported.notConfirmed.reason":

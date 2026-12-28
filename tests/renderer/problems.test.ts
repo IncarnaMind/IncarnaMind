@@ -135,10 +135,8 @@ describe("a failed Answer's problem line", () => {
       "Stopped: this could go over your monthly cap",
     );
     expect(translate("zh-CN", "run.stopped.cost-cap")).toBe("已停止：这可能会超出你的每月上限");
-    expect(translate("en", "claim.reason.cost-cap")).toBe(
-      "Not checked: this could go over your monthly cap.",
-    );
-    expect(translate("zh-CN", "claim.reason.cost-cap")).toBe("未核对：这可能会超出你的每月上限。");
+    expect(translate("en", "claim.reason.cost-cap")).toBe("This could go over your monthly cap.");
+    expect(translate("zh-CN", "claim.reason.cost-cap")).toBe("这可能会超出你的每月上限。");
     expect(translate("en", "answer.error.changeCap")).toBe("Change cap");
   });
 
