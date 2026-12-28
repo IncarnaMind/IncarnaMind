@@ -28,8 +28,6 @@ import {
   type ModelSourceChoice,
   type MonthlyCap,
   type MotionPreference,
-  type SandboxLevel,
-  type SandboxProblem,
   type Settings,
   type SharePagePreferences,
   TRANSCRIPTION_ROUTES,
@@ -399,19 +397,15 @@ function write(db: Database, table: string, key: string, value: unknown, at: str
 export type SettingsStore = ReturnType<typeof createSettings>;
 
 /**
- * `scriptSandbox`: the level of the Executor Skill scripts run on
- * (`Settings.scriptSandbox`); `meetingAudio`: what a Meeting can record here;
- * `sandboxProblem`: why the OS sandbox can't start here (`Settings.sandboxProblem`);
- * `localTranscription`: whether a Meeting can be transcribed here.
+ * `meetingAudio`: what a Meeting can record here; `localTranscription`: whether a Meeting can be
+ * transcribed here.
  */
 export function createSettings(
   db: Database,
   now: () => string,
   systemLanguages: () => readonly string[],
-  scriptSandbox: SandboxLevel,
   meetingAudio: Settings["meetingAudio"] = "none",
   systemUserName: () => string = () => "",
-  sandboxProblem: SandboxProblem | null = null,
   localTranscription = false,
 ) {
   const readStored = createSettingsCache(db, () => {
@@ -446,8 +440,6 @@ export function createSettings(
       user: { ...user },
       device: { ...device },
       language: resolveLanguage(user.language, langs),
-      scriptSandbox,
-      sandboxProblem,
       meetingAudio,
       localTranscription,
       author: user.authorName ?? systemUserName().trim(),

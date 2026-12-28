@@ -168,17 +168,13 @@ export function setupContent(ctx: Stage1) {
       },
     ]);
   });
-  // The level Skill scripts run at: the given Executor's, else the local one's below ("none").
-  const scriptSandbox = adapters.executor?.level ?? "none";
   const capture = adapters.audioCapture;
   const settings = createSettings(
     db,
     now,
     adapters.systemLanguages,
-    scriptSandbox,
     !capture ? "none" : capture.systemAudio ? "both" : "microphone",
     () => adapters.systemUserName?.() || accountName(),
-    adapters.sandboxProblem ?? null,
     adapters.transcriber !== undefined,
   );
   bind({ settings });

@@ -32,7 +32,6 @@ async function ledgerIn() {
       db,
       () => NOW,
       () => ["en-US"],
-      "none",
     ),
     suggested: folder,
     linkedFolders: () => [],
