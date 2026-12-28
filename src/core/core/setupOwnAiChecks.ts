@@ -4,7 +4,7 @@ import { mindName } from "../../shared/naming";
 import { verificationOf } from "../../shared/verification";
 import { silentLogger } from "../activityLog";
 import type { OwnAiClient } from "../adapters";
-import { checkNoteOfVersion } from "../agentFiles/earlierCheckNotes";
+import { checkNoteOfVersion, checkNotesOfDocuments } from "../agentFiles/earlierCheckNotes";
 import { HOSTED_CHECK_SENDS, serviceOf } from "../agents";
 import { replyTurnIdOf } from "../agents/askedChecks";
 import { formatDocumentUnitsText } from "../agents/conversationFilesFormat";
@@ -209,6 +209,8 @@ export function setupOwnAiChecks(ctx: Stage33) {
       const mindId = checkNoteOfVersion(db, documentId, contentHash);
       return mindId !== null && mindExists(mindId) ? mindId : null;
     },
+    noteTargetsOfDocuments: (documentIds) =>
+      checkNotesOfDocuments(db, documentIds).filter(mindExists),
     noteState: (mindId) => content.state(mindId),
     checksFile: (mindId) =>
       mindExists(mindId) &&

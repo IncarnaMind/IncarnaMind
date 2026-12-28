@@ -2490,10 +2490,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let heldCleared = false;
     const carried = (goesOn: boolean) => {
       if (isDeleting(conversation.id)) return [];
-      const can = goesOn && !options.lifetime.aborted && options.heldBack(pairing, mindId) === null;
+      const can = goesOn && !options.lifetime.aborted;
+      const blocked = (each: { mindId: string }) => options.heldBack(pairing, each.mindId) !== null;
       if (!can) heldCleared = heldUnsent(conversation.id);
-      // One sent from a Note the program can no longer run in stays, to be kept as never sent (#4343).
-      const goes = sent.filter((each) => can && options.heldBack(pairing, each.mindId) === null);
+      else if (blocked({ mindId })) heldCleared = heldUnsent(conversation.id, blocked);
+      const goes = can ? sent.filter((each) => !blocked(each)) : [];
       for (const each of goes) sent.splice(sent.indexOf(each), 1);
       return goes;
     };
@@ -3612,22 +3613,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       : options.conversationGrant(pairing.id, front, hears);
     activeGrant = grant;
     grant.setModel?.(answeredOn ?? null);
-    // Unbind warm MCP authority the moment Stop fires, not only after the graceful stop window ends.
+    // Unbind MCP authority the moment Stop fires, not only after the graceful stop window ends.
     const onStopUnbind = () => {
+      callStop.abort();
       void grant.end().catch(() => undefined);
     };
-    if (warmEntry !== null) {
-      if (signal.aborted) onStopUnbind();
-      else signal.addEventListener("abort", onStopUnbind, { once: true });
-    }
-    // Every window hears it started: one that sends another meanwhile sends it into this run.
+    if (signal.aborted) onStopUnbind();
+    else signal.addEventListener("abort", onStopUnbind, { once: true });
     if (current) tell(event(current, { state: "working" }));
     const offReach = options.onReachChange(() => {
+      if (stop.signal.aborted) return;
       if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
-      if (lost) {
-        stop.abort();
-        return;
-      }
+      if (lost) return stop.abort();
       if (current && current.written.trim() !== "") tellWorking(0);
     });
     // Each run is given what waits to be taken: a run begun anew after a lost conversation too.
@@ -4234,9 +4231,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return (await availableHostedCandidates(options.askable(mindId), true))[0] ?? null;
     },
 
-    stop(conversationId: string): void {
-      stop(conversationId, USER_STOP);
-    },
+    stop: (conversationId: string): void => stop(conversationId, USER_STOP),
+    stopMind: turnEventOps.stopMind,
 
     now,
     activeConversationIds,

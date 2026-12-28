@@ -114,7 +114,7 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 
-const { act, createElement } = await import("react");
+const { act, createElement, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { ClaimChecks, markKeyOf, shownClaims } = await import(
@@ -849,7 +849,7 @@ describe("in-place problem reporting and macOS scrollbar room", () => {
         fonts: { mindId: "mind-font-picker", anchor: anchor as unknown as HTMLButtonElement },
         spacing: null,
       });
-      await render(createElement(MindStyleHost));
+      await render(createElement(StrictMode, null, createElement(MindStyleHost)));
       await vi.waitFor(() =>
         expect(
           dom.body.querySelector('[data-testid="mind-style-font-option"][data-font="Georgia"]'),

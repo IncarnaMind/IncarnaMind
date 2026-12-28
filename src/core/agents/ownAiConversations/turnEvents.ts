@@ -3,7 +3,7 @@ import type { NoteTouch } from "../../noteTouches";
 import type { Database } from "../../storage";
 import { activeHeldIds, deferredSendNowIds, markHeldUnsent, unholdFromMap } from "../heldEdit";
 import type * as noteChoices from "../notePendingChoices";
-import type { USER_STOP } from "../runStop";
+import { USER_STOP } from "../runStop";
 import type { createStreamedDrafts } from "../streamedDrafts";
 import type { Held, Preflighting, Running } from "./runtimeTypes";
 import type { OwnAiConversationsOptions } from "./types";
@@ -147,6 +147,21 @@ export function createTurnEvents(ctx: TurnEventsContext) {
     for (const each of checking.get(key) ?? []) each.abort();
   };
 
+  /** Stops any running or starting answer for `mindId` and marks its queued turns unsent. */
+  const stopMind = (mindId: string): void => {
+    for (const [conversationId, run] of running) {
+      if (run.mindId === mindId) stop(conversationId, USER_STOP);
+    }
+    for (const [conversationId, preflight] of preflighting) {
+      if (preflight.mindId === mindId) stop(conversationId, USER_STOP);
+    }
+    for (const each of checking.get(mindId) ?? []) each.abort();
+    for (const [conversationId, entries] of held) {
+      if (!entries.some((each) => each.mindId === mindId)) continue;
+      if (heldUnsent(conversationId, (each) => each.mindId === mindId)) toldHeld(conversationId);
+    }
+  };
+
   return {
     preflightEvent,
     heldIds,
@@ -155,6 +170,7 @@ export function createTurnEvents(ctx: TurnEventsContext) {
     toldHeld,
     tellEndAgain,
     stop,
+    stopMind,
     /** The conversation's running request as it is now, for a window opened while it runs; null for none. */
     now(conversationId: string): NoteTurnEvent | null {
       const active = running.get(conversationId)?.live.now();

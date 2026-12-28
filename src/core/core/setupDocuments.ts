@@ -109,6 +109,7 @@ export function setupDocuments(ctx: Stage3) {
       },
       emitVaultsChanged: (notes) => events.emit("documents.moved", notes),
       emitRemoved: (ids) => {
+        late.checkItems.stopFileChecks(ids);
         events.emit("documents.removed", ids);
         batches.changed(ids);
         forgetPasswords(ids).catch((error: unknown) =>

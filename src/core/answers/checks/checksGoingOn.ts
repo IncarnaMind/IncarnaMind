@@ -19,7 +19,7 @@ export const abortOf = (signal: AbortSignal): Promise<void> =>
   });
 
 export function createChecksGoingOn(
-  options: Pick<CheckItemsOptions, "ownAi" | "inConversation" | "runningBuiltIn">,
+  options: Pick<CheckItemsOptions, "cancel" | "ownAi" | "inConversation" | "runningBuiltIn">,
 ) {
   /** The app's runs of files' checks, by target: Stop finds them by the item. */
   const inApp = new Map<string, CheckGoingOn & { requestId: string }>();
@@ -89,6 +89,17 @@ export function createChecksGoingOn(
     },
 
     appRunOf: (targetId: string): string | undefined => inApp.get(targetId)?.requestId,
+
+    /** Stops every check running on `targetId`, built-in or on the User's own AI. */
+    stopTarget(targetId: string, stopOptions?: { keepQueued?: boolean }): void {
+      const app = inApp.get(targetId)?.requestId;
+      if (app !== undefined) options.cancel(app);
+      for (const run of options.runningBuiltIn()) {
+        if (run.mindId === targetId) options.cancel(run.requestId);
+      }
+      options.ownAi.stop(targetId);
+      options.inConversation()?.stopWhole(targetId, stopOptions);
+    },
 
     /** The targets IncarnaMind's own model checks now. */
     targetsOnApp: (): string[] => [

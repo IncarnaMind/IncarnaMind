@@ -337,7 +337,9 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
       );
     },
     running(): OwnAiCheckStarted[] {
-      return [...running].map(([mindId, asked]) => toldOf(mindId, asked));
+      return [...running]
+        .filter(([, asked]) => !asked.stopped)
+        .map(([mindId, asked]) => toldOf(mindId, asked));
     },
   };
 }
