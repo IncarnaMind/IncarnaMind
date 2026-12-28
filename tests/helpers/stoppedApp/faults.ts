@@ -15,6 +15,7 @@ export type Fault =
   | { kind: "stop"; at: number; when: "before" | "half" | "after" }
   | { kind: "stopAt"; contains: string; when: "before" | "after" }
   | { kind: "fullAt"; contains: string }
+  | { kind: "heldAt"; contains: string; writes: number }
   /** The disk is full for `writes` writes from this one. */
   | { kind: "full"; at: number; writes: number }
   /** Another program holds the file for `writes` writes from this one. */
@@ -125,6 +126,11 @@ function write<T>(described: Write, does: () => T): T {
     hit = described.what;
     told(described.what);
     throw failure;
+  }
+  if (fault?.kind === "heldAt") {
+    if (!described.what.includes(fault.contains)) return run();
+    if (!described.fails("held")) return run();
+    fault = { kind: "held", at, writes: fault.writes };
   }
   if (!fault || fault.kind === "busy" || at < fault.at) return run();
   if (fault.kind === "stop") {

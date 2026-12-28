@@ -36,12 +36,15 @@ const paragraph = (id: string, ...content: JSONContent[]): JSONContent => ({
   content,
 });
 
-// Flush the Mind index's start-up walk and 500 ms quiet-time read before counting SQL statements,
-// so background indexing never lands inside a counted window (#1741).
+// Flush the Mind index's start-up walk (`setTimeout(walk, 0)`) and 500 ms quiet-time read before
+// counting SQL statements, so background indexing never lands inside a counted window (#1741).
 async function settleMindIndex(core: Pick<Core, "searchMinds">): Promise<void> {
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   await core.searchMinds("Harbour");
 }
+
+// Keep `startCore`'s 300 ms Linked-folder unavailable-file retry interval out of counted windows.
+const QUIET_LINKED_FOLDERS = { retryMs: 60_000 } as const;
 
 async function countStatements<T>(
   run: () => Promise<T>,
@@ -101,7 +104,10 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
   test("listDocuments returns Documents deep-equal to single-row getDocument across all side tables and runs constant SQL statements", async () => {
     const dataDir = await createTempDataFolder();
     const src = await createSourceFolder();
-    const core = startCore(dataDir, { now: () => new Date(NOW) });
+    const core = startCore(dataDir, {
+      now: () => new Date(NOW),
+      linkedFolders: QUIET_LINKED_FOLDERS,
+    });
     try {
       const folder = await core.createLibraryGroup({ name: "Research", description: "" });
       const paths = await Promise.all([
@@ -284,7 +290,11 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
     const out2 = await createSourceFolder();
     const src = await createSourceFolder();
     const printer = fakePrinter();
-    const core = startCore(dataDir, { printer: printer.printer, now: () => new Date(NOW) });
+    const core = startCore(dataDir, {
+      printer: printer.printer,
+      now: () => new Date(NOW),
+      linkedFolders: QUIET_LINKED_FOLDERS,
+    });
     try {
       const file = await writeSourceFile(
         src,
@@ -409,7 +419,11 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
     const out = await createSourceFolder();
     const src = await createSourceFolder();
     const printer = fakePrinter();
-    const core = startCore(dataDir, { printer: printer.printer, now: () => new Date(NOW) });
+    const core = startCore(dataDir, {
+      printer: printer.printer,
+      now: () => new Date(NOW),
+      linkedFolders: QUIET_LINKED_FOLDERS,
+    });
     try {
       const file = await writeSourceFile(src, "One.md", "# One\n\nSingle file.");
       await addAndProcess(core, [file]);
@@ -480,6 +494,7 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
       const dataDir = await createTempDataFolder();
       const { core, record } = await transcribingCore(dataDir, {
         createChatModel: models.createChatModel,
+        linkedFolders: QUIET_LINKED_FOLDERS,
         engine: {
           lines: ["First line about renewal.", "Second line about renewal.", "Third line."],
           theirLines: ["Reply one about costs.", "Reply two about costs.", "Reply three."],

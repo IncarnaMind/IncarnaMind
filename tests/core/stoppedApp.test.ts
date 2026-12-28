@@ -78,6 +78,24 @@ test("day 1495015 checkFile ends promptly when the database is held for good", a
   }
 }, 60_000);
 
+test("day 1531013 checkNote keeps evidence-unkept marks reported by agents.ownCheck when retention is held", async () => {
+  const seed = 1531013;
+  const steps = 10 + (seed % 15);
+  const day = await referenceOf(built, seed, steps);
+  expect(day.problems).toEqual([]);
+  const nightly = await stoppedOnce(built, day, seed, steps, 1);
+  expect(nightly.problems).toEqual([]);
+  const held = await stoppedOnce(built, day, seed, steps, 1, {
+    kind: "heldAt",
+    contains: "INSERT INTO retained_versions",
+    writes: 2,
+  });
+  expect(held.met).toContain("INSERT INTO retained_versions");
+  expect(held.step).toBe(JSON.stringify({ do: "checkNote", note: "Note 15" }));
+  expect(held.refused).toBeNull();
+  expect(held.problems).toEqual([]);
+}, 180_000);
+
 // protects=the last deletion date survives clock changes and interrupted cleanup, while a cited
 // Document, Checkpoint, kept Meeting audio and the User's files remain whole; fails_when=one goes
 // early, can't be restored, or an expired Note's words survive the next successful start.

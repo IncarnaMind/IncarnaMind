@@ -34,6 +34,8 @@ export function workIn(world: World) {
   let aiSteps: string[] = [];
   /** The versions kept, by the name given: one of an unchanged Note is the last one, renamed. */
   const kept = new Map<string, string>();
+  /** Sentences `agents.ownCheck` said couldn't keep their evidence on each Note's last `checkNote`. */
+  const unkeptChecks: Record<string, number> = {};
   core.on("agents.noteChanged", (change) => {
     if (change.kind === "changed" && change.step) aiSteps.push(change.step);
   });
@@ -85,22 +87,27 @@ export function workIn(world: World) {
   const ended = async (
     event: "agents.noteTurn" | "agents.ownCheck",
     start: () => Promise<unknown>,
-  ) => {
-    const over = new Promise<string>((resolve) => {
+  ): Promise<number> => {
+    const over = new Promise<{ outcome: string; unkept: number }>((resolve) => {
       const off = core.on(event, (each) => {
         if ("state" in each && each.state === "working") return;
         off();
-        resolve("state" in each ? each.state : each.outcome);
+        resolve({
+          outcome: "state" in each ? each.state : each.outcome,
+          unkept: "unkept" in each && typeof each.unkept === "number" ? each.unkept : 0,
+        });
       });
     });
     const started = await start();
     const { kind, start: begun } = (started ?? {}) as { kind?: string; start?: { kind: string } };
     // The User is told at once that there is nothing to check against.
-    if (begun?.kind === "problem") return;
+    if (begun?.kind === "problem") return 0;
     if (kind !== undefined && kind !== "started" && kind !== "own-ai") {
       throw new Error(`It didn't start: ${JSON.stringify(started)}`);
     }
-    if ((await over) === "failed") throw new Error("The request is shown as failed.");
+    const finished = await over;
+    if (finished.outcome === "failed") throw new Error("The request is shown as failed.");
+    return finished.unkept;
   };
   const added = async (paths: string[], where: { groupId?: string }) => {
     const { skipped } = await core.addDocuments(paths, where);
@@ -119,10 +126,11 @@ export function workIn(world: World) {
     if (edit.kind !== "saved") throw new Error(`The deck wasn't written: ${JSON.stringify(edit)}`);
     return edit;
   };
-  const askedOf = (note: string, words: string) =>
-    ended("agents.noteTurn", async () =>
+  const askedOf = async (note: string, words: string) => {
+    await ended("agents.noteTurn", async () =>
       core.askInNote({ mindId: await noteId(note), words, conversationId: null }),
     );
+  };
 
   const run = async (step: Step): Promise<void> => {
     switch (step.do) {
@@ -456,17 +464,21 @@ export function workIn(world: World) {
         await settled(core);
         const id = await noteId(step.note);
         const pairing = await pairingId();
-        return ended("agents.ownCheck", () => core.checkWithOwnAi(id, pairing));
+        const unkept = await ended("agents.ownCheck", () => core.checkWithOwnAi(id, pairing));
+        if (unkept > 0) unkeptChecks[step.note] = unkept;
+        else delete unkeptChecks[step.note];
+        return;
       }
       case "checkFile": {
         await settled(core);
         const { id } = await documentOf(step.file);
         const pairing = await pairingId();
-        return ended("agents.ownCheck", () =>
+        await ended("agents.ownCheck", () =>
           core.checkItem({ item: { kind: "file", documentId: id }, pairingId: pairing }),
         );
+        return;
       }
     }
   };
-  return { run };
+  return { run, unkept: () => ({ ...unkeptChecks }) };
 }

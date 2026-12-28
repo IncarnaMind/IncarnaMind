@@ -70,6 +70,8 @@ export type Said =
       action?: Step;
       writes: number;
       lines: number[];
+      /** Sentences `agents.ownCheck` reported in `unkept` for completed `checkNote` steps. */
+      unkept?: Record<string, number>;
       view?: View;
       deleted?: DeletedItem[];
       audio?: AudioView[];
@@ -198,7 +200,7 @@ async function restore(): Promise<void> {
 async function work(): Promise<void> {
   const world = await startWorld(places, job.shim, job.run, job.clockAt);
   if (!job.resume) await setUpWorld(world);
-  const { run } = workIn(world);
+  const { run, unkept } = workIn(world);
   const seen = async (step: number) => {
     const working = await settled(world.core);
     if (working.length > 0) tell({ said: "stuck", what: [`after step ${step}`, ...working] });
@@ -241,12 +243,14 @@ async function work(): Promise<void> {
       break;
     }
     if (!job.watched && !job.hurried) await settled(world.core);
+    const unkeptNow = unkept();
     tell({
       said: "done",
       step: at,
       ...(job.retentionMarkers && { action: step }),
       writes: writesSoFar(),
       lines: (await world.core.listMeetings()).map((each) => each.transcript?.lines ?? 0),
+      ...(Object.keys(unkeptNow).length > 0 && { unkept: unkeptNow }),
       ...(job.watched && { view: await seen(at) }),
       ...(job.clockAt !== undefined && { deleted: await world.core.listDeleted() }),
       ...(job.retentionMarkers && { audio: await audioOf(world), time: world.now().getTime() }),
