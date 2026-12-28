@@ -501,16 +501,25 @@ test("missing Git for Windows says so in EN and ZH with the download link and Tr
     await expect(failed.getByTestId("claude-code-install-retry")).toHaveText("重试");
     await setLanguage(window, "en");
 
-    // Install succeeds, sign-in hits git-bash too -> same message; retry after Git installed works.
+    // Install succeeds, sign-in hits git-bash too -> retry replaces the failure via sign-in, then succeeds once Git is installed.
     standIn.behavior.install = "succeed";
+    standIn.behavior.signIn = "hold";
     await failed.getByTestId("claude-code-install-retry").click();
+    const signIn = settings.getByTestId("claude-code-install-signin");
+    await expect(signIn).toBeVisible();
+    await expect(failed).toHaveCount(0);
+
+    standIn.behavior.signIn = "git-bash";
+    await signIn.getByTestId("claude-code-install-reopen-signin").click();
+    await expect(failed).toBeVisible();
     await expect(failed).toHaveAttribute("data-reason", "git-bash");
     await expect(failed).toContainText(
       "Claude Code needs Git for Windows. Install it, then try again.",
     );
+
     standIn.behavior.signIn = "hold";
     await failed.getByTestId("claude-code-install-retry").click();
-    await expect(settings.getByTestId("claude-code-install-signin")).toBeVisible();
+    await expect(signIn).toBeVisible();
   } finally {
     await app?.close();
     app = null;

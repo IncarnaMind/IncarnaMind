@@ -37,7 +37,7 @@ import {
   tookHook,
 } from "./claudeCode";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
-import { warmClaudeFingerprint, withClaudeGitBash } from "./claudeCodeGitBash";
+import { armClaudeGitBash, warmClaudeFingerprint, withClaudeGitBash } from "./claudeCodeGitBash";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { claudeWriter, traceProgram } from "./requestProgramTrace";
 import { onHardStop } from "./stopGrace";
@@ -186,6 +186,7 @@ export function createWarmClaudePool(
         env: claudeCodeEnvOf(request),
         processGroup: true,
       });
+      armClaudeGitBash(child);
       const closed = new Promise((resolve) => child.once("close", resolve));
       const tree = wholeTree(child, closed, request.own.processes);
       if (pending.cancelled || request.signal.aborted) {

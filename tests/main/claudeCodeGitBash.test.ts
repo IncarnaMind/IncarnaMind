@@ -150,6 +150,31 @@ describe("Claude Code missing Git for Windows in Note requests and preflight", (
     }
   });
 
+  it("still detects missing Git Bash after more than 4 KB of earlier stderr diagnostics", async () => {
+    const root = await mkdtemp(join(tmpdir(), "im-claude-gitbash-long-"));
+    try {
+      const filler = "x".repeat(5000);
+      const command = await writeFakeClaude(root, {
+        win: `@echo off\r\nnode -e "process.stderr.write('${filler}\\n'); setTimeout(() => { process.stderr.write('${GIT_BASH_LINE}\\n'); process.exit(1); }, 10)"\r\n`,
+        posix: `#!/bin/sh\nnode -e "process.stderr.write('${filler}\\n'); setTimeout(() => { process.stderr.write('${GIT_BASH_LINE}\\n'); process.exit(1); }, 10)"\n`,
+      });
+      await expect(
+        runClaudeCodeTurn({
+          command,
+          cwd: root,
+          scratch: root,
+          systemPrompt: "test",
+          prompt: "hi",
+          signal: new AbortController().signal,
+          kept: keptBytes(1024 * 1024),
+          own: ownCallbacks(root),
+        }),
+      ).rejects.toThrow(ClaudeCodeGitBashError);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("uses the exact English and Simplified Chinese wording and Git for Windows URL", () => {
     expect(GIT_FOR_WINDOWS_URL).toBe("https://git-scm.com/downloads/win");
     for (const key of [

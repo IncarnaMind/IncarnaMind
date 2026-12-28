@@ -459,6 +459,11 @@ describe("createClaudeCodeInstaller host adapter (#3638)", () => {
     const home = await mkdtemp(join(tmpdir(), "im-installer-git-bash-"));
     const isWin = process.platform === "win32";
     const binDir = join(home, ".local", "bin");
+    const systemRoot = process.env.SystemRoot || "C:\\Windows";
+    const installPath = isWin
+      ? `${join(systemRoot, "System32")};${join(systemRoot, "System32", "WindowsPowerShell", "v1.0")}`
+      : "/usr/bin:/bin";
+    const authPath = isWin ? `${binDir};${installPath}` : `${binDir}:/usr/bin:/bin`;
     const samples = [
       "Error: Claude Code on Windows requires git-bash (https://git-scm.com/downloads/win). If installed but not in PATH, set environment variable pointing to your bash.exe, similar to: CLAUDE_CODE_GIT_BASH_PATH=C:\\Program Files\\Git\\bin\\bash.exe",
       "Please set CLAUDE_CODE_GIT_BASH_PATH to your bash.exe path.",
@@ -471,7 +476,10 @@ describe("createClaudeCodeInstaller host adapter (#3638)", () => {
           : `#!/bin/sh\necho '${message.replaceAll("'", "'\\''")}' >&2\nexit 1\n`;
         const installer = createClaudeCodeInstaller({
           home,
-          env: { PATH: isWin ? (process.env.PATH ?? "") : "/usr/bin:/bin" },
+          env: {
+            PATH: installPath,
+            ...(isWin && { SystemRoot: systemRoot, PATHEXT: ".EXE;.CMD" }),
+          },
           isRoot: () => false,
           fetch: async () => new Response(script, { status: 200 }),
         });
@@ -485,7 +493,7 @@ describe("createClaudeCodeInstaller host adapter (#3638)", () => {
       const claudeBin = join(binDir, isWin ? "claude.cmd" : "claude");
       const checker = createClaudeCodeInstaller({
         home,
-        env: { PATH: isWin ? (process.env.PATH ?? "") : "/usr/bin:/bin" },
+        env: { PATH: authPath, ...(isWin && { SystemRoot: systemRoot, PATHEXT: ".EXE;.CMD" }) },
       });
       for (const message of samples) {
         if (isWin) {
