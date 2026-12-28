@@ -12,7 +12,7 @@ import {
 } from "../../src/core/api";
 import { optionsWith } from "../helpers/agentChanges";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { fieldsOf, rejectedParagraphs, unzip } from "../helpers/docx";
+import { acceptedParagraphs, fieldsOf, rejectedParagraphs, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, writeMind } from "../helpers/minds";
 import { packageFaults } from "../helpers/sentPackage";
@@ -722,5 +722,205 @@ describe("a corrected Word file", () => {
     expect(clean).toContain("South");
     expect(markdown.toString("utf8")).not.toContain("East");
     expect(markdown.toString("utf8")).toContain("South");
+  });
+
+  // protects=typing into a deleted Word column whose cell held an empty revision mark strips w:cellDel so the typed figure stays in accepted Word view, while an untouched deleted column stays deleted and rejects back whole without doubling (seed 15321396); fails_when=the typed figure vanishes under w:cellDel, or an untouched deleted column loses w:cellDel or doubles on Reject
+  test("typing over an empty revision mark in a deleted column keeps the figure, while untouched cells stay deleted", async () => {
+    const deletedColBody = (nested: boolean) => {
+      const delCell = (text: string, idBase: number) =>
+        nested
+          ? `<w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/><w:cellDel w:id="${idBase}" w:author="Codex" w:date="2026-11-02T09:00:00Z"/></w:tcPr><w:p><w:ins w:id="${idBase + 1}" w:author="${USER}" w:date="2026-12-28T06:00:00Z"><w:del w:id="${idBase + 2}" w:author="Codex" w:date="2026-11-02T09:00:00Z"><w:r><w:delText>${text}</w:delText></w:r></w:del></w:ins></w:p></w:tc>`
+          : `<w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/><w:cellDel w:id="${idBase}" w:author="Codex" w:date="2026-11-02T09:00:00Z"/></w:tcPr><w:p><w:del w:id="${idBase + 1}" w:author="Codex" w:date="2026-11-02T09:00:00Z"><w:r><w:delText>${text}</w:delText></w:r></w:del></w:p></w:tc>`;
+      return `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Quay</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Cost</w:t></w:r></w:p></w:tc>${delCell("Notes", 10)}</w:tr><w:tr><w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>1,200</w:t></w:r></w:p></w:tc>${delCell("87,305", 20)}</w:tr></w:tbl>`;
+    };
+
+    // (1) User types "79,976" into Row 0 Col 2 over the nested revision wordAtom: w:cellDel is stripped so 79,976 stays.
+    const typed = await sent({ body: deletedColBody(true) }, (client) =>
+      editMind(client, (blocks) =>
+        blocks.map((block) =>
+          block.type !== "table"
+            ? block
+            : {
+                ...block,
+                content: (block.content ?? []).map((row, r) =>
+                  r !== 0
+                    ? row
+                    : {
+                        ...row,
+                        content: (row.content ?? []).map((cell, c) =>
+                          c !== 2
+                            ? cell
+                            : {
+                                ...cell,
+                                content: [
+                                  {
+                                    type: "paragraph",
+                                    attrs: cell.content?.[0]?.attrs,
+                                    content: [{ type: "text", text: "79,976" }],
+                                  },
+                                ],
+                              },
+                        ),
+                      },
+                ),
+              },
+        ),
+      ),
+    );
+    expect(packageFaults(typed.parts)).toEqual([]);
+    expect(typed.document).not.toContain("<w:cellDel");
+    expect(acceptedParagraphs(typed.document)).toContain("79,976");
+    expect(
+      (typed.document.match(/<w:tr\b[\s\S]*?<\/w:tr>/g) ?? []).map(
+        (tr) => (tr.match(/<w:tc\b/g) ?? []).length,
+      ),
+    ).toEqual([3, 3]);
+
+    // (2) Nobody types in the deleted column (nested or plain w:del): w:cellDel stays, and rejecting in Word restores the old column once.
+    const untouchedNested = await sent({ body: deletedColBody(true) }, reworded("1,200", "1,300"));
+    expect(packageFaults(untouchedNested.parts)).toEqual([]);
+    expect(untouchedNested.document).toContain("<w:cellDel");
+    expect(acceptedParagraphs(untouchedNested.document)).toEqual([
+      "Quay",
+      "Cost",
+      "North",
+      "1,300",
+    ]);
+
+    const untouchedPlain = await sent({ body: deletedColBody(false) }, reworded("1,200", "1,300"));
+    expect(packageFaults(untouchedPlain.parts)).toEqual([]);
+    expect(untouchedPlain.document).toContain("<w:cellDel");
+    expect(acceptedParagraphs(untouchedPlain.document)).toEqual(["Quay", "Cost", "North", "1,300"]);
+    expect(rejectedParagraphs(untouchedPlain.document)).toEqual([
+      "Quay",
+      "Cost",
+      "Notes",
+      "North",
+      "1,300",
+      "87,305",
+    ]);
+  });
+
+  // protects=a figure typed into a deleted Word column (replacing or following plain text, bookmark, page break, field, line break, nested revision, or empty cell) or into a deleted Word row strips w:cellDel/w:del so the typed figure stays in accepted Word view, while every untouched kind keeps its deletion mark; fails_when=any kind loses 79,976 under w:cellDel/w:del, or an untouched cell drops w:cellDel
+  const delRun = (t: string, i: number) =>
+    `<w:del w:id="${i}" w:author="Codex" w:date="2026-11-02T09:00:00Z"><w:r><w:delText>${t}</w:delText></w:r></w:del>`;
+  test.each([
+    ["plain", (t: string) => run(t)],
+    [
+      "bookmark",
+      (t: string, i: number) =>
+        `<w:bookmarkStart w:id="77" w:name="q"/>${delRun(t, i)}<w:bookmarkEnd w:id="77"/>`,
+    ],
+    ["pageBreak", (t: string, i: number) => `${delRun(t, i)}<w:r><w:lastRenderedPageBreak/></w:r>`],
+    ["field", (t: string, i: number) => `${delRun(t, i)}${field("REF q", "see")}`],
+    ["break", (t: string, i: number) => `${delRun(t, i)}<w:r><w:br/></w:r>`],
+    [
+      "nested",
+      (t: string, i: number) =>
+        `<w:ins w:id="${i + 5}" w:author="${USER}" w:date="2026-12-28T06:00:00Z">${delRun(t, i)}</w:ins>`,
+    ],
+    ["empty", () => ""],
+  ] as [string, (t: string, i: number) => string][])(
+    "keeps a figure typed in a deleted column cell (%s) and keeps w:cellDel when untouched",
+    async (_, inner) => {
+      const tc = (p: string, x = "") =>
+        `<w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/>${x}</w:tcPr><w:p>${p}</w:p></w:tc>`;
+      const cd = (i: number) =>
+        `<w:cellDel w:id="${i}" w:author="Codex" w:date="2026-11-02T09:00:00Z"/>`;
+      const body = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr>${tc(run("Quay"))}${tc(inner("Notes", 11), cd(10))}</w:tr><w:tr>${tc(run("North"))}${tc(delRun("87,305", 31), cd(30))}</w:tr></w:tbl>`;
+
+      for (const mode of ["replace", "append"] as const) {
+        const out = await sent({ body }, (client) =>
+          editMind(client, (blocks) =>
+            blocks.map((b) =>
+              b.type !== "table"
+                ? b
+                : {
+                    ...b,
+                    content: (b.content ?? []).map((row, ri) =>
+                      ri !== 0
+                        ? row
+                        : {
+                            ...row,
+                            content: (row.content ?? []).map((cell, c) => {
+                              if (c !== 1) return cell;
+                              const p0 = cell.content?.[0];
+                              const add = { type: "text", text: "79,976" };
+                              return {
+                                ...cell,
+                                content: [
+                                  {
+                                    type: "paragraph",
+                                    attrs: p0?.attrs,
+                                    content:
+                                      mode === "replace" ? [add] : [...(p0?.content ?? []), add],
+                                  },
+                                ],
+                              };
+                            }),
+                          },
+                    ),
+                  },
+            ),
+          ),
+        );
+        expect(packageFaults(out.parts), mode).toEqual([]);
+        expect(out.document, mode).not.toContain("<w:cellDel");
+        expect(acceptedParagraphs(out.document).join("|"), mode).toContain("79,976");
+      }
+
+      const untouched = await sent({ body }, reworded("North", "South"));
+      expect(packageFaults(untouched.parts)).toEqual([]);
+      expect(untouched.document).toContain("<w:cellDel");
+      expect(acceptedParagraphs(untouched.document)).toEqual(["Quay", "South"]);
+    },
+  );
+
+  test("keeps a figure typed in a deleted Word row while keeping an untouched deleted row deleted", async () => {
+    const body = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:tc><w:p>${run("Quay")}</w:p></w:tc><w:tc><w:p>${run("Cost")}</w:p></w:tc></w:tr><w:tr><w:trPr><w:del w:id="40" w:author="Codex" w:date="2026-11-02T09:00:00Z"/></w:trPr><w:tc><w:p>${delRun("North", 41)}</w:p></w:tc><w:tc><w:p>${delRun("1,200", 42)}</w:p></w:tc></w:tr></w:tbl>`;
+
+    const typed = await sent({ body }, (client) =>
+      editMind(client, (blocks) =>
+        blocks.map((b) =>
+          b.type !== "table"
+            ? b
+            : {
+                ...b,
+                content: (b.content ?? []).map((row, ri) =>
+                  ri !== 1
+                    ? row
+                    : {
+                        ...row,
+                        content: (row.content ?? []).map((cell, c) =>
+                          c !== 1
+                            ? cell
+                            : {
+                                ...cell,
+                                content: [
+                                  {
+                                    type: "paragraph",
+                                    attrs: cell.content?.[0]?.attrs,
+                                    content: [
+                                      ...(cell.content?.[0]?.content ?? []),
+                                      { type: "text", text: "79,976" },
+                                    ],
+                                  },
+                                ],
+                              },
+                        ),
+                      },
+                ),
+              },
+        ),
+      ),
+    );
+    expect(packageFaults(typed.parts)).toEqual([]);
+    expect(typed.document).not.toMatch(/<w:trPr>[\s\S]*?<w:del\b/);
+    expect(acceptedParagraphs(typed.document)).toContain("79,976");
+
+    const untouched = await sent({ body }, reworded("Quay", "Berth"));
+    expect(packageFaults(untouched.parts)).toEqual([]);
+    expect(untouched.document).toMatch(/<w:trPr>[\s\S]*?<w:del\b/);
+    expect(acceptedParagraphs(untouched.document)).toEqual(["Berth", "Cost"]);
   });
 });
