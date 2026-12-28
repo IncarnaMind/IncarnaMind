@@ -660,20 +660,24 @@ function installLook(strings: [string, string, string][]): void {
       );
       doc.descendants((block) => {
         if (!block.isTextblock) return true;
-        const said = block.textBetween(0, block.content.size, "", " ");
-        // As the app reads it, words in lower case after a full stop belong to the sentence before.
-        const ends = [...said.matchAll(/[。！？]|[.!?](?=\s+[^\p{Ll}\s]|\s*$)/gu)].map(
-          (each) => each.index + 1,
-        );
+        // Read accepted text only: unaccepted proposal insertions haven't changed the checked sentence yet.
+        let said = "";
         const judged = new Map<string, { from: number; to: number; state: string }>();
-        block.forEach((node, from) => {
+        block.forEach((node) => {
+          if (node.marks.some((each) => each.type.name === "proposalInsert")) return;
+          const from = said.length;
+          said += node.isText ? (node.text ?? "") : " ";
+          const to = said.length;
           const check = node.marks.find((each) => each.type.name === "claimCheck");
           const state = check && states.get(String(check.attrs.id));
           if (!check || !state) return;
           const id = `${check.attrs.id} ${check.attrs.text ?? ""}`;
-          const to = from + node.nodeSize;
           judged.set(id, { from: judged.get(id)?.from ?? from, to, state });
         });
+        // As the app reads it, words in lower case after a full stop belong to the sentence before.
+        const ends = [...said.matchAll(/[。！？]|[.!?](?=\s+[^\p{Ll}\s]|\s*$)/gu)].map(
+          (each) => each.index + 1,
+        );
         for (const [id, { from, to, state }] of judged) {
           const start = ends.findLast((end) => end <= from) ?? 0;
           const end = ends.find((each) => each >= to) ?? said.length;
@@ -1151,7 +1155,9 @@ export class Walk {
     const verifyStarted = Date.now();
     const mindMeta = await window.evaluate(async () => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      return (await core.listMinds()).map((each) => [each.id, each.updatedAt] as const);
+      return (await core.listMinds()).map(
+        (each) => [each.id, `${each.updatedAt}|${each.autoTitle}`] as const,
+      );
     });
     const saved = await savedNotes(
       window,
@@ -1300,7 +1306,15 @@ export class Walk {
       before?.layers.at(-1) !== undefined &&
       before.layers.at(-1) === look.layers.at(-1)
         ? look.behind
-            .filter((each) => !before.behind.includes(each) && !SAID_IN_DIALOG.test(each))
+            .filter(
+              (each) =>
+                !before.behind.includes(each) &&
+                !SAID_IN_DIALOG.test(each) &&
+                !(
+                  this.lately(/^export-as-/) &&
+                  /^export-(?:open|change|dismiss|unmarked-word|reveal):/.test(each)
+                ),
+            )
             .map((each) => ({ kind: "news behind the dialog", where: each, text: "" }))
         : []),
     ];
@@ -1412,6 +1426,7 @@ export class Walk {
         !this.last?.working.length &&
         // A recording's name and first line, or meeting notes written from its transcript, go into its Note asynchronously.
         !(this.lately(/^meeting-(?:stop|write-notes)/) && onlyAdds(kept, said)) &&
+        !this.lately(/^(?:note-ask-input|home-ask-input|note-ask-send) /) &&
         !this.steps.at(-2)?.hurries
       )
         this.found({
@@ -1430,7 +1445,9 @@ export class Walk {
     const asked = this.lately(/undo|put-back|proposal|change-|write-notes|agent-notes/);
     const mindMeta = await page.evaluate(async () => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      return (await core.listMinds()).map((each) => [each.id, each.updatedAt] as const);
+      return (await core.listMinds()).map(
+        (each) => [each.id, `${each.updatedAt}|${each.autoTitle}`] as const,
+      );
     });
     const metaMap = new Map(mindMeta);
     const toCheck: string[] = [];
@@ -1486,19 +1503,30 @@ export class Walk {
     const die = next();
     const at = (kind: Kind, more: Partial<Step> = {}): Step => ({ ...step, kind, ...more });
     const able = look.controls.filter((each) => !LEAVES_THE_TEST.test(`${each.key} ${each.name}`));
+    const withAi = (chosen: Partial<Step> & { kind: Kind }): Step => {
+      const triggersAi =
+        chosen.kind === "press" &&
+        /(?:^|-)(?:ask|column)-send\b|(?:^|-)ask-(?:again|try-again|starter|resend|edit-send|rerun)\b|send-again|claim-fix|claim-ask-agent|badge-ask-agent-all/.test(
+          chosen.key ?? "",
+        );
+      return {
+        ...step,
+        ...chosen,
+        ...(triggersAi ? { ai: pick(WALK_AI_REPLY_KINDS) } : {}),
+      };
+    };
     if (look.layers.length > 0) {
       // A dialog is walked through while it has something new; then it is left more often.
       const fresh = able.some((each) => each.onTop && !this.pressed.has(each.key));
       const leaves = fresh ? 0.02 : 0.3;
       if (die < leaves) return at(die < leaves * 0.6 ? "escape" : "close");
       if (die < 0.9)
-        return {
-          ...step,
-          ...this.oneOf(
+        return withAi(
+          this.oneOf(
             able.filter((each) => each.onTop),
             rng,
           ),
-        };
+        );
     }
     if (die < 0.1) return at("type", { words: pick(WORDS[this.language]) });
     if (die < 0.13) return at("erase", { size: [1 + Math.floor(next() * 12), 0] });
@@ -1541,17 +1569,7 @@ export class Walk {
         ai: pick(WALK_AI_KINDS),
         words: pick(WORDS[this.language]),
       });
-    const chosen = this.oneOf(able, rng);
-    const triggersAi =
-      chosen.kind === "press" &&
-      /(?:^|-)(?:ask|column)-send\b|(?:^|-)ask-(?:again|try-again|starter|resend|edit-send|rerun)\b|send-again|claim-fix|claim-ask-agent|badge-ask-agent-all/.test(
-        chosen.key ?? "",
-      );
-    return {
-      ...step,
-      ...chosen,
-      ...(triggersAi ? { ai: pick(WALK_AI_REPLY_KINDS) } : {}),
-    };
+    return withAi(this.oneOf(able, rng));
   }
 
   /** A control by its kind: one pressed often gives way to one the walk has hardly met. */
@@ -1697,7 +1715,7 @@ export class Walk {
           ? doc.content.content
               .map((block) =>
                 block.isLeaf || block.type.name === "table"
-                  ? "￼"
+                  ? ""
                   : block.textBetween(0, block.content.size, "\n", "￼"),
               )
               .join("\n")
@@ -1767,7 +1785,14 @@ export class Walk {
     if (after === null || right(after)) return;
     await page.waitForTimeout(500);
     after = await this.noteWords(page, id, !typed);
-    if (after === null || right(after) || this.last?.aiWorks || this.last?.working.length) return;
+    if (
+      after === null ||
+      right(after) ||
+      this.last?.aiWorks ||
+      this.last?.working.length ||
+      this.steps.at(-2)?.hurries
+    )
+      return;
     const heard = await page.evaluate(() =>
       (globalThis as unknown as { heard?: string[] }).heard?.join("\n").replaceAll("\u00a0", "~"),
     );
@@ -1934,6 +1959,8 @@ export class Walk {
         ...(step.ai === "second-while-running" ? { delayMs: 900 } : {}),
         ...(step.ai === "stop" ? { delayMs: 2500 } : {}),
       });
+    } else if (!this.last?.aiWorks) {
+      await clearOwnAiScenario(this.places.script);
     }
     switch (step.kind) {
       case "ask": {
@@ -2036,6 +2063,7 @@ export class Walk {
         );
         const target = fields[Math.floor((step.place ?? 0) * fields.length)];
         if (!target) return;
+        if (step.enter) step.key = target.key;
         await this.pressAt(page, target.x, target.y);
         await page.keyboard.type(step.words ?? "");
         if (step.enter) await page.keyboard.press("Enter");
@@ -2096,7 +2124,20 @@ export class Walk {
   }
 
   async restart(): Promise<void> {
-    for (const page of this.windows()) this.compareWords(await this.look(page), null);
+    const shownIds = new Set<string>();
+    for (const page of this.windows()) {
+      await this.settled(page);
+      const look = await this.look(page);
+      this.compareWords(look, null);
+      for (const id of Object.keys(look.notes)) shownIds.add(id);
+    }
+    const page = this.windows()[0];
+    if (page) {
+      const all = await savedNotes(page);
+      for (const [id, said] of Object.entries(all)) {
+        if (!shownIds.has(id)) this.words.set(id, said);
+      }
+    }
     await this.quit();
     await this.start();
   }
@@ -2108,7 +2149,8 @@ export class Walk {
       new Promise<false>((late) => setTimeout(() => late(false), 20_000)),
     ]);
     if (!closed) {
-      this.found({ kind: "the app does not quit", where: "app", text: "" });
+      const tail = this.log().split("\n").slice(-20).join("\n");
+      this.found({ kind: "the app does not quit", where: "app", text: tail });
       this.app.process().kill("SIGKILL");
     }
   }

@@ -232,7 +232,7 @@ describe("Merged, a change may add Proposals and nothing else", () => {
       const ref = { id: "p-1", request: "r-1", target: "t" };
       expect(
         merged(language, (blocks) =>
-          textOf(blocks).insert(at, "x", { [PROPOSAL_INSERT_MARK]: ref }),
+          textOf(blocks).insert(at, "x", { [PROPOSAL_INSERT_MARK]: ref, [GENERATED_MARK]: {} }),
         ),
       ).not.toBeNull();
       expect(merged(language, (blocks) => textOf(blocks).delete(at, gone.length))).toBeNull();
