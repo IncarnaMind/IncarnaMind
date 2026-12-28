@@ -113,6 +113,7 @@ export interface CoreLate {
   replyTurns: OwnAiConversations | null;
   retainCheckEvidence: ((mindId: string) => void) | null;
   settings: ReturnType<typeof createSettings>;
+  stopFileChecks: ((ids: readonly string[]) => void) | undefined;
   stopMeeting: (meetingId: unknown) => Meeting;
   syncMeetingTemplate: ((mindId: string) => void) | undefined;
   transcriber: CoreAdapters["transcriber"];

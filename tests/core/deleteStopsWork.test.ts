@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
-import { createConversationNoteChecks } from "../../src/core/agents/conversationNoteCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../helpers/documents";
@@ -340,7 +339,7 @@ describe("deleting a Note stops its conversation answers and blocks post-delete 
     }
   }, 30_000);
 
-  it("ordinary Stop keeps already-accepted edits and streamed reply intact when revoking a cold grant", async () => {
+  it("ordinary Stop keeps already-accepted edits and streamed reply intact", async () => {
     const edited = deferred<void>();
     let editAccepted = false;
     const runner: OwnAiRunner = {
@@ -682,92 +681,143 @@ describe("deleting Documents stops running file checks while preserving Undo res
       core.close();
     }
   }, 30_000);
+  it("marks a Send-now follow-up unsent on deleteMind so a fast Undo does not restart it", async () => {
+    const midRun = deferred<void>();
+    const releaseRun = deferred<void>();
+    let runs = 0;
+
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      choosesModes: () => false,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      run: async (request) => {
+        runs += 1;
+        request.started?.();
+        request.progress?.({ kind: "said", text: "First partial reply." });
+        if (runs === 1) {
+          midRun.resolve();
+          await releaseRun.promise;
+        }
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+
+    const { core, folder, pairing } = await setupWithRunner(runner);
+    try {
+      const mind = await writeNote(core, folder.id, "SendNow Undo", "Tide height.");
+      const ended = deferred<void>();
+      core.on("agents.noteTurn", (event) => {
+        if (event.state === "stopped" || event.state === "landed" || event.state === "failed") {
+          ended.resolve();
+        }
+      });
+
+      const first = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        words: "First request",
+      });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") return;
+      await midRun.promise;
+
+      const queued = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        conversationId: first.conversationId,
+        words: "Follow-up promoted with Send now",
+      });
+      expect(queued.kind).toBe("sent");
+      if (queued.kind !== "sent") return;
+      await core.sendNowInNote(first.conversationId, queued.turnId);
+
+      // Delete the Note, then restore it before the stopped run settles.
+      await core.deleteMind(mind.id);
+      await core.restore([{ kind: "mind", id: mind.id }]);
+      releaseRun.resolve();
+      await ended.promise;
+
+      await vi.waitFor(async () => {
+        const turns = await core.noteConversation(first.conversationId);
+        expect(turns.find((t) => t.id === first.turnId)?.outcome).toBe("stopped");
+        expect(turns.find((t) => t.id === queued.turnId)?.outcome).toBe("unsent");
+      });
+      expect(runs).toBe(1);
+    } finally {
+      core.close();
+    }
+  });
 });
 
 describe("conversation note check omits stopped runs from running()", () => {
-  it("excludes a stopped conversation check from running() before its end event arrives", async () => {
-    const pairing = {
-      id: "pair-1",
-      name: "Claude Code",
-      client: "claude-code" as const,
-      folderIds: [],
-      propose: false,
-      lastUsedAt: null,
-      createdAt: "2026-12-28T00:00:00.000Z",
-    };
-    const checks = createConversationNoteChecks({
-      candidates: async () => [pairing],
-      ask: async () => ({
-        kind: "started",
-        pairing,
-        conversationId: "conv-1",
-        turnId: "turn-1",
-        model: null,
-      }),
-      words: () => "Check this Note",
-      turnNow: () => ({
-        conversationId: "conv-1",
-        turnId: "turn-1",
-        mindId: "mind-1",
-        pairingId: pairing.id,
-        state: "working",
-        problem: null,
-        reply: "",
-        steps: [],
-        applied: [],
-        waiting: [],
-        made: [],
-        noteChanges: [],
-        citations: [],
-        documentsFound: 0,
-        doing: null,
-        questions: [],
-        held: [],
-        queued: [],
-        quiet: false,
-        startedAt: "2026-12-28T00:00:00.000Z",
-        mode: null,
-        modeNew: false,
-        model: null,
-        laterOnly: false,
-        askedIn: null,
-        checkDoc: null,
-      }),
-      turnsForMind: () => [
-        {
-          id: "turn-1",
-          conversationId: "conv-1",
-          mindId: "mind-1",
-          mindTitle: "Note",
-          request: "Check this Note",
-          selection: "",
-          reply: "",
-          outcome: "working",
-          problem: null,
-          purpose: { kind: "check" },
-          applied: [],
-          waiting: [],
-          made: [],
-          noteChanges: [],
-          citations: [],
-          createdAt: "2026-12-28T00:00:00.000Z",
-          seenAt: null,
-        } as never,
-      ],
-      stop: () => undefined,
-      discard: () => false,
-      onTurn: () => () => undefined,
-      onConversationsChanged: () => () => undefined,
-      started: () => undefined,
-      ended: () => undefined,
-      quiet: () => undefined,
-      unfinished: () => false,
-      now: () => "2026-12-28T00:00:00.000Z",
-    });
+  it("excludes a stopped conversation check from listRunningChecks() before the runner finishes", async () => {
+    const checkStarted = deferred<void>();
+    const releaseCheck = deferred<void>();
+    let runs = 0;
 
-    await checks.check("mind-1");
-    expect(checks.running()).toHaveLength(1);
-    checks.stop("mind-1");
-    expect(checks.running()).toEqual([]);
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      choosesModes: () => false,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      run: async (request) => {
+        runs += 1;
+        request.started?.();
+        if (runs === 1) return { kind: "finished", reply: "Started conversation." };
+        checkStarted.resolve();
+        await releaseCheck.promise;
+        return { kind: "finished", reply: "Check finished late." };
+      },
+    };
+
+    const { core, folder, pairing } = await setupWithRunner(runner);
+    try {
+      const sourceDir = await createSourceFolder();
+      const sourcePath = await writeSourceFile(
+        sourceDir,
+        "Harbour.md",
+        "# Harbour\n\nSpring tides occur twice a month.\n",
+      );
+      const {
+        documents: [sourceDoc],
+      } = await core.addDocuments([sourcePath]);
+      if (!sourceDoc) throw new Error("Source was not added.");
+      await waitForProcessing(core, [sourceDoc.id]);
+      await core.assignDocumentGroup(sourceDoc.id, folder.id);
+
+      const mind = await writeNote(
+        core,
+        folder.id,
+        "Conversation check",
+        "Spring tides occur twice a month.",
+      );
+      const first = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        words: "Start conversation",
+      });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") return;
+      await vi.waitFor(async () => {
+        const turns = await core.noteConversation(first.conversationId);
+        expect(turns.find((t) => t.id === first.turnId)?.outcome).toBe("landed");
+      });
+
+      const started = await core.checkItem({
+        item: { kind: "note", mindId: mind.id },
+        pairingId: pairing.id,
+      });
+      expect(started).toMatchObject({ kind: "own-ai", start: { kind: "started" } });
+      await checkStarted.promise;
+
+      expect((await core.listRunningChecks()).ownAi.some((r) => r.mindId === mind.id)).toBe(true);
+      await core.stopItemCheck({ kind: "note", mindId: mind.id });
+      expect((await core.listRunningChecks()).ownAi.some((r) => r.mindId === mind.id)).toBe(false);
+
+      releaseCheck.resolve();
+    } finally {
+      core.close();
+    }
   });
 });

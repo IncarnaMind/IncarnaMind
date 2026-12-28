@@ -57,12 +57,6 @@ export function createCheckItems(options: CheckItemsOptions) {
   const withOwnAi = (targetId: string, start: OwnAiCheckStart): CheckItemStart =>
     start.kind === "link" ? { kind: "ask", targetId } : { kind: "own-ai", targetId, start };
 
-  const cancelled = (targetId: string | null): CheckItemStart => ({
-    kind: "app",
-    targetId: targetId ?? "",
-    result: { kind: "cancelled" },
-  });
-
   async function checkFile(
     shown: Extract<CheckItem, { kind: "file" }>,
     input: PressedCheck,
@@ -76,7 +70,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       const refused = await options.readAgain(shown.documentId, stop);
       await presses.inTurn(input.requestId, stop);
       // The core may be closing: nothing more is read.
-      if (stop.aborted) return cancelled(shownTarget);
+      if (stop.aborted) return goingOn.cancelledStart(shownTarget, pairingId);
       if (refused) return { kind: "refused", made: refused };
       item = { kind: "file", documentId: shown.documentId };
       presses.movedTo(input.requestId, item);
@@ -86,7 +80,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     const keeping = options.keepResults(document.id, hash);
     if (keeping) await keeping;
     let targetId = targetOfVersion(document.id, hash);
-    if (stop.aborted) return cancelled(targetId);
+    if (stop.aborted) return goingOn.cancelledStart(targetId, pairingId);
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.
       if (hash !== document.contentHash) {
@@ -97,11 +91,11 @@ export function createCheckItems(options: CheckItemsOptions) {
         contentHash: hash,
         ...(document.kind === "xlsx" && { allSheets: true }),
       });
-      if (stop.aborted) return cancelled(made.ok ? made.targetId : null);
+      if (stop.aborted) return goingOn.cancelledStart(made.ok ? made.targetId : null, pairingId);
       if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
     } else await options.refreshUnread(targetId, hash);
-    if (stop.aborted) return cancelled(targetId);
+    if (stop.aborted) return goingOn.cancelledStart(targetId, pairingId);
     fileChecks.used(targetId);
     const start = await checkWhole(targetId, input, pairingId, stop);
     return hash === shownHash ? start : { ...start, contentHash: hash };
@@ -258,7 +252,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         await presses.inTurn(requestId, stop);
         if (pairingId === undefined && !(await options.noModelSetUp())) {
           return stop.aborted
-            ? cancelled(item.mindId)
+            ? { kind: "app", targetId: item.mindId, result: { kind: "cancelled" } }
             : { kind: "app", targetId: item.mindId, result: null };
         }
         const asks = { again, added: false, allDocuments };

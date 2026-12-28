@@ -3,7 +3,7 @@ import type { NoteTouch } from "../../noteTouches";
 import type { Database } from "../../storage";
 import { activeHeldIds, deferredSendNowIds, markHeldUnsent, unholdFromMap } from "../heldEdit";
 import type * as noteChoices from "../notePendingChoices";
-import { USER_STOP } from "../runStop";
+import { NOTE_DELETED_STOP, type USER_STOP } from "../runStop";
 import type { createStreamedDrafts } from "../streamedDrafts";
 import type { Held, Preflighting, Running } from "./runtimeTypes";
 import type { OwnAiConversationsOptions } from "./types";
@@ -135,7 +135,7 @@ export function createTurnEvents(ctx: TurnEventsContext) {
     const last = lastEnded.get(conversationId);
     if (last) tellEndAgain({ ...last, queued: [], held: heldIds(conversationId) });
   };
-  const stop = (key: string, reason?: typeof USER_STOP) => {
+  const stop = (key: string, reason?: typeof USER_STOP | typeof NOTE_DELETED_STOP) => {
     drafts.clearConversation(key);
     const run = running.get(key);
     if (run) run.stop.abort(reason);
@@ -150,10 +150,11 @@ export function createTurnEvents(ctx: TurnEventsContext) {
   /** Stops any running or starting answer for `mindId` and marks its queued turns unsent. */
   const stopMind = (mindId: string): void => {
     for (const [conversationId, run] of running) {
-      if (run.mindId === mindId) stop(conversationId, USER_STOP);
+      if (run.mindId === mindId) stop(conversationId, NOTE_DELETED_STOP);
+      run.live.unsent(mindId);
     }
     for (const [conversationId, preflight] of preflighting) {
-      if (preflight.mindId === mindId) stop(conversationId, USER_STOP);
+      if (preflight.mindId === mindId) stop(conversationId, NOTE_DELETED_STOP);
     }
     for (const each of checking.get(mindId) ?? []) each.abort();
     for (const [conversationId, entries] of held) {
@@ -162,11 +163,29 @@ export function createTurnEvents(ctx: TurnEventsContext) {
     }
   };
 
+  const markSentUnsent = (conversationId: string, ids: readonly string[]): boolean => {
+    if (ids.length === 0 || options.lifetime.aborted) return ids.length > 0;
+    try {
+      db.run(
+        `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
+         WHERE outcome = 'waiting' AND id IN (SELECT value FROM json_each(?))`,
+        [options.now(), JSON.stringify(ids)],
+      );
+    } catch (error) {
+      options.log.warn("agents.ownAiConversation.unsentNotKept", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
+    options.changed?.(conversationId);
+    return true;
+  };
+
   return {
     preflightEvent,
     heldIds,
     unhold,
     heldUnsent,
+    markSentUnsent,
     toldHeld,
     tellEndAgain,
     stop,

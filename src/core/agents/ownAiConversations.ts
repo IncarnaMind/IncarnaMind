@@ -176,7 +176,7 @@ import {
 import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPreloads";
 import { type createRequestTraceChannel, traceError, traceQuestion } from "./requestTrace";
 import { resolveWritableRevise } from "./reviseProposal";
-import { type RunStop, USER_STOP } from "./runStop";
+import { NOTE_DELETED_STOP, type RunStop, USER_STOP } from "./runStop";
 import { saidEarlierOf } from "./saidEarlier";
 import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
@@ -2464,23 +2464,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (!signal.aborted) tell(event(current, { state: "working" }));
     };
-    /** What was sent meanwhile and never taken: the run is over, so it didn't reach its AI. */
-    const unsent = (): boolean => {
-      const ids = sent.splice(0).map((each) => each.turnId);
-      if (ids.length === 0 || options.lifetime.aborted) return ids.length > 0;
-      try {
-        db.run(
-          `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
-           WHERE outcome = 'waiting' AND id IN (SELECT value FROM json_each(?))`,
-          [options.now(), JSON.stringify(ids)],
-        );
-      } catch (error) {
-        options.log.warn("agents.ownAiConversation.unsentNotKept", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-      }
-      options.changed?.(conversation.id);
-      return true;
+    const unsent = (forMindId?: string): boolean => {
+      const removed =
+        forMindId === undefined
+          ? sent.splice(0)
+          : handing.drop((each) => each.mindId === forMindId);
+      const changed = turnEventOps.markSentUnsent(
+        conversation.id,
+        removed.map((each) => each.turnId),
+      );
+      if (changed && forMindId !== undefined) turn.live.told();
+      return changed;
     };
     /**
      * Once the run is over (#3765), what it hands on when `goesOn` and the AI can still be reached:
@@ -3191,7 +3185,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
     };
-    turn.live.unsent = () => unsent();
+    turn.live.unsent = (forMindId?: string) => unsent(forMindId);
     turn.live.runRecord = () => {
       const of = current ?? latest;
       runSteps.settle(of.steps, "failed");
@@ -3613,16 +3607,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       : options.conversationGrant(pairing.id, front, hears);
     activeGrant = grant;
     grant.setModel?.(answeredOn ?? null);
-    // Unbind MCP authority the moment Stop fires, not only after the graceful stop window ends.
+    // Unbind warm MCP authority the moment Stop fires, not only after the graceful stop window ends.
     const onStopUnbind = () => {
-      callStop.abort();
       void grant.end().catch(() => undefined);
     };
-    if (signal.aborted) onStopUnbind();
-    else signal.addEventListener("abort", onStopUnbind, { once: true });
+    if (warmEntry !== null) {
+      if (signal.aborted) onStopUnbind();
+      else signal.addEventListener("abort", onStopUnbind, { once: true });
+    }
     if (current) tell(event(current, { state: "working" }));
     const offReach = options.onReachChange(() => {
-      if (stop.signal.aborted) return;
+      if (stop.stops.hardStop.reason === NOTE_DELETED_STOP) return;
       if (!options.lifetime.aborted) lost ??= options.heldBack(pairing, mindId);
       if (lost) return stop.abort();
       if (current && current.written.trim() !== "") tellWorking(0);
@@ -4090,6 +4085,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.runner?.hasWarm?.(client, conversation.id, warmEntry.lease.id) === true;
         const keepWarm =
           !lost &&
+          stop.stops.hardStop.reason !== NOTE_DELETED_STOP &&
           !options.lifetime.aborted &&
           options.heldBack(pairing, mindId) === null &&
           warmLeases.get(warmEntry.key) === warmEntry &&

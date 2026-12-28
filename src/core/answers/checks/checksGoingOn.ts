@@ -1,5 +1,5 @@
 /** The whole checks going on now, whoever runs them, and what each was asked for (#5063). */
-import type { OwnAiCheckStart } from "../../api";
+import type { CheckItemStart, OwnAiCheckStart } from "../../api";
 import type { CheckItemsOptions } from "./checkItemsOptions";
 import type { AskedOfCheck, CheckGoingOn } from "./itemTypes";
 
@@ -19,7 +19,10 @@ export const abortOf = (signal: AbortSignal): Promise<void> =>
   });
 
 export function createChecksGoingOn(
-  options: Pick<CheckItemsOptions, "cancel" | "ownAi" | "inConversation" | "runningBuiltIn">,
+  options: Pick<
+    CheckItemsOptions,
+    "cancel" | "ownAi" | "inConversation" | "runningBuiltIn" | "noModelSetUp"
+  >,
 ) {
   /** The app's runs of files' checks, by target: Stop finds them by the item. */
   const inApp = new Map<string, CheckGoingOn & { requestId: string }>();
@@ -99,6 +102,21 @@ export function createChecksGoingOn(
       }
       options.ownAi.stop(targetId);
       options.inConversation()?.stopWhole(targetId, stopOptions);
+    },
+
+    /** Returns the cancelled/stopped `CheckItemStart` matching whether the built-in model runs. */
+    async cancelledStart(targetId: string | null, pairingId?: string): Promise<CheckItemStart> {
+      let inApp = pairingId === undefined;
+      if (inApp) {
+        try {
+          inApp = !(await options.noModelSetUp());
+        } catch {
+          inApp = true;
+        }
+      }
+      return inApp
+        ? { kind: "app", targetId: targetId ?? "", result: { kind: "cancelled" } }
+        : { kind: "own-ai", targetId: targetId ?? "", start: { kind: "stopped" } };
     },
 
     /** The targets IncarnaMind's own model checks now. */

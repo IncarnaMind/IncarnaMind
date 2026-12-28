@@ -1180,8 +1180,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(end.reply).not.toContain("<</note>>");
   });
 
-  // protects=Stop mid-writing keeps only the text streamed before Stop (never post-Stop text or marker), while deleted Note, lost access, and Local mode keep no written text in the reply whether the program ends finished or failed (#4392); fails_when=Stop loses pre-Stop text or keeps post-Stop text, or deleted Note/lost access/Local mode leaks written text
-  it("keeps pre-Stop text on Stop and never leaks written text on deleted Note, lost access, or Local mode (finished or failed end)", async () => {
+  // protects=Stop or deleting the Note mid-writing keeps only the text streamed before it (never post-stop text or marker), while lost access and Local mode keep no written text in the reply whether the program ends finished or failed (#4392); fails_when=Stop/deleteMind loses pre-stop text or keeps post-stop text, or lost access/Local mode leaks written text
+  it("keeps pre-Stop text on Stop and deleteMind and never leaks written text on lost access or Local mode (finished or failed end)", async () => {
     const causes = ["deleteMind", "lostAccess", "localMode", "stop"] as const;
     const endKinds = ["finished", "failed"] as const;
 
@@ -1239,7 +1239,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         const end = await env.waitEnd(start);
         expect(end.applied, `${cause}/${endKind}`).toEqual([]);
         expect(await env.core.noteDrafts(), `${cause}/${endKind}`).toEqual([]);
-        if (cause === "stop") {
+        if (cause === "stop" || cause === "deleteMind") {
           expect(end.state, `${cause}/${endKind}`).toBe("stopped");
           expect(end.reply, `${cause}/${endKind}`).toBe("Half of the writing");
         } else {

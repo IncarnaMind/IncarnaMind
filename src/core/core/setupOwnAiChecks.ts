@@ -219,7 +219,11 @@ export function setupOwnAiChecks(ctx: Stage33) {
         (fragment) => fragment.doc !== null && verificationOf(fragment.doc) !== null,
       ),
   });
-  bind({ checkItems, checkRunning: () => checkItems.anyRunning() });
+  bind({
+    checkItems,
+    checkRunning: () => checkItems.anyRunning(),
+    stopFileChecks: checkItems.stopFileChecks,
+  });
   const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable, sentenceGateFor } =
     setupNoteRequestGate(ctx);
   bind({ allowDocumentQuote, allowFixQuote, sentenceGateFor });
