@@ -15,5 +15,6 @@ export const messages = {
     "A request can be at most {max} characters. Shorten it, then send it again.",
   "error.noteAsk.tooMuchForProgram":
     "This is too much for {agent} to take in one request. Make it smaller, then send it again.",
-  "error.noteAsk.typedInProposal": "You typed in this suggestion. Accept or reject it first.",
+  "error.noteAsk.typedInProposal":
+    "This suggestion has been changed since. Accept or reject it first.",
 } as const satisfies Record<string, string>;

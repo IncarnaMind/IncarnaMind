@@ -114,14 +114,19 @@ function typeFromRenderer(doc: Y.Doc, words: string): void {
   renderer.destroy();
 }
 
-function typeInSameDoc(doc: Y.Doc, words: string): void {
-  doc.transact(() => {
-    const ins = findFirstInsert(doc.getXmlFragment(MIND_CONTENT_FIELD));
-    if (!ins) throw new Error("No inserted proposal element to type into");
-    const text = findFirstText(ins);
-    if (!text) throw new Error("No XmlText inside inserted proposal element");
-    text.insert(text.length, words, { [GENERATED_MARK]: null });
+function toggleCheckedFromRenderer(doc: Y.Doc): void {
+  const renderer = new Y.Doc();
+  Y.applyUpdate(renderer, Y.encodeStateAsUpdate(doc));
+  renderer.transact(() => {
+    const ins = findFirstInsert(renderer.getXmlFragment(MIND_CONTENT_FIELD));
+    if (!ins) throw new Error("No inserted proposal element");
+    (ins as unknown as Y.XmlElement<Record<string, boolean>>).setAttribute(
+      "checked",
+      !ins.getAttribute("checked"),
+    );
   });
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(renderer));
+  renderer.destroy();
 }
 
 function propose(
@@ -285,12 +290,12 @@ describe("refuses rewriting unkept replacement blocks after User typing", () => 
       }
     }
 
-    test(`${each.label}: detects same-doc typing after openOwn/closeOwn and compaction`, () => {
+    test(`${each.label}: keeps detecting window typing after openOwn/closeOwn and compaction`, () => {
       seq = 0;
       let { doc, blocks } = makeDoc(each.initial);
       propose(doc, blocks, "req1", [{ kind: "rewrite", ...each.turn1 }]);
       const ids = [...new Set(pendingProposals(blocks).map((p) => p.id))];
-      typeInSameDoc(doc, " SAME_DOC_TYPED");
+      typeFromRenderer(doc, " WINDOW_TYPED");
 
       // Edit another paragraph in the same turn (which opens & re-sets proposal on the untouched root).
       const own = new Set(["req1"]);
@@ -313,7 +318,7 @@ describe("refuses rewriting unkept replacement blocks after User typing", () => 
         propose(doc, blocks, "req2", [{ kind: "rewrite", ...each.turn2Whole }], reviseOwn),
       ).toThrow(HeldParagraph);
       expect(blocks.toString()).toBe(beforeXml);
-      expect(blocks.toString()).toContain("SAME_DOC_TYPED");
+      expect(blocks.toString()).toContain("WINDOW_TYPED");
       doc.destroy();
     });
 
@@ -445,6 +450,43 @@ describe("refuses rewriting unkept replacement blocks after User typing", () => 
       doc.destroy();
     });
   }
+
+  test("checklist tick: refuses revise after User toggles checked from a window", () => {
+    seq = 0;
+    let { doc, blocks } = makeDoc("- [ ] Item one\n- [ ] Item two");
+    propose(doc, blocks, "req1", [{ kind: "rewrite", name: "¶1", text: "- [x] Item one" }]);
+    const ids = [...new Set(pendingProposals(blocks).map((p) => p.id))];
+    toggleCheckedFromRenderer(doc);
+    ({ doc, blocks } = restartAndCompact(doc));
+    const own = withReviseTarget(new Set(), { request: "req1", ids });
+    expect(() =>
+      propose(
+        doc,
+        blocks,
+        "req2",
+        [{ kind: "rewrite", name: "¶1", text: "Changed item one" }],
+        own,
+      ),
+    ).toThrow(HeldParagraph);
+    doc.destroy();
+  });
+
+  test("checklist tick: after restart, a second in-place revision across clients refuses with the neutral rule", () => {
+    seq = 0;
+    let { doc, blocks } = makeDoc("- [ ] Item one\n- [ ] Item two");
+    propose(doc, blocks, "req1", [{ kind: "rewrite", name: "¶1", text: "- [x] Item one" }]);
+    const ids = [...new Set(pendingProposals(blocks).map((p) => p.id))];
+    // Restart gives the core a new Yjs client; an in-place inline revision goes through once,
+    // writing new text under the new client inside the original taskItem container.
+    ({ doc, blocks } = restartAndCompact(doc));
+    const own = withReviseTarget(new Set(), { request: "req1", ids });
+    propose(doc, blocks, "req2", [{ kind: "rewrite", name: "¶1", text: "Revised once" }], own);
+    // Now the taskItem holds live items from two clients, so a further revision refuses cleanly.
+    expect(() =>
+      propose(doc, blocks, "req3", [{ kind: "rewrite", name: "¶1", text: "Revised twice" }], own),
+    ).toThrow(HeldParagraph);
+    doc.destroy();
+  });
 });
 
 describe("fakeCalendars token transfer across stand-in restarts", () => {

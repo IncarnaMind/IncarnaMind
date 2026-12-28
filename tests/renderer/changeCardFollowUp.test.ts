@@ -230,8 +230,8 @@ describe("Change Card follow-up conversation targeting (#4196 Thread 6)", () => 
     const reportSpy = vi.spyOn(useAppStore.getState(), "reportError");
 
     for (const [lang, expected] of [
-      ["en", "You typed in this suggestion. Accept or reject it first."],
-      ["zh-CN", "你在这条建议里输入了文字。请先接受或拒绝它。"],
+      ["en", "This suggestion has been changed since. Accept or reject it first."],
+      ["zh-CN", "这条建议之后又有改动。请先接受或拒绝它。"],
     ] as const) {
       askInNoteMock.mockRejectedValueOnce(
         new InvalidInputError({ key: "error.noteAsk.typedInProposal" }),
