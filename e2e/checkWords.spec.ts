@@ -136,7 +136,8 @@ async function snap(window: Page, path: string) {
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`check card and check record wording for rows 1 to 4 (${language})`, async (_fixtures, testInfo) => {
+  test(`check card and check record wording for rows 1 to 4 (${language})`, async () => {
+    const testInfo = test.info();
     const copy = COPY[language];
     const reportPath = join(sources, `${copy.docName}.pdf`);
     const ownPath = join(sources, `${copy.ownName}.pdf`);
