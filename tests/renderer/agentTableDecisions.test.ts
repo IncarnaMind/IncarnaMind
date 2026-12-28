@@ -437,6 +437,11 @@ describe("the User's own edits to a table while an outside agent's change to it 
     apply(editor);
     const edited = editor.state.doc.toJSON();
     const typed = usersIn(rowsIn(editor.state.doc));
+    const placedCols = columnPlaces(editor);
+    const keptOnReject = typed.length > 0 ? placedCols.size : 0;
+    const refusedHeadings = new Set(
+      [...placedCols].map((col) => rowsIn(editor.state.doc)[0]?.[col] ?? ""),
+    );
     const undo = () => yUndoPluginKey.getState(editor.state)?.undoManager.undo();
     const ids = pendingIn(editor.state).map((each) => each.id);
     for (const picked of [...ids.map((id) => new Set([id])), "all" as const]) {
@@ -448,7 +453,9 @@ describe("the User's own edits to a table while an outside agent's change to it 
           const rows = rowsIn(editor.state.doc);
           const what = `${outcome} ${JSON.stringify(rows)}`;
           for (const row of rows) expect(row, what).toHaveLength(rows[0]?.length ?? 0);
-          expect(emptyHeadings(rows), what).toBeLessThanOrEqual(empties);
+          expect(emptyHeadings(rows), what).toBeLessThanOrEqual(
+            empties + (outcome === "reject" ? keptOnReject : 0),
+          );
           return { rows, what };
         };
         decide(picked);
@@ -461,7 +468,9 @@ describe("the User's own edits to a table while an outside agent's change to it 
         for (const { value, heading } of usersIn(rows)) {
           const was = typed.find((each) => each.value === value)?.heading ?? "";
           expect(
-            was === heading || (heading !== "" && was.includes(heading)),
+            was === heading ||
+              (heading !== "" && was.includes(heading)) ||
+              (outcome === "reject" && heading === "" && refusedHeadings.has(was)),
             `${value}: ${what}`,
           ).toBe(true);
         }

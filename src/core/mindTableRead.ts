@@ -25,21 +25,24 @@ export function readTableRows(
   const rows: TableCell[][] = [];
   for (const row of table.toArray()) {
     if (!(row instanceof Y.XmlElement)) continue;
-    const rowChange = readers.changeOf(row);
+    const rowKept = state.keptUserCells.has(row);
+    const rowChange = rowKept ? {} : readers.changeOf(row);
     if (!rowChange) continue;
     const cells: TableCell[] = [];
     for (const cell of row.toArray()) {
       if (!(cell instanceof Y.XmlElement) || state.dropped.has(cell)) continue;
+      const emptied = state.emptiedCells.has(cell);
       const kept = state.keptUserCells.has(cell);
       const inh = state.inherited.get(cell);
       const inhPending = inh ? readers.pendingOf(inh) : undefined;
-      const cellChange = kept
-        ? {}
-        : inh && inhPending
-          ? inh.kind === "insert"
-            ? { inserted: inhPending }
-            : { deleted: inhPending }
-          : readers.changeOf(cell);
+      const cellChange =
+        kept || emptied
+          ? {}
+          : inh && inhPending
+            ? inh.kind === "insert"
+              ? { inserted: inhPending }
+              : { deleted: inhPending }
+            : readers.changeOf(cell);
       if (!cellChange) continue;
       const change = { ...rowChange, ...cellChange };
       const cellOnly: Pendings = {
@@ -51,8 +54,10 @@ export function readTableRows(
       const align = cell.getAttribute("align");
       const textAlign: TableAlign =
         align === "left" || align === "center" || align === "right" ? align : null;
-      let content = readers.readChildren(cell, kept);
-      if (kept) {
+      let content: Block[] = emptied
+        ? [{ kind: "paragraph", content: [] }]
+        : readers.readChildren(cell, kept || rowKept);
+      if (kept || rowKept) {
         const nonEmpty = content.filter(hasBlockText);
         if (nonEmpty.length > 0) content = nonEmpty;
       }

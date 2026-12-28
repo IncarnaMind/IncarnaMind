@@ -415,8 +415,17 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
       await ctx.client.settled();
 
       const { cleanXml, trackedXml, sharePage, html } = await exportAll(ctx.core, ctx.id);
-      expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2, 2]);
-      expect(htmlTableWidths(sharePage)).toEqual([2, 2, 2, 2]);
+      const cleanView = wordTableView(cleanXml, () => "accept");
+      expect(cleanView.widths).toEqual([3, 3, 3, 3]);
+      expect(cleanView.rows).toEqual([
+        ["Quay", "Cost", ""],
+        ["North", "1,200", ""],
+        ["West", "640", "6m"],
+        ["South", "800", ""],
+      ]);
+      expect(htmlTableWidths(sharePage)).toEqual([3, 3, 3, 3]);
+      expect(sharePage).toContain("6m");
+      expect(sharePage).not.toContain("Depth");
       expect(htmlTableWidths(html)).toEqual([3, 3, 3, 3]);
       // HTML review marks the pasted row's 3rd cell as part of the suggestion
       expect(html).toContain('<ins class="change">6m</ins>');
@@ -521,8 +530,12 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
           trackChanges: kind === "imported",
         });
 
-        expect(wordTableView(cleanXml, () => "accept").widths).toEqual([3, 3, 3]);
-        expect(htmlTableWidths(sharePage)).toEqual([3, 3, 3]);
+        const cleanView = wordTableView(cleanXml, () => "accept");
+        expect(cleanView.widths).toEqual([3, 3, 3, 3]);
+        expect(cleanView.rows[3]).toEqual(["", "", "n3"]);
+        expect(htmlTableWidths(sharePage)).toEqual([3, 3, 3, 3]);
+        expect(sharePage).toContain("n3");
+        expect(sharePage).not.toContain("East");
         expect(htmlTableWidths(html)).toEqual([3, 3, 3, 3]);
         expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3, 3]);
         if (kind === "native") {

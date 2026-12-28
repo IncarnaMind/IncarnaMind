@@ -12,6 +12,7 @@ import {
   type ProposalRef,
 } from "../core/api";
 import { LIST_ITEMS } from "./emptiedLists";
+import { keptTableParts } from "./omittedColumns";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -20,7 +21,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollbackText";
-import { byColumns, dropRows } from "./tableRows";
+import { dropRows } from "./tableRows";
 import { holdsAiWords, keepsTypedWords } from "./typedWords";
 
 export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
@@ -90,11 +91,17 @@ function pruneStagedRow(
   readRef: (value: unknown) => ProposalRef | null,
   narrowed: Set<Y.XmlElement>,
   items: Set<Y.XmlElement>,
+  emptied?: ReadonlySet<Y.XmlElement>,
 ): boolean {
   if (!hasUserContent(row, ranges)) return false;
   row.removeAttribute(PROPOSAL_ATTRIBUTE);
   for (const cell of row.toArray()) {
     if (!(cell instanceof Y.XmlElement)) continue;
+    if (emptied?.has(cell)) {
+      if (cell.length > 0) cell.delete(0, cell.length);
+      keepCell(cell);
+      continue;
+    }
     cell.removeAttribute(PROPOSAL_ATTRIBUTE);
     const cellChildren = cell.toArray();
     for (let c = cellChildren.length - 1; c >= 0; c--) {
@@ -133,65 +140,24 @@ export function keepTypedColumns(
   ranges: StagedClockRanges | undefined,
   outcome: "accept" | "reject",
   wanted: (ref: ProposalRef) => boolean,
-  readAttribute: (value: unknown) => ProposalAttribute | null,
+  _readAttribute: (value: unknown) => ProposalAttribute | null,
   kept: Set<Y.XmlElement>,
   addOnly: ReadonlySet<string>,
+  emptied?: Set<Y.XmlElement>,
 ): (ref: ProposalRef) => boolean {
   if (outcome !== "reject") return wanted;
-  const added = (part: Y.XmlElement) => {
-    const ref = readAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
-    return ref?.kind === "insert" && wanted(ref) ? ref : null;
-  };
-  interface Part {
-    refs: ProposalRef[];
-    parts: Y.XmlElement[];
-    cells: Y.XmlElement[];
-  }
-  const writings = new Map<string, { rows: Part[]; columns: Y.XmlElement[] }>();
-  const refOf = new Map<Y.XmlElement, ProposalRef>();
-  for (const row of table.toArray()) {
-    if (!(row instanceof Y.XmlElement)) continue;
-    const newRow = added(row);
-    const cells = row
-      .toArray()
-      .filter((cell): cell is Y.XmlElement => cell instanceof Y.XmlElement);
-    for (const cell of newRow ? [] : cells) {
-      const ref = added(cell);
-      if (!ref) continue;
-      const writing = writings.get(ref.request) ?? { rows: [], columns: [] };
-      writing.columns.push(cell);
-      refOf.set(cell, ref);
-      writings.set(ref.request, writing);
-    }
-    if (!newRow) continue;
-    const writing = writings.get(newRow.request) ?? { rows: [], columns: [] };
-    writing.rows.push({ refs: [newRow], parts: [row], cells });
-    writings.set(newRow.request, writing);
-  }
-  const staying = new Set<string>();
-  for (const [request, writing] of writings) {
-    let typed = false;
-    const columns: Y.XmlElement[] = [];
-    const parts = [
-      ...writing.rows.map((part) => ({ ...part, column: false })),
-      ...byColumns(table, writing.columns).map((cells) => ({
-        refs: cells.flatMap((cell) => refOf.get(cell) ?? []),
-        parts: cells,
-        cells,
-        column: true,
-      })),
-    ];
-    // Each column or row it added keeps the User's words or goes as a whole.
-    for (const part of parts) {
-      if (!(ranges || part.refs.every((ref) => keepsTyped(ref, addOnly, part.parts)))) continue;
-      typed ||= part.cells.some((cell) => hasUserContent(cell, ranges ?? REJECTED));
-      if (part.column) columns.push(...part.cells);
-    }
-    if (!typed) continue;
-    staying.add(request);
-    for (const cell of columns) kept.add(cell);
-  }
-  return (ref) => wanted(ref) && !staying.has(ref.request);
+  const active = ranges ?? REJECTED;
+  const found = keptTableParts(
+    table,
+    wanted,
+    (cell) => hasUserContent(cell, active),
+    addOnly,
+    ranges !== undefined,
+  );
+  for (const row of found.keptRows) kept.add(row);
+  for (const cell of found.keptCells) kept.add(cell);
+  if (emptied) for (const cell of found.emptiedCells) emptied.add(cell);
+  return (ref) => wanted(ref) && !found.keptColIds.has(ref.id);
 }
 
 function pruneStagedTable(
@@ -276,23 +242,38 @@ export function removeRejectedElement(opts: {
   removedFrom: Map<string, string | null>;
   narrowed: Set<Y.XmlElement>;
   items: Set<Y.XmlElement>;
-  /** Cells of added columns that stay (`keepTypedColumns`). */
+  /** Cells of added columns and kept combined-change rows that stay (`keepTypedColumns`). */
   kept: ReadonlySet<Y.XmlElement>;
+  /** Moved-column cells kept empty when a User-added row cell keeps the column. */
+  emptied?: ReadonlySet<Y.XmlElement>;
   /** The targets of a Proposal that only adds (`keepsTyped`). */
   addOnly: ReadonlySet<string>;
 }): void {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
   let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert") {
+    if (opts.emptied?.has(child)) {
+      if (child.length > 0) child.delete(0, child.length);
+      keepCell(child);
+      return;
+    }
     // A cell added to the User's table keeps their words only with its column (`keepTypedColumns`).
     const inRow = parent instanceof Y.XmlElement && parent.nodeName === "tableRow";
+    const isRow = child.nodeName === "tableRow";
     const keeps =
-      (inRow ? opts.kept.has(child) : keepsTyped(attribute, opts.addOnly, [child])) &&
+      (inRow
+        ? opts.kept.has(child)
+        : isRow
+          ? opts.kept.has(child) || keepsTyped(attribute, opts.addOnly, [child])
+          : keepsTyped(attribute, opts.addOnly, [child])) &&
       opts.revisedIds(attribute.request).size === 0;
     const ranges = staged ?? (keeps ? REJECTED : undefined);
-    if (ranges)
-      kept = pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
-    if (opts.kept.has(child)) {
+    if (ranges) {
+      kept = isRow
+        ? pruneStagedRow(child, ranges, opts.wanted, opts.readRef, narrowed, items, opts.emptied)
+        : pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
+    }
+    if (inRow && opts.kept.has(child)) {
       keepCell(child);
       return;
     }

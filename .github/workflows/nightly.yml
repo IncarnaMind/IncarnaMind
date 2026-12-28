@@ -376,6 +376,37 @@ jobs:
           INPUT_FIRST_SEED: ${{ inputs.first_seed }}
           INPUT_COUNT: ${{ inputs.count }}
 
+  # Random table edits beside pending changes, clean copies, Markdown, and short-row Word files:
+  # a failure names its seed (`TABLE_WORDS_SEED=<seed> TABLE_WORDS_RUNS=1`).
+  table-words:
+    name: Table words kept
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'random-files' || inputs.only == 'sent-files' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: |
+          if [[ -n "$INPUT_FIRST_SEED" ]]; then
+            if [[ ! "$INPUT_FIRST_SEED" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid first_seed: $INPUT_FIRST_SEED" >&2
+              exit 1
+            fi
+            START="$INPUT_FIRST_SEED"
+          else
+            START=$((GITHUB_RUN_NUMBER * 1000 + 1))
+          fi
+          echo "Running TABLE_WORDS_SEED=${START} TABLE_WORDS_RUNS=120 TABLE_WORDS_STEPS=25"
+          TABLE_WORDS_SEED="${START}" TABLE_WORDS_RUNS="120" TABLE_WORDS_STEPS="25" npx vitest run tests/core/tableWordsKept.test.ts
+        env:
+          INPUT_FIRST_SEED: ${{ inputs.first_seed }}
+
   # New files each night, compared with what their maker put in them, one in ten of the Word files
   # and workbooks printed to PDF by LibreOffice too (#5198). A failure names its seeds:
   # GIVEN_FILES="<seed>:1" runs one again.
@@ -619,7 +650,7 @@ jobs:
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, given-files, kept-inside, linked-folders, journeys-linux, journeys-windows, journeys-macos, refusals-linux, refusals-windows, refusals-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos, sent-files, table-words, given-files, kept-inside, linked-folders, journeys-linux, journeys-windows, journeys-macos, refusals-linux, refusals-windows, refusals-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

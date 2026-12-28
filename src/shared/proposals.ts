@@ -530,9 +530,10 @@ function resolveExactly(
   /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
   const items = new Set<Y.XmlElement>();
   const kept = new Set<Y.XmlElement>();
+  const emptied = new Set<Y.XmlElement>();
   const addOnly = addOnlyTargets();
   const fitted = (table: Y.XmlElement) =>
-    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept, addOnly);
+    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept, addOnly, emptied);
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
     resolveProposalText(
       text,
@@ -586,6 +587,7 @@ function resolveExactly(
             narrowed,
             items,
             kept,
+            emptied,
             addOnly,
           });
           continue;
