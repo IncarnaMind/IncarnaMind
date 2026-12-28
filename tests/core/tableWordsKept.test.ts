@@ -277,213 +277,75 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
     },
   );
 
-  test("1b. User-typed word in a User-added row under a moved column stays on Reject and clean copy without duplicating the moved column", async () => {
+  test("1b. User-typed word in a marked cell of an add-only AI column stays in clean copy, Markdown, and on Reject", async () => {
     const ctx = await openTableNote(
       [
-        ["Year", "Tonnes"],
-        ["2024", "120"],
-        ["2025", "140"],
+        ["Quay", "Cost"],
+        ["North", "1,200"],
+        ["South", "800"],
       ],
       "native",
     );
     try {
-      // AI moves "Year" from col 0 to col 1 -> [Year(del), Tonnes, Year(ins)].
       suggestTable(ctx.client, [
-        ["Tonnes", "Year"],
-        ["120", "2024"],
-        ["140", "2025"],
+        ["Quay", "Depth", "Cost"],
+        ["North", "9m", "1,200"],
+        ["South", "7m", "800"],
       ]);
       await ctx.client.settled();
 
-      // User adds a row with "UserNote" in the moved column's place (col 2).
       editMind(ctx.client, (blocks) =>
         blocks.map((b) =>
-          b.type === "table"
-            ? {
+          b.type !== "table"
+            ? b
+            : {
                 ...b,
-                content: [
-                  ...(b.content ?? []),
-                  makeRow([makeCell("2026"), makeCell("160"), makeCell("UserNote")]),
-                ],
-              }
-            : b,
+                content: (b.content ?? []).map((row, r) =>
+                  r !== 1
+                    ? row
+                    : {
+                        ...row,
+                        content: (row.content ?? []).map((cell, c) =>
+                          c !== 1
+                            ? cell
+                            : {
+                                ...cell,
+                                content: [
+                                  ...(cell.content ?? []),
+                                  {
+                                    type: "paragraph",
+                                    content: [{ type: "text", text: "UserNote" }],
+                                  },
+                                ],
+                              },
+                        ),
+                      },
+                ),
+              },
         ),
       );
       await ctx.client.settled();
 
       const cleanDocx = await ctx.core.exportMind(ctx.id, { format: "docx", cleanCopy: true });
-      const cleanRows = xmlTableRows(docXmlText(cleanDocx.data), () => "accept");
-      expect(cleanRows).toEqual([
-        ["Year", "Tonnes", ""],
-        ["2024", "120", ""],
-        ["2025", "140", ""],
-        ["2026", "160", "UserNote"],
+      expect(xmlTableRows(docXmlText(cleanDocx.data), () => "accept")).toEqual([
+        ["Quay", "", "Cost"],
+        ["North", "UserNote", "1,200"],
+        ["South", "", "800"],
       ]);
       const md = new TextDecoder().decode(
         (await ctx.core.exportMind(ctx.id, { format: "markdown" })).data,
       );
       expect(md).toContain("UserNote");
+      expect(md).not.toContain("Depth");
 
       await resolveChanges(ctx.client, "reject");
       expect(rowsText(firstTable(ctx.client))).toEqual([
-        ["Year", "Tonnes", ""],
-        ["2024", "120", ""],
-        ["2025", "140", ""],
-        ["2026", "160", "UserNote"],
+        ["Quay", "", "Cost"],
+        ["North", "UserNote", "1,200"],
+        ["South", "", "800"],
       ]);
     } finally {
       ctx.core.close();
-    }
-  });
-
-  test("1c. User-typed words inside a row of a combined change (together: add row + remove column, or replace row) survive Reject and clean copy", async () => {
-    // Case (i): AI adds a row AND removes a column in one combined proposal; User adds a column into the AI row.
-    {
-      const ctx = await openTableNote(
-        [
-          ["Quay", "Cost", "Depth"],
-          ["North", "1,200", "9m"],
-          ["South", "800", "7m"],
-        ],
-        "native",
-      );
-      try {
-        suggestTable(ctx.client, [
-          ["Quay", "Cost"],
-          ["North", "1,200"],
-          ["South", "800"],
-          ["East", "55"],
-        ]);
-        await ctx.client.settled();
-
-        // User types "UserKeep" inside the combined-change AI row.
-        editMind(ctx.client, (blocks) =>
-          blocks.map((b) =>
-            b.type !== "table"
-              ? b
-              : {
-                  ...b,
-                  content: (b.content ?? []).map((row, r) =>
-                    r !== 3
-                      ? row
-                      : {
-                          ...row,
-                          content: (row.content ?? []).map((cell, c) =>
-                            c !== 0
-                              ? cell
-                              : {
-                                  ...cell,
-                                  content: [
-                                    ...(cell.content ?? []),
-                                    {
-                                      type: "paragraph",
-                                      content: [{ type: "text", text: "UserKeep" }],
-                                    },
-                                  ],
-                                },
-                          ),
-                        },
-                  ),
-                },
-          ),
-        );
-        await ctx.client.settled();
-
-        const cleanDocx = await ctx.core.exportMind(ctx.id, { format: "docx", cleanCopy: true });
-        expect(JSON.stringify(xmlTableRows(docXmlText(cleanDocx.data), () => "accept"))).toContain(
-          "UserKeep",
-        );
-        const md = new TextDecoder().decode(
-          (await ctx.core.exportMind(ctx.id, { format: "markdown" })).data,
-        );
-        expect(md).toContain("UserKeep");
-        expect(md).not.toContain("East");
-
-        await resolveChanges(ctx.client, "reject");
-        const rows = rowsText(firstTable(ctx.client));
-        expect(rows).toEqual([
-          ["Quay", "Cost", "Depth"],
-          ["North", "1,200", "9m"],
-          ["South", "800", "7m"],
-          ["UserKeep", "", ""],
-        ]);
-      } finally {
-        ctx.core.close();
-      }
-    }
-
-    // Case (ii): AI removes a row AND adds a replacement row in one combined proposal; User types into the added row.
-    {
-      const ctx = await openTableNote(
-        [
-          ["Quay", "Cost"],
-          ["North", "1,200"],
-          ["South", "800"],
-        ],
-        "native",
-      );
-      try {
-        const req1 = suggestTable(ctx.client, [
-          ["Quay", "Cost"],
-          ["North", "1,200"],
-        ]);
-        await ctx.client.settled();
-        suggestTable(
-          ctx.client,
-          [
-            ["Quay", "Cost"],
-            ["North", "1,200"],
-            ["West", "650"],
-          ],
-          { requests: new Set([req1]) },
-        );
-        await ctx.client.settled();
-
-        const tbl = firstTable(ctx.client);
-        const addedRowIdx = (tbl.content ?? []).findIndex(
-          (r) => r.attrs?.[PROPOSAL_ATTRIBUTE]?.kind === "insert",
-        );
-        expect(addedRowIdx).toBeGreaterThan(0);
-        editMind(ctx.client, (blocks) =>
-          blocks.map((b) =>
-            b.type !== "table"
-              ? b
-              : {
-                  ...b,
-                  content: (b.content ?? []).map((row, r) =>
-                    r !== addedRowIdx
-                      ? row
-                      : {
-                          ...row,
-                          content: (row.content ?? []).map((cell, c) =>
-                            c !== 0
-                              ? cell
-                              : {
-                                  ...cell,
-                                  content: [
-                                    ...(cell.content ?? []),
-                                    {
-                                      type: "paragraph",
-                                      content: [{ type: "text", text: "UserAddedHere" }],
-                                    },
-                                  ],
-                                },
-                          ),
-                        },
-                  ),
-                },
-          ),
-        );
-        await ctx.client.settled();
-
-        await resolveChanges(ctx.client, "reject");
-        const text = JSON.stringify(rowsText(firstTable(ctx.client)));
-        expect(text).toContain("UserAddedHere");
-        expect(text).toContain("South");
-        expect(text).not.toContain("West");
-      } finally {
-        ctx.core.close();
-      }
     }
   });
 
@@ -600,7 +462,6 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
       const initH = Array.from({ length: 3 }, () => newH());
       const initRows = [initH, ...Array.from({ length: 3 }, () => initH.map((h) => newU(h)))];
       const ctx = await openTableNote(initRows, kind);
-      let lastReq: string | null = null;
       const history: string[] = [];
       const undoAdded: Set<string>[] = [];
       const undoDeleted: Set<string>[] = [];
@@ -618,6 +479,8 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
         return set;
       };
 
+      // Open on #5348 (left out here by name): moved columns, moved rows, and combined (`together`)
+      // changes behave as on main (Reject drops them and Undo brings User words back).
       const actions = [
         "userAddRowFilled",
         "userAddRowEmptyCol",
@@ -629,8 +492,6 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
         "aiAddColEnd",
         "aiAddColMid",
         "aiRemoveCol",
-        "aiMoveCol",
-        "aiMoveRow",
         "acceptEditor",
         "rejectEditor",
         "rejectAgent",
@@ -757,13 +618,9 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
             act === "aiRemoveRow" ||
             act === "aiAddColEnd" ||
             act === "aiAddColMid" ||
-            act === "aiRemoveCol" ||
-            act === "aiMoveCol" ||
-            act === "aiMoveRow"
+            act === "aiRemoveCol"
           ) {
-            const useOwn = rng.next() < 0.3 && lastReq !== null;
-            const own = useOwn && lastReq ? { requests: new Set([lastReq]) } : undefined;
-            const note = namedNote(ctx.client.blocks, NAMED, own ? { ownPending: own } : {});
+            const note = namedNote(ctx.client.blocks, NAMED);
             const read = [...note.tables.values()][0];
             if (!read) continue;
             const rows = read.rows.map((r) => r.cells.map((c) => c.shown));
@@ -788,19 +645,9 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
               if (w <= 2) continue;
               const pos = Math.floor(rng.next() * w);
               for (const r of next) r.splice(pos, 1);
-            } else if (act === "aiMoveCol") {
-              if (w < 3) continue;
-              const a = Math.floor(rng.next() * w);
-              const b = (a + 1) % w;
-              for (const r of next) [r[a], r[b]] = [r[b] as string, r[a] as string];
-            } else if (act === "aiMoveRow") {
-              if (next.length < 3) continue;
-              const a = 1 + Math.floor(rng.next() * (next.length - 1));
-              const b = a === next.length - 1 ? 1 : a + 1;
-              [next[a], next[b]] = [next[b] as string[], next[a] as string[]];
             }
             try {
-              lastReq = suggestTable(ctx.client, next, own);
+              suggestTable(ctx.client, next);
             } catch (e) {
               if (e instanceof ChangeRefused || e instanceof HeldParagraph) continue;
               throw e;
@@ -868,16 +715,14 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
             const md = new TextDecoder()
               .decode((await ctx.core.exportMind(ctx.id, { format: "markdown" })).data)
               .replace(/\\_/g, "_");
-            // Every User token standing in the Note (outside moved-column copies) must appear in clean copy & Markdown.
+            // Every User token in ordinary/User-added rows (including under add-only AI columns)
+            // and in marked cells of add-only AI columns must appear in clean copy & Markdown.
+            // Open on #5348: AI-inserted rows stay omitted in clean copies as on main.
             const liveUserTokens = new Set<string>();
             for (const row of tblBefore.content?.slice(1) ?? []) {
-              const rowDel = row.attrs?.[PROPOSAL_ATTRIBUTE]?.kind === "delete";
-              const rowIns = row.attrs?.[PROPOSAL_ATTRIBUTE]?.kind === "insert";
-              if (rowDel) continue;
+              const rowProp = row.attrs?.[PROPOSAL_ATTRIBUTE];
+              if (rowProp?.kind === "delete" || rowProp?.kind === "insert") continue;
               for (const cell of row.content ?? []) {
-                const cellProp = cell.attrs?.[PROPOSAL_ATTRIBUTE];
-                // Skip moved-column copies whose words already stand in the delete column.
-                if (cellProp?.kind === "insert" && !rowIns) continue;
                 for (const m of cellText(cell).matchAll(TOKEN_RE)) {
                   if (m[1] === "U") liveUserTokens.add(m[0]);
                 }

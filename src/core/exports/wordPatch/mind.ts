@@ -198,8 +198,7 @@ export function mindJson(
   omitGenerated = false,
 ): NodeJSON | null {
   if (state?.dropped.has(element)) return null;
-  const emptied = state?.emptiedCells.has(element) === true;
-  const kept = state?.keptUserCells.has(element) === true || emptied;
+  const kept = state?.keptUserCells.has(element) === true;
   const own = kept
     ? undefined
     : (state?.inherited.get(element) ?? element.getAttribute(PROPOSAL_ATTRIBUTE));
@@ -207,8 +206,8 @@ export function mindJson(
   if (attribute?.kind === "insert" && !pendingOf(attribute, review)) return null;
   const childState = childTableState(element, review, state);
   const childOmit = omitGenerated || kept;
-  const content: NodeJSON[] = emptied ? [{ type: "paragraph", attrs: {}, content: [] }] : [];
-  for (const child of emptied ? [] : element.toArray()) {
+  const content: NodeJSON[] = [];
+  for (const child of element.toArray()) {
     if (child instanceof Y.XmlText) {
       for (const run of child.toDelta() as {
         insert: unknown;

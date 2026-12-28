@@ -1983,7 +1983,7 @@ describe("a row the User adds while a column's change waits (#3958)", () => {
       MOVED,
       ["u0", "u1", "u2"],
       [...MOVING, ["u0", "u1", "u2"]],
-      [...WAITING.map((r) => [...r, ""]), ["u0", "u1", "u2"]],
+      [...WAITING, ["u0", "u1"]],
       true,
     ],
     [

@@ -32,8 +32,10 @@ import type { NodeJSON } from "../../src/shared/blockJson";
 import { BRIDGE_KEY, FILES_BRIDGE_KEY } from "../../src/shared/bridge";
 import { chartFromTable, gridOfTable } from "../../src/shared/charts";
 import {
+  addOnlyTargets,
   decideProposals,
   outOfDateProposals,
+  readProposalAttribute,
   targetHash,
   targetText,
 } from "../../src/shared/proposals";
@@ -437,10 +439,20 @@ describe("the User's own edits to a table while an outside agent's change to it 
     apply(editor);
     const edited = editor.state.doc.toJSON();
     const typed = usersIn(rowsIn(editor.state.doc));
-    const placedCols = columnPlaces(editor);
-    const keptOnReject = typed.length > 0 ? placedCols.size : 0;
+    const addOnly = addOnlyTargets();
+    const keptAddOnlyCols = new Set<number>();
+    editor.state.doc.descendants((node) => {
+      if (node.type.name !== "table") return true;
+      node.firstChild?.forEach((cell, _, at) => {
+        const ref = readProposalAttribute(cell.attrs.proposal);
+        if (ref?.kind === "insert" && ref.target !== undefined && addOnly.has(ref.target))
+          keptAddOnlyCols.add(at);
+      });
+      return false;
+    });
+    const keptOnReject = typed.length > 0 ? keptAddOnlyCols.size : 0;
     const refusedHeadings = new Set(
-      [...placedCols].map((col) => rowsIn(editor.state.doc)[0]?.[col] ?? ""),
+      [...keptAddOnlyCols].map((col) => rowsIn(editor.state.doc)[0]?.[col] ?? ""),
     );
     const undo = () => yUndoPluginKey.getState(editor.state)?.undoManager.undo();
     const ids = pendingIn(editor.state).map((each) => each.id);

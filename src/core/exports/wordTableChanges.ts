@@ -29,8 +29,7 @@ export function tableNodeAttrs(
   rowChange: unknown,
   state: TableColumnState | undefined,
 ): Record<string, unknown> {
-  const kept =
-    state?.keptUserCells.has(element) === true || state?.emptiedCells.has(element) === true;
+  const kept = state?.keptUserCells.has(element) === true;
   const inherited = state?.inherited.get(element);
   const attrs: Record<string, unknown> = { ...element.getAttributes() };
   if (kept) delete attrs[PROPOSAL_ATTRIBUTE];
