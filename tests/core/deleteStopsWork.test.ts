@@ -977,7 +977,7 @@ describe("multi-Note carry preflight, preparing requests, and legacy check Note 
       void preparingB.then(() => {
         preparingSettled = true;
       });
-      await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(preparingSettled).toBe(false);
       await core.deleteMind(noteA.id);
       releaseRun.resolve();
@@ -1093,14 +1093,14 @@ describe("multi-Note carry preflight, preparing requests, and legacy check Note 
       expect(first).toMatchObject({ kind: "own-ai", start: { kind: "started" } });
       await firstStarted.promise;
 
-      // Second Note-keyed press (`again: true`) registers synchronously in `presses` and waits behind
-      // the running check.
+      // Second Note-keyed press (`again: true`) drains past `presses.inTurn()` and parks inside
+      // `goingOn.does()` behind the running check before the Document is deleted.
       const waitingPress = core.checkItem({ item: noteItem, pairingId: pairing.id, again: true });
       let waitingSettled = false;
       void waitingPress.then(() => {
         waitingSettled = true;
       });
-      await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(waitingSettled).toBe(false);
 
       await core.deleteDocument(reportDoc.id);

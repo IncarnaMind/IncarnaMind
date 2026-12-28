@@ -1,7 +1,9 @@
 import type { AgentPairing, AgentSettings } from "../../core/api";
-import { NO_AGENTS, nextReadSeq, readSeqByKey, useAskable } from "./askYourAiStore";
+import { isLatestRead, NO_AGENTS, nextReadSeq, readSeqByKey, useAskable } from "./askYourAiStore";
 import { core } from "./core";
 import { pruneDisconnectedMissingPrograms } from "./noteAskMissing";
+
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 const keepLiveByKey = (
   held: Readonly<Record<string, readonly AgentPairing[]>>,
@@ -19,17 +21,52 @@ const keepLiveByKey = (
   return changed ? next : held;
 };
 
+interface PendingStandalone {
+  readonly restart: () => void;
+}
+
+const standaloneByKey = new Map<string, PendingStandalone>();
+
 /**
- * Drops disconnected AIs (or all AIs when disabled) from cached askable lists and retained
- * missing-program pills immediately on `agents.changed`, and invalidates in-flight reads so
- * failed or stale reads never restore them.
+ * Registers an in-flight standalone read (`loadConnectedAgents` / `preloadAgentsToAsk`) so it
+ * restarts once if `agents.changed` invalidates it while no hook is mounted for that key.
+ */
+export function trackStandaloneRead(key: string, restart: () => void): () => void {
+  const entry: PendingStandalone = { restart };
+  standaloneByKey.set(key, entry);
+  return () => {
+    if (standaloneByKey.get(key) === entry) standaloneByKey.delete(key);
+  };
+}
+
+let lastPrunedEvent: unknown = null;
+
+/**
+ * Drops disconnected AIs from cached askable lists and retained missing-program pills immediately
+ * on `agents.changed` (preserving hosted candidates while connecting is off), invalidates
+ * in-flight reads so failed or stale reads never restore removed AIs, and restarts invalidated
+ * standalone reads if no mounted hook refreshes their key. Deduplicated per event so multiple
+ * listeners never invalidate reads started by an earlier listener on the same event.
  */
 export function pruneOnAgentsChanged(next?: Pick<AgentSettings, "enabled" | "pairings">): void {
-  if (!next || !Array.isArray(next.pairings)) return;
-  const liveIds = next.enabled ? new Set(next.pairings.map((each) => each.id)) : new Set<string>();
-  for (const key of readSeqByKey.keys()) nextReadSeq(key);
+  if (!next || !Array.isArray(next.pairings) || next === lastPrunedEvent) return;
+  lastPrunedEvent = next;
+  queueMicrotask(() => {
+    if (lastPrunedEvent === next) lastPrunedEvent = null;
+  });
+  const liveIds = new Set(next.pairings.map((each) => each.id));
+  const askIds = next.enabled ? liveIds : EMPTY_IDS;
+  const toRestart: { key: string; seq: number; restart: () => void }[] = [];
+  for (const key of readSeqByKey.keys()) {
+    const seq = nextReadSeq(key);
+    const pending = standaloneByKey.get(key);
+    if (pending) {
+      standaloneByKey.delete(key);
+      toRestart.push({ key, seq, restart: pending.restart });
+    }
+  }
   useAskable.setState((held) => {
-    const byMind = keepLiveByKey(held.byMind, liveIds);
+    const byMind = keepLiveByKey(held.byMind, askIds);
     const noteByMind = keepLiveByKey(held.noteByMind, liveIds);
     const connectedByMind = keepLiveByKey(held.connectedByMind, liveIds);
     const fallbackNoteByMind = keepLiveByKey(held.fallbackNoteByMind, liveIds);
@@ -41,6 +78,11 @@ export function pruneOnAgentsChanged(next?: Pick<AgentSettings, "enabled" | "pai
       : { byMind, noteByMind, connectedByMind, fallbackNoteByMind };
   });
   pruneDisconnectedMissingPrograms(liveIds);
+  for (const each of toRestart) {
+    queueMicrotask(() => {
+      if (isLatestRead(each.key, each.seq)) each.restart();
+    });
+  }
 }
 
 let subscribedOn: unknown = null;

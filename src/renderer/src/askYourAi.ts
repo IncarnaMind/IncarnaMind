@@ -17,7 +17,11 @@ import {
   openHomeIfHostedReaches,
   showNoAskableAgentNotice,
 } from "./askScopeReach";
-import { ensureAgentsChangedPruned, pruneOnAgentsChanged } from "./askYourAiPrune";
+import {
+  ensureAgentsChangedPruned,
+  pruneOnAgentsChanged,
+  trackStandaloneRead,
+} from "./askYourAiPrune";
 import {
   askableKeyOf,
   isLatestRead,
@@ -64,6 +68,7 @@ const readRunsHere = (): Promise<readonly string[]> => {
 export async function loadConnectedAgents(): Promise<void> {
   ensureAgentsChangedPruned();
   const seq = nextReadSeq("");
+  const untrack = trackStandaloneRead("", () => void loadConnectedAgents());
   try {
     const [agents, noteAgents] = await Promise.all([
       core.listAgentsToAsk(null),
@@ -75,6 +80,8 @@ export async function loadConnectedAgents(): Promise<void> {
     else if (Array.isArray(noteAgents)) putNoteAgents("", noteAgents);
   } catch (error) {
     useAppStore.getState().reportError(error);
+  } finally {
+    untrack();
   }
 }
 
@@ -102,8 +109,10 @@ export function preloadAgentsToAsk(
     mindId !== null && documentId === undefined
       ? minds.find((each) => each.id === mindId)?.folderId
       : undefined;
+  const key = keyOf(mindId, documentId);
+  const untrack = trackStandaloneRead(key, () => void preloadAgentsToAsk(mindId, documentId));
   return runPreloadAgents({
-    key: keyOf(mindId, documentId),
+    key,
     readAgents: () => core.listAgentsToAsk(mindId, documentId),
     readNoteAgents: () =>
       documentId === undefined && hasNoteAgentsApi()
@@ -114,7 +123,7 @@ export function preloadAgentsToAsk(
     folderId,
     groups: library?.groups,
     maxWaitMs,
-  });
+  }).finally(untrack);
 }
 
 /** The clients a Note's own input can run here (ADR-0034), as last read. */

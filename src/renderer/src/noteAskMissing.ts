@@ -6,6 +6,7 @@
  */
 import { create } from "zustand";
 import type { AgentPairing } from "../../core/api";
+import { logCaught } from "./errorLog";
 import { useNotices } from "./notices";
 import type { NoteAsk } from "./ownAiInNote";
 
@@ -18,6 +19,30 @@ export interface MissingProgramState {
 export const useMissingProgram = create<{
   byMind: Readonly<Record<string, MissingProgramState>>;
 }>(() => ({ byMind: {} }));
+
+const useSendError = create<{
+  byMind: Readonly<Record<string, unknown>>;
+}>(() => ({ byMind: {} }));
+
+export const useNoteAskSendError = (mindId: string): unknown =>
+  useSendError((state) => (mindId in state.byMind ? state.byMind[mindId] : null));
+
+export function setNoteAskSendError(mindId: string, error: unknown): void {
+  useSendError.setState((state) => ({ byMind: { ...state.byMind, [mindId]: error } }));
+}
+
+export function recordNoteAskSendError(mindId: string, error: unknown): void {
+  logCaught(error);
+  setNoteAskSendError(mindId, error);
+}
+
+export function clearNoteAskSendError(mindId: string): void {
+  if (!(mindId in useSendError.getState().byMind)) return;
+  useSendError.setState((state) => {
+    const { [mindId]: _gone, ...rest } = state.byMind;
+    return { byMind: rest };
+  });
+}
 
 const STALE_PAIRING_REFUSALS = new Set([
   "error.agent.notConnected",
@@ -108,6 +133,7 @@ export function pruneDisconnectedMissingPrograms(liveIds: ReadonlySet<string>): 
 /** Clears any stale pairing refusals and retained missing-program problem once a request goes (#4442). */
 export function clearAfterSend(mindId: string): void {
   clearMissingProgramProblem(mindId);
+  clearNoteAskSendError(mindId);
   clearStalePairingRefusals();
 }
 

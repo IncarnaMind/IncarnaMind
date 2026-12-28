@@ -24,6 +24,7 @@ import { redoInNote, undoInNote } from "../../editor/noteUndoKeys";
 import { logCaught } from "../../errorLog";
 import { useT } from "../../i18n";
 import { meetingNoteViewFor } from "../../meetingViews";
+import * as sendErrorState from "../../noteAskMissing";
 import { isNoteAskOverLimit } from "../../noteAskSelection";
 import {
   askInNote,
@@ -130,7 +131,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const pairingId = pairing?.id ?? "";
   const runsOn = useNoteAgentName(mindId);
   const words = useNoteColumns((state) => state.draftByMind[mindId] ?? "");
-  const [sendError, setSendError] = useState<{ mindId: string; error: unknown } | null>(null);
+  const sendError = sendErrorState.useNoteAskSendError(mindId);
   const carry = useRef<InputCarry | null>(null);
   const open = useConversationOpen();
   const columnOpenWindow = useColumnOpen();
@@ -324,7 +325,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       going || selected !== null,
     );
     setNoteDraft(mindId, "");
-    setSendError(null);
+    sendErrorState.clearNoteAskSendError(mindId);
     // The quote goes with the words, as they leave the input.
     setWhole(true);
     // A request that didn't go keeps what the User typed in this Note's input, unless they have
@@ -363,7 +364,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       if (went === "sent" && !wasOpen) setColumnOpen(true);
     } catch (error) {
       giveBack();
-      setSendError({ mindId, error });
+      sendErrorState.recordNoteAskSendError(mindId, error);
     }
     return true;
   };
@@ -413,7 +414,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     }
     if (event.key === "Escape") {
       if (event.nativeEvent.isComposing) return;
-      if (canStop && stopKey !== null) void stopInNote(stopKey, footAsk);
+      if (sendError !== null) sendErrorState.clearNoteAskSendError(mindId);
+      else if (canStop && stopKey !== null) void stopInNote(stopKey, footAsk);
       else if (open) setColumnOpen(false);
       else if (meetingNoteViewFor(tabId, mindId) !== "transcript")
         readMindHandle.current?.returnToNote();
@@ -523,8 +525,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
         }}
       />
     ) : null;
-  const sendProblem =
-    sendError?.mindId === mindId ? <NoteAskSendProblem error={sendError.error} /> : null;
+  const sendProblem = sendError !== null ? <NoteAskSendProblem mindId={mindId} /> : null;
   const hideOpenLine =
     shownOpen &&
     !isPreflightFailure &&
@@ -543,7 +544,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       words={words}
       onWords={(next) => {
         typed(next);
-        setSendError(null);
+        sendErrorState.clearNoteAskSendError(mindId);
         clearNoteAsk(footConversationId, mindId, pairingId);
       }}
       quote={activeQuote}

@@ -15,6 +15,7 @@ import { useFixFirst } from "../../fixFirst";
 import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
 import { showWaitingChanges } from "../../mindChanges";
+import { clearNoteAskSendError, useNoteAskSendError } from "../../noteAskMissing";
 import {
   allowAndAskAgain,
   askedAgain,
@@ -41,11 +42,24 @@ import { sendsAgain } from "./sendsAgain";
 export { failureProblemText, unaskingModeOf };
 
 /** Inline problem line above the Note input when sending a question is refused. */
-export function NoteAskSendProblem({ error }: { error: unknown }) {
+export function NoteAskSendProblem({ mindId }: { mindId: string }) {
   const t = useT();
+  const error = useNoteAskSendError(mindId);
+  if (error === null) return null;
   return (
     <div data-testid="note-ask-pill" data-state="failed" className="note-ask-pill note-ask-end">
       <ProblemLine className="note-ask-problem-line">{errorMessage(error, t)}</ProblemLine>
+      <button
+        type="button"
+        data-testid="note-ask-send-problem-dismiss"
+        aria-label={t("error.dismiss")}
+        title={t("error.dismiss")}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => clearNoteAskSendError(mindId)}
+        className="note-ask-other-note-dismiss"
+      >
+        <CloseLineIcon />
+      </button>
     </div>
   );
 }
