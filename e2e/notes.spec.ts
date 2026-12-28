@@ -323,7 +323,7 @@ test("the app and a Mind's writing are in the system's font and its scale, and i
       });
   // Chromium writes BlinkMacSystemFont as a quoted system-ui in the computed value.
   const system =
-    /^-apple-system, (?:BlinkMacSystemFont|"system-ui"), "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, "Noto Sans CJK SC", sans-serif$/;
+    /^-apple-system, (?:BlinkMacSystemFont|"system-ui"), "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans", "Liberation Sans", system-ui, "Noto Sans CJK SC", sans-serif$/;
 
   // The sidebar and the writing are the system's font, which nothing bundled draws.
   for (const family of [

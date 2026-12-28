@@ -69,6 +69,14 @@ import {
   useFirstPress,
   useShowRest,
 } from "./ShowRestButton";
+import {
+  hasMoreBelow,
+  isAtScrollEnd,
+  overflowsVertically,
+  pinScrollToEnd,
+  useCut,
+  wasPinnedAtEnd,
+} from "./scrollEnd";
 
 export { OwnStepText, WaitingLine } from "./OwnStepText";
 export { ASKS_NOTHING };
@@ -298,8 +306,7 @@ function keyedOutOfView(event: KeyboardEvent<HTMLElement>, part: HTMLElement) {
     const at = inner.getBoundingClientRect();
     const isBody = inner.classList.contains("own-ask-body");
     const topFade = isBody && inner.scrollTop > 1 ? BODY_FADE : 0;
-    const bottomFade =
-      isBody && inner.scrollTop + inner.clientHeight < inner.scrollHeight - 1 ? BODY_FADE : 0;
+    const bottomFade = isBody && hasMoreBelow(inner) ? BODY_FADE : 0;
     bands.push({
       top: Math.max(at.top + inner.clientTop + topFade, 0),
       bottom: Math.min(
@@ -366,10 +373,10 @@ function viewOf(element: HTMLElement, subtractBodyFade = true): View | null {
     if (at.classList.contains("own-ask-body")) {
       if (subtractBodyFade) {
         const moreAbove = at.scrollTop > 1;
-        const moreBelow = at.scrollTop + at.clientHeight < at.scrollHeight - 1;
+        const moreBelow = hasMoreBelow(at);
         if (moreAbove) aTop += BODY_FADE;
         if (moreBelow) aBottom -= BODY_FADE;
-        if (at.scrollHeight > at.clientHeight + 1) {
+        if (overflowsVertically(at)) {
           aRoom = Math.max(0, aRoom - (moreAbove && moreBelow ? 2 * BODY_FADE : BODY_FADE));
         }
       }
@@ -526,8 +533,8 @@ function lookAt(
     const rendered = allLinesOf(text);
     const first = rendered[0];
     const last = rendered.at(-1);
-    const needsScroll = box.scrollHeight > box.clientHeight + 1;
-    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+    const needsScroll = overflowsVertically(box);
+    const atEnd = isAtScrollEnd(box);
     const boxRect = box.getBoundingClientRect();
     const fallback: Drawn = {
       top: boxRect.top + box.clientTop,
@@ -567,9 +574,9 @@ function lookAt(
     (box && Number.parseFloat(getComputedStyle(box).lineHeight)) ||
     (named && Number.parseFloat(getComputedStyle(named).lineHeight)) ||
     18;
-  const bodyScrolls = body !== null && body.scrollHeight > body.clientHeight + 1;
+  const bodyScrolls = body !== null && overflowsVertically(body);
   const scroller = !bodyScrolls ? scrollerOf(card) : null;
-  const scrollerScrolls = scroller !== null && scroller.scrollHeight > scroller.clientHeight + 1;
+  const scrollerScrolls = scroller !== null && overflowsVertically(scroller);
   const cardRect = scrollerScrolls ? card.getBoundingClientRect() : null;
   const scrollerRect = scrollerScrolls && scroller ? scroller.getBoundingClientRect() : null;
   return {
@@ -594,9 +601,9 @@ function lookAt(
         ? cardRect.top >= scrollerRect.top + scroller.clientTop - 2
         : false,
     bodyAtEnd: bodyScrolls
-      ? body.scrollTop + body.clientHeight >= body.scrollHeight - 1
+      ? isAtScrollEnd(body)
       : scrollerScrolls && cardRect !== null && scrollerRect !== null && scroller !== null
-        ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1 ||
+        ? isAtScrollEnd(scroller) ||
           cardRect.bottom <= scrollerRect.top + scroller.clientTop + scroller.clientHeight + 2
         : false,
     layout: "",
@@ -691,8 +698,8 @@ function opensAbove(card: HTMLElement, body: HTMLElement | null): boolean {
  */
 function revealCommandEnd(box: HTMLElement, card: HTMLElement | null) {
   if (card?.getAttribute("data-kind") !== "command") return;
-  if (box.scrollHeight <= box.clientHeight + 1) return;
-  if (box.scrollTop + box.clientHeight < box.scrollHeight - 1) return;
+  if (!overflowsVertically(box)) return;
+  if (hasMoreBelow(box)) return;
   const outer = scrollerOf(card);
   if (!outer) return;
   const band = shownIn(outer);
@@ -795,6 +802,7 @@ function useFit(
   const [said, setSaid] = useState(3);
   const [view, setView] = useState("");
   const userScrolledBody = useRef(false);
+  const shownPinnedToEnd = useRef(false);
   const lastAppBodyScroll = useRef(0);
   const lastAppStateKey = useRef(appStateKey);
   if (lastAppStateKey.current !== appStateKey) {
@@ -1038,6 +1046,7 @@ function useFit(
       says !== said;
     if (changed) pass.count += 1;
     if (pass.count <= FIT_PASSES) {
+      if (wasPinnedAtEnd(read, shown, room, fit.room)) shownPinnedToEnd.current = true;
       setFit((was) =>
         was.room === room &&
         was.tight === tight &&
@@ -1225,6 +1234,7 @@ function useFit(
       ) {
         userScrolledBody.current = true;
       }
+      if (event.target === box.current) shownPinnedToEnd.current = false;
       updateEdgeAndSeen.current();
     };
     const ends = ["wheel", "pointerdown", "touchstart", "keydown", "resize"] as const;
@@ -1288,7 +1298,7 @@ function useFit(
       scroller.style.removeProperty("--own-ask-limit");
       scroller.closest<HTMLElement>(".note-ask-box")?.style.removeProperty("--own-ask-fade");
     };
-  }, [card, body]);
+  }, [card, body, box]);
   // Whole in view where it fits; else from its top, so what it would do is passed before its answers.
   // In app-chosen states (landing, Details toggle, zoom/resize settling), `.own-ask-body` snaps to
   // `fit.landingScroll` so neither top nor bottom leaves a sub-half-line cut (#3942).
@@ -1332,8 +1342,12 @@ function useFit(
         settled.current();
       }
     }
+    if (shownPinnedToEnd.current) {
+      shownPinnedToEnd.current = false;
+      pinScrollToEnd(box.current, settled.current);
+    }
     if (wasHeld) keepHeld();
-  }, [fit, view, appStateKey, card, body]);
+  }, [fit, view, appStateKey, card, body, box]);
   const hold = (part: HTMLElement) => {
     const scroller = card.current ? scrollerOf(card.current) : null;
     held.current = {
@@ -1353,23 +1367,6 @@ function useFit(
     said,
     hold,
   };
-}
-
-/**
- * Which edges of the box of the thing itself have more of it past them, a scroll away (#3942):
- * `measure` again as it scrolls.
- */
-function useCut(box: RefObject<HTMLElement | null>, key: string) {
-  const [cut, setCut] = useState({ above: false, below: false });
-  const measure = () => {
-    const element = box.current;
-    if (!element) return;
-    const above = element.scrollTop > 1;
-    const below = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
-    setCut((was) => (was.above === above && was.below === below ? was : { above, below }));
-  };
-  useMeasured(box, measure, key);
-  return { ...cut, measure };
 }
 
 interface CardProps {

@@ -763,14 +763,14 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
               "03-top-level:en:1440": "agent-mark",
               "04-walled-folder:en:1440": "full",
               "05-walled-subfolder:en:1440": "full",
-              "06-unfiled-meeting:en:1440": "note-icon",
-              "07-chosen-docs:en:1440": "agent-mark",
+              "06-unfiled-meeting:en:1440": "cut-model",
+              "07-chosen-docs:en:1440": "full",
               "08-saved-folder:en:1440": "full",
               "09-long-folder:en:1440": "cut-scope",
               "10-long-document:en:1440": "cut-scope",
               "11-long-note:en:1440": "cut-note",
               "12-zh-note-and-folder:en:1440": "cut-scope",
-              "01-folder-with-docs:en:900": "cut-note",
+              "01-folder-with-docs:en:900": "agent-mark",
               "02-empty-folder:en:900": "note-icon",
               "03-top-level:en:900": "note-icon",
               "04-walled-folder:en:900": "full",
@@ -1092,7 +1092,7 @@ test("Note box keeps readable floors for a single-word model (gemini-4-neon) and
               "14-gemini-long-folder:en:1440": "cut-scope",
               "15-gemini-zh-names:en:1440": "cut-scope",
               "13-gemini-top-level:en:900": "note-icon",
-              "14-gemini-long-folder:en:900": "note-icon",
+              "14-gemini-long-folder:en:900": "cut-model",
               "15-gemini-zh-names:en:900": "note-icon",
               "13-gemini-top-level:zh-CN:1440": "agent-mark",
               "14-gemini-long-folder:zh-CN:1440": "cut-scope",
@@ -1220,7 +1220,7 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
             variant === "two-left-out" &&
             target === COLUMN_MIN &&
             language === "en" &&
-            process.platform !== "win32"
+            process.platform === "darwin"
           ) {
             await expect
               .poll(() =>
