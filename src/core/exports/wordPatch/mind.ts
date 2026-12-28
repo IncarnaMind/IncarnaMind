@@ -227,12 +227,13 @@ export function mindJson(
         });
       }
     } else if (child instanceof Y.XmlElement) {
-      const inRow = TABLE_PARTS.has(element.nodeName);
+      if (childOmit && (element.nodeName === "paragraph" || element.nodeName === "heading"))
+        continue;
       const node = mindJson(
         child,
         elements,
         review,
-        inRow ? (own ?? rowChange) : null,
+        TABLE_PARTS.has(element.nodeName) ? (own ?? rowChange) : null,
         childState,
         childOmit,
       );

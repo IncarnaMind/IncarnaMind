@@ -12,7 +12,7 @@ import {
   type ProposalRef,
 } from "../core/api";
 import { LIST_ITEMS } from "./emptiedLists";
-import { typedAddedRowColumns } from "./omittedColumns";
+import { hasUserCellContent, typedAddedRowColumns } from "./omittedColumns";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -172,35 +172,32 @@ export function keepTypedColumns(
     writing.rows.push({ refs: [newRow], parts: [row], cells });
     writings.set(newRow.request, writing);
   }
-  const typedUnmarked = typedAddedRowColumns(table, wanted, (cell) =>
-    hasUserContent(cell, ranges ?? REJECTED),
+  const typedUnmarked = typedAddedRowColumns(
+    table,
+    wanted,
+    ranges ? (cell) => hasUserContent(cell, ranges) : hasUserCellContent,
   );
-  const staying = new Set<string>();
-  for (const [request, writing] of writings) {
-    let typed = false;
-    const columns: Y.XmlElement[] = [];
-    const parts = [
-      ...writing.rows.map((part) => ({ ...part, column: false })),
-      ...byColumns(table, writing.columns).map((cells) => ({
-        refs: cells.flatMap((cell) => refOf.get(cell) ?? []),
-        parts: cells,
-        cells,
-        column: true,
-      })),
-    ];
-    // Each column or row it added keeps the User's words or goes as a whole.
-    for (const part of parts) {
-      if (!(ranges || part.refs.every((ref) => keepsTyped(ref, addOnly, part.parts)))) continue;
-      typed ||=
-        part.cells.some((cell) => hasUserContent(cell, ranges ?? REJECTED)) ||
-        (part.column && part.refs.some((ref) => typedUnmarked.has(ref.id)));
-      if (part.column) columns.push(...part.cells);
+  const keptIds = new Set<string>();
+  for (const writing of writings.values()) {
+    const rowTyped = writing.rows.some(
+      (part) =>
+        (ranges || part.refs.every((ref) => keepsTyped(ref, addOnly, part.parts))) &&
+        part.cells.some((cell) => hasUserContent(cell, ranges ?? REJECTED)),
+    );
+    // Each column it added keeps the User's words or goes as a whole; a kept row keeps its columns.
+    for (const cells of byColumns(table, writing.columns)) {
+      const refs = cells.flatMap((cell) => refOf.get(cell) ?? []);
+      if (!(ranges || refs.every((ref) => keepsTyped(ref, addOnly, cells)))) continue;
+      const colTyped =
+        rowTyped ||
+        cells.some((cell) => hasUserContent(cell, ranges ?? REJECTED)) ||
+        refs.some((ref) => typedUnmarked.has(ref.id));
+      if (!colTyped) continue;
+      for (const ref of refs) keptIds.add(ref.id);
+      for (const cell of cells) kept.add(cell);
     }
-    if (!typed) continue;
-    staying.add(request);
-    for (const cell of columns) kept.add(cell);
   }
-  return (ref) => wanted(ref) && !staying.has(ref.request);
+  return (ref) => wanted(ref) && !keptIds.has(ref.id);
 }
 
 function pruneStagedTable(

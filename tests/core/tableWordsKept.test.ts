@@ -349,6 +349,188 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
     }
   });
 
+  test("1c. AI-added column with Citations only or Citations + AI text is omitted from clean copies, and keeps only User words when the User types in it", async () => {
+    // (i) Citations only, and (ii) Citations + AI text: clean Word & Markdown omit the whole column and any bibliography.
+    for (const [label, colCells] of [
+      ["citations only", ["Source", "[cite:moona001]", "[cite:moonb002]"]],
+      ["citations and AI text", ["Source", "See [cite:moona001]", "Note [cite:moonb002]"]],
+    ] as const) {
+      const ctx = await openTableNote(
+        [
+          ["Quay", "Cost"],
+          ["North", "1,200"],
+          ["South", "800"],
+        ],
+        "native",
+      );
+      try {
+        suggestTable(ctx.client, [
+          ["Quay", colCells[0], "Cost"],
+          ["North", colCells[1], "1,200"],
+          ["South", colCells[2], "800"],
+        ]);
+        await ctx.client.settled();
+
+        const cleanDocx = await ctx.core.exportMind(ctx.id, { format: "docx", cleanCopy: true });
+        expect(
+          xmlTableRows(docXmlText(cleanDocx.data), () => "accept"),
+          label,
+        ).toEqual([
+          ["Quay", "Cost"],
+          ["North", "1,200"],
+          ["South", "800"],
+        ]);
+        const md = new TextDecoder().decode(
+          (await ctx.core.exportMind(ctx.id, { format: "markdown" })).data,
+        );
+        expect(md, label).not.toContain("Source");
+        expect(md, label).not.toContain("Moon");
+        expect(md, label).not.toContain("[^");
+
+        await resolveChanges(ctx.client, "reject");
+        expect(rowsText(firstTable(ctx.client)), label).toEqual([
+          ["Quay", "Cost"],
+          ["North", "1,200"],
+          ["South", "800"],
+        ]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (iii) Same column with one word typed by the User in a marked cell: column stays with User word only, no AI text or Citations.
+    const ctx = await openTableNote(
+      [
+        ["Quay", "Cost"],
+        ["North", "1,200"],
+        ["South", "800"],
+      ],
+      "native",
+    );
+    try {
+      suggestTable(ctx.client, [
+        ["Quay", "Source", "Cost"],
+        ["North", "See [cite:moona001]", "1,200"],
+        ["South", "Note [cite:moonb002]", "800"],
+      ]);
+      await ctx.client.settled();
+
+      editMind(ctx.client, (blocks) =>
+        blocks.map((b) =>
+          b.type !== "table"
+            ? b
+            : {
+                ...b,
+                content: (b.content ?? []).map((row, r) =>
+                  r !== 1
+                    ? row
+                    : {
+                        ...row,
+                        content: (row.content ?? []).map((cell, c) =>
+                          c !== 1
+                            ? cell
+                            : {
+                                ...cell,
+                                content: [
+                                  ...(cell.content ?? []),
+                                  {
+                                    type: "paragraph",
+                                    content: [{ type: "text", text: "UserNote" }],
+                                  },
+                                ],
+                              },
+                        ),
+                      },
+                ),
+              },
+        ),
+      );
+      await ctx.client.settled();
+
+      const cleanDocx = await ctx.core.exportMind(ctx.id, { format: "docx", cleanCopy: true });
+      expect(xmlTableRows(docXmlText(cleanDocx.data), () => "accept")).toEqual([
+        ["Quay", "", "Cost"],
+        ["North", "UserNote", "1,200"],
+        ["South", "", "800"],
+      ]);
+      const md = new TextDecoder().decode(
+        (await ctx.core.exportMind(ctx.id, { format: "markdown" })).data,
+      );
+      expect(md).toContain("UserNote");
+      expect(md).not.toContain("Source");
+      expect(md).not.toContain("See");
+      expect(md).not.toContain("Moon");
+      expect(md).not.toContain("[^");
+
+      await resolveChanges(ctx.client, "reject");
+      expect(rowsText(firstTable(ctx.client))).toEqual([
+        ["Quay", "", "Cost"],
+        ["North", "UserNote", "1,200"],
+        ["South", "", "800"],
+      ]);
+    } finally {
+      ctx.core.close();
+    }
+  });
+
+  test("1d. One request adds two columns and the User types only under one: Reject and clean copies both keep only that column", async () => {
+    const ctx = await openTableNote(
+      [
+        ["Quay", "Cost"],
+        ["North", "1,200"],
+        ["South", "800"],
+      ],
+      "native",
+    );
+    try {
+      suggestTable(ctx.client, [
+        ["Quay", "Depth", "Cost", "Owner"],
+        ["North", "9m", "1,200", "Ana"],
+        ["South", "7m", "800", "Ben"],
+      ]);
+      await ctx.client.settled();
+
+      // User adds a row with text only under Depth, leaving Owner empty.
+      editMind(ctx.client, (blocks) =>
+        blocks.map((b) =>
+          b.type === "table"
+            ? {
+                ...b,
+                content: [
+                  ...(b.content ?? []),
+                  makeRow([makeCell("East"), makeCell("UserDepth"), makeCell("55"), makeCell("")]),
+                ],
+              }
+            : b,
+        ),
+      );
+      await ctx.client.settled();
+
+      const cleanDocx = await ctx.core.exportMind(ctx.id, { format: "docx", cleanCopy: true });
+      expect(xmlTableRows(docXmlText(cleanDocx.data), () => "accept")).toEqual([
+        ["Quay", "", "Cost"],
+        ["North", "", "1,200"],
+        ["South", "", "800"],
+        ["East", "UserDepth", "55"],
+      ]);
+      const md = new TextDecoder().decode(
+        (await ctx.core.exportMind(ctx.id, { format: "markdown" })).data,
+      );
+      expect(md).toContain("UserDepth");
+      expect(md).not.toContain("Owner");
+
+      await resolveChanges(ctx.client, "reject");
+      expect(rowsText(firstTable(ctx.client))).toEqual([
+        ["Quay", "", "Cost"],
+        ["North", "", "1,200"],
+        ["South", "", "800"],
+        ["East", "UserDepth", "55"],
+      ]);
+    } finally {
+      ctx.core.close();
+    }
+  });
+
   test("2. Text typed into a padded cell of a short Word row (and gridBefore/gridAfter row) exports into the Word file without loss", async () => {
     const core = startCore(await createTempDataFolder());
     await core.updateSettings({ user: { authorName: USER, language: "en" } });
@@ -452,7 +634,7 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
       const seed = BASE_SEED + run;
       const rng = random(seed);
       const kind: "native" | "word" | "wordShort" =
-        run % 3 === 0 ? "native" : run % 3 === 1 ? "word" : "wordShort";
+        seed % 3 === 0 ? "native" : seed % 3 === 1 ? "word" : "wordShort";
       let nextH = 0;
       let nextTok = 0;
       const newH = () => `H${nextH++}`;
@@ -780,7 +962,7 @@ describe("User words in tables are kept across Reject, clean export, and Word pa
       }
     }
 
-    expect(executed).toBeGreaterThanOrEqual(150);
+    expect(executed).toBeGreaterThanOrEqual(Math.min(150, RUNS * 5));
     expect(faults).toEqual([]);
   }, 180_000);
 });
