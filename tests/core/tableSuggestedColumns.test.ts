@@ -1601,4 +1601,610 @@ describe("table suggestions and neighbouring edits (#5192)", () => {
       }
     },
   );
+
+  test.each(["native", "imported"] as const)(
+    "Undo and Redo of an added column beside a suggested row keeps Note and Word aligned (%s)",
+    async (origin) => {
+      const cellTexts = (row: JSONContent) =>
+        (row.content ?? []).map((cell) =>
+          (cell.content ?? [])
+            .flatMap((p) => (p.content ?? []).map((each) => each.text ?? ""))
+            .join(""),
+        );
+
+      for (const mode of ["end", "middle"] as const) {
+        const ctx = origin === "native" ? await openNativeNote() : await openWordNote();
+        try {
+          // 1. User adds a column (end or middle).
+          editMind(ctx.client, (blocks) =>
+            blocks.map((block) =>
+              block.type !== "table"
+                ? block
+                : {
+                    ...block,
+                    content: (block.content ?? []).map((row, r) => {
+                      const cells = row.content ?? [];
+                      const added = makeCell(r === 0 ? "Notes" : `n${r}`, {
+                        header: origin === "native" && r === 0,
+                      });
+                      return {
+                        ...row,
+                        content:
+                          mode === "end"
+                            ? [...cells, added]
+                            : [cells[0] as JSONContent, added, ...cells.slice(1)],
+                      };
+                    }),
+                  },
+            ),
+          );
+          await ctx.client.settled();
+
+          // 2. AI suggests adding a 4th row matching the 3-column table.
+          const withRow =
+            mode === "end"
+              ? markdownOf([
+                  ["Quay", "Cost", "Notes"],
+                  ["North", "1,200", "n1"],
+                  ["South", "800", "n2"],
+                  ["East", "55", "n3"],
+                ])
+              : markdownOf([
+                  ["Quay", "Notes", "Cost"],
+                  ["North", "n1", "1,200"],
+                  ["South", "n2", "800"],
+                  ["East", "n3", "55"],
+                ]);
+          suggest(ctx.client, [{ kind: "rewrite", at: 0, text: withRow }]);
+          await ctx.client.settled();
+
+          // 3. Undo removes the User's column AND drops the matching cell from the AI-suggested row.
+          ctx.undo.undo();
+          await ctx.client.settled();
+          const afterUndo = firstTableOf(ctx.client);
+          expect(noteTableWidths(afterUndo), `${mode} Note widths after Undo`).toEqual([
+            2, 2, 2, 2,
+          ]);
+          expect(afterUndo.content?.[3] && cellTexts(afterUndo.content[3])).toEqual(["East", "55"]);
+
+          const { cleanXml, trackedXml } = await exportAll(ctx.core, ctx.id, {
+            trackChanges: origin === "imported",
+          });
+          expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
+          expect(wordTableView(trackedXml, () => "accept").widths).toEqual([2, 2, 2, 2]);
+          expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
+          expect(
+            wordTableView(trackedXml, (author) => (author === USER ? "accept" : "reject")).widths,
+          ).toEqual([2, 2, 2]);
+
+          // 4. Redo restores the column AND pads the AI-suggested row back to width 3.
+          ctx.undo.redo();
+          await ctx.client.settled();
+          const afterRedo = firstTableOf(ctx.client);
+          expect(noteTableWidths(afterRedo), `${mode} Note widths after Redo`).toEqual([
+            3, 3, 3, 3,
+          ]);
+          expect(afterRedo.content?.[3] && cellTexts(afterRedo.content[3])).toEqual(
+            mode === "end" ? ["East", "55", ""] : ["East", "", "55"],
+          );
+          const redoExports = await exportAll(ctx.core, ctx.id, {
+            trackChanges: origin === "imported",
+          });
+          expect(wordTableView(redoExports.cleanXml, () => "accept").widths).toEqual([3, 3, 3]);
+          expect(wordTableView(redoExports.trackedXml, () => "accept").widths).toEqual([
+            3, 3, 3, 3,
+          ]);
+          expect(wordTableView(redoExports.trackedXml, () => "reject").widths).toEqual(
+            origin === "imported" ? [2, 2, 2] : [3, 3, 3],
+          );
+
+          // 5. Undo again, then Accept and Reject both leave uniform tables.
+          ctx.undo.undo();
+          await ctx.client.settled();
+          await resolveChanges(ctx.client, "accept");
+          expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([2, 2, 2, 2]);
+          ctx.undo.undo();
+          await ctx.client.settled();
+          await resolveChanges(ctx.client, "reject");
+          expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([2, 2, 2]);
+        } finally {
+          ctx.core.close();
+        }
+      }
+
+      // 6. Accept or Reject of the suggested row in between adding the column and pressing Undo.
+      for (const between of ["accept-editor", "accept-agent", "reject-editor"] as const) {
+        const ctx = origin === "native" ? await openNativeNote() : await openWordNote();
+        try {
+          editMind(ctx.client, (blocks) =>
+            blocks.map((block) =>
+              block.type !== "table"
+                ? block
+                : {
+                    ...block,
+                    content: (block.content ?? []).map((row, r) => ({
+                      ...row,
+                      content: [
+                        ...(row.content ?? []),
+                        makeCell(r === 0 ? "Notes" : `n${r}`, {
+                          header: origin === "native" && r === 0,
+                        }),
+                      ],
+                    })),
+                  },
+            ),
+          );
+          await ctx.client.settled();
+          const req = suggest(ctx.client, [
+            {
+              kind: "rewrite",
+              at: 0,
+              text: markdownOf([
+                ["Quay", "Cost", "Notes"],
+                ["North", "1,200", "n1"],
+                ["South", "800", "n2"],
+                ["East", "55", "n3"],
+              ]),
+            },
+          ]);
+          await ctx.client.settled();
+          if (between === "accept-editor") {
+            await resolveChanges(ctx.client, "accept");
+            ctx.undo.undo(); // undoes Accept
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} undo 1`).toEqual([
+              3, 3, 3, 3,
+            ]);
+            ctx.undo.undo(); // undoes added column
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} undo 2`).toEqual([
+              2, 2, 2, 2,
+            ]);
+            ctx.undo.redo(); // redoes added column
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} redo 1`).toEqual([
+              3, 3, 3, 3,
+            ]);
+            ctx.undo.redo(); // redoes Accept
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} redo 2`).toEqual([
+              3, 3, 3, 3,
+            ]);
+          } else if (between === "accept-agent") {
+            ctx.client.doc.transact(
+              () => resolveProposals(ctx.client.blocks, (ref) => ref.request === req, "accept"),
+              "agent",
+            );
+            await ctx.client.settled();
+            ctx.undo.undo();
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} undo`).toEqual([
+              2, 2, 2, 2,
+            ]);
+            ctx.undo.redo();
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} redo`).toEqual([
+              3, 3, 3, 3,
+            ]);
+          } else {
+            await resolveChanges(ctx.client, "reject");
+            ctx.undo.undo(); // undoes Reject -> restores proposed row
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} undo 1`).toEqual([
+              3, 3, 3, 3,
+            ]);
+            ctx.undo.undo(); // undoes added column -> trims proposed row
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} undo 2`).toEqual([
+              2, 2, 2, 2,
+            ]);
+            ctx.undo.redo(); // redoes added column -> pads proposed row
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} redo 1`).toEqual([
+              3, 3, 3, 3,
+            ]);
+            ctx.undo.redo(); // redoes Reject -> removes proposed row
+            await ctx.client.settled();
+            expect(noteTableWidths(firstTableOf(ctx.client)), `${between} redo 2`).toEqual([
+              3, 3, 3,
+            ]);
+          }
+        } finally {
+          ctx.core.close();
+        }
+      }
+    },
+  );
+
+  test.each(["native", "imported"] as const)(
+    "Undo and Redo of a removed column beside a suggested row keeps Note and Word aligned (%s)",
+    async (origin) => {
+      const threeCols = [
+        ["Quay", "Cost", "Depth"],
+        ["North", "1,200", "9m"],
+        ["South", "800", "7m"],
+      ];
+      const cellTexts = (row: JSONContent) =>
+        (row.content ?? []).map((cell) =>
+          (cell.content ?? [])
+            .flatMap((p) => (p.content ?? []).map((each) => each.text ?? ""))
+            .join(""),
+        );
+
+      for (const removeAt of [2, 1] as const) {
+        const ctx =
+          origin === "native" ? await openNativeNote(threeCols) : await openWordNote(threeCols);
+        try {
+          // 1. User deletes column 2 ("Depth") or column 1 ("Cost").
+          editMind(ctx.client, (blocks) =>
+            blocks.map((block) =>
+              block.type !== "table"
+                ? block
+                : {
+                    ...block,
+                    content: (block.content ?? []).map((row) => ({
+                      ...row,
+                      content: (row.content ?? []).filter((_, c) => c !== removeAt),
+                    })),
+                  },
+            ),
+          );
+          await ctx.client.settled();
+
+          // 2. AI suggests adding a 4th row to the 2-column table.
+          const withRow =
+            removeAt === 2
+              ? markdownOf([
+                  ["Quay", "Cost"],
+                  ["North", "1,200"],
+                  ["South", "800"],
+                  ["East", "55"],
+                ])
+              : markdownOf([
+                  ["Quay", "Depth"],
+                  ["North", "9m"],
+                  ["South", "7m"],
+                  ["East", "5m"],
+                ]);
+          suggest(ctx.client, [{ kind: "rewrite", at: 0, text: withRow }]);
+          await ctx.client.settled();
+
+          // 3. Undo restores the removed column AND pads the AI-suggested row at that column.
+          ctx.undo.undo();
+          await ctx.client.settled();
+          const afterUndo = firstTableOf(ctx.client);
+          expect(noteTableWidths(afterUndo), `col ${removeAt} after Undo`).toEqual([3, 3, 3, 3]);
+          expect(afterUndo.content?.[3] && cellTexts(afterUndo.content[3])).toEqual(
+            removeAt === 2 ? ["East", "55", ""] : ["East", "", "5m"],
+          );
+
+          const { cleanXml, trackedXml } = await exportAll(ctx.core, ctx.id, {
+            trackChanges: origin === "imported",
+          });
+          expect(wordTableView(cleanXml, () => "accept").widths).toEqual([3, 3, 3]);
+          expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3, 3]);
+          expect(wordTableView(trackedXml, () => "reject").widths).toEqual([3, 3, 3]);
+
+          // 4. Redo removes the column again AND drops the padded cell from the AI-suggested row.
+          ctx.undo.redo();
+          await ctx.client.settled();
+          const afterRedo = firstTableOf(ctx.client);
+          expect(noteTableWidths(afterRedo), `col ${removeAt} after Redo`).toEqual([2, 2, 2, 2]);
+          expect(afterRedo.content?.[3] && cellTexts(afterRedo.content[3])).toEqual(
+            removeAt === 2 ? ["East", "55"] : ["East", "5m"],
+          );
+        } finally {
+          ctx.core.close();
+        }
+      }
+    },
+  );
+
+  test("Mirror cases: row Undo/Redo across accepted or rejected suggested columns stays aligned", async () => {
+    const fourRows = [...QUAYS, ["West", "650"]];
+    const fourRows3 = [
+      ["Quay", "Cost", "Depth"],
+      ["North", "1,200", "9m"],
+      ["South", "800", "7m"],
+      ["West", "650", "5m"],
+    ];
+
+    // (a) Row added -> AI suggests column with filled text -> Undo -> Column rejected (agent) -> Redo drops filled cell.
+    {
+      const ctx = await openNativeNote();
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? {
+                  ...block,
+                  content: [...(block.content ?? []), makeRow([makeCell("East"), makeCell("55")])],
+                }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const req = suggest(ctx.client, [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: markdownOf([
+              ["Quay", "Cost", "Depth"],
+              ["North", "1,200", "9m"],
+              ["South", "800", "7m"],
+              ["East", "55", "5m"],
+            ]),
+          },
+        ]);
+        await ctx.client.settled();
+        ctx.undo.undo();
+        await ctx.client.settled();
+        ctx.client.doc.transact(
+          () => resolveProposals(ctx.client.blocks, (ref) => ref.request === req, "reject"),
+          "agent",
+        );
+        await ctx.client.settled();
+        ctx.undo.redo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([2, 2, 2, 2]);
+        expect(pendingProposals(ctx.client.blocks)).toEqual([]);
+        const { cleanXml, trackedXml } = await exportAll(ctx.core, ctx.id);
+        expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2, 2]);
+        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([2, 2, 2, 2]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (b) Row added -> AI suggests column -> Undo -> Column accepted (agent) -> Redo clears stale cell proposal.
+    {
+      const ctx = await openNativeNote();
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? {
+                  ...block,
+                  content: [...(block.content ?? []), makeRow([makeCell("East"), makeCell("55")])],
+                }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const req = suggest(ctx.client, [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: markdownOf([
+              ["Quay", "Cost", "Depth"],
+              ["North", "1,200", "9m"],
+              ["South", "800", "7m"],
+              ["East", "55", "5m"],
+            ]),
+          },
+        ]);
+        await ctx.client.settled();
+        ctx.undo.undo();
+        await ctx.client.settled();
+        ctx.client.doc.transact(
+          () => resolveProposals(ctx.client.blocks, (ref) => ref.request === req, "accept"),
+          "agent",
+        );
+        await ctx.client.settled();
+        ctx.undo.redo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([3, 3, 3, 3]);
+        expect(pendingProposals(ctx.client.blocks)).toEqual([]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (c) Row deleted -> AI suggests column -> Column accepted (agent) -> Undo pads restored row -> Redo.
+    {
+      const ctx = await openNativeNote(fourRows);
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? { ...block, content: (block.content ?? []).slice(0, -1) }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const req = suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_DEPTH }]);
+        await ctx.client.settled();
+        ctx.client.doc.transact(
+          () => resolveProposals(ctx.client.blocks, (ref) => ref.request === req, "accept"),
+          "agent",
+        );
+        await ctx.client.settled();
+        ctx.undo.undo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([3, 3, 3, 3]);
+        ctx.undo.redo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([3, 3, 3]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (d) Row deleted -> AI suggests deleting column -> Deletion accepted (agent) -> Undo trims restored row -> Redo.
+    {
+      const ctx = await openNativeNote(fourRows3);
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? { ...block, content: (block.content ?? []).slice(0, -1) }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        const req = suggest(ctx.client, [{ kind: "rewrite", at: 0, text: markdownOf(QUAYS) }]);
+        await ctx.client.settled();
+        ctx.client.doc.transact(
+          () => resolveProposals(ctx.client.blocks, (ref) => ref.request === req, "accept"),
+          "agent",
+        );
+        await ctx.client.settled();
+        ctx.undo.undo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([2, 2, 2, 2]);
+        ctx.undo.redo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([2, 2, 2]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (e) Row deleted -> AI suggests deleting column (still open) -> Undo keeps 4x3 and exports cleanly.
+    {
+      const ctx = await openWordNote(fourRows3);
+      try {
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type === "table"
+              ? { ...block, content: (block.content ?? []).slice(0, -1) }
+              : block,
+          ),
+        );
+        await ctx.client.settled();
+        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: markdownOf(QUAYS) }]);
+        await ctx.client.settled();
+        ctx.undo.undo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([3, 3, 3, 3]);
+        const { cleanXml, trackedXml } = await exportAll(ctx.core, ctx.id);
+        expect(wordTableView(cleanXml, () => "accept").widths).toEqual([3, 3, 3, 3]);
+        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3, 3]);
+        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([3, 3, 3, 3]);
+        await resolveChanges(ctx.client, "reject");
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([3, 3, 3, 3]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (f) Suggested column rejected (editor) -> AI suggests row -> Undo restores column with proposal attr on the AI row too.
+    {
+      const ctx = await openNativeNote();
+      try {
+        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_DEPTH }]);
+        await ctx.client.settled();
+        await resolveChanges(ctx.client, "reject");
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([2, 2, 2]);
+        suggest(ctx.client, [{ kind: "rewrite", at: 0, text: WITH_EAST_ROW }]);
+        await ctx.client.settled();
+        ctx.undo.undo(); // undoes Reject of Depth column
+        await ctx.client.settled();
+        const afterUndo = firstTableOf(ctx.client);
+        expect(noteTableWidths(afterUndo)).toEqual([3, 3, 3, 3]);
+        expect(afterUndo.content?.[3]?.content?.[2]?.attrs?.[PROPOSAL_ATTRIBUTE]?.kind).toBe(
+          "insert",
+        );
+        const { cleanXml, trackedXml } = await exportAll(ctx.core, ctx.id);
+        expect(wordTableView(cleanXml, () => "accept").widths).toEqual([2, 2, 2]);
+        expect(wordTableView(trackedXml, () => "accept").widths).toEqual([3, 3, 3, 3]);
+        expect(wordTableView(trackedXml, () => "reject").widths).toEqual([2, 2, 2]);
+        ctx.undo.redo(); // redoes Reject of Depth column -> drops col 2 from AI row too
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([2, 2, 2, 2]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+
+    // (g) Table with colspan/rowspan: column added -> AI suggests row -> Undo -> Redo stays aligned.
+    {
+      const ctx = await openNativeNote([
+        ["Quay", "Cost", "Depth"],
+        ["North", "1,200", "9m"],
+        ["South", "800", "7m"],
+      ]);
+      try {
+        // Merge header [Quay, Cost] (colspan=2) and row 1..2 col 0 (rowspan=2).
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type !== "table"
+              ? block
+              : {
+                  ...block,
+                  content: [
+                    makeRow([
+                      makeCell("Group", { header: true, colspan: 2 }),
+                      makeCell("Depth", { header: true }),
+                    ]),
+                    makeRow([makeCell("Port", { rowspan: 2 }), makeCell("1,200"), makeCell("9m")]),
+                    makeRow([makeCell("800"), makeCell("7m")]),
+                  ],
+                },
+          ),
+        );
+        await ctx.client.settled();
+        // User adds 4th column.
+        editMind(ctx.client, (blocks) =>
+          blocks.map((block) =>
+            block.type !== "table"
+              ? block
+              : {
+                  ...block,
+                  content: (block.content ?? []).map((row, r) => ({
+                    ...row,
+                    content: [
+                      ...(row.content ?? []),
+                      makeCell(r === 0 ? "Notes" : `n${r}`, { header: r === 0 }),
+                    ],
+                  })),
+                },
+          ),
+        );
+        await ctx.client.settled();
+        // AI suggests a 4th row (width 4).
+        const req = crypto.randomUUID();
+        const prop = { id: crypto.randomUUID(), request: req, kind: "insert" as const };
+        ctx.client.doc.transact(() => {
+          const table = ctx.client.blocks
+            .toArray()
+            .find(
+              (el): el is Y.XmlElement => el instanceof Y.XmlElement && el.nodeName === "table",
+            );
+          if (!table) throw new Error("Missing table");
+          const row = new Y.XmlElement("tableRow");
+          (row as unknown as Y.XmlElement<Record<string, object>>).setAttribute(
+            PROPOSAL_ATTRIBUTE,
+            prop,
+          );
+          for (const text of ["East", "55", "5m", "n3"]) {
+            const cell = new Y.XmlElement("tableCell");
+            (cell as unknown as Y.XmlElement<Record<string, number>>).setAttribute("colspan", 1);
+            (cell as unknown as Y.XmlElement<Record<string, number>>).setAttribute("rowspan", 1);
+            const p = new Y.XmlElement("paragraph");
+            p.insert(0, [new Y.XmlText(text)]);
+            cell.insert(0, [p]);
+            row.insert(row.length, [cell]);
+          }
+          table.insert(table.length, [row]);
+          ctx.client.doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).set(req, {
+            id: req,
+            source: "outside-agent",
+            agent: "Codex",
+            pairingId: "test",
+            createdAt: "2026-12-01T10:00:00.000Z",
+          });
+        }, "agent");
+        await ctx.client.settled();
+        ctx.undo.undo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([3, 3, 3, 3]);
+        ctx.undo.redo();
+        await ctx.client.settled();
+        expect(noteTableWidths(firstTableOf(ctx.client))).toEqual([4, 4, 4, 4]);
+      } finally {
+        ctx.core.close();
+      }
+    }
+  });
 });
