@@ -156,7 +156,7 @@ export interface ConversationChecks {
     before: OwnAiCheckStart,
     allDocuments?: boolean,
   ): Promise<OwnAiCheckStart | null>;
-  stopWhole(mindId: string): void;
+  stopWhole(mindId: string, options?: { keepQueued?: boolean }): void;
   runningWhole(): readonly { mindId: string; progress?: RunProgress }[];
   /** The Note's check that starts, waits its turn or runs there. */
   wholeInProgress(mindId: string): CheckGoingOn | undefined;

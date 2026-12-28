@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cssString, familyOf, sameFont } from "../../../shared/mindStyle";
 import { errorMessage } from "../errors";
 import { useT } from "../i18n";
 import { chooseFont, installedFamilies, useMindStyle } from "../mindStyles";
+import { useAppStore } from "../store";
 import { ProblemLine } from "./ProblemLine";
 import { SearchPicker } from "./SearchPicker";
 
@@ -18,6 +19,14 @@ export function FontPicker({
   const t = useT();
   const { font } = useMindStyle(mindId);
   const [problem, setProblem] = useState<unknown>(null);
+  const mounted = useRef(true);
+  const saving = useRef(false);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
   return (
     <InstalledFontPicker
       anchor={anchor}
@@ -34,10 +43,25 @@ export function FontPicker({
           </ProblemLine>
         ) : undefined
       }
-      onChoose={(family) => {
+      onChoose={async (family) => {
+        if (saving.current) return false;
         setProblem(null);
         if (sameFont(font, { family })) return true;
-        return chooseFont(mindId, { family }, { onError: setProblem });
+        saving.current = true;
+        try {
+          return await chooseFont(
+            mindId,
+            { family },
+            {
+              onError: (error) => {
+                if (mounted.current) setProblem(error);
+                else useAppStore.getState().reportError(error);
+              },
+            },
+          );
+        } finally {
+          saving.current = false;
+        }
       }}
       onClose={onClose}
       testId="mind-style-font"

@@ -143,11 +143,13 @@ export function useStyleValue(mindId: string): string {
  */
 export function MindStyleChoices({
   mindId,
+  open = true,
   close,
   onOtherFonts,
   onCustomLineSpacing,
 }: {
   mindId: string;
+  open?: boolean;
   close(): void;
   onOtherFonts(): void;
   onCustomLineSpacing(): void;
@@ -160,7 +162,7 @@ export function MindStyleChoices({
       <div className={menuRuleClass} />
       <LineSpacingChoice mindId={mindId} onCustom={onCustomLineSpacing} />
       <div className={menuRuleClass} />
-      <MindStyleFoot mindId={mindId} close={close} />
+      <MindStyleFoot mindId={mindId} open={open} close={close} />
     </>
   );
 }

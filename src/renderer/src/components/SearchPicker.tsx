@@ -227,6 +227,13 @@ export function SearchPicker<Id>({
     }
   }, [open]);
 
+  useEffect(
+    () => () => {
+      chooseSeq.current += 1;
+    },
+    [],
+  );
+
   const shownTop = shownRow?.top;
   useEffect(() => {
     const element = list.current;
@@ -375,6 +382,7 @@ export function SearchPicker<Id>({
       }}
       onToggle={(event) => {
         if (event.newState === "closed") {
+          chooseSeq.current += 1;
           unregisterNativePopover(event.currentTarget);
           // Opened again, it is measured with the list it opens with, not the last search's.
           setQuery("");

@@ -125,6 +125,16 @@ for (const language of LANGUAGES) {
         await setWindowSize(app, window, width, 760);
         await setLanguage(window, language);
         const example = await exampleTaken(window);
+        // The example's Citations start unchecked on the same Document and share number 1 until
+        // its PDFs finish reading and locate each quote's page.
+        await expect(example.editor.getByTestId("citation-chip").first()).toHaveAttribute(
+          "data-check",
+          "found",
+          { timeout: 30_000 },
+        );
+        await expect(
+          example.editor.locator('[data-testid="citation-chip"][data-check="checking"]'),
+        ).toHaveCount(0, { timeout: 30_000 });
         const beforeText = (await example.editor.textContent()) ?? "";
         const beforeQuotes = await example.editor.locator("blockquote").count();
 

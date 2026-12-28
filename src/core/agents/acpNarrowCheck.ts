@@ -143,7 +143,8 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
     ask: (input: NoteRequestInput) =>
       isCheckRequest(input) ? whole.ask(input) : conversations.ask(input),
     checkers: installedCandidates,
-    stopWhole: (mindId: string): void => whole.stop(mindId),
+    stopWhole: (mindId: string, stopOptions?: { keepQueued?: boolean }): void =>
+      whole.stop(mindId, stopOptions),
     runningWhole: () => whole.running(),
     wholeInProgress: whole.inProgress,
 

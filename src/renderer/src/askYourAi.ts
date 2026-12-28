@@ -420,9 +420,8 @@ export async function askAgent(
       );
     return true;
   } catch (error) {
-    if (await saidNotInstalled(error, agent.client)) return false;
     if (rethrow) throw error;
-    useAppStore.getState().reportError(error);
+    if (!(await saidNotInstalled(error, agent.client))) useAppStore.getState().reportError(error);
     return false;
   }
 }

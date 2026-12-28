@@ -193,12 +193,12 @@ export const chooseFont = (
     options?.onError,
   );
 
-export const chooseSize = (mindId: string, size: TextSize) =>
+export const chooseSize = (mindId: string, size: TextSize): Promise<void> =>
   change(
     mindId,
     (style) => ({ ...style, size }),
     (t) => t("mindStyle.sizeChanged", { size: t(SIZE_LABELS[size]) }),
-  );
+  ).then(() => undefined);
 
 /** A line spacing as menus say it: Default, Single, 1.15, 1.5, Double, or the multiple typed. */
 export function lineSpacingLabel(lineSpacing: LineSpacing): string {
@@ -208,12 +208,12 @@ export function lineSpacingLabel(lineSpacing: LineSpacing): string {
   return String(lineSpacing);
 }
 
-export const chooseLineSpacing = (mindId: string, lineSpacing: LineSpacing) =>
+export const chooseLineSpacing = (mindId: string, lineSpacing: LineSpacing): Promise<void> =>
   change(
     mindId,
     (style) => ({ ...style, lineSpacing }),
     (t) => t("mindStyle.lineSpacingChanged", { spacing: lineSpacingLabel(lineSpacing) }),
-  );
+  ).then(() => undefined);
 
 /** Makes `style` the one new Minds start in; Undo puts the one before back. */
 export async function makeDefaultForNewMinds(style: MindStyle): Promise<void> {
