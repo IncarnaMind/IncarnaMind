@@ -1,20 +1,13 @@
 import type { NodeJSON } from "../../../shared/blockJson";
-import { readProposalAttribute } from "../../../shared/proposals";
-import { readWordAtom, wordAtomText } from "../../../shared/wordFiles";
-import {
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  WORD_CHANGE_ID,
-} from "../../api";
 import { child, type XmlElement } from "../../documents/formats/xml";
 import { type ReviewReading, type TableCell, tableLayout } from "../../mindText";
 import { endOf, type Splice, sliceOf, startOf } from "../packagePatch/text";
 import type { Review } from "../wordReview";
-import { importedChangesWithin, nodePendings } from "./mind";
+import { nodePendings } from "./mind";
 import { Properties } from "./properties";
 import { type CellOrigin, hasCellLevelTableChanges } from "./tableChanges";
 import { CELL_ORDER, patchSameShapeTableSizes, ROW_ORDER, sameTableShape } from "./tableSize";
+import { importedChangeResolved } from "./wholeChanges";
 
 export type CellTrackTag = "w:cellIns" | "w:cellDel";
 export type RowTrackTag = "w:ins" | "w:del";
@@ -24,61 +17,13 @@ export interface ResolvedTableMarks {
   cells: Map<XmlElement, Set<CellTrackTag>>;
 }
 
-function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete"): Set<string> {
-  const suffix = ` ${kind}`;
-  const found = new Set<string>();
-  for (const key of importedChangesWithin(node).keys()) {
-    if (key.startsWith(WORD_CHANGE_ID) && key.endsWith(suffix)) found.add(key);
-  }
-  return found;
-}
-
-const INLINE_LEAVES = /^(?:citation|calculatedFigure|inlineMath|wordAtom|footnote|image)$/;
-
-function hasLiveContent(node: NodeJSON, skipKind: "insert" | "delete"): boolean {
-  const skipMark = skipKind === "delete" ? PROPOSAL_DELETE_MARK : PROPOSAL_INSERT_MARK;
-  if (node.type === "text") {
-    return (
-      typeof node.text === "string" &&
-      node.text.length > 0 &&
-      !(node.marks ?? []).some((mark) => mark.type === skipMark)
-    );
-  }
-  if (node.type && INLINE_LEAVES.test(node.type)) {
-    if (readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE])?.kind === skipKind) return false;
-    if (node.type !== "wordAtom") return true;
-    const atom = readWordAtom(node.attrs ?? {});
-    return (
-      atom.kind !== "deletion" &&
-      !(atom.kind === "insertion" && (skipKind === "insert" || wordAtomText(atom) === ""))
-    );
-  }
-  return (node.content ?? []).some((each) => hasLiveContent(each, skipKind));
-}
-
-/**
- * Whether an imported Word revision mark (`w:cellDel`, `w:cellIns`, or `w:trPr`'s `w:del`/`w:ins`)
- * was resolved in the Note (accepted or refused) or superseded by live User edits.
- */
-function importedChangeResolved(
-  baseNode: NodeJSON,
-  currentNode: NodeJSON,
-  kind: "insert" | "delete",
-): boolean {
-  const baseKeys = wordChangeKeys(baseNode, kind);
-  if (baseKeys.size > 0) {
-    const currentKeys = wordChangeKeys(currentNode, kind);
-    for (const key of baseKeys) {
-      if (!currentKeys.has(key)) return true;
-    }
-  }
-  return !hasLiveContent(baseNode, kind) && hasLiveContent(currentNode, kind);
-}
-
 const addTag = <T extends string>(map: Map<XmlElement, Set<T>>, el: XmlElement, tag: T) => {
-  const set = map.get(el) ?? new Set<T>();
+  let set = map.get(el);
+  if (!set) {
+    set = new Set();
+    map.set(el, set);
+  }
   set.add(tag);
-  map.set(el, set);
 };
 
 const hasCellTag = (tc: XmlElement, tag: CellTrackTag): boolean => {

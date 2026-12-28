@@ -800,4 +800,127 @@ describe("a corrected Word file", () => {
       "87,305",
     ]);
   });
+
+  // protects=a figure typed into a deleted Word column (replacing or following plain text, bookmark, page break, field, line break, nested revision, or empty cell) or into a deleted Word row strips w:cellDel/w:del so the typed figure stays in accepted Word view, while every untouched kind keeps its deletion mark; fails_when=any kind loses 79,976 under w:cellDel/w:del, or an untouched cell drops w:cellDel
+  const delRun = (t: string, i: number) =>
+    `<w:del w:id="${i}" w:author="Codex" w:date="2026-11-02T09:00:00Z"><w:r><w:delText>${t}</w:delText></w:r></w:del>`;
+  test.each([
+    ["plain", (t: string) => run(t)],
+    [
+      "bookmark",
+      (t: string, i: number) =>
+        `<w:bookmarkStart w:id="77" w:name="q"/>${delRun(t, i)}<w:bookmarkEnd w:id="77"/>`,
+    ],
+    ["pageBreak", (t: string, i: number) => `${delRun(t, i)}<w:r><w:lastRenderedPageBreak/></w:r>`],
+    ["field", (t: string, i: number) => `${delRun(t, i)}${field("REF q", "see")}`],
+    ["break", (t: string, i: number) => `${delRun(t, i)}<w:r><w:br/></w:r>`],
+    [
+      "nested",
+      (t: string, i: number) =>
+        `<w:ins w:id="${i + 5}" w:author="${USER}" w:date="2026-12-28T06:00:00Z">${delRun(t, i)}</w:ins>`,
+    ],
+    ["empty", () => ""],
+  ] as [string, (t: string, i: number) => string][])(
+    "keeps a figure typed in a deleted column cell (%s) and keeps w:cellDel when untouched",
+    async (_, inner) => {
+      const tc = (p: string, x = "") =>
+        `<w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/>${x}</w:tcPr><w:p>${p}</w:p></w:tc>`;
+      const cd = (i: number) =>
+        `<w:cellDel w:id="${i}" w:author="Codex" w:date="2026-11-02T09:00:00Z"/>`;
+      const body = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr>${tc(run("Quay"))}${tc(inner("Notes", 11), cd(10))}</w:tr><w:tr>${tc(run("North"))}${tc(delRun("87,305", 31), cd(30))}</w:tr></w:tbl>`;
+
+      for (const mode of ["replace", "append"] as const) {
+        const out = await sent({ body }, (client) =>
+          editMind(client, (blocks) =>
+            blocks.map((b) =>
+              b.type !== "table"
+                ? b
+                : {
+                    ...b,
+                    content: (b.content ?? []).map((row, ri) =>
+                      ri !== 0
+                        ? row
+                        : {
+                            ...row,
+                            content: (row.content ?? []).map((cell, c) => {
+                              if (c !== 1) return cell;
+                              const p0 = cell.content?.[0];
+                              const add = { type: "text", text: "79,976" };
+                              return {
+                                ...cell,
+                                content: [
+                                  {
+                                    type: "paragraph",
+                                    attrs: p0?.attrs,
+                                    content:
+                                      mode === "replace" ? [add] : [...(p0?.content ?? []), add],
+                                  },
+                                ],
+                              };
+                            }),
+                          },
+                    ),
+                  },
+            ),
+          ),
+        );
+        expect(packageFaults(out.parts), mode).toEqual([]);
+        expect(out.document, mode).not.toContain("<w:cellDel");
+        expect(acceptedParagraphs(out.document).join("|"), mode).toContain("79,976");
+      }
+
+      const untouched = await sent({ body }, reworded("North", "South"));
+      expect(packageFaults(untouched.parts)).toEqual([]);
+      expect(untouched.document).toContain("<w:cellDel");
+      expect(acceptedParagraphs(untouched.document)).toEqual(["Quay", "South"]);
+    },
+  );
+
+  test("keeps a figure typed in a deleted Word row while keeping an untouched deleted row deleted", async () => {
+    const body = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:tc><w:p>${run("Quay")}</w:p></w:tc><w:tc><w:p>${run("Cost")}</w:p></w:tc></w:tr><w:tr><w:trPr><w:del w:id="40" w:author="Codex" w:date="2026-11-02T09:00:00Z"/></w:trPr><w:tc><w:p>${delRun("North", 41)}</w:p></w:tc><w:tc><w:p>${delRun("1,200", 42)}</w:p></w:tc></w:tr></w:tbl>`;
+
+    const typed = await sent({ body }, (client) =>
+      editMind(client, (blocks) =>
+        blocks.map((b) =>
+          b.type !== "table"
+            ? b
+            : {
+                ...b,
+                content: (b.content ?? []).map((row, ri) =>
+                  ri !== 1
+                    ? row
+                    : {
+                        ...row,
+                        content: (row.content ?? []).map((cell, c) =>
+                          c !== 1
+                            ? cell
+                            : {
+                                ...cell,
+                                content: [
+                                  {
+                                    type: "paragraph",
+                                    attrs: cell.content?.[0]?.attrs,
+                                    content: [
+                                      ...(cell.content?.[0]?.content ?? []),
+                                      { type: "text", text: "79,976" },
+                                    ],
+                                  },
+                                ],
+                              },
+                        ),
+                      },
+                ),
+              },
+        ),
+      ),
+    );
+    expect(packageFaults(typed.parts)).toEqual([]);
+    expect(typed.document).not.toMatch(/<w:trPr>[\s\S]*?<w:del\b/);
+    expect(acceptedParagraphs(typed.document)).toContain("79,976");
+
+    const untouched = await sent({ body }, reworded("Quay", "Berth"));
+    expect(packageFaults(untouched.parts)).toEqual([]);
+    expect(untouched.document).toMatch(/<w:trPr>[\s\S]*?<w:del\b/);
+    expect(acceptedParagraphs(untouched.document)).toEqual(["Berth", "Cost"]);
+  });
 });
