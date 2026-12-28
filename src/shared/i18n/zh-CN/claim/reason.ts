@@ -11,9 +11,9 @@ export const messages = {
   "claim.reason.answer-failed": "回答出错停止，这句话尚未核对。",
   "claim.reason.assistant-conclusion": "助手自己的结论未核对。句子的其余部分有依据。",
   "claim.reason.beyond-reach":
-    "{detail} 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
+    "{detail} 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或将这篇笔记移至其他文件夹。",
   "claim.reason.beyond-reach.unnamed":
-    "你的 AI 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
+    "你的 AI 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或将这篇笔记移至其他文件夹。",
   "claim.reason.cites-itself": "你的 AI 把正在核对的文字当成了它自己的依据。请重新核对。",
   "claim.reason.consent-revoked": "你关闭了向此服务发送内容。",
   "claim.reason.consent-widened": "核对现在发送的内容比你当初允许的更多。",
@@ -21,7 +21,7 @@ export const messages = {
   "claim.reason.cut-short": "模型的回复达到长度上限，已截断。",
   "claim.reason.document-removed": "这个文档已删除。",
   "claim.reason.empty": "模型的回复是空的。",
-  "claim.reason.evidence-unkept": "未能保存这次核对的引文依据。请重新核对。",
+  "claim.reason.evidence-unkept": "IncarnaMind 未能保存这次核对的引文依据。请重新核对。",
   "claim.reason.failed": "无法核对：{detail}",
   "claim.reason.failed.unknown": "无法完成核对，请稍后重新核对。",
   "claim.reason.figures-not-read": "无法读取“{document}”{location}中的数字。",

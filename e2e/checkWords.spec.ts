@@ -6,6 +6,7 @@ import type { ClaimCheckAttributes, CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { parseCsv } from "../tests/helpers/csv";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -170,115 +171,113 @@ for (const language of ["en", "zh-CN"] as const) {
       await newMind(window);
       await nameMind(window, copy.noteTitle);
 
-      await window.evaluate(
-        ({ reportDoc: mainDoc, ownDoc: workDoc, c, checkedAt }) => {
-          const editor = (globalThis as unknown as { __editor?: Editor }).__editor;
-          if (!editor) throw new Error("Editor not exposed");
-          const cite = (quote: string) => ({
-            passageId: "p-1",
-            documentId: mainDoc.id,
-            documentName: mainDoc.name,
-            contentHash: mainDoc.contentHash,
-            pageFrom: 1,
-            pageTo: 1,
-            location: null,
-            quote,
-            check: "found" as const,
-            checkReason: null,
-          });
-          const base = (
-            id: string,
-            text: string,
-            overrides: Partial<ClaimCheckAttributes>,
-          ): ClaimCheckAttributes => ({
-            id,
-            request: `req-${id}`,
-            action: "check-against-documents",
-            text,
-            state: "unsupported",
-            scope: { folderId: null, widened: false },
-            evidence: null,
-            says: null,
-            calculation: null,
-            unsupported: null,
-            excluded: [],
-            citedCaseUnchecked: false,
-            citedCaseFound: false,
-            versions: [{ documentId: mainDoc.id, contentHash: mainDoc.contentHash }],
-            checkedAt,
-            providerId: "ollama",
-            modelId: "local-model",
-            reason: null,
-            detail: null,
-            ...overrides,
-          });
-          const para = (text: string, attrs: ClaimCheckAttributes) => ({
-            type: "paragraph",
-            content: [{ type: "text", text, marks: [{ type: "claimCheck", attrs }] }],
-          });
-          editor.commands.setContent({
-            type: "doc",
-            content: [
-              para(
-                c.partlySentence,
-                base("partly", c.partlySentence, {
-                  state: "unsupported",
-                  says: "Stale explanation that must not show after re-check.",
-                  unsupported: {
-                    word: "partly-supported",
-                    reason: c.partlySays,
-                    covered: null,
-                    uncovered: null,
-                    found: true,
-                    quoted: cite(c.partlyQuote),
-                  },
-                  excluded: [
-                    { documentId: workDoc.id, documentName: workDoc.name, reason: "own-workings" },
-                  ],
-                }),
-              ),
-              para(
-                c.ownSentence,
-                base("own", c.ownSentence, {
-                  state: "unsupported",
-                  unsupported: { word: "not-found", reason: null, covered: null, uncovered: null },
-                  excluded: [
-                    { documentId: workDoc.id, documentName: workDoc.name, reason: "own-workings" },
-                  ],
-                  versions: [],
-                }),
-              ),
-              para(
-                c.caseSentence,
-                base("case", c.caseSentence, {
-                  state: "supported",
-                  evidence: cite(c.caseQuote),
-                  citedCaseUnchecked: true,
-                }),
-              ),
-              para(
-                c.coversSentence,
-                base("covers", c.coversSentence, {
-                  state: "unsupported",
-                  unsupported: {
-                    reason: null,
-                    covered: "£420 million revenue",
-                    uncovered: "growth in every region",
-                  },
-                }),
-              ),
-              para(
-                c.noQuoteSentence,
-                base("noquote", c.noQuoteSentence, {
-                  state: "not-checked",
-                  reason: "no-quote",
-                  versions: [],
-                }),
-              ),
-            ],
-          });
+      const cite = (quote: string) => ({
+        passageId: "p-1",
+        documentId: reportDoc.id,
+        documentName: reportDoc.name,
+        contentHash: reportDoc.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote,
+        check: "found" as const,
+        checkReason: null,
+      });
+      const base = (
+        id: string,
+        text: string,
+        overrides: Partial<ClaimCheckAttributes>,
+      ): ClaimCheckAttributes => ({
+        id,
+        request: `req-${id}`,
+        action: "check-against-documents",
+        text,
+        state: "unsupported",
+        scope: { folderId: null, widened: false },
+        evidence: null,
+        says: null,
+        calculation: null,
+        unsupported: null,
+        excluded: [],
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        versions: [{ documentId: reportDoc.id, contentHash: reportDoc.contentHash }],
+        checkedAt: CHECKED_AT,
+        providerId: "ollama",
+        modelId: "local-model",
+        reason: null,
+        detail: null,
+        ...overrides,
+      });
+      const para = (text: string, attrs: ClaimCheckAttributes) => ({
+        type: "paragraph",
+        content: [{ type: "text", text, marks: [{ type: "claimCheck", attrs }] }],
+      });
+      await window.getByTestId("mind-editor").evaluate(
+        (dom, content) => {
+          (dom as unknown as { editor: Editor }).editor.commands.setContent(content);
         },
-        { reportDoc, ownDoc, c: copy, checkedAt: CHECKED_AT },
+        {
+          type: "doc",
+          content: [
+            para(
+              copy.partlySentence,
+              base("partly", copy.partlySentence, {
+                state: "unsupported",
+                says: "Stale explanation that must not show after re-check.",
+                unsupported: {
+                  word: "partly-supported",
+                  reason: copy.partlySays,
+                  covered: null,
+                  uncovered: null,
+                  found: true,
+                  quoted: cite(copy.partlyQuote),
+                },
+                excluded: [
+                  { documentId: ownDoc.id, documentName: ownDoc.name, reason: "own-workings" },
+                ],
+              }),
+            ),
+            para(
+              copy.ownSentence,
+              base("own", copy.ownSentence, {
+                state: "unsupported",
+                unsupported: { word: "not-found", reason: null, covered: null, uncovered: null },
+                excluded: [
+                  { documentId: ownDoc.id, documentName: ownDoc.name, reason: "own-workings" },
+                ],
+                versions: [],
+              }),
+            ),
+            para(
+              copy.caseSentence,
+              base("case", copy.caseSentence, {
+                state: "supported",
+                evidence: cite(copy.caseQuote),
+                citedCaseUnchecked: true,
+              }),
+            ),
+            para(
+              copy.coversSentence,
+              base("covers", copy.coversSentence, {
+                state: "unsupported",
+                unsupported: {
+                  reason: null,
+                  covered: "£420 million revenue",
+                  uncovered: "growth in every region",
+                },
+              }),
+            ),
+            para(
+              copy.noQuoteSentence,
+              base("noquote", copy.noQuoteSentence, {
+                state: "not-checked",
+                reason: "no-quote",
+                versions: [],
+              }),
+            ),
+          ],
+        },
       );
 
       const marks = window.getByTestId("claim-mark");
@@ -331,17 +330,18 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(csv1).not.toContain("your AI");
       expect(csv1).not.toContain("你的 AI");
 
-      // Open the exported PDF in a temporary page to screenshot the Check record visual output.
+      // Open the exported PDF in the PDF viewer to screenshot the Check record visual output.
       await addDocuments(window, [pdfPath]);
-      const pdfRow = window
-        .getByTestId("library-list")
-        .getByText(copy.pdfFile.replace(/\.pdf$/u, ""));
-      await pointAndClick(window, pdfRow);
-      await expect(window.getByTestId("viewer-pdf")).toBeVisible();
+      await openDocumentFromAll(window, copy.pdfFile.replace(/\.pdf$/u, ""));
+      const pdfScroller1 = window.getByTestId("pdf-scroller");
+      await expect(pdfScroller1.locator("canvas").first()).toBeVisible();
+      await pdfScroller1.evaluate((el) => {
+        el.scrollTop = 360;
+      });
       await snap(window, testInfo.outputPath(`after-record-${language}.png`));
 
       // Row 2: Mark Annual Report Not cited -> sentences flip to Needs re-check.
-      await pointAndClick(window, window.getByRole("tab", { name: copy.noteTitle }));
+      await pointAndClick(window, window.getByRole("tab", { name: copy.noteTitle, exact: true }));
       await window.evaluate(
         (id) =>
           (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.setNotCited(id, true),
@@ -373,11 +373,12 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(csv2).not.toContain("Stale explanation");
 
       await addDocuments(window, [pdf2Path]);
-      const pdf2Row = window
-        .getByTestId("library-list")
-        .getByText(copy.pdfFile.replace(/\.pdf$/u, " 2"));
-      await pointAndClick(window, pdf2Row);
-      await expect(window.getByTestId("viewer-pdf")).toBeVisible();
+      await openDocumentFromAll(window, copy.pdfFile.replace(/\.pdf$/u, " 2"));
+      const pdfScroller2 = window.getByTestId("pdf-scroller");
+      await expect(pdfScroller2.locator("canvas").first()).toBeVisible();
+      await pdfScroller2.evaluate((el) => {
+        el.scrollTop = 360;
+      });
       await snap(window, testInfo.outputPath(`after-record-recheck-${language}.png`));
     } finally {
       await app.close();

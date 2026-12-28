@@ -23,7 +23,8 @@ export const messages = {
   "claim.reason.cut-short": "The model’s reply reached its length limit and was cut short.",
   "claim.reason.document-removed": "The Document has been deleted.",
   "claim.reason.empty": "The model gave an empty reply.",
-  "claim.reason.evidence-unkept": "Couldn’t save the source quote for this check. Check again.",
+  "claim.reason.evidence-unkept":
+    "IncarnaMind couldn’t save the source quote for this check. Check again.",
   "claim.reason.failed": "The check failed: {detail}",
   "claim.reason.failed.unknown": "The check couldn’t be completed. Check again in a moment.",
   "claim.reason.figures-not-read": "The figures in “{document}”, {location}, couldn’t be read.",

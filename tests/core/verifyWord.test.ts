@@ -149,14 +149,14 @@ describe("Word export of a checked Word file with results as comments", () => {
       {
         author: "IncarnaMind",
         comment:
-          "Contradicted: Tides says harbours publish them every year, not every week (“Harbours publish the times of high water every year.”, Tides, p. 1)",
+          "Contradicted: Tides says harbours publish them every year, not every week (“Harbours publish the times of high water every year.”, Tides, p. 1).",
         on: CONTRADICTED,
         marked: true,
       },
       {
         author: "IncarnaMind",
         comment:
-          "Unsupported by the Documents checked (“The harbour wall was raised in 1984.”, Tides, p. 2)",
+          "Unsupported by the Documents checked (“The harbour wall was raised in 1984.”, Tides, p. 2).",
         on: DIFFERS,
         marked: true,
       },
@@ -216,8 +216,8 @@ describe("Word export of a checked Word file with results as comments", () => {
     expect(
       comments.filter((each) => each.author === "IncarnaMind").map((each) => each.comment),
     ).toEqual([
-      "与文档矛盾：Tides 写的是港口每年公布一次高潮时间，不是每周（“Harbours publish the times of high water every year.”，Tides，第 1 页）",
-      "无依据（“The harbour wall was raised in 1984.”，Tides，第 2 页）",
+      "与文档矛盾：Tides 写的是港口每年公布一次高潮时间，不是每周（“Harbours publish the times of high water every year.”，Tides，第 1 页）。",
+      "无依据（“The harbour wall was raised in 1984.”，Tides，第 2 页）。",
       "未在核对的文档中找到。",
     ]);
     expect(result.sentenceChecks.comments).toBe(3);
@@ -283,7 +283,7 @@ describe("Word export of a checked Word file with results as comments", () => {
       {
         author: "IncarnaMind",
         comment:
-          "Unsupported by the Documents checked (“The harbour wall was raised in 1984.”, Tides, p. 2)",
+          "Unsupported by the Documents checked (“The harbour wall was raised in 1984.”, Tides, p. 2).",
         on: "1990The harbour wall was raised",
         marked: true,
       },
