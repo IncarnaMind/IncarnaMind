@@ -13,7 +13,7 @@ import type {
 import { stopProcessTree } from "../core/execution";
 import { mentionsMissingGitBash } from "../shared/claudeCodeGitBash";
 import { createCommandFinder, envValue, localClaudeBinaryPath } from "./claudeBinary";
-import { classifyClaudeInstallFailure } from "./claudeCodeGitBash";
+import { parseClaudeAuthStatusJson } from "./claudeCodeGitBash";
 import { claudeVersionsDir, installedByAnthropic } from "./claudeCodeOwnCopy";
 
 /** Official unmodified Anthropic Claude Code installer URLs over HTTPS (#3638). */
@@ -25,6 +25,11 @@ const MAX_REDIRECTS = 5;
 const AUTH_STATUS_TIMEOUT_MS = 15_000;
 const CANCEL_EXIT_WAIT_MS = 3_000;
 const MAX_CAPTURE_BYTES = 16 * 1024;
+const NETWORK_ERROR_RE =
+  /curl:|wget:|Invoke-RestMethod|Invoke-WebRequest|Could not resolve|Connection refused|Download failed|unreachable|timed out|not available in your region|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|ERR_PROXY|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/i;
+const CHECKSUM_ERROR_RE = /Checksum verification failed/i;
+const UNSUPPORTED_ERROR_RE =
+  /Unsupported operating system|Unsupported architecture|32-bit Windows/i;
 const NO_PLAN_RE =
   /does not include claude code|not included in your (?:current )?plan|upgrade your plan to use claude code|free plan does not include|no access to claude code|billing_error|plan does not support claude code/i;
 
@@ -121,25 +126,14 @@ function spawnClaudeCommand(
   });
 }
 
-function parseAuthStatusJson(output: string): ClaudeCodeAuthCheck | null {
-  const start = output.indexOf("{");
-  const end = output.lastIndexOf("}");
-  if (start === -1 || end <= start) return null;
-  try {
-    const parsed: unknown = JSON.parse(output.slice(start, end + 1));
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const record = parsed as Record<string, unknown>;
-    if (record.loggedIn === false) return { kind: "signed-out" };
-    if (record.loggedIn === true) {
-      const method = typeof record.authMethod === "string" ? record.authMethod : "";
-      const sub = typeof record.subscriptionType === "string" ? record.subscriptionType.trim() : "";
-      if (method === "claude.ai" && /^(free|none)$/i.test(sub)) return { kind: "no-plan" };
-      return { kind: "signed-in" };
-    }
-    return null;
-  } catch {
-    return null;
-  }
+function classifyInstallFailure(
+  text: string,
+): "network" | "checksum" | "unsupported" | "git-bash" | "failed" {
+  if (mentionsMissingGitBash(text)) return "git-bash";
+  if (CHECKSUM_ERROR_RE.test(text)) return "checksum";
+  if (UNSUPPORTED_ERROR_RE.test(text)) return "unsupported";
+  if (NETWORK_ERROR_RE.test(text)) return "network";
+  return "failed";
 }
 
 async function waitForChildOrCancel(
@@ -217,7 +211,7 @@ export function createClaudeCodeInstaller(
       } catch (error: unknown) {
         if (signal.aborted) return { kind: "cancelled" };
         const text = error instanceof Error ? `${error.name}: ${error.message}` : "";
-        return { kind: "failed", reason: classifyClaudeInstallFailure(text || "fetch failed") };
+        return { kind: "failed", reason: classifyInstallFailure(text || "fetch failed") };
       }
 
       if (signal.aborted) return { kind: "cancelled" };
@@ -300,7 +294,7 @@ export function createClaudeCodeInstaller(
         if (result.spawnError || result.code !== 0) {
           await cleanupPartial();
           const detail = result.spawnError ? result.spawnError.message : output;
-          return { kind: "failed", reason: classifyClaudeInstallFailure(detail) };
+          return { kind: "failed", reason: classifyInstallFailure(detail) };
         }
 
         const installedPath = await findBinary();
@@ -375,7 +369,7 @@ export function createClaudeCodeInstaller(
         const code = "code" in result.spawnError ? result.spawnError.code : undefined;
         return code === "ENOENT" ? { kind: "missing" } : { kind: "unknown" };
       }
-      const parsed = parseAuthStatusJson(output);
+      const parsed = parseClaudeAuthStatusJson(output);
       if (parsed) return parsed;
       if (mentionsMissingGitBash(output)) return { kind: "git-bash" };
       if (result.code === 1) return { kind: "signed-out" };

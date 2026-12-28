@@ -1,17 +1,11 @@
 import type { ChildProcess } from "node:child_process";
 import type { OwnAiStatus } from "../core/adapters";
-import type { ClaudeCodeAdapterInstallResult } from "../core/agents/claudeCodeInstaller";
+import type { ClaudeCodeAuthCheck } from "../core/agents/claudeCodeInstaller";
 import { mentionsMissingGitBash } from "../shared/claudeCodeGitBash";
 import type { Short } from "./agentCommand";
 
 /** Tail kept across stream chunks so a Git Bash error split across chunks still matches in O(1) memory. */
 const CHUNK_OVERLAP_CHARS = 256;
-
-const NETWORK_ERROR_RE =
-  /curl:|wget:|Invoke-RestMethod|Invoke-WebRequest|Could not resolve|Connection refused|Download failed|unreachable|timed out|not available in your region|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|ERR_PROXY|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/i;
-const CHECKSUM_ERROR_RE = /Checksum verification failed/i;
-const UNSUPPORTED_ERROR_RE =
-  /Unsupported operating system|Unsupported architecture|32-bit Windows/i;
 
 /** Claude Code on Windows exited because Git for Windows (Git Bash) is not installed. */
 export class ClaudeCodeGitBashError extends Error {
@@ -21,19 +15,25 @@ export class ClaudeCodeGitBashError extends Error {
   }
 }
 
-export type ClaudeInstallFailureKind = Extract<
-  ClaudeCodeAdapterInstallResult,
-  { kind: "failed" }
->["reason"];
-
-export function classifyClaudeInstallFailure(
-  text: string,
-): Exclude<ClaudeInstallFailureKind, "root"> {
-  if (mentionsMissingGitBash(text)) return "git-bash";
-  if (CHECKSUM_ERROR_RE.test(text)) return "checksum";
-  if (UNSUPPORTED_ERROR_RE.test(text)) return "unsupported";
-  if (NETWORK_ERROR_RE.test(text)) return "network";
-  return "failed";
+export function parseClaudeAuthStatusJson(output: string): ClaudeCodeAuthCheck | null {
+  const start = output.indexOf("{");
+  const end = output.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  try {
+    const parsed: unknown = JSON.parse(output.slice(start, end + 1));
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    if (record.loggedIn === false) return { kind: "signed-out" };
+    if (record.loggedIn === true) {
+      const method = typeof record.authMethod === "string" ? record.authMethod : "";
+      const sub = typeof record.subscriptionType === "string" ? record.subscriptionType.trim() : "";
+      if (method === "claude.ai" && /^(free|none)$/i.test(sub)) return { kind: "no-plan" };
+      return { kind: "signed-in" };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 interface ArmedWatcher {
