@@ -464,3 +464,67 @@ test("Cancel at the sign-in connects nothing, and no plan goes on with the deskt
     }
   }
 });
+
+// protects=on Windows without Git for Windows, installer and sign-in failures say Claude Code needs Git for Windows with its download link and Try again in EN and ZH; fails_when=generic failure words or Anthropic's guide show instead, or Try again doesn't retry
+test("missing Git for Windows says so in EN and ZH with the download link and Try again", async () => {
+  standIn = await startInstallerStandIn({ install: "fail-git-bash", signIn: "git-bash" });
+  const folder = await createDataFolder();
+  try {
+    const launched = await launchApp(folder, {
+      ...STAND_INS,
+      home,
+      claudeInstaller: standIn.origin,
+    });
+    app = launched.app;
+    const { window } = launched;
+    await interceptOpenExternal(app);
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1024, 760);
+    const settings = await openSettings(window, "ai");
+
+    await pointAndClick(window, settings.getByTestId("install-claude-code"));
+    const failed = settings.getByTestId("claude-code-install-failed");
+    await expect(failed).toHaveAttribute("data-reason", "git-bash");
+    await expect(failed).toContainText(
+      "Claude Code needs Git for Windows. Install it, then try again.",
+    );
+    await expect(failed.getByTestId("claude-code-install-retry")).toHaveText("Try again");
+    const link = failed.getByTestId("claude-code-install-git-windows");
+    await expect(link).toHaveAttribute("href", "https://git-scm.com/downloads/win");
+    await link.click();
+    await expect
+      .poll(async () => (await urlsOpened(launched.app)).at(-1))
+      .toBe("https://git-scm.com/downloads/win");
+
+    await setLanguage(window, "zh-CN");
+    await expect(failed).toContainText("Claude Code 需要先安装 Git for Windows。安装后再试一次。");
+    await expect(failed.getByTestId("claude-code-install-retry")).toHaveText("重试");
+    await setLanguage(window, "en");
+
+    // Install succeeds, sign-in hits git-bash too -> retry replaces the failure via sign-in, then succeeds once Git is installed.
+    standIn.behavior.install = "succeed";
+    standIn.behavior.signIn = "hold";
+    await failed.getByTestId("claude-code-install-retry").click();
+    const signIn = settings.getByTestId("claude-code-install-signin");
+    await expect(signIn).toBeVisible();
+    await expect(failed).toHaveCount(0);
+
+    standIn.behavior.signIn = "git-bash";
+    await signIn.getByTestId("claude-code-install-reopen-signin").click();
+    await expect(failed).toBeVisible();
+    await expect(failed).toHaveAttribute("data-reason", "git-bash");
+    await expect(failed).toContainText(
+      "Claude Code needs Git for Windows. Install it, then try again.",
+    );
+
+    standIn.behavior.signIn = "hold";
+    await failed.getByTestId("claude-code-install-retry").click();
+    await expect(signIn).toBeVisible();
+  } finally {
+    await app?.close();
+    app = null;
+    await standIn.close();
+    standIn = null;
+    await removeDataFolder(folder);
+  }
+});

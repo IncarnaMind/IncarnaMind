@@ -195,6 +195,7 @@ export const messages = {
   "noteAsk.problem.files-unavailable":
     "IncarnaMind 无法将你的文档放入这个对话的文件夹，{agent} 在没有这些文档的情况下作答。",
   "noteAsk.problem.folder": "IncarnaMind 无法为这个对话创建文件夹，没有发送任何内容。",
+  "noteAsk.problem.git-bash": "Claude Code 需要先安装 Git for Windows。安装后再试一次。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",
   "noteAsk.problem.kept-yours":
     "{agent} 试图删掉你在笔记中添加的内容，你的内容已保留，笔记未重写。",

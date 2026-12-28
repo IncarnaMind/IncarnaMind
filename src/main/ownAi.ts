@@ -70,6 +70,7 @@ import {
   questionOf,
   REFUSED,
 } from "./claudeCodeAsks";
+import { ClaudeCodeGitBashError, probeClaudeCodeStatus } from "./claudeCodeGitBash";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { createRunFailure } from "./claudeRunFailure";
 import { codexAuthState, codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
@@ -1806,25 +1807,7 @@ export function createOwnAi({
           return { status: unhandled };
         }
         if (command === null) return { status: { kind: "missing" } };
-        const executable = resolvedPath ?? command;
-        const version = await short(executable, ["--version"]);
-        if (version.kind === "no-answer") return { status: { kind: "unknown" } };
-        if (version.kind === "absent" || version.code !== 0) return { status: { kind: "missing" } };
-        const found = version.out.match(/\d+\.\d+\.\d+/)?.[0];
-        if (!found || older(found, LOWEST_CLAUDE_CODE)) {
-          return {
-            status: { kind: "too-old", found: found ?? "", lowest: LOWEST_CLAUDE_CODE },
-          };
-        }
-        // 0 signed in, 1 not: anything else says nothing about the sign-in.
-        const signedIn = await short(executable, ["auth", "status"]);
-        if (signedIn.kind === "exited" && signedIn.code === 0) {
-          return { status: { kind: "ready" }, version: found };
-        }
-        if (signedIn.kind === "exited" && signedIn.code === 1) {
-          return { status: { kind: "signed-out" }, version: found };
-        }
-        return { status: { kind: "unknown" }, version: found };
+        return probeClaudeCodeStatus(resolvedPath ?? command, short, LOWEST_CLAUDE_CODE, older);
       });
       if (
         snap.kind === "found" &&
@@ -2589,6 +2572,7 @@ export function createOwnAi({
         if (request.signal.aborted) throw error;
         if (error instanceof ClaudeCodeIsolationError)
           return { kind: "failed", reason: "isolation" };
+        if (error instanceof ClaudeCodeGitBashError) return { kind: "failed", reason: "git-bash" };
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };
         const limited = limitOf(error);
         if (limited !== null) return failure.end(limited);

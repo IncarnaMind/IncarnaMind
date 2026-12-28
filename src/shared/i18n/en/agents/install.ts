@@ -8,6 +8,8 @@ export const messages = {
   "agents.install.failed.checksum": "The installer’s verification check didn’t match.",
   "agents.install.failed.generic":
     "Anthropic’s installer didn’t finish. Try again, or follow Anthropic’s own instructions.",
+  "agents.install.failed.gitBash": "Claude Code needs Git for Windows. Install it, then try again.",
+  "agents.install.failed.gitBashLink": "Get Git for Windows ↗",
   "agents.install.failed.guide": "Anthropic’s setup guide ↗",
   "agents.install.failed.localMode":
     "“Keep everything on this computer” is on, so nothing was downloaded.",

@@ -15,7 +15,11 @@ import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { backgroundWork, joinedResult } from "./claudeBackgroundWork";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
+import { claudeUserMessage, withClaudeGitBash } from "./claudeCodeGitBash";
 import type { KeptBytes } from "./keptBytes";
+
+export { claudeUserMessage };
+
 import type { Places } from "./ownPlaces";
 import { claudeWriter, traceProgram } from "./requestProgramTrace";
 
@@ -225,9 +229,11 @@ export async function runClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<Record<st
   const stopStderr = program?.stderr(child);
   program?.instructions(turn.systemPrompt);
   try {
-    return await (turn.own
-      ? readOwnTurn(child, turn, turn.own, program)
-      : readTurn(child, turn, program));
+    return await withClaudeGitBash(child, turn.signal, program?.unreadable, (onUnreadable) =>
+      turn.own
+        ? readOwnTurn(child, turn, turn.own, program, onUnreadable)
+        : readTurn(child, turn, program, onUnreadable),
+    );
   } finally {
     stopStderr?.();
   }
@@ -261,6 +267,7 @@ function readTurn(
   child: ChildProcess,
   turn: ClaudeCodeTurn,
   program: ReturnType<typeof traceProgram>,
+  onUnreadable: (line: string) => void,
 ) {
   const write = claudeWriter(program);
   const { signal } = turn;
@@ -276,7 +283,7 @@ function readTurn(
     signal,
     kept: turn.kept,
     lineMaxBytes: turn.partial ? MAX_LINE_BYTES : turn.kept.max,
-    ...(program && { unreadable: program.unreadable }),
+    unreadable: onUnreadable,
     counted: keptOfClaudeCode,
     ...(turn.stallMs !== undefined && { stallMs: turn.stallMs }),
     ...(turn.progressed && { progressed: turn.progressed }),
@@ -375,13 +382,6 @@ export class ClaudeCodeReadOnError extends Error {
   }
 }
 
-export const claudeUserMessage = (content: string) => ({
-  type: "user",
-  message: { role: "user", content },
-  parent_tool_use_id: null,
-  session_id: "",
-});
-
 /**
  * A turn with Claude Code's own abilities (#3653): its `initialize`, which registers IncarnaMind's
  * hook, goes first, and the prompt only once Claude Code has taken it; the input stays open until
@@ -397,6 +397,7 @@ function readOwnTurn(
   turn: ClaudeCodeTurn,
   own: NonNullable<ClaudeCodeTurn["own"]>,
   program: ReturnType<typeof traceProgram>,
+  onUnreadable: (line: string) => void,
 ) {
   const write = claudeWriter(program);
   const closed = new Promise((resolve) => child.once("close", resolve));
@@ -457,7 +458,7 @@ function readOwnTurn(
     end: tree.end,
     kept: turn.kept,
     lineMaxBytes: turn.partial ? MAX_LINE_BYTES : turn.kept.max,
-    ...(program && { unreadable: program.unreadable }),
+    unreadable: onUnreadable,
     counted: keptOfClaudeCode,
     startsRequest: (msg) =>
       msg.type === "user" &&

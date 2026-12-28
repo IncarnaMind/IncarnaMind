@@ -209,6 +209,7 @@ export const messages = {
     "IncarnaMind couldn’t place the Documents for this conversation, so {agent} answered without them.",
   "noteAsk.problem.folder":
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
+  "noteAsk.problem.git-bash": "Claude Code needs Git for Windows. Install it, then try again.",
   "noteAsk.problem.isolation":
     "{agent} can’t run here beside a hook or plugin your organization set.",
   "noteAsk.problem.kept-yours":

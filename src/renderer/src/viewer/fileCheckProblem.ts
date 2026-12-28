@@ -136,6 +136,7 @@ export function fileCheckProblem(
 const CANT_START: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "missing",
   "signed-out",
+  "git-bash",
   "too-old",
 ]);
 

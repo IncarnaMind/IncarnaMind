@@ -11,7 +11,9 @@ import type {
   ClaudeCodeSignInResult,
 } from "../core/agents/claudeCodeInstaller";
 import { stopProcessTree } from "../core/execution";
+import { mentionsMissingGitBash } from "../shared/claudeCodeGitBash";
 import { createCommandFinder, envValue, localClaudeBinaryPath } from "./claudeBinary";
+import { parseClaudeAuthStatusJson } from "./claudeCodeGitBash";
 import { claudeVersionsDir, installedByAnthropic } from "./claudeCodeOwnCopy";
 
 /** Official unmodified Anthropic Claude Code installer URLs over HTTPS (#3638). */
@@ -23,7 +25,6 @@ const MAX_REDIRECTS = 5;
 const AUTH_STATUS_TIMEOUT_MS = 15_000;
 const CANCEL_EXIT_WAIT_MS = 3_000;
 const MAX_CAPTURE_BYTES = 16 * 1024;
-
 const NETWORK_ERROR_RE =
   /curl:|wget:|Invoke-RestMethod|Invoke-WebRequest|Could not resolve|Connection refused|Download failed|unreachable|timed out|not available in your region|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|ERR_PROXY|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/i;
 const CHECKSUM_ERROR_RE = /Checksum verification failed/i;
@@ -125,32 +126,14 @@ function spawnClaudeCommand(
   });
 }
 
-function classifyInstallFailure(text: string): "network" | "checksum" | "unsupported" | "failed" {
+function classifyInstallFailure(
+  text: string,
+): "network" | "checksum" | "unsupported" | "git-bash" | "failed" {
+  if (mentionsMissingGitBash(text)) return "git-bash";
   if (CHECKSUM_ERROR_RE.test(text)) return "checksum";
   if (UNSUPPORTED_ERROR_RE.test(text)) return "unsupported";
   if (NETWORK_ERROR_RE.test(text)) return "network";
   return "failed";
-}
-
-function parseAuthStatusJson(output: string): ClaudeCodeAuthCheck | null {
-  const start = output.indexOf("{");
-  const end = output.lastIndexOf("}");
-  if (start === -1 || end <= start) return null;
-  try {
-    const parsed: unknown = JSON.parse(output.slice(start, end + 1));
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const record = parsed as Record<string, unknown>;
-    if (record.loggedIn === false) return { kind: "signed-out" };
-    if (record.loggedIn === true) {
-      const method = typeof record.authMethod === "string" ? record.authMethod : "";
-      const sub = typeof record.subscriptionType === "string" ? record.subscriptionType.trim() : "";
-      if (method === "claude.ai" && /^(free|none)$/i.test(sub)) return { kind: "no-plan" };
-      return { kind: "signed-in" };
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 async function waitForChildOrCancel(
@@ -347,6 +330,7 @@ export function createClaudeCodeInstaller(
       }
       if (result.spawnError) return { kind: "failed", detail: result.spawnError.name };
       if (result.code === 0) return { kind: "signed-in" };
+      if (mentionsMissingGitBash(output)) return { kind: "git-bash" };
       if (NO_PLAN_RE.test(output)) return { kind: "no-plan" };
       return { kind: "failed", detail: `exit-${result.code ?? "unknown"}` };
     },
@@ -385,8 +369,9 @@ export function createClaudeCodeInstaller(
         const code = "code" in result.spawnError ? result.spawnError.code : undefined;
         return code === "ENOENT" ? { kind: "missing" } : { kind: "unknown" };
       }
-      const parsed = parseAuthStatusJson(output);
+      const parsed = parseClaudeAuthStatusJson(output);
       if (parsed) return parsed;
+      if (mentionsMissingGitBash(output)) return { kind: "git-bash" };
       if (result.code === 1) return { kind: "signed-out" };
       return { kind: "unknown" };
     },

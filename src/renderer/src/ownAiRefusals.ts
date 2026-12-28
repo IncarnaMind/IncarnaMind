@@ -21,6 +21,7 @@ const REFUSALS: ReadonlySet<OwnAiCheckProblem> = new Set<OwnAiCheckProblem>([
   "reading",
   "missing",
   "signed-out",
+  "git-bash",
   "too-old",
   "settings-unreadable",
   "settings-invalid",

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { AgentPairing, ClaudeCodeInstallFailureReason } from "../../../../core/api";
+import { GIT_FOR_WINDOWS_URL } from "../../../../shared/claudeCodeGitBash";
 import {
   cancelClaudeCodeInstall,
   checkClaudeCodeAuth,
@@ -33,6 +34,8 @@ export function installFailureKey(reason: ClaudeCodeInstallFailureReason) {
       return "agents.install.failed.checksum" as const;
     case "unsupported":
       return "agents.install.failed.unsupported" as const;
+    case "git-bash":
+      return "agents.install.failed.gitBash" as const;
     case "local-mode":
       return "agents.install.failed.localMode" as const;
     case "root":
@@ -184,6 +187,7 @@ export function ClaudeCodeInstallRow({
     const localMode = state.reason === "local-mode";
     const signInFailed = state.reason === "sign-in-failed";
     const rootBlocked = state.reason === "root";
+    const missingGitBash = state.reason === "git-bash";
     return (
       <div
         data-testid="claude-code-install-failed"
@@ -232,13 +236,19 @@ export function ClaudeCodeInstallRow({
               </button>
             )}
             <a
-              href={ANTHROPIC_SETUP_GUIDE_URL}
+              href={missingGitBash ? GIT_FOR_WINDOWS_URL : ANTHROPIC_SETUP_GUIDE_URL}
               target="_blank"
               rel="noreferrer"
-              data-testid="claude-code-install-guide"
+              data-testid={
+                missingGitBash ? "claude-code-install-git-windows" : "claude-code-install-guide"
+              }
               className={linkClass}
             >
-              {t("agents.install.failed.guide")}
+              {t(
+                missingGitBash
+                  ? "agents.install.failed.gitBashLink"
+                  : "agents.install.failed.guide",
+              )}
             </a>
           </div>
         </div>

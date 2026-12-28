@@ -198,6 +198,7 @@ export type ClaudeCodeInstallFailureReason =
   | "network"
   | "checksum"
   | "unsupported"
+  | "git-bash"
   | "local-mode"
   | "root"
   | "sign-in-failed"

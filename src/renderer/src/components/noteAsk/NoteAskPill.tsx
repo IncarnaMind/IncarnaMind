@@ -362,7 +362,8 @@ export function FailureLine({
       : planLimit
         ? switchAiAction
         : tryAgainAction;
-  const also: ProblemAction | undefined = planLimit ? tryAgainAction : (fix.instead ?? undefined);
+  const also: ProblemAction | undefined =
+    planLimit || ask.problem === "git-bash" ? tryAgainAction : (fix.instead ?? undefined);
   return (
     <ProblemLine
       testId="note-ask-problem"

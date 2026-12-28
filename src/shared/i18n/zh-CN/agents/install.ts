@@ -9,6 +9,8 @@ export const messages = {
   "agents.install.failed.checksum": "安装程序校验未通过。",
   "agents.install.failed.generic":
     "Anthropic 安装程序未能完成。请重试，或按 Anthropic 官方说明安装。",
+  "agents.install.failed.gitBash": "Claude Code 需要先安装 Git for Windows。安装后再试一次。",
+  "agents.install.failed.gitBashLink": "下载 Git for Windows ↗",
   "agents.install.failed.guide": "Anthropic 安装指南 ↗",
   "agents.install.failed.localMode": "已开启“所有内容都留在这台电脑上”，未进行下载。",
   "agents.install.failed.localModeAction": "关闭并安装",

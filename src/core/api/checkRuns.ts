@@ -19,6 +19,7 @@ export type SharedTextDocument = Pick<ExcludedEvidence, "documentId" | "document
  */
 export type OwnAiCheckProblem =
   | "signed-out"
+  | "git-bash"
   | "too-old"
   | "no-answer"
   | "plan-limit"
