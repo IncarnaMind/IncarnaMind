@@ -14,6 +14,7 @@ const NOT_A_RESULT: ReadonlySet<string> = new Set<keyof typeof commentWords>([
   "export.comment.aiText",
   "export.comment.sentence.documentsCover",
   "export.comment.sentence.inNote",
+  "export.comment.sentence.inEndnote",
   "export.comment.sentence.placed",
   "export.comment.sentence.quoted",
   "export.comment.sentence.verdict",
@@ -63,7 +64,7 @@ function filledIn(text: string, template: string): boolean {
 }
 
 const EARLIER_IN_NOTE: Readonly<Record<Language, readonly string[]>> = {
-  en: [],
+  en: ["In this note: “{sentence}”"],
   "zh-CN": ["本条注释：“{sentence}”"],
 };
 
@@ -71,7 +72,11 @@ function saysResult(text: string, language: Language): boolean {
   const said = (key: MessageKey) => translate(language, key);
   const lines = text.split("\n");
   const firstLine = lines[0] ?? "";
-  const inNoteTemplates = [said("export.comment.sentence.inNote"), ...EARLIER_IN_NOTE[language]];
+  const inNoteTemplates = [
+    said("export.comment.sentence.inNote"),
+    said("export.comment.sentence.inEndnote"),
+    ...EARLIER_IN_NOTE[language],
+  ];
   const result = inNoteTemplates.some((template) => filledIn(firstLine, template))
     ? lines.slice(1).join("\n")
     : text;

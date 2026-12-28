@@ -233,8 +233,10 @@ export type FailedSentence = {
   sums?: CheckedSum[];
   /** A verified document's table row checked as one claim: its comment covers the whole row. */
   row?: true;
-  /** A footnote's: its comment is on the footnote's number, so it says these words of it. */
+  /** A footnote's or endnote's: its comment is on its number, so it says these words of it. */
   inNote?: string;
+  /** True when `inNote` comes from an endnote rather than a footnote. */
+  inEndnote?: true;
   /** What to write instead, and the sentence it is written in. */
   change?: { sentence: string; change: ClaimChange };
   /** The User's Documents its comment names; one kept inside a Folder is never named (#4050). */

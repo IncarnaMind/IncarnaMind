@@ -130,7 +130,6 @@ const ANOTHER_NOTE: readonly MessageKey[] = [
   "citationStyle.chicago-notes",
   "citationStyle.form.note",
   "corrections.place.slideNotes",
-  "export.comment.sentence.inNote",
   "export.html.notes",
   "export.leftFigures.notes",
   "location.section.notes",

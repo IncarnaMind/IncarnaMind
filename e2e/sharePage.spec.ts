@@ -698,11 +698,11 @@ test("the shared page's Notes list is compact and each line links back to its Ci
       };
     });
   await expect(page.locator(".notes h2")).toHaveText("Notes");
-  expect(await look(page)).toEqual({ font: "system-ui", size: "12px" });
+  expect(await look(page)).toEqual({ font: "-apple-system", size: "12px" });
   const serif = await page
     .locator("main")
     .evaluate((element) => getComputedStyle(element).fontFamily.split(",")[0]?.trim() ?? "");
-  expect(serif).not.toBe("system-ui");
+  expect(serif).not.toBe("-apple-system");
   const lines = page.locator(".notes li");
   await expect(lines).toHaveCount(2);
   await expect(lines.first()).toContainText(
@@ -734,7 +734,7 @@ test("the shared page's Notes list is compact and each line links back to its Ci
   await expect(done).toContainText("已保存“Tides 2.html”到");
   const zh = await openSavedPage(app, (await done.getAttribute("title")) ?? "");
   await expect(zh.locator(".notes h2")).toHaveText("注释");
-  expect(await look(zh)).toEqual({ font: "system-ui", size: "12px" });
+  expect(await look(zh)).toEqual({ font: "-apple-system", size: "12px" });
   await expect(zh.locator(".notes li").first()).toContainText(
     "1 · Tides，第 1 行 · “Spring tides come twice a month”",
   );

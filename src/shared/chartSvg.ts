@@ -26,7 +26,7 @@ export const LIGHT_CHART_COLOURS = {
 
 /** The app's font (DESIGN.md, Typography): the picture is drawn on this computer, with its fonts. */
 const FONT_FAMILY =
-  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif';
+  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, "Noto Sans CJK SC", sans-serif';
 
 const round = (value: number) => Number(value.toFixed(1));
 

@@ -101,13 +101,22 @@ describe("a check of a Word file with footnotes", () => {
     const xml = part(parts, "word/document.xml");
     const comments = part(parts, "word/comments.xml");
     const said = [...xml.matchAll(/<w:commentRangeStart w:id="(\d+)"\/>/gu)].map(([, id]) => {
-      const [, words = ""] =
-        new RegExp(`<w:comment w:id="${id}".*?<w:t[^>]*>([^<]*)<`, "su").exec(comments) ?? [];
-      return words;
+      const [, firstParagraph = ""] =
+        new RegExp(`<w:comment w:id="${id}"[^>]*>.*?<w:p[^>]*>(.*?)</w:p>`, "su").exec(comments) ??
+        [];
+      return [...firstParagraph.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/gu)].map(([, t]) => t).join("");
     });
     const inNote = (at: number) =>
-      translate(language, "export.comment.sentence.inNote", { sentence: lines[at] ?? "" });
-    expect(said.filter((words) => words.startsWith(inNote(-1).slice(0, 4)))).toEqual(
+      translate(
+        language,
+        at === 4 ? "export.comment.sentence.inEndnote" : "export.comment.sentence.inNote",
+        { sentence: lines[at] ?? "" },
+      );
+    const prefixes = [
+      translate(language, "export.comment.sentence.inNote", { sentence: "" }).slice(0, 4),
+      translate(language, "export.comment.sentence.inEndnote", { sentence: "" }).slice(0, 4),
+    ];
+    expect(said.filter((words) => prefixes.some((prefix) => words.startsWith(prefix)))).toEqual(
       [2, 3, 4, 5, 7].map(inNote),
     );
     expect(said).toHaveLength(8);

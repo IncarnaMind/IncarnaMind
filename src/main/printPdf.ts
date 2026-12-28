@@ -8,6 +8,7 @@
 import { join } from "node:path";
 import { type Session, session, type WebContents } from "electron";
 import type { Logger, Printer } from "../core";
+import { markCjkPunctuationInHtml } from "../shared/cjkPunctuation";
 import { PRINT_ENTRY, type PrintDocument } from "../shared/printDocument";
 import { onHiddenPage } from "./hiddenPage";
 
@@ -48,9 +49,14 @@ async function layOut(
   rendererUrl: string | undefined,
   document: PrintDocument,
 ) {
+  const marked: PrintDocument = {
+    ...document,
+    body: markCjkPunctuationInHtml(document.body),
+    notes: document.notes.map(markCjkPunctuationInHtml),
+  };
   if (rendererUrl) await contents.loadURL(new URL("print.html", `${rendererUrl}/`).href);
   else await contents.loadFile(join(__dirname, "../renderer/print.html"));
-  await contents.executeJavaScript(`window.${PRINT_ENTRY}(${JSON.stringify(document)})`);
+  await contents.executeJavaScript(`window.${PRINT_ENTRY}(${JSON.stringify(marked)})`);
 }
 
 export function createElectronPrinter({ log, rendererUrl }: PrinterOptions): Printer {

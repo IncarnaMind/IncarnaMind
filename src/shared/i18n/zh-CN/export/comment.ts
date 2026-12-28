@@ -38,6 +38,7 @@ export const messages = {
   "export.comment.sentence.needs-recheck.search-scope": "需重新核对：这篇笔记的搜索范围已更改。",
   "export.comment.sentence.notFound": "未在核对的文档中找到。",
   "export.comment.sentence.inNote": "本条脚注：“{sentence}”",
+  "export.comment.sentence.inEndnote": "本条尾注：“{sentence}”",
   "export.comment.sentence.ownWorkings": "无依据：只有作者自己的工作文件这样写。",
   "export.comment.sentence.placed": "{said}（{source}）。",
   "export.comment.sentence.quoted": "{said}（“{quote}”，{source}）。",

@@ -119,6 +119,8 @@ export function failedSentences(
   const rowClaims = fragment.doc !== null && verificationOf(fragment.doc) !== null;
   for (const marked of checkedSentences(fragment)) {
     const ofFootnote = isFootnote(marked.element);
+    const ofEndnote =
+      ofFootnote && (marked.element.getAttributes() as Record<string, unknown>).endnote === true;
     if (ofFootnote && context.withholdsNote?.(marked.element)) continue;
     if (enclosingWalledAnalysisTable(marked.element, context.gate)) continue;
     const { cited } = marked;
@@ -258,7 +260,13 @@ export function failedSentences(
     }
     const found = failed.get(id);
     if (found && isRow) failed.set(id, { ...found, row: true });
-    else if (found && ofFootnote) failed.set(id, { ...found, inNote: marked.sentence.trim() });
+    else if (found && ofFootnote) {
+      failed.set(id, {
+        ...found,
+        inNote: marked.sentence.trim(),
+        ...(ofEndnote && { inEndnote: true }),
+      });
+    }
     const result = failed.get(id);
     if (sentenceWalled && result) {
       const {
@@ -266,6 +274,7 @@ export function failedSentences(
         sums: _sums,
         recordCites: _cites,
         inNote: _note,
+        inEndnote: _endnote,
         names: _names,
         ...bare
       } = result;

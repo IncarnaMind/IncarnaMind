@@ -153,7 +153,14 @@ export function exportLabels(language: Language): ExportLabels {
       };
       const done = (overall: string) =>
         [
-          sentence.inNote ? t("export.comment.sentence.inNote", { sentence: sentence.inNote }) : "",
+          sentence.inNote
+            ? t(
+                sentence.inEndnote
+                  ? "export.comment.sentence.inEndnote"
+                  : "export.comment.sentence.inNote",
+                { sentence: sentence.inNote },
+              )
+            : "",
           sentence.sums ? sumComment(t, sentence) : "",
           overall,
           sentence.change ? changeText(sentence.change.sentence, sentence.change.change, t) : "",
