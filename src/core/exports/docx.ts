@@ -112,6 +112,7 @@ import {
   COMMENTS_EXTENDED_RELATIONSHIP,
   COMMENTS_RELATIONSHIP,
   type CommentStyles,
+  cjkSpansForInline,
   commentsExtendedPart,
   commentsPart,
   escapeXml,
@@ -1143,6 +1144,7 @@ export class DocxWriter {
 
   /** Inline content, each stretch that changes still waiting do the same to as its tracked change. */
   private inline(content: readonly Inline[], context: Context): string {
+    const cjkSpans = cjkSpansForInline(content);
     const users = (item: Inline | undefined) =>
       context.typed && item?.kind === "text" && !item.ai && !item.inserted;
     let xml = "";
@@ -1153,7 +1155,7 @@ export class DocxWriter {
       while (to < content.length && changeKey(content[to]) === key && users(content[to]) === typed)
         to++;
       const range = this.tracked(
-        this.inlineRange(content, from, to, context),
+        this.inlineRange(content, from, to, context, cjkSpans),
         content[from] as Inline,
         false,
       );
@@ -1169,8 +1171,9 @@ export class DocxWriter {
     item: Extract<Inline, { kind: "text" }>,
     format: RunFormat,
     context: Context,
+    cjkSpans?: readonly { start: number; end: number }[],
   ): string {
-    const xml = run(item.text, format);
+    const xml = run(item.text, format, cjkSpans);
     if (!this.review || context.note) return xml;
     return this.review.before(item) + xml + this.review.after(item);
   }
@@ -1180,6 +1183,7 @@ export class DocxWriter {
     from: number,
     to: number,
     context: Context,
+    cjkSpans: ReadonlyMap<number, readonly { start: number; end: number }[]>,
   ): string {
     let xml = "";
     for (let index = from; index < to; index++) {
@@ -1195,6 +1199,7 @@ export class DocxWriter {
             next,
             formatOf(next.marks, context, this.styles, this.styles.hyperlink),
             context,
+            cjkSpans.get(index) ?? [],
           );
         }
         index--;
@@ -1204,7 +1209,12 @@ export class DocxWriter {
       }
       switch (item.kind) {
         case "text":
-          xml += this.text(item, formatOf(item.marks, context, this.styles), context);
+          xml += this.text(
+            item,
+            formatOf(item.marks, context, this.styles),
+            context,
+            cjkSpans.get(index) ?? [],
+          );
           break;
         case "math":
           xml += latexToOmml(item.latex, false) ?? run(`$${item.latex}$`, { bold: context.bold });

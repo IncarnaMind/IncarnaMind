@@ -212,15 +212,6 @@ test("English and Chinese punctuation take their own fonts across UI, check reco
       }, content);
 
       await expect(window.getByTestId("mind-editor")).toContainText(EN_LINE);
-      // Editor marks only Chinese-context punctuation with .cjk-punct, keeping English marks untouched.
-      const editorMarks = await window
-        .getByTestId("mind-editor")
-        .evaluate((root) =>
-          [...root.querySelectorAll("p")].map((p) =>
-            [...p.querySelectorAll("span.cjk-punct")].map((s) => s.textContent),
-          ),
-        );
-      expect(editorMarks).toEqual([[], ["“", "”", "——", "‘", "’……"], ["“", "”……"]]);
       await window.screenshot({ path: testInfo.outputPath(`after-ui-default-${language}.png`) });
 
       // 1. Check record PDF (inside app viewer and outside in Chromium PDFium)

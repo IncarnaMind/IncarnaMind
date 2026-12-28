@@ -160,8 +160,6 @@ export interface TypeSize {
 export interface WritingType {
   /** A CSS `font-family` list. */
   family: string;
-  /** The Chinese face paired with `family`, for Chinese punctuation inside writing. */
-  cjkFamily: string;
   body: TypeSize;
   heading: TypeSize;
   title: TypeSize;
@@ -210,12 +208,6 @@ export function fontFamilyList(font: MindFont, installed: boolean): string {
   return `${cssString(font.family)}, ${chinese}, var(--font-system)`;
 }
 
-export function cjkFamilyFor(font: MindFont, installed: boolean): string {
-  if (font === "serif") return "var(--font-cjk-serif)";
-  if (font === "default" || font === "mono" || !installed) return "var(--font-cjk-sans)";
-  return fontKind(font.family) === "serif" ? "var(--font-cjk-serif)" : "var(--font-cjk-sans)";
-}
-
 /**
  * The type a Mind is written in. `installed` is whether the Mind's font is on this computer: when
  * it isn't, the Mind is written in the default font.
@@ -226,7 +218,6 @@ export function writingType(style: MindStyle, installed: boolean): WritingType {
   const lineSpacing = lineSpacingOf(style);
   return {
     family: fontFamilyList(style.font, installed),
-    cjkFamily: cjkFamilyFor(style.font, installed),
     body:
       lineSpacing === "default"
         ? body
@@ -244,7 +235,6 @@ export function writingType(style: MindStyle, installed: boolean): WritingType {
 export function writingProperties(type: WritingType): Record<`--${string}`, string> {
   return {
     "--writing-font": type.family,
-    "--writing-cjk-font": type.cjkFamily,
     // A point of the User's formatting, in proportion to the writing: Word export writes its body text at 11 pt.
     "--word-pt": `${type.body.size / 11}px`,
     "--text-body": `${type.body.size}px`,

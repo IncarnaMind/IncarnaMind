@@ -1,8 +1,19 @@
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import JSZip from "jszip";
 import { describe, expect, test } from "vitest";
+import { MIND_COMMENTS_FIELD } from "../../src/core";
 import { renderHtml } from "../../src/core/exports/html";
 import { exportLabels } from "../../src/core/exports/labels";
 import { run } from "../../src/core/exports/wordml";
 import { INCARNAMIND, isEarlierCheckComment } from "../../src/shared/checkComments";
+import { wordFileOf, wordImportProgressOf } from "../../src/shared/wordFiles";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { checkWellFormed } from "../helpers/docx";
+import { connectToMind } from "../helpers/mindClient";
+import { readMind, writeMind } from "../helpers/minds";
 
 describe("punctuation font handling in exports", () => {
   test("HTML export puts Latin serif/sans before CJK fonts and marks only Chinese punctuation", () => {
@@ -99,6 +110,135 @@ describe("punctuation font handling in exports", () => {
         }),
         text,
       ).toBe(true);
+    }
+  });
+
+  test("mixed English/Chinese Word paragraph with a Citation, tracked change and comment inside the quotes exports valid XML and round-trips", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const sourceFile = await writeSourceFile(
+      sources,
+      "Brief.txt",
+      "The author’s “quote” was confirmed alongside 中文引文.",
+    );
+    const core = startCore(dataDir);
+    try {
+      const [doc] = await addAndProcess(core, [sourceFile]);
+      if (!doc) throw new Error("Source doc missing");
+      const mind = await core.createMind({ title: "Mixed Word paragraph" });
+      const client = await connectToMind(core, mind.id);
+      const commentId = randomUUID();
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: randomUUID() },
+          content: [
+            { type: "text", text: "The author’s “quote” — 与“" },
+            {
+              type: "text",
+              text: "旧词",
+              marks: [{ type: "proposalDelete", attrs: { id: "chg1", request: "req1" } }],
+            },
+            {
+              type: "text",
+              text: "中文",
+              marks: [{ type: "proposalInsert", attrs: { id: "chg1", request: "req1" } }],
+            },
+            {
+              type: "text",
+              text: "引文",
+              marks: [{ type: "comment", attrs: { id: commentId } }],
+            },
+            { type: "text", text: "”……以及 don’t count it." },
+            {
+              type: "citation",
+              attrs: {
+                passageId: "p1",
+                documentId: doc.id,
+                documentName: doc.name,
+                contentHash: doc.contentHash,
+                pageFrom: 1,
+                pageTo: 1,
+                location: null,
+                quote: "The author’s “quote” was confirmed alongside 中文引文.",
+                check: "found",
+                checkReason: null,
+              },
+            },
+          ],
+        },
+      ]);
+      client.doc.getMap(MIND_COMMENTS_FIELD).set(commentId, {
+        id: commentId,
+        author: "Dana Kim",
+        text: "Check “中文引文” wording.",
+        createdAt: "2026-10-02T09:00:00.000Z",
+        resolvedAt: null,
+        replies: [],
+      });
+      await client.settled();
+
+      const exported = await core.exportMind(mind.id, {
+        format: "docx",
+        includeMyComments: true,
+      });
+      const zip = await JSZip.loadAsync(exported.data);
+      const docXml = (await zip.file("word/document.xml")?.async("string")) ?? "";
+      const commentsXml = (await zip.file("word/comments.xml")?.async("string")) ?? "";
+      const footnotesXml = (await zip.file("word/footnotes.xml")?.async("string")) ?? "";
+      checkWellFormed(docXml);
+      checkWellFormed(commentsXml);
+      checkWellFormed(footnotesXml);
+
+      expect(docXml).toContain(
+        '<w:r><w:rPr><w:rFonts w:hint="default"/></w:rPr><w:t xml:space="preserve">The author’s “quote” — 与</w:t></w:r>',
+      );
+      expect(docXml).toContain(
+        '<w:r><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr><w:t xml:space="preserve">“</w:t></w:r>',
+      );
+      // Even across a tracked change and comment, the closing quote and ellipsis stay eastAsia together.
+      expect(docXml).toContain(
+        '<w:r><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr><w:t xml:space="preserve">”……</w:t></w:r>',
+      );
+      expect(docXml).toContain(
+        '<w:r><w:rPr><w:rFonts w:hint="default"/></w:rPr><w:t xml:space="preserve">以及 don’t count it.</w:t></w:r>',
+      );
+      expect(docXml).toContain("<w:del ");
+      expect(docXml).toContain("<w:ins ");
+      expect(docXml).toContain("<w:commentRangeStart ");
+      expect(docXml).toContain("<w:commentRangeEnd ");
+      expect(docXml).toContain("<w:footnoteReference ");
+      expect(commentsXml).toContain("中文引文");
+      expect(footnotesXml).toContain("Brief");
+
+      // Re-import into IncarnaMind as a Word file and verify text, tracked change, comment and Citation survive.
+      const outPath = join(sources, "Mixed.docx");
+      await writeFile(outPath, exported.data);
+      const imported = await core.importWordFile({ path: outPath, origin: "own" });
+      if (!imported.ok) throw new Error(imported.refusal);
+      const back = await connectToMind(core, imported.mind.id);
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          if (wordFileOf(back.doc) && wordImportProgressOf(back.doc) === null) {
+            back.doc.off("update", done);
+            resolve();
+          }
+        };
+        back.doc.on("update", done);
+        done();
+      });
+      const backJson = JSON.stringify(readMind(back).toJSON());
+      expect(backJson).toContain("The author’s “quote” — 与“");
+      expect(backJson).toContain("旧词");
+      expect(backJson).toContain("中文");
+      expect(backJson).toContain("引文");
+      expect(backJson).toContain("”……以及 don’t count it.");
+      expect(backJson).toContain('"type":"proposalDelete"');
+      expect(backJson).toContain('"type":"proposalInsert"');
+      expect(backJson).toContain('"type":"comment"');
+      expect(backJson).toContain('"type":"citation"');
+    } finally {
+      core.close();
     }
   });
 });

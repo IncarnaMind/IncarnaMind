@@ -220,14 +220,6 @@
   --meeting-bar-height: calc(var(--meeting-bar-row) + 14px);
 }
 
-.cjk-punct {
-  font-family: var(--font-cjk-sans);
-}
-
-.ProseMirror .cjk-punct {
-  font-family: var(--writing-cjk-font, var(--font-cjk-sans));
-}
-
 /*
  * The app's chrome (sidebar, pane headers, dialogs, Settings), from the
  * approved mockups: values they use that DESIGN.md's palette doesn't name.
