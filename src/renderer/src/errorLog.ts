@@ -42,6 +42,7 @@ const PROGRAM_OR_SELECTION_REFUSAL_KEYS: ReadonlySet<string> = new Set([
   "error.noteAsk.quoteUnverifiable",
   "error.noteAsk.tooMuchForProgram",
   "error.noteAsk.fixAllTooMuchForProgram",
+  "error.noteAsk.typedInProposal",
   "error.agent.selectionTooLong",
 ]);
 

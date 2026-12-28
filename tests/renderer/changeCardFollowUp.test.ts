@@ -222,4 +222,35 @@ describe("Change Card follow-up conversation targeting (#4196 Thread 6)", () => 
     const cardView = readFileSync("src/renderer/src/editor/ChangeCardView.tsx", "utf8");
     expect(cardView).toMatch(/key=\{`\$\{mindId\}:\$\{card\.id\}`\}/);
   });
+
+  test("shows typed-in-suggestion refusal inline on the Change Card in en and zh-CN without reporting an error", async () => {
+    const { InvalidInputError } = await import("../../src/core/errors");
+    const { useCardFollowUps } = await import("../../src/renderer/src/editor/changeCardFollowUp");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const reportSpy = vi.spyOn(useAppStore.getState(), "reportError");
+
+    for (const [lang, expected] of [
+      ["en", "This suggestion has been changed since. Accept or reject it first."],
+      ["zh-CN", "这条建议之后又有改动。请先接受或拒绝它。"],
+    ] as const) {
+      askInNoteMock.mockRejectedValueOnce(
+        new InvalidInputError({ key: "error.noteAsk.typedInProposal" }),
+      );
+      const ok = await sendCardFollowUp({
+        mindId: "note-A",
+        card: { id: "prop-typed", ids: ["prop-typed"], request: "req-typed" },
+        summary: "Tick item",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        typed: "Do it differently",
+        t: (key, params) => translate(lang, key as Parameters<typeof translate>[1], params),
+      });
+      expect(ok).toBe(false);
+      const entry = useCardFollowUps.getState().byKey["note-A:prop-typed"];
+      expect(entry?.phase).toBe("failed");
+      expect(entry?.problem).toBe(expected);
+    }
+    expect(reportSpy).not.toHaveBeenCalled();
+    reportSpy.mockRestore();
+  });
 });

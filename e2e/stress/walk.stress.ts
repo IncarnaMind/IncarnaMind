@@ -3,7 +3,7 @@ import { mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { createFakeCalendars } from "../../tests/helpers/fakeCalendars";
+import { createFakeCalendars, type FakeCalendarTokens } from "../../tests/helpers/fakeCalendars";
 import { createDataFolder, removeDataFolder } from "../app";
 import { copyTree } from "../upgrade/restore";
 import {
@@ -42,6 +42,7 @@ interface CachedProfile {
   linked: string;
   dirs: Omit<Places, "calendars">;
   counts: LargeLibraryCounts | null;
+  tokens: FakeCalendarTokens | null;
 }
 
 const cacheBaseDir = (size: "large" | "small", language: Language) =>
@@ -70,8 +71,9 @@ async function ensureProfile(size: "large" | "small", language: Language): Promi
   if (existsSync(readyFile)) {
     const saved = JSON.parse(readFileSync(readyFile, "utf8")) as {
       counts: LargeLibraryCounts | null;
+      tokens?: FakeCalendarTokens | null;
     };
-    return { root, snapshot, linked, dirs, counts: saved.counts };
+    return { root, snapshot, linked, dirs, counts: saved.counts, tokens: saved.tokens ?? null };
   }
 
   for (const dir of [...Object.values(dirs), linked, snapshot]) {
@@ -79,6 +81,7 @@ async function ensureProfile(size: "large" | "small", language: Language): Promi
   }
   const fake = await createFakeCalendars(calendarsOf());
   let counts: LargeLibraryCounts | null = null;
+  let tokens: FakeCalendarTokens | null = null;
   try {
     const places: Places = { ...dirs, calendars: fake.origin };
     if (size === "large") {
@@ -86,6 +89,7 @@ async function ensureProfile(size: "large" | "small", language: Language): Promi
     } else {
       await makeLibrary(places, language);
     }
+    tokens = fake.exportTokens();
   } finally {
     await fake.close();
   }
@@ -94,13 +98,13 @@ async function ensureProfile(size: "large" | "small", language: Language): Promi
     await rm(join(snapshot, name), { recursive: true, force: true });
     await copyTree(join(work, name), join(snapshot, name));
   }
-  writeFileSync(readyFile, JSON.stringify({ counts }, null, 1));
+  writeFileSync(readyFile, JSON.stringify({ counts, tokens }, null, 1));
   if (counts) {
     console.log(
       `  built large ${language} profile once in ${(counts.buildMs / 1000).toFixed(1)}s: ${counts.documents} Docs (${counts.linkedDocuments} linked, ${counts.keepInsideDocuments} kept-inside), ${counts.notes} Notes, ${counts.folders} Folders (${counts.keepInsideFolders} kept-inside), ${counts.tags} Tags (${counts.documentTagLinks} links), ${counts.citations} Citations, ${counts.checkMarks} checks, ${counts.longNoteSentences} sentences, ${counts.largeTableRows} table rows, ${counts.transcriptCues} transcript cues, ${counts.conversationTurns} turns`,
     );
   }
-  return { root, snapshot, linked, dirs, counts };
+  return { root, snapshot, linked, dirs, counts, tokens };
 }
 
 async function restoreProfile(profile: CachedProfile, withLinked: boolean): Promise<void> {
@@ -126,6 +130,8 @@ for (const seed of SEEDS) {
       const largeProfile = await ensureProfile("large", language);
       const smallProfile = await ensureProfile("small", language);
       const fake = await createFakeCalendars(calendarsOf());
+      if (largeProfile.tokens) fake.importTokens(largeProfile.tokens);
+      if (smallProfile.tokens) fake.importTokens(smallProfile.tokens);
       try {
         const largePlaces: Places = { ...largeProfile.dirs, calendars: fake.origin };
         const smallPlaces: Places = { ...smallProfile.dirs, calendars: fake.origin };

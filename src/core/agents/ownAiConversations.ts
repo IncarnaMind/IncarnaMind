@@ -175,7 +175,7 @@ import {
 } from "./replyWriting";
 import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPreloads";
 import { type createRequestTraceChannel, traceError, traceQuestion } from "./requestTrace";
-import { parseReviseProposal } from "./reviseProposal";
+import { resolveWritableRevise } from "./reviseProposal";
 import { type RunStop, USER_STOP } from "./runStop";
 import { saidEarlierOf } from "./saidEarlier";
 import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
@@ -648,7 +648,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const fixAsk = input.fixAsk === true;
-    const reviseProposal = resolveLiveRevise(mindId, parseReviseProposal(input.reviseProposal));
+    const reviseProposal = resolveWritableRevise(options.mindBlocks, mindId, input.reviseProposal);
     const isCardFollowUp = composedInput?.kind === "card-followup" || reviseProposal !== undefined;
     const purpose = noteAskPurpose.parseNoteRequestPurpose(input.purpose);
     const purposeJson = noteAskPurpose.serializeNoteRequestPurpose(purpose);

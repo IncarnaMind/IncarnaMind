@@ -176,7 +176,12 @@ import {
   unemittedComparisonEntries,
 } from "./namedReadRich";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
-import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
+import {
+  hasOwnProposals,
+  matchesOwnProposal,
+  type OwnProposals,
+  withoutBlockedOwn,
+} from "./reviseProposal";
 import * as tableAlign from "./tableAlign";
 import {
   cellPieces,
@@ -199,6 +204,7 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs } from "./tabs";
+import { blockedUnkeptOwnIds } from "./unkeptTyped";
 import { withoutStaleCites } from "./updateCitationFiles";
 import {
   checkedUpdateCitation,
@@ -627,7 +633,9 @@ export function namedNote(
   const comparisonFor = new Map<string, Y.XmlElement>();
   const tops = new Map(blocks.toArray().map((block, index) => [block, index]));
   const places: number[] = [];
-  const own = words.yours ? options.ownPending : undefined;
+  const own = words.yours
+    ? withoutBlockedOwn(options.ownPending, blockedUnkeptOwnIds(blocks, options.ownPending))
+    : undefined;
   const onceIn = own && hasOwnProposals(own) ? readerOnceIn(blocks, own, words) : null;
   const seen = new Set<string>();
   // Each paragraph is read on its own: finding it among the Note's every time took a 500-paragraph Note 100 ms (#4392).
@@ -2249,7 +2257,9 @@ function writeNamed(
   asked: readonly NamedChange[],
   options: ProposeOptions,
 ): Wrote<Written> {
-  const own = options.own;
+  const blocked = blockedUnkeptOwnIds(blocks, options.own);
+  const own = withoutBlockedOwn(options.own, blocked);
+  const scoped = own === options.own ? options : { ...options, own };
   const tabled = tableChangesIn(
     blocks,
     note,
@@ -2258,7 +2268,18 @@ function writeNamed(
     options.withheldFigure ?? withheldFigureOf(options.wallWriting),
   );
   const changes = tabled.changes;
-  if (!own || !hasOwnProposals(own)) return writeChanges(blocks, note, changes, options, tabled);
+  if (blocked.size > 0) {
+    const elements = namedElements(blocks);
+    for (const change of changes) {
+      if (change.kind === "add") continue;
+      const paragraph = note.paragraphs[change.at];
+      const element = paragraph && elements.get(paragraph.blockId);
+      if (paragraph && element && pendingIn(element).some((ref) => blocked.has(ref.id))) {
+        throw new HeldParagraph(paragraph, "waiting");
+      }
+    }
+  }
+  if (!own || !hasOwnProposals(own)) return writeChanges(blocks, note, changes, scoped, tabled);
   // What this change does to a table never leaves an earlier change of the run undecidable (#3958).
   return keepingTablesDecidable(
     blocks,
@@ -2274,7 +2295,7 @@ function writeNamed(
       );
       const opened = openOwn(blocks, own);
       const writing = {
-        ...options,
+        ...scoped,
         opened: new Map(opened.map(({ element, proposal }) => [element, proposal])),
         besides: taken.besides,
       };

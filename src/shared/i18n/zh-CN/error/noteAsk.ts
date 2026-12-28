@@ -11,4 +11,5 @@ export const messages = {
     "内容太多，{agent} 一次请求放不下。先修改一部分句子，再改其余的。",
   "error.noteAsk.tooLong": "一次请求最多 {max} 个字符。缩短后再发送一次。",
   "error.noteAsk.tooMuchForProgram": "内容太多，{agent} 一次请求放不下。精简后再发送一次。",
+  "error.noteAsk.typedInProposal": "这条建议之后又有改动。请先接受或拒绝它。",
 } satisfies Record<keyof typeof english, string>;
