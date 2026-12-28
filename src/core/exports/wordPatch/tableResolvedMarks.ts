@@ -1,5 +1,6 @@
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readProposalAttribute } from "../../../shared/proposals";
+import { readWordAtom, wordAtomText } from "../../../shared/wordFiles";
 import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -32,14 +33,7 @@ function wordChangeKeys(node: NodeJSON, kind: "insert" | "delete"): Set<string> 
   return found;
 }
 
-const INLINE_LEAVES = new Set([
-  "citation",
-  "calculatedFigure",
-  "inlineMath",
-  "wordAtom",
-  "footnote",
-  "image",
-]);
+const INLINE_LEAVES = /^(?:citation|calculatedFigure|inlineMath|wordAtom|footnote|image)$/;
 
 function hasLiveContent(node: NodeJSON, skipKind: "insert" | "delete"): boolean {
   const skipMark = skipKind === "delete" ? PROPOSAL_DELETE_MARK : PROPOSAL_INSERT_MARK;
@@ -50,8 +44,14 @@ function hasLiveContent(node: NodeJSON, skipKind: "insert" | "delete"): boolean 
       !(node.marks ?? []).some((mark) => mark.type === skipMark)
     );
   }
-  if (node.type && INLINE_LEAVES.has(node.type)) {
-    return readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE])?.kind !== skipKind;
+  if (node.type && INLINE_LEAVES.test(node.type)) {
+    if (readProposalAttribute(node.attrs?.[PROPOSAL_ATTRIBUTE])?.kind === skipKind) return false;
+    if (node.type !== "wordAtom") return true;
+    const atom = readWordAtom(node.attrs ?? {});
+    return (
+      atom.kind !== "deletion" &&
+      !(atom.kind === "insertion" && (skipKind === "insert" || wordAtomText(atom) === ""))
+    );
   }
   return (node.content ?? []).some((each) => hasLiveContent(each, skipKind));
 }
@@ -76,12 +76,9 @@ function importedChangeResolved(
 }
 
 const addTag = <T extends string>(map: Map<XmlElement, Set<T>>, el: XmlElement, tag: T) => {
-  let set = map.get(el);
-  if (!set) {
-    set = new Set();
-    map.set(el, set);
-  }
+  const set = map.get(el) ?? new Set<T>();
   set.add(tag);
+  map.set(el, set);
 };
 
 const hasCellTag = (tc: XmlElement, tag: CellTrackTag): boolean => {
