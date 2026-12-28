@@ -13,6 +13,7 @@ import {
 } from "../components/noteAsk/noteAskBox";
 import { type ChangeBarBox, footBarPlace, GAP_PX, narrowCardPlace } from "./changeBarPlace";
 import type { ChangeCardGroup } from "./changeCards";
+import { liveCardOf } from "./changeCardsMargin";
 import { holdEndRoom, releaseEndRoom } from "./endRoom";
 import { rangeBox, toBox, unionBox } from "./rangeBox";
 
@@ -70,7 +71,8 @@ export function NarrowAnchoredCard({
     if (!element || editor.isDestroyed) return;
     const place = () => {
       if (editor.isDestroyed) return;
-      const box = rangeBox(editor, card.from, card.end);
+      const live = liveCardOf(editor, card);
+      const box = rangeBox(editor, live.from, live.end);
       const pageOf = editor.view.dom.closest(".mind-tab-page");
       const page = pageOf?.getBoundingClientRect();
       if (!box || !page) return;
@@ -99,7 +101,7 @@ export function NarrowAnchoredCard({
         footBar ? Math.min(footBar.top, expectedFootTop) : page.bottom,
         input ? input.top : page.bottom,
       );
-      const paragraph = paragraphBoxOf(editor, card.from, card.end) ?? box;
+      const paragraph = paragraphBoxOf(editor, live.from, live.end) ?? box;
       const changedBoxes = [
         box,
         ...visibleBoxes(
@@ -166,7 +168,7 @@ export function NarrowAnchoredCard({
       if (scroller) releaseEndRoom(scroller);
       if (!editor.isDestroyed) editor.off("update", place);
     };
-  }, [editor, card.from, card.end]);
+  }, [editor, card]);
 
   return (
     <div
