@@ -16,7 +16,7 @@
     ui-serif, Georgia, serif;
   --sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", system-ui, "Noto Sans CJK SC", sans-serif;
+    "Microsoft YaHei", "Noto Sans", "Liberation Sans", system-ui, "Noto Sans CJK SC", sans-serif;
   --cjk-serif: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", serif;
   --cjk-sans:
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",

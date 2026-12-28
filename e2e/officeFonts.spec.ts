@@ -37,7 +37,7 @@ const OFFICE_NAMES = [
   "Aptos Narrow",
 ];
 const SYSTEM =
-  /^-apple-system, (?:BlinkMacSystemFont|"system-ui"), "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, "Noto Sans CJK SC", sans-serif$/;
+  /^-apple-system, (?:BlinkMacSystemFont|"system-ui"), "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans", "Liberation Sans", system-ui, "Noto Sans CJK SC", sans-serif$/;
 
 test("a Word page's Office faces are the viewer's alone, and the app's own font and weights are unchanged", async () => {
   const { app, window } = await launchApp(dataDir);

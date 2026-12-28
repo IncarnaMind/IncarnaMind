@@ -16,6 +16,12 @@ import {
   upwardRoomOf,
   verticalBorderOf,
 } from "../../src/renderer/src/components/noteAsk/ownAskBodyLayout";
+import {
+  hasMoreBelow,
+  isAtScrollEnd,
+  overflowsVertically,
+  scrollEndSlack,
+} from "../../src/renderer/src/components/noteAsk/scrollEnd";
 
 /*
  * Scrolling a capped ask card never re-plans layout or re-arms the 400 ms answers wait (#3942):
@@ -1175,6 +1181,157 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
       window.HTMLElement.prototype.focus = origFocus;
       if (origActive) Object.defineProperty(document, "activeElement", origActive);
       else delete (document as { activeElement?: Element | null }).activeElement;
+    }
+  });
+
+  // protects=at fractional zoom (125%, 150%) where integer scrollHeight/clientHeight and physical-pixel-clamped scrollTop leave up to 1 + 1/dpr px of rounding gap at the real bottom, OwnAsk clears data-more-below and unlocks Allow once instead of stranding the User at the end; fails_when=a 1.8 px subpixel gap at 125% zoom still reports data-more-below or holds back Allow once, or a real 4 px gap unlocks early
+  test("clears data-more-below and unlocks Allow once at a 125% fractional-height scroll end", async () => {
+    expect(scrollEndSlack(1.25)).toBeGreaterThanOrEqual(2);
+    expect(scrollEndSlack(1.25)).toBeLessThan(3);
+
+    const origDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    Object.defineProperty(window, "devicePixelRatio", { value: 1.25, configurable: true });
+    vi.useFakeTimers();
+    try {
+      // Worst-case 125% fractional rounding: real height 200.51 -> 201, client 80.49 -> 80,
+      // clamped scrollTop = floor(119.99 * 1.25) / 1.25 = 119.2 (1.8 px short of 201 - 80).
+      const atFractionalEnd = { scrollHeight: 201, clientHeight: 80, scrollTop: 119.2 };
+      expect(overflowsVertically(atFractionalEnd)).toBe(true);
+      expect(hasMoreBelow(atFractionalEnd)).toBe(false);
+      expect(isAtScrollEnd(atFractionalEnd)).toBe(true);
+
+      // Still 4 px above the bottom must keep reporting more below.
+      const fourPxShort = { scrollHeight: 201, clientHeight: 80, scrollTop: 117 };
+      expect(hasMoreBelow(fourPxShort)).toBe(true);
+      expect(isAtScrollEnd(fourPxShort)).toBe(false);
+
+      const { QuestionCard } = (await import(
+        "../../src/renderer/src/components/noteAsk/OwnAsk" as string
+      )) as {
+        QuestionCard: ComponentType<{
+          question: NoteQuestion;
+          agent: string;
+          mindId: string;
+          conversationId: string | null;
+        }>;
+      };
+
+      container = document.createElement("div");
+      container.className = "own-ask-scroller";
+      document.body.appendChild(container);
+      Object.defineProperty(container, "clientHeight", { get: () => 400, configurable: true });
+      Object.defineProperty(container, "scrollHeight", { get: () => 400, configurable: true });
+      container.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 400, left: 0, right: 420, width: 420, height: 400 }) as DOMRect;
+
+      let currentScrollTop = 0;
+      const createRangeSpy = vi.spyOn(document, "createRange").mockImplementation(() => {
+        return {
+          setStart() {},
+          setEnd() {},
+          getClientRects() {
+            const top = 148 + (119.2 - currentScrollTop);
+            return [
+              {
+                top,
+                bottom: top + 18,
+                left: 8,
+                right: 120,
+                width: 112,
+                height: 18,
+              },
+            ] as unknown as DOMRectList;
+          },
+        } as unknown as Range;
+      });
+      try {
+        const lines = Array.from({ length: 12 }, (_, i) => `echo line-${i + 1}`).join("\n");
+        root = createRoot(container);
+        await act(() =>
+          root?.render(
+            createElement(QuestionCard, {
+              question: {
+                id: "ask-fractional-end",
+                action: {
+                  kind: "command",
+                  value: lines,
+                  description: "Print lines",
+                  folder: "/workspace/harbour",
+                },
+                answers: ["deny", "once"],
+                suggested: [],
+                forRequest: [],
+              },
+              agent: "Claude Code",
+              mindId: "mind",
+              conversationId: "conv-1",
+            }),
+          ),
+        );
+
+        const cardEl = container.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
+        const bodyEl = container.querySelector<HTMLElement>(".own-ask-body");
+        const frameEl = container.querySelector<HTMLElement>(".own-ask-frame");
+        const shownEl = container.querySelector<HTMLElement>(".own-ask-shown");
+        const valueEl = container.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
+        const actionsEl = container.querySelector<HTMLElement>(".own-ask-actions");
+        if (!cardEl || !bodyEl || !frameEl || !shownEl || !valueEl || !actionsEl) {
+          throw new Error("Command card elements missing");
+        }
+
+        Object.defineProperty(cardEl, "clientHeight", { get: () => 220, configurable: true });
+        Object.defineProperty(cardEl, "offsetHeight", { get: () => 222, configurable: true });
+        Object.defineProperty(bodyEl, "clientHeight", { get: () => 140, configurable: true });
+        Object.defineProperty(bodyEl, "scrollHeight", { get: () => 140, configurable: true });
+        Object.defineProperty(shownEl, "clientHeight", { get: () => 80, configurable: true });
+        Object.defineProperty(shownEl, "scrollHeight", { get: () => 201, configurable: true });
+        Object.defineProperty(shownEl, "scrollTop", {
+          get: () => currentScrollTop,
+          set: (value: number) => {
+            currentScrollTop = Math.min(119.2, Math.max(0, value));
+          },
+          configurable: true,
+        });
+        cardEl.getBoundingClientRect = () =>
+          ({ top: 40, bottom: 260, left: 0, right: 400, width: 400, height: 220 }) as DOMRect;
+        bodyEl.getBoundingClientRect = () =>
+          ({ top: 50, bottom: 190, left: 0, right: 400, width: 400, height: 140 }) as DOMRect;
+        shownEl.getBoundingClientRect = () =>
+          ({ top: 90, bottom: 170, left: 0, right: 380, width: 380, height: 80 }) as DOMRect;
+        actionsEl.getBoundingClientRect = () =>
+          ({ top: 200, bottom: 250, left: 0, right: 400, width: 400, height: 50 }) as DOMRect;
+
+        await act(async () => {
+          for (const entry of resizeObservers) entry.callback([], {} as ResizeObserver);
+          vi.advanceTimersByTime(64);
+        });
+        expect(frameEl.hasAttribute("data-more-below")).toBe(true);
+        expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
+
+        // Scroll to 4 px short of the integer end: still more below and still unseen.
+        await act(async () => {
+          currentScrollTop = 117;
+          shownEl.dispatchEvent(new Event("scroll", { bubbles: true }));
+          vi.advanceTimersByTime(64);
+        });
+        expect(frameEl.hasAttribute("data-more-below")).toBe(true);
+        expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
+
+        // Scroll to the clamped 125% physical bottom (119.2, 1.8 px short of 201 - 80):
+        // data-more-below clears and Allow once unlocks after two painted frames.
+        await act(async () => {
+          currentScrollTop = 119.2;
+          shownEl.dispatchEvent(new Event("scroll", { bubbles: true }));
+          vi.advanceTimersByTime(64);
+        });
+        expect(frameEl.hasAttribute("data-more-below")).toBe(false);
+        expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
+      } finally {
+        createRangeSpy.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
+      if (origDpr) Object.defineProperty(window, "devicePixelRatio", origDpr);
     }
   });
 });

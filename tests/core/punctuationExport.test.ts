@@ -44,7 +44,9 @@ describe("punctuation font handling in exports", () => {
     expect(html).toContain(
       'Georgia,"Liberation Serif","DejaVu Serif","Songti SC","Noto Serif CJK SC","Source Han Serif SC",SimSun',
     );
-    expect(html).toContain('"Microsoft YaHei",system-ui,"Noto Sans CJK SC",sans-serif');
+    expect(html).toContain(
+      '"Microsoft YaHei","Noto Sans","Liberation Sans",system-ui,"Noto Sans CJK SC",sans-serif',
+    );
     expect(html).toContain(
       'The author’s “quote” — 与<span class="cjk-punct" lang="zh-CN">“</span>中文引文<span class="cjk-punct" lang="zh-CN">”……</span>以及 don’t count it.',
     );
