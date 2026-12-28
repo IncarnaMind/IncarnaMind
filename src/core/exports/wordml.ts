@@ -9,7 +9,7 @@
  * Each piece is a string of XML in the `w:` namespace, which the part it goes
  * into declares. Dates are ISO 8601 in UTC, as `Date.toISOString` gives them.
  */
-import { cjkPunctuationSpans } from "../../shared/cjkPunctuation";
+import { cjkPunctuationSpans, type PunctuationSpan } from "../../shared/cjkPunctuation";
 import { escapeXmlForWord as escapeXml } from "../../shared/escaping";
 
 export { escapeXml };
@@ -62,10 +62,53 @@ const sizeXml = (points: number) =>
 
 /**
  * A run of text in a format: tabs and line breaks become Word's. Empty text
- * is no run at all.
+ * is no run at all. When `cjkSpans` is given, it overrides per-run punctuation detection so quote
+ * pairs split across formatting, comments or tracked changes stay matched.
  */
-export function run(text: string, format: RunFormat = {}): string {
-  return runOf(text, format, "w:t");
+export function run(
+  text: string,
+  format: RunFormat = {},
+  cjkSpans?: readonly PunctuationSpan[],
+): string {
+  return runOf(text, format, "w:t", cjkSpans);
+}
+
+/**
+ * Chinese-context punctuation spans per inline text item across a whole paragraph, so quote pairs
+ * split across tracked changes, comments or marks keep their context.
+ */
+export function cjkSpansForInline(
+  content: readonly { kind: string; text?: string; marks?: { code?: boolean } }[],
+): Map<number, PunctuationSpan[]> {
+  let combined = "";
+  const pieces: { index: number; start: number; end: number }[] = [];
+  for (let i = 0; i < content.length; i++) {
+    const item = content[i];
+    if (item?.kind === "text" && item.text && !item.marks?.code) {
+      const start = combined.length;
+      combined += item.text;
+      pieces.push({ index: i, start, end: combined.length });
+    } else {
+      combined += "\uFFFC";
+    }
+  }
+  const spans = cjkPunctuationSpans(combined);
+  const byItem = new Map<number, PunctuationSpan[]>();
+  if (spans.length === 0) return byItem;
+  let spanIndex = 0;
+  for (const piece of pieces) {
+    while (spanIndex < spans.length && (spans[spanIndex]?.end ?? 0) <= piece.start) spanIndex++;
+    const local: PunctuationSpan[] = [];
+    for (let i = spanIndex; i < spans.length; i++) {
+      const span = spans[i];
+      if (!span || span.start >= piece.end) break;
+      const s = Math.max(span.start, piece.start);
+      const e = Math.min(span.end, piece.end);
+      if (s < e) local.push({ start: s - piece.start, end: e - piece.start });
+    }
+    if (local.length > 0) byItem.set(piece.index, local);
+  }
+  return byItem;
 }
 
 const AMBIGUOUS_PUNCT = /[‘’“”…—]/u;
@@ -108,10 +151,15 @@ function singleRunOf(
   return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}${content}</w:r>`;
 }
 
-function runOf(text: string, format: RunFormat, textElement: "w:t" | "w:delText"): string {
+function runOf(
+  text: string,
+  format: RunFormat,
+  textElement: "w:t" | "w:delText",
+  givenSpans?: readonly PunctuationSpan[],
+): string {
   if (!text) return "";
   if (format.monospace) return singleRunOf(text, format, textElement);
-  const spans = cjkPunctuationSpans(text);
+  const spans = givenSpans ?? cjkPunctuationSpans(text);
   if (spans.length === 0) return singleRunOf(text, format, textElement);
   let out = "";
   let cursor = 0;
