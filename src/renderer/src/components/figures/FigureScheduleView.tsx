@@ -5,6 +5,7 @@ import { gateFigureScheduleRow } from "../../../../core/checkRecord/figureSchedu
 import { isWallBlocked } from "../../../../core/checkRecord/wallGate";
 import { withheldDocumentLabel } from "../../../../core/checkRecord/withheldLabel";
 import { formatDateTime } from "../../../../shared/dates";
+import { figureCountParts } from "../../../../shared/figureCountsText";
 import {
   checkedByText,
   childrenOf,
@@ -354,16 +355,7 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
       </time>
     )
   );
-  const look = counts.needsLook;
-  const countLine = [
-    counts.total === 1 ? t("figures.count.one") : t("figures.count", { count: counts.total }),
-    t("figures.supported", { count: counts.supported }),
-    look === 1 ? t("figures.look.one") : t("figures.look", { count: look }),
-    t("figures.notChecked", { count: counts.notChecked + counts.checking }),
-    ...(counts.kept > 0 ? [t("figures.yourView", { count: counts.kept })] : []),
-    ...(counts.ownViews > 0 ? [t("figures.ownView", { count: counts.ownViews })] : []),
-    ...(counts.worksOut > 0 ? [t("figures.worksOut", { count: counts.worksOut })] : []),
-  ].join(" · ");
+  const countLine = figureCountParts(counts, t, true).join(" · ");
   return (
     <section
       ref={root}

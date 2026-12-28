@@ -49,7 +49,7 @@ export const resultText = (item: RecordItem, t: Translator): string => {
  */
 export const shownSays = (item: RecordItem): string | null =>
   item.kind === "sentence" && item.result === "supported"
-    ? (item.replaced?.length ?? 0) > 0
+    ? (item.replaced?.length ?? 0) > 0 || item.citedCaseUnchecked
       ? item.says
       : null
     : item.says;

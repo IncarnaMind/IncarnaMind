@@ -113,6 +113,7 @@ export const messages = {
   "figures.openSource": "打开来源",
   "figures.ownView": "{count} 个是作者的判断",
   "figures.worksOut": "{count} 个计算无误",
+  "figures.worksOut.one": "1 个计算无误",
   "figures.paragraph": "第 {number} 段",
   "figures.partial": "已核对 {done}/{total} 个数字",
   "figures.place": "{heading} › {place}",

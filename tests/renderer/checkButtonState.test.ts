@@ -66,7 +66,7 @@ for (const language of ["en", "zh-CN"] as const) {
       checkAgain: "重新核对",
       failed: "核对失败",
       failedShort: "失败",
-      look: "需要留意 2 处",
+      look: "2 处需要留意",
       checked: "已核对",
       running: "正在核对 1/2…",
     },

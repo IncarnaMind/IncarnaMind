@@ -2169,7 +2169,9 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         reason: "too-long",
       });
       expect(translate(language, "claim.reason.too-long")).toBe(
-        language === "en" ? "Too long to check in one piece." : "这句话太长，无法一次核对。",
+        language === "en"
+          ? "Too long to check in one piece. Split it into shorter sentences and check again."
+          : "这句话太长，无法一次核对。拆成更短的句子后再核对。",
       );
 
       // Next call sees nothing left (does not loop on the too-long sentence).

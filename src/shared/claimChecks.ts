@@ -55,6 +55,7 @@ import type { MessageKey } from "./i18n";
 import { GRANT_LIBRARY_FACTS, isLibraryDocumentId, LIBRARY_FACTS } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { missesOfItsOwn } from "./ownMisses";
+import { onlyOwnWorkings, partOnlyOwnWorkings } from "./ownWorkings";
 import { comparableWords, readRaisedWords, sameWords } from "./raisedWords";
 import { isNotCited, quotedReadsOtherwise } from "./readAlike";
 import { isRecord } from "./record";
@@ -674,7 +675,7 @@ export function partFoundNothing(part: ClaimCheckPart): boolean {
     part.verdict === "unsupported" &&
     part.evidence.length === 0 &&
     !part.citedCaseUnchecked &&
-    !part.excluded.some((left) => left.reason === "own-workings") &&
+    !partOnlyOwnWorkings(part) &&
     !part.unsupported?.found &&
     coveredPart(part.unsupported) === null
   );
@@ -701,7 +702,7 @@ export function saysNotFound(
     citations === 0 &&
     check.evidence === null &&
     !check.citedCaseUnchecked &&
-    !check.excluded.some((left) => left.reason === "own-workings") &&
+    !onlyOwnWorkings(shown, check) &&
     !check.unsupported?.found &&
     coveredPart(check.unsupported) === null
   );

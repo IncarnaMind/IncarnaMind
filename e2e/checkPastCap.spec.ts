@@ -127,12 +127,8 @@ test("a sentence past the most one write checks says why, in English and Chinese
   await expect(marker).toHaveAttribute("data-check", "not-found");
   await expect(marker.locator(".citation-marker-icon")).toBeVisible();
   for (const [language, reason, now] of [
-    [
-      "en",
-      "Not checked yet: only the first 12 cited sentences are checked as they’re written",
-      "Check",
-    ],
-    ["zh-CN", "尚未核对：写入时只核对前 12 句带引用的话", "核对"],
+    ["en", "Only the first 12 cited sentences are checked as they’re written.", "Check"],
+    ["zh-CN", "写入时只核对前 12 句带引用的话。", "核对"],
   ] as const) {
     await setLanguage(window, language);
     await motionSettled(window);

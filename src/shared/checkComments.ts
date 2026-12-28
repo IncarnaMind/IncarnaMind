@@ -62,10 +62,17 @@ function filledIn(text: string, template: string): boolean {
   return true;
 }
 
+const EARLIER_IN_NOTE: Readonly<Record<Language, readonly string[]>> = {
+  en: [],
+  "zh-CN": ["本条注释：“{sentence}”"],
+};
+
 function saysResult(text: string, language: Language): boolean {
   const said = (key: MessageKey) => translate(language, key);
   const lines = text.split("\n");
-  const result = filledIn(lines[0] ?? "", said("export.comment.sentence.inNote"))
+  const firstLine = lines[0] ?? "";
+  const inNoteTemplates = [said("export.comment.sentence.inNote"), ...EARLIER_IN_NOTE[language]];
+  const result = inNoteTemplates.some((template) => filledIn(firstLine, template))
     ? lines.slice(1).join("\n")
     : text;
   const worded = [

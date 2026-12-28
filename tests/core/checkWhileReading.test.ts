@@ -316,13 +316,11 @@ describe("the held sentence's words", () => {
     const t: Translate = (key, values) => translate(language, key, values);
     expect(reasonText(t, language, "pages-reading", "Harbour plan")).toBe(
       language === "en"
-        ? "Not checked yet: pages of “Harbour plan” are still being read."
-        : "尚未核对：“Harbour plan”还有页面在识别。",
+        ? "Pages of “Harbour plan” are still being read."
+        : "“Harbour plan”还有页面在识别。",
     );
     expect(reasonText(t, language, "pages-reading-many", "3")).toBe(
-      language === "en"
-        ? "Not checked yet: pages of 3 Documents are still being read."
-        : "尚未核对：3 个文档还有页面在识别。",
+      language === "en" ? "Pages of 3 Documents are still being read." : "3 个文档还有页面在识别。",
     );
   });
 });
