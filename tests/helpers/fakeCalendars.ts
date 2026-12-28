@@ -90,6 +90,12 @@ export interface FakeService {
   pageSize: number;
 }
 
+export interface FakeCalendarTokens {
+  google: string[];
+  microsoft: string[];
+  refresh: [string, ServiceName][];
+}
+
 export interface FakeCalendarsServer {
   origin: string;
   google: FakeService;
@@ -98,6 +104,10 @@ export interface FakeCalendarsServer {
   offline: boolean;
   /** Where the service's page sends the browser back once the User approves, or declines. */
   redirectFor(authorizeUrl: string, decision?: "approve" | "decline"): URL;
+  /** Snapshot of issued access and refresh tokens so a later stand-in can accept them. */
+  exportTokens(): FakeCalendarTokens;
+  /** Loads tokens issued by an earlier stand-in without clearing existing ones. */
+  importTokens(saved: FakeCalendarTokens): void;
   close(): Promise<void>;
 }
 
@@ -538,6 +548,16 @@ export async function createFakeCalendars(
       offline = value;
     },
     redirectFor,
+    exportTokens: () => ({
+      google: [...google.valid],
+      microsoft: [...microsoft.valid],
+      refresh: [...refreshTokens.entries()],
+    }),
+    importTokens: (saved) => {
+      for (const access of saved.google) google.valid.add(access);
+      for (const access of saved.microsoft) microsoft.valid.add(access);
+      for (const [refresh, service] of saved.refresh) refreshTokens.set(refresh, service);
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());

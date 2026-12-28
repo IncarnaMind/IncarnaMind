@@ -279,7 +279,8 @@ export async function sendCardFollowUp(params: {
     const inlineRefusal =
       wordingKey === "error.noteAsk.tooLong" ||
       wordingKey === "error.noteAsk.tooMuchForProgram" ||
-      wordingKey === "error.noteAsk.fixAllTooMuchForProgram";
+      wordingKey === "error.noteAsk.fixAllTooMuchForProgram" ||
+      wordingKey === "error.noteAsk.typedInProposal";
     if (!inlineRefusal) useAppStore.getState().reportError(error);
     putEntry({
       ...base,

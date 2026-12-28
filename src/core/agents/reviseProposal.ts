@@ -11,6 +11,7 @@ import { MIND_SETTINGS_FIELD, type NoteReviseProposal } from "../api";
 import { InvalidInputError } from "../errors";
 import type { EarlierNotes } from "../meetings/earlierNotes";
 import type { ChosenWords } from "./leftOutNote";
+import { blockedUnkeptOwnIds } from "./unkeptTyped";
 
 const MAX_REVISE_IDS = 64;
 
@@ -59,9 +60,29 @@ export function liveReviseProposal(
   }
 }
 
+/** Validates `reviseProposal`, resolves live ids, and refuses if the User typed in an unkept suggestion. */
+export function resolveWritableRevise(
+  mindBlocks: (<T>(mindId: string, look: (blocks: Y.XmlFragment) => T) => T) | undefined,
+  mindId: string,
+  value: unknown,
+): NoteReviseProposal | undefined {
+  const live = liveReviseProposal(mindBlocks, mindId, parseReviseProposal(value));
+  if (
+    live &&
+    mindBlocks?.(
+      mindId,
+      (blocks) => blockedUnkeptOwnIds(blocks, withReviseTarget(new Set(), live)).size > 0,
+    )
+  ) {
+    throw new InvalidInputError({ key: "error.noteAsk.typedInProposal" });
+  }
+  return live;
+}
+
 export interface ScopedOwnProposals {
   readonly requests: ReadonlySet<string>;
   readonly revise?: { readonly request: string; readonly ids: ReadonlySet<string> };
+  readonly blocked?: ReadonlySet<string>;
 }
 
 export type OwnProposals = ReadonlySet<string> | ScopedOwnProposals;
@@ -80,6 +101,7 @@ export function matchesOwnProposal(
 ): boolean {
   if (!ref || !own) return false;
   if (!("requests" in own)) return own.has(ref.request);
+  if (typeof ref.id === "string" && own.blocked?.has(ref.id)) return false;
   if (own.requests.has(ref.request)) return true;
   return (
     own.revise !== undefined &&
@@ -87,6 +109,19 @@ export function matchesOwnProposal(
     typeof ref.id === "string" &&
     own.revise.ids.has(ref.id)
   );
+}
+
+/** Excludes `blocked` proposal ids from `own` without mutating it. */
+export function withoutBlockedOwn(
+  own: OwnProposals | undefined,
+  blocked: ReadonlySet<string>,
+): OwnProposals | undefined {
+  if (!own || blocked.size === 0) return own;
+  if (!("requests" in own)) return { requests: own, blocked };
+  return {
+    ...own,
+    blocked: own.blocked ? new Set([...own.blocked, ...blocked]) : blocked,
+  };
 }
 
 /** Returns the active revision target for `mindId` from a conversation grant, or undefined. */
