@@ -10,6 +10,7 @@ import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { pendingIn } from "../../editor/proposalReview";
+import { errorMessage } from "../../errors";
 import { useFixFirst } from "../../fixFirst";
 import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
@@ -38,6 +39,16 @@ import { doingOf } from "./ownAskWords";
 import { sendsAgain } from "./sendsAgain";
 
 export { failureProblemText, unaskingModeOf };
+
+/** Inline problem line above the Note input when sending a question is refused. */
+export function NoteAskSendProblem({ error }: { error: unknown }) {
+  const t = useT();
+  return (
+    <div data-testid="note-ask-pill" data-state="failed" className="note-ask-pill note-ask-end">
+      <ProblemLine className="note-ask-problem-line">{errorMessage(error, t)}</ProblemLine>
+    </div>
+  );
+}
 
 /** The seconds appear once a request has run this long, as the User's AI app shows them. */
 const SECONDS_FROM = 3;

@@ -81,10 +81,12 @@ export function createCheckItems(options: CheckItemsOptions) {
     }
     const document = options.document(item.documentId);
     const hash = versionOf(item);
+    const withHash = (start: CheckItemStart): CheckItemStart =>
+      hash === shownHash ? start : { ...start, contentHash: hash };
     const keeping = options.keepResults(document.id, hash);
     if (keeping) await keeping;
     let targetId = targetOfVersion(document.id, hash);
-    if (stop.aborted) return goingOn.cancelledStart(targetId, pairingId);
+    if (stop.aborted) return withHash(await goingOn.cancelledStart(targetId, pairingId));
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.
       if (hash !== document.contentHash) {
@@ -95,14 +97,15 @@ export function createCheckItems(options: CheckItemsOptions) {
         contentHash: hash,
         ...(document.kind === "xlsx" && { allSheets: true }),
       });
-      if (stop.aborted) return goingOn.cancelledStart(made.ok ? made.targetId : null, pairingId);
+      if (stop.aborted) {
+        return withHash(await goingOn.cancelledStart(made.ok ? made.targetId : null, pairingId));
+      }
       if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
     } else await options.refreshUnread(targetId, hash);
-    if (stop.aborted) return goingOn.cancelledStart(targetId, pairingId);
+    if (stop.aborted) return withHash(await goingOn.cancelledStart(targetId, pairingId));
     fileChecks.used(targetId);
-    const start = await checkWhole(targetId, input, pairingId, stop);
-    return hash === shownHash ? start : { ...start, contentHash: hash };
+    return withHash(await checkWhole(targetId, input, pairingId, stop));
   }
 
   /** A Canvas version's check, made from the text its page shows the first time it is checked. */

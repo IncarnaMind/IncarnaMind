@@ -53,6 +53,24 @@ const bridgeTarget: Record<string, unknown> = {
   askAgent: (...args: unknown[]) => mocks.askAgent(...args),
   listChatProviders: vi.fn(async () => []),
   listChatModels: vi.fn(async () => []),
+  noteUnseenTurns: vi.fn(async () => []),
+  noteConversations: vi.fn(async () => []),
+  noteTurnsForMind: vi.fn(async () => []),
+  noteRunningTurns: vi.fn(async () => []),
+  noteConversation: vi.fn(async () => []),
+  noteModels: vi.fn(async () => ({
+    pairingId: "pair-refused",
+    client: "claude-code",
+    models: [],
+    chosenModel: null,
+    ran: null,
+    mode: null,
+    chosen: null,
+    yours: null,
+    refused: false,
+    offered: [],
+  })),
+  ownAiRunsHere: vi.fn(async () => ["claude-code"]),
   getCopilot: (...args: unknown[]) => mocks.getCopilot(...args),
   readScannedQuote: vi.fn(async () => ({ from: "scan", unsure: ["12%"] })),
   getAgents: vi.fn(async () => ({
@@ -156,7 +174,10 @@ const { MindStyleChoices, MindStyleHost } = await import(
   "../../src/renderer/src/components/MindStyle"
 );
 const { searchWebWithOwnAi, sendInNote } = await import("../../src/renderer/src/askAboutNote");
+const { putNoteAgents, useAskable } = await import("../../src/renderer/src/askYourAiStore");
 const { getItemTarget, noteItemTarget } = await import("../../src/renderer/src/fileCheckStore");
+const { NoteAsk } = await import("../../src/renderer/src/components/noteAsk/NoteAsk");
+const { setNoteDraft, useNoteColumns } = await import("../../src/renderer/src/ownAiInNote");
 
 describe("in-place problem reporting and macOS scrollbar room", () => {
   let root: Root | null = null;
@@ -924,5 +945,58 @@ describe("in-place problem reporting and macOS scrollbar room", () => {
     expect(getItemTarget(item)).toBe("check-target-1");
     noteItemTarget(item, "");
     expect(getItemTarget(item)).toBe("check-target-1");
+  });
+
+  test("NoteAsk keeps a refused question in the input with the reason above it and not in the general notice", async () => {
+    const mindId = "mind-ask-refused";
+    const pairing = {
+      id: "pair-refused",
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: ["__all__"],
+      propose: false,
+      lastUsedAt: null,
+      createdAt: "2026-12-28T00:00:00.000Z",
+    } as AgentPairing;
+    const prevAskable = useAskable.getState();
+    const fakeEditor = {
+      state: {
+        selection: { from: 0, to: 0, empty: true },
+        doc: {
+          content: { size: 0 },
+          textBetween: () => "",
+          descendants: () => undefined,
+          forEach: () => undefined,
+        },
+      },
+      on: () => undefined,
+      off: () => undefined,
+    } as unknown as Editor;
+
+    mocks.listNoteAgents.mockResolvedValue([pairing]);
+    mocks.listAgentsToAsk.mockResolvedValue([pairing]);
+    putNoteAgents(mindId, [pairing]);
+    setNoteDraft(mindId, "north quay check");
+    mocks.askInNote.mockRejectedValueOnce(new Error("ENOSPC: no space left on device, write"));
+
+    try {
+      await render(createElement(NoteAsk, { mindId, editor: fakeEditor }));
+      const sendBtn = container?.querySelector<HTMLButtonElement>('[data-testid="note-ask-send"]');
+      expect(sendBtn).not.toBeNull();
+      await act(async () => sendBtn?.click());
+
+      await vi.waitFor(() => {
+        const pill = container?.querySelector('[data-testid="note-ask-pill"][data-state="failed"]');
+        expect(pill).not.toBeNull();
+        expect(pill?.querySelector('[role="alert"]')?.textContent?.trim()).toBeTruthy();
+      });
+      const input = container?.querySelector<HTMLTextAreaElement>('[data-testid="note-ask-input"]');
+      expect(input?.value).toBe("north quay check");
+      expect(useNoteColumns.getState().draftByMind[mindId]).toBe("north quay check");
+      expect(useNotices.getState().errors).toHaveLength(0);
+    } finally {
+      setNoteDraft(mindId, "");
+      useAskable.setState(prevAskable, true);
+    }
   });
 });

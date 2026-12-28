@@ -66,7 +66,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { useLineBackOnRedo, useLineGoneOnUndo } from "./lineBackOnRedo";
 import { useLiveTurnWaiting } from "./liveWaiting";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
-import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
+import { NoteAskPill, NoteAskSendProblem, unaskingModeOf } from "./NoteAskPill";
 import { NoteAskStarters } from "./NoteAskStarters";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
@@ -130,6 +130,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const pairingId = pairing?.id ?? "";
   const runsOn = useNoteAgentName(mindId);
   const words = useNoteColumns((state) => state.draftByMind[mindId] ?? "");
+  const [sendError, setSendError] = useState<{ mindId: string; error: unknown } | null>(null);
   const carry = useRef<InputCarry | null>(null);
   const open = useConversationOpen();
   const columnOpenWindow = useColumnOpen();
@@ -323,6 +324,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       going || selected !== null,
     );
     setNoteDraft(mindId, "");
+    setSendError(null);
     // The quote goes with the words, as they leave the input.
     setWhole(true);
     // A request that didn't go keeps what the User typed in this Note's input, unless they have
@@ -361,7 +363,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       if (went === "sent" && !wasOpen) setColumnOpen(true);
     } catch (error) {
       giveBack();
-      useAppStore.getState().reportError(error);
+      setSendError({ mindId, error });
     }
     return true;
   };
@@ -521,12 +523,13 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
         }}
       />
     ) : null;
-  const shownLine =
+  const sendProblem =
+    sendError?.mindId === mindId ? <NoteAskSendProblem error={sendError.error} /> : null;
+  const hideOpenLine =
     shownOpen &&
     !isPreflightFailure &&
-    !(effectiveAsk?.state === "failed" && effectiveAsk.turnId === null)
-      ? null
-      : line;
+    !(effectiveAsk?.state === "failed" && effectiveAsk.turnId === null);
+  const shownLine = sendProblem ?? (hideOpenLine ? null : line);
   const input = (
     <NoteAskInput
       mindId={mindId}
@@ -540,6 +543,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       words={words}
       onWords={(next) => {
         typed(next);
+        setSendError(null);
         clearNoteAsk(footConversationId, mindId, pairingId);
       }}
       quote={activeQuote}
@@ -570,8 +574,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
           shownLine
         ) : kept || effectiveAsk ? (
           <ConversationHandle
-            line={otherNoteNews ? null : line}
-            unread={otherNoteNews ? null : persistedUnread}
+            line={sendProblem ?? (otherNoteNews ? null : line)}
+            unread={sendProblem || otherNoteNews ? null : persistedUnread}
             onOpen={() => {
               if (!otherNoteNews && !line && persistedUnread && !upward) {
                 focusNoteAsk(mindId);
@@ -581,7 +585,9 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
               }
             }}
           />
-        ) : null
+        ) : (
+          sendProblem
+        )
       }
       queued={
         queuedItems.length > 0 ? (

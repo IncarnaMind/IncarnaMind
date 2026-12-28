@@ -227,7 +227,7 @@ export const putAgentsAndRunsHere = (
     };
   });
 
-const readSeqByKey = new Map<string, number>();
+export const readSeqByKey = new Map<string, number>();
 
 export const nextReadSeq = (key: string): number => {
   const next = (readSeqByKey.get(key) ?? 0) + 1;

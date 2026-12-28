@@ -17,6 +17,7 @@ import {
   openHomeIfHostedReaches,
   showNoAskableAgentNotice,
 } from "./askScopeReach";
+import { ensureAgentsChangedPruned, pruneOnAgentsChanged } from "./askYourAiPrune";
 import {
   askableKeyOf,
   isLatestRead,
@@ -61,6 +62,7 @@ const readRunsHere = (): Promise<readonly string[]> => {
 
 /** Seeds all connected agents at window startup without waiting on `ownAiRunsHere` (#1741). */
 export async function loadConnectedAgents(): Promise<void> {
+  ensureAgentsChangedPruned();
   const seq = nextReadSeq("");
   try {
     const [agents, noteAgents] = await Promise.all([
@@ -93,6 +95,7 @@ export function preloadAgentsToAsk(
   documentId?: string,
   maxWaitMs?: number,
 ): Promise<void> {
+  ensureAgentsChangedPruned();
   if (typeof core.listAgentsToAsk !== "function") return Promise.resolve();
   const { minds, library, reportError } = useAppStore.getState();
   const folderId =
@@ -260,8 +263,12 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
         },
       );
     };
+    ensureAgentsChangedPruned();
     read();
-    const stop = core.on("agents.changed", read);
+    const stop = core.on("agents.changed", (next) => {
+      pruneOnAgentsChanged(next);
+      read();
+    });
     const stopLibrary = core.on("library.changed", read);
     const stopFlows = core.on("dataFlows.changed", read);
     return () => {

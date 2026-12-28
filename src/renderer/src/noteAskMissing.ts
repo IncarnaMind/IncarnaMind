@@ -93,6 +93,18 @@ export function clearMissingProgramProblem(mindId: string): void {
   });
 }
 
+/** Drops retained missing-program pills for pairings that were disconnected. */
+export function pruneDisconnectedMissingPrograms(liveIds: ReadonlySet<string>): void {
+  const current = useMissingProgram.getState().byMind;
+  let changed = false;
+  const next: Record<string, MissingProgramState> = {};
+  for (const [mindId, entry] of Object.entries(current)) {
+    if (liveIds.has(entry.pairing.id)) next[mindId] = entry;
+    else changed = true;
+  }
+  if (changed) useMissingProgram.setState({ byMind: next });
+}
+
 /** Clears any stale pairing refusals and retained missing-program problem once a request goes (#4442). */
 export function clearAfterSend(mindId: string): void {
   clearMissingProgramProblem(mindId);
