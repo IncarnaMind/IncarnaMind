@@ -161,10 +161,11 @@ export function createCheckShare(
     build: (part: DrawnPart) => R,
   ): R => {
     const { sentences, passages, sheets, framingSheets, sheetFraming, inheritedSheets } = drawn;
-    const { task, frames, how, facts, redoLead, references } = drawn;
+    const { task, frames, slides, how, facts, redoLead, references } = drawn;
     const head = {
       task,
       ...(frames && frames.length > 0 && { frames }),
+      ...(slides && { slides }),
       ...(references && { references }),
       ...(how !== undefined && { how }),
       ...(facts !== undefined && { facts }),

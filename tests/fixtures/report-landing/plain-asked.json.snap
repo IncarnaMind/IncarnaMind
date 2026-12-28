@@ -57,7 +57,8 @@
       "sentences": [
         {
           "n": 1,
-          "text": "Penguins nest on the cliffs above the harbour."
+          "text": "Penguins nest on the cliffs above the harbour.",
+          "before": "Neap tides have the largest range of the month."
         },
         {
           "n": 2,
@@ -533,7 +534,8 @@
       "sentences": [
         {
           "n": 1,
-          "text": "Penguins nest on the high cliffs above the harbour."
+          "text": "Penguins nest on the high cliffs above the harbour.",
+          "before": "Neap tides have the largest range of the month."
         },
         {
           "n": 2,
@@ -562,7 +564,8 @@
       "sentences": [
         {
           "n": 1,
-          "text": "The harbour wall is 12 metres high."
+          "text": "The harbour wall is 12 metres high.",
+          "before": "These notes were drawn from the files in the Coast folder."
         }
       ],
       "textEnds": {
@@ -918,7 +921,8 @@
       "sentences": [
         {
           "n": 1,
-          "text": "The harbour wall is 12 metres high."
+          "text": "The harbour wall is 12 metres high.",
+          "before": "These notes were drawn from the files in the Coast folder."
         }
       ],
       "textEnds": {
@@ -1319,7 +1323,8 @@
       "sentences": [
         {
           "n": 1,
-          "text": "Penguins nest on the high cliffs above the harbour."
+          "text": "Penguins nest on the high cliffs above the harbour.",
+          "before": "Neap tides have the largest range of the month."
         }
       ],
       "textEnds": {

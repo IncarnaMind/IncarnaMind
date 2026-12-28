@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { type CallWatcher, type ChatModelFactory, type Core, createCore } from "../core";
-import type { CallWatchProblem, SandboxProblem } from "../core/api";
+import type { CallWatchProblem } from "../core/api";
 import type { AppEnd } from "./appEnd";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
@@ -13,7 +13,7 @@ import type { FileLogger } from "./log";
 import { createFileLoginItem, createSystemLoginItem } from "./loginItem";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
-import { chooseExecutor, createElectronAdapters, systemBrowser } from "./platform";
+import { createElectronAdapters, systemBrowser } from "./platform";
 import { RESTORE_LIBRARY } from "./startDuringQuit";
 import { askAboutLibrary, showStartupError } from "./startupScreen";
 
@@ -35,12 +35,6 @@ async function testChatModel(): Promise<ChatModelFactory | undefined> {
     return createFakeChatModel;
   }
   return undefined;
-}
-
-function testSandboxProblem(): { problem?: SandboxProblem } {
-  const given =
-    import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_SANDBOX_PROBLEM : undefined;
-  return given ? { problem: JSON.parse(given) as SandboxProblem } : {};
 }
 
 export function testCanvasMemory(): { memoryLimitMb?: number } {
@@ -104,12 +98,7 @@ async function openedDamaged(params: CoreStartParams): Promise<"as it is" | "res
 
 export async function startMainCore(params: CoreStartParams): Promise<Core | null> {
   const { logger, appEnd } = params;
-  const [createChatModel, sandbox, held] = await Promise.all([
-    testChatModel(),
-    chooseExecutor(logger).then((found) => ({ ...found, ...testSandboxProblem() })),
-    params.storage,
-  ]);
-  const { executor, problem: sandboxProblem } = sandbox;
+  const [createChatModel, held] = await Promise.all([testChatModel(), params.storage]);
   try {
     if (held) throw held;
     const paused = process.argv.includes(RESTORE_LIBRARY);
@@ -147,8 +136,6 @@ export async function startMainCore(params: CoreStartParams): Promise<Core | nul
             log: logger,
           })
         : createFileLoginItem(app.getPath("userData")),
-      ...(executor && { executor }),
-      ...(sandboxProblem && { sandboxProblem }),
       ...(createChatModel && { createChatModel }),
     });
     logger.info("app.startup.coreReady");

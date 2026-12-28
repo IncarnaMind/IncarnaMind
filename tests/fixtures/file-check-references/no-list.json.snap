@@ -48,12 +48,12 @@
         }
       ],
       "left": 3,
-      "how": "#0c3ee559655d0672 (17891)",
+      "how": "#70bdab29ba5ae3aa (18080)",
       "textEnds": {
         "begins": "Harbour report\nBerth 1 handled 511 vessels in 2025.\nDredging at Berth 2 finished in May.\n[1] Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62."
       }
     },
-    "text": "#e1822f1d62a12cc1 (18708)"
+    "text": "#91184fbb62e41750 (18897)"
   },
   {
     "name": "report_check",
@@ -66,17 +66,19 @@
       "unreported": [],
       "next": "#e20a685ff82f88b5 (715)",
       "task": "<task2>",
-      "how": "#c271d530ca49882c (17970)",
+      "how": "#f69f1cfa65aa399c (18159)",
       "frames": [
         {
           "id": 1,
-          "heading": "Harbour report"
+          "heading": "Harbour report",
+          "sectionOpening": "Berth 1 handled 511 vessels in 2025."
         }
       ],
       "sentences": [
         {
           "n": 4,
           "text": "[1] Aldridge, A. (2001).",
+          "before": "Dredging at Berth 2 finished in May.",
           "frame": 1,
           "passages": [
             "P1"
@@ -114,7 +116,7 @@
         "begins": "Harbour report\nBerth 1 handled 511 vessels in 2025.\nDredging at Berth 2 finished in May.\n[1] Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62."
       }
     },
-    "text": "#dfef4a22d5da361f (19559)"
+    "text": "#cd419835e9242028 (19852)"
   },
   {
     "name": "report_check",

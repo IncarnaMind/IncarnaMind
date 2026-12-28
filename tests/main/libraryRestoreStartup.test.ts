@@ -54,7 +54,6 @@ vi.mock("../../src/main/libraryCopyStore", () => ({
 vi.mock("../../src/main/openNoteEditor", () => ({ createOpenNoteEditor: () => ({}) }));
 vi.mock("../../src/main/notifications", () => ({ createSystemNotifications: () => ({}) }));
 vi.mock("../../src/main/platform", () => ({
-  chooseExecutor: async () => ({}),
   createElectronAdapters: async () => ({}),
   systemBrowser: { open: vi.fn() },
 }));

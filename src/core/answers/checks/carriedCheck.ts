@@ -139,7 +139,7 @@ export function carryCheck(blocks: Y.XmlFragment, carried: CarriedCheck, title: 
     textBlocks(blocks, { notes: true }).map(({ element }) => [idOf(element), element]),
   );
   const framing = framingPartsReader(title);
-  const besideNow = besideNowReader(blocks, null);
+  const besideNow = besideNowReader(blocks, null, title);
   const asNote = (
     element: Y.XmlElement,
     { from, to, check }: CarriedCheck["results"][number],

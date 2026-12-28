@@ -49,16 +49,27 @@ function Mark({ mark }: { mark: CheckButtonView["mark"] }) {
  * changing, its Stop going and the result it ends in move nothing beside them until the User types
  * (#2519).
  */
-function useHeldWidth(room: RefObject<HTMLElement | null>, held: boolean): number | null {
+function useHeldWidth(
+  room: RefObject<HTMLElement | null>,
+  held: boolean,
+  measureKey: string,
+): number | null {
   const [width, setWidth] = useState<number | null>(null);
+  const lastKey = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!held) {
-      if (width !== null) setWidth(null);
+      lastKey.current = null;
+      setWidth((prev) => (prev === null ? prev : null));
       return;
     }
-    const next = nextHeldWidth(width, room.current?.getBoundingClientRect().width ?? 0);
-    if (next !== width) setWidth(next);
-  });
+    if (lastKey.current === measureKey) return;
+    lastKey.current = measureKey;
+    const measured = room.current?.getBoundingClientRect().width ?? 0;
+    setWidth((prev) => {
+      const next = nextHeldWidth(prev, measured);
+      return next === prev ? prev : next;
+    });
+  }, [room, held, measureKey]);
   return width;
 }
 
@@ -127,7 +138,8 @@ export function CheckButton({
   const t = useT();
   const room = useRef<HTMLSpanElement>(null);
   const ghost = useRef<HTMLSpanElement>(null);
-  const held = useHeldWidth(room, view.fresh);
+  const heldKey = `${view.kind}\0${view.mark}\0${view.words}\0${view.count ?? ""}\0${view.short ?? ""}\0${onStop !== null ? 1 : 0}\0${place}`;
+  const held = useHeldWidth(room, view.fresh, heldKey);
   useLayoutEffect(() => {
     const element = room.current;
     const sample = ghost.current;

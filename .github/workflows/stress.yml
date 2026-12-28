@@ -246,7 +246,7 @@ jobs:
           # Linux records the microphone only (ADR-0015).
           EVEN: ${{ inputs.suite == 'call-window' && 'macos-latest' || 'ubuntu-latest' }}
         run: |
-          jobs="$(jq -nc --arg even "$EVEN" --arg osChoice "$OS_CHOICE" --argjson from "$SEED" --argjson count "$SEEDS" '
+          jobs="$(jq -nc --arg even "$EVEN" --arg osChoice "$OS_CHOICE" --arg seedStr "$SEED" --argjson count "$SEEDS" '
             def runnerFor($s):
               if $osChoice == "linux" then "ubuntu-latest"
               elif $osChoice == "windows" then "windows-latest"
@@ -254,7 +254,8 @@ jobs:
               elif ($s % 2 == 0) then $even
               else "windows-latest"
               end;
-            [range($from; $from + $count)] | group_by(. % 8) | map({
+            (if ($seedStr | contains(",")) then ($seedStr | split(",") | map(tonumber)) else [range(($seedStr | tonumber); ($seedStr | tonumber) + $count)] end)
+            | group_by(. % 8) | map({
               name: (map(tostring) | join("-")),
               seeds: (map(tostring) | join(",")),
               os: runnerFor(.[0])

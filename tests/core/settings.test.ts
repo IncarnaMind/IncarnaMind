@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   DATABASE_FILE,
-  type Executor,
   type ExportPreferences,
   type GettingStarted,
   InvalidInputError,
@@ -130,40 +129,12 @@ describe("Settings", () => {
         appearance: "system",
       },
       language: "en",
-      scriptSandbox: "none",
-      sandboxProblem: null,
       // No capture or transcriber in these tests: Meetings can't record or be transcribed here.
       meetingAudio: "none",
       localTranscription: false,
       author: "Priya Raman",
       chineseScript: "simplified",
     });
-  });
-
-  test("say how Skill scripts run here: at the level of the Executor the app gave the core", async () => {
-    const executor: Executor = {
-      level: "os",
-      run: async () => {
-        throw new Error("Nothing runs in this test.");
-      },
-    };
-    const core = startCore(await createTempDataFolder(), { executor });
-
-    expect((await core.getSettings()).scriptSandbox).toBe("os");
-    expect((await core.getSettings()).sandboxProblem).toBe(null);
-    // Not a setting: it can't be changed.
-    await expect(
-      core.updateSettings({ device: { scriptSandbox: "none" } } as never),
-    ).rejects.toThrow(InvalidInputError);
-  });
-
-  test("say why the OS sandbox can't start here, as the app found it", async () => {
-    const core = startCore(await createTempDataFolder(), {
-      sandboxProblem: { kind: "missing", packages: ["bubblewrap", "socat"] },
-    });
-    const settings = await core.getSettings();
-    expect(settings.scriptSandbox).toBe("none");
-    expect(settings.sandboxProblem).toEqual({ kind: "missing", packages: ["bubblewrap", "socat"] });
   });
 
   test.each([
@@ -632,8 +603,6 @@ describe("Settings", () => {
       },
       device,
       language: "zh-CN",
-      scriptSandbox: "none",
-      sandboxProblem: null,
       meetingAudio: "none",
       localTranscription: false,
       author: "P. Raman",

@@ -23,12 +23,45 @@ const hasFigure = (text: string): boolean => {
 
 const EMPTY: readonly string[] = [];
 
+interface UnitSentenceSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+const EMPTY_SPANS: readonly UnitSentenceSpan[] = [];
+
 /** Per-pass cache of own-section unit lines before each top-level Block so long sections stay O(N). */
 export type UnitLinesCache = Map<Y.XmlElement, readonly string[]>;
 
 export const unitLinesCache = (): UnitLinesCache => new Map();
 
 const byTableCache = new WeakMap<TableCache, UnitLinesCache>();
+const spansByCache = new WeakMap<UnitLinesCache, Map<Y.XmlElement, readonly UnitSentenceSpan[]>>();
+
+function unitSpansInBlock(
+  element: Y.XmlElement,
+  cache: UnitLinesCache,
+): readonly UnitSentenceSpan[] {
+  let byElement = spansByCache.get(cache);
+  if (!byElement) {
+    byElement = new Map();
+    spansByCache.set(cache, byElement);
+  }
+  const hit = byElement.get(element);
+  if (hit !== undefined) return hit;
+  const read = readTextOf(element);
+  const found: UnitSentenceSpan[] = [];
+  for (const span of sentenceSpansIn(element, read)) {
+    const text = read.text.slice(span.from, span.to).trim();
+    if (statesUnitOrScale(text)) {
+      found.push({ start: read.at(span.from), end: read.at(span.to), text });
+    }
+  }
+  const stored = found.length > 0 ? found : EMPTY_SPANS;
+  byElement.set(element, stored);
+  return stored;
+}
 
 /** Reuses one `UnitLinesCache` per `TableCache` so multi-sentence runs stay O(N) without extra plumbing. */
 export function unitsCacheFor(tableCache: TableCache): UnitLinesCache {
@@ -141,15 +174,14 @@ export function ownSectionUnitLines(
     omit?.wholeElements.has(place.element)
   )
     return before;
+  const spans = unitSpansInBlock(place.element, cache);
+  if (spans.length === 0) return before;
   const extra: string[] = [];
-  const read = readTextOf(place.element);
-  for (const span of sentenceSpansIn(place.element, read)) {
-    const end = read.at(span.to);
-    if (end > place.from) break;
-    if (omit && walledDetailOfSpan(place.element, read.at(span.from), end, omit.gate) !== null)
+  for (const span of spans) {
+    if (span.end > place.from) break;
+    if (omit && walledDetailOfSpan(place.element, span.start, span.end, omit.gate) !== null)
       continue;
-    const text = read.text.slice(span.from, span.to).trim();
-    if (statesUnitOrScale(text)) extra.push(text);
+    extra.push(span.text);
   }
   return extra.length > 0 ? [...before, ...extra] : before;
 }

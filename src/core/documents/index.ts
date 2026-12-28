@@ -3180,7 +3180,8 @@ export function createDocuments(options: DocumentsOptions) {
             params,
           );
         },
-        !documentIds ? documentDataStamp(db) : null,
+        documentDataStamp(db),
+        documentIds,
       );
     },
 

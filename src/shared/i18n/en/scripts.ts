@@ -15,8 +15,4 @@ export const messages = {
   "scripts.call.timedOut": "{script} ({skill}) ran too long and was stopped",
   "scripts.call.waiting": "Waiting for your approval: {script} ({skill})",
   "scripts.card.noArgs": "No arguments.",
-  "scripts.settings.problem.sandboxMissing":
-    "No sandbox, so whole-file analyses are off: install {packages}, then restart IncarnaMind.",
-  "scripts.settings.problem.sandboxStart":
-    "This computer doesn’t let IncarnaMind start a sandbox, so whole-file analyses are off.",
 } as const satisfies Record<string, string>;
