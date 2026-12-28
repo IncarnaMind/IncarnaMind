@@ -14,7 +14,7 @@
 @theme {
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+    "Microsoft YaHei", system-ui, "Noto Sans CJK SC", sans-serif;
   --font-serif:
     "Source Serif 4", "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC",
     ui-serif, Georgia, serif;
@@ -218,6 +218,14 @@
    */
   --meeting-bar-row: 28px;
   --meeting-bar-height: calc(var(--meeting-bar-row) + 14px);
+}
+
+.cjk-punct {
+  font-family: var(--font-cjk-sans);
+}
+
+.ProseMirror .cjk-punct {
+  font-family: var(--writing-cjk-font, var(--font-cjk-sans));
 }
 
 /*

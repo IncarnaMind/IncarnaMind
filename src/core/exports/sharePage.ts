@@ -78,6 +78,8 @@ mark.quote{background:var(--success-wash);color:var(--ink)}
 .card-small,.card-swipe{margin:9px 0 0;font-size:11.5px;line-height:16px;color:var(--ink-meta)}
 @media (max-width:639.98px){.card{position:fixed;inset:auto 0 0;width:auto;max-height:75vh;overflow-y:auto;padding:10px 18px calc(16px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0;box-shadow:0 -10px 30px rgba(23,25,28,.16)}.card-top{touch-action:none}.card-grab{display:block;width:36px;height:4px;margin:0 auto 12px;border-radius:2px;background:var(--rule-strong)}.card-swipe{display:block}}
 @media (prefers-color-scheme:dark){:root{--sheet:#23262b;--chip:#2e3238;--rule:#3b4048;--ink-secondary:#c3c7ce;--accent:#8ab4f8;--success:#7fd4a0;--success-wash:#1f3b2a;--warning-wash:#3d2c12;--error:#f08a80}.card-body{background:#1c1f23}}
+.shared-from,.shared-about,.notes,.shared-foot,.card{--cjk-font:var(--cjk-sans)}
+.card-passage,.card-lines{--cjk-font:var(--cjk-serif)}
 @media print{.card,.scrim,a.cite.named{display:none!important}a.cite{border:0;background:none;color:inherit;padding:0;font-size:.7em;vertical-align:super}}
 `.replace(/\n/g, "");
 

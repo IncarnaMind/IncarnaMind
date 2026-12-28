@@ -42,7 +42,8 @@ export const messages = {
   "export.comment.sentence.needs-recheck.search-scope":
     "Needs re-check: the note’s Search scope has changed since.",
   "export.comment.sentence.notFound": "Not found in the Documents checked.",
-  "export.comment.sentence.inNote": "In this note: “{sentence}”",
+  "export.comment.sentence.inNote": "In this footnote: “{sentence}”",
+  "export.comment.sentence.inEndnote": "In this endnote: “{sentence}”",
   "export.comment.sentence.ownWorkings":
     "Unsupported: only the author’s own working file says this.",
   "export.comment.sentence.placed": "{said} ({source})",

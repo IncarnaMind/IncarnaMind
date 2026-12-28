@@ -33,6 +33,7 @@ import { CalculatedFigure, FigureTableRoles } from "./calculatedFigureSchema";
 import { Chart } from "./chartSchema";
 import { checklistItem } from "./checklistItem";
 import { Citation } from "./citationSchema";
+import { CjkPunctuation } from "./cjkPunctuation";
 import { ClaimCheck } from "./claimChecks";
 import { Comment } from "./commentSchema";
 import { ComparisonCell, ComparisonRow, ComparisonTable } from "./comparisonSchema";
@@ -317,5 +318,6 @@ export function noteExtensions({
         }),
     CopiedBlocks.configure({ types: BLOCK_TYPES }),
     NoteClipboard,
+    CjkPunctuation,
   ];
 }

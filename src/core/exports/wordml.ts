@@ -9,6 +9,7 @@
  * Each piece is a string of XML in the `w:` namespace, which the part it goes
  * into declares. Dates are ISO 8601 in UTC, as `Date.toISOString` gives them.
  */
+import { cjkPunctuationSpans } from "../../shared/cjkPunctuation";
 import { escapeXmlForWord as escapeXml } from "../../shared/escaping";
 
 export { escapeXml };
@@ -48,9 +49,9 @@ export interface RunFormat {
   color?: string;
 }
 
-export const fontsXml = (font: string) => {
+export const fontsXml = (font: string, hint?: "default" | "eastAsia") => {
   const name = escapeXml(font);
-  return `<w:rFonts w:ascii="${name}" w:hAnsi="${name}" w:eastAsia="${name}" w:cs="${name}"/>`;
+  return `<w:rFonts${hint ? ` w:hint="${hint}"` : ""} w:ascii="${name}" w:hAnsi="${name}" w:eastAsia="${name}" w:cs="${name}"/>`;
 };
 
 /** Word keeps sizes in half points. */
@@ -67,7 +68,14 @@ export function run(text: string, format: RunFormat = {}): string {
   return runOf(text, format, "w:t");
 }
 
-function runOf(text: string, format: RunFormat, textElement: "w:t" | "w:delText"): string {
+const AMBIGUOUS_PUNCT = /[‘’“”…—]/u;
+
+function singleRunOf(
+  text: string,
+  format: RunFormat,
+  textElement: "w:t" | "w:delText",
+  hint?: "default" | "eastAsia",
+): string {
   if (!text) return "";
   // In the order the schema requires.
   const rPr = [
@@ -75,8 +83,10 @@ function runOf(text: string, format: RunFormat, textElement: "w:t" | "w:delText"
     format.monospace
       ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>'
       : format.font
-        ? fontsXml(format.font)
-        : "",
+        ? fontsXml(format.font, hint)
+        : hint
+          ? `<w:rFonts w:hint="${hint}"/>`
+          : "",
     format.bold ? "<w:b/>" : "",
     format.italic ? "<w:i/>" : "",
     format.smallCaps ? "<w:smallCaps/>" : "",
@@ -96,6 +106,38 @@ function runOf(text: string, format: RunFormat, textElement: "w:t" | "w:delText"
     }
   }
   return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}${content}</w:r>`;
+}
+
+function runOf(text: string, format: RunFormat, textElement: "w:t" | "w:delText"): string {
+  if (!text) return "";
+  if (format.monospace) return singleRunOf(text, format, textElement);
+  const spans = cjkPunctuationSpans(text);
+  if (spans.length === 0) return singleRunOf(text, format, textElement);
+  let out = "";
+  let cursor = 0;
+  for (const { start, end } of spans) {
+    if (start > cursor) {
+      const before = text.slice(cursor, start);
+      out += singleRunOf(
+        before,
+        format,
+        textElement,
+        AMBIGUOUS_PUNCT.test(before) ? "default" : undefined,
+      );
+    }
+    out += singleRunOf(text.slice(start, end), format, textElement, "eastAsia");
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    const rest = text.slice(cursor);
+    out += singleRunOf(
+      rest,
+      format,
+      textElement,
+      AMBIGUOUS_PUNCT.test(rest) ? "default" : undefined,
+    );
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
