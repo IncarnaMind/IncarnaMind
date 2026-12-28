@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import {
   clearMindStyleProblem,
   makeDefaultForNewMinds,
+  registerStyleMenu,
   useMindStyle,
   useMindStyleProblem,
   useNewMindStyle,
@@ -19,7 +20,13 @@ import { menuItemClass, menuItemUnavailableClass, menuRuleClass } from "./ui";
 export function MindStyleFoot({ mindId, close }: { mindId: string; close(): void }) {
   const t = useT();
   const problem = useMindStyleProblem(mindId);
-  useEffect(() => () => clearMindStyleProblem(mindId), [mindId]);
+  useEffect(() => {
+    const unregister = registerStyleMenu(mindId);
+    return () => {
+      unregister();
+      clearMindStyleProblem(mindId);
+    };
+  }, [mindId]);
   return (
     <>
       {problem !== null && (

@@ -86,6 +86,7 @@ export function setupStartup(ctx: Stage19) {
         content.remove(mind.id, at);
         return mind;
       });
+      late.checkItems.stopItemCheck({ kind: "note", mindId: deleted.id });
       content.removed(deleted.id, at);
       mindsChanged();
       layouts.closeDeleted();

@@ -125,8 +125,22 @@ async function apply(mindId: string, style: MindStyle): Promise<void> {
   useMindStyles.getState().know(mindId, await core.setMindStyle(mindId, style));
 }
 
+const mountedStyleMenus = new Map<string, number>();
+
+export function registerStyleMenu(mindId: string): () => void {
+  mountedStyleMenus.set(mindId, (mountedStyleMenus.get(mindId) ?? 0) + 1);
+  return () => {
+    const left = (mountedStyleMenus.get(mindId) ?? 0) - 1;
+    if (left > 0) mountedStyleMenus.set(mindId, left);
+    else mountedStyleMenus.delete(mindId);
+  };
+}
+
 function reportStyleProblem(mindId: string, error: unknown): void {
-  if (useMindStylePanel.getState().open?.mindId === mindId) {
+  if (
+    useMindStylePanel.getState().open?.mindId === mindId ||
+    (mountedStyleMenus.get(mindId) ?? 0) > 0
+  ) {
     useMindStyles.getState().setProblem(mindId, error);
   } else {
     useAppStore.getState().reportError(error);
@@ -137,38 +151,46 @@ async function change(
   mindId: string,
   update: (style: MindStyle) => MindStyle,
   said: Words,
-): Promise<void> {
+  onError?: (error: unknown) => void,
+): Promise<boolean> {
   const { clearProblem, know } = useMindStyles.getState();
+  const report = (error: unknown) => (onError ? onError(error) : reportStyleProblem(mindId, error));
   clearProblem(mindId);
   let before: MindStyle;
   try {
     before = await currentStyle(mindId);
   } catch (error) {
-    reportStyleProblem(mindId, error);
-    return;
+    report(error);
+    return false;
   }
   const next = update(before);
-  if (sameStyle(before, next)) return;
+  if (sameStyle(before, next)) return true;
   know(mindId, next);
   try {
     await apply(mindId, next);
   } catch (error) {
     know(mindId, before);
-    reportStyleProblem(mindId, error);
-    return;
+    report(error);
+    return false;
   }
   useUndo.getState().push({
     said,
     undo: () => apply(mindId, before),
     redo: () => apply(mindId, next),
   });
+  return true;
 }
 
-export const chooseFont = (mindId: string, font: MindFont) =>
+export const chooseFont = (
+  mindId: string,
+  font: MindFont,
+  options?: { onError?: (error: unknown) => void },
+) =>
   change(
     mindId,
     (style) => ({ ...style, font }),
     (t) => t("mindStyle.fontChanged", { font: fontLabel(font, t) }),
+    options?.onError,
   );
 
 export const chooseSize = (mindId: string, size: TextSize) =>

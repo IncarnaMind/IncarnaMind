@@ -103,7 +103,9 @@ export function SearchPicker<Id>({
   startsAt,
   onChoose,
   onClose,
+  deferClose = false,
   testId,
+  problem,
   footer,
   className = "w-64",
   widthClass,
@@ -122,10 +124,14 @@ export function SearchPicker<Id>({
   currentLabel: string;
   /** The option highlighted as it opens, so Enter takes it; the first, without one or a match. */
   startsAt?(id: Id): boolean;
-  onChoose(id: Id): void;
+  onChoose: ((id: Id) => void) | ((id: Id) => boolean | Promise<boolean>);
   onClose(): void;
+  /** When true, waits for `onChoose` and stays open if it resolves to `false`. */
+  deferClose?: boolean;
   /** Its test ids: `{testId}-picker`, `{testId}-search` and `{testId}-option`. */
   testId: string;
+  /** A problem shown under the options while the picker stays open. */
+  problem?: ReactNode;
   /** A quiet line under the options. */
   footer?: ReactNode;
   className?: string;
@@ -136,6 +142,7 @@ export function SearchPicker<Id>({
   const panel = useRef<HTMLDivElement>(null);
   const focus = useFocusReturn();
   const openedBy = useRef<DOMRect | null>(null);
+  const chooseSeq = useRef(0);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
@@ -205,9 +212,19 @@ export function SearchPicker<Id>({
     if (panel.current && openedBy.current) placePicker(panel.current, openedBy.current);
   });
 
+  const hasProblem = problem !== undefined && problem !== null && problem !== false;
+  useLayoutEffect(() => {
+    if (open && hasProblem && panel.current && openedBy.current) {
+      placePicker(panel.current, openedBy.current);
+    }
+  }, [open, hasProblem]);
+
   // Closed from outside (its anchor went): hidden.
   useEffect(() => {
-    if (!open && panel.current?.matches(":popover-open")) panel.current.hidePopover();
+    if (!open) {
+      chooseSeq.current += 1;
+      if (panel.current?.matches(":popover-open")) panel.current.hidePopover();
+    }
   }, [open]);
 
   const shownTop = shownRow?.top;
@@ -223,14 +240,22 @@ export function SearchPicker<Id>({
   // Closed at once, not on the toggle event: a choice can remove what it opened beside before
   // that event, and the picker would open again beside the fallback.
   const close = () => {
+    chooseSeq.current += 1;
     if (panel.current?.matches(":popover-open")) panel.current.hidePopover();
     onClose();
   };
 
   const choose = (option: PickerOption<Id>) => {
     if (option.disabledReason) return;
-    close();
-    onChoose(option.id);
+    if (!deferClose) {
+      close();
+      void onChoose(option.id);
+      return;
+    }
+    const seq = ++chooseSeq.current;
+    void Promise.resolve(onChoose(option.id)).then((ok) => {
+      if (seq === chooseSeq.current && ok !== false) close();
+    });
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -405,6 +430,7 @@ export function SearchPicker<Id>({
               drawn.map(rowElement)
             )}
           </div>
+          {problem && <div className="mx-2 mt-1 border-t border-rule pt-1.5 pb-1">{problem}</div>}
           {footer && (
             <p className="mx-2 mt-1 border-t border-rule pt-1.5 pb-1 text-small leading-[18px] text-ink-meta">
               {footer}

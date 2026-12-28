@@ -28,6 +28,10 @@ const mocks = vi.hoisted(() => ({
   getMindStyle: vi.fn(),
   setMindStyle: vi.fn(),
   updateSettings: vi.fn(),
+  listNoteAgents: vi.fn(),
+  listAgentsToAsk: vi.fn(),
+  askInNote: vi.fn(),
+  askAgent: vi.fn(),
   copyText: vi.fn(),
   writeClipboardText: vi.fn(),
   getCopilot: vi.fn(),
@@ -43,6 +47,10 @@ const bridgeTarget: Record<string, unknown> = {
   getMindStyle: (...args: unknown[]) => mocks.getMindStyle(...args),
   setMindStyle: (...args: unknown[]) => mocks.setMindStyle(...args),
   updateSettings: (...args: unknown[]) => mocks.updateSettings(...args),
+  listNoteAgents: (...args: unknown[]) => mocks.listNoteAgents(...args),
+  listAgentsToAsk: (...args: unknown[]) => mocks.listAgentsToAsk(...args),
+  askInNote: (...args: unknown[]) => mocks.askInNote(...args),
+  askAgent: (...args: unknown[]) => mocks.askAgent(...args),
   listChatProviders: vi.fn(async () => []),
   listChatModels: vi.fn(async () => []),
   getCopilot: (...args: unknown[]) => mocks.getCopilot(...args),
@@ -76,10 +84,15 @@ Object.defineProperty(dom, "styleSheets", { value: [] });
 Object.assign(dom, { oninput: null });
 const win = dom.defaultView as unknown as Window & typeof globalThis;
 Object.assign(win.HTMLTextAreaElement.prototype, { setSelectionRange: () => undefined });
-Object.assign(win, { incarnamind: bridge, incarnamindFiles: filesBridge });
+Object.assign(win, {
+  incarnamind: bridge,
+  incarnamindFiles: filesBridge,
+  reportError: () => undefined,
+});
 Object.assign(globalThis, {
   window: win,
   document: dom,
+  CSS: { escape: (value: string) => value },
   HTMLElement: win.HTMLElement,
   HTMLButtonElement: win.HTMLButtonElement,
   HTMLSelectElement: win.HTMLSelectElement,
@@ -139,6 +152,10 @@ const { ConnectManyResult } = await import(
 );
 const { RoleSelect } = await import("../../src/renderer/src/components/ai/RoleSelect");
 const { MindStyleFoot } = await import("../../src/renderer/src/components/MindStyleFoot");
+const { MindStyleChoices, MindStyleHost } = await import(
+  "../../src/renderer/src/components/MindStyle"
+);
+const { searchWebWithOwnAi, sendInNote } = await import("../../src/renderer/src/askAboutNote");
 
 describe("in-place problem reporting and macOS scrollbar room", () => {
   let root: Root | null = null;
@@ -746,5 +763,155 @@ describe("in-place problem reporting and macOS scrollbar room", () => {
       await chooseFont("mind-style-1", "serif");
     });
     expect(container?.querySelector('[data-testid="mind-style-problem"]')).toBeNull();
+  });
+
+  test("PageMenu style submenu: refused Text size shows problem in place without opening MindStylePanel", async () => {
+    mocks.getMindStyle.mockResolvedValue({
+      font: "default",
+      size: "default",
+      lineSpacing: "default",
+    });
+    mocks.setMindStyle
+      .mockRejectedValueOnce(new Error("ENOSPC: no space left on device, write"))
+      .mockResolvedValueOnce({ font: "default", size: "large", lineSpacing: "default" });
+
+    await render(
+      createElement(MindStyleChoices, {
+        mindId: "mind-page-style",
+        close: () => undefined,
+        onOtherFonts: () => undefined,
+        onCustomLineSpacing: () => undefined,
+      }),
+    );
+
+    const largeBtn = container?.querySelector<HTMLButtonElement>(
+      '[data-testid="mind-style-size-large"]',
+    );
+    expect(largeBtn).not.toBeNull();
+    await act(async () => largeBtn?.click());
+    await vi.waitFor(() =>
+      expect(container?.querySelector('[data-testid="mind-style-problem"]')?.textContent).toBe(
+        translate("en", "error.system.full"),
+      ),
+    );
+    expect(useNotices.getState().errors).toHaveLength(0);
+
+    await act(async () => largeBtn?.click());
+    await vi.waitFor(() =>
+      expect(container?.querySelector('[data-testid="mind-style-problem"]')).toBeNull(),
+    );
+  });
+
+  test("Other fonts picker: refused font keeps picker open with problem in place, and closes at once on success", async () => {
+    const openPopovers = new WeakSet<Element>();
+    const proto = win.HTMLElement.prototype as unknown as Record<string, unknown>;
+    const origShow = proto.showPopover;
+    const origHide = proto.hidePopover;
+    const elProto = win.Element.prototype as unknown as {
+      matches: (this: Element, selector: string) => boolean;
+    };
+    const origMatches = elProto.matches;
+    const origQueryLocalFonts = (win as unknown as Record<string, unknown>).queryLocalFonts;
+    const origCheckVisibility = proto.checkVisibility;
+    proto.showPopover = function (this: Element) {
+      openPopovers.add(this);
+    };
+    proto.hidePopover = function (this: Element) {
+      openPopovers.delete(this);
+    };
+    proto.checkVisibility = () => true;
+    elProto.matches = function (this: Element, selector: string) {
+      if (selector === ":popover-open") return openPopovers.has(this);
+      return origMatches.call(this, selector);
+    };
+    (win as unknown as Record<string, unknown>).queryLocalFonts = async () => [
+      { family: "Georgia" },
+      { family: "Helvetica" },
+    ];
+    mocks.getMindStyle.mockResolvedValue({
+      font: "default",
+      size: "default",
+      lineSpacing: "default",
+    });
+    mocks.setMindStyle
+      .mockRejectedValueOnce(new Error("SQLITE_BUSY: database is locked"))
+      .mockResolvedValueOnce({
+        font: { family: "Georgia" },
+        size: "default",
+        lineSpacing: "default",
+      });
+
+    const anchor = dom.createElement("button", {});
+    dom.body.appendChild(anchor);
+    try {
+      useMindStylePanel.setState({
+        open: null,
+        fonts: { mindId: "mind-font-picker", anchor: anchor as unknown as HTMLButtonElement },
+        spacing: null,
+      });
+      await render(createElement(MindStyleHost));
+      await vi.waitFor(() =>
+        expect(
+          dom.body.querySelector('[data-testid="mind-style-font-option"][data-font="Georgia"]'),
+        ).not.toBeNull(),
+      );
+
+      const georgia = dom.body.querySelector<HTMLElement>(
+        '[data-testid="mind-style-font-option"][data-font="Georgia"]',
+      );
+      await act(async () => georgia?.click());
+      await vi.waitFor(() =>
+        expect(dom.body.querySelector('[data-testid="mind-style-font-problem"]')?.textContent).toBe(
+          translate("en", "error.system.busy"),
+        ),
+      );
+      expect(useMindStylePanel.getState().fonts).not.toBeNull();
+      expect(useNotices.getState().errors).toHaveLength(0);
+
+      await act(async () => georgia?.click());
+      await vi.waitFor(() => expect(useMindStylePanel.getState().fonts).toBeNull());
+      expect(useNotices.getState().errors).toHaveLength(0);
+    } finally {
+      anchor.remove();
+      proto.showPopover = origShow;
+      proto.hidePopover = origHide;
+      proto.checkVisibility = origCheckVisibility;
+      elProto.matches = origMatches;
+      (win as unknown as Record<string, unknown>).queryLocalFonts = origQueryLocalFonts;
+    }
+  });
+
+  test("Search the web from sentence card: propagates refused askInNote and askAgent without general notice while sendInNote keeps reporting", async () => {
+    const pairing = {
+      id: "pair-web",
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [],
+      propose: false,
+    } as unknown as AgentPairing;
+
+    mocks.listNoteAgents.mockResolvedValueOnce([pairing]);
+    mocks.askInNote.mockRejectedValueOnce(new Error("ENOSPC: no space left on device, write"));
+    await expect(searchWebWithOwnAi("mind-web-1", "Revenue grew 12%.")).rejects.toThrow(
+      "no space left on device",
+    );
+    expect(useNotices.getState().errors).toHaveLength(0);
+
+    mocks.listNoteAgents.mockResolvedValueOnce([]);
+    mocks.listAgentsToAsk.mockResolvedValueOnce([pairing]);
+    mocks.askAgent.mockRejectedValueOnce(new Error("SQLITE_BUSY: database is locked"));
+    await expect(searchWebWithOwnAi("mind-web-1", "Revenue grew 12%.")).rejects.toThrow(
+      "database is locked",
+    );
+    expect(useNotices.getState().errors).toHaveLength(0);
+
+    mocks.askInNote.mockRejectedValueOnce(new Error("SQLITE_BUSY: database is locked"));
+    const went = await sendInNote(
+      "mind-web-1",
+      { words: "Plain note ask", quote: "", selection: null },
+      async () => false,
+    );
+    expect(went).toBe(false);
+    expect(useNotices.getState().errors).toHaveLength(1);
   });
 });

@@ -12,10 +12,13 @@ import { create } from "zustand";
 import type { AgentAsk, AgentPairing, AgentRequest, SearchScope } from "../../core/api";
 import { saidNotInstalled } from "./agentNotInstalled";
 import { type AskedFor, rememberAsked } from "./askedAgent";
-import { openHomeIfHostedReaches, showNoAskableAgentNotice } from "./askScopeReach";
+import {
+  eligibleAgentsFor,
+  openHomeIfHostedReaches,
+  showNoAskableAgentNotice,
+} from "./askScopeReach";
 import {
   askableKeyOf,
-  folderReachable,
   isLatestRead,
   mergeConnectedAgents,
   NO_AGENTS,
@@ -361,7 +364,13 @@ export async function askAgent(
     openChat = false,
     onScreen,
     partial,
-  }: { openChat?: boolean; onScreen?: readonly string[]; partial?: PartialFix } = {},
+    rethrow = false,
+  }: {
+    openChat?: boolean;
+    onScreen?: readonly string[];
+    partial?: PartialFix;
+    rethrow?: boolean;
+  } = {},
 ): Promise<boolean> {
   try {
     const at = new Date().toISOString();
@@ -411,39 +420,11 @@ export async function askAgent(
       );
     return true;
   } catch (error) {
-    if (!(await saidNotInstalled(error, agent.client))) useAppStore.getState().reportError(error);
+    if (await saidNotInstalled(error, agent.client)) return false;
+    if (rethrow) throw error;
+    useAppStore.getState().reportError(error);
     return false;
   }
-}
-
-async function eligibleAgentsFor(
-  mindId: string | null,
-  documentId: string | undefined,
-  scope: SearchScope | undefined,
-): Promise<{ eligible: readonly AgentPairing[]; allExternal?: readonly AgentPairing[] }> {
-  if (mindId !== null || documentId !== undefined) {
-    return { eligible: await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : [])) };
-  }
-  const allExternal = await core.listAgentsToAsk(null);
-  if (!scope || (scope.folderIds.length === 0 && scope.documentIds.length === 0)) {
-    return { eligible: allExternal, allExternal };
-  }
-  if (allExternal.length === 0) return { eligible: [], allExternal };
-  const docReaderIds =
-    scope.documentIds.length > 0
-      ? new Set(
-          (await Promise.all(scope.documentIds.map((id) => core.listAgentsToAsk(null, id))))
-            .flat()
-            .map((each) => each.id),
-        )
-      : null;
-  const groups = useAppStore.getState().library?.groups ?? [];
-  const eligible = allExternal.filter(
-    (agent) =>
-      docReaderIds?.has(agent.id) ||
-      scope.folderIds.some((id) => folderReachable(groups, agent.folderIds, id)),
-  );
-  return { eligible, allExternal };
 }
 
 /**
@@ -460,11 +441,13 @@ export async function askFirstAgent(
     scope,
     onScreen,
     reportNone = false,
+    rethrow = false,
   }: {
     documentId?: string;
     scope?: SearchScope;
     onScreen?: readonly string[];
     reportNone?: boolean;
+    rethrow?: boolean;
   } = {},
 ): Promise<"asked" | "failed" | "none"> {
   try {
@@ -474,8 +457,9 @@ export async function askFirstAgent(
       if (reportNone) await showNoAskableAgentNotice(allExternal, { documentId, scope });
       return "none";
     }
-    return (await askAgent(agent, mindId, ask, scope, { onScreen })) ? "asked" : "failed";
+    return (await askAgent(agent, mindId, ask, scope, { onScreen, rethrow })) ? "asked" : "failed";
   } catch (error) {
+    if (rethrow) throw error;
     return reportAskError(error);
   }
 }
