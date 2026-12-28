@@ -53,6 +53,24 @@ const bridgeTarget: Record<string, unknown> = {
   askAgent: (...args: unknown[]) => mocks.askAgent(...args),
   listChatProviders: vi.fn(async () => []),
   listChatModels: vi.fn(async () => []),
+  noteUnseenTurns: vi.fn(async () => []),
+  noteConversations: vi.fn(async () => []),
+  noteTurnsForMind: vi.fn(async () => []),
+  noteRunningTurns: vi.fn(async () => []),
+  noteConversation: vi.fn(async () => []),
+  noteModels: vi.fn(async () => ({
+    pairingId: "pair-refused",
+    client: "claude-code",
+    models: [],
+    chosenModel: null,
+    ran: null,
+    mode: null,
+    chosen: null,
+    yours: null,
+    refused: false,
+    offered: [],
+  })),
+  ownAiRunsHere: vi.fn(async () => ["claude-code"]),
   getCopilot: (...args: unknown[]) => mocks.getCopilot(...args),
   readScannedQuote: vi.fn(async () => ({ from: "scan", unsure: ["12%"] })),
   getAgents: vi.fn(async () => ({
@@ -156,7 +174,14 @@ const { MindStyleChoices, MindStyleHost } = await import(
   "../../src/renderer/src/components/MindStyle"
 );
 const { searchWebWithOwnAi, sendInNote } = await import("../../src/renderer/src/askAboutNote");
+const { putNoteAgents, useAskable } = await import("../../src/renderer/src/askYourAiStore");
 const { getItemTarget, noteItemTarget } = await import("../../src/renderer/src/fileCheckStore");
+const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk";
+const { NoteAsk }: { NoteAsk: ComponentType<{ mindId: string; editor: Editor }> } = await import(
+  noteAskPath
+);
+const { clearNoteAskSendError } = await import("../../src/renderer/src/noteAskMissing");
+const { setNoteDraft, useNoteColumns } = await import("../../src/renderer/src/ownAiInNote");
 
 describe("in-place problem reporting and macOS scrollbar room", () => {
   let root: Root | null = null;
@@ -924,5 +949,103 @@ describe("in-place problem reporting and macOS scrollbar room", () => {
     expect(getItemTarget(item)).toBe("check-target-1");
     noteItemTarget(item, "");
     expect(getItemTarget(item)).toBe("check-target-1");
+  });
+
+  test("NoteAsk keeps a refused question in the input with the reason above it, persists across remount, dismisses on Escape or button, and stays out of general notices", async () => {
+    const mindId = "mind-ask-refused";
+    const pairing = {
+      id: "pair-refused",
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: ["__all__"],
+      propose: false,
+      lastUsedAt: null,
+      createdAt: "2026-12-28T00:00:00.000Z",
+    } as AgentPairing;
+    const prevAskable = useAskable.getState();
+    const editor = new Editor({
+      element: dom.createElement("div", {}),
+      extensions: noteExtensions(),
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Harbour tide log." }] }],
+      },
+    });
+
+    mocks.listNoteAgents.mockResolvedValue([pairing]);
+    mocks.listAgentsToAsk.mockResolvedValue([pairing]);
+    putNoteAgents(mindId, [pairing]);
+    setNoteDraft(mindId, "north quay check");
+    mocks.askInNote.mockRejectedValueOnce(new Error("ENOSPC: no space left on device, write"));
+
+    try {
+      await render(createElement(NoteAsk, { mindId, editor }));
+      const sendBtn = container?.querySelector<HTMLButtonElement>('[data-testid="note-ask-send"]');
+      expect(sendBtn).not.toBeNull();
+      await act(async () => sendBtn?.click());
+
+      const expectedReason = translate("en", "error.system.full");
+      await vi.waitFor(() => {
+        const pill = container?.querySelector('[data-testid="note-ask-pill"][data-state="failed"]');
+        expect(pill).not.toBeNull();
+        expect(pill?.querySelector('[role="alert"]')?.textContent).toContain(expectedReason);
+      });
+      expect(mocks.askInNote).toHaveBeenCalledTimes(1);
+      expect(mocks.logError).toHaveBeenCalled();
+      const input = container?.querySelector<HTMLTextAreaElement>('[data-testid="note-ask-input"]');
+      expect(input?.value).toBe("north quay check");
+      expect(useNoteColumns.getState().draftByMind[mindId]).toBe("north quay check");
+      expect(useNotices.getState().errors).toHaveLength(0);
+
+      // Switching away and returning keeps the error visible until dismissed.
+      await act(async () => root?.render(null));
+      await act(async () => root?.render(createElement(NoteAsk, { mindId, editor })));
+      expect(
+        container?.querySelector(
+          '[data-testid="note-ask-pill"][data-state="failed"] [role="alert"]',
+        )?.textContent,
+      ).toContain(expectedReason);
+
+      // Pressing Escape in the input dismisses the send error without losing the typed draft.
+      const remountedInput = container?.querySelector<HTMLTextAreaElement>(
+        '[data-testid="note-ask-input"]',
+      );
+      await act(async () => {
+        remountedInput?.dispatchEvent(
+          Object.assign(new win.Event("keydown", { bubbles: true, cancelable: true }), {
+            key: "Escape",
+          }),
+        );
+      });
+      expect(
+        container?.querySelector('[data-testid="note-ask-pill"][data-state="failed"]'),
+      ).toBeNull();
+      expect(remountedInput?.value).toBe("north quay check");
+
+      // A second refusal can also be dismissed via the inline dismiss button.
+      mocks.askInNote.mockRejectedValueOnce(new Error("ENOSPC: no space left on device, write"));
+      const retryBtn = container?.querySelector<HTMLButtonElement>('[data-testid="note-ask-send"]');
+      await act(async () => retryBtn?.click());
+      await vi.waitFor(() => {
+        expect(
+          container?.querySelector('[data-testid="note-ask-send-problem-dismiss"]'),
+        ).not.toBeNull();
+      });
+      const dismissBtn = container?.querySelector<HTMLButtonElement>(
+        '[data-testid="note-ask-send-problem-dismiss"]',
+      );
+      await act(async () => dismissBtn?.click());
+      expect(
+        container?.querySelector('[data-testid="note-ask-pill"][data-state="failed"]'),
+      ).toBeNull();
+      expect(
+        container?.querySelector<HTMLTextAreaElement>('[data-testid="note-ask-input"]')?.value,
+      ).toBe("north quay check");
+    } finally {
+      editor.destroy();
+      clearNoteAskSendError(mindId);
+      setNoteDraft(mindId, "");
+      useAskable.setState(prevAskable, true);
+    }
   });
 });

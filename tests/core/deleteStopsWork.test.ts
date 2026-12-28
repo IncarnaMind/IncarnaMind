@@ -971,8 +971,14 @@ describe("multi-Note carry preflight, preparing requests, and legacy check Note 
         intoRunning: true,
       });
 
-      // Wait a tick so preparingB registers in checking(convId) and checking(noteB) before Note A is deleted.
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      // `askInNote` registers `checking(convId)` and `checking(noteB)` synchronously before its
+      // first await (`discoveringByMind.get(noteB)`), so deleting Note A immediately tests the race.
+      let preparingSettled = false;
+      void preparingB.then(() => {
+        preparingSettled = true;
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(preparingSettled).toBe(false);
       await core.deleteMind(noteA.id);
       releaseRun.resolve();
       await vi.waitFor(async () => expect(await core.noteRunningTurns()).toEqual([]));
@@ -1087,9 +1093,15 @@ describe("multi-Note carry preflight, preparing requests, and legacy check Note 
       expect(first).toMatchObject({ kind: "own-ai", start: { kind: "started" } });
       await firstStarted.promise;
 
-      // Second Note-keyed press (`again: true`) waits behind the running check.
+      // Second Note-keyed press (`again: true`) drains past `presses.inTurn()` and parks inside
+      // `goingOn.does()` behind the running check before the Document is deleted.
       const waitingPress = core.checkItem({ item: noteItem, pairingId: pairing.id, again: true });
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      let waitingSettled = false;
+      void waitingPress.then(() => {
+        waitingSettled = true;
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(waitingSettled).toBe(false);
 
       await core.deleteDocument(reportDoc.id);
       releaseFirst.resolve();
@@ -1097,6 +1109,74 @@ describe("multi-Note carry preflight, preparing requests, and legacy check Note 
       const second = await waitingPress;
       expect(second).toMatchObject({ kind: "own-ai", start: { kind: "stopped" } });
       expect(runs).toBe(1);
+    } finally {
+      core.close();
+    }
+  });
+
+  it("preserves the updated contentHash when a file check is stopped after re-reading a changed file", async () => {
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      choosesModes: () => false,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      run: async () => ({ kind: "finished", reply: "Checked." }),
+    };
+
+    const { core, folder, pairing } = await setupWithRunner(runner);
+    try {
+      const sourceDir = await createSourceFolder();
+      const sourcePath = await writeSourceFile(
+        sourceDir,
+        "HarbourFacts.md",
+        "# Harbour\n\nSpring tides happen twice a month.\n",
+      );
+      const reportPath = await writeSourceFile(
+        sourceDir,
+        "ChangedReport.md",
+        "Spring tides happen twice a month.\n",
+      );
+      const { documents } = await core.addDocuments([sourcePath, reportPath]);
+      const [sourceDoc, reportDoc] = documents;
+      if (!sourceDoc || !reportDoc) throw new Error("Documents not added.");
+      await waitForProcessing(core, [sourceDoc.id, reportDoc.id]);
+      await core.assignDocumentGroup(sourceDoc.id, folder.id);
+      await core.assignDocumentGroup(reportDoc.id, folder.id);
+
+      const originalHash = reportDoc.contentHash;
+      // Modify the file on disk so `checkFile`'s `readAgain` produces a new contentHash (`h2`).
+      await writeSourceFile(
+        sourceDir,
+        "ChangedReport.md",
+        "Spring tides happen twice a month, and neap tides follow.\n",
+      );
+
+      // Stop synchronously inside `makeCheck` as soon as the check doc for the updated hash `h2`
+      // is created, hitting the early post-makeCheck cancellation return in `checkFile`.
+      const updatedHash = deferred<string>();
+      const offChanged = core.on("checkDoc.changed", (changed) => {
+        if (
+          changed.of.kind === "file" &&
+          changed.of.documentId === reportDoc.id &&
+          changed.of.contentHash !== originalHash
+        ) {
+          offChanged();
+          updatedHash.resolve(changed.of.contentHash);
+          void core.stopItemCheck({ kind: "file", documentId: reportDoc.id });
+        }
+      });
+
+      const started = await core.checkItem({
+        item: { kind: "file", documentId: reportDoc.id, contentHash: originalHash },
+        pairingId: pairing.id,
+      });
+      const newHash = await updatedHash.promise;
+      expect(newHash).not.toBe(originalHash);
+      expect(started).toMatchObject({
+        kind: "own-ai",
+        start: { kind: "stopped" },
+        contentHash: newHash,
+      });
     } finally {
       core.close();
     }

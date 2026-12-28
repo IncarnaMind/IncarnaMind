@@ -18,6 +18,11 @@ import {
   showNoAskableAgentNotice,
 } from "./askScopeReach";
 import {
+  ensureAgentsChangedPruned,
+  pruneOnAgentsChanged,
+  trackStandaloneRead,
+} from "./askYourAiPrune";
+import {
   askableKeyOf,
   isLatestRead,
   mergeConnectedAgents,
@@ -61,7 +66,9 @@ const readRunsHere = (): Promise<readonly string[]> => {
 
 /** Seeds all connected agents at window startup without waiting on `ownAiRunsHere` (#1741). */
 export async function loadConnectedAgents(): Promise<void> {
+  ensureAgentsChangedPruned();
   const seq = nextReadSeq("");
+  const untrack = trackStandaloneRead("", () => void loadConnectedAgents());
   try {
     const [agents, noteAgents] = await Promise.all([
       core.listAgentsToAsk(null),
@@ -73,6 +80,8 @@ export async function loadConnectedAgents(): Promise<void> {
     else if (Array.isArray(noteAgents)) putNoteAgents("", noteAgents);
   } catch (error) {
     useAppStore.getState().reportError(error);
+  } finally {
+    untrack();
   }
 }
 
@@ -93,14 +102,17 @@ export function preloadAgentsToAsk(
   documentId?: string,
   maxWaitMs?: number,
 ): Promise<void> {
+  ensureAgentsChangedPruned();
   if (typeof core.listAgentsToAsk !== "function") return Promise.resolve();
   const { minds, library, reportError } = useAppStore.getState();
   const folderId =
     mindId !== null && documentId === undefined
       ? minds.find((each) => each.id === mindId)?.folderId
       : undefined;
+  const key = keyOf(mindId, documentId);
+  const untrack = trackStandaloneRead(key, () => void preloadAgentsToAsk(mindId, documentId));
   return runPreloadAgents({
-    key: keyOf(mindId, documentId),
+    key,
     readAgents: () => core.listAgentsToAsk(mindId, documentId),
     readNoteAgents: () =>
       documentId === undefined && hasNoteAgentsApi()
@@ -111,7 +123,7 @@ export function preloadAgentsToAsk(
     folderId,
     groups: library?.groups,
     maxWaitMs,
-  });
+  }).finally(untrack);
 }
 
 /** The clients a Note's own input can run here (ADR-0034), as last read. */
@@ -260,8 +272,12 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
         },
       );
     };
+    ensureAgentsChangedPruned();
     read();
-    const stop = core.on("agents.changed", read);
+    const stop = core.on("agents.changed", (next) => {
+      pruneOnAgentsChanged(next);
+      read();
+    });
     const stopLibrary = core.on("library.changed", read);
     const stopFlows = core.on("dataFlows.changed", read);
     return () => {
