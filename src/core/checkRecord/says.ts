@@ -148,13 +148,12 @@ export function soleSentenceSays(
     );
   }
   if (result === "unsupported" || result === "notFound" || result === "ownView") {
-    if (check.citedCaseUnchecked) return readerT("export.comment.sentence.citedCaseUnchecked");
     if (onlyOwnWorkings(shown, check)) return readerT("checkRecord.ownWorkings");
     const fromPart =
       solePart && solePart.verdict === "unsupported"
         ? partReasonText(readerT, sources.language, solePart)
         : null;
-    return (
+    const base =
       fromPart ??
       unsupportedReasonText(
         readerT,
@@ -166,8 +165,13 @@ export function soleSentenceSays(
       check.says ??
       (result === "unsupported" && check.evidence !== null
         ? readerT("checkRecord.unsupported.differs")
-        : null)
-    );
+        : null);
+    if (check.citedCaseUnchecked) {
+      return [base, readerT("export.comment.sentence.citedCaseUnchecked")]
+        .filter(Boolean)
+        .join(" ");
+    }
+    return base;
   }
   return null;
 }

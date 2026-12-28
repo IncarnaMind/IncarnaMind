@@ -369,7 +369,7 @@ for (const language of ["en", "zh-CN"] as const) {
         })
         .toContain(copy.recheckReason);
       const csv2 = await readFile(csv2Path, "utf8");
-      expect(csv2).toContain(`${copy.recheckLabel} 3`);
+      expect(csv2).toContain(`${copy.recheckLabel} 2`);
       expect(csv2).not.toContain("Stale explanation");
 
       await addDocuments(window, [pdf2Path]);

@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import type { ClaimCheckAttributes } from "../../src/core";
 import { forExternalReader } from "../../src/core/checkRecord/says";
 import { exportLabels } from "../../src/core/exports/labels";
+import { INCARNAMIND, isEarlierCheckComment } from "../../src/shared/checkComments";
 import { saysNotFound } from "../../src/shared/claimChecks";
 import { reasonText } from "../../src/shared/claimReason";
 import { figureCountParts } from "../../src/shared/figureCountsText";
@@ -354,6 +355,7 @@ describe("check wording and own-workings / needs-recheck record rules", () => {
         const sDiffers = "The fee cap was £900.";
         const sCovers = "The fee cap was £500 and applies worldwide.";
         const sNoQuote = "The cap applies to appeals.";
+        const sUnitsAndCase = "Brown v. Green set the fee cap at $500.";
 
         writeMind(client, [
           {
@@ -436,6 +438,33 @@ describe("check wording and own-workings / needs-recheck record rules", () => {
               },
             ],
           },
+          {
+            type: "paragraph",
+            attrs: { id: randomUUID() },
+            content: [
+              {
+                type: "text",
+                text: sUnitsAndCase,
+                marks: [
+                  {
+                    type: "claimCheck",
+                    attrs: baseMark(sUnitsAndCase, {
+                      state: "unsupported",
+                      evidence: cite,
+                      citedCaseUnchecked: true,
+                      unsupported: {
+                        kind: "units",
+                        units: "another",
+                        reason: null,
+                        covered: null,
+                        uncovered: null,
+                      },
+                    }),
+                  },
+                ],
+              },
+            ],
+          },
         ]);
         await client.settled();
 
@@ -477,6 +506,14 @@ describe("check wording and own-workings / needs-recheck record rules", () => {
         expect(rowOf(sNoQuote)?.[colDetails]).toBe(
           translate(language, "checkRecord.reason.no-quote"),
         );
+        // Unsupported with units-differ AND citedCaseUnchecked keeps both notes.
+        expect(rowOf(sUnitsAndCase)?.[colDetails]).toContain(
+          translate(language, "export.comment.sentence.citedCaseUnchecked"),
+        );
+        expect(rowOf(sUnitsAndCase)?.[colDetails]).toContain(
+          translate(language, "claim.unsupported.unitsDiffer"),
+        );
+
         expect(csv).not.toContain("Your Documents");
         expect(csv).not.toContain("你的文档");
         expect(csv).not.toContain("your AI");
@@ -580,5 +617,26 @@ describe("check wording and own-workings / needs-recheck record rules", () => {
         quoted: { quote: "Revenue was £420m.", source: "Report, p. 2" },
       }),
     ).toBe("Contradicted: The Document states £420m (“Revenue was £420m.”, Report, p. 2).");
+
+    // Earlier check comments exported before this change are still recognized on re-import.
+    for (const text of [
+      "Needs re-check: what stands above it has changed since it was checked.",
+      "Needs re-check: it rests on a Document outside the Folders the agent reads.",
+      "需重新核对：核对之后，它上方的内容改过了。",
+      "需重新核对：它依据的文档不在智能体能读取的文件夹里。",
+      "本条注释：“附注。”\n未在核对的文档中找到。",
+    ]) {
+      expect(
+        isEarlierCheckComment({
+          id: "c",
+          author: INCARNAMIND,
+          text,
+          createdAt: "2026-10-01T00:00:00.000Z",
+          resolvedAt: null,
+          replies: [],
+          word: { id: 1, paraId: null },
+        }),
+      ).toBe(true);
+    }
   });
 });
