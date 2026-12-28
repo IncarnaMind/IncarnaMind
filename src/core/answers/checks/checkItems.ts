@@ -70,7 +70,11 @@ export function createCheckItems(options: CheckItemsOptions) {
       const refused = await options.readAgain(shown.documentId, stop);
       await presses.inTurn(input.requestId, stop);
       // The core may be closing: nothing more is read.
-      if (stop.aborted) return goingOn.cancelledStart(shownTarget, pairingId);
+      if (stop.aborted) {
+        return shownTarget !== null
+          ? { kind: "app", targetId: shownTarget, result: { kind: "cancelled" } }
+          : goingOn.cancelledStart(null, pairingId);
+      }
       if (refused) return { kind: "refused", made: refused };
       item = { kind: "file", documentId: shown.documentId };
       presses.movedTo(input.requestId, item);
