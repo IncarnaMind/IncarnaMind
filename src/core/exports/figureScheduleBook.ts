@@ -7,6 +7,7 @@
  */
 import { citedLocation, type LiveDocument } from "../../shared/citations";
 import { formatFullDateTime } from "../../shared/dates";
+import { figureCountParts } from "../../shared/figureCountsText";
 import {
   childrenOf,
   differenceText,
@@ -123,14 +124,7 @@ export function figureScheduleBook(
   const time = (value: string | null) =>
     value ? formatFullDateTime(value, language, { timeZone: "UTC", twelveHour: false }) : "";
   const { counts } = schedule;
-  const countLine = [
-    t("figures.supported", { count: counts.supported }),
-    counts.needsLook === 1 ? t("figures.look.one") : t("figures.look", { count: counts.needsLook }),
-    t("figures.notChecked", { count: counts.notChecked + counts.checking }),
-    ...(counts.kept > 0 ? [t("figures.yourView", { count: counts.kept })] : []),
-    ...(counts.ownViews > 0 ? [t("figures.ownView", { count: counts.ownViews })] : []),
-    ...(counts.worksOut > 0 ? [t("figures.worksOut", { count: counts.worksOut })] : []),
-  ].join(" · ");
+  const countLine = figureCountParts(counts, t).join(" · ");
   const info = (id: string, label: string, value: string): SheetRow => ({
     id,
     cells: [text("number", label), text("figure", value)],

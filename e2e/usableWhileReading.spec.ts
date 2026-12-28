@@ -35,12 +35,12 @@ const WORDS = {
     info: new RegExp(
       `^Ready to search and ask\\. Reading ${SCANNED_PAGES} scanned pages… \\d+ read so far\\.$`,
     ),
-    held: "Not checked yet: pages of “Harbour plan” are still being read.",
+    held: "Pages of “Harbour plan” are still being read.",
   },
   "zh-CN": {
     row: new RegExp(`^可用 · 识别中 \\d+/${SCANNED_PAGES}$`),
     info: new RegExp(`^已可搜索和提问。正在识别 ${SCANNED_PAGES} 页扫描件…`),
-    held: "尚未核对：“Harbour plan”还有页面在识别。",
+    held: "“Harbour plan”还有页面在识别。",
   },
 } as const;
 

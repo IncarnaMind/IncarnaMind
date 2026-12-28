@@ -346,7 +346,7 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     const replyCheckBtn = citedTurn.getByTestId("reply-check").getByTestId("note-check");
     await pointAndClick(window, replyCheckBtn);
     await expect(replyCheckBtn).toHaveAttribute("data-state", "look", { timeout: 20_000 });
-    await expect(replyCheckBtn).toContainText("需要留意 1 处");
+    await expect(replyCheckBtn).toContainText("1 处需要留意");
 
     const mark = citedTurn.locator('[data-testid="claim-mark"][data-check="contradicted"]');
     await expect(mark).toBeVisible({ timeout: 10_000 });

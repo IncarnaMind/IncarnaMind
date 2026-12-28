@@ -211,7 +211,7 @@ describe("what a total's result says afterwards", () => {
       .split('<div class="record-item">')
       .filter((item) => item.includes("The rows above add to 400; the total says 410."));
     expect(record).toContain("<b>Doesn’t add up</b>");
-    expect(record).not.toContain("What it says");
+    expect(record).not.toContain("Details");
     expect(record).not.toContain("m5 12.5 4.5 4.5L19 7.5");
 
     const exported = await at.core.exportMind(at.mindId, {

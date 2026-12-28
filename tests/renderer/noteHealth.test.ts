@@ -917,8 +917,8 @@ describe("The check card's rows (#2831)", () => {
     ]);
     expect(health.lookClaims).toEqual([]);
     expect(health.unsupported).toEqual([]);
-    expect(say("en", "ownViews", 2)).toBe("2 writer’s own views");
-    expect(say("en", "ownViews", 1)).toBe("1 writer’s own view");
+    expect(say("en", "ownViews", 2)).toBe("2 of the writer’s own views");
+    expect(say("en", "ownViews", 1)).toBe("1 of the writer’s own views");
     expect(say("zh-CN", "ownViews", 2)).toBe("2 句作者的判断");
     expect(healthSummary(health, { running: false, problem: false, unread: 0 })).toEqual({
       kind: "all",
