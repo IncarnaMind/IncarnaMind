@@ -1,99 +1,14 @@
 import * as Y from "yjs";
-import {
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  type ProposalAttribute,
-} from "../core/api";
+import { PROPOSAL_ATTRIBUTE, PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
-import { gridOf } from "./proposals";
-import { layoutGrid } from "./tableRows";
+import {
+  addedCellIndexes,
+  alignRestoredColumns,
+  alignRestoredRows,
+  isNewUndoItem,
+} from "./tableUndoAlign";
 
 type StackItem = Y.UndoManager["undoStack"][number];
-
-const xmlChildren = (el: Y.XmlElement) =>
-  el.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-
-const isCellInsert = (
-  row: ProposalAttribute | null,
-  cell: ProposalAttribute | null,
-): cell is ProposalAttribute =>
-  cell?.kind === "insert" && !(row?.id === cell.id && row.kind === "insert");
-
-function emptyProposedCell(tag: "tableHeader" | "tableCell", ref: ProposalAttribute): Y.XmlElement {
-  const cell = new Y.XmlElement(tag);
-  const attrs = cell as unknown as Y.XmlElement<Record<string, object | number | string | null>>;
-  attrs.setAttribute("colspan", 1);
-  attrs.setAttribute("rowspan", 1);
-  attrs.setAttribute(PROPOSAL_ATTRIBUTE, { ...ref });
-  cell.insert(0, [new Y.XmlElement("paragraph")]);
-  return cell;
-}
-
-/** Keeps table rows restored by Undo/Redo aligned with open or resolved suggested columns. */
-function alignRestoredRows(doc: Y.Doc, touched: ReadonlyMap<Y.XmlElement, Set<Y.XmlElement>>) {
-  const live = [...touched].filter(
-    ([table, rows]) => table.doc === doc && !table._item?.deleted && rows.size > 0,
-  );
-  if (live.length === 0) return;
-  doc.transact(() => {
-    for (const [table, restored] of live) {
-      const rows = xmlChildren(table);
-      const base = rows.flatMap((row, r) => (restored.has(row) ? [] : [r]));
-      if (base.length === 0) continue;
-      const grid = gridOf(table);
-      const { starts, widths } = layoutGrid(grid);
-      const baseWidth = widths[base[0] as number] ?? 0;
-      if (!base.every((r) => widths[r] === baseWidth)) continue;
-      const baseIds = new Set<string>();
-      const cols = new Map<number, ProposalAttribute>();
-      for (const r of base) {
-        const row = grid[r];
-        row?.cells.forEach((cell, c) => {
-          if (cell.ref) baseIds.add(cell.ref.id);
-          const col = starts[r]?.[c];
-          if (col !== undefined && cell.span === 1 && isCellInsert(row.ref, cell.ref))
-            cols.set(col, cols.get(col) ?? cell.ref);
-        });
-      }
-      const open = [...cols.entries()].sort(([a], [b]) => a - b);
-      for (const [r, rowEl] of rows.entries()) {
-        const rowGrid = grid[r];
-        if (!rowGrid || !restored.has(rowEl)) continue;
-        const drop = rowGrid.cells.flatMap((cell, c) =>
-          !cell.filled &&
-          cell.span === 1 &&
-          isCellInsert(rowGrid.ref, cell.ref) &&
-          !baseIds.has(cell.ref.id)
-            ? [c]
-            : [],
-        );
-        const present = new Set(
-          rowGrid.cells.flatMap((cell, c) => (!drop.includes(c) && cell.ref ? [cell.ref.id] : [])),
-        );
-        const missing = open.filter(([, ref]) => !present.has(ref.id));
-        if (
-          (drop.length === 0 && missing.length === 0) ||
-          (widths[r] ?? 0) - drop.length + missing.length !== baseWidth
-        )
-          continue;
-        const cells = xmlChildren(rowEl);
-        for (const c of drop.reverse()) {
-          const at = cells[c] ? rowEl.toArray().indexOf(cells[c]) : -1;
-          if (at >= 0) rowEl.delete(at, 1);
-        }
-        const tag = xmlChildren(rowEl)[0]?.nodeName === "tableHeader" ? "tableHeader" : "tableCell";
-        for (const [col, ref] of missing) {
-          const at = (layoutGrid(gridOf(table)).starts[r] ?? []).findIndex((s) => s >= col);
-          const before = at === -1 ? null : xmlChildren(rowEl)[at];
-          rowEl.insert(before ? rowEl.toArray().indexOf(before) : rowEl.length, [
-            emptyProposedCell(tag, ref),
-          ]);
-        }
-      }
-    }
-  }, "agent");
-}
 
 const inStack = (stack: readonly StackItem[], id: Y.ID): boolean =>
   stack.some((each) => Y.isDeleted(each.insertions, id));
@@ -243,24 +158,43 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       manager.ignoreRemoteMapChanges = true;
     }
     const touched = new Map<Y.XmlElement, Set<Y.XmlElement>>();
+    const addedCols = new Map<Y.XmlElement, Map<Y.XmlElement, number[]>>();
     const touchedTexts = new Map<Y.XmlText, Span[]>();
     const onAfter = (tr: Y.Transaction) => {
-      for (const target of tr.changed.keys()) {
+      for (const [target, keys] of tr.changed) {
         if (target instanceof Y.XmlText) {
           const spans = restoredSpansOf(target, tr.beforeState);
           const prev = touchedTexts.get(target);
           touchedTexts.set(target, prev ? [...prev, ...spans] : spans);
           continue;
         }
-        if (!(target instanceof Y.XmlElement) || target.nodeName !== "table") continue;
-        const rows = touched.get(target) ?? new Set<Y.XmlElement>();
-        for (const child of target.toArray()) {
-          if (!(child instanceof Y.XmlElement) || child.nodeName !== "tableRow" || !child._item)
-            continue;
-          if (child._item.id.clock >= (tr.beforeState.get(child._item.id.client) ?? 0))
-            rows.add(child);
+        if (!(target instanceof Y.XmlElement)) continue;
+        if (target.nodeName === "table") {
+          const rows = touched.get(target) ?? new Set<Y.XmlElement>();
+          for (const child of target.toArray()) {
+            if (
+              child instanceof Y.XmlElement &&
+              child.nodeName === "tableRow" &&
+              isNewUndoItem(child._item, tr)
+            )
+              rows.add(child);
+          }
+          if (rows.size > 0) touched.set(target, rows);
+        } else if (
+          target.nodeName === "tableRow" &&
+          keys.has(null) &&
+          target.parent instanceof Y.XmlElement &&
+          target.parent.nodeName === "table" &&
+          !target._item?.deleted &&
+          !isNewUndoItem(target._item, tr)
+        ) {
+          const added = addedCellIndexes(target, tr);
+          if (added.length > 0) {
+            const byRow = addedCols.get(target.parent) ?? new Map<Y.XmlElement, number[]>();
+            byRow.set(target, added);
+            addedCols.set(target.parent, byRow);
+          }
         }
-        if (rows.size > 0) touched.set(target, rows);
       }
     };
     manager.doc.on("afterTransaction", onAfter);
@@ -270,6 +204,7 @@ export function withProposalUndo(manager: Y.UndoManager): Y.UndoManager {
       manager.doc.off("afterTransaction", onAfter);
       manager.ignoreRemoteMapChanges = previous;
       if (touched.size > 0) alignRestoredRows(manager.doc, touched);
+      if (addedCols.size > 0) alignRestoredColumns(manager.doc, addedCols);
       if (touchedTexts.size > 0) separateConflictingProposalMarks(manager.doc, touchedTexts);
     }
   };
