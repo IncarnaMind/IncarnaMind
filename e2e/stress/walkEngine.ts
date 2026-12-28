@@ -2135,7 +2135,10 @@ export class Walk {
     if (page) {
       const all = await savedNotes(page);
       for (const [id, said] of Object.entries(all)) {
-        if (!shownIds.has(id)) this.words.set(id, said);
+        if (!shownIds.has(id)) {
+          const kept = this.words.get(id);
+          if (kept === undefined || onlyAdds(kept, said)) this.words.set(id, said);
+        }
       }
     }
     await this.quit();

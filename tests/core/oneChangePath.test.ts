@@ -11,7 +11,12 @@ import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { GENERATED_MARK, MIND_CONTENT_FIELD, PROPOSAL_INSERT_MARK } from "../../src/core";
+import {
+  GENERATED_MARK,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
+} from "../../src/core";
 import {
   ChangeRefused,
   type NamedChange,
@@ -21,7 +26,12 @@ import {
 } from "../../src/core/agents/proposals";
 import { createElement } from "../../src/core/answers/blocks";
 import { docOf, forkChanges, usersBlocks } from "../../src/core/proposals/merge";
-import { proposeRewrite, readSelection } from "../../src/core/proposals/write";
+import {
+  blockProposal,
+  proposeRewrite,
+  readSelection,
+  setProposal,
+} from "../../src/core/proposals/write";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { translate } from "../../src/shared/i18n";
 import {
@@ -384,6 +394,65 @@ describe("What a merge may take out (#2814)", () => {
     const fork = docOf(base);
     fork.getXmlFragment(MIND_CONTENT_FIELD).delete(1, 1);
 
+    expect(forkChanges(base, fork, base)).toBeNull();
+  });
+
+  // protects=User-typed text inside a block-level insert proposal (top-level or nested in a table cell) counts in usersBlocks so a merge or revision cannot silently drop it, while AI-only and Word-change insert blocks still count as empty; fails_when=usersBlocks skips every block carrying PROPOSAL_ATTRIBUTE kind="insert"
+  test("User-typed words inside a block-level insert proposal count, and a merge dropping them is refused", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const aiOnly = new Y.XmlElement("heading");
+    const withUser = new Y.XmlElement("heading");
+    const wordIns = new Y.XmlElement("paragraph");
+    const table = new Y.XmlElement("table");
+    blocks.insert(0, [aiOnly, withUser, wordIns, table]);
+
+    aiOnly.setAttribute("id", "ai-only");
+    setProposal(aiOnly, blockProposal({ id: "p-ai", request: "req-1" }, "insert", ""));
+    const aiOnlyText = new Y.XmlText();
+    aiOnly.insert(0, [aiOnlyText]);
+    aiOnlyText.insert(0, "AI heading", { [GENERATED_MARK]: {} });
+
+    withUser.setAttribute("id", "with-user");
+    setProposal(withUser, blockProposal({ id: "p-user", request: "req-1" }, "insert", ""));
+    const withUserText = new Y.XmlText();
+    withUser.insert(0, [withUserText]);
+    withUserText.insert(0, "会议笔记", { [GENERATED_MARK]: {} });
+    withUserText.insert(withUserText.length, " 评审将在三月完成", { [GENERATED_MARK]: null });
+
+    wordIns.setAttribute("id", "word-ins");
+    setProposal(
+      wordIns,
+      blockProposal({ id: `${WORD_CHANGE_ID}1`, request: "req-word" }, "insert", ""),
+    );
+    const wordInsText = new Y.XmlText();
+    wordIns.insert(0, [wordInsText]);
+    wordInsText.insert(0, "Tracked insertion from Word");
+
+    table.setAttribute("id", "tbl-1");
+    const row = new Y.XmlElement("tableRow");
+    table.insert(0, [row]);
+    const cell = new Y.XmlElement("tableCell");
+    row.insert(0, [cell]);
+    setProposal(cell, blockProposal({ id: "p-cell", request: "req-1" }, "insert", ""));
+    const cellP = new Y.XmlElement("paragraph");
+    cell.insert(0, [cellP]);
+    const cellText = new Y.XmlText();
+    cellP.insert(0, [cellText]);
+    cellText.insert(0, "AI cell", { [GENERATED_MARK]: {} });
+    cellText.insert(cellText.length, " UserCell", { [GENERATED_MARK]: null });
+
+    const base = Y.encodeStateAsUpdate(doc);
+    expect(usersBlocks(blocks)).toEqual([
+      { id: "with-user", text: "<heading> 评审将在三月完成</heading>" },
+      {
+        id: "tbl-1",
+        text: "<table><tableRow><tableCell><paragraph> UserCell</paragraph></tableCell></tableRow></table>",
+      },
+    ]);
+
+    const fork = docOf(base);
+    fork.getXmlFragment(MIND_CONTENT_FIELD).delete(1, 1);
     expect(forkChanges(base, fork, base)).toBeNull();
   });
 });
