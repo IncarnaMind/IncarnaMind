@@ -2015,20 +2015,18 @@
    * wait; then how far a run has got, with Stop, and what it found, in the colours the margin marks
    * use. While a run is on, and until the User types after it, it and its Stop keep the widest
    * room they have had (`--note-check-held`), so their words changing move nothing beside them
-   * (#2519). Once the run is over the button stands at that room's end, beside the next control,
-   * the spare room on the strip's empty side: given back when the User types, it moves nothing.
+   * (#2519). Standing at that room's end keeps Stop in one place as the running count arrives or
+   * widens, and leaves the spare room on the strip's empty side so giving it back moves nothing.
    */
   .note-check {
     position: relative;
     display: flex;
     flex: none;
     align-items: center;
+    justify-content: flex-end;
     gap: 2px;
     min-width: max(var(--note-check-held, 0px), var(--note-check-reserve, 0px));
     pointer-events: auto;
-    &:not([data-running]) {
-      justify-content: flex-end;
-    }
   }
   /* The running Check as it will be, never drawn and taking no room, in the Check's own classes so
      the two can't drift: the tab strip holds its width for the Check while it fits the row

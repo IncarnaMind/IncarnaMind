@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DOMParser } from "linkedom";
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -152,6 +153,13 @@ describe("CheckButton useHeldWidth dependencies", () => {
       );
     });
     expect(rectSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps .note-check end-aligned while running so Stop stays put when the progress count arrives", () => {
+    const css = readFileSync(new URL("../../src/renderer/src/styles.css", import.meta.url), "utf8");
+    const block = css.match(/\.note-check\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(block).toContain("justify-content: flex-end;");
+    expect(block).not.toContain("&:not([data-running])");
   });
 });
 
