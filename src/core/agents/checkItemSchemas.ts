@@ -14,12 +14,23 @@ export const checkFrame = z.object({
   headers: z.string().optional().describe("Table column header row."),
   firstRow: z.string().optional().describe("Table first row, which may be its header row."),
   rowLine: z.string().optional().describe("Full table row containing the cell."),
+  sectionOpening: z
+    .string()
+    .optional()
+    .describe("Opening paragraph of this section when the section continues from an earlier list."),
+  tableNote: z.string().optional().describe("Note directly under the table."),
+  notes: z.string().optional().describe("Footnote or marker note attached to this sentence."),
+  slide: z.number().optional().describe("Slide number in `slides`."),
 });
 
 /** A sentence for a check to judge, and in a check IncarnaMind started, its Passages (#3946). */
 export const checkSentence = z.object({
   n: z.number(),
   text: z.string(),
+  before: z
+    .string()
+    .optional()
+    .describe("Sentence directly before the first item of this list (context, never a source)."),
   grouped: z
     .string()
     .optional()

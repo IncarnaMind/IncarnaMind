@@ -141,10 +141,12 @@ export function NarrowAnchoredCard({
       element.dataset.place = final.kind;
       const inner = element.firstElementChild;
       if (inner instanceof HTMLElement) inner.dataset.place = final.kind;
+      const overlapsInput = input !== undefined && final.y + fitted.height > input.top;
       Object.assign(element.style, {
         left: `${final.x}px`,
         top: `${final.y}px`,
-        visibility: "visible",
+        visibility: overlapsInput ? "hidden" : "visible",
+        pointerEvents: overlapsInput ? "none" : "",
       });
       // Docked over the change's last lines: room at the Note's end for those lines to scroll up
       // and the card to take its place under the last one.
@@ -211,7 +213,8 @@ export function NarrowAppliedDock({ editor, children }: { editor: Editor; childr
       Object.assign(element.style, {
         left: `${placed.x}px`,
         top: `${placed.y}px`,
-        visibility: "visible",
+        visibility: placed.fits ? "visible" : "hidden",
+        pointerEvents: placed.fits ? "" : "none",
       });
     };
     const page = editor.view.dom.closest(".mind-tab-page");

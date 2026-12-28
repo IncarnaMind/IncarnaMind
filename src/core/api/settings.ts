@@ -335,28 +335,11 @@ export interface DeviceSettings {
  */
 export type SandboxLevel = "none" | "os" | "container" | "remote";
 
-/**
- * Why the OS sandbox can't start here (Linux, ADR-0025): "missing", the packages it needs that
- * aren't installed; "start", they are, but the system doesn't let an app start one (Ubuntu's
- * AppArmor restriction on user namespaces).
- */
-export type SandboxProblem = { kind: "missing"; packages: string[] } | { kind: "start" };
-
 export interface Settings {
   user: UserSettings;
   device: DeviceSettings;
   /** The interface language in effect: the User's choice, or the OS language for "system". */
   language: Language;
-  /**
-   * How Skill scripts run on this device, found out when the app starts: not
-   * a setting. The approval card and Settings say what a script can reach by it.
-   */
-  scriptSandbox: SandboxLevel;
-  /**
-   * Why the OS sandbox can't start here, when the User can fix it (Linux): Settings says how,
-   * since code then runs neither in it nor on whole files (`run_code`, ADR-0025). Null otherwise.
-   */
-  sandboxProblem: SandboxProblem | null;
   /**
    * What this copy can record for a Meeting, found out when the app starts:
    * not a setting. "both": the microphone and the computer's sound; "microphone":

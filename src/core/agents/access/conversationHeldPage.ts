@@ -101,6 +101,7 @@ export function createConversationHeldPages() {
         ...(reported.references && { references: reported.references }),
         ...(reported.passages !== undefined && { passages: reported.passages }),
         ...(reported.left !== undefined && { left: reported.left }),
+        ...(reported.slides && { slides: reported.slides }),
         ...(reported.sheets && reported.sheets.length > 0 && { sheets: reported.sheets }),
         ...(reported.sheetsNext !== undefined && { sheetsNext: reported.sheetsNext }),
         ...(reported.notRead !== undefined && { notRead: reported.notRead }),

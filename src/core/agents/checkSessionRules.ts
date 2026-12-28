@@ -6,6 +6,7 @@ import {
   ROWS_ASKED,
   rulesText,
   SHEETS_LINE,
+  SLIDES_LINE,
   sameSources,
   wholeLine,
 } from "./ownCheck";
@@ -55,6 +56,7 @@ export function sessionPageRules(
   return [
     `Judge every sentence below by ${NAME}, which your instructions hold under that name, one sentence at a time, each on its own. If you don't have those rules in front of you, call \`check_mind_yourself\` with this \`task\` before you judge: it returns them whole, with as many of these sentences as fit beside them.`,
     ...(need.sheets ? [SHEETS_LINE] : []),
+    ...(need.slides ? [SLIDES_LINE] : []),
     ...(opening ? [OPENING_LINE] : []),
     ...besideLines(need),
     ...(need.notRead ? [wholeLine(true)] : []),

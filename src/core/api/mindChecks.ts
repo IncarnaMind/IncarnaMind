@@ -148,6 +148,9 @@ export interface ClaimCheckScope {
  * headingless Note/file), recorded only on results made with it so older results don't go stale.
  * "firstRow": the leading rows a file's table row was given in `firstRow` (`rowGivenWith`),
  * recorded only on results made with it so older results don't go stale.
+ * "context": the surrounding `tableNote`, `notes`, or `slide` text a sentence was given
+ * (`contextGiven`), recorded only when present so older results don't go stale.
+ * "sectionOpening": the `sectionOpening` delivered in a sentence's frame, recorded only when given.
  */
 export type JudgedWithKind =
   | "file"
@@ -159,6 +162,8 @@ export type JudgedWithKind =
   | "sum"
   | "table"
   | "firstRow"
+  | "context"
+  | "sectionOpening"
   | "footnote"
   | "clauses"
   | "question"

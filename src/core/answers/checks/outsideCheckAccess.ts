@@ -17,6 +17,7 @@ type OutsideChecks = Pick<
   | "giveBackOutside"
   | "trimOutside"
   | "keepTaskOnlyOutside"
+  | "reconcileDeliveredOutside"
   | "onlyCheckOutside"
   | "markTooLongOutside"
 >;
@@ -59,6 +60,7 @@ export function outsideCheckAccess(
     trim: (...args: Parameters<OutsideChecks["trimOutside"]>) => checks.trimOutside(...args),
     keepTaskOnly: (...args: Parameters<OutsideChecks["keepTaskOnlyOutside"]>) =>
       checks.keepTaskOnlyOutside(...args),
+    reconcileDelivered: checks.reconcileDeliveredOutside,
     onlyCheck: checks.onlyCheckOutside,
     markTooLong: (...args: Parameters<OutsideChecks["markTooLongOutside"]>) =>
       checks.markTooLongOutside(...args),

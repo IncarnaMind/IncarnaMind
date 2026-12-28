@@ -27,17 +27,3 @@ sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 ```
 
 The setting lasts until you restart the computer. To keep it after that, put `kernel.apparmor_restrict_unprivileged_userns=0` in a file in `/etc/sysctl.d/`.
-
-## Code on whole files
-
-When a check or your AI works figures out over whole files, the code runs on copies of them in a second sandbox, the operating system's own: bubblewrap. It needs three packages:
-
-```sh
-sudo apt install bubblewrap socat ripgrep      # Debian, Ubuntu
-sudo dnf install bubblewrap socat ripgrep      # Fedora
-sudo pacman -S bubblewrap socat ripgrep        # Arch
-```
-
-Then restart IncarnaMind. Settings › Privacy says when this sandbox can't start, and why. Until it can, analyses run only in the app's own sandbox, on the rows IncarnaMind has read.
-
-On Ubuntu 23.10 and later, the AppArmor rule above can stop bubblewrap from starting a sandbox even when all three packages are installed; Settings then says this computer doesn't let IncarnaMind start one. The last resort above lifts that rule.

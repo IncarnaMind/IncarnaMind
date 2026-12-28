@@ -6,6 +6,7 @@ import type { Verification } from "../../../shared/verification";
 import { type WorkedFigures, withWorkNow } from "../../../shared/workedFigures";
 import type { ClaimCheckAttributes, JudgedWith } from "../../api";
 import { type BillTable, billTableOf, restsOn } from "./billTables";
+import { contextNow } from "./contextStanding";
 import { rowGivenWith } from "./fileTableFrame";
 import { checkedSentences } from "./sentences";
 import { isPerCellWorkbook } from "./standing";
@@ -24,7 +25,7 @@ function wrongIn(
   const isWorkbook = isPerCellWorkbook(verification);
   const tableCache = createTableCache();
   const wrong = new Map<BillTable, { row: number; column: number | null }[]>();
-  for (const { check, element, sentence } of checkedSentences(blocks)) {
+  for (const { check, element, sentence, from, to } of checkedSentences(blocks)) {
     const { judgedWith } = check;
     if (check.state !== "contradicted" && !doesntAddUp(check)) continue;
     if (comparableSentence(sentence) !== comparableSentence(check.text)) continue;
@@ -36,6 +37,13 @@ function wrongIn(
       ...(judgedWith?.work && { work: workOf(check, element) }),
       ...(judgedWith?.table !== undefined && { table: row?.table ?? "none" }),
       ...(judgedWith?.firstRow !== undefined && { firstRow: row?.firstRow ?? "none" }),
+      ...contextNow(
+        judgedWith,
+        { element, from, to, text: check.text },
+        verification,
+        "",
+        tableCache,
+      ),
     };
     if (judgedWith && judgedOtherwise(judgedWith, now)) continue;
     if (check.state !== "contradicted" && !doesntAddUp(withWorkNow(check, now))) continue;

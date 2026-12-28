@@ -128,6 +128,7 @@ export interface JudgingRules extends BesideHolds {
   folderId: string | null;
   framed: boolean;
   sheets: boolean;
+  slides?: boolean;
   notRead: boolean;
   /** The page's `sheets` list rows without figures, which a report says what they apply to. */
   rows: boolean;
@@ -150,11 +151,12 @@ export const sameSources = (a: JudgingRules, b: JudgingRules): boolean =>
 
 /** Whether rules given for `last` say all that a page of `need` needs. */
 export const holdsAsMuch = (last: JudgingRules, need: JudgingRules): boolean =>
-  (["framed", "opening", ...BESIDE, "sheets", "notRead", "rows"] as const).every(
+  (["framed", "opening", ...BESIDE, "sheets", "slides", "notRead", "rows"] as const).every(
     (each) => !need[each] || last[each],
   );
 
-export type CheckHolds = BesideHolds & Pick<JudgingRules, "framed" | "opening" | "sheets" | "rows">;
+export type CheckHolds = BesideHolds &
+  Pick<JudgingRules, "framed" | "opening" | "sheets" | "slides" | "rows">;
 
 export const besideOf = (holds: BesideHolds): BesideHolds =>
   Object.fromEntries(BESIDE.filter((each) => holds[each]).map((each) => [each, true]));
@@ -171,6 +173,9 @@ export const languagesLine = (languages: string, files: boolean) =>
 
 export const SHEETS_LINE =
   "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, cover or notes sheets, section headings and notes) as context for the numbered items to judge: an item with `cell` is one cell of its sheet (with `row` and `column` when present; when a numeric cell carries `grouped`, that is the same figure with thousands commas — copy `change.replace` from `text`) — read its row and sheet in `sheets` to tell its units (the sheet's own unit line, or else the workbook's on a cover or notes sheet; a row isn't wrong for leaving out a unit stated there), whether the cell states a factual claim against the Documents or only labels its row or notes the file itself (`nothing to check`), whether its row sits in a Sources or assumptions section; judge only the numbered items.";
+
+export const SLIDES_LINE =
+  "When `slides` is included, each entry holds a slide as the file holds it (boxes with positions, chart titles and axes, and speaker notes) as context for items whose frame names that `slide`; judge only the numbered items.";
 
 const TEXT_ENDS_LINE =
   'When `textEnds` is included, it holds how the text you are checking begins and ends. Read it only for the text\'s own date (the day its "last month", "so far" or "by now" counts from) and for who its "we" is. It is never a source for a sentence, and when it gives no date, don\'t assume one.';
@@ -235,6 +240,7 @@ export const howToJudge = (
   framed = false,
   holds: BesideHolds & {
     sheets?: boolean;
+    slides?: boolean;
     notRead?: boolean;
     rows?: boolean;
     opening?: boolean;
@@ -277,9 +283,10 @@ export const howToJudge = (
   return [
     "Judge every sentence below by these rules, one sentence at a time, each on its own.",
     holds.sheets ? SHEETS_LINE : TEXT_ENDS_LINE,
+    ...(holds.slides ? [SLIDES_LINE] : []),
     ...(framed
       ? [
-          "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, table caption, header row, or full row; table cells may also carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
+          "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, `sectionOpening` of a long section, table caption, header row, full row, `tableNote` under the table, `notes` from footnotes or marker notes, or `slide` in `slides`; the first item may also carry `before`, the sentence before it, and table cells may carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
         ]
       : []),
     ...(framed && holds.opening ? [OPENING_LINE] : []),
@@ -308,6 +315,7 @@ export const howToJudge = (
 export const rulesText = (rules: JudgingRules): string =>
   howToJudge(rules.folderId, rules.given, rules.framed, {
     sheets: rules.sheets,
+    ...(rules.slides && { slides: true }),
     notRead: rules.notRead,
     rows: rules.rows,
     ...(rules.opening && { opening: true }),

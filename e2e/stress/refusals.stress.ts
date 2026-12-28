@@ -1139,6 +1139,7 @@ class RefusalWalk {
       r.background ||
       (r.method === "listVersions" && !openedVersions) ||
       (r.method === "cancelCheck" && !pressedStop) ||
+      (r.method === "changeLayout" && (step.key?.includes("file-health-look") ?? false)) ||
       ((r.method === "planMindCheck" || r.method === "planContradictionCheck") && !triggeredCheck);
     const userRefused = refused.filter((r) => !isBgCall(r));
     const bgRefused = refused.filter(isBgCall);

@@ -8603,7 +8603,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
 
       await core.askInNote({ mindId, words: "check-second-sentence" });
       expect(await ended(3)).toMatchObject({ state: "landed", reply: "Checked second sentence." });
-      expect(secondGiven?.sentences).toEqual([{ n: 2, text: secondSentence }]);
+      expect(secondGiven?.sentences).toEqual([
+        { n: 2, text: secondSentence, before: firstSentence },
+      ]);
       expect(secondReported).toMatchObject({
         marked: 1,
         unconfirmed: [],

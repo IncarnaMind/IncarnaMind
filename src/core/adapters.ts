@@ -43,7 +43,6 @@ import type {
   NoteSuggested,
   OpenAtLogin,
   SandboxLevel,
-  SandboxProblem,
   SavedFile,
   SecretProtection,
   ShareableWindow,
@@ -1341,24 +1340,11 @@ export interface CoreAdapters {
   web?: PublicFetchOptions;
   processes: ProcessLauncher;
   /**
-   * Runs the programs Tools start, such as Skill scripts (see `Executor`).
-   * Defaults to the local one at sandbox level "none", starting them through
-   * `processes`, with working folders in `paths.tempDir`. The desktop app
-   * passes the OS sandbox's where it can start.
-   */
-  executor?: Executor;
-  /**
    * Facts laid over every source's for a model, `provider` as the catalog names it: a test's, to
    * turn a Tool on or off for a model whatever the catalog says. The app passes
    * none.
    */
   modelFacts?(provider: string, modelId: string): ModelFactsLayer | undefined;
-  /**
-   * Why the OS sandbox can't start on this computer, when it can't and the User can fix it:
-   * Linux without bubblewrap, socat or ripgrep, or one that doesn't let apps start a sandbox.
-   * Settings says so, with how to fix it; absent: it starts, or there is none to start (Windows).
-   */
-  sandboxProblem?: SandboxProblem;
   /**
    * Outside agents (#351): how an agent starts the shim that reaches this app
    * (the desktop app's own binary, run as Node, with its shim script), where

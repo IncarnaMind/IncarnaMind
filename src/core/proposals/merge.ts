@@ -8,13 +8,20 @@
  * (`usersBlocks`) must read as they do now, or nothing is merged.
  */
 import * as Y from "yjs";
-import { hasMarkIn } from "../../shared/markKeys";
-import { INLINE_NODES, NODE_CHARACTER, readProposalAttribute } from "../../shared/proposals";
+import { hasMarkIn, markValueOf } from "../../shared/markKeys";
+import {
+  INLINE_NODES,
+  NODE_CHARACTER,
+  readProposalAttribute,
+  readProposalRef,
+} from "../../shared/proposals";
 import {
   BLOCK_ID_ATTRIBUTE,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
 } from "../api";
 
 interface Run {
@@ -31,13 +38,24 @@ export function docOf(state: Uint8Array): Y.Doc {
 
 type Child = Y.XmlElement | Y.XmlText | Y.XmlHook;
 
+/** Matches `resolveProposalText`: unmarked runs inside `proposalInsert` are User words kept on reject. */
+function isProposedInsertRun(attributes: Record<string, unknown> | undefined): boolean {
+  if (!hasMarkIn(PROPOSAL_INSERT_MARK, attributes)) return false;
+  if (attributes?.[GENERATED_MARK] != null) return true;
+  return (
+    readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, attributes))?.id.startsWith(
+      WORD_CHANGE_ID,
+    ) === true
+  );
+}
+
 /** The User's text of these nodes, side by side. */
 function readingOf(nodes: readonly Child[]): string {
   let text = "";
   for (const child of nodes) {
     if (child instanceof Y.XmlText) {
       for (const run of child.toDelta() as Run[]) {
-        if (hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes)) continue;
+        if (isProposedInsertRun(run.attributes)) continue;
         text += typeof run.insert === "string" ? run.insert : NODE_CHARACTER;
       }
     } else if (child instanceof Y.XmlElement) {

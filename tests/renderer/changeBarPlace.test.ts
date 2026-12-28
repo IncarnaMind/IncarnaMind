@@ -44,6 +44,15 @@ describe("Where the waiting-changes foot bar goes", () => {
     expect(place.x + Math.min(wideBar.width, place.maxWidth)).toBeLessThanOrEqual(
       narrow.right - GAP_PX,
     );
+    expect(place.fits).toBe(true);
+  });
+
+  test("reports fits=false when an upward-grown Note conversation leaves no room above it without overlapping its header", () => {
+    const shortPage: ChangeBarBox = { left: 480, top: 190, right: 860, bottom: 630 };
+    const grownBox: ChangeBarBox = { left: 500, top: 198, right: 840, bottom: 622 };
+    const twoRowBar = { width: 320, height: 62 };
+    const place = footBarPlace(shortPage, grownBox, grownBox, twoRowBar);
+    expect(place.fits).toBe(false);
   });
 });
 

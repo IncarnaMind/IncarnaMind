@@ -673,4 +673,68 @@ describe("changeStepper and ProposalBars card-mark transitions (#4243)", () => {
     );
     expect(currentTexts).toEqual(["First", "Second", "Third"]);
   });
+
+  // protects=undoing an Accept in one split pane keeps keyboard focus in that pane rather than letting the other split pane steal focus when the undone proposal syncs back; fails_when=the unfocused split pane calls editor.view.focus() on the restored proposal, sending subsequent Redo keys to the wrong pane
+  test("undoing an Accept in one split pane does not let the other pane steal focus", () => {
+    const mindId = "mind-split-undo-focus";
+    const doc1 = new Y.Doc();
+    const doc2 = new Y.Doc();
+    const sync1 = (update: Uint8Array, origin: unknown) => {
+      if (origin !== "sync") Y.applyUpdate(doc2, update, "sync");
+    };
+    const sync2 = (update: Uint8Array, origin: unknown) => {
+      if (origin !== "sync") Y.applyUpdate(doc1, update, "sync");
+    };
+    doc1.on("update", sync1);
+    doc2.on("update", sync2);
+    const host2 = document.createElement("div");
+    document.body.appendChild(host2);
+    const root2 = createRoot(host2);
+    onTestFinished(() => {
+      doc1.off("update", sync1);
+      doc2.off("update", sync2);
+      act(() => root2.unmount());
+      host2.remove();
+      setChangeCardsLayoutInfo(mindId, null);
+      doc1.destroy();
+      doc2.destroy();
+    });
+
+    const editor1 = openEditor(doc1);
+    const editor2 = openEditor(doc2);
+    const insertMark = editor1.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposalInsert mark missing");
+
+    const tr = editor1.state.tr
+      .insert(1, editor1.schema.text("AAA", [insertMark.create({ id: "a", request: "req-a" })]))
+      .insert(4, editor1.schema.text("BBB", [insertMark.create({ id: "b", request: "req-b" })]));
+    editor1.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 2)));
+
+    mountProposalControls(editor1, mindId, doc1);
+    act(() => {
+      root2.render(createElement(ProposalControls, { editor: editor2, mindId, doc: doc2 }));
+    });
+
+    let pane1Focused = 0;
+    let pane2Focused = 0;
+    editor1.view.focus = () => {
+      pane1Focused += 1;
+    };
+    editor2.view.focus = () => {
+      pane2Focused += 1;
+    };
+
+    act(() => {
+      resolveCardsAndAdvance(editor1, mindId, ["a"], "accept");
+    });
+    pane1Focused = 0;
+    pane2Focused = 0;
+
+    act(() => {
+      yUndoPluginKey.getState(editor1.state)?.undoManager.undo();
+    });
+
+    expect(pane1Focused).toBeGreaterThan(0);
+    expect(pane2Focused).toBe(0);
+  });
 });
