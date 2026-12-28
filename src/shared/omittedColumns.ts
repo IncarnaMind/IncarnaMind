@@ -66,8 +66,23 @@ function hasTableProposal(table: Y.XmlElement): boolean {
   return false;
 }
 
-/** Whether `node` holds any User content (text without `GENERATED_MARK`, or an inline node). */
-export function hasUserCellContent(node: Y.XmlElement): boolean {
+const CELL_CONTAINERS = new Set([
+  "paragraph",
+  "heading",
+  "bulletList",
+  "orderedList",
+  "taskList",
+  "listItem",
+  "taskItem",
+  "blockquote",
+  "codeBlock",
+]);
+
+/**
+ * Whether `node` holds User content: text without `GENERATED_MARK`, or (when `includeInline` is
+ * true, for unmarked cells the User created) an inline node not inserted by a pending Proposal.
+ */
+export function hasUserCellContent(node: Y.XmlElement, includeInline = true): boolean {
   for (const child of node.toArray()) {
     if (child instanceof Y.XmlText) {
       for (const run of child.toDelta() as {
@@ -82,8 +97,14 @@ export function hasUserCellContent(node: Y.XmlElement): boolean {
           return true;
       }
     } else if (child instanceof Y.XmlElement) {
-      if (child.nodeName !== "paragraph" && child.nodeName !== "heading") return true;
-      if (hasUserCellContent(child)) return true;
+      if (CELL_CONTAINERS.has(child.nodeName)) {
+        if (hasUserCellContent(child, includeInline)) return true;
+      } else if (
+        includeInline &&
+        readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE))?.kind !== "insert"
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -137,7 +158,7 @@ export function tableColumnState(
       continue;
     if (
       !refs.some((ref) => typedUnmarked.has(ref.id)) &&
-      !group.some((c) => spanOf(c.getAttribute("colspan")) === 1 && hasUserCellContent(c))
+      !group.some((c) => spanOf(c.getAttribute("colspan")) === 1 && hasUserCellContent(c, false))
     )
       continue;
     for (const ref of refs) keptColIds.add(ref.id);
@@ -191,7 +212,7 @@ export function tableColumnState(
         const cols = ownedCols.get(ref.id) ?? new Set<number>();
         cols.add(start);
         ownedCols.set(ref.id, cols);
-      } else if (hasUserCellContent(cell)) {
+      } else if (hasUserCellContent(cell, false)) {
         mergedOmitted.push({ cell, ref, start, span });
       }
     }

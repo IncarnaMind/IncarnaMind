@@ -1385,6 +1385,7 @@ function readInline(
         }
       }
     } else if (child instanceof Y.XmlElement) {
+      if (options.omitGenerated) continue;
       const change = changeOf(child, options);
       if (change) readInlineElement(child, options, inFootnote, content, change);
     }
