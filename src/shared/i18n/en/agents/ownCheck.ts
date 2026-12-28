@@ -33,6 +33,8 @@ export const messages = {
   "agents.ownCheck.problem.evidence-unkept.one":
     "IncarnaMind couldn’t keep the evidence for 1 sentence. The other marks stand.",
   "agents.ownCheck.problem.failed": "{agent} stopped before it finished. Try again.",
+  "agents.ownCheck.problem.git-bash":
+    "Claude Code needs Git for Windows. Install it, then try again.",
   "agents.ownCheck.problem.isolation":
     "A hook or plugin your organization set stops {agent} here. Ask in {agent} instead.",
   "agents.ownCheck.problem.isolation.sealed":

@@ -36,6 +36,7 @@ export const MAX_SELECTED_BLOCKS = 2_000;
 
 export const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnProblem> = {
   "signed-out": "signed-out",
+  "git-bash": "git-bash",
   "plan-limit": "plan-limit",
   billing: "billing",
   "org-plan-off": "org-plan-off",

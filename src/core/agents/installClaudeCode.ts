@@ -6,7 +6,7 @@ import type {
   ExternalService,
 } from "../api";
 import type { Consent } from "../consent";
-import type { ClaudeCodeInstaller } from "./claudeCodeInstaller";
+import { type ClaudeCodeInstaller, settledAuthState } from "./claudeCodeInstaller";
 
 const INSTALLER_SERVICE: ExternalService = {
   id: "anthropic-claude-code-installer",
@@ -89,19 +89,18 @@ export function createClaudeCodeInstallController(options: ClaudeCodeInstallCont
           const auth = await adapter.checkAuth();
           if (activeSignIn !== entry || signal.aborted || token !== generation) return;
           activeSignIn = null;
-          if (auth.kind === "signed-in") {
-            options.onClientsChanged();
-            setState({ kind: "signed-in" });
-          } else if (auth.kind === "no-plan") {
-            setState({ kind: "no-plan" });
-          } else {
-            setState({ kind: "failed", reason: "sign-in-failed" });
-          }
+          const settled = settledAuthState(auth);
+          if (settled?.kind === "signed-in") options.onClientsChanged();
+          setState(settled ?? { kind: "failed", reason: "sign-in-failed" });
           return;
         }
         activeSignIn = null;
         if (outcome.kind === "no-plan") {
           setState({ kind: "no-plan" });
+          return;
+        }
+        if (outcome.kind === "git-bash") {
+          setState({ kind: "failed", reason: "git-bash" });
           return;
         }
         if (outcome.kind === "failed") {
@@ -136,8 +135,8 @@ export function createClaudeCodeInstallController(options: ClaudeCodeInstallCont
     options.onClientsChanged();
     const auth = await adapter.checkAuth();
     if (token !== generation || signal.aborted) return state;
-    if (auth.kind === "signed-in") return setState({ kind: "signed-in" });
-    if (auth.kind === "no-plan") return setState({ kind: "no-plan" });
+    const settled = settledAuthState(auth);
+    if (settled) return setState(settled);
     if (options.localOnly()) return setState({ kind: "failed", reason: "local-mode" });
     return beginSignIn(adapter, token);
   };
@@ -291,21 +290,12 @@ export function createClaudeCodeInstallController(options: ClaudeCodeInstallCont
       const token = generation;
       const auth = await installer.checkAuth();
       if (token !== generation) return state;
-      if (auth.kind === "signed-in") {
+      const settled = settledAuthState(auth);
+      if (settled || auth.kind === "missing") {
         await stopSignIn();
         if (token !== generation) return state;
-        options.onClientsChanged();
-        return setState({ kind: "signed-in" });
-      }
-      if (auth.kind === "no-plan") {
-        await stopSignIn();
-        if (token !== generation) return state;
-        return setState({ kind: "no-plan" });
-      }
-      if (auth.kind === "missing") {
-        await stopSignIn();
-        if (token !== generation) return state;
-        return setState({ kind: "failed", reason: "failed" });
+        if (settled?.kind === "signed-in") options.onClientsChanged();
+        return setState(settled ?? { kind: "failed", reason: "failed" });
       }
       return setState({ kind: "awaiting-sign-in", notYet: true });
     },

@@ -4,6 +4,7 @@ import type { CheckRefusalCause, RunCall } from "./askedChecks";
 
 export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "signed-out": "signed-out",
+  "git-bash": "git-bash",
   "plan-limit": "plan-limit",
   billing: "billing",
   "org-plan-off": "org-plan-off",
@@ -80,6 +81,7 @@ export function haltOf(call: RunCall): "beyond-reach" | "disk-full" | null {
 export function toCheckProblem(problem: NoteTurnProblem | null | undefined): OwnAiCheckProblem {
   switch (problem) {
     case "signed-out":
+    case "git-bash":
     case "plan-limit":
     case "billing":
     case "org-plan-off":

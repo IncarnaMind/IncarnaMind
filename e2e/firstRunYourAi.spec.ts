@@ -767,6 +767,29 @@ for (const language of LANGUAGES) {
     await expect(offer).toHaveAttribute("data-state", "awaiting-sign-in", { timeout: 30_000 });
     expect(installer.installCalls).toBe(2);
   });
+
+  // protects=on first run when Git for Windows is missing, Claude Code's row names Git for Windows with its download link and Try again; fails_when=the link is missing or generic failure words appear
+  test(`none found, missing Git for Windows shows link and Try again (${language})`, async () => {
+    test.setTimeout(180_000);
+    installer = await startInstallerStandIn({ install: "fail-git-bash", signIn: "hold" });
+    const window = await launch([], language, { installer });
+    await setWindowSize(running(), window, 1024, 700);
+    const ai = await yourAi(window);
+    const offer = ai.getByTestId("setup-install-row");
+    await offer.getByTestId("setup-install-claude-code").click();
+    await expect(offer).toHaveAttribute("data-state", "failed", { timeout: 30_000 });
+    await expect(offer.getByTestId("setup-install-line")).toHaveText(
+      say(language, "agents.install.failed.gitBash"),
+    );
+    await expect(offer.getByTestId("setup-install-git-windows")).toHaveAttribute(
+      "href",
+      "https://git-scm.com/downloads/win",
+    );
+    installer.behavior.install = "succeed";
+    await pointAndClick(window, offer.getByTestId("setup-install-retry"));
+    await expect(offer).toHaveAttribute("data-state", "awaiting-sign-in", { timeout: 30_000 });
+    expect(installer.installCalls).toBe(2);
+  });
 }
 
 // protects=a Cancelled install and a connect that fails after the sign-in each leave words and one button on Claude Code's row, never "Installing…" for ever, and back on the step the connected Claude app no longer says Connect installs anything; fails_when=the row stays "Installing…" with no button, the failure is a toast only with no retry, or the connected row still says it also installs Claude Code

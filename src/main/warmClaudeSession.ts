@@ -37,6 +37,7 @@ import {
   tookHook,
 } from "./claudeCode";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
+import { warmClaudeFingerprint, withClaudeGitBash } from "./claudeCodeGitBash";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { claudeWriter, traceProgram } from "./requestProgramTrace";
 import { onHardStop } from "./stopGrace";
@@ -136,15 +137,6 @@ export function createWarmClaudePool(
     timer.unref?.();
     entry.idleTimer = timer;
   };
-
-  const fingerprintOf = (request: WarmClaudeTurnRequest) =>
-    [
-      request.command ?? "claude",
-      request.cwd,
-      request.session?.id ?? "",
-      request.model ?? "",
-      request.leaseKey,
-    ].join("\u0000");
 
   const startColdEntry = async (
     request: WarmClaudeTurnRequest,
@@ -453,309 +445,317 @@ export function createWarmClaudePool(
     }
 
     try {
-      const result = await entry.proc.runTurn<Record<string, unknown>>({
-        signal: AbortSignal.any([hardStop.signal, unanswered.signal, settled.signal]),
-        kept: request.kept,
-        lineMaxBytes: request.partial ? MAX_LINE_BYTES : request.kept.max,
-        ...(program && { unreadable: program.unreadable }),
-        counted: keptOfClaudeCode,
-        startsRequest: (msg) =>
-          msg.type === "user" &&
-          msg.isReplay === true &&
-          object(msg.origin).kind !== "task-notification" &&
-          promptTaken &&
-          claimBytesReset(untaken[0]),
-        ...(request.stallMs !== undefined && { stallMs: request.stallMs }),
-        ...(request.progressed && { progressed: request.progressed }),
-        busy: () => background.running() || (request.busy?.() ?? false),
-        begin(stdin) {
-          input = stdin;
-          if (isWarmReuse) {
-            request.alive?.();
-            if (own.modes?.start !== undefined && own.modes.start !== entry.confirmedMode) {
-              prompted = false;
-              const id = `mode-${++entry.nextRequestId}`;
-              pendingReuseModeId = id;
-              modesAsked.set(id, own.modes.start);
+      const result = await withClaudeGitBash(
+        entry.proc.child,
+        request.signal,
+        program?.unreadable,
+        (unreadable) =>
+          entry.proc.runTurn<Record<string, unknown>>({
+            signal: AbortSignal.any([hardStop.signal, unanswered.signal, settled.signal]),
+            kept: request.kept,
+            lineMaxBytes: request.partial ? MAX_LINE_BYTES : request.kept.max,
+            unreadable,
+            counted: keptOfClaudeCode,
+            startsRequest: (msg) =>
+              msg.type === "user" &&
+              msg.isReplay === true &&
+              object(msg.origin).kind !== "task-notification" &&
+              promptTaken &&
+              claimBytesReset(untaken[0]),
+            ...(request.stallMs !== undefined && { stallMs: request.stallMs }),
+            ...(request.progressed && { progressed: request.progressed }),
+            busy: () => background.running() || (request.busy?.() ?? false),
+            begin(stdin) {
+              input = stdin;
+              if (isWarmReuse) {
+                request.alive?.();
+                if (own.modes?.start !== undefined && own.modes.start !== entry.confirmedMode) {
+                  prompted = false;
+                  const id = `mode-${++entry.nextRequestId}`;
+                  pendingReuseModeId = id;
+                  modesAsked.set(id, own.modes.start);
+                  writeLine(stdin, {
+                    type: "control_request",
+                    request_id: id,
+                    request: { subtype: "set_permission_mode", mode: own.modes.start },
+                  });
+                  own.meanwhile?.(send);
+                  return;
+                }
+                finishWarmReuseStart(stdin);
+                own.meanwhile?.(send);
+                return;
+              }
+              // Pipeline initialize + get_settings together on cold start; prompt still waits until
+              // both succeed and `hooks_applied` / `hook_on_failure_supported` are verified.
               writeLine(stdin, {
                 type: "control_request",
-                request_id: id,
-                request: { subtype: "set_permission_mode", mode: own.modes.start },
+                request_id: "models",
+                request: { subtype: "initialize", hooks: STEERING_HOOKS },
+              });
+              writeLine(stdin, {
+                type: "control_request",
+                request_id: "own-settings",
+                request: { subtype: "get_settings" },
               });
               own.meanwhile?.(send);
-              return;
-            }
-            finishWarmReuseStart(stdin);
-            own.meanwhile?.(send);
-            return;
-          }
-          // Pipeline initialize + get_settings together on cold start; prompt still waits until
-          // both succeed and `hooks_applied` / `hook_on_failure_supported` are verified.
-          writeLine(stdin, {
-            type: "control_request",
-            request_id: "models",
-            request: { subtype: "initialize", hooks: STEERING_HOOKS },
-          });
-          writeLine(stdin, {
-            type: "control_request",
-            request_id: "own-settings",
-            request: { subtype: "get_settings" },
-          });
-          own.meanwhile?.(send);
-        },
-        onMessage(msg, stdin) {
-          request.alive?.();
-          program?.receive(
-            msg,
-            msg.type === "user" &&
-              msg.isReplay === true &&
-              promptTaken &&
-              object(msg.origin).kind !== "task-notification"
-              ? untaken[0]
-              : undefined,
-          );
-          if (msg.type === "control_response") {
-            const control = object(msg.response);
-            if (
-              gracefullyStopping &&
-              interruptRequestId !== null &&
-              control.request_id === interruptRequestId
-            ) {
-              const resp = object(control.response);
-              const stillQueued = Array.isArray(resp.still_queued) ? resp.still_queued : null;
-              const cancelledQueued = Array.isArray(resp.cancelled) ? resp.cancelled : null;
-              const hasStillQueued = stillQueued !== null && stillQueued.length > 0;
-              const queueUnconfirmed =
-                untakenCountOnStop > 0 && (stillQueued === null || cancelledQueued === null);
-              const cancelledCount = cancelledQueued?.length ?? 0;
-              const expected = promptsWritten - cancelledCount;
-              if (
-                control.subtype !== "success" ||
-                hasStillQueued ||
-                queueUnconfirmed ||
-                cancelledCount > untaken.length ||
-                expected < 0 ||
-                promptResultsReceived > expected
-              ) {
-                reusable = false;
-                clearStopGrace();
-                hardStop.abort(abortReason());
-                return undefined;
-              }
-              if (cancelledCount > 0) untaken.splice(untaken.length - cancelledCount);
-              interruptConfirmed = true;
-              expectedPromptResults = expected;
-              return finishGracefulStop();
-            }
-            if (control.request_id === "models" && !initDone) {
-              const answer = tookHook(control);
-              entry.supportsCancelQueued =
-                Array.isArray(answer.capabilities) &&
-                answer.capabilities.includes(INTERRUPT_CANCEL_QUEUED_CAPABILITY);
-              if (
-                typeof answer.current_permission_mode === "string" &&
-                answer.current_permission_mode !== ""
-              ) {
-                recordConfirmedMode(answer.current_permission_mode);
-              }
-              request.onModels?.(answer);
-              request.signal.throwIfAborted();
-              initDone = true;
-              launchPromptIfReady(stdin);
-              return undefined;
-            }
-            if (control.request_id === "own-settings" && !settingsDone) {
-              const effective = object(object(control.response).effective);
-              showThinkingSummaries =
-                control.subtype === "success" && effective.showThinkingSummaries !== false;
-              settingsDone = true;
-              launchPromptIfReady(stdin);
-              return undefined;
-            }
-            const reqId = typeof control.request_id === "string" ? control.request_id : "";
-            const asked = reqId !== "" ? modesAsked.get(reqId) : undefined;
-            if (asked !== undefined) {
-              modesAsked.delete(reqId);
-              if (control.subtype === "success") {
-                recordConfirmedMode(asked);
-              } else if (control.subtype === "error") {
-                const said = typeof control.error === "string" ? control.error : "";
-                own.modes?.refused(
-                  asked,
-                  MODE_REFUSALS.find((code) => said.includes(code)) ?? "other",
-                );
-              }
-              if (pendingReuseModeId === reqId) {
-                pendingReuseModeId = null;
-                finishWarmReuseStart(stdin);
-              }
-            }
-            return undefined;
-          }
-          if (msg.type === "user" && msg.isReplay === true) {
-            if (object(msg.origin).kind === "task-notification") {
-              background.taken(object(msg.origin));
-              return undefined;
-            }
-            if (!promptTaken) promptTaken = true;
-            else {
-              const id = untaken.shift();
-              if (id === undefined) return undefined;
-              if (kept !== null) {
-                own.answered?.(kept, id);
-                kept = null;
-                replied = [];
-                last = null;
-                waitedBackground = false;
-                repliedAfterBackground = false;
-                clearTimeout(settling);
-                settling = undefined;
-              }
-              own.taken?.(id);
-              return finishGracefulStop();
-            }
-            return undefined;
-          }
-          if (msg.type === "control_request") {
-            const id = typeof msg.request_id === "string" ? msg.request_id : "";
-            const ctrlReq = object(msg.request);
-            if (ctrlReq.subtype === "hook_callback" && ctrlReq.callback_id === STEERING_HOOK) {
-              writeLine(stdin, {
-                type: "control_response",
-                response: {
-                  subtype: "success",
-                  request_id: id,
-                  response: steeringAnswer(object(ctrlReq.input), own.places()),
-                },
-              });
-            } else if (ctrlReq.subtype === "can_use_tool" && id !== "") {
-              if (gracefullyStopping) {
-                writeLine(stdin, {
-                  type: "control_response",
-                  response: {
-                    subtype: "success",
-                    request_id: id,
-                    response: { behavior: "deny", message: "The request was stopped." },
-                  },
-                });
-                return undefined;
-              }
-              own.asked(id, ctrlReq, (answer) =>
-                writeLine(stdin, {
-                  type: "control_response",
-                  response: { subtype: "success", request_id: id, response: answer },
-                }),
+            },
+            onMessage(msg, stdin) {
+              request.alive?.();
+              program?.receive(
+                msg,
+                msg.type === "user" &&
+                  msg.isReplay === true &&
+                  promptTaken &&
+                  object(msg.origin).kind !== "task-notification"
+                  ? untaken[0]
+                  : undefined,
               );
-            } else {
-              writeLine(stdin, {
-                type: "control_response",
-                response: {
-                  subtype: "error",
-                  request_id: id,
-                  error: "IncarnaMind doesn't answer this.",
-                },
-              });
-            }
-            return undefined;
-          }
-          if (msg.type === "control_cancel_request") {
-            if (typeof msg.request_id === "string") own.withdrawn(msg.request_id);
-            return undefined;
-          }
-          background.hear(msg);
-          if (msg.type === "system" && msg.subtype === "init") {
-            entry.initMessage = msg;
-            if (typeof msg.permissionMode === "string" && msg.permissionMode !== "") {
-              recordConfirmedMode(msg.permissionMode);
-            }
-            last = null;
-            clearTimeout(settling);
-            settling = undefined;
-          } else if (msg.type === "system") {
-            if (
-              (msg.subtype === "status" || msg.subtype === "compact_boundary") &&
-              typeof msg.permissionMode === "string" &&
-              msg.permissionMode !== ""
-            ) {
-              recordConfirmedMode(msg.permissionMode);
-            }
-            settleLater();
-          } else if (msg.type !== "result") {
-            clearTimeout(settling);
-            settling = undefined;
-          }
-          if (msg.type === "result") {
-            const origin = object(msg.origin);
-            const isTaskNotification = origin.kind === "task-notification";
-            if (!isTaskNotification) promptResultsReceived += 1;
-            if (gracefullyStopping) {
-              if (isTaskNotification) return undefined;
-              lastStopResult = msg;
-              if (!interruptConfirmed || expectedPromptResults === null) return undefined;
-              if (promptResultsReceived > expectedPromptResults) {
-                reusable = false;
-                clearStopGrace();
-                hardStop.abort(abortReason());
-                return undefined;
-              }
-              return finishGracefulStop();
-            }
-            if (!promptTaken && isTaskNotification) return undefined;
-            if (!promptTaken) {
-              reusable = false;
-              return msg;
-            }
-            background.answered(origin);
-            const failed = msg.subtype !== "success" || msg.is_error === true;
-            const words = !failed && typeof msg.result === "string" ? msg.result.trim() : "";
-            if (waitedBackground && !background.running() && words !== "") {
-              repliedAfterBackground = true;
-            }
-            const replies = [...replied, words].filter(Boolean);
-            const whole =
-              failed && kept !== null ? { ...kept, failedAfter: true } : joinedResult(msg, replies);
-            if (untaken.length > 0) {
-              const nextId = untaken[0];
-              if (origin.kind !== "task-notification") {
-                if (nextId !== undefined && !answeredAhead.has(nextId)) {
-                  answeredAhead.add(nextId);
-                  replied = [];
-                  kept = null;
-                  waitedBackground = false;
-                  repliedAfterBackground = false;
-                  own.answered?.(whole, nextId);
-                  if (claimBytesReset(nextId)) request.kept.reset();
+              if (msg.type === "control_response") {
+                const control = object(msg.response);
+                if (
+                  gracefullyStopping &&
+                  interruptRequestId !== null &&
+                  control.request_id === interruptRequestId
+                ) {
+                  const resp = object(control.response);
+                  const stillQueued = Array.isArray(resp.still_queued) ? resp.still_queued : null;
+                  const cancelledQueued = Array.isArray(resp.cancelled) ? resp.cancelled : null;
+                  const hasStillQueued = stillQueued !== null && stillQueued.length > 0;
+                  const queueUnconfirmed =
+                    untakenCountOnStop > 0 && (stillQueued === null || cancelledQueued === null);
+                  const cancelledCount = cancelledQueued?.length ?? 0;
+                  const expected = promptsWritten - cancelledCount;
+                  if (
+                    control.subtype !== "success" ||
+                    hasStillQueued ||
+                    queueUnconfirmed ||
+                    cancelledCount > untaken.length ||
+                    expected < 0 ||
+                    promptResultsReceived > expected
+                  ) {
+                    reusable = false;
+                    clearStopGrace();
+                    hardStop.abort(abortReason());
+                    return undefined;
+                  }
+                  if (cancelledCount > 0) untaken.splice(untaken.length - cancelledCount);
+                  interruptConfirmed = true;
+                  expectedPromptResults = expected;
+                  return finishGracefulStop();
+                }
+                if (control.request_id === "models" && !initDone) {
+                  const answer = tookHook(control);
+                  entry.supportsCancelQueued =
+                    Array.isArray(answer.capabilities) &&
+                    answer.capabilities.includes(INTERRUPT_CANCEL_QUEUED_CAPABILITY);
+                  if (
+                    typeof answer.current_permission_mode === "string" &&
+                    answer.current_permission_mode !== ""
+                  ) {
+                    recordConfirmedMode(answer.current_permission_mode);
+                  }
+                  request.onModels?.(answer);
+                  request.signal.throwIfAborted();
+                  initDone = true;
+                  launchPromptIfReady(stdin);
+                  return undefined;
+                }
+                if (control.request_id === "own-settings" && !settingsDone) {
+                  const effective = object(object(control.response).effective);
+                  showThinkingSummaries =
+                    control.subtype === "success" && effective.showThinkingSummaries !== false;
+                  settingsDone = true;
+                  launchPromptIfReady(stdin);
+                  return undefined;
+                }
+                const reqId = typeof control.request_id === "string" ? control.request_id : "";
+                const asked = reqId !== "" ? modesAsked.get(reqId) : undefined;
+                if (asked !== undefined) {
+                  modesAsked.delete(reqId);
+                  if (control.subtype === "success") {
+                    recordConfirmedMode(asked);
+                  } else if (control.subtype === "error") {
+                    const said = typeof control.error === "string" ? control.error : "";
+                    own.modes?.refused(
+                      asked,
+                      MODE_REFUSALS.find((code) => said.includes(code)) ?? "other",
+                    );
+                  }
+                  if (pendingReuseModeId === reqId) {
+                    pendingReuseModeId = null;
+                    finishWarmReuseStart(stdin);
+                  }
                 }
                 return undefined;
               }
-              if (kept !== null) {
+              if (msg.type === "user" && msg.isReplay === true) {
+                if (object(msg.origin).kind === "task-notification") {
+                  background.taken(object(msg.origin));
+                  return undefined;
+                }
+                if (!promptTaken) promptTaken = true;
+                else {
+                  const id = untaken.shift();
+                  if (id === undefined) return undefined;
+                  if (kept !== null) {
+                    own.answered?.(kept, id);
+                    kept = null;
+                    replied = [];
+                    last = null;
+                    waitedBackground = false;
+                    repliedAfterBackground = false;
+                    clearTimeout(settling);
+                    settling = undefined;
+                  }
+                  own.taken?.(id);
+                  return finishGracefulStop();
+                }
+                return undefined;
+              }
+              if (msg.type === "control_request") {
+                const id = typeof msg.request_id === "string" ? msg.request_id : "";
+                const ctrlReq = object(msg.request);
+                if (ctrlReq.subtype === "hook_callback" && ctrlReq.callback_id === STEERING_HOOK) {
+                  writeLine(stdin, {
+                    type: "control_response",
+                    response: {
+                      subtype: "success",
+                      request_id: id,
+                      response: steeringAnswer(object(ctrlReq.input), own.places()),
+                    },
+                  });
+                } else if (ctrlReq.subtype === "can_use_tool" && id !== "") {
+                  if (gracefullyStopping) {
+                    writeLine(stdin, {
+                      type: "control_response",
+                      response: {
+                        subtype: "success",
+                        request_id: id,
+                        response: { behavior: "deny", message: "The request was stopped." },
+                      },
+                    });
+                    return undefined;
+                  }
+                  own.asked(id, ctrlReq, (answer) =>
+                    writeLine(stdin, {
+                      type: "control_response",
+                      response: { subtype: "success", request_id: id, response: answer },
+                    }),
+                  );
+                } else {
+                  writeLine(stdin, {
+                    type: "control_response",
+                    response: {
+                      subtype: "error",
+                      request_id: id,
+                      error: "IncarnaMind doesn't answer this.",
+                    },
+                  });
+                }
+                return undefined;
+              }
+              if (msg.type === "control_cancel_request") {
+                if (typeof msg.request_id === "string") own.withdrawn(msg.request_id);
+                return undefined;
+              }
+              background.hear(msg);
+              if (msg.type === "system" && msg.subtype === "init") {
+                entry.initMessage = msg;
+                if (typeof msg.permissionMode === "string" && msg.permissionMode !== "") {
+                  recordConfirmedMode(msg.permissionMode);
+                }
+                last = null;
+                clearTimeout(settling);
+                settling = undefined;
+              } else if (msg.type === "system") {
+                if (
+                  (msg.subtype === "status" || msg.subtype === "compact_boundary") &&
+                  typeof msg.permissionMode === "string" &&
+                  msg.permissionMode !== ""
+                ) {
+                  recordConfirmedMode(msg.permissionMode);
+                }
+                settleLater();
+              } else if (msg.type !== "result") {
+                clearTimeout(settling);
+                settling = undefined;
+              }
+              if (msg.type === "result") {
+                const origin = object(msg.origin);
+                const isTaskNotification = origin.kind === "task-notification";
+                if (!isTaskNotification) promptResultsReceived += 1;
+                if (gracefullyStopping) {
+                  if (isTaskNotification) return undefined;
+                  lastStopResult = msg;
+                  if (!interruptConfirmed || expectedPromptResults === null) return undefined;
+                  if (promptResultsReceived > expectedPromptResults) {
+                    reusable = false;
+                    clearStopGrace();
+                    hardStop.abort(abortReason());
+                    return undefined;
+                  }
+                  return finishGracefulStop();
+                }
+                if (!promptTaken && isTaskNotification) return undefined;
+                if (!promptTaken) {
+                  reusable = false;
+                  return msg;
+                }
+                background.answered(origin);
+                const failed = msg.subtype !== "success" || msg.is_error === true;
+                const words = !failed && typeof msg.result === "string" ? msg.result.trim() : "";
+                if (waitedBackground && !background.running() && words !== "") {
+                  repliedAfterBackground = true;
+                }
+                const replies = [...replied, words].filter(Boolean);
+                const whole =
+                  failed && kept !== null
+                    ? { ...kept, failedAfter: true }
+                    : joinedResult(msg, replies);
+                if (untaken.length > 0) {
+                  const nextId = untaken[0];
+                  if (origin.kind !== "task-notification") {
+                    if (nextId !== undefined && !answeredAhead.has(nextId)) {
+                      answeredAhead.add(nextId);
+                      replied = [];
+                      kept = null;
+                      waitedBackground = false;
+                      repliedAfterBackground = false;
+                      own.answered?.(whole, nextId);
+                      if (claimBytesReset(nextId)) request.kept.reset();
+                    }
+                    return undefined;
+                  }
+                  if (kept !== null) {
+                    if (words !== "") replied.push(words);
+                    last = whole;
+                    kept = whole;
+                  }
+                  return undefined;
+                }
+                if (!background.goesOn()) {
+                  if (failed || waitedBackground) reusable = false;
+                  return waitedBackground && !repliedAfterBackground
+                    ? { ...whole, backgroundNoReply: true }
+                    : whole;
+                }
+                waitedBackground = true;
                 if (words !== "") replied.push(words);
                 last = whole;
                 kept = whole;
+                clearTimeout(settling);
+                settling = undefined;
+                settleLater();
+                if (background.running()) own.readOn?.(whole);
+                return undefined;
               }
+              if (gracefullyStopping) return undefined;
+              request.onMessage?.(msg);
               return undefined;
-            }
-            if (!background.goesOn()) {
-              if (failed || waitedBackground) reusable = false;
-              return waitedBackground && !repliedAfterBackground
-                ? { ...whole, backgroundNoReply: true }
-                : whole;
-            }
-            waitedBackground = true;
-            if (words !== "") replied.push(words);
-            last = whole;
-            kept = whole;
-            clearTimeout(settling);
-            settling = undefined;
-            settleLater();
-            if (background.running()) own.readOn?.(whole);
-            return undefined;
-          }
-          if (gracefullyStopping) return undefined;
-          request.onMessage?.(msg);
-          return undefined;
-        },
-      });
+            },
+          }),
+      );
       if (gracefullyStopped) {
         if (
           reusable &&
@@ -824,7 +824,7 @@ export function createWarmClaudePool(
 
   return {
     async run(request) {
-      const fingerprint = fingerprintOf(request);
+      const fingerprint = warmClaudeFingerprint(request);
       const existing = sessions.get(request.conversationKey);
       if (existing) {
         const wantsDefault = request.own.modes?.start === undefined;

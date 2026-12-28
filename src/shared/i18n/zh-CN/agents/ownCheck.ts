@@ -31,6 +31,7 @@ export const messages = {
   "agents.ownCheck.problem.evidence-unkept.one":
     "IncarnaMind 未能保留 1 句的依据。其余标记保持不变。",
   "agents.ownCheck.problem.failed": "{agent} 未完成就停止了。再试一次。",
+  "agents.ownCheck.problem.git-bash": "Claude Code 需要先安装 Git for Windows。安装后再试一次。",
   "agents.ownCheck.problem.isolation":
     "你所在组织设置的钩子或插件让 {agent} 无法在这里运行。改为在 {agent} 中提问。",
   "agents.ownCheck.problem.isolation.sealed":

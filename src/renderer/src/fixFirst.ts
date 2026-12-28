@@ -1,3 +1,4 @@
+import { GIT_FOR_WINDOWS_URL } from "../../shared/claudeCodeGitBash";
 import { useT } from "./i18n";
 import { useAppStore } from "./store";
 import { type ClaudeCodeFix, claudeCodeNeed, useClaudeCodeFix } from "./useClaudeCodeFix";
@@ -17,6 +18,16 @@ export function useFixFirst(
         label: t("agents.ownCheck.openSettings"),
         testId: `${testId}-open-settings`,
         onClick: () => useAppStore.getState().openSettings("ai"),
+      },
+      words: null,
+    };
+  }
+  if (problem === "git-bash") {
+    return {
+      before: {
+        label: t("agents.install.failed.gitBashLink"),
+        testId: `${testId}-git-windows`,
+        onClick: () => window.open(GIT_FOR_WINDOWS_URL, "_blank", "noreferrer"),
       },
       words: null,
     };

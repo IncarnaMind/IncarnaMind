@@ -1751,11 +1751,13 @@ export type OwnAiStatus =
   | { kind: "unknown" }
   | { kind: "settings-invalid" }
   | { kind: "settings-unreadable" }
+  | { kind: "git-bash" }
   | { kind: "unsupported" };
 
 /** Why a run of the User's own AI ended before it finished. */
 export type OwnAiFailure =
   | "signed-out"
+  | "git-bash"
   | "plan-limit"
   | "billing"
   | "timeout"

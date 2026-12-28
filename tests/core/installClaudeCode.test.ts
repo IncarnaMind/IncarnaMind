@@ -524,4 +524,53 @@ describe("Claude Code one-press installation through CoreApi (#3638)", () => {
       await rm(home, { recursive: true, force: true });
     }
   });
+
+  it("surfaces git-bash failures from install, sign-in, and checkAuth and recovers on retry", async () => {
+    const data = await createTempDataFolder();
+    const standIn = createStandIn();
+    const core = startCore(data, {
+      claudeCodeInstaller: standIn.installer,
+      agents: { offered: true },
+    });
+    try {
+      standIn.installGate = deferred<ClaudeCodeAdapterInstallResult>();
+      await core.installClaudeCode();
+      standIn.installGate.resolve({ kind: "failed", reason: "git-bash" });
+      standIn.installGate = null;
+      await new Promise((r) => setTimeout(r, 30));
+      expect(await core.getClaudeCodeInstallState()).toEqual({
+        kind: "failed",
+        reason: "git-bash",
+      });
+
+      // Install succeeds, then sign-in reports git-bash.
+      standIn.installGate = deferred<ClaudeCodeAdapterInstallResult>();
+      standIn.signInGate = deferred<ClaudeCodeSignInResult>();
+      await core.installClaudeCode();
+      standIn.installGate.resolve({
+        kind: "installed",
+        binaryPath: "/tmp/fake-home/.local/bin/claude",
+      });
+      standIn.installGate = null;
+      await new Promise((r) => setTimeout(r, 30));
+      standIn.signInGate.resolve({ kind: "git-bash" });
+      standIn.signInGate = null;
+      await new Promise((r) => setTimeout(r, 30));
+      expect(await core.getClaudeCodeInstallState()).toEqual({
+        kind: "failed",
+        reason: "git-bash",
+      });
+
+      // checkAuth reports git-bash until Git for Windows is installed, then retry signs in.
+      standIn.binary = "/tmp/fake-home/.local/bin/claude";
+      standIn.auth = { kind: "git-bash" };
+      expect(await core.checkClaudeCodeAuth()).toEqual({ kind: "failed", reason: "git-bash" });
+
+      standIn.auth = { kind: "signed-in" };
+      expect(await core.installClaudeCode()).toEqual({ kind: "signed-in" });
+    } finally {
+      await core.close();
+      await rm(data, { recursive: true, force: true });
+    }
+  });
 });

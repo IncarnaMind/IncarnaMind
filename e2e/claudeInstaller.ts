@@ -10,9 +10,9 @@ export interface StandInBehavior {
   binary: string | null;
   /** The copy found is one Anthropic's installer put there. */
   updatable: boolean;
-  install: "succeed" | "fail-network" | "hold";
-  signIn: "hold" | "signed-in" | "no-plan";
-  auth: "signed-out" | "signed-in" | "no-plan" | "missing";
+  install: "succeed" | "fail-network" | "fail-git-bash" | "hold";
+  signIn: "hold" | "signed-in" | "no-plan" | "git-bash";
+  auth: "signed-out" | "signed-in" | "no-plan" | "git-bash" | "missing";
 }
 
 export interface InstallerStandIn {
@@ -81,6 +81,10 @@ export async function startInstallerStandIn(
         res.end(JSON.stringify({ kind: "failed", reason: "network" }));
         return;
       }
+      if (behavior.install === "fail-git-bash") {
+        res.end(JSON.stringify({ kind: "failed", reason: "git-bash" }));
+        return;
+      }
       behavior.binary = "/tmp/fake-claude";
       res.end(
         JSON.stringify({ kind: "installed", stage: "installing", binaryPath: behavior.binary }),
@@ -95,6 +99,10 @@ export async function startInstallerStandIn(
       }
       if (behavior.signIn === "no-plan") {
         res.end(JSON.stringify({ kind: "no-plan" }));
+        return;
+      }
+      if (behavior.signIn === "git-bash") {
+        res.end(JSON.stringify({ kind: "git-bash" }));
         return;
       }
       const closeSignIn = () => {
