@@ -1186,10 +1186,15 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
 
   // protects=at fractional zoom (125%, 150%) where integer scrollHeight/clientHeight and physical-pixel-clamped scrollTop leave up to 1 + 1/dpr px of rounding gap at the real bottom, OwnAsk clears data-more-below and unlocks Allow once instead of stranding the User at the end; fails_when=a 1.8 px subpixel gap at 125% zoom still reports data-more-below or holds back Allow once, or a real 4 px gap unlocks early
   test("clears data-more-below and unlocks Allow once at a 125% fractional-height scroll end", async () => {
-    expect(scrollEndSlack(1.25)).toBeGreaterThanOrEqual(2);
-    expect(scrollEndSlack(1.25)).toBeLessThan(3);
+    expect(scrollEndSlack(1)).toBe(1);
+    expect(scrollEndSlack(2)).toBe(1);
+    expect(scrollEndSlack(1.25)).toBeCloseTo(1.85, 5);
+    expect(scrollEndSlack(1.5)).toBeCloseTo(1.7167, 3);
 
     const origDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
+    expect(hasMoreBelow({ scrollHeight: 400, clientHeight: 58, scrollTop: 340 })).toBe(true);
+    expect(hasMoreBelow({ scrollHeight: 400, clientHeight: 58, scrollTop: 341 })).toBe(false);
     Object.defineProperty(window, "devicePixelRatio", { value: 1.25, configurable: true });
     vi.useFakeTimers();
     try {

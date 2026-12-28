@@ -14,7 +14,8 @@ export function scrollEndSlack(
   dpr = typeof window !== "undefined" ? window.devicePixelRatio : 1,
 ): number {
   const scale = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-  return Math.max(2, 1.5 + 1 / scale);
+  if (Number.isInteger(scale)) return 1;
+  return 1 + 1 / scale + 0.05;
 }
 
 export function overflowsVertically(

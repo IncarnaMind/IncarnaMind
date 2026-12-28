@@ -1234,6 +1234,7 @@ function useFit(
       ) {
         userScrolledBody.current = true;
       }
+      if (event.target === box.current) shownPinnedToEnd.current = false;
       updateEdgeAndSeen.current();
     };
     const ends = ["wheel", "pointerdown", "touchstart", "keydown", "resize"] as const;
@@ -1297,7 +1298,7 @@ function useFit(
       scroller.style.removeProperty("--own-ask-limit");
       scroller.closest<HTMLElement>(".note-ask-box")?.style.removeProperty("--own-ask-fade");
     };
-  }, [card, body]);
+  }, [card, body, box]);
   // Whole in view where it fits; else from its top, so what it would do is passed before its answers.
   // In app-chosen states (landing, Details toggle, zoom/resize settling), `.own-ask-body` snaps to
   // `fit.landingScroll` so neither top nor bottom leaves a sub-half-line cut (#3942).
