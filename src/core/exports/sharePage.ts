@@ -24,8 +24,8 @@ import { checkedHtml, escapeHtml, renderPrintHtml, sourceHtml, webLink } from ".
 import { cardHtml, MARKS, withDate } from "./shareCards";
 
 const HOW_CHECKS_WORK: Readonly<Record<Language, string>> = {
-  en: "https://github.com/IncarnaMind/IncarnaMind#what-you-can-do",
-  "zh-CN": "https://github.com/IncarnaMind/IncarnaMind/blob/main/README.zh-CN.md#你能用它做什么",
+  en: "https://github.com/IncarnaMind/IncarnaMind/blob/main/docs/how-the-check-works.md",
+  "zh-CN": "https://github.com/IncarnaMind/IncarnaMind/blob/main/docs/how-the-check-works.zh-CN.md",
 };
 
 const SHARE_STYLES = `

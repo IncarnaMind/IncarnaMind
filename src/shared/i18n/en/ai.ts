@@ -60,7 +60,7 @@ export const messages = {
   "ai.jobs.title": "What each job uses",
   "ai.jobs.transcription": "Meeting transcription",
   "ai.jobs.transcription.cloud": "Your keys · gets the meeting’s audio while you record",
-  "ai.jobs.transcription.line": "Live, and for imported recordings",
+  "ai.jobs.transcription.line": "Live, for meetings and voice memos",
   "ai.limits.read": "What each service may read",
   "ai.limits.read.localMode": "Nothing goes to a cloud service now",
   "ai.limits.read.none": "No service allowed yet",

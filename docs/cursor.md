@@ -37,7 +37,7 @@ Use **Settings → AI → Disconnect** in IncarnaMind. It revokes the key at onc
 
 If a call fails, see [If something goes wrong](agents.md#if-something-goes-wrong).
 
-[Cursor's MCP guide](https://prod.cursor.com/docs/mcp) and [CLI MCP commands](https://prod.cursor.com/docs/cli/mcp) describe the client configuration.
+[Cursor's MCP guide](https://cursor.com/docs/mcp) and [CLI MCP commands](https://cursor.com/docs/cli/mcp) describe the client configuration.
 
 ## 简体中文
 

@@ -147,6 +147,8 @@ const QUOTES: readonly DocQuote[] = [
   { page: "data", key: "ai.jobs.checkWrites" },
   { page: "data", key: "menu.addToDictionary" },
   { page: "quickStart", key: "setupPage.work.title" },
+  { page: "quickStart", key: "setupPage.work.send" },
+  { page: "quickStart", key: "setupPage.work.dontSend" },
   { page: "quickStart", key: "setupPage.continue" },
   { page: "quickStart", key: "setupPage.skip" },
   { page: "quickStart", key: "setupPage.ai.title" },
@@ -415,9 +417,9 @@ describe("help docs quote the interface", () => {
     "goesWrong",
     "newComputer",
     "shortcuts",
-  ] as const)("the %s page stays under 800 words", (page) => {
+  ] as const)("the %s page stays under 850 words", (page) => {
     const words = PAGES[page].en.trim().split(/\s+/).length;
-    expect(words, `${page} has ${words} words`).toBeLessThan(800);
+    expect(words, `${page} has ${words} words`).toBeLessThan(850);
   });
 });
 

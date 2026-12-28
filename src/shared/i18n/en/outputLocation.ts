@@ -1,6 +1,6 @@
 export const messages = {
   "outputLocation.body.tip":
-    "Where exports and files Tasks save go; IncarnaMind writes nowhere else without asking.",
+    "Where exports and saved copies go; IncarnaMind writes nowhere else without asking.",
   "outputLocation.change": "Change…",
   "outputLocation.default": "Default: new files go here.",
   "outputLocation.defaultName": "Documents › IncarnaMind",
