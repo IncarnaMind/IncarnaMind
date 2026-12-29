@@ -98,13 +98,24 @@ export async function pendingRereads(
       if (added > 0) byReason[reason] = added;
     };
 
-    // Any Document already left queued/extracting before exit will be read on startup (`unfinished`).
+    // Any Document already left queued/extracting before exit will be read on startup (`unfinished`),
+    // except rows that the next `countStops` pass will mark `app-stopped` (`stops` reaching 2).
+    const docCols = new Set(
+      (db.prepare("PRAGMA table_info(documents)").all() as { name: string }[]).map(
+        (col) => col.name,
+      ),
+    );
+    const stopsGuard =
+      docCols.has("stops") && docCols.has("opened")
+        ? "AND NOT (stops + (opened = 1 OR status = 'extracting') >= 2)"
+        : "";
     collect(
       "unfinished",
       db
         .prepare(
           `SELECT id FROM documents
            WHERE deleted_at IS NULL AND status IN ('queued', 'extracting')
+             ${stopsGuard}
              AND ${NOT_STOPPED}`,
         )
         .all() as { id: string }[],

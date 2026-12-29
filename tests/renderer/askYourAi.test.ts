@@ -851,17 +851,19 @@ describe("the agents read again as they were (#3943)", () => {
 
       bridge.listAgentsToAsk = async () => [codex];
       bridge.listNoteAgents = async () => [codex];
+      // Clone the payload per bridge listener, as Electron's contextBridge does across worlds.
       await act(async () => {
-        const event: AgentSettings = {
-          enabled: true,
-          paused: null,
-          pairings: [codex],
-          skills: [],
-          skillsOutOfDate: [],
-          awaitingInstall: [],
-          shimsOutOfDate: [],
-        };
-        for (const listener of bridge.changed) listener(event);
+        for (const listener of bridge.changed) {
+          listener({
+            enabled: true,
+            paused: null,
+            pairings: [codex],
+            skills: [],
+            skillsOutOfDate: [],
+            awaitingInstall: [],
+            shimsOutOfDate: [],
+          });
+        }
       });
       await act(async () => undefined);
       expect(seen.a?.map((each) => each.id)).toEqual([codex.id]);

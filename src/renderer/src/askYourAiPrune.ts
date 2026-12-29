@@ -63,21 +63,17 @@ export function trackStandaloneRead(key: string, restart: () => void): () => voi
   };
 }
 
-let lastPrunedEvent: unknown = null;
+const hookListeners = new Set<() => void>();
+let stopHookBridge: (() => void) | null = null;
 
 /**
  * Drops disconnected AIs from cached askable lists and retained missing-program pills immediately
  * on `agents.changed` (preserving hosted candidates while connecting is off), invalidates
  * in-flight reads so failed or stale reads never restore removed AIs, and restarts invalidated
- * standalone reads if no mounted hook refreshes their key. Deduplicated per event so multiple
- * listeners never invalidate reads started by an earlier listener on the same event.
+ * standalone reads if no mounted hook refreshes their key.
  */
 export function pruneOnAgentsChanged(next?: Pick<AgentSettings, "enabled" | "pairings">): void {
-  if (!next || !Array.isArray(next.pairings) || next === lastPrunedEvent) return;
-  lastPrunedEvent = next;
-  queueMicrotask(() => {
-    if (lastPrunedEvent === next) lastPrunedEvent = null;
-  });
+  if (!next || !Array.isArray(next.pairings)) return;
   const liveIds = new Set(next.pairings.map((each) => each.id));
   const askIds = next.enabled ? liveIds : EMPTY_IDS;
   const toRestart: { key: string; seq: number; restart: () => void }[] = [];
@@ -113,11 +109,36 @@ export function pruneOnAgentsChanged(next?: Pick<AgentSettings, "enabled" | "pai
   }
 }
 
+/**
+ * Subscribes a `useReadAgentsToAsk` hook to `agents.changed` through one renderer-side fan-out so
+ * pruning runs once before every mounted hook starts its refresh read, even when Electron's
+ * `contextBridge` clones the event payload for each bridge listener.
+ */
+export function subscribeAgentsChanged(listener: () => void): () => void {
+  hookListeners.add(listener);
+  if (stopHookBridge === null && typeof core.on === "function") {
+    stopHookBridge = core.on("agents.changed", (next) => {
+      pruneOnAgentsChanged(next);
+      for (const each of [...hookListeners]) each();
+    });
+  }
+  return () => {
+    hookListeners.delete(listener);
+    if (hookListeners.size === 0) {
+      stopHookBridge?.();
+      stopHookBridge = null;
+    }
+  };
+}
+
 let subscribedOn: unknown = null;
 
 /** Keeps `useAskable` pruned on `agents.changed` even while no Note input is mounted. */
 export function ensureAgentsChangedPruned(): void {
   if (typeof core.on !== "function" || subscribedOn === core.on) return;
   subscribedOn = core.on;
-  core.on("agents.changed", pruneOnAgentsChanged);
+  core.on("agents.changed", (next) => {
+    if (hookListeners.size > 0) return;
+    pruneOnAgentsChanged(next);
+  });
 }
