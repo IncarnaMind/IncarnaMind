@@ -299,16 +299,18 @@ describe("upgrade WAL inspection and migration workload seeding", () => {
     expect(currentResult.count).toBe(0);
     expect(currentResult.targetProcessingVersion).toBe(PROCESSING_VERSION);
 
-    // Older docx (< CURRENT_SINCE.docx) IS due; a scanned-only PDF at 42 is kept in place (not queued).
+    // Older docx (< CURRENT_SINCE.docx) IS due; a scanned-only PDF at 42 is kept in place (not queued);
+    // a queued Document left behind by an earlier quit is also due.
     const olderDir = makeDocDb([
       { id: "d-old-docx", kind: "docx", status: "ready", version: CURRENT_SINCE.docx - 1 },
+      { id: "d-queued", kind: "pdf", status: "queued", version: CURRENT_SINCE.pdf - 1 },
       { id: "d-kept-scan", kind: "pdf", status: "ready", version: 42, allScanned: true },
       { id: "d-current", kind: "pdf", status: "ready", version: PROCESSING_VERSION },
     ]);
     const olderResult = await pendingRereads(olderDir);
     expect(olderResult.due).toBe(true);
-    expect(olderResult.dueIds).toEqual(["d-old-docx"]);
-    expect(olderResult.byReason).toEqual({ currentSince: 1 });
+    expect(olderResult.dueIds).toEqual(["d-queued", "d-old-docx"]);
+    expect(olderResult.byReason).toEqual({ unfinished: 1, currentSince: 1 });
   });
 
   test("pendingRereads requires startup re-reading when an older Document needs it and stays quiet when current", async () => {

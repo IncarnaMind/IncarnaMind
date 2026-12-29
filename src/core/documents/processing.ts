@@ -141,7 +141,14 @@ import type { PictureProblem } from "./web/pictures";
  * embedded charts and PowerPoint slide comments read; unread chartsheets, uncomputable formula
  * results, non-trivial Word headers and slide footers recorded in `unread_parts`).
  */
-export const PROCESSING_VERSION = 47;
+export {
+  CURRENT_SINCE,
+  HAN_CURRENT_SINCE,
+  MISNAMED_CURRENT_SINCE,
+  PICTURES_CURRENT_SINCE,
+  PROCESSING_VERSION,
+  SCAN_CURRENT_SINCE,
+} from "./processingVersions";
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -236,27 +243,14 @@ export const PROCESSING_VERSION = 47;
  * worked formula values are indexed into `passages_fts` / `passages_own_fts` without changing
  * stored Unit or Passage text.
  */
-export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
-  pdf: 47,
-  text: 34,
-  markdown: 44,
-  docx: 47,
-  pptx: 47,
-  xlsx: 47,
-  csv: 44,
-  image: 22,
-  rtf: 31,
-  html: 44,
-  web: 44,
-  transcript: 7,
-};
+// `CURRENT_SINCE` is re-exported from `./processingVersions`.
 
 /**
  * The oldest version that tells a file plainly of another kind than its name says, and reads a
  * text in any of the encodings it tells (#4032): a file that failed as unreadable before it is
  * read once more, to say which it is.
  */
-export const MISNAMED_CURRENT_SINCE = 34;
+// `MISNAMED_CURRENT_SINCE` is re-exported from `./processingVersions`.
 
 /**
  * For a PDF, the oldest version whose Passages are still what this version
@@ -280,7 +274,7 @@ export const PDF_PASSAGES_CURRENT_SINCE = 21;
  * `record` in ./index), and each start looks through its name and text once
  * to find out.
  */
-export const HAN_CURRENT_SINCE = 6;
+// `HAN_CURRENT_SINCE` is re-exported from `./processingVersions`.
 
 /**
  * The oldest version whose keyword index holds a Document's name as this
@@ -314,14 +308,14 @@ export { KEYWORDS_INDEX_VERSION, OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersi
  * version: the pages read before are read again, except those a Citation
  * quotes, which are kept as they were read (see `ScanJob.keep`).
  */
-export const SCAN_CURRENT_SINCE = 41;
+// `SCAN_CURRENT_SINCE` is re-exported from `./processingVersions`.
 
 /**
  * For a web page saved with its pictures, the oldest version that reads
  * them: one processed by an older version is processed again at startup,
  * when there is a model to read them.
  */
-export const PICTURES_CURRENT_SINCE = 10;
+// `PICTURES_CURRENT_SINCE` is re-exported from `./processingVersions`.
 
 /** How many of a PDF's first pages a DOI or an arXiv id is looked for in (#286). */
 export const REFERENCE_PAGES = 2;

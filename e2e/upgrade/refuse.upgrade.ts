@@ -22,7 +22,7 @@ import {
   SNAPSHOTS,
   UPGRADE_ROOT,
 } from "./layout";
-import { unknownMigrations } from "./pendingWork";
+import { unknownMigrations } from "./migrationState";
 import { restore } from "./restore";
 
 const WORK = join(UPGRADE_ROOT, "work");

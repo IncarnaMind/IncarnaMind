@@ -1,15 +1,9 @@
 /**
- * Version-driven checks of whether an upgrade snapshot has pending schema migrations, Document
- * re-reads, or schema versions beyond an earlier release. Derived purely from the snapshot's
- * SQLite database against the running build's own `migrations` and document-processing version
- * constants — never from release tag names.
+ * Version-driven checks of whether an upgrade snapshot has pending schema migrations or Document
+ * re-reads in this build. Derived purely from the snapshot's SQLite database against the running
+ * build's own `migrations` and `processingVersions` constants — never from release tag names.
  */
 
-import { existsSync } from "node:fs";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import {
   CURRENT_SINCE,
   HAN_CURRENT_SINCE,
@@ -17,105 +11,21 @@ import {
   PICTURES_CURRENT_SINCE,
   PROCESSING_VERSION,
   SCAN_CURRENT_SINCE,
-} from "../../src/core/documents/processing";
-import { migrations } from "../../src/core/storage/migrations";
+} from "../../src/core/documents/processingVersions";
+import { hasTable, withDbCopy } from "./migrationState";
 
-const DATABASE_FILE = "incarnamind.db";
+export {
+  type PendingMigrations,
+  pendingMigrations,
+  type UnknownMigrations,
+  unknownMigrations,
+} from "./migrationState";
+
 const HAS_HAN = "*[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]*";
 const NOT_STOPPED = "failure_reason IS NOT 'app-stopped'";
 const MIN_SCAN_PAGE_TEXT = 200;
 const KEPT_SCAN_MIN = 42;
 const KEPT_SCAN_MAX_EXCLUSIVE = 44;
-
-async function withDbCopy<T>(dataDir: string, use: (db: DatabaseSync) => T): Promise<T> {
-  const scratch = await mkdtemp(join(tmpdir(), "incarnamind-upgrade-pending-"));
-  try {
-    const copied = join(scratch, DATABASE_FILE);
-    for (const suffix of ["", "-wal", "-shm"]) {
-      const source = join(dataDir, `${DATABASE_FILE}${suffix}`);
-      if (existsSync(source)) await copyFile(source, join(scratch, `${DATABASE_FILE}${suffix}`));
-    }
-    const db = new DatabaseSync(copied);
-    try {
-      return use(db);
-    } finally {
-      db.close();
-    }
-  } finally {
-    await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-function hasTable(db: DatabaseSync, name: string): boolean {
-  return (
-    db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
-    undefined
-  );
-}
-
-function readAppliedVersions(db: DatabaseSync): number[] {
-  if (hasTable(db, "schema_migrations")) {
-    const rows = db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as {
-      version: number;
-    }[];
-    return rows.map((row) => Number(row.version));
-  }
-  const legacy = Number(
-    (db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined)
-      ?.user_version ?? 0,
-  );
-  if (legacy <= 0) return [];
-  const applied = migrations.map((m) => m.version).filter((v) => v <= legacy);
-  if (legacy > (migrations.at(-1)?.version ?? 0)) applied.push(legacy);
-  return applied;
-}
-
-export interface PendingMigrations {
-  due: boolean;
-  appliedMax: number;
-  targetMax: number;
-  pending: number[];
-}
-
-/** Whether `dataDir` has any schema migrations in this build that have not been applied yet. */
-export async function pendingMigrations(dataDir: string): Promise<PendingMigrations> {
-  return withDbCopy(dataDir, (db) => {
-    const applied = readAppliedVersions(db);
-    const appliedSet = new Set(applied);
-    const pending = migrations.map((m) => m.version).filter((v) => !appliedSet.has(v));
-    return {
-      due: pending.length > 0,
-      appliedMax: applied.length > 0 ? Math.max(...applied) : 0,
-      targetMax: migrations.at(-1)?.version ?? 0,
-      pending,
-    };
-  });
-}
-
-export interface UnknownMigrations {
-  shouldRefuse: boolean;
-  appliedMax: number;
-  knownMax: number;
-  unknown: number[];
-}
-
-/**
- * Whether this build must refuse `dataDir` because it records schema migrations this build does
- * not know (matching `migrate()` in `src/core/storage/migrate.ts`).
- */
-export async function unknownMigrations(dataDir: string): Promise<UnknownMigrations> {
-  return withDbCopy(dataDir, (db) => {
-    const applied = readAppliedVersions(db);
-    const known = new Set(migrations.map((m) => m.version));
-    const unknown = applied.filter((v) => !known.has(v));
-    return {
-      shouldRefuse: unknown.length > 0,
-      appliedMax: applied.length > 0 ? Math.max(...applied) : 0,
-      knownMax: migrations.at(-1)?.version ?? 0,
-      unknown,
-    };
-  });
-}
 
 export interface PendingRereads {
   due: boolean;
@@ -187,6 +97,18 @@ export async function pendingRereads(
       }
       if (added > 0) byReason[reason] = added;
     };
+
+    // Any Document already left queued/extracting before exit will be read on startup (`unfinished`).
+    collect(
+      "unfinished",
+      db
+        .prepare(
+          `SELECT id FROM documents
+           WHERE deleted_at IS NULL AND status IN ('queued', 'extracting')
+             AND ${NOT_STOPPED}`,
+        )
+        .all() as { id: string }[],
+    );
 
     collect(
       "currentSince",
