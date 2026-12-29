@@ -1,15 +1,23 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test } from "vitest";
+import {
+  pendingMigrations,
+  pendingRereads,
+  unknownMigrations,
+} from "../../e2e/upgrade/pendingWork";
 import {
   inspectWalCommit,
   migrationKillMoments,
   needsSeededMigrationWork,
   seedPendingTaskRuns,
 } from "../../e2e/upgrade/walInspect";
+import { CURRENT_SINCE, PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { migrations } from "../../src/core/storage/migrations";
+import { startCore } from "../helpers/core";
+import { waitForProcessing } from "../helpers/documents";
 
 const dirs: string[] = [];
 
@@ -169,5 +177,191 @@ describe("upgrade WAL inspection and migration workload seeding", () => {
       { name: "half", delayMs: 0 },
       { name: "three-quarters", delayMs: 0 },
     ]);
+  });
+
+  test("pendingMigrations and unknownMigrations derive due work from schema_migrations directly", async () => {
+    const latestDir = tempDir();
+    const latestDb = new DatabaseSync(join(latestDir, "incarnamind.db"));
+    latestDb.exec(
+      "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;",
+    );
+    const insertLatest = latestDb.prepare(
+      "INSERT INTO schema_migrations VALUES (?, '2026-12-29T00:00:00.000Z')",
+    );
+    for (const m of migrations) insertLatest.run(m.version);
+    latestDb.close();
+
+    const latestMax = migrations.at(-1)?.version ?? 0;
+    expect(await pendingMigrations(latestDir)).toEqual({
+      due: false,
+      appliedMax: latestMax,
+      targetMax: latestMax,
+      pending: [],
+    });
+    expect(await unknownMigrations(latestDir)).toEqual({
+      shouldRefuse: false,
+      appliedMax: latestMax,
+      knownMax: latestMax,
+      unknown: [],
+    });
+
+    const olderDir = tempDir();
+    createSchema190Db(olderDir);
+    const olderPending = await pendingMigrations(olderDir);
+    expect(olderPending.due).toBe(true);
+    expect(olderPending.appliedMax).toBe(190);
+    expect(olderPending.targetMax).toBe(latestMax);
+    expect(olderPending.pending).toContain(latestMax);
+
+    const newerDir = tempDir();
+    const newerDb = new DatabaseSync(join(newerDir, "incarnamind.db"));
+    newerDb.exec(
+      "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;",
+    );
+    const insertNewer = newerDb.prepare(
+      "INSERT INTO schema_migrations VALUES (?, '2026-12-29T00:00:00.000Z')",
+    );
+    for (const m of migrations) insertNewer.run(m.version);
+    insertNewer.run(latestMax + 1);
+    newerDb.close();
+
+    expect(await unknownMigrations(newerDir)).toEqual({
+      shouldRefuse: true,
+      appliedMax: latestMax + 1,
+      knownMax: latestMax,
+      unknown: [latestMax + 1],
+    });
+  });
+
+  test("pendingRereads detects when Documents are current vs due for re-read (including keepScannedPdfs)", async () => {
+    const makeDocDb = (
+      rows: {
+        id: string;
+        kind: string;
+        status: string;
+        version: number;
+        failureReason?: string | null;
+        allScanned?: boolean;
+      }[],
+    ) => {
+      const dir = tempDir();
+      const db = new DatabaseSync(join(dir, "incarnamind.db"));
+      db.exec(`
+        CREATE TABLE documents (
+          id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+          status TEXT NOT NULL, failure_reason TEXT, content_hash TEXT NOT NULL,
+          processing_version INTEGER NOT NULL, deleted_at TEXT
+        ) STRICT;
+        CREATE TABLE document_pages (
+          id TEXT PRIMARY KEY NOT NULL, document_id TEXT NOT NULL, content_hash TEXT NOT NULL,
+          text TEXT NOT NULL, label TEXT, deleted_at TEXT
+        ) STRICT;
+        CREATE TABLE passages (
+          id TEXT PRIMARY KEY NOT NULL, document_id TEXT NOT NULL, text TEXT NOT NULL, deleted_at TEXT
+        ) STRICT;
+      `);
+      const insertDoc = db.prepare(
+        "INSERT INTO documents VALUES (?, ?, ?, ?, ?, 'hash-1', ?, NULL)",
+      );
+      const insertPage = db.prepare(
+        "INSERT INTO document_pages VALUES (?, ?, 'hash-1', ?, ?, NULL)",
+      );
+      for (const row of rows) {
+        insertDoc.run(
+          row.id,
+          `${row.id}.${row.kind}`,
+          row.kind,
+          row.status,
+          row.failureReason ?? null,
+          row.version,
+        );
+        if (row.kind === "pdf") {
+          insertPage.run(
+            `page-${row.id}`,
+            row.id,
+            "Sample page text ".repeat(20),
+            row.allScanned ? JSON.stringify({ scan: "ocr" }) : JSON.stringify({}),
+          );
+        }
+      }
+      db.close();
+      return dir;
+    };
+
+    // All documents already at PROCESSING_VERSION -> no re-read due.
+    const currentDir = makeDocDb([
+      { id: "d1", kind: "pdf", status: "ready", version: PROCESSING_VERSION },
+      { id: "d2", kind: "docx", status: "ready", version: PROCESSING_VERSION },
+      { id: "d3", kind: "pptx", status: "ready", version: PROCESSING_VERSION },
+    ]);
+    const currentResult = await pendingRereads(currentDir);
+    expect(currentResult.due).toBe(false);
+    expect(currentResult.count).toBe(0);
+    expect(currentResult.targetProcessingVersion).toBe(PROCESSING_VERSION);
+
+    // Older docx (< CURRENT_SINCE.docx) IS due; a scanned-only PDF at 42 is kept in place (not queued).
+    const olderDir = makeDocDb([
+      { id: "d-old-docx", kind: "docx", status: "ready", version: CURRENT_SINCE.docx - 1 },
+      { id: "d-kept-scan", kind: "pdf", status: "ready", version: 42, allScanned: true },
+      { id: "d-current", kind: "pdf", status: "ready", version: PROCESSING_VERSION },
+    ]);
+    const olderResult = await pendingRereads(olderDir);
+    expect(olderResult.due).toBe(true);
+    expect(olderResult.dueIds).toEqual(["d-old-docx"]);
+    expect(olderResult.byReason).toEqual({ currentSince: 1 });
+  });
+
+  test("pendingRereads requires startup re-reading when an older Document needs it and stays quiet when current", async () => {
+    const dataDir = tempDir();
+    const sourceDir = tempDir();
+    const mdPath = join(sourceDir, "Tides.md");
+    writeFileSync(mdPath, "# Tides\n\nSpring tides happen at new moon and full moon.\n");
+
+    const first = startCore(dataDir);
+    let docId = "";
+    try {
+      const { documents } = await first.addDocuments([mdPath]);
+      docId = documents[0]?.id ?? "";
+      expect(docId).not.toBe("");
+      await waitForProcessing(first, [docId]);
+    } finally {
+      await first.close();
+    }
+
+    // Current snapshot: no migration or re-read is due.
+    expect((await pendingMigrations(dataDir)).due).toBe(false);
+    expect((await pendingRereads(dataDir)).due).toBe(false);
+
+    // Lower the stored processing_version below CURRENT_SINCE.markdown to simulate an older release.
+    const db = new DatabaseSync(join(dataDir, "incarnamind.db"));
+    try {
+      db.prepare("UPDATE documents SET processing_version = ? WHERE id = ?").run(
+        CURRENT_SINCE.markdown - 1,
+        docId,
+      );
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+
+    const reread = await pendingRereads(dataDir);
+    expect(reread.due).toBe(true);
+    expect(reread.dueIds).toEqual([docId]);
+
+    // Reopening with reading held must still queue the Document for re-read; if startup re-reading
+    // regresses, `unread.length` drops to 0 and this assertion fails red.
+    const held = Promise.withResolvers<void>();
+    const reopened = startCore(dataDir, { readingHeldUntil: held.promise });
+    try {
+      const unread = (await reopened.listDocuments()).filter(
+        (each) => !["ready", "failed", "no-text", "unreadable"].includes(each.status),
+      );
+      if (reread.due) expect(unread.length).toBeGreaterThan(0);
+      held.resolve();
+      await waitForProcessing(reopened, [docId]);
+    } finally {
+      held.resolve();
+      await reopened.close();
+    }
   });
 });

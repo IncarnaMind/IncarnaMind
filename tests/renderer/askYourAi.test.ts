@@ -872,8 +872,9 @@ describe("the agents read again as they were (#3943)", () => {
     }
   });
 
-  test("agents.changed with enabled false keeps hosted Note candidates while clearing non-hosted askable lists", async () => {
+  test("agents.changed with enabled false keeps hosted Note candidates while clearing non-hosted askable and external connected lists", async () => {
     const claude = pairing("Claude Code", "claude-code");
+    const desktop = pairing("Claude Desktop", "claude-desktop");
     const realListNoteAgents = bridge.listNoteAgents;
     const realListAgentsToAsk = bridge.listAgentsToAsk;
     const realReportError = useAppStore.getState().reportError;
@@ -881,12 +882,14 @@ describe("the agents read again as they were (#3943)", () => {
     const seen: {
       askable: readonly AgentPairing[] | null;
       hosted: readonly AgentPairing[] | null;
-    } = { askable: null, hosted: null };
+      connected: readonly AgentPairing[] | null;
+    } = { askable: null, hosted: null, connected: null };
 
     function Probe() {
       useReadAgentsToAsk(MIND);
       seen.askable = useAgentsToAskRead(MIND);
       seen.hosted = useNoteAgentsRead(MIND);
+      seen.connected = useConnectedAgentsRead(MIND);
       return null;
     }
 
@@ -899,12 +902,13 @@ describe("the agents read again as they were (#3943)", () => {
     };
 
     try {
-      bridge.listAgentsToAsk = async () => [claude];
+      bridge.listAgentsToAsk = async () => [desktop, claude];
       bridge.listNoteAgents = async () => [claude];
       await act(async () => root.render(createElement(Probe)));
       await act(async () => undefined);
-      expect(seen.askable?.map((each) => each.id)).toEqual([claude.id]);
+      expect(seen.askable?.map((each) => each.id)).toEqual([desktop.id, claude.id]);
       expect(seen.hosted?.map((each) => each.id)).toEqual([claude.id]);
+      expect(seen.connected?.map((each) => each.id)).toEqual([claude.id, desktop.id]);
 
       bridge.listAgentsToAsk = async () => {
         throw new Error("SQLITE_FULL");
@@ -913,20 +917,20 @@ describe("the agents read again as they were (#3943)", () => {
         throw new Error("SQLITE_FULL");
       };
       await act(async () => {
-        for (const listener of bridge.changed) {
-          listener({
-            enabled: false,
-            paused: null,
-            pairings: [claude],
-            skills: [],
-            skillsOutOfDate: [],
-            awaitingInstall: [],
-            shimsOutOfDate: [],
-          });
-        }
+        const event: AgentSettings = {
+          enabled: false,
+          paused: null,
+          pairings: [desktop, claude],
+          skills: [],
+          skillsOutOfDate: [],
+          awaitingInstall: [],
+          shimsOutOfDate: [],
+        };
+        for (const listener of bridge.changed) listener(event);
       });
       expect(seen.askable).toEqual([]);
       expect(seen.hosted?.map((each) => each.id)).toEqual([claude.id]);
+      expect(seen.connected?.map((each) => each.id)).toEqual([claude.id]);
     } finally {
       bridge.listNoteAgents = realListNoteAgents;
       bridge.listAgentsToAsk = realListAgentsToAsk;

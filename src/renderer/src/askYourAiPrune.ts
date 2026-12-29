@@ -1,5 +1,13 @@
 import type { AgentPairing, AgentSettings } from "../../core/api";
-import { isLatestRead, NO_AGENTS, nextReadSeq, readSeqByKey, useAskable } from "./askYourAiStore";
+import {
+  isLatestRead,
+  mergeConnectedAgents,
+  NO_AGENTS,
+  nextReadSeq,
+  readSeqByKey,
+  sameAsHeld,
+  useAskable,
+} from "./askYourAiStore";
 import { core } from "./core";
 import { pruneDisconnectedMissingPrograms } from "./noteAskMissing";
 
@@ -15,6 +23,22 @@ const keepLiveByKey = (
     const filtered = liveIds.size === 0 ? NO_AGENTS : list.filter((each) => liveIds.has(each.id));
     const kept =
       filtered.length === list.length ? list : filtered.length === 0 ? NO_AGENTS : filtered;
+    if (kept !== list) changed = true;
+    next[key] = kept;
+  }
+  return changed ? next : held;
+};
+
+const rebuildConnectedByKey = (
+  held: Readonly<Record<string, readonly AgentPairing[]>>,
+  byMind: Readonly<Record<string, readonly AgentPairing[]>>,
+  noteByMind: Readonly<Record<string, readonly AgentPairing[]>>,
+): Readonly<Record<string, readonly AgentPairing[]>> => {
+  let changed = false;
+  const next: Record<string, readonly AgentPairing[]> = {};
+  for (const [key, list] of Object.entries(held)) {
+    const merged = mergeConnectedAgents(byMind[key] ?? NO_AGENTS, noteByMind[key] ?? NO_AGENTS);
+    const kept = sameAsHeld(list, merged);
     if (kept !== list) changed = true;
     next[key] = kept;
   }
@@ -68,8 +92,12 @@ export function pruneOnAgentsChanged(next?: Pick<AgentSettings, "enabled" | "pai
   useAskable.setState((held) => {
     const byMind = keepLiveByKey(held.byMind, askIds);
     const noteByMind = keepLiveByKey(held.noteByMind, liveIds);
-    const connectedByMind = keepLiveByKey(held.connectedByMind, liveIds);
     const fallbackNoteByMind = keepLiveByKey(held.fallbackNoteByMind, liveIds);
+    const connectedByMind = rebuildConnectedByKey(
+      held.connectedByMind,
+      byMind,
+      held.noteAgentsKnown ? noteByMind : fallbackNoteByMind,
+    );
     return byMind === held.byMind &&
       noteByMind === held.noteByMind &&
       connectedByMind === held.connectedByMind &&

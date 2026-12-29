@@ -22,6 +22,7 @@ import {
   SNAPSHOTS,
   UPGRADE_ROOT,
 } from "./layout";
+import { unknownMigrations } from "./pendingWork";
 import { restore } from "./restore";
 
 const WORK = join(UPGRADE_ROOT, "work");
@@ -108,6 +109,21 @@ for (const [profile, language] of REFUSED) {
     const base = join(WORK, profile);
     await restore(join(SNAPSHOTS, `migrated-${profile}`), base);
     const dirs = profileDirs(WORK, profile);
+    const refusal = await unknownMigrations(dirs.data);
+    if (!refusal.shouldRefuse) {
+      const kept = JSON.parse(await readFile(REPORT, "utf8").catch(() => "{}")) as Record<
+        string,
+        unknown
+      >;
+      kept[`${process.platform}:refused-${profile}`] = {
+        skipped: true,
+        reason: `no schema migration beyond earlier release (migrated at ${refusal.appliedMax}, earlier release knows up to ${refusal.knownMax})`,
+        appliedMax: refusal.appliedMax,
+        knownMax: refusal.knownMax,
+      };
+      await writeFile(REPORT, JSON.stringify(kept, null, 1));
+      return;
+    }
     const walPath = join(dirs.data, `${DATABASE_FILE}-wal`);
     const walSize = async () => (await stat(walPath).catch(() => null))?.size ?? 0;
     const topLevelDataBefore = await topLevelEntries(dirs.data);
