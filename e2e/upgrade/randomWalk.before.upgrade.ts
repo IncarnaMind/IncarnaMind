@@ -1,5 +1,5 @@
 /**
- * Runs a seeded random walk on the earlier release (v0.1.0-alpha.10, built from its tag), writes
+ * Runs a seeded random walk on the earlier release (v0.1.0-alpha.14, built from its tag), writes
  * down everything the User sees in a Manifest, ends by clean quit (even seeds) or SIGKILL kill
  * (odd seeds), and keeps a snapshot for `walk.open.upgrade.ts` to open with this build.
  */
@@ -65,7 +65,7 @@ import {
 
 const SEEDS = parseWalkSeeds(process.env.UPGRADE_WALK_SEEDS, "1");
 const STEPS = Number(process.env.UPGRADE_WALK_STEPS || 200);
-const FROM_TAG = process.env.FROM || "v0.1.0-alpha.10";
+const FROM_TAG = process.env.FROM || "v0.1.0-alpha.14";
 const SETTLED = ["ready", "failed", "no-text", "unreadable"];
 
 async function waitDocumentsSettled(window: Page): Promise<void> {
