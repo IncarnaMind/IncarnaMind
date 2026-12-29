@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * One-command replay of a seeded random walk across an upgrade from an earlier release tag
- * (`--from v0.1.0-alpha.10`) to the current checkout.
+ * (`--from v0.1.0-alpha.14`) to the current checkout.
  *
  * Usage:
- *   npm run upgrade:walk -- --seed 1 [--from v0.1.0-alpha.10] [--steps 200] [--after-steps 50]
+ *   npm run upgrade:walk -- --seed 1 [--from v0.1.0-alpha.14] [--steps 200] [--after-steps 50]
  */
 
 import { spawnSync } from "node:child_process";
@@ -24,7 +24,7 @@ const readArg = (name, fallback) => {
 };
 
 const seed = readArg("--seed", args.find((a) => !a.startsWith("--")) ?? "1");
-const from = readArg("--from", "v0.1.0-alpha.10");
+const from = readArg("--from", "v0.1.0-alpha.14");
 const steps = readArg("--steps", "200");
 const afterSteps = readArg("--after-steps", "50");
 const beforeDirArg = readArg("--before", "");

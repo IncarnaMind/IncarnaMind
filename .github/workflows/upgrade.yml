@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: The earlier release's tag, such as v0.1.0-alpha.10
+        description: The earlier release's tag, such as v0.1.0-alpha.14
         required: true
         type: string
       os:
@@ -56,11 +56,11 @@ concurrency:
 jobs:
   upgrade:
     if: ${{ (inputs.mode || 'standard') == 'standard' }}
-    name: Upgrade from ${{ inputs.from || 'v0.1.0-alpha.10' }} on ${{ inputs.os || 'macos' }}
+    name: Upgrade from ${{ inputs.from || 'v0.1.0-alpha.14' }} on ${{ inputs.os || 'macos' }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os || 'macos'] }}
     timeout-minutes: 300
     env:
-      FROM: ${{ inputs.from || 'v0.1.0-alpha.10' }}
+      FROM: ${{ inputs.from || 'v0.1.0-alpha.14' }}
       INCARNAMIND_UPGRADE_SIZE: ${{ inputs.size || 'small' }}
       CONFIG: e2e/upgrade/playwright.upgrade.config.ts
     steps:
@@ -216,7 +216,7 @@ jobs:
   walk:
     needs: walk-plan
     if: ${{ inputs.mode == 'walk' }}
-    name: Upgrade walk (${{ matrix.shard.label }}) from ${{ inputs.from || 'v0.1.0-alpha.10' }} on ${{ inputs.os || 'macos' }}
+    name: Upgrade walk (${{ matrix.shard.label }}) from ${{ inputs.from || 'v0.1.0-alpha.14' }} on ${{ inputs.os || 'macos' }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os || 'macos'] }}
     timeout-minutes: 300
     strategy:
@@ -224,7 +224,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.walk-plan.outputs.shards) }}
     env:
-      FROM: ${{ inputs.from || 'v0.1.0-alpha.10' }}
+      FROM: ${{ inputs.from || 'v0.1.0-alpha.14' }}
       UPGRADE_WALK_SEEDS: ${{ matrix.shard.seeds }}
       UPGRADE_WALK_STEPS: ${{ inputs.walk_steps || '200' }}
       UPGRADE_WALK_AFTER_STEPS: "50"
