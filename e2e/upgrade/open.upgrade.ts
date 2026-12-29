@@ -35,6 +35,7 @@ import {
   viaCore,
 } from "./layout";
 import { attachCheckpoints, countsOf, type Manifest, takeManifest } from "./manifest";
+import { pendingMigrations, pendingRereads } from "./pendingWork";
 import { copyTree, restore as restoreTo } from "./restore";
 import { migrationKillMoments, needsSeededMigrationWork, seedPendingTaskRuns } from "./walInspect";
 
@@ -474,6 +475,17 @@ test("killed while bringing the data up to date, then opened again", async () =>
 
   try {
     await restore("clean-en", migrationBase);
+    const pending = await pendingMigrations(join(migrationBase, "data"));
+    if (!pending.due) {
+      await report("killed-migration", {
+        skipped: true,
+        reason: `no schema migration due (snapshot at ${pending.appliedMax}, build at ${pending.targetMax})`,
+        schemaBefore: pending.appliedMax,
+        targetSchemaVersion: pending.targetMax,
+        pendingMigrations: pending.pending,
+      });
+      return;
+    }
     if (needsSeededMigrationWork(cleanPreCommit, cleanPeakUncommitted)) {
       const seeded = seedPendingTaskRuns(join(migrationBase, "data"), targetSchemaVersion);
       if (seeded !== null) {
@@ -582,6 +594,18 @@ test("killed while reading Documents again, then opened again", async () => {
   const base = join(WORK, "en");
   await restore("clean-en", base);
   const dirs = profileDirs(WORK, "en");
+  const reread = await pendingRereads(dirs.data);
+  if (!reread.due) {
+    await report("killed-reread", {
+      skipped: true,
+      reason: `no Documents due for re-read (snapshot processing versions ${reread.snapshotMinProcessingVersion}..${reread.snapshotMaxProcessingVersion}, target ${reread.targetProcessingVersion})`,
+      dueCount: reread.count,
+      targetProcessingVersion: reread.targetProcessingVersion,
+      snapshotMinProcessingVersion: reread.snapshotMinProcessingVersion,
+      snapshotMaxProcessingVersion: reread.snapshotMaxProcessingVersion,
+    });
+    return;
+  }
   const manifest = JSON.parse(await readFile(manifestPath("clean-en"), "utf8")) as Manifest;
   const versionsBefore = await readVersions(dirs.data);
   const extraEnv = await standInEnv();

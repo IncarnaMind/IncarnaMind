@@ -19,7 +19,7 @@ import {
 } from "./askScopeReach";
 import {
   ensureAgentsChangedPruned,
-  pruneOnAgentsChanged,
+  subscribeAgentsChanged,
   trackStandaloneRead,
 } from "./askYourAiPrune";
 import {
@@ -274,10 +274,7 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
     };
     ensureAgentsChangedPruned();
     read();
-    const stop = core.on("agents.changed", (next) => {
-      pruneOnAgentsChanged(next);
-      read();
-    });
+    const stop = subscribeAgentsChanged(read);
     const stopLibrary = core.on("library.changed", read);
     const stopFlows = core.on("dataFlows.changed", read);
     return () => {
